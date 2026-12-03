@@ -233,6 +233,7 @@ import {
 import type { IHostProcess } from '#/os/interface/hostProcess';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { applyPromptMetadataUpdate } from '#/session/sessionMetadata/promptMetadata';
+import { drainSessionMetadataWrites } from '#/session/sessionMetadata/sessionMetadataService';
 import type { PathAccessOperation } from '#/session/workspaceContext/workspaceContext';
 import { type AgentModelDefinition } from '#/state/agentModel';
 import { IWireService } from '#/wire/wire';
@@ -2168,6 +2169,12 @@ export class AgentTestContext {
     }
     await this.closeWire();
     this.root.dispose();
+    await Promise.all([
+      this.agent.instantiation.disposeAsync(),
+      this.session.instantiation.disposeAsync(),
+      this.root.instantiation.disposeAsync(),
+    ]);
+    await drainSessionMetadataWrites();
   }
 
   async dispose(): Promise<void> {
