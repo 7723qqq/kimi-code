@@ -134,7 +134,7 @@ it('loads the browser through upstream MCP selection and restores it with sessio
     expect(registry.resolve(name)).toBeDefined();
     await selection.prepareForRequest();
     expect(selection.shapeTools(registry.list()).map((tool) => tool.name)).not.toContain(name);
-    expect(selection.loadableToolsAnnouncement()?.content).toContain(name);
+    expect(JSON.stringify(selection.loadableToolsAnnouncement()?.content)).toContain(name);
     const loaded = selection.load([name]);
     expect(loaded.toLoad).toEqual([name]);
     expect(loaded.schemas.map((tool) => tool.name)).toEqual([name]);
@@ -368,6 +368,8 @@ it('keeps the built-in browser for chats that already used it when agent control
     expect((await callBrowser(used!)).isError).not.toBe(true);
 
     const resumed = await prepare((await sessions.resume(pastSession!.id))!);
+    const coreDbg = await import('@moonshot-ai/agent-core-v2');
+    console.log('DBG resumed ctx', JSON.stringify(resumed.accessor.get(coreDbg.IAgentContextMemoryService).get().map((m) => ({ role: m.role, toolCalls: m.toolCalls?.map((c) => c.name), origin: m.origin?.kind === 'injection' ? m.origin.variant : m.origin?.kind }))));
     await vi.waitFor(() => expect(tool(resumed)).toBeDefined());
     await reconcile(resumed);
     expect(reminders(resumed).join()).not.toContain(DESKTOP_BROWSER_DISABLED_REMINDER.slice(0, 40));
