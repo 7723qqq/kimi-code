@@ -41,8 +41,8 @@ export default defineConfig({
   },
   deps: {
     onlyBundle: false,
-    alwaysBundle: [/^@moonshot-ai\//, 'immer', 'zod'],
-    neverBundle: ['vscode'],
+    alwaysBundle: [/^@moonshot-ai\//, 'immer', 'uuid', 'zod'],
+    neverBundle: ['vscode', 'bufferutil', 'canvas', 'utf-8-validate'],
   },
   outputOptions: {
     entryFileNames: 'extension.js',
