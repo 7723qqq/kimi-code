@@ -541,6 +541,73 @@ describe('Agent loop', () => {
     expect(called).toBe(false);
   });
 
+  it('cancels a prompt while its turn is starting and runs the next queued prompt', async () => {
+    const requests: string[] = [];
+    const generate = requesterFromGenerateFn(async (_provider, _system, _tools, messages): Promise<LegacyGenerateResult> => {
+      requests.push(
+        messages
+          .filter((message) => message.role === 'user')
+          .flatMap((message) =>
+            Array.isArray(message.content)
+              ? message.content.filter((part) => part.type === 'text').map((part) => part.text)
+              : [],
+          )
+          .join('\n'),
+      );
+      return {
+        id: 'mock-starting-cancel',
+        message: {
+          role: 'assistant',
+          content: [{ type: 'text', text: 'Here is the reply.' }],
+          toolCalls: [],
+        },
+        usage: emptyUsage(),
+        finishReason: 'completed',
+        rawFinishReason: 'stop',
+      };
+    });
+    const agent = createTestAgent({ generate });
+    try {
+      const agentLoop = agent.get(IAgentLoopService);
+      const entered = deferred();
+      const release = deferred();
+      const firstPrompt = 'Cancel this prompt.';
+      const nextPrompt = 'Keep this prompt.';
+      const hook = agentLoop.hooks.onBeforeSubmitPrompt.register('hold-starting-prompt', async (context, next) => {
+        if (context.promptMessage.content.some((part) => part.type === 'text' && part.text === firstPrompt)) {
+          entered.resolve();
+          await release.promise;
+        }
+        await next();
+      });
+      try {
+        const starting = submitTurn(agentLoop, firstPrompt).turn;
+        await entered.promise;
+        const queued = submitTurn(agentLoop, nextPrompt).turn;
+
+        expect(starting.cancel()).toBe(true);
+        release.resolve();
+        await expect(starting.result).resolves.toMatchObject({ type: 'cancelled' });
+        const result = await queued.result;
+
+        expect(requests).toEqual([nextPrompt]);
+        expect(result).toMatchObject({ type: 'completed' });
+        expect(agentLoop.snapshot()).toMatchObject({ hasPendingRequests: false, queue: [] });
+        const records = await agent.persistedWireRecords();
+        expect(records.filter((record) => record.type === 'turn.prompt').map((record) => record['input'])).toEqual([
+          [{ type: 'text', text: nextPrompt }],
+        ]);
+        expect(records).toContainEqual(expect.objectContaining({ type: 'turn.cancel', target: 'queued', turnId: 0 }));
+        await agent.expectResumeMatches();
+      } finally {
+        release.resolve();
+        hook.dispose();
+      }
+    } finally {
+      await agent.dispose();
+    }
+  });
+
   it('fails with the error handler error when recovery throws', async () => {
     const recoveryError = new Error('recovery failed');
     loop.registerLoopErrorHandler({
