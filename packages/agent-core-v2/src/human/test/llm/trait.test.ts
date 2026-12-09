@@ -20,6 +20,7 @@ import { createMediaRefResolver } from '#/llm/media/resolver';
 import { createMemoryMediaSource } from '#/llm/media/source';
 import {
   createAssistantMessage,
+  createMessageAccumulator,
   createToolMessage,
   createUserMessage,
   extractText,
@@ -2499,5 +2500,131 @@ describe('google genai base', () => {
     expect(failed.error.code).toBe('thinking_config');
     expect(failed.error.message).toContain('always reasons');
     expect(events.some((event) => event.type === 'llm.sent')).toBe(false);
+  });
+});
+
+describe('non-streaming replay', () => {
+  it('openai chat: sends stream:false and replays the completion as one chunk', async () => {
+    const captured: Record<string, unknown>[] = [];
+    const requester = createOpenAIRequester({
+      clientFactory: (() =>
+        ({
+          chat: {
+            completions: {
+              create: (params: Record<string, unknown>) => {
+                captured.push(params);
+                return {
+                  withResponse: async () => ({
+                    data: {
+                      id: 'chatcmpl-1',
+                      choices: [
+                        {
+                          message: {
+                            content: 'hi',
+                            reasoning_content: 'thought',
+                            tool_calls: [
+                              {
+                                id: 'call_1',
+                                type: 'function',
+                                function: { name: 'read', arguments: '{"path":"x"}' },
+                              },
+                            ],
+                          },
+                          finish_reason: 'tool_calls',
+                        },
+                      ],
+                      usage: { prompt_tokens: 3, completion_tokens: 4, total_tokens: 7 },
+                    },
+                    response: new Response(null),
+                  }),
+                };
+              },
+            },
+          },
+        }) as never) as never,
+    });
+    const accumulator = createMessageAccumulator();
+    let finish: string | undefined;
+    await requester.generate(
+      { model, stream: false },
+      { messages },
+      {
+        signal: new AbortController().signal,
+        onEvent: (event) => {
+          if (event.type === 'llm.streaming.part') accumulator.push(event.part);
+          if (event.type === 'llm.streaming.finish') finish = event.finish.finishReason;
+        },
+      },
+    );
+
+    expect(captured[0]?.['stream']).toBe(false);
+    expect(finish).toBe('tool_calls');
+    const message = accumulator.finish();
+    expect(message.content).toContainEqual(expect.objectContaining({ type: 'text', text: 'hi' }));
+    expect(message.toolCalls).toEqual([
+      expect.objectContaining({ id: 'call_1', name: 'read', arguments: '{"path":"x"}' }),
+    ]);
+  });
+
+  it('openai responses: sends stream:false and replays output items', async () => {
+    const captured: Record<string, unknown>[] = [];
+    const requester = createOpenAIResponsesRequester({
+      clientFactory: (() =>
+        ({
+          responses: {
+            create: (params: Record<string, unknown>) => {
+              captured.push(params);
+              return {
+                withResponse: async () => ({
+                  data: {
+                    id: 'resp_1',
+                    status: 'completed',
+                    output: [
+                      {
+                        type: 'reasoning',
+                        summary: [{ type: 'summary_text', text: 'why' }],
+                        encrypted_content: 'enc-1',
+                      },
+                      {
+                        type: 'function_call',
+                        call_id: 'c1',
+                        name: 'read',
+                        arguments: '{"path":"x"}',
+                      },
+                      {
+                        type: 'message',
+                        content: [{ type: 'output_text', text: 'done' }],
+                      },
+                    ],
+                    usage: { input_tokens: 10, output_tokens: 5 },
+                  },
+                  response: new Response(null),
+                }),
+              };
+            },
+          },
+        }) as never) as never,
+    });
+    const accumulator = createMessageAccumulator();
+    let finish: string | undefined;
+    await requester.generate(
+      { model, stream: false },
+      { messages },
+      {
+        signal: new AbortController().signal,
+        onEvent: (event) => {
+          if (event.type === 'llm.streaming.part') accumulator.push(event.part);
+          if (event.type === 'llm.streaming.finish') finish = event.finish.finishReason;
+        },
+      },
+    );
+
+    expect(captured[0]?.['stream']).toBe(false);
+    expect(finish).toBe('completed');
+    const message = accumulator.finish();
+    expect(message.content).toContainEqual(expect.objectContaining({ type: 'text', text: 'done' }));
+    expect(message.toolCalls).toEqual([
+      expect.objectContaining({ id: 'c1', name: 'read', arguments: '{"path":"x"}' }),
+    ]);
   });
 });

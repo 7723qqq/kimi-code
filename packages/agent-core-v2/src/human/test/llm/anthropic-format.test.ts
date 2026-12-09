@@ -2,9 +2,11 @@ import { describe, expect, it } from 'bun:test';
 
 import { UNKNOWN_CAPABILITY } from '#/llm/capability';
 import type { LlmRemoteErrorMessage } from '#/llm/errors';
+import { createMessageAccumulator, createUserMessage } from '#/llm/message';
 import type { LlmModel } from '#/llm/model';
 import { createAnthropicFormat } from '#/llm/requester/bases/anthropic/format';
 import { encodeThinking } from '#/llm/requester/bases/anthropic/profile';
+import { createAnthropicRequester } from '#/llm/requester/bases/anthropic/requester';
 
 function parseErrorEvent(error: { type?: string; message?: string }): LlmRemoteErrorMessage {
   const errors: LlmRemoteErrorMessage[] = [];
@@ -73,5 +75,60 @@ describe('anthropic budget thinking encoding', () => {
     expect(() => encodeThinking({ effort: 'max' }, model)).toThrow(
       'does not support thinking effort',
     );
+  });
+});
+
+describe('anthropic non-streaming replay', () => {
+  it('sends stream:false and replays the final message through the stream parser', async () => {
+    const captured: Record<string, unknown>[] = [];
+    const requester = createAnthropicRequester({
+      clientFactory: () =>
+        ({
+          messages: {
+            create: (params: Record<string, unknown>) => {
+              captured.push(params);
+              return {
+                withResponse: async () => ({
+                  data: {
+                    id: 'msg_1',
+                    content: [
+                      { type: 'thinking', thinking: 'why', signature: 'sig-1' },
+                      { type: 'text', text: 'done' },
+                      { type: 'tool_use', id: 't1', name: 'read', input: { path: 'x' } },
+                    ],
+                    usage: { input_tokens: 10, output_tokens: 5 },
+                    stop_reason: 'tool_use',
+                  },
+                  response: new Response(null),
+                }),
+              };
+            },
+          },
+        }) as never,
+    });
+    const accumulator = createMessageAccumulator();
+    let finish: string | undefined;
+    await requester.generate(
+      { model: { provider: 'anthropic', model: 'test-model', capability: UNKNOWN_CAPABILITY }, stream: false },
+      { messages: [createUserMessage('hi')] },
+      {
+        signal: new AbortController().signal,
+        onEvent: (event) => {
+          if (event.type === 'llm.streaming.part') accumulator.push(event.part);
+          if (event.type === 'llm.streaming.finish') finish = event.finish.finishReason;
+        },
+      },
+    );
+
+    expect(captured[0]?.['stream']).toBe(false);
+    expect(finish).toBe('tool_calls');
+    const message = accumulator.finish();
+    expect(message.content).toContainEqual(
+      expect.objectContaining({ type: 'think', think: 'why', encrypted: 'sig-1' }),
+    );
+    expect(message.content).toContainEqual(expect.objectContaining({ type: 'text', text: 'done' }));
+    expect(message.toolCalls).toEqual([
+      expect.objectContaining({ id: 't1', name: 'read', arguments: '{"path":"x"}' }),
+    ]);
   });
 });

@@ -56,6 +56,7 @@ export interface DeterminismRequestOptions {
 
 export interface LlmRequestConfig {
   readonly model: LlmModel;
+  readonly stream?: boolean;
   readonly credentialProvider?: LlmCredentialProvider;
   readonly systemPrompt?: string;
   readonly tools?: readonly ToolDescription[];

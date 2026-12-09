@@ -5,7 +5,11 @@ import { headersToRecord, type LlmRemoteErrorMessage } from '#/llm/errors';
 import type { LlmModel } from '#/llm/model';
 import type { ProtocolBase, ProtocolRequesterOptions, TraitContext } from '#/llm/protocol/base';
 import { resolveModelConnection } from '#/llm/protocol/connection';
-import { resolveMaxCompletionCap, type FormatRequestInput } from '#/llm/protocol/format';
+import {
+  resolveMaxCompletionCap,
+  type FormatRequestInput,
+  type StreamParseSink,
+} from '#/llm/protocol/format';
 import { applyThinking } from '#/llm/protocol/thinking';
 import {
   mergeRequestHeaders,
@@ -37,6 +41,7 @@ import {
   encodeOpenAIResponsesRequest,
   lowerOpenAIResponsesMessages,
   normalizeOpenAIResponsesReasoning,
+  openAIResponsesToStreamEvents,
   parseOpenAIResponsesUsage,
   type OpenAIResponsesRequestParams,
 } from './format';
@@ -120,14 +125,24 @@ interface OpenAIResponsesTransport {
   readonly signal: AbortSignal;
   readonly classifyError?: (error: unknown) => LlmRemoteErrorMessage | undefined;
   readonly onEvent?: (event: LlmRequestEvent) => void;
+  readonly stream: boolean;
 }
 
 async function executeOpenAIResponsesRequest(
   request: OpenAIResponsesRequestParams,
   transport: OpenAIResponsesTransport,
 ): Promise<void> {
-  const { connection, trait, ctx, format, resolveClient, signal, classifyError, onEvent } =
-    transport;
+  const {
+    connection,
+    trait,
+    ctx,
+    format,
+    resolveClient,
+    signal,
+    classifyError,
+    onEvent,
+    stream: streaming,
+  } = transport;
   const client = resolveClient({
     model: ctx.model,
     headers: mergeRequestHeaders(
@@ -136,8 +151,11 @@ async function executeOpenAIResponsesRequest(
     ),
   });
   onEvent?.({ type: 'llm.sent' });
-  const { data: stream, response } = await client.responses
-    .create(request.params, { signal })
+  const createParams = (streaming
+    ? request.params
+    : { ...request.params, stream: false }) as typeof request.params;
+  const { data, response } = await client.responses
+    .create(createParams, { signal })
     .withResponse();
   onEvent?.({ type: 'llm.streaming.headers', headers: headersToRecord(response.headers) ?? {} });
   const parse = format.createStreamParser({
@@ -150,23 +168,25 @@ async function executeOpenAIResponsesRequest(
           },
   });
   let messageId: string | undefined;
+  let failed = false;
+  const sink: StreamParseSink = {
+    onDelta: (part) => onEvent?.({ type: 'llm.streaming.part', part }),
+    onFinish: (finish) => onEvent?.({ type: 'llm.streaming.finish', finish }),
+    onMessageId: (id) => {
+      if (id === messageId) return;
+      messageId = id;
+      onEvent?.({ type: 'llm.streaming.message_id', messageId: id });
+    },
+    onUsage: (usage) => onEvent?.({ type: 'llm.streaming.usage', usage }),
+    onError: (message) => {
+      failed = true;
+      onEvent?.({ type: 'llm.failed.remote', error: message });
+    },
+  };
   try {
-    for await (const chunk of stream) {
-      let failed = false;
-      parse(chunk, {
-        onDelta: (part) => onEvent?.({ type: 'llm.streaming.part', part }),
-        onFinish: (finish) => onEvent?.({ type: 'llm.streaming.finish', finish }),
-        onMessageId: (id) => {
-          if (id === messageId) return;
-          messageId = id;
-          onEvent?.({ type: 'llm.streaming.message_id', messageId: id });
-        },
-        onUsage: (usage) => onEvent?.({ type: 'llm.streaming.usage', usage }),
-        onError: (message) => {
-          failed = true;
-          onEvent?.({ type: 'llm.failed.remote', error: message });
-        },
-      });
+    const events = streaming ? (data as AsyncIterable<unknown>) : openAIResponsesToStreamEvents(data);
+    for await (const chunk of events) {
+      parse(chunk, sink);
       if (failed) {
         return;
       }
@@ -230,6 +250,7 @@ export function createOpenAIResponsesRequester(
           signal,
           classifyError,
           onEvent,
+          stream: config.stream !== false,
         });
       } catch (error) {
         onEvent?.({

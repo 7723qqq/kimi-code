@@ -214,6 +214,51 @@ describe('google-genai vertex routing fields', () => {
   });
 });
 
+describe('google-genai non-streaming replay', () => {
+  it('uses generateContent and parses the single response', async () => {
+    let streamCalled = false;
+    const requester = createGoogleGenAIRequester({
+      clientFactory: (() =>
+        ({
+          models: {
+            generateContentStream: async () => {
+              streamCalled = true;
+              throw new Error('streaming must not be used');
+            },
+            generateContent: async () => ({
+              responseId: 'resp-1',
+              candidates: [
+                { content: { parts: [{ text: 'hi' }] }, finishReason: 'STOP' },
+              ],
+              usageMetadata: { promptTokenCount: 3, candidatesTokenCount: 4 },
+            }),
+          },
+        }) as never) as never,
+    });
+    const events: unknown[] = [];
+    await requester.generate(
+      { model, stream: false },
+      { messages },
+      { signal: new AbortController().signal, onEvent: (event) => events.push(event) },
+    );
+
+    expect(streamCalled).toBe(false);
+    const parts = events.filter(
+      (event): event is { type: string; part: { type: string; text?: string } } =>
+        typeof event === 'object' &&
+        event !== null &&
+        (event as { type?: unknown }).type === 'llm.streaming.part',
+    );
+    expect(parts.map((event) => event.part)).toContainEqual(expect.objectContaining({ text: 'hi' }));
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: 'llm.streaming.finish',
+        finish: expect.objectContaining({ finishReason: 'completed' }),
+      }),
+    );
+  });
+});
+
 describe('google-genai stream parsing', () => {
   it('counts thought tokens as output usage', () => {
     const usages: unknown[] = [];

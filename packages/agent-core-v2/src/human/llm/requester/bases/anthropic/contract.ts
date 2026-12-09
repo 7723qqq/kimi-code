@@ -66,6 +66,13 @@ export type AnthropicRawContentBlock = {
   input?: unknown;
 };
 
+export interface AnthropicFinalMessage {
+  readonly id?: string;
+  readonly content?: readonly AnthropicRawContentBlock[];
+  readonly usage?: AnthropicRawUsage;
+  readonly stop_reason?: string | null;
+}
+
 export type AnthropicRawStreamEvent = {
   type: string;
   index?: number;

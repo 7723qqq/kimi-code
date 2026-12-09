@@ -212,6 +212,46 @@ export interface OpenAIProtocolFormat extends ProtocolFormat<OpenAIRawChunk> {
   createStreamParser(options?: OpenAIStreamParserOptions): StreamParser<OpenAIRawChunk>;
 }
 
+export function openAICompletionToStreamChunk(completion: unknown): OpenAIRawChunk {
+  const root = (completion ?? {}) as Record<string, unknown>;
+  const choices = Array.isArray(root['choices']) ? (root['choices'] as Record<string, unknown>[]) : [];
+  const choice = (choices[0] ?? {}) as Record<string, unknown>;
+  const message = (choice['message'] ?? {}) as Record<string, unknown>;
+  const delta: Record<string, unknown> = { role: 'assistant' };
+  if (typeof message['content'] === 'string') delta['content'] = message['content'];
+  for (const key of ['reasoning_content', 'reasoning', 'reasoning_text']) {
+    if (typeof message[key] === 'string') delta[key] = message[key];
+  }
+  const toolCalls = Array.isArray(message['tool_calls'])
+    ? (message['tool_calls'] as Record<string, unknown>[])
+    : [];
+  if (toolCalls.length > 0) {
+    delta['tool_calls'] = toolCalls.map((toolCall, index) => {
+      const fn = (toolCall['function'] ?? {}) as Record<string, unknown>;
+      return {
+        index,
+        id: typeof toolCall['id'] === 'string' ? toolCall['id'] : undefined,
+        type: 'function',
+        function: {
+          name: typeof fn['name'] === 'string' ? fn['name'] : undefined,
+          arguments: typeof fn['arguments'] === 'string' ? fn['arguments'] : undefined,
+        },
+      };
+    });
+  }
+  return {
+    id: typeof root['id'] === 'string' ? root['id'] : undefined,
+    choices: [
+      {
+        delta: delta as NonNullable<OpenAIRawChunk['choices']>[number]['delta'],
+        finish_reason:
+          typeof choice['finish_reason'] === 'string' ? choice['finish_reason'] : null,
+      },
+    ],
+    usage: (root['usage'] ?? undefined) as OpenAIRawChunk['usage'],
+  };
+}
+
 export function createOpenAIFormat(log?: LlmLogger): OpenAIProtocolFormat {
   return {
     createStreamParser(options?: OpenAIStreamParserOptions) {

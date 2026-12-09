@@ -479,6 +479,18 @@ export function encodeOpenAIResponsesRequest(
   return { params: params as unknown as OpenAI.Responses.ResponseCreateParamsStreaming };
 }
 
+export function openAIResponsesToStreamEvents(response: unknown): unknown[] {
+  const root = asRawObject(response) ?? {};
+  const output = Array.isArray(root['output']) ? (root['output'] as unknown[]) : [];
+  return [
+    ...output.flatMap((item, output_index) => [
+      { type: 'response.output_item.added', item, output_index },
+      { type: 'response.output_item.done', item, output_index },
+    ]),
+    { type: 'response.completed', response: root },
+  ];
+}
+
 export function createOpenAIResponsesFormat(): ProtocolFormat {
   return {
     createStreamParser(options?: StreamParserOptions<unknown>) {

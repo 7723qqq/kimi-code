@@ -31,7 +31,12 @@ import { SyntaxRequestFormatError } from '#/llm/syntax-errors';
 import type { TokenUsage } from '#/llm/usage';
 
 import { CONTEXT_MANAGEMENT_BETA } from './contract';
-import type { AnthropicRawStreamEvent, AnthropicRawUsage, AnthropicWireMessage } from './contract';
+import type {
+  AnthropicFinalMessage,
+  AnthropicRawStreamEvent,
+  AnthropicRawUsage,
+  AnthropicWireMessage,
+} from './contract';
 import { lowerMessage, messageContent } from './lower';
 import { audioToPlaceholder, stripUnsignedThinking } from './patterns';
 import { resolveDefaultMaxTokens, shouldPreserveUnsignedThinking } from './profile';
@@ -266,6 +271,46 @@ function anthropicStreamErrorMessage(
     default:
       return toLlmStreamErrorMessage({ message, retryable: true, code: type });
   }
+}
+
+export function anthropicMessageToStreamEvents(
+  message: AnthropicFinalMessage,
+): AnthropicRawStreamEvent[] {
+  const events: AnthropicRawStreamEvent[] = [
+    { type: 'message_start', message: { id: message.id, usage: message.usage } },
+  ];
+  (message.content ?? []).forEach((block, index) => {
+    events.push({ type: 'content_block_start', index, content_block: block });
+    if (
+      block.type === 'thinking' &&
+      typeof block.signature === 'string' &&
+      block.signature.length > 0
+    ) {
+      events.push({
+        type: 'content_block_delta',
+        index,
+        delta: { type: 'signature_delta', signature: block.signature },
+      });
+    }
+    if (block.type === 'tool_use') {
+      events.push({
+        type: 'content_block_delta',
+        index,
+        delta: { type: 'input_json_delta', partial_json: JSON.stringify(block.input ?? {}) },
+      });
+    }
+    events.push({ type: 'content_block_stop', index });
+  });
+  events.push({
+    type: 'message_delta',
+    delta: { stop_reason: message.stop_reason ?? null },
+    usage:
+      message.usage?.output_tokens !== undefined
+        ? { output_tokens: message.usage.output_tokens }
+        : undefined,
+  });
+  events.push({ type: 'message_stop' });
+  return events;
 }
 
 export function createAnthropicFormat(): ProtocolFormat<AnthropicRawStreamEvent> {

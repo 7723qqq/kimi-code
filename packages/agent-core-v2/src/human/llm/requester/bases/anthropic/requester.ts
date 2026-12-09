@@ -6,7 +6,11 @@ import { providerImagePolicy } from '#/llm/media/image-formats';
 import type { LlmModel } from '#/llm/model';
 import type { ProtocolBase, ProtocolRequesterOptions, TraitContext } from '#/llm/protocol/base';
 import { resolveModelConnection } from '#/llm/protocol/connection';
-import { resolveMaxCompletionCap, type FormatRequestInput } from '#/llm/protocol/format';
+import {
+  resolveMaxCompletionCap,
+  type FormatRequestInput,
+  type StreamParseSink,
+} from '#/llm/protocol/format';
 import { applyThinking } from '#/llm/protocol/thinking';
 import {
   mergeRequestHeaders,
@@ -26,7 +30,9 @@ import { ThinkingConfigError } from '#/llm/thinking';
 
 import { normalizeToolCallIdsForProvider, sanitizeToolCallId } from '../tool-call-id';
 import { getAnthropicModelCapability } from './capability';
+import type { AnthropicFinalMessage } from './contract';
 import {
+  anthropicMessageToStreamEvents,
   applyAnthropicResponseFormat,
   applyAnthropicThinkingKeep,
   assembleAnthropicRequest,
@@ -192,13 +198,15 @@ interface AnthropicTransport {
   readonly signal: AbortSignal;
   readonly classifyError?: (error: unknown) => LlmRemoteErrorMessage | undefined;
   readonly onEvent?: (event: LlmRequestEvent) => void;
+  readonly stream: boolean;
 }
 
 async function executeAnthropicRequest(
   request: AnthropicRequestParams,
   transport: AnthropicTransport,
 ): Promise<void> {
-  const { connection, ctx, format, resolveClient, signal, classifyError, onEvent } = transport;
+  const { connection, ctx, format, resolveClient, signal, classifyError, onEvent, stream: streaming } =
+    transport;
   const client = resolveClient({
     model: ctx.model,
     headers: mergeRequestHeaders(connection?.defaultHeaders?.(ctx), ctx.model.defaultHeaders),
@@ -209,29 +217,36 @@ async function executeAnthropicRequest(
       ? { 'anthropic-beta': request.betas.join(',') }
       : undefined;
   const requestOptions = { signal, headers: betaHeaders };
-  const { data: stream, response } = request.useBetaApi
-    ? await client.beta.messages.create(request.params, requestOptions).withResponse()
-    : await client.messages.create(request.params, requestOptions).withResponse();
+  const createParams = (streaming
+    ? request.params
+    : { ...request.params, stream: false }) as typeof request.params;
+  const { data, response } = request.useBetaApi
+    ? await client.beta.messages.create(createParams, requestOptions).withResponse()
+    : await client.messages.create(createParams, requestOptions).withResponse();
   onEvent?.({ type: 'llm.streaming.headers', headers: headersToRecord(response.headers) ?? {} });
   const parse = format.createStreamParser();
   let messageId: string | undefined;
+  let failed = false;
+  const sink: StreamParseSink = {
+    onDelta: (part) => onEvent?.({ type: 'llm.streaming.part', part }),
+    onFinish: (finish) => onEvent?.({ type: 'llm.streaming.finish', finish }),
+    onMessageId: (id) => {
+      if (id === messageId) return;
+      messageId = id;
+      onEvent?.({ type: 'llm.streaming.message_id', messageId: id });
+    },
+    onUsage: (usage) => onEvent?.({ type: 'llm.streaming.usage', usage }),
+    onError: (message) => {
+      failed = true;
+      onEvent?.({ type: 'llm.failed.remote', error: message });
+    },
+  };
   try {
-    for await (const event of stream) {
-      let failed = false;
-      parse(event, {
-        onDelta: (part) => onEvent?.({ type: 'llm.streaming.part', part }),
-        onFinish: (finish) => onEvent?.({ type: 'llm.streaming.finish', finish }),
-        onMessageId: (id) => {
-          if (id === messageId) return;
-          messageId = id;
-          onEvent?.({ type: 'llm.streaming.message_id', messageId: id });
-        },
-        onUsage: (usage) => onEvent?.({ type: 'llm.streaming.usage', usage }),
-        onError: (message) => {
-          failed = true;
-          onEvent?.({ type: 'llm.failed.remote', error: message });
-        },
-      });
+    const events = streaming
+      ? (data as AsyncIterable<never>)
+      : anthropicMessageToStreamEvents(data as AnthropicFinalMessage);
+    for await (const event of events) {
+      parse(event, sink);
       if (failed) {
         return;
       }
@@ -292,6 +307,7 @@ export function createAnthropicRequester(options?: AnthropicRequesterOptions): L
           signal,
           classifyError,
           onEvent,
+          stream: config.stream !== false,
         });
       } catch (error) {
         onEvent?.({

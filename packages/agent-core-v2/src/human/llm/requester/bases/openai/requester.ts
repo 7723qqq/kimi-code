@@ -17,6 +17,7 @@ import {
   remainingContextTokens,
   resolveMaxCompletionCap,
   type FormatRequestInput,
+  type StreamParseSink,
 } from '#/llm/protocol/format';
 import { applyThinking } from '#/llm/protocol/thinking';
 import {
@@ -42,7 +43,7 @@ import type { LlmLogger } from '#/log/log';
 
 import { normalizeToolCallIdsForProvider, sanitizeToolCallId } from '../tool-call-id';
 import { getOpenAILegacyModelCapability } from './capability';
-import type { OpenAIWireMessage } from './contract';
+import type { OpenAIRawChunk, OpenAIWireMessage } from './contract';
 import {
   assembleOpenAIRequest,
   convertOpenAIError,
@@ -53,6 +54,7 @@ import {
   encodeOpenAIRequest,
   encodeOpenAIThinkHistoryKwargs,
   lowerOpenAIMessages,
+  openAICompletionToStreamChunk,
   parseOpenAIUsage,
   responseFormatToOpenAI,
   stripIgnoredSamplingParams,
@@ -242,6 +244,7 @@ interface OpenAITransport {
   readonly classifyError?: (error: unknown) => LlmRemoteErrorMessage | undefined;
   readonly onEvent?: (event: LlmRequestEvent) => void;
   readonly log?: LlmLogger;
+  readonly stream: boolean;
 }
 
 async function executeOpenAIRequest(
@@ -259,6 +262,7 @@ async function executeOpenAIRequest(
     classifyError,
     onEvent,
     log,
+    stream: streaming,
   } = transport;
   const client = resolveClient({
     model: ctx.model,
@@ -268,8 +272,11 @@ async function executeOpenAIRequest(
     ),
   });
   onEvent?.({ type: 'llm.sent' });
-  const { data: stream, response } = await client.chat.completions
-    .create(request.params, { signal })
+  const createParams = (streaming
+    ? request.params
+    : { ...request.params, stream: false }) as typeof request.params;
+  const { data, response } = await client.chat.completions
+    .create(createParams, { signal })
     .withResponse();
   onEvent?.({ type: 'llm.streaming.headers', headers: headersToRecord(response.headers) ?? {} });
   const parse = format.createStreamParser({
@@ -283,24 +290,28 @@ async function executeOpenAIRequest(
           },
   });
   let messageId: string | undefined;
+  let failed = false;
+  const sink: StreamParseSink = {
+    onDelta: (part) => onEvent?.({ type: 'llm.streaming.part', part }),
+    onFinish: (finish) => onEvent?.({ type: 'llm.streaming.finish', finish }),
+    onMessageId: (id) => {
+      if (id === messageId) return;
+      messageId = id;
+      onEvent?.({ type: 'llm.streaming.message_id', messageId: id });
+    },
+    onUsage: (usage) => onEvent?.({ type: 'llm.streaming.usage', usage }),
+    onError: (message) => {
+      failed = true;
+      onEvent?.({ type: 'llm.failed.remote', error: message });
+    },
+  };
   try {
-    for await (const chunk of stream) {
+    const chunks = streaming
+      ? (data as AsyncIterable<OpenAIRawChunk>)
+      : [openAICompletionToStreamChunk(data)];
+    for await (const chunk of chunks) {
       reasoning.observe(chunk.choices?.[0]?.delta);
-      let failed = false;
-      parse(chunk, {
-        onDelta: (part) => onEvent?.({ type: 'llm.streaming.part', part }),
-        onFinish: (finish) => onEvent?.({ type: 'llm.streaming.finish', finish }),
-        onMessageId: (id) => {
-          if (id === messageId) return;
-          messageId = id;
-          onEvent?.({ type: 'llm.streaming.message_id', messageId: id });
-        },
-        onUsage: (usage) => onEvent?.({ type: 'llm.streaming.usage', usage }),
-        onError: (message) => {
-          failed = true;
-          onEvent?.({ type: 'llm.failed.remote', error: message });
-        },
-      });
+      parse(chunk, sink);
       if (failed) {
         return;
       }
@@ -376,6 +387,7 @@ export function createOpenAIRequester(options?: OpenAIRequesterOptions): LlmRequ
           classifyError,
           onEvent,
           log: options?.log,
+          stream: config.stream !== false,
         });
       } catch (error) {
         onEvent?.({

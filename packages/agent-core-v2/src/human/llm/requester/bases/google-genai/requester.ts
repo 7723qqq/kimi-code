@@ -5,7 +5,11 @@ import type { LlmRemoteErrorMessage } from '#/llm/errors';
 import type { LlmModel } from '#/llm/model';
 import type { ProtocolBase, ProtocolRequesterOptions, TraitContext } from '#/llm/protocol/base';
 import { resolveModelConnection } from '#/llm/protocol/connection';
-import { resolveMaxCompletionCap, type FormatRequestInput } from '#/llm/protocol/format';
+import {
+  resolveMaxCompletionCap,
+  type FormatRequestInput,
+  type StreamParseSink,
+} from '#/llm/protocol/format';
 import { applyThinking } from '#/llm/protocol/thinking';
 import {
   mergeRequestHeaders,
@@ -144,13 +148,15 @@ interface GoogleGenAITransport {
   readonly signal: AbortSignal;
   readonly classifyError?: (error: unknown) => LlmRemoteErrorMessage | undefined;
   readonly onEvent?: (event: LlmRequestEvent) => void;
+  readonly stream: boolean;
 }
 
 async function executeGoogleGenAIRequest(
   request: GoogleGenAIRequestParams,
   transport: GoogleGenAITransport,
 ): Promise<void> {
-  const { connection, ctx, format, resolveClient, signal, classifyError, onEvent } = transport;
+  const { connection, ctx, format, resolveClient, signal, classifyError, onEvent, stream: streaming } =
+    transport;
   const client = resolveClient({
     model: ctx.model,
     headers: mergeRequestHeaders(
@@ -163,39 +169,51 @@ async function executeGoogleGenAIRequest(
     generateContentStream(
       params: GenerateContentParameters,
     ): Promise<AsyncIterable<Record<string, unknown>>>;
+    generateContent(params: GenerateContentParameters): Promise<Record<string, unknown>>;
   };
-  const stream = await Promise.race([
-    models.generateContentStream({
-      ...request.params,
-      config: { ...request.params.config, abortSignal: signal },
-    }),
-    abortPromise(signal),
-  ]);
+  const streamParams: GenerateContentParameters = {
+    ...request.params,
+    config: { ...request.params.config, abortSignal: signal },
+  };
+  const stream = streaming
+    ? await Promise.race([models.generateContentStream(streamParams), abortPromise(signal)])
+    : undefined;
+  const singleResponse = streaming
+    ? undefined
+    : await Promise.race([models.generateContent(streamParams), abortPromise(signal)]);
   const parse = format.createStreamParser();
   let messageId: string | undefined;
+  let failed = false;
+  const sink: StreamParseSink = {
+    onDelta: (part) => onEvent?.({ type: 'llm.streaming.part', part }),
+    onFinish: (finish) => onEvent?.({ type: 'llm.streaming.finish', finish }),
+    onMessageId: (id) => {
+      if (id === messageId) return;
+      messageId = id;
+      onEvent?.({ type: 'llm.streaming.message_id', messageId: id });
+    },
+    onUsage: (usage) => onEvent?.({ type: 'llm.streaming.usage', usage }),
+    onError: (message) => {
+      failed = true;
+      onEvent?.({ type: 'llm.failed.remote', error: message });
+    },
+  };
   try {
-    for await (const chunk of stream) {
+    if (stream !== undefined) {
+      for await (const chunk of stream) {
+        if (signal.aborted) {
+          throw createAbortException();
+        }
+        parse(chunk, sink);
+        if (failed) {
+          return;
+        }
+      }
+    } else if (singleResponse !== undefined) {
       if (signal.aborted) {
         throw createAbortException();
       }
-      let failed = false;
-      parse(chunk, {
-        onDelta: (part) => onEvent?.({ type: 'llm.streaming.part', part }),
-        onFinish: (finish) => onEvent?.({ type: 'llm.streaming.finish', finish }),
-        onMessageId: (id) => {
-          if (id === messageId) return;
-          messageId = id;
-          onEvent?.({ type: 'llm.streaming.message_id', messageId: id });
-        },
-        onUsage: (usage) => onEvent?.({ type: 'llm.streaming.usage', usage }),
-        onError: (message) => {
-          failed = true;
-          onEvent?.({ type: 'llm.failed.remote', error: message });
-        },
-      });
-      if (failed) {
-        return;
-      }
+      parse(singleResponse, sink);
     }
   } catch (error) {
     onEvent?.({
@@ -254,6 +272,7 @@ export function createGoogleGenAIRequester(options?: GoogleGenAIRequesterOptions
           signal,
           classifyError,
           onEvent,
+          stream: config.stream !== false,
         });
       } catch (error) {
         onEvent?.({
