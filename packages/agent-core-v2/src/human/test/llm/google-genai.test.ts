@@ -169,6 +169,51 @@ describe('google genai abort propagation', () => {
   });
 });
 
+describe('google-genai vertex routing fields', () => {
+  it('carries vertex project and location on the model handed to the client factory', async () => {
+    const seen: LlmModel[] = [];
+    const requester = createGoogleGenAIRequester({
+      clientFactory: ((request: { model: LlmModel }) => {
+        seen.push(request.model);
+        return {
+          models: {
+            generateContentStream: async () => ({
+              async *[Symbol.asyncIterator]() {
+                yield {
+                  candidates: [
+                    { content: { parts: [{ text: 'hi' }] }, finishReason: 'STOP' },
+                  ],
+                  usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1 },
+                };
+              },
+            }),
+          },
+        };
+      }) as never,
+    });
+
+    await requester.generate(
+      {
+        model: {
+          ...model,
+          vertexai: true,
+          vertexProject: 'proj-1',
+          vertexLocation: 'us-central1',
+        },
+      },
+      { messages },
+      { signal: new AbortController().signal },
+    );
+
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatchObject({
+      vertexai: true,
+      vertexProject: 'proj-1',
+      vertexLocation: 'us-central1',
+    });
+  });
+});
+
 describe('google-genai stream parsing', () => {
   it('counts thought tokens as output usage', () => {
     const usages: unknown[] = [];

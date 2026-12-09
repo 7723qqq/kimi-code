@@ -111,6 +111,8 @@ function createClient(
   return new GenAIClient({
     apiKey: model.apiKey,
     vertexai: vertexai ? true : undefined,
+    project: vertexai ? model.vertexProject : undefined,
+    location: vertexai ? model.vertexLocation : undefined,
     httpOptions: Object.keys(httpOptions).length > 0 ? httpOptions : undefined,
   });
 }

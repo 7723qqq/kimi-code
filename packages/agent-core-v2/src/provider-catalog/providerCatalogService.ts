@@ -930,6 +930,10 @@ function buildProtocolProviderOptions(
         options.vertexai = true;
         options.project = project;
         options.location = location;
+      } else if (provider?.type === 'vertexai') {
+        options.vertexai = true;
+        if (project !== undefined) options.project = project;
+        if (location !== undefined) options.location = location;
       }
       break;
     }
@@ -939,6 +943,7 @@ function buildProtocolProviderOptions(
         options.toolMessageConversion = provider.toolMessageConversion;
       break;
     case 'antigravity':
+      if (model.adaptiveThinking !== undefined) options.adaptiveThinking = model.adaptiveThinking;
       break;
     default: {
       const exhaustive: never = protocol;

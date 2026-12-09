@@ -1,4 +1,5 @@
-import { isAbortError, toLlmErrorMessage, toLlmTransportErrorMessage } from '@moonshot-ai/core/llm/errors';
+import { isAbortError, toLlmErrorMessage } from '@moonshot-ai/core/llm/protocol/errors';
+import { toLlmTransportErrorMessage } from '@moonshot-ai/core/llm/protocol/rules/status';
 import type { ProtocolBase } from '#/llm/protocol/base';
 import {
   type LlmRequestConfig,
@@ -7,7 +8,6 @@ import {
   type LlmRequester,
 } from '#/llm/requester/requester';
 import { createThinkingTagEventHandler } from '@moonshot-ai/core/llm/requester/thinking-tags';
-import { thinkingMetadataOf } from '@moonshot-ai/core/llm/thinking';
 import type { Message } from '@moonshot-ai/core/llm/message';
 
 import { AntigravityChatProvider, getAntigravityModelCapability } from './antigravity';
@@ -64,7 +64,9 @@ export function createAntigravityRequester(): LlmRequester {
       const provider = new AntigravityChatProvider({
         model: config.model.model,
         thinkingEffort:
-          thinkingMetadataOf(config.model)?.adaptiveThinking === true ? 'high' : undefined,
+          (config.model as { adaptiveThinking?: boolean }).adaptiveThinking === true
+            ? 'high'
+            : undefined,
       });
       try {
         const streamed = await provider.generate(

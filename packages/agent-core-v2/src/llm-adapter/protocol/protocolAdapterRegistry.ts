@@ -228,6 +228,9 @@ export class ProtocolAdapterRegistry implements IProtocolAdapterRegistry {
       offEffort: model.providerOptions?.offEffort,
       alwaysThinking: model.alwaysThinking,
       adaptiveThinking: model.providerOptions?.adaptiveThinking,
+      vertexai: model.providerOptions?.vertexai,
+      vertexProject: model.providerOptions?.project,
+      vertexLocation: model.providerOptions?.location,
     };
     return { requester, protocol: model.protocol, model: llmModel, media: route.media };
   }

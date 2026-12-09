@@ -201,6 +201,9 @@ describe('resolve gateway routes', () => {
       }),
     );
     expect(vertex.protocol).toBe('google-genai');
+    expect(vertex.model.vertexai).toBe(true);
+    expect(vertex.model.vertexProject).toBe('p');
+    expect(vertex.model.vertexLocation).toBe('l');
   });
 
   it('routes kimi+anthropic through the kimi anthropic trait with media', () => {

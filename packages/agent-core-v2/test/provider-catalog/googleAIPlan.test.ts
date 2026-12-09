@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 
 import { coreProviderRequesters, getProviderDefinition } from '#/provider-catalog/provider/provider-definition';
+import { routeFor } from '#/provider-catalog/requester';
 
 describe('google-ai-plan provider definition', () => {
   it('registers the plan requester and its per-user quota endpoint', () => {
@@ -9,6 +10,12 @@ describe('google-ai-plan provider definition', () => {
     expect(definition?.requester).toBe(coreProviderRequesters.googleAIPlan);
     expect(definition?.endpoint?.defaultBaseUrl).toBe(
       'https://generativelanguage.googleapis.com/v1beta',
+    );
+  });
+
+  it('rejects antigravity models explicitly instead of misrouting them to the openai preset', () => {
+    expect(() => routeFor({ protocol: 'antigravity', id: 'agy/model' } as never, coreProviderRequesters)).toThrow(
+      'antigravity protocol',
     );
   });
 });
