@@ -156,6 +156,17 @@ describe('detectAntigravityBinary', () => {
     const detected = detectAntigravityBinary();
     expect(detected === undefined || typeof detected === 'string').toBe(true);
   });
+
+  it('honors the AGY_PATH override', () => {
+    const previous = process.env['AGY_PATH'];
+    process.env['AGY_PATH'] = '/custom/agy-bin';
+    try {
+      expect(detectAntigravityBinary()).toBe('/custom/agy-bin');
+    } finally {
+      if (previous === undefined) delete process.env['AGY_PATH'];
+      else process.env['AGY_PATH'] = previous;
+    }
+  });
 });
 
 interface FakeAgyOptions {
@@ -523,6 +534,45 @@ describe('buildAntigravityPrompt thread decisions', () => {
     const plan = buildAntigravityPrompt([msg('user', 'only message')], 'conv-stale');
     expect(plan.useConversationId).toBeUndefined();
     expect(plan.promptText).toBe('only message');
+  });
+
+  it('includes the system prompt and unavailable host tools when rebuilding a transcript', () => {
+    const plan = buildAntigravityPrompt(
+      [msg('user', 'q1'), msg('assistant', 'a1')],
+      undefined,
+      'Be terse',
+      ['read_file', 'bash'],
+    );
+    expect(plan.promptText).toBe(
+      '[System]:\nBe terse\n\n[System]:\nHost tools are not available through this bridge and cannot be called: read_file, bash\n\n[User]:\nq1\n\n[Assistant]:\na1',
+    );
+  });
+
+  it('does not repeat the system prompt when resuming a known thread', () => {
+    const plan = buildAntigravityPrompt(
+      [msg('user', 'q1'), msg('assistant', 'a1'), msg('user', 'q2')],
+      'conv-1',
+      'Be terse',
+      ['read_file'],
+    );
+    expect(plan.promptText).toBe('q2');
+  });
+
+  it('keeps system messages and media placeholders in rebuilt transcripts', () => {
+    const systemMsg: Message = {
+      role: 'system',
+      content: [{ type: 'text', text: 'rules' }],
+    };
+    const mediaUser: Message = {
+      role: 'user',
+      content: [
+        { type: 'text', text: 'look' },
+        { type: 'image_url', imageUrl: { url: 'data:image/png;base64,AAAA' } },
+      ],
+    };
+    const plan = buildAntigravityPrompt([systemMsg, mediaUser, msg('assistant', 'seen')], undefined);
+    expect(plan.promptText).toContain('[System]:\nrules');
+    expect(plan.promptText).toContain('[image omitted: antigravity does not support images]');
   });
 
   it('returns empty prompt text when extraction finds no text', () => {
