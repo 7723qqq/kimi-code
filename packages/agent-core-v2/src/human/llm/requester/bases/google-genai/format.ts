@@ -261,6 +261,19 @@ export function createGoogleGenAIFormat(): ProtocolFormat {
         if (response === null || typeof response !== 'object') {
           return;
         }
+        const promptFeedback = response['promptFeedback'] as Record<string, unknown> | undefined;
+        const blockReason = promptFeedback?.['blockReason'];
+        if (typeof blockReason === 'string' && blockReason.length > 0) {
+          const blockMessage = promptFeedback?.['blockReasonMessage'];
+          sink.onError?.({
+            kind: 'provider',
+            message: `Google GenAI blocked the prompt: ${blockReason}${
+              typeof blockMessage === 'string' && blockMessage.length > 0 ? ` (${blockMessage})` : ''
+            }`,
+            retryable: false,
+          });
+          return;
+        }
         const rawFinish = extractChunkFinishReason(response);
         const responseId = response['responseId'];
         if (typeof responseId === 'string' && responseId.length > 0) {
@@ -296,9 +309,13 @@ function parseUsageMetadata(response: Record<string, unknown>): TokenUsage | und
     typeof usageMetadata['candidatesTokenCount'] === 'number'
       ? usageMetadata['candidatesTokenCount']
       : 0;
+  const thoughtsTokenCount =
+    typeof usageMetadata['thoughtsTokenCount'] === 'number'
+      ? usageMetadata['thoughtsTokenCount']
+      : 0;
   return {
     inputOther: Math.max(promptTokenCount - cachedContentTokenCount, 0),
-    output: candidatesTokenCount,
+    output: candidatesTokenCount + thoughtsTokenCount,
     inputCacheRead: cachedContentTokenCount,
     inputCacheCreation: 0,
     raw: usageMetadata,

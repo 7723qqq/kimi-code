@@ -463,5 +463,8 @@ function toWireMessage(message: ContextMessage, content: ContentPart[]): Message
     toolCallId: message.toolCallId,
     partial: message.partial,
     tools: message.tools,
+    ...(message.role === 'tool' && message.isError === true
+      ? { attributes: { isError: true as const } }
+      : {}),
   };
 }

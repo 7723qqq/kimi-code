@@ -3,6 +3,7 @@ import { describe, expect, it } from 'bun:test';
 import { UNKNOWN_CAPABILITY } from '#/llm/capability';
 import { createToolMessage, createUserMessage } from '#/llm/message';
 import type { LlmModel } from '#/llm/model';
+import { createGoogleGenAIFormat } from '#/llm/requester/bases/google-genai/format';
 import { createGoogleGenAIRequester } from '#/llm/requester/bases/google-genai/requester';
 import type { LlmRequestEvent } from '#/llm/requester/requester';
 
@@ -165,5 +166,56 @@ describe('google genai abort propagation', () => {
 
     controller.abort();
     expect(await settlesWithin(generate, 1000)).toBe(true);
+  });
+});
+
+describe('google-genai stream parsing', () => {
+  it('counts thought tokens as output usage', () => {
+    const usages: unknown[] = [];
+    const parse = createGoogleGenAIFormat().createStreamParser();
+    parse(
+      {
+        candidates: [],
+        usageMetadata: {
+          promptTokenCount: 100,
+          candidatesTokenCount: 20,
+          thoughtsTokenCount: 30,
+          totalTokenCount: 150,
+        },
+      },
+      {
+        onDelta: () => {},
+        onFinish: () => {},
+        onUsage: (usage) => usages.push(usage),
+      },
+    );
+    expect(usages).toEqual([
+      expect.objectContaining({ inputOther: 100, output: 50, inputCacheRead: 0 }),
+    ]);
+  });
+
+  it('fails explicitly when the prompt is blocked instead of ending silently', () => {
+    const errors: unknown[] = [];
+    let finished = false;
+    const parse = createGoogleGenAIFormat().createStreamParser();
+    parse(
+      { promptFeedback: { blockReason: 'SAFETY', blockReasonMessage: 'unsafe content' } },
+      {
+        onDelta: () => {},
+        onFinish: () => {
+          finished = true;
+        },
+        onError: (message) => errors.push(message),
+      },
+    );
+    expect(finished).toBe(false);
+    expect(errors).toEqual([
+      expect.objectContaining({
+        kind: 'provider',
+        retryable: false,
+      }),
+    ]);
+    expect((errors[0] as { message: string }).message).toContain('SAFETY');
+    expect((errors[0] as { message: string }).message).toContain('unsafe content');
   });
 });

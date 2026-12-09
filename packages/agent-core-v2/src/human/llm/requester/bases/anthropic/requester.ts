@@ -290,6 +290,7 @@ export function createAnthropicRequester(options?: AnthropicRequesterOptions): L
           format,
           resolveClient,
           signal,
+          classifyError,
           onEvent,
         });
       } catch (error) {

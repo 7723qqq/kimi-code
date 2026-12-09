@@ -525,11 +525,41 @@ describe('buildAntigravityPrompt thread decisions', () => {
     expect(plan.promptText).toBe('only message');
   });
 
-  it('degrades an empty extraction to a placeholder prompt', () => {
+  it('returns empty prompt text when extraction finds no text', () => {
     const plan = buildAntigravityPrompt(
       [{ role: 'assistant', content: [{ type: 'think', think: 'only thoughts' }], toolCalls: [] }],
       undefined,
     );
-    expect(plan.promptText).toBe('hi');
+    expect(plan.promptText).toBe('');
+  });
+});
+
+describe('createAntigravityRequester empty prompt', () => {
+  it('fails with a syntax error instead of spawning agy with a fabricated prompt', async () => {
+    const events: unknown[] = [];
+    const requester = createAntigravityRequester();
+    await requester.generate(
+      {
+        model: {
+          provider: 'antigravity',
+          model: 'gemini-3.7-flash',
+          capability: getAntigravityModelCapability(),
+        },
+      } as never,
+      {
+        messages: [
+          { role: 'assistant', content: [{ type: 'think', think: 'only thoughts' }], toolCalls: [] },
+        ],
+      } as never,
+      {
+        signal: new AbortController().signal,
+        onEvent: (event: unknown) => events.push(event),
+      } as never,
+    );
+
+    expect(events).toContainEqual(
+      expect.objectContaining({ type: 'llm.failed.syntax' }),
+    );
+    expect(events.some((event) => (event as { type?: string }).type === 'llm.done')).toBe(false);
   });
 });

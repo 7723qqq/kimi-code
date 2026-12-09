@@ -39,6 +39,7 @@ export type AnthropicWireContentBlock =
       type: 'tool_result';
       tool_use_id: string;
       content: AnthropicWireContentBlock[];
+      is_error?: boolean;
       cache_control?: { type: 'ephemeral' };
     };
 
@@ -80,4 +81,5 @@ export type AnthropicRawStreamEvent = {
   };
   message?: { id?: string; usage?: AnthropicRawUsage };
   usage?: AnthropicRawUsage;
+  error?: { type?: string; message?: string };
 };

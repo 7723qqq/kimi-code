@@ -2,7 +2,11 @@ import { randomUUID } from 'node:crypto';
 
 import type OpenAI from 'openai';
 
-import type { LlmRemoteErrorMessage } from '#/llm/errors';
+import {
+  isTransientHttpStatus,
+  toLlmStreamErrorMessage,
+  type LlmRemoteErrorMessage,
+} from '#/llm/errors';
 import { NO_FINISH, type FinishInfo } from '#/llm/finish-reason';
 import type { StreamedMessagePart, ToolDescription } from '#/llm/message';
 import type {
@@ -13,7 +17,12 @@ import type {
 import type { ResponseFormat } from '#/llm/response-format';
 import type { TokenUsage } from '#/llm/usage';
 
-import { isContextOverflowErrorCode, isOpenAIInsufficientQuotaCode } from '../openai/format';
+import {
+  isContextOverflowErrorCode,
+  isOpenAIInsufficientQuotaCode,
+  isOpenAIOverloadedErrorCode,
+  isOpenAIRateLimitErrorCode,
+} from '../openai/format';
 import { classifyDeepSeekCacheSplit } from '../openai/usage';
 import type { ResponsesInputItem } from './contract';
 import { lowerMessage } from './lower';
@@ -208,8 +217,31 @@ function errorFromOpenAIResponsesEvent(
   if (isOpenAIInsufficientQuotaCode(code)) {
     return { kind: 'quota_exhausted', message: fullMessage, retryable: false, ...statusInfo };
   }
-  if (code === 'rate_limit_exceeded' || readEmbeddedStatusCode(message) === 429) {
+  if (isOpenAIOverloadedErrorCode(code)) {
+    return { kind: 'overloaded', message: fullMessage, retryable: true, ...statusInfo };
+  }
+  const embeddedStatus = readEmbeddedStatusCode(message);
+  if (isOpenAIRateLimitErrorCode(code) || embeddedStatus === 429) {
     return { kind: 'rate_limit', message: fullMessage, retryable: true, ...statusInfo };
+  }
+  if (embeddedStatus !== undefined) {
+    return toLlmStreamErrorMessage({
+      businessCode: embeddedStatus,
+      message: fullMessage,
+      retryable: isTransientHttpStatus(embeddedStatus),
+      ...statusInfo,
+    });
+  }
+  if (code === 'invalid_api_key' || code === 'unauthorized' || code === 'authentication_error') {
+    return { kind: 'auth', message: fullMessage, retryable: false, ...statusInfo };
+  }
+  if (
+    code !== null &&
+    (code.startsWith('invalid_request') ||
+      code === 'invalid_prompt' ||
+      code === 'content_policy_violation')
+  ) {
+    return { kind: 'provider', message: fullMessage, retryable: false };
   }
   return { kind: 'provider', message: fullMessage, retryable: true };
 }

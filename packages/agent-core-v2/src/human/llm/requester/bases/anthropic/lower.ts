@@ -98,15 +98,23 @@ function documentUrlPartToAnthropic(url: string, mimeType: string): AnthropicWir
   };
 }
 
-function parseToolArguments(args: string | null): unknown {
+function parseToolArguments(args: string | null, toolName: string): unknown {
   if (args === null || args.trim() === '') {
     return {};
   }
+  let parsed: unknown;
   try {
-    return JSON.parse(args);
+    parsed = JSON.parse(args);
   } catch {
+    throw new SyntaxRequestFormatError(`Invalid tool arguments for ${toolName}`);
+  }
+  if (parsed === null) {
     return {};
   }
+  if (typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new SyntaxRequestFormatError(`Invalid tool arguments for ${toolName}`);
+  }
+  return parsed;
 }
 
 function contentPartToAnthropic(
@@ -142,7 +150,7 @@ function toolCallToAnthropic(toolCall: ToolCall): AnthropicWireContentBlock {
     type: 'tool_use',
     id: toolCall.id,
     name: toolCall.name,
-    input: parseToolArguments(toolCall.arguments),
+    input: parseToolArguments(toolCall.arguments, toolCall.name),
   };
 }
 
@@ -207,6 +215,7 @@ export function lowerMessage(
       type: 'tool_result',
       tool_use_id: message.toolCallId,
       content: blocks,
+      ...(message.attributes?.isError === true ? { is_error: true } : {}),
     });
   } else {
     const ordered =

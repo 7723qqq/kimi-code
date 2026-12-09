@@ -1,4 +1,5 @@
 import { isAbortError, toLlmErrorMessage, toLlmTransportErrorMessage } from '#/llm/errors';
+import { SyntaxRequestFormatError, toLlmSyntaxErrorMessage } from '#/llm/syntax-errors';
 import type { ProtocolBase } from '#/llm/protocol/base';
 import {
   type LlmRequestConfig,
@@ -92,6 +93,10 @@ export function createAntigravityRequester(): LlmRequester {
         });
       } catch (error) {
         remembered = undefined;
+        if (error instanceof SyntaxRequestFormatError) {
+          onEvent?.({ type: 'llm.failed.syntax', error: toLlmSyntaxErrorMessage(error) });
+          return;
+        }
         onEvent?.({
           type: 'llm.failed.remote',
           error: isAbortError(error)

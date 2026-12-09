@@ -5,6 +5,7 @@ import { createInterface } from 'node:readline';
 import { Readable } from 'node:stream';
 
 import type { ModelCapability } from '#/llm/capability';
+import { SyntaxRequestFormatError } from '#/llm/syntax-errors';
 import type { FinishReason } from '#/llm/finish-reason';
 import type { ThinkingEffort } from '#/llm/thinking';
 import type { TokenUsage } from '#/llm/usage';
@@ -230,10 +231,6 @@ export function buildAntigravityPrompt(
     promptText = parts.join('\n\n');
   }
 
-  if (promptText.trim().length === 0) {
-    promptText = 'hi';
-  }
-
   return { promptText, useConversationId };
 }
 
@@ -262,6 +259,11 @@ export class AntigravityChatProvider {
       history,
       options?.conversationId ?? this._lastConversationId,
     );
+    if (promptText.trim().length === 0) {
+      throw new SyntaxRequestFormatError(
+        'Antigravity prompt is empty: no text content could be extracted from the conversation history',
+      );
+    }
 
     const args = [
       ...(useConversationId ? ['--conversation', useConversationId] : []),
@@ -579,9 +581,6 @@ export class AntigravityChatProvider {
             if (!yieldedAnyText && finalResponseText.length > 0) {
               yieldedAnyText = true;
               yield { type: 'text', text: finalResponseText };
-            }
-            if (!yieldedAnyText) {
-              yield { type: 'text', text: finalResponseText || ' ' };
             }
             break;
           }

@@ -201,18 +201,20 @@ export function lowerMessage(
       if (part.type === 'think') {
         flushPendingParts();
         const encryptedValue = part.encrypted;
-        const summaries: { type: 'summary_text'; text: string }[] = [
-          { type: 'summary_text', text: part.think },
-        ];
+        const summaries: { type: 'summary_text'; text: string }[] = [];
+        if (part.think.length > 0) summaries.push({ type: 'summary_text', text: part.think });
         i += 1;
         while (i < n) {
           const nextPart = message.content[i];
           if (nextPart === undefined) break;
           if (nextPart.type !== 'think') break;
           if (nextPart.encrypted !== encryptedValue) break;
-          summaries.push({ type: 'summary_text', text: nextPart.think });
+          if (nextPart.think.length > 0) {
+            summaries.push({ type: 'summary_text', text: nextPart.think });
+          }
           i += 1;
         }
+        if (summaries.length === 0 && encryptedValue === undefined) continue;
         result.push({
           summary: summaries,
           type: 'reasoning',
