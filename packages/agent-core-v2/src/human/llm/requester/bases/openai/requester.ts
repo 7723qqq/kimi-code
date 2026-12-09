@@ -1,6 +1,7 @@
 import OpenAI from 'openai';
 import { assign, shake } from 'radashi';
 
+import { isUnknownCapability } from '#/llm/capability';
 import { headersToRecord, type LlmRemoteErrorMessage } from '#/llm/errors';
 import { modelKey, type LlmModel } from '#/llm/model';
 import {
@@ -31,7 +32,7 @@ import {
 } from '#/llm/requester/requester';
 import { createThinkingTagEventHandler } from '#/llm/requester/thinking-tags';
 import { getLlmDispatcher } from '#/llm/requester/timeout';
-import { toLlmSyntaxErrorMessage } from '#/llm/syntax-errors';
+import { SyntaxRequestFormatError, toLlmSyntaxErrorMessage } from '#/llm/syntax-errors';
 import {
   encodeReasoningEffortFallback,
   resolveThinkingEffortForModel,
@@ -148,6 +149,7 @@ export function prepareOpenAIRequest(
     trait?.thinking === undefined &&
     input.thinking?.effort !== 'off' &&
     kwargs['reasoning_effort'] === undefined &&
+    (ctx.model.capability.thinking === true || isUnknownCapability(ctx.model.capability)) &&
     input.messages.some((message) => message.content.some((part) => part.type === 'think'))
   ) {
     kwargs = { ...kwargs, ...encodeOpenAIThinkHistoryKwargs(ctx.model.model) };
@@ -175,8 +177,21 @@ export function prepareOpenAIRequest(
     };
   }
   kwargs = shake(assign(kwargs, input.extraParams?.openai ?? {}));
-  kwargs = stripIgnoredSamplingParams(kwargs, ignoredSamplingParamsForModel(ctx.model.model));
+  const effectiveThinkingEffort = resolveThinkingEffortForModel(
+    input.thinking?.effort,
+    undefined,
+    ctx.model,
+    trait?.strictThinkingValidation === true,
+  );
+  if (effectiveThinkingEffort !== 'off' || input.thinking?.effort === undefined) {
+    kwargs = stripIgnoredSamplingParams(kwargs, ignoredSamplingParamsForModel(ctx.model.model));
+  }
   if (input.tools.length > 0 && resolveModelFamily(ctx.model.model)?.id === 'deepseek') {
+    if (input.responseFormat !== undefined) {
+      throw new SyntaxRequestFormatError(
+        `Model '${ctx.model.model}' does not support response_format together with tools`,
+      );
+    }
     const { response_format: _preemptedByToolConstraint, ...rest } = kwargs;
     kwargs = rest;
   }

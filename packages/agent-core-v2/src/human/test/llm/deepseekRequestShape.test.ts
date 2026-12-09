@@ -188,13 +188,13 @@ describe('deepseek family output cap', () => {
 });
 
 describe('deepseek response format suppression', () => {
-  it('omits response_format when the request carries tools', () => {
-    const body = requestBody(DEEPSEEK, {
-      tools: [readFileTool],
-      responseFormat: jsonSchemaFormat,
-    });
-    expect(body.response_format).toBeUndefined();
-    expect(body.tools).toHaveLength(1);
+  it('rejects a typed response_format when the request carries tools', () => {
+    expect(() =>
+      requestBody(DEEPSEEK, {
+        tools: [readFileTool],
+        responseFormat: jsonSchemaFormat,
+      }),
+    ).toThrow('does not support response_format together with tools');
   });
 
   it('keeps response_format when the request carries no tools', () => {
@@ -245,18 +245,70 @@ describe('deepseek reasoning replay', () => {
 });
 
 describe('deepseek ignored sampling parameters', () => {
-  it('drops the parameters the family declares and keeps the rest', () => {
-    const body = requestBody(DEEPSEEK, {
-      extraParams: { temperature: 0.4, top_p: 0.9, presence_penalty: 0.2, frequency_penalty: 0.3 },
-    });
+  it('drops the parameters the family declares while thinking and keeps the rest', () => {
+    const body = prepareOpenAIRequest({
+      model: thinkingModel(DEEPSEEK, { supportEfforts: ['low', 'high'], defaultEffort: 'high' }),
+      messages: [createUserMessage('hi')],
+      tools: [],
+      thinking: { effort: 'high' },
+      extraParams: {
+        openai: { temperature: 0.4, top_p: 0.9, presence_penalty: 0.2, frequency_penalty: 0.3 },
+      },
+    }).params as unknown as Record<string, unknown>;
     expect(body.temperature).toBeUndefined();
     expect(body.presence_penalty).toBeUndefined();
     expect(body.frequency_penalty).toBeUndefined();
     expect(body.top_p).toBe(0.9);
   });
 
+  it('keeps the parameters when thinking is off', () => {
+    const body = requestBody(DEEPSEEK, {
+      thinking: { effort: 'off' },
+      extraParams: { temperature: 0.4, presence_penalty: 0.2 },
+    });
+    expect(body.temperature).toBe(0.4);
+    expect(body.presence_penalty).toBe(0.2);
+  });
+
   it('leaves a model outside the family untouched', () => {
     const body = requestBody(OTHER, { extraParams: { temperature: 0.4 } });
     expect(body.temperature).toBe(0.4);
+  });
+});
+
+describe('openai think-history effort injection', () => {
+  const history = [
+    createUserMessage('hi'),
+    createAssistantMessage([
+      { type: 'think', think: 'abc' },
+      { type: 'text', text: 'hello' },
+    ]),
+  ];
+
+  it('does not inject reasoning_effort for a known non-thinking model', () => {
+    const body = prepareOpenAIRequest({
+      model: {
+        ...modelFor(OTHER),
+        capability: {
+          image_in: true,
+          video_in: false,
+          audio_in: false,
+          thinking: false,
+          tool_use: true,
+        },
+      },
+      messages: history,
+      tools: [],
+    }).params as unknown as Record<string, unknown>;
+    expect(body.reasoning_effort).toBeUndefined();
+  });
+
+  it('keeps the heuristic for models of unknown capability', () => {
+    const body = prepareOpenAIRequest({
+      model: modelFor(OTHER),
+      messages: history,
+      tools: [],
+    }).params as unknown as Record<string, unknown>;
+    expect(body.reasoning_effort).toBe('high');
   });
 });

@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'bun:test';
 
+import { UNKNOWN_CAPABILITY } from '#/llm/capability';
 import type { LlmRemoteErrorMessage } from '#/llm/errors';
+import type { LlmModel } from '#/llm/model';
 import { createAnthropicFormat } from '#/llm/requester/bases/anthropic/format';
+import { encodeThinking } from '#/llm/requester/bases/anthropic/profile';
 
 function parseErrorEvent(error: { type?: string; message?: string }): LlmRemoteErrorMessage {
   const errors: LlmRemoteErrorMessage[] = [];
@@ -50,5 +53,25 @@ describe('anthropic stream error events', () => {
       kind: 'auth',
       retryable: false,
     });
+  });
+});
+
+describe('anthropic budget thinking encoding', () => {
+  const model: LlmModel = {
+    provider: 'anthropic',
+    model: 'claude-sonnet-4-5',
+    capability: UNKNOWN_CAPABILITY,
+  };
+
+  it('encodes a budget for a supported effort', () => {
+    expect(encodeThinking({ effort: 'low' }, model)).toEqual({
+      thinking: { type: 'enabled', budget_tokens: 1024 },
+    });
+  });
+
+  it('rejects an effort with no budget mapping instead of sending budget-less enabled thinking', () => {
+    expect(() => encodeThinking({ effort: 'max' }, model)).toThrow(
+      'does not support thinking effort',
+    );
   });
 });

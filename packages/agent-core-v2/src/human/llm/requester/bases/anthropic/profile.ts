@@ -283,13 +283,16 @@ export function encodeThinking(
     };
   }
   const budgetTokens = budgetTokensForEffort(effort);
+  if (budgetTokens === undefined) {
+    throw new ThinkingConfigError(
+      'effort-not-supported',
+      `Model '${model.model}' does not support thinking effort '${effort}'. Supported efforts: ${profile.efforts.join(', ')}.`,
+    );
+  }
   const patch: Record<string, unknown> = {
-    thinking:
-      budgetTokens === undefined
-        ? { type: 'enabled' }
-        : { type: 'enabled', budget_tokens: budgetTokens },
+    thinking: { type: 'enabled', budget_tokens: budgetTokens },
   };
-  if ((profile.supportsEffortParam || budgetTokens === undefined) && effort !== 'on') {
+  if (profile.supportsEffortParam && effort !== 'on') {
     patch['output_config'] = { effort };
   }
   return patch;
