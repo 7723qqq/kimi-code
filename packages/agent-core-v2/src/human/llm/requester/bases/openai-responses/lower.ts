@@ -121,27 +121,16 @@ function mapAudioUrlToInputItem(url: string): ResponsesInputContentItem | null {
   return null;
 }
 
-const OPENAI_RESPONSES_DEVELOPER_ROLE_MODELS = new Set([
-  'gpt-4.1',
-  'gpt-4.1-mini',
-  'gpt-4.1-nano',
-  'gpt-5-codex',
-  'o1',
-  'o1-mini',
-  'o1-pro',
-  'o3',
-  'o3-mini',
-  'o3-pro',
-  'o4-mini',
-]);
+const OPENAI_RESPONSES_DEVELOPER_ROLE_FAMILIES = ['gpt-4.1', 'gpt-5', 'o1', 'o3', 'o4-mini'] as const;
 
 function usesOpenAIResponsesDeveloperRole(modelName: string): boolean {
-  const normalized = modelName.toLowerCase();
-  if (OPENAI_RESPONSES_DEVELOPER_ROLE_MODELS.has(normalized)) return true;
-  for (const cataloguedModel of OPENAI_RESPONSES_DEVELOPER_ROLE_MODELS) {
-    if (normalized.startsWith(cataloguedModel + '-')) return true;
-  }
-  return false;
+  const normalized = modelName.toLowerCase().split('/').at(-1) ?? modelName.toLowerCase();
+  return OPENAI_RESPONSES_DEVELOPER_ROLE_FAMILIES.some(
+    (family) =>
+      normalized === family ||
+      normalized.startsWith(`${family}-`) ||
+      normalized.startsWith(`${family}.`),
+  );
 }
 
 export interface OpenAIResponsesLowerContext {

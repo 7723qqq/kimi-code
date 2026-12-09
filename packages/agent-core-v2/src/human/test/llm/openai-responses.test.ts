@@ -69,6 +69,97 @@ describe('openai-responses stream error classification', () => {
   });
 });
 
+describe('openai-responses done reconciliation', () => {
+  function collect(events: readonly Record<string, unknown>[]): {
+    texts: string[];
+    thinks: string[];
+    errors: LlmRemoteErrorMessage[];
+  } {
+    const texts: string[] = [];
+    const thinks: string[] = [];
+    const errors: LlmRemoteErrorMessage[] = [];
+    const parse = createOpenAIResponsesFormat().createStreamParser();
+    for (const event of events) {
+      parse(event, {
+        onDelta: (part) => {
+          if (part.type === 'text') texts.push(part.text);
+          if (part.type === 'think') thinks.push(part.think);
+        },
+        onFinish: () => {},
+        onError: (message) => errors.push(message),
+      });
+    }
+    return { texts, thinks, errors };
+  }
+
+  it('emits only the missing suffix when output_text.done repeats streamed text', () => {
+    const { texts } = collect([
+      { type: 'response.output_text.delta', item_id: 'msg1', output_index: 0, delta: 'Hel' },
+      { type: 'response.output_text.done', item_id: 'msg1', output_index: 0, text: 'Hello' },
+    ]);
+    expect(texts).toEqual(['Hel', 'lo']);
+  });
+
+  it('emits the full text when a gateway sends only the done event', () => {
+    const { texts } = collect([
+      { type: 'response.output_text.done', item_id: 'msg1', output_index: 0, text: 'full text' },
+    ]);
+    expect(texts).toEqual(['full text']);
+  });
+
+  it('does not duplicate text when the done payload diverges from streamed deltas', () => {
+    const { texts } = collect([
+      { type: 'response.output_text.delta', item_id: 'msg1', output_index: 0, delta: 'Hel' },
+      { type: 'response.output_text.done', item_id: 'msg1', output_index: 0, text: 'XYZ' },
+    ]);
+    expect(texts).toEqual(['Hel']);
+  });
+
+  it('reconciles reasoning summary done text against deltas', () => {
+    const { thinks } = collect([
+      { type: 'response.reasoning_summary_part.added', item_id: 'rs1', output_index: 0 },
+      {
+        type: 'response.reasoning_summary_text.delta',
+        item_id: 'rs1',
+        output_index: 0,
+        summary_index: 0,
+        delta: 'abc',
+      },
+      {
+        type: 'response.reasoning_summary_text.done',
+        item_id: 'rs1',
+        output_index: 0,
+        summary_index: 0,
+        text: 'abcdef',
+      },
+    ]);
+    expect(thinks.join('')).toBe('abcdef');
+  });
+
+  it('surfaces malformed events through onError instead of throwing', () => {
+    const { errors } = collect([{ type: 'response.output_text.delta', item_id: 'msg1' }]);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatchObject({ kind: 'provider', retryable: false });
+  });
+});
+
+describe('openai-responses developer role', () => {
+  const systemMessage: Message = {
+    role: 'system',
+    content: [{ type: 'text', text: 'be terse' }],
+  };
+
+  it('uses developer for the gpt-5 family', () => {
+    const items = lowerMessage(systemMessage, { modelName: 'gpt-5.1-codex', extractText: false });
+    expect(items[0]).toMatchObject({ role: 'developer' });
+  });
+
+  it('keeps system for models outside the developer families', () => {
+    const items = lowerMessage(systemMessage, { modelName: 'gpt-4o', extractText: false });
+    expect(items[0]).toMatchObject({ role: 'system' });
+  });
+});
+
 describe('openai-responses reasoning lowering', () => {
   const lower = (message: Message) =>
     lowerMessage(message, { modelName: 'gpt-5', extractText: false });

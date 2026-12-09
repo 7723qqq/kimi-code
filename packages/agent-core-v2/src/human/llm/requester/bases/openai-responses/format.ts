@@ -12,6 +12,7 @@ import type { StreamedMessagePart, ToolDescription } from '#/llm/message';
 import type {
   FormatRequestInput,
   ProtocolFormat,
+  StreamParseSink,
   StreamParserOptions,
 } from '#/llm/protocol/format';
 import type { ResponseFormat } from '#/llm/response-format';
@@ -45,6 +46,7 @@ export function responseFormatToResponsesText(format: ResponseFormat): RawObject
 type ResponseOutputItemView =
   | {
       type: 'message';
+      itemId?: string;
       content: RawObject[];
     }
   | {
@@ -56,6 +58,7 @@ type ResponseOutputItemView =
     }
   | {
       type: 'reasoning';
+      itemId?: string;
       encryptedContent?: string;
       summary: RawObject[];
     }
@@ -134,6 +137,7 @@ function readResponseOutputItem(value: unknown, context: string): ResponseOutput
   if (type === 'message') {
     return {
       type,
+      itemId: readStringField(item, 'id'),
       content: readObjectArrayField(item, 'content') ?? [],
     };
   }
@@ -151,6 +155,7 @@ function readResponseOutputItem(value: unknown, context: string): ResponseOutput
   if (type === 'reasoning') {
     return {
       type,
+      itemId: readStringField(item, 'id'),
       encryptedContent: readStringField(item, 'encrypted_content'),
       summary: readObjectArrayField(item, 'summary') ?? [],
     };
@@ -552,7 +557,24 @@ export function createOpenAIResponsesFormat(): ProtocolFormat {
         return [{ type: 'tool_call_part', argumentsPart: suffix, index: streamIndex }];
       };
 
-      return (chunk, sink) => {
+      const textByChannel = new Map<string, string>();
+      const channelKey = (
+        itemId: string | undefined,
+        outputIndex: number | undefined,
+        channel: string,
+      ): string =>
+        `${itemId ?? (outputIndex !== undefined ? `idx:${outputIndex}` : '__default__')}:${channel}`;
+      const appendChannelText = (key: string, delta: string): void => {
+        textByChannel.set(key, (textByChannel.get(key) ?? '') + delta);
+      };
+      const finalChannelSuffix = (key: string, finalText: string): string => {
+        const accumulated = textByChannel.get(key) ?? '';
+        if (!finalText.startsWith(accumulated)) return '';
+        textByChannel.set(key, finalText);
+        return finalText.slice(accumulated.length);
+      };
+
+      const parseEvent = (chunk: unknown, sink: StreamParseSink): void => {
         const event = asRawObject(chunk);
         if (event === null) {
           return;
@@ -578,9 +600,30 @@ export function createOpenAIResponsesFormat(): ProtocolFormat {
         }
 
         switch (type) {
-          case 'response.output_text.delta':
-            sink.onDelta({ type: 'text', text: requireStringField(event, 'delta', type) });
+          case 'response.output_text.delta': {
+            const delta = requireStringField(event, 'delta', type);
+            appendChannelText(
+              channelKey(readStringField(event, 'item_id'), readNumberField(event, 'output_index'), 'text'),
+              delta,
+            );
+            sink.onDelta({ type: 'text', text: delta });
             return;
+          }
+          case 'response.output_text.done': {
+            const finalText = readStringField(event, 'text');
+            if (finalText !== undefined) {
+              const suffix = finalChannelSuffix(
+                channelKey(
+                  readStringField(event, 'item_id'),
+                  readNumberField(event, 'output_index'),
+                  'text',
+                ),
+                finalText,
+              );
+              if (suffix.length > 0) sink.onDelta({ type: 'text', text: suffix });
+            }
+            return;
+          }
           case 'response.output_item.added': {
             const item = readResponseOutputItem(event['item'], `${type}.item`);
             const outputIndex = readNumberField(event, 'output_index');
@@ -602,7 +645,27 @@ export function createOpenAIResponsesFormat(): ProtocolFormat {
             const item = readResponseOutputItem(event['item'], `${type}.item`);
             const outputIndex = readNumberField(event, 'output_index');
             if (item.type === 'reasoning') {
+              for (const [summaryIndex, summaryPart] of item.summary.entries()) {
+                const summaryText = readStringField(summaryPart, 'text');
+                if (summaryText === undefined) continue;
+                const suffix = finalChannelSuffix(
+                  channelKey(item.itemId, outputIndex, `summary:${summaryIndex}`),
+                  summaryText,
+                );
+                if (suffix.length > 0) sink.onDelta({ type: 'think', think: suffix });
+              }
               sink.onDelta({ type: 'think', think: '', encrypted: item.encryptedContent });
+              return;
+            }
+            if (item.type === 'message') {
+              const finalText = item.content
+                .map((part) => readStringField(part, 'text') ?? '')
+                .join('');
+              const suffix = finalChannelSuffix(
+                channelKey(item.itemId, outputIndex, 'text'),
+                finalText,
+              );
+              if (suffix.length > 0) sink.onDelta({ type: 'text', text: suffix });
               return;
             }
             if (item.type === 'function_call' && typeof item.arguments === 'string') {
@@ -637,10 +700,62 @@ export function createOpenAIResponsesFormat(): ProtocolFormat {
           case 'response.reasoning_summary_part.added':
             sink.onDelta({ type: 'think', think: '' });
             return;
-          case 'response.reasoning_summary_text.delta':
-          case 'response.reasoning_text.delta':
-            sink.onDelta({ type: 'think', think: requireStringField(event, 'delta', type) });
+          case 'response.reasoning_summary_text.delta': {
+            const delta = requireStringField(event, 'delta', type);
+            appendChannelText(
+              channelKey(
+                readStringField(event, 'item_id'),
+                readNumberField(event, 'output_index'),
+                `summary:${readNumberField(event, 'summary_index') ?? 0}`,
+              ),
+              delta,
+            );
+            sink.onDelta({ type: 'think', think: delta });
             return;
+          }
+          case 'response.reasoning_summary_text.done': {
+            const finalText = readStringField(event, 'text');
+            if (finalText !== undefined) {
+              const suffix = finalChannelSuffix(
+                channelKey(
+                  readStringField(event, 'item_id'),
+                  readNumberField(event, 'output_index'),
+                  `summary:${readNumberField(event, 'summary_index') ?? 0}`,
+                ),
+                finalText,
+              );
+              if (suffix.length > 0) sink.onDelta({ type: 'think', think: suffix });
+            }
+            return;
+          }
+          case 'response.reasoning_text.delta': {
+            const delta = requireStringField(event, 'delta', type);
+            appendChannelText(
+              channelKey(
+                readStringField(event, 'item_id'),
+                readNumberField(event, 'output_index'),
+                'reasoning-text',
+              ),
+              delta,
+            );
+            sink.onDelta({ type: 'think', think: delta });
+            return;
+          }
+          case 'response.reasoning_text.done': {
+            const finalText = readStringField(event, 'text');
+            if (finalText !== undefined) {
+              const suffix = finalChannelSuffix(
+                channelKey(
+                  readStringField(event, 'item_id'),
+                  readNumberField(event, 'output_index'),
+                  'reasoning-text',
+                ),
+                finalText,
+              );
+              if (suffix.length > 0) sink.onDelta({ type: 'think', think: suffix });
+            }
+            return;
+          }
           case 'response.completed':
           case 'response.incomplete': {
             const response = readObjectField(event, 'response');
@@ -695,6 +810,18 @@ export function createOpenAIResponsesFormat(): ProtocolFormat {
           }
           default:
             return;
+        }
+      };
+
+      return (chunk, sink) => {
+        try {
+          parseEvent(chunk, sink);
+        } catch (error) {
+          sink.onError?.({
+            kind: 'provider',
+            message: error instanceof Error ? error.message : String(error),
+            retryable: false,
+          });
         }
       };
     },
