@@ -34,6 +34,7 @@ import { createProvider } from '#/llm/provider/definition';
 import {
   anthropicProvider,
   googleGenAIConnection,
+  googleProvider,
   openaiProvider,
 } from '#/llm/provider/providers/standard';
 import { createAnthropicRequester } from '#/llm/requester/bases/anthropic/requester';
@@ -358,10 +359,35 @@ describe('capability', () => {
     const thinkingVision = anthropicProvider.resolveModel('claude-sonnet-4-20250514').capability;
     expect(thinkingVision.thinking).toBe(true);
     expect(thinkingVision.image_in).toBe(true);
+    expect(thinkingVision.pdf_in).toBe(true);
     const legacyVision = anthropicProvider.resolveModel('claude-3-haiku').capability;
     expect(legacyVision.image_in).toBe(true);
     expect(legacyVision.thinking).toBe(false);
+    expect(legacyVision.pdf_in).toBe(true);
     expect(isUnknownCapability(anthropicProvider.resolveModel('no-such-model').capability)).toBe(
+      true,
+    );
+    expect(anthropicProvider.resolveModel('claude-sonnet-5').capability.thinking).toBe(true);
+    expect(
+      anthropicProvider.resolveModel('us.anthropic.claude-opus-4-5-20251101-v1:0').capability
+        .thinking,
+    ).toBe(true);
+    expect(anthropicProvider.resolveModel('claude-mythos-5').capability.thinking).toBe(true);
+
+    const gpt5 = openaiProvider.resolveModel('gpt-5').capability;
+    expect(gpt5.thinking).toBe(true);
+    expect(gpt5.image_in).toBe(true);
+    expect(gpt5.pdf_in).toBe(true);
+    expect(openaiProvider.resolveModel('gpt-5.1-codex').capability.thinking).toBe(true);
+    expect(openaiProvider.resolveModel('chatgpt-4o-latest').capability.image_in).toBe(true);
+    expect(openaiProvider.resolveModel('chatgpt-4o-latest').capability.pdf_in).toBe(true);
+
+    const gemini3 = googleProvider.resolveModel('gemini-3.1-pro-preview').capability;
+    expect(gemini3.thinking).toBe(true);
+    expect(gemini3.pdf_in).toBe(true);
+    expect(googleProvider.resolveModel('gemini-4-flash').capability.thinking).toBe(true);
+    expect(googleProvider.resolveModel('gemini-2.5-flash').capability.pdf_in).toBe(true);
+    expect(isUnknownCapability(googleProvider.resolveModel('gemini-2.0-thing').capability)).toBe(
       true,
     );
 

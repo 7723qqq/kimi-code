@@ -1,6 +1,8 @@
 import {
   hasModelPrefix,
+  isOpenAIGpt5Model,
   isOpenAIReasoningModel,
+  OPENAI_GPT5_CAPABILITY,
   OPENAI_REASONING_CAPABILITY,
   OPENAI_VISION_TOOL_CAPABILITY,
   OPENAI_VISION_TOOL_PREFIXES,
@@ -10,6 +12,9 @@ export function getOpenAIResponsesModelCapability(modelName: string) {
   const normalized = modelName.toLowerCase();
   if (isOpenAIReasoningModel(normalized)) {
     return OPENAI_REASONING_CAPABILITY;
+  }
+  if (isOpenAIGpt5Model(normalized)) {
+    return OPENAI_GPT5_CAPABILITY;
   }
   if (hasModelPrefix(normalized, OPENAI_VISION_TOOL_PREFIXES)) {
     return OPENAI_VISION_TOOL_CAPABILITY;
