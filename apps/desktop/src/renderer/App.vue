@@ -57,6 +57,7 @@ import GlobalFeedbackDialog from './components/feedback/GlobalFeedbackDialog.vue
 import Msys2PromptDialog from './components/dialogs/Msys2PromptDialog.vue';
 import { useMsys2Prompt } from './composables/useMsys2Prompt';
 import { DesktopFeedbackKey, useDesktopFeedback, type GlobalFeedbackTarget } from './composables/useDesktopFeedback';
+import { useSessionBusyLongtasks } from './composables/useSessionBusyLongtasks';
 import type { AppHelloWorldRunItemId, AppHelloWorldStage, SuperAgentSocketConnection } from '@moonshot-ai/app-core/api';
 import { copyTextToClipboard, normalizeSlashAlias, SLASH_COMMANDS } from '@moonshot-ai/app-core/lib';
 import MobileSwitcherSheet from './components/mobile/MobileSwitcherSheet.vue';
@@ -483,6 +484,8 @@ setUpgradeRegionProbe(() => client.getOAuthRegion());
 function refreshUpgradeRegion(): void {
   void resolveUpgradeRegion(() => client.getOAuthRegion());
 }
+
+useSessionBusyLongtasks();
 
 onMounted(() => {
   offAuthRequired = onAuthRequired(() => {
