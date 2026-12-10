@@ -744,6 +744,7 @@
   ],
   "patchedDependencies": {
     "markstream-vue@2.0.19": "patches/markstream-vue@2.0.19.patch",
+    "chokidar@4.0.3": "patches/chokidar@4.0.3.patch",
   },
   "overrides": {
     "@babel/core": ">=7.29.6",

@@ -11,7 +11,7 @@
  */
 
 import { homedir } from 'node:os';
-import { relative } from 'node:path';
+import { relative, sep } from 'node:path';
 
 import { effectiveModelAlias } from '@moonshot-ai/kimi-code-sdk';
 import type { Component, TuiMouseEvent, TuiMouseEventResult } from '@moonshot-ai/pi-tui';
@@ -241,11 +241,11 @@ function formatWorktreeCwd(
   cwd: string,
   colors: ColorPalette,
 ): string {
-  const subdir = relative(worktree.root, cwd).replaceAll('\\', '/');
+  const subdir = relative(worktree.root, cwd);
   const label = `${chalk.hex(colors.textDim)(t('tui.chrome.footer.worktree'))} ${chalk.hex(colors.accent)(worktree.name)}`;
   const outside =
     subdir === '' || subdir === '..' || subdir.startsWith('../') || subdir.startsWith('..\\');
-  return outside ? label : `${label}${chalk.hex(colors.textDim)(`/${subdir}`)}`;
+  return outside ? label : `${label}${chalk.hex(colors.textDim)(`${sep}${subdir}`)}`;
 }
 
 export function formatFooterGitBadge(status: GitStatus, colors: ColorPalette): string {

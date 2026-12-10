@@ -1,16 +1,6 @@
-# 在隔离的环境里写测试
 
-测试配置加载、文件读写或消息格式时，可以单独导入 `@moonshot-ai/testkit/fixtures`。Bun 用例通过 `@moonshot-ai/testkit/bun` 的 `homeFixtures()` 获取独立目录。需要启动引擎、发送 prompt 时，使用[已有的 KAP 场景夹具](kap-scenarios.md)。
-
-## 给每个用例独立的配置和工作区
-
-下面是可以放进 `packages/testkit/test/` 的完整 Bun 测试文件。它写入真实的 TOML 文件，并检查读取方会看到的权限配置。
-
-```ts
-import { readFile } from 'node:fs/promises';
-
-import { writeKimiConfig } from '@moonshot-ai/testkit/fixtures';
-import { homeFixtures, homeTest } from '@moonshot-ai/testkit/bun';
+产品交给系统 shell 执行的命令（hook 的 `command`、状态栏命令等）在 Windows 上由 cmd.exe 执行，cmd.exe 不认 `\` 转义，`node -e ${JSON.stringify(source)}` 这样拼出的命令会把源码里的 `\n`、引号和 `&`、`%`、`>` 改掉。这类命令用 `nodeShellCommand(source)` 生成：它把源码按 base64 嵌进 `eval(...)`，以当前测试运行时的可执行文件路径启动，sh 与 cmd.exe 下跑的是同一段代码；本 fork 的测试运行在 Bun 下，启动的是 Bun 而非按名启动 Node。要传给脚本的路径直接用 `JSON.stringify(path)` 写进源码。[进程夹具](../src/fixtures/process.ts)
+ures, homeTest } from '@moonshot-ai/testkit/bun';
 import { expect } from 'bun:test';
 
 const test = homeTest(homeFixtures());
@@ -59,3 +49,5 @@ test('writes manual permissions to the test config', async ({ testHome }) => {
 比较一组帧或多个快照时，在**同一个测试**里复用 `createNormalizer({ idKeys: ['session_id'], paths: { '<workspace>': testHome.workspace } })` 返回的函数。它按首次出现的顺序为 ID 编号，所以同一个会话在前后两份数据里仍对应同一个标记。`paths` 的键是要显示的占位符，值是测试机上的实际路径。单份数据可以直接调用 `normalize(value, options)`。如果要验证两个真实 ID 是否相同，直接比较原始值即可。[快照规范化用例](../test/fixtures.test.ts)
 
 构造图片输入时，`dataUrl('image/png', solidPng(2, 2))` 可以生成完整的 PNG。需要区分损坏的 Base64 和无法解码的图片时，从 `BROKEN_DATA_URLS` 选择对应样本。`mp4Header()` 只构造 MP4 的文件类型头，适合格式识别测试。[媒体样本](../src/fixtures/media.ts)
+
+产品交给系统 shell 执行的命令（hook 的 `command`、状态栏命令等）在 Windows 上由 cmd.exe 执行，cmd.exe 不认 `\` 转义，`node -e ${JSON.stringify(source)}` 这样拼出的命令会把源码里的 `\n`、引号和 `&`、`%`、`>` 改掉。这类命令用 `nodeShellCommand(source)` 生成：它把源码按 base64 嵌进 `eval(...)`，以当前测试运行时的可执行文件路径启动，sh 与 cmd.exe 下跑的是同一段代码；本 fork 的测试运行在 Bun 下，启动的是 Bun 而非按名启动 Node。要传给脚本的路径直接用 `JSON.stringify(path)` 写进源码。[进程夹具](../src/fixtures/process.ts)

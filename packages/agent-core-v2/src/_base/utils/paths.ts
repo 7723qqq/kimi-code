@@ -30,6 +30,10 @@ export function canonicalPath(cwd: string): string {
   return nodePath.resolve(cwd).replaceAll('\\', '/');
 }
 
+export function resolveProjectDir(cwd: string): string {
+  return isWindowsAbsolutePath(cwd) ? nodePath.win32.resolve(cwd).replaceAll('\\', '/') : resolve(cwd);
+}
+
 export function canonicalProjectRoot(cwd: string): string {
   const resolved = canonicalPath(cwd);
   return workspaceRootKey(resolved) || resolved;

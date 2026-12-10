@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { execSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { request as httpRequest } from 'node:http';
 import { existsSync, realpathSync } from 'node:fs';
@@ -24,6 +24,7 @@ import { startFakeMcpHttpServer } from '#/fixtures/mcp-http';
 import { BROKEN_DATA_URLS, dataUrl, mp4Header, ONE_PIXEL_PNG_BASE64, solidPng } from '#/fixtures/media';
 import { installNetworkGuard, isLoopback, tcpTargetOf } from '#/fixtures/network';
 import { createNormalizer, normalize } from '#/fixtures/normalize';
+import { nodeShellCommand } from '#/fixtures/process';
 import { deferred, gate, until, waitForEvent } from '#/fixtures/wait';
 
 async function expectRejection(promise: Promise<unknown>, predicate: (error: unknown) => boolean): Promise<void> {
@@ -544,6 +545,14 @@ function closed(client: Client): Promise<void> {
     client.onclose = resolve;
   });
 }
+
+describe('nodeShellCommand', () => {
+  it('runs the source unchanged through the platform shell, escapes and shell metacharacters included', () => {
+    const source = 'process.stdout.write(JSON.stringify(["a\\nb", "say \\"hi\\"", "50% & $HOME > `x` | %PATH%"]))';
+    const output = execSync(nodeShellCommand(source), { encoding: 'utf8' });
+    expect(JSON.parse(output)).toEqual(['a\nb', 'say "hi"', '50% & $HOME > `x` | %PATH%']);
+  });
+});
 
 function get(url: string): Promise<string> {
   return new Promise((resolve, reject) => {

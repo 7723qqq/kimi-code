@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, jest, onTestFinished } from 'bun:test';
+import { join } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 
 import type { ModelAlias } from '@moonshot-ai/kimi-code-sdk';
@@ -717,12 +718,12 @@ describe('FooterComponent worktree location', () => {
   it('appends the path below the worktree root including dot-prefixed subdirectories', () => {
     const footer = footerAt({ workDir: `${worktree.root}/packages/foo`, worktree }, statusOn('feat/login'));
     expect(stripVTControlCharacters(firstLine(footer))).toContain(
-      'worktree fix-login/packages/foo  feat/login [+3 -1]',
+      `worktree ${join('fix-login', 'packages', 'foo')}  feat/login [+3 -1]`,
     );
 
     const dotdot = footerAt({ workDir: `${worktree.root}/..cache`, worktree }, statusOn('feat/login'));
     expect(stripVTControlCharacters(firstLine(dotdot))).toContain(
-      'worktree fix-login/..cache  feat/login [+3 -1]',
+      `worktree ${join('fix-login', '..cache')}  feat/login [+3 -1]`,
     );
   });
 

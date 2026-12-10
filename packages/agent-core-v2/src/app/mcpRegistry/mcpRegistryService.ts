@@ -1,5 +1,5 @@
 import { ScopeActivation, registerScopedService } from "#/_base/di/scope";
-import { canonicalProjectRoot } from "#/_base/utils/paths";
+import { resolveProjectDir } from "#/_base/utils/paths";
 import { IBootstrapService } from "#/app/bootstrap/bootstrap";
 import { loadMcpServersDetailed, mergeMcpServerEntries } from "#/app/mcpConfig/configLoader";
 import { IMcpConfigStore } from "#/app/mcpConfig/configStore";
@@ -31,7 +31,7 @@ export class McpRegistryService implements IMcpRegistryService {
     const out: McpRegistryEntry[] = [];
     const policy = this.managedPolicy?.policy.mcp ?? {};
     const managedPath = this.managedPolicy?.mcpPath;
-    const dir = query.cwd === undefined ? undefined : await this.trustedProjectDir(canonicalProjectRoot(query.cwd));
+    const dir = query.cwd === undefined ? undefined : await this.trustedProjectDir(resolveProjectDir(query.cwd));
 
     if (dir === undefined) {
       const userServers: Record<string, McpServerConfig> = {};

@@ -57,6 +57,7 @@ export {
 } from '#/fixtures/network';
 export {
   killProcessTree,
+  nodeShellCommand,
   readNetworkViolations,
   TestProcess,
   type NodeCommand,

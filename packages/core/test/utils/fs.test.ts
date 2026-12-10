@@ -1,87 +1,173 @@
-import { existsSync, readFileSync } from 'node:fs';
-import * as fsPromises from 'node:fs/promises';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
+import * as nodeFsPromises from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, describe, expect, it, spyOn } from 'bun:test';
+const realExports = { ...nodeFsPromises };
 
-import { atomicWrite, atomicWriteStream } from '#/utils/fs';
-
-const directories: string[] = [];
-
-async function temporaryDirectory(): Promise<string> {
-  const directory = await mkdtemp(join(tmpdir(), 'core-fs-'));
-  directories.push(directory);
-  return directory;
+interface RenameState {
+  calls: Array<readonly [string, string]>;
+  unlinkCalls: string[];
+  failQueue: string[];
+  alwaysFailCode: string | undefined;
+  failUntilUnlink: boolean;
+  unlinked: boolean;
 }
 
-afterEach(async () => {
-  await Promise.all(directories.splice(0).map(async (directory) => {
-    await rm(directory, { recursive: true, force: true });
-  }));
+const state: RenameState = {
+  calls: [],
+  unlinkCalls: [],
+  failQueue: [],
+  alwaysFailCode: undefined,
+  failUntilUnlink: false,
+  unlinked: false,
+};
+
+function failure(code: string): NodeJS.ErrnoException {
+  return Object.assign(new Error(`${code}: rename failed`), { code });
+}
+
+type RenameFn = (source: string, target: string) => Promise<void>;
+
+const realRename = realExports.rename as RenameFn;
+const realUnlink = realExports.unlink as (path: string) => Promise<void>;
+
+void mock.module('node:fs/promises', () => ({
+  ...realExports,
+  rename: async (source: unknown, target: unknown) => {
+    state.calls.push([String(source), String(target)]);
+    if (state.alwaysFailCode !== undefined) throw failure(state.alwaysFailCode);
+    if (state.failUntilUnlink && !state.unlinked) throw failure('EACCES');
+    const queued = state.failQueue.shift();
+    if (queued !== undefined) throw failure(queued);
+    return realRename(source as string, target as string);
+  },
+  unlink: async (path: unknown) => {
+    state.unlinkCalls.push(String(path));
+    state.unlinked = true;
+    return realUnlink(path as string);
+  },
+}));
+
+const { atomicWrite, forceReplaceFile, replaceFile } = await import('#/utils/fs');
+
+const platformDescriptor = Object.getOwnPropertyDescriptor(process, 'platform');
+
+function onPlatform(platform: NodeJS.Platform): void {
+  Object.defineProperty(process, 'platform', { value: platform, configurable: true });
+}
+
+beforeEach(() => {
+  state.calls = [];
+  state.unlinkCalls = [];
+  state.failQueue = [];
+  state.alwaysFailCode = undefined;
+  state.failUntilUnlink = false;
+  state.unlinked = false;
 });
 
-async function* singleChunk(text: string): AsyncGenerator<Uint8Array> {
-  yield new TextEncoder().encode(text);
-}
+afterEach(() => {
+  if (platformDescriptor !== undefined) {
+    Object.defineProperty(process, 'platform', platformDescriptor);
+  }
+});
 
-describe('atomicWrite', () => {
-  it('replaces an existing destination without unlinking it first', async () => {
-    const directory = await temporaryDirectory();
-    const target = join(directory, 'target.txt');
-    await writeFile(target, 'old');
+describe('atomicWrite on Windows', () => {
+  let dir: string;
+  let target: string;
 
-    const originalRename = fsPromises.rename;
-    const observations: { readonly existedAtRename: boolean; readonly unlinkedDestination: boolean }[] = [];
-    const rename = spyOn(fsPromises, 'rename');
-    const unlink = spyOn(fsPromises, 'unlink');
-    try {
-      rename.mockImplementation(async (from, to) => {
-        observations.push({
-          existedAtRename: existsSync(String(to)),
-          unlinkedDestination: unlink.mock.calls.some(([path]) => String(path) === String(to)),
-        });
-        await originalRename(from, to);
-      });
-      await atomicWrite(target, 'new');
-    } finally {
-      rename.mockRestore();
-      unlink.mockRestore();
-    }
-
-    expect(readFileSync(target, 'utf8')).toBe('new');
-    expect(observations).toHaveLength(1);
-    expect(observations[0]?.existedAtRename).toBe(true);
-    expect(observations[0]?.unlinkedDestination).toBe(false);
+  beforeEach(async () => {
+    dir = await realExports.mkdtemp(join(tmpdir(), 'atomic-write-'));
+    target = join(dir, 'state.json');
+    await realExports.writeFile(target, 'old');
   });
 
-  it('replaces an existing destination through the stream writer without unlinking it first', async () => {
-    const directory = await temporaryDirectory();
-    const target = join(directory, 'stream.txt');
-    await writeFile(target, 'old');
+  afterEach(async () => {
+    await realExports.rm(dir, { recursive: true, force: true });
+  });
 
-    const originalRename = fsPromises.rename;
-    const observations: { readonly existedAtRename: boolean; readonly unlinkedDestination: boolean }[] = [];
-    const rename = spyOn(fsPromises, 'rename');
-    const unlink = spyOn(fsPromises, 'unlink');
+  it('replaces an existing file without removing it first', async () => {
+    onPlatform('win32');
+
+    await atomicWrite(target, 'new');
+
+    expect(await realExports.readFile(target, 'utf8')).toBe('new');
+    expect(state.unlinkCalls).not.toContain(target);
+  });
+
+  it('waits for a reader that blocks the replace instead of removing the file', async () => {
+    onPlatform('win32');
+    state.failQueue = ['EPERM', 'EBUSY'];
+
+    await atomicWrite(target, 'new');
+
+    expect(await realExports.readFile(target, 'utf8')).toBe('new');
+    expect(state.calls).toHaveLength(3);
+    expect(state.unlinkCalls).not.toContain(target);
+  });
+});
+
+describe('replaceFile', () => {
+  it('gives up on a reader that keeps blocking the replace on Windows and leaves the target in place', async () => {
+    onPlatform('win32');
+    state.alwaysFailCode = 'EACCES';
+
+    await expect(replaceFile('state.json.tmp', 'state.json')).rejects.toMatchObject({ code: 'EACCES' });
+
+    expect(state.calls).toHaveLength(100);
+    expect(state.unlinkCalls).toEqual([]);
+  });
+
+  it('reports a replace that fails for another reason at once', async () => {
+    onPlatform('win32');
+    state.failQueue = ['EXDEV'];
+
+    await expect(replaceFile('state.json.tmp', 'state.json')).rejects.toMatchObject({ code: 'EXDEV' });
+
+    expect(state.calls).toHaveLength(1);
+    expect(state.unlinkCalls).toEqual([]);
+  });
+
+  it('reports a blocked replace at once outside Windows', async () => {
+    onPlatform('linux');
+    state.failQueue = ['EPERM'];
+
+    await expect(replaceFile('state.json.tmp', 'state.json')).rejects.toMatchObject({ code: 'EPERM' });
+
+    expect(state.calls).toHaveLength(1);
+    expect(state.unlinkCalls).toEqual([]);
+  });
+});
+
+describe('forceReplaceFile', () => {
+  it('removes and replaces the target only once a reader has blocked every retry on Windows', async () => {
+    onPlatform('win32');
+    state.failUntilUnlink = true;
+
+    const dir = await realExports.mkdtemp(join(tmpdir(), 'force-replace-'));
     try {
-      rename.mockImplementation(async (from, to) => {
-        observations.push({
-          existedAtRename: existsSync(String(to)),
-          unlinkedDestination: unlink.mock.calls.some(([path]) => String(path) === String(to)),
-        });
-        await originalRename(from, to);
-      });
-      await atomicWriteStream(target, singleChunk('new'));
-    } finally {
-      rename.mockRestore();
-      unlink.mockRestore();
-    }
+      const source = join(dir, 'state.json.tmp');
+      const target = join(dir, 'state.json');
+      await realExports.writeFile(target, 'old');
+      await realExports.writeFile(source, 'new');
 
-    expect(readFileSync(target, 'utf8')).toBe('new');
-    expect(observations).toHaveLength(1);
-    expect(observations[0]?.existedAtRename).toBe(true);
-    expect(observations[0]?.unlinkedDestination).toBe(false);
+      await forceReplaceFile(source, target);
+
+      expect(await realExports.readFile(target, 'utf8')).toBe('new');
+      expect(state.unlinkCalls).toEqual([target]);
+      expect(state.calls).toHaveLength(101);
+      expect(state.calls.at(-1)).toEqual([source, target]);
+    } finally {
+      await realExports.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('reports a replace that fails for another reason without removing the target', async () => {
+    onPlatform('win32');
+    state.failQueue = ['EXDEV'];
+
+    await expect(forceReplaceFile('state.json.tmp', 'state.json')).rejects.toMatchObject({ code: 'EXDEV' });
+
+    expect(state.unlinkCalls).toEqual([]);
   });
 });
