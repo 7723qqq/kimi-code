@@ -287,7 +287,8 @@ export class CronPanelComponent extends Container implements Focusable {
         );
       }
       for (let index = view.start; index < view.end; index++) {
-        const task = this.tasks[index]!;
+        const task = this.tasks[index];
+        if (task === undefined) continue;
         const marker = index === this.selected ? SELECT_POINTER : ' ';
         const repeat = task.recurring ? t('tui.cron.recurring') : t('tui.cron.once');
         const schedule = `${task.cron}  ${formatFireTime(task.nextFireAt)}  ${repeat}`;

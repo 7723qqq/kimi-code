@@ -474,7 +474,7 @@ export class ProviderFormDialogComponent extends Container implements Focusable 
       this.typeIndex = Math.max(0, this.types.indexOf(provider.type));
       if (provider.apiKey !== undefined) this.apiKeyInput.setValue(provider.apiKey);
       if (provider.baseUrl !== undefined) this.baseUrlInput.setValue(provider.baseUrl);
-      this.models = (provider.models ?? []).map((row) => ({ ...row }));
+      this.models = (provider.models ?? []).map((row) => Object.assign({}, row));
     }
     if (this.models.length === 0) this.models.push(defaultModelRow());
 
@@ -889,12 +889,12 @@ export class ProviderFormDialogComponent extends Container implements Focusable 
         visibleLines = contentLines.slice(start, end);
         visibleFrames = frames
           .filter((frame) => frame.row >= start && frame.row < end)
-          .map((frame) => ({ ...frame, row: frame.row - start }));
+          .map((frame) => Object.assign({}, frame, { row: frame.row - start }));
       }
     }
     const shift = boxed ? 3 : 1;
     this.frameColumn = boxed ? 3 : 0;
-    this.frames = visibleFrames.map((frame) => ({ ...frame, row: frame.row + shift }));
+    this.frames = visibleFrames.map((frame) => Object.assign({}, frame, { row: frame.row + shift }));
 
     if (!boxed) {
       return ['', ...visibleLines.map((line) => truncateToWidth(line, safeWidth, '…'))];

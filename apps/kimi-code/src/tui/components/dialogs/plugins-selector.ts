@@ -209,12 +209,16 @@ export class PluginMcpSelectorComponent extends Container implements Focusable {
         );
       } else {
         for (let i = 0; i < this.items.length; i++) {
-          if (this.items[i]!.kind === 'plugin') lines.push(...itemLines[i]!);
+          const item = this.items[i];
+          const itemBlock = itemLines[i];
+          if (item?.kind === 'plugin' && itemBlock !== undefined) lines.push(...itemBlock);
         }
       }
       lines.push('', actionsSection);
       for (let i = 0; i < this.items.length; i++) {
-        if (this.items[i]!.kind === 'action') lines.push(...itemLines[i]!);
+        const item = this.items[i];
+        const itemBlock = itemLines[i];
+        if (item?.kind === 'action' && itemBlock !== undefined) lines.push(...itemBlock);
       }
       lines.push('', chalk.hex(colors.primary)('─'.repeat(width)));
       return lines.map((line) => truncateToWidth(line, width, ELLIPSIS));
@@ -238,13 +242,15 @@ export class PluginMcpSelectorComponent extends Container implements Focusable {
     }
     let lastKind: PluginsOverviewItem['kind'] | undefined;
     for (let i = view.start; i < view.end; i++) {
-      const item = this.items[i]!;
+      const item = this.items[i];
+      if (item === undefined) continue;
       if (item.kind !== lastKind) {
         if (lastKind !== undefined) lines.push('');
         lines.push(item.kind === 'plugin' ? serversSection : actionsSection);
         lastKind = item.kind;
       }
-      lines.push(...itemLines[i]!);
+      const itemBlock = itemLines[i];
+      if (itemBlock !== undefined) lines.push(...itemBlock);
     }
     if (view.end < this.items.length) {
       lines.push(

@@ -237,7 +237,8 @@ export class ChoicePickerComponent implements Component, Focusable {
     // item-count page alone can overflow a short terminal).
     const blocks: string[][] = [];
     for (let i = view.page.start; i < view.page.end; i++) {
-      const opt = options[i]!;
+      const opt = options[i];
+      if (opt === undefined) continue;
       const isSelected = i === view.selectedIndex;
       const block: string[] = [];
       const pointer = isSelected ? SELECT_POINTER : ' ';
@@ -277,7 +278,8 @@ export class ChoicePickerComponent implements Component, Focusable {
     const choiceRegions: ListRowRegion[] = [];
     for (let offset = visibleStart; offset < visibleEnd; offset++) {
       const start = lines.length;
-      lines.push(...blocks[offset]!);
+      const block = blocks[offset];
+      if (block !== undefined) lines.push(...block);
       choiceRegions.push({ start, end: lines.length, index: view.page.start + offset });
     }
     this.mouse.setRegions(choiceRegions);
