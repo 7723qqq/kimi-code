@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { describe, expect } from 'bun:test';
 import { poll } from '@moonshot-ai/testkit/bun';
 import { deferred, solidPng } from '@moonshot-ai/testkit/fixtures';
-import { agent, bash, held, httpError, say, think } from '@moonshot-ai/testkit/model';
+import { agent, bash, call, held, httpError, say, think, withUsage } from '@moonshot-ai/testkit/model';
 
 import { scenarioTest } from './support/scenario';
 
@@ -82,7 +82,49 @@ describe('conversation over KAP', () => {
     });
   });
 
-  test('waits for approval in manual mode and runs the tool once approved', async ({ kap, model }) => {
+  test('returns invalid tool arguments as a failed tool result and continues with cache prefix intact', async ({ kap, model }) => {
+    model.script(
+      withUsage({ input: 2, output: 1 }, call('Bash', {}, { rawArguments: '{"command":', text: 'I will call Bash' })),
+      withUsage({ input: 4, output: 3 }, bash('echo testkit-ok')),
+      withUsage({ input: 6, output: 2 }, say('done')),
+    );
+    const session = await kap.createSession();
+
+    await kap.prompt(session.id, 'run it');
+    await kap.waitIdle(session.id);
+
+    expect(model.requests('main')).toHaveLength(3);
+    expect(model.request(1).view.system).not.toContain('not executed');
+    const secondRequestMessages = JSON.stringify(model.request(1).view.messages);
+    expect(secondRequestMessages).toContain('Invalid args for tool');
+    expect(secondRequestMessages).toContain('Received arguments:');
+    const [turn] = await kap.turns(session.id);
+    expect(turn).toMatchObject({ status: 'ended', outcome: 'completed' });
+    const toolCalls = turn?.items.filter((item) => item.type === 'tool_call') ?? [];
+    expect(toolCalls).toHaveLength(2);
+    expect(toolCalls[0]?.['error']).toContain('Received arguments:\n{"command":');
+    expect(toolCalls[0]).toMatchObject({
+      name: 'Bash',
+      outcome: 'failed',
+      error: expect.stringContaining('Invalid args for tool "Bash"'),
+    });
+    expect(toolCalls[1]).toMatchObject({ name: 'Bash', outcome: 'completed', output: 'testkit-ok\n' });
+    const assistantText = turn?.items
+      .filter((item) => item.type === 'assistant_message')
+      .map((item) => item['text'])
+      .join('') ?? '';
+    expect(assistantText).toContain('I will call Bash');
+    expect(assistantText).toContain('done');
+    const steps = (turn?.['steps'] ?? []) as readonly { usage?: Record<string, unknown> }[];
+    const usages = steps.flatMap((step) => step.usage === undefined ? [] : [step.usage]);
+    expect(usages).toMatchObject([
+      { input_other: 2, output: 1 },
+      { input_other: 4, output: 3 },
+      { input_other: 6, output: 2 },
+    ]);
+  });
+
+  test('waits for approval in manual mode, shows it on the tool item and the session, and runs the tool once approved', async ({ kap, model }) => {
     model.script(bash('printf approved-run'), say('done'));
     const session = await kap.createSession();
 

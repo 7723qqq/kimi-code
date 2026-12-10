@@ -700,6 +700,62 @@ describe('MCP startup wait cap', () => {
   });
 });
 
+describe('deferred tool argument validation', () => {
+  it('returns schema-invalid deferred tool arguments as a tool result without executing', async () => {
+    const agent = createTestAgent(
+      sessionService(ISessionMcpHandle, {
+        _serviceBrand: undefined,
+        get ready() {
+          return Promise.resolve();
+        },
+        connectionManager: new McpConnectionManager(),
+        isBaselineServer: () => true,
+      }),
+    );
+    agent.get(IAgentToolSelectService);
+    agent.get(IAgentToolSelectAnnouncementsService);
+    agent.get(IAgentToolSelectSchemasService);
+    agent.get(IAgentToolExecutorService);
+    agent.configure({ modelCapabilities: DISCLOSURE_CAPABILITIES });
+    const weather = new StubMcpTool('deferred_weather');
+    const registration = agent.get(IAgentToolRegistryService).register(weather, {
+      source: 'mcp',
+      disclosure: 'deferred',
+    });
+    try {
+      await agent.restorePersisted();
+      await agent.rpc.setPermission({ mode: 'yolo' });
+      agent.mockNextResponse(selectToolsCall('select-weather', ['deferred_weather']));
+      agent.mockNextResponse({
+        type: 'function',
+        id: 'rejected-deferred',
+        name: 'deferred_weather',
+        arguments: '{"query":42}',
+      });
+      agent.mockNextResponse({
+        type: 'function',
+        id: 'valid-deferred',
+        name: 'deferred_weather',
+        arguments: JSON.stringify({ query: 'sf' }),
+      });
+      agent.mockNextResponse({ type: 'text', text: 'done' });
+
+      await agent.rpc.prompt({ input: [{ type: 'text', text: 'load and call the deferred weather tool' }] });
+      await agent.untilTurnEnd();
+
+      expect(agent.llmCalls).toHaveLength(4);
+      const followUpHistory = historyText(agent.llmCalls[2]!.history);
+      expect(followUpHistory).not.toContain('was not executed because its arguments were invalid');
+      expect(followUpHistory).toContain('Invalid args for tool');
+      expect(JSON.stringify(agent.llmCalls[2]!.history)).toContain('rejected-deferred');
+      expect(weather.calls).toBe(1);
+    } finally {
+      registration.dispose();
+      await agent.dispose();
+    }
+  });
+});
+
 describe('MCP startup reconciliation on session restore', () => {
   const ECHO = 'mcp__srv__echo';
 

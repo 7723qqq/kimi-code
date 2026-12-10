@@ -2,6 +2,7 @@ import type {
   ContentPart as CoreContentPart,
   Message as CoreMessage,
   StreamedMessagePart as CoreStreamedMessagePart,
+  ToolCall as CoreToolCall,
 } from '@moonshot-ai/core/llm/message';
 
 export interface ToolDescription {
@@ -74,15 +75,7 @@ export type ContentPart =
   | VideoURLPart
   | DocumentURLPart;
 
-export interface ToolCall {
-  type: 'function';
-  id: string;
-  name: string;
-  arguments: string | null;
-  extras?: Record<string, unknown>;
-  rawId?: string;
-  _streamIndex?: number | string;
-}
+export type ToolCall = CoreToolCall;
 
 export interface ToolCallPart {
   type: 'tool_call_part';
@@ -266,6 +259,7 @@ export function createMessageAccumulator(): MessageAccumulator {
           id: pending.id,
           name: pending.name,
           arguments: pending.arguments,
+          ...(pending.argumentsError === undefined ? {} : { argumentsError: pending.argumentsError }),
           extras: pending.extras,
           rawId: pending.rawId,
         });

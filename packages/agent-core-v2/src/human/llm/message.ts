@@ -92,6 +92,7 @@ export interface ToolCall {
   id: string;
   name: string;
   arguments: string | null;
+  argumentsError?: string;
   extras?: Record<string, unknown>;
   rawId?: string;
   blockIndex?: number;

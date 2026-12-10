@@ -3,16 +3,15 @@ import {
   createAssistantMessage,
   createMessageAccumulator,
   isVacuousContentPart,
-  scanToolDeclarations,
   type AssistantMessage,
-  type ToolDescription,
+  type ToolCall,
 } from '@moonshot-ai/core/llm/message';
 import { isAbortError, toLlmErrorMessage } from '@moonshot-ai/core/llm/protocol/errors';
 import { parseRetryAfterMs } from '#/llm/protocol/kit/http';
 import { withoutUndefinedStatusCode } from '#/llm/protocol/rules/status';
 import { createToolCallIdNormalizer } from '#/llm/protocol/rules/tool-call-ids';
-import { invalidToolArgumentsError } from '#/llm/tool-arguments';
 import type { LlmModelSpec, LlmRequest } from '@moonshot-ai/core/llm/request';
+import { normalizeCompletedToolCall } from '#/llm/tool-arguments';
 import {
   llmStatusErrorMessage,
   NO_FINISH,
@@ -106,7 +105,6 @@ export function emptyResponseError(
 export interface LlmSettleControl {
   readonly signal: AbortSignal;
   readonly onEvent?: (event: LlmDeltaEvent | LlmNoticeEvent) => void;
-  readonly allowInvalidToolArguments?: boolean;
 }
 
 export async function settleLlmRequest(
@@ -131,12 +129,13 @@ export async function settleLlmRequest(
   let requestId: string | undefined;
   let timing: LlmTiming | undefined;
   let failure: { error: LlmErrorMessage; rawError?: unknown } | undefined;
-  let visibleTools: ReadonlyMap<string, ToolDescription> | undefined;
-  const visibleToolMap = (): ReadonlyMap<string, ToolDescription> =>
-    (visibleTools ??= scanToolDeclarations(
-      request.profile?.tools ?? [],
-      request.content.messages,
-    ).visible);
+  const toolCallIndexes = new Map<string, number | string>();
+  const emittedToolCallIds = new Set<string>();
+  const emitToolCallEnd = (toolCall: ToolCall, index = toolCallIndexes.get(toolCall.id) ?? toolCall._streamIndex): void => {
+    if (emittedToolCallIds.has(toolCall.id)) return;
+    emittedToolCallIds.add(toolCall.id);
+    onEvent?.({ type: 'llm.delta.tool_call_end', index, toolCall: normalizeCompletedToolCall(toolCall) });
+  };
 
   const captureFailure = (result: LlmGenerateFailure): void => {
     const statusError = llmStatusErrorMessage(result.error);
@@ -232,10 +231,7 @@ export async function settleLlmRequest(
     return {
       type: 'failed',
       ...failure,
-      message:
-        failure.error.kind === 'invalid_tool_arguments' || usable === null
-          ? undefined
-          : assistantMessage(usable, 'salvaged'),
+      message: usable === null ? undefined : assistantMessage(usable, 'salvaged'),
       ...extras(),
       diagnostics: request.protocol.base.diagnoseError?.({
         error: failure.error,
@@ -265,13 +261,8 @@ export async function settleLlmRequest(
       onToolCallEnd: (index) => {
         const toolCall = inner.toolCallEnd(index);
         if (toolCall !== undefined) {
-          const invalid =
-            control.allowInvalidToolArguments === true
-              ? null
-              : invalidToolArgumentsError(toolCall, visibleToolMap());
-          if (invalid === null) {
-            onEvent?.({ type: 'llm.delta.tool_call_end', index, toolCall });
-          }
+          if (index !== undefined) toolCallIndexes.set(toolCall.id, index);
+          emitToolCallEnd(toolCall, index);
         }
       },
     });
@@ -293,12 +284,13 @@ export async function settleLlmRequest(
     return failed(failure, finishMessage());
   }
 
-  const message = finishMessage();
-  if (control.allowInvalidToolArguments !== true) {
-    for (const toolCall of message.toolCalls) {
-      const invalid = invalidToolArgumentsError(toolCall, visibleToolMap());
-      if (invalid !== null) return failed({ error: invalid }, message);
-    }
+  const settled = finishMessage();
+  const message: AssistantMessage = {
+    ...settled,
+    toolCalls: settled.toolCalls.map(normalizeCompletedToolCall),
+  };
+  for (const toolCall of message.toolCalls) {
+    emitToolCallEnd(toolCall);
   }
   const empty = emptyResponseError(message, request.model.spec, finish ?? NO_FINISH);
   if (empty !== null) {

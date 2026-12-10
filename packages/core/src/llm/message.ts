@@ -182,6 +182,7 @@ export interface ToolCall {
   id: string;
   name: string;
   arguments: string | null;
+  argumentsError?: string;
   extras?: Record<string, unknown>;
   rawId?: string;
   blockIndex?: number;
@@ -267,8 +268,6 @@ export interface ToolMessage {
 export type Message = SystemMessage | UserMessage | AssistantMessage | ToolMessage;
 
 export const TOOL_LIFECYCLE_PART_KIND = 'tool_lifecycle';
-
-export const TOOL_ARGUMENT_CORRECTION_ORIGIN = 'tool_argument_correction';
 
 export interface ToolLifecycleContentPartMeta extends ContentPartMeta {
   readonly kind: typeof TOOL_LIFECYCLE_PART_KIND;
@@ -597,6 +596,7 @@ export function createMessageAccumulator(): MessageAccumulator {
           arguments: pending.arguments,
         };
         if (pending.extras !== null && pending.extras !== undefined) toolCall.extras = pending.extras;
+        if (pending.argumentsError !== undefined) toolCall.argumentsError = pending.argumentsError;
         if (pending.rawId !== undefined) toolCall.rawId = pending.rawId;
         if (pending.blockIndex !== undefined) toolCall.blockIndex = pending.blockIndex;
         message.toolCalls.push(toolCall);
