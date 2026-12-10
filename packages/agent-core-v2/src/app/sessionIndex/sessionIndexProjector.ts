@@ -135,8 +135,17 @@ export class SessionIndexProjector {
 
     const { summaries, counts, sourceSessionCount, workspaceSignals, ISessionProjectInfo } =
       await scan;
+    const carried =
+      generation > 1 ? await this.carriedSummaries(generation, summaries, ISessionProjectInfo) : [];
+    for (const summary of carried) {
+      const entry = counts.get(summary.workspaceId) ?? { active: 0, archived: 0 };
+      if (summary.archived) entry.archived += 1;
+      else entry.active += 1;
+      counts.set(summary.workspaceId, entry);
+    }
+    const publishedSummaries = carried.length > 0 ? [...summaries, ...carried] : summaries;
     await this.batchChunks(
-      summaries.map((summary) => ({
+      publishedSummaries.map((summary) => ({
         kind: 'put' as const,
         collection,
         key: summary.id,
@@ -158,7 +167,7 @@ export class SessionIndexProjector {
     );
     log.info('session index generation published', {
       generation,
-      sessions: summaries.length,
+      sessions: publishedSummaries.length,
     });
 
     if (generation > 1) {
@@ -174,7 +183,42 @@ export class SessionIndexProjector {
           });
         });
     }
-    return { generation, sessions: summaries.length };
+    return { generation, sessions: publishedSummaries.length };
+  }
+
+  private async carriedSummaries(
+    generation: number,
+    scanned: readonly SessionSummary[],
+    ISessionProjectInfo: Readonly<Record<string, string>>,
+  ): Promise<SessionSummary[]> {
+    const { queryStore, docs, storage, sessionsScope, log } = this.deps;
+    try {
+      const previous = sessionCollection(generation - 1);
+      const scannedIds = new Set(scanned.map((summary) => summary.id));
+      const unscanned = (await queryStore.listKeys(previous)).filter((key) => !scannedIds.has(key));
+      if (unscanned.length === 0) return [];
+      const stored = await queryStore.getMany<SessionSummary>(previous, unscanned);
+      const carried: SessionSummary[] = [];
+      await mapBounded(unscanned, SCAN_CONCURRENCY, async (key) => {
+        const workspaceId = stored.get(key)?.workspaceId;
+        if (workspaceId === undefined) return;
+        if ((await statSessionStateFile(storage, sessionsScope, workspaceId, key)) === undefined) return;
+        const summary = await readSessionSummary(
+          docs,
+          sessionsScope,
+          workspaceId,
+          key,
+          ISessionProjectInfo[workspaceId],
+        );
+        if (summary !== undefined) carried.push(summary);
+      });
+      return carried;
+    } catch (error) {
+      log.warn('session index carry-over scan failed; reconciliation will heal', {
+        error: String(error),
+      });
+      return [];
+    }
   }
 
   async reconcile(generation: number): Promise<ReconcileResult> {

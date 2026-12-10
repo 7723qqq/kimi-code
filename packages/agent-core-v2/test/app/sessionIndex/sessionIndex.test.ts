@@ -151,6 +151,7 @@ describe('FileSessionIndex (legacy)', () => {
     ]);
     disposeHost = () => {
       host.dispose();
+      return host.app.instantiation.disposeAsync();
     };
     return host.app.accessor.get(ISessionIndex);
   }
@@ -711,6 +712,52 @@ describe('FileSessionIndex (read model)', () => {
     expect(await queryStore.get(sessionCollection(1), 'a')).toMatchObject({ title: 'queued', updatedAt: 10 });
   });
 
+  it('keeps a session created during a re-projection listed from the moment the generation is published', async () => {
+    await seedSession('older', { createdAt: 1, updatedAt: 2 });
+    const store = build();
+    await store.prepare();
+    store.stopReconcileLoop();
+    const query = { workspaceIds: [workspaceId] };
+    const listKeys = queryStore.listKeys.bind(queryStore);
+    spyOn(queryStore, 'listKeys').mockImplementationOnce(async (collection) => {
+      await seedSession('fresh', { createdAt: 3, updatedAt: 10 });
+      mirror.record(summary('fresh', { createdAt: 3, updatedAt: 10 }));
+      await mirror.drain();
+      return listKeys(collection);
+    });
+    const setCheckpoint = queryStore.setCheckpoint.bind(queryStore);
+    let atPublish: { ids: string[]; count: number } | undefined;
+    spyOn(queryStore, 'setCheckpoint').mockImplementationOnce(async (source, checkpoint, epoch) => {
+      await setCheckpoint(source, checkpoint, epoch);
+      atPublish = {
+        ids: (await store.listRecent(query)).items.map((s) => s.id),
+        count: await store.count(query),
+      };
+    });
+
+    await store.reprojectNow();
+
+    expect(atPublish).toEqual({ ids: ['fresh', 'older'], count: 2 });
+    expect((await store.listRecent(query)).items.map((s) => s.id)).toEqual(['fresh', 'older']);
+    await expect(store.count(query)).resolves.toBe(2);
+  });
+
+  it('drops a session whose state file is no longer readable when re-projecting', async () => {
+    await seedSession('kept', { createdAt: 1, updatedAt: 2 });
+    await seedSession('broken', { createdAt: 3, updatedAt: 4 });
+    const store = build();
+    await store.prepare();
+    store.stopReconcileLoop();
+    const query = { workspaceIds: [workspaceId] };
+    expect((await store.listRecent(query)).items.map((s) => s.id)).toEqual(['broken', 'kept']);
+
+    await fsp.writeFile(join(sessionsDir, workspaceId, 'broken', 'session-meta', 'state.json'), '{"title":');
+    await store.reprojectNow();
+
+    expect((await store.listRecent(query)).items.map((s) => s.id)).toEqual(['kept']);
+    await expect(store.count(query)).resolves.toBe(1);
+  });
+
   it('prepare skips stray files and state-less directories instead of failing the projection', async () => {
     await seedSession('active', { title: 'hello', createdAt: 1, updatedAt: 2 });
     await fsp.writeFile(join(sessionsDir, 'workspace.json'), '{}');
@@ -1052,6 +1099,7 @@ describe('FileSessionIndex (read model)', () => {
     ]);
     disposeHost = () => {
       host.dispose();
+      return host.app.instantiation.disposeAsync();
     };
     queryStore = host.app.accessor.get(IQueryStore);
     mirror = host.app.accessor.get(ISessionIndexMirror);
@@ -1136,6 +1184,7 @@ describe('FileSessionIndex (read model)', () => {
     ]);
     disposeHost = () => {
       host.dispose();
+      return host.app.instantiation.disposeAsync();
     };
     const store = host.app.accessor.get(ISessionIndex) as FileSessionIndex;
 
@@ -1186,6 +1235,7 @@ describe('FileSessionIndex (read model)', () => {
     ]);
     disposeHost = () => {
       host.dispose();
+      return host.app.instantiation.disposeAsync();
     };
     const store = host.app.accessor.get(ISessionIndex) as FileSessionIndex;
 
@@ -1403,6 +1453,7 @@ describe('FileSessionIndex (read model)', () => {
     ]);
     disposeHost = () => {
       host.dispose();
+      return host.app.instantiation.disposeAsync();
     };
     queryStore = host.app.accessor.get(IQueryStore);
     mirror = host.app.accessor.get(ISessionIndexMirror);
@@ -1473,6 +1524,7 @@ describe('FileSessionIndex (read model)', () => {
     ]);
     disposeHost = () => {
       host.dispose();
+      return host.app.instantiation.disposeAsync();
     };
     queryStore = host.app.accessor.get(IQueryStore);
     mirror = host.app.accessor.get(ISessionIndexMirror);
@@ -1563,6 +1615,7 @@ describe('FileSessionIndex (read model)', () => {
     ]);
     disposeHost = () => {
       host.dispose();
+      return host.app.instantiation.disposeAsync();
     };
     queryStore = host.app.accessor.get(IQueryStore);
     mirror = host.app.accessor.get(ISessionIndexMirror);
@@ -1623,6 +1676,7 @@ describe('FileSessionIndex (read model)', () => {
     ]);
     disposeHost = () => {
       host.dispose();
+      return host.app.instantiation.disposeAsync();
     };
     queryStore = host.app.accessor.get(IQueryStore);
     mirror = host.app.accessor.get(ISessionIndexMirror);
@@ -1682,6 +1736,7 @@ describe('FileSessionIndex (read model)', () => {
     ]);
     disposeHost = () => {
       host.dispose();
+      return host.app.instantiation.disposeAsync();
     };
     queryStore = host.app.accessor.get(IQueryStore);
     mirror = host.app.accessor.get(ISessionIndexMirror);
@@ -1758,6 +1813,7 @@ describe('FileSessionIndex (read model)', () => {
     ]);
     disposeHost = () => {
       host.dispose();
+      return host.app.instantiation.disposeAsync();
     };
     queryStore = host.app.accessor.get(IQueryStore);
     mirror = host.app.accessor.get(ISessionIndexMirror);
@@ -1826,6 +1882,7 @@ describe('FileSessionIndex (read model)', () => {
     ]);
     disposeHost = () => {
       host.dispose();
+      return host.app.instantiation.disposeAsync();
     };
     queryStore = host.app.accessor.get(IQueryStore);
     mirror = host.app.accessor.get(ISessionIndexMirror);
@@ -1894,6 +1951,7 @@ describe('FileSessionIndex (read model)', () => {
     ]);
     disposeHost = () => {
       host.dispose();
+      return host.app.instantiation.disposeAsync();
     };
     queryStore = host.app.accessor.get(IQueryStore);
     mirror = host.app.accessor.get(ISessionIndexMirror);
@@ -2360,6 +2418,7 @@ describe('FileSessionIndex (read model)', () => {
     ]);
     disposeHost = () => {
       host.dispose();
+      return host.app.instantiation.disposeAsync();
     };
     queryStore = host.app.accessor.get(IQueryStore);
     mirror = host.app.accessor.get(ISessionIndexMirror);
@@ -2407,6 +2466,7 @@ describe('FileSessionIndex (read model)', () => {
     ]);
     disposeHost = () => {
       host.dispose();
+      return host.app.instantiation.disposeAsync();
     };
     queryStore = host.app.accessor.get(IQueryStore);
     mirror = host.app.accessor.get(ISessionIndexMirror);
@@ -2500,6 +2560,7 @@ describe('FileSessionIndex (read model)', () => {
     ]);
     disposeHost = () => {
       host.dispose();
+      return host.app.instantiation.disposeAsync();
     };
     queryStore = host.app.accessor.get(IQueryStore);
     mirror = host.app.accessor.get(ISessionIndexMirror);
