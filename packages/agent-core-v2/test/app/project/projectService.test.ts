@@ -2052,12 +2052,16 @@ describe('projects.json migration and patch', () => {
       await Promise.all(clients.map((client) => client.load()));
       await Promise.all(
         ids.map((id, index) =>
-          clients[index % clients.length]!.update((catalog) => ({
-            ...catalog,
-            workspaces: catalog.workspaces.map((workspace) =>
-              workspace.id === id ? { ...workspace, name: `renamed-${id}` } : workspace,
-            ),
-          })),
+          clients[index % clients.length]!.update((catalog) => {
+            const renamed = catalog.workspaces.find((workspace) => workspace.id === id)!;
+            return {
+              ...catalog,
+              workspaces: [
+                ...catalog.workspaces.filter((workspace) => workspace.id !== id),
+                { ...renamed, name: `renamed-${id}` },
+              ],
+            };
+          }),
         ),
       );
       const saved = await readProjects();

@@ -159,7 +159,9 @@ export class FileSessionIndex implements ISessionIndex {
         this.projectFlight,
         this.reconcileFlight,
         this.primaryRefreshTail,
-      ]).then(() => undefined);
+      ]).then(() => {
+        return;
+      });
     }
     return this.disposeFlight;
   }

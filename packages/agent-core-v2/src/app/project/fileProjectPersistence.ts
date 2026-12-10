@@ -225,11 +225,15 @@ export class FileProjectPersistence extends Disposable implements IProjectPersis
     }
   }
 
-  private async withLock<T>(operation: () => Promise<T>): Promise<T> {
+  private withLock<T>(operation: () => Promise<T>): Promise<T> {
     const result = this.lockQueue.then(() => this.withLocked(operation));
     this.lockQueue = result.then(
-      () => undefined,
-      () => undefined,
+      () => {
+        return;
+      },
+      () => {
+        return;
+      },
     );
     return result;
   }

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, spyOn } from 'bun:test';
 import { promises as fsp } from 'node:fs';
 import os from 'node:os';
 import { join } from 'node:path';
@@ -289,9 +289,7 @@ describe('SessionIndexMirror', () => {
     expect(records).toEqual([]);
 
     await publishGeneration();
-    queryStore.batch = async () => {
-      throw new Error('injected flush failure');
-    };
+    queryStore.batch = () => Promise.reject(new Error('injected flush failure'));
     for (let i = 0; i < 4; i++) await mirror.drain();
     expect(giveUps()).toEqual([]);
 
@@ -309,10 +307,10 @@ describe('SessionIndexMirror', () => {
     expect(await queryStore.getCheckpoint(SESSION_INDEX_MANIFEST)).toBeUndefined();
     const readCheckpoint = queryStore.getCheckpoint.bind(queryStore);
     let manifestReads = 0;
-    queryStore.getCheckpoint = async (source: string) => {
+    spyOn(queryStore, 'getCheckpoint').mockImplementation((source) => {
       manifestReads += 1;
       return readCheckpoint(source);
-    };
+    });
 
     mirror.record(summary('a'));
     await new Promise((resolve) => setTimeout(resolve, 250));
@@ -339,22 +337,27 @@ describe('SessionIndexMirror', () => {
       releaseStaleRead = resolve;
     });
     let manifestReads = 0;
-    queryStore.getCheckpoint = async (source: string) => {
-      const manifest = await readCheckpoint(source);
-      manifestReads += 1;
-      if (manifestReads === 1) await staleReadHeld;
-      return manifest;
-    };
+    spyOn(queryStore, 'getCheckpoint')
+      .mockImplementationOnce(async (source) => {
+        const manifest = await readCheckpoint(source);
+        manifestReads += 1;
+        await staleReadHeld;
+        return manifest;
+      })
+      .mockImplementation((source) => {
+        manifestReads += 1;
+        return readCheckpoint(source);
+      });
 
     mirror.record(summary('a'));
-    await waitForAssertion(() => expect(manifestReads).toBe(1));
+    await waitForAssertion(() => { expect(manifestReads).toBe(1); });
 
     await publishGeneration();
     mirror.generationPublished();
     const drained = mirror.drain();
     releaseStaleRead();
     await drained;
-    await waitForAssertion(() => expect(mirror.pending()).toEqual([]));
+    await waitForAssertion(() => { expect(mirror.pending()).toEqual([]); });
 
     expect(await queryStore.get(sessionCollection(GENERATION), 'a')).toMatchObject({ id: 'a' });
   });
@@ -367,25 +370,32 @@ describe('SessionIndexMirror', () => {
     const firstBatchHeld = new Promise<void>((resolve) => {
       releaseFirstBatch = resolve;
     });
-    onTestFinished(() => releaseFirstBatch());
+    onTestFinished(() => {
+      releaseFirstBatch();
+    });
     const written: string[][] = [];
-    queryStore.batch = async (ops) => {
-      written.push(
-        ops.filter((op) => op.collection === sessionCollection(GENERATION)).map((op) => op.key),
-      );
-      if (written.length === 1) await firstBatchHeld;
-      return writeBatch(ops);
-    };
+    const recordBatch = (ops: Parameters<typeof writeBatch>[0]): string[] =>
+      ops.filter((op) => op.collection === sessionCollection(GENERATION)).map((op) => op.key);
+    spyOn(queryStore, 'batch')
+      .mockImplementationOnce(async (ops) => {
+        written.push(recordBatch(ops));
+        await firstBatchHeld;
+        return writeBatch(ops);
+      })
+      .mockImplementation((ops) => {
+        written.push(recordBatch(ops));
+        return writeBatch(ops);
+      });
 
     mirror.record(summary('a'));
-    await waitForAssertion(() => expect(written).toEqual([['a']]));
+    await waitForAssertion(() => { expect(written).toEqual([['a']]); });
     mirror.record(summary('b'));
     const evicted = mirror.evict('a');
     mirror.record(summary('a', { updatedAt: 9 }));
     releaseFirstBatch();
     await evicted;
-    await waitForAssertion(() => expect(written).toEqual([['a'], ['b']]));
-    await waitForAssertion(() => expect(mirror.pending()).toEqual([]));
+    await waitForAssertion(() => { expect(written).toEqual([['a'], ['b']]); });
+    await waitForAssertion(() => { expect(mirror.pending()).toEqual([]); });
   });
 
   it('stops retrying a failing store after giving up until the next record', async () => {
@@ -393,18 +403,18 @@ describe('SessionIndexMirror', () => {
     build(true, recordingTelemetry(records));
     await publishGeneration();
     let attempts = 0;
-    queryStore.batch = async () => {
+    queryStore.batch = () => {
       attempts += 1;
-      throw new Error('injected flush failure');
+      return Promise.reject(new Error('injected flush failure'));
     };
 
     mirror.record(summary('a'));
-    await waitForAssertion(() => expect(attempts).toBe(5));
+    await waitForAssertion(() => { expect(attempts).toBe(5); });
     await new Promise((resolve) => setTimeout(resolve, 250));
     expect(attempts).toBe(5);
 
     mirror.record(summary('b'));
-    await waitForAssertion(() => expect(attempts).toBe(6));
+    await waitForAssertion(() => { expect(attempts).toBe(6); });
     await new Promise((resolve) => setTimeout(resolve, 250));
     expect(attempts).toBe(6);
     expect(mirror.pending().map((s) => s.id)).toEqual(['a', 'b']);

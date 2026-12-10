@@ -12,7 +12,7 @@ const opened: nodeFs.FSWatcher[] = [];
 void mock.module('node:fs', () => ({
   ...realExports,
   watch: ((...args: Parameters<typeof realWatch>) => {
-    const watcher = (realWatch as (...inner: unknown[]) => nodeFs.FSWatcher)(...args);
+    const watcher = realWatch(...args);
     opened.push(watcher);
     return watcher;
   }) as typeof realWatch,
@@ -44,9 +44,13 @@ describe('watch file error reporting', () => {
         throw new Error('a plain file watch does not use the native signal watch');
       },
       scheduleRetry: () => ({ dispose: () => {} }),
-      reportError: (error) => reported.push(error),
+      reportError: (error) => {
+        reported.push(error);
+      },
     }).watch(file);
-    dispose = () => handle.dispose();
+    dispose = () => {
+      handle.dispose();
+    };
     await handle.ready;
     expect(opened.length).toBeGreaterThan(0);
 
@@ -55,7 +59,11 @@ describe('watch file error reporting', () => {
       errno: -4048,
       syscall: 'watch',
     });
-    expect(() => opened[0]!.emit('error', failure)).not.toThrow();
-    await waitForAssertion(() => expect(reported).toEqual([failure]));
+    expect(() => {
+      opened[0].emit('error', failure);
+    }).not.toThrow();
+    await waitForAssertion(() => {
+      expect(reported).toEqual([failure]);
+    });
   });
 });

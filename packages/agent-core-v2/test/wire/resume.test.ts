@@ -1215,8 +1215,7 @@ describe('Agent resume', () => {
   }
 
   function toolMessagesOf(ctx: ReturnType<typeof testAgent>): unknown[] {
-    const last = ctx.llmCalls.at(-1);
-    return last === undefined ? [] : last.history.filter((message) => message.role === 'tool');
+    return ctx.llmCalls.at(-1)!.history.filter((message) => message.role === 'tool');
   }
 
   const crashingTool: ExecutableTool<Record<string, never>> = {
@@ -1225,9 +1224,7 @@ describe('Agent resume', () => {
     parameters: { type: 'object', properties: {}, additionalProperties: false },
     resolveExecution: () => ({
       approvalRule: TIMED_TOOL,
-      execute: async () => {
-        throw new Error('the crash tool crashed');
-      },
+      execute: () => Promise.reject(new Error('the crash tool crashed')),
     }),
   };
 
@@ -1241,7 +1238,7 @@ describe('Agent resume', () => {
         execute: async ({ signal }) => {
           started();
           await new Promise<void>((resolve) => {
-            signal.addEventListener('abort', () => resolve(), { once: true });
+            signal.addEventListener('abort', () => { resolve(); }, { once: true });
           });
           throw new Error(`the ${name} tool saw the stop and threw`);
         },
@@ -1260,7 +1257,7 @@ describe('Agent resume', () => {
     },
     resolveExecution: () => ({
       approvalRule: SHAPE_TOOL,
-      execute: async () => ({ output: 'echo-result' }),
+      execute: () => Promise.resolve({ output: 'echo-result' }),
     }),
   };
 
@@ -1270,7 +1267,7 @@ describe('Agent resume', () => {
     parameters: { type: 'object', properties: {}, additionalProperties: false },
     resolveExecution: () => ({
       approvalRule: DENIED_TOOL,
-      execute: async () => ({ output: 'denied-result' }),
+      execute: () => Promise.resolve({ output: 'denied-result' }),
     }),
   };
 
@@ -1285,14 +1282,13 @@ describe('Agent resume', () => {
       await ctx.untilTurnEnd();
 
       expect(JSON.stringify(toolMessagesOf(ctx))).toContain('the crash tool crashed');
-      const journaled = (await ctx.persistedWireRecords()).find(
-        (record) =>
-          record.type === 'context.append_loop_event' &&
-          (record['event'] as { type?: string }).type === 'tool.result' &&
-          (record['event'] as { toolCallId?: string }).toolCallId === 'call_crash',
-      );
+      const journaled = (await ctx.persistedWireRecords())
+        .filter((record) => record.type === 'context.append_loop_event')
+        .find((record) => (record['event'] as { type?: string }).type === 'tool.result');
       expect(journaled).toBeDefined();
-      expect((journaled!['event'] as { result: object }).result).not.toHaveProperty('durationMs');
+      const journaledEvent = journaled!['event'] as { toolCallId?: string; result: object };
+      expect(journaledEvent.toolCallId).toBe('call_crash');
+      expect(journaledEvent.result).not.toHaveProperty('durationMs');
       await ctx.expectResumeMatches();
     } finally {
       await ctx.dispose();
@@ -1306,7 +1302,9 @@ describe('Agent resume', () => {
       const started = new Promise<void>((resolve) => {
         startedResolve = resolve;
       });
-      ctx.get(IAgentToolRegistryService).register(stoppableTool(TIMED_TOOL, () => startedResolve()));
+      ctx.get(IAgentToolRegistryService).register(stoppableTool(TIMED_TOOL, () => {
+        startedResolve();
+      }));
       ctx.get(IAgentProfileService).update({ activeToolNames: [TIMED_TOOL] });
       ctx.mockNextResponse(resumeToolCall('call_stopped', TIMED_TOOL, {}));
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Run the timed tool.' }] });
@@ -1342,9 +1340,9 @@ describe('Agent resume', () => {
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Run the batch.' }] });
       await ctx.untilApprovalRequest();
       const stopped = ctx.untilTurnEnd();
-      void ctx.rpc.cancel({});
-      void ctx.rpc.cancel({});
+      const cancels = [ctx.rpc.cancel({}), ctx.rpc.cancel({})];
       await stopped;
+      await Promise.allSettled(cancels);
       ctx.mockNextResponse({ type: 'text', text: 'The batch was stopped.' });
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'What happened to the batch?' }] });
       await ctx.untilTurnEnd();

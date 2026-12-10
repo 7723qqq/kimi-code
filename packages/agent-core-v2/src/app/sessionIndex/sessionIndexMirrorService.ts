@@ -133,18 +133,19 @@ export class SessionIndexMirror extends Disposable implements ISessionIndexMirro
   private flush(): Promise<void> {
     if (this.flushing !== undefined) return this.flushing;
     this.flushRequested = false;
-    this.flushing = this.flushChunk()
-      .then((outcome) => {
-        const retry =
-          this.flushRequested ||
-          outcome === 'flushed' ||
-          (outcome === 'failed' && this.consecutiveFailures < MAX_CONSECUTIVE_FAILURES);
-        if (retry && this.pendingMap.size > 0) this.scheduleFlush();
-      })
-      .finally(() => {
-        this.flushing = undefined;
-      });
+    this.flushing = this.flushAndReschedule().finally(() => {
+      this.flushing = undefined;
+    });
     return this.flushing;
+  }
+
+  private async flushAndReschedule(): Promise<void> {
+    const outcome = await this.flushChunk();
+    const retry =
+      this.flushRequested ||
+      outcome === 'flushed' ||
+      (outcome === 'failed' && this.consecutiveFailures < MAX_CONSECUTIVE_FAILURES);
+    if (retry && this.pendingMap.size > 0) this.scheduleFlush();
   }
 
   private async flushChunk(): Promise<FlushOutcome> {

@@ -1284,10 +1284,18 @@ describe('WorktreeService', () => {
         ],
         { cwd: wt, stdio: 'ignore' },
       );
-      const exited = new Promise<void>((resolve) => holder.once('exit', () => resolve()));
-      onTestFinished(() => exited);
+      const exited = new Promise<void>((resolve) => {
+        holder.once('exit', () => {
+          resolve();
+        });
+      });
+      onTestFinished(async () => {
+        await exited;
+      });
       await new Promise<void>((resolve, reject) => {
-        holder.once('spawn', () => resolve());
+        holder.once('spawn', () => {
+          resolve();
+        });
         holder.once('error', reject);
       });
 

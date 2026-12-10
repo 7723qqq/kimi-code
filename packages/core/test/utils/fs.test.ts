@@ -34,20 +34,29 @@ const realUnlink = realExports.unlink as (path: string) => Promise<void>;
 
 void mock.module('node:fs/promises', () => ({
   ...realExports,
-  rename: async (source: unknown, target: unknown) => {
+  rename: (source: unknown, target: unknown) => {
     state.calls.push([String(source), String(target)]);
-    if (state.alwaysFailCode !== undefined) throw failure(state.alwaysFailCode);
-    if (state.failUntilUnlink && !state.unlinked) throw failure('EACCES');
+    if (state.alwaysFailCode !== undefined) return Promise.reject(failure(state.alwaysFailCode));
+    if (state.failUntilUnlink && !state.unlinked) return Promise.reject(failure('EACCES'));
     const queued = state.failQueue.shift();
-    if (queued !== undefined) throw failure(queued);
+    if (queued !== undefined) return Promise.reject(failure(queued));
     return realRename(source as string, target as string);
   },
-  unlink: async (path: unknown) => {
+  unlink: (path: unknown) => {
     state.unlinkCalls.push(String(path));
     state.unlinked = true;
     return realUnlink(path as string);
   },
 }));
+
+async function rejectionOf(promise: Promise<unknown>): Promise<Error> {
+  try {
+    await promise;
+  } catch (error) {
+    return error as Error;
+  }
+  throw new Error('expected the promise to reject');
+}
 
 const { atomicWrite, forceReplaceFile, replaceFile } = await import('#/utils/fs');
 
@@ -112,7 +121,7 @@ describe('replaceFile', () => {
     onPlatform('win32');
     state.alwaysFailCode = 'EACCES';
 
-    await expect(replaceFile('state.json.tmp', 'state.json')).rejects.toMatchObject({ code: 'EACCES' });
+    expect(await rejectionOf(replaceFile('state.json.tmp', 'state.json'))).toMatchObject({ code: 'EACCES' });
 
     expect(state.calls).toHaveLength(100);
     expect(state.unlinkCalls).toEqual([]);
@@ -122,7 +131,7 @@ describe('replaceFile', () => {
     onPlatform('win32');
     state.failQueue = ['EXDEV'];
 
-    await expect(replaceFile('state.json.tmp', 'state.json')).rejects.toMatchObject({ code: 'EXDEV' });
+    expect(await rejectionOf(replaceFile('state.json.tmp', 'state.json'))).toMatchObject({ code: 'EXDEV' });
 
     expect(state.calls).toHaveLength(1);
     expect(state.unlinkCalls).toEqual([]);
@@ -132,7 +141,7 @@ describe('replaceFile', () => {
     onPlatform('linux');
     state.failQueue = ['EPERM'];
 
-    await expect(replaceFile('state.json.tmp', 'state.json')).rejects.toMatchObject({ code: 'EPERM' });
+    expect(await rejectionOf(replaceFile('state.json.tmp', 'state.json'))).toMatchObject({ code: 'EPERM' });
 
     expect(state.calls).toHaveLength(1);
     expect(state.unlinkCalls).toEqual([]);
@@ -166,7 +175,7 @@ describe('forceReplaceFile', () => {
     onPlatform('win32');
     state.failQueue = ['EXDEV'];
 
-    await expect(forceReplaceFile('state.json.tmp', 'state.json')).rejects.toMatchObject({ code: 'EXDEV' });
+    expect(await rejectionOf(forceReplaceFile('state.json.tmp', 'state.json'))).toMatchObject({ code: 'EXDEV' });
 
     expect(state.unlinkCalls).toEqual([]);
   });

@@ -48,7 +48,7 @@ import {
   sessionCollection,
 } from '#/app/sessionIndex/sessionIndexModel';
 import { FileSessionIndex } from '#/app/sessionIndex/sessionIndexService';
-import { readSessionSummary, SESSION_INDEX_SCAN_CACHE_DIR } from '#/app/sessionIndex/sessionIndexSource';
+import { readSessionSummary } from '#/app/sessionIndex/sessionIndexSource';
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 import { IProjectService, type Project } from '#/app/project/project';
 import { IProjectPersistence } from '#/app/project/projectPersistence';
@@ -677,27 +677,37 @@ describe('FileSessionIndex (read model)', () => {
     const releaseWrite = deferred();
     const events: string[] = [];
     const write = storage.write.bind(storage);
-    spyOn(storage, 'write').mockImplementation(async (scope, key, data, options) => {
-      if (scope !== `sessions/${SESSION_INDEX_SCAN_CACHE_DIR}` || key !== 'scan.json') {
-        return write(scope, key, data, options);
-      }
-      writing.resolve();
-      await releaseWrite.promise;
-      await write(scope, key, data, options);
-      events.push('scan cache written');
-    });
+    spyOn(storage, 'write')
+      .mockImplementationOnce(async (scope, key, data, options) => {
+        writing.resolve();
+        await releaseWrite.promise;
+        await write(scope, key, data, options);
+        events.push('scan cache written');
+      })
+      .mockImplementation((scope, key, data, options) => write(scope, key, data, options));
 
     const scanning = store.prepare();
     await writing.promise;
-    const closing = Promise.resolve(store.dispose()).then(() => {
+    const closing = (async () => {
+      await store.dispose();
       events.push('index disposed');
-    });
+    })();
     releaseWrite.resolve();
     await Promise.all([scanning, closing]);
 
     expect(events).toEqual(['scan cache written', 'index disposed']);
-    await expect(store.listRecent({})).rejects.toThrow('session index is closed');
-    await expect(store.count({})).rejects.toThrow('session index is closed');
+    const listError = await store.listRecent({}).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    expect(listError).toBeInstanceOf(Error);
+    expect(String(listError)).toContain('session index is closed');
+    const countError = await store.count({}).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    expect(countError).toBeInstanceOf(Error);
+    expect(String(countError)).toContain('session index is closed');
   });
 
   it('writes summaries queued while no generation is published once prepare publishes a generation', async () => {
@@ -708,7 +718,7 @@ describe('FileSessionIndex (read model)', () => {
     expect(mirror.pending().map((s) => s.id)).toEqual(['a']);
 
     expect((await store.prepare()).state).toBe('ready');
-    await waitForAssertion(() => expect(mirror.pending()).toEqual([]));
+    await waitForAssertion(() => { expect(mirror.pending()).toEqual([]); });
     expect(await queryStore.get(sessionCollection(1), 'a')).toMatchObject({ title: 'queued', updatedAt: 10 });
   });
 
@@ -739,7 +749,7 @@ describe('FileSessionIndex (read model)', () => {
 
     expect(atPublish).toEqual({ ids: ['fresh', 'older'], count: 2 });
     expect((await store.listRecent(query)).items.map((s) => s.id)).toEqual(['fresh', 'older']);
-    await expect(store.count(query)).resolves.toBe(2);
+    expect(await store.count(query)).toBe(2);
   });
 
   it('drops a session whose state file is no longer readable when re-projecting', async () => {
@@ -755,7 +765,7 @@ describe('FileSessionIndex (read model)', () => {
     await store.reprojectNow();
 
     expect((await store.listRecent(query)).items.map((s) => s.id)).toEqual(['kept']);
-    await expect(store.count(query)).resolves.toBe(1);
+    expect(await store.count(query)).toBe(1);
   });
 
   it('prepare skips stray files and state-less directories instead of failing the projection', async () => {
@@ -2217,8 +2227,7 @@ describe('FileSessionIndex (read model)', () => {
     const page = await second.listRecent({ workspaceIds: [workspaceId] });
     expect(page.items.map((s) => s.id)).toEqual(['c', 'b', 'a']);
 
-    const disposeSecond = disposeHost ?? (() => undefined);
-    await disposeSecond();
+    if (disposeHost !== undefined) await disposeHost();
     disposeHost = undefined;
     await drainSessionIndexMirror();
     await drainQueryStoreDisposals();
