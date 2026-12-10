@@ -89,13 +89,13 @@ describe('AgentModeMutexService', () => {
     planEnter = mock(async () => {
       state.set(planKey, { active: true, id: 'plan_1' });
     });
-    planExit = mock(() => {
+    planExit = mock(async () => {
       state.set(planKey, { active: false });
     });
     specEnter = mock(async () => {
       state.set(specKey, { active: true, id: 'spec_1' });
     });
-    specExit = mock(() => {
+    specExit = mock(async () => {
       state.set(specKey, { active: false });
     });
     swarmEnter = mock(() => {
@@ -114,14 +114,14 @@ describe('AgentModeMutexService', () => {
       towerActive = true;
       return { entered: true } as const;
     });
-    towerExit = mock(async () => {
+    towerExit = mock(() => {
       towerActive = false;
     });
     superAgentEnter = mock(async () => {
       superAgentActive = true;
       return { entered: true } as const;
     });
-    superAgentExit = mock(async () => {
+    superAgentExit = mock(() => {
       superAgentActive = false;
     });
 

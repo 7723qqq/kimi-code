@@ -1,4 +1,5 @@
 import type { AgentContext } from '../../agent/agentContext/agentContext';
+import type { TodoItem } from '../todo/todoItem';
 import type { IAgentTodoService } from '../todo/todoService';
 import { parsePlanToTodos } from './parsePlanToTodos';
 import type { PlanData } from './plan';
@@ -24,13 +25,23 @@ export async function tryConvertPlanToTodos(
     return { kind: 'skipped', reason: 'no-structure' };
   }
 
-  const current = todo.get();
-  if (current.length > 0) {
+  const replaced =
+    typeof todo.replaceIfEmpty === 'function'
+      ? await todo.replaceIfEmpty(items)
+      : await replaceWhenEmpty(todo, items);
+  if (!replaced) {
     return { kind: 'skipped', reason: 'existing-todos' };
   }
-
-  await todo.replace(items);
   return { kind: 'converted', count: items.length };
+}
+
+async function replaceWhenEmpty(
+  todo: IAgentTodoService,
+  items: readonly TodoItem[],
+): Promise<boolean> {
+  if (todo.get().length > 0) return false;
+  await todo.replace(items);
+  return true;
 }
 
 export function outcomeSkippedReason(

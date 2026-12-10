@@ -56,6 +56,7 @@ function specService(): IAgentSpecService {
     }),
     exit: mock(() => {
       active = null;
+      return Promise.resolve();
     }),
     clear: mock(() => Promise.resolve()),
     recordRevision: mock(() => Promise.resolve()),

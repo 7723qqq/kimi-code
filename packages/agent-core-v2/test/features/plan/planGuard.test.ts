@@ -375,14 +375,39 @@ describe('AgentPlanService plan-guard listener', () => {
       expect(permissionRan).toBe(false);
     });
 
-    it('blocks TaskStop while plan mode is active', async () => {
+    it('allows TaskStop while plan mode is active so pre-existing background work can be stopped', async () => {
       await enterPlan();
       const decision = await run(hookContext('TaskStop', { args: { task_id: 'bash-abc12345' } }));
 
+      expect(decision).toBeUndefined();
+    });
+
+    it.each(['Agent', 'AgentSwarm'] as const)(
+      'blocks delegation to %s without a read-only profile while plan mode is active',
+      async (toolName) => {
+        await enterPlan();
+        const decision = await run(hookContext(toolName, { args: { subagent_type: 'coder' } }));
+
+        expect(decision?.veto?.isError).toBe(true);
+        expect(decision?.veto?.output).toContain('read-only');
+      },
+    );
+
+    it('blocks subagent resume while plan mode is active', async () => {
+      await enterPlan();
+      const decision = await run(
+        hookContext('Agent', { args: { resume: 'agent-1', subagent_type: 'explore' } }),
+      );
+
       expect(decision?.veto?.isError).toBe(true);
-      expect(decision?.veto?.output).toContain('TaskStop');
-      expect(decision?.veto?.output).toContain('ExitPlanMode');
-      expect(permissionRan).toBe(false);
+      expect(decision?.veto?.output).toContain('Resuming');
+    });
+
+    it('allows delegation to a read-only profile while plan mode is active', async () => {
+      await enterPlan();
+      const decision = await run(hookContext('Agent', { args: { subagent_type: 'explore' } }));
+
+      expect(decision).toBeUndefined();
     });
 
     it.each(['CronCreate', 'CronDelete'] as const)(

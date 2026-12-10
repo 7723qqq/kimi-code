@@ -118,6 +118,8 @@ export const patchConfigRequestSchema = z
     cron: z.unknown().optional(),
     token_counting: z.unknown().optional(),
     operation_log: z.unknown().optional(),
+    draft_review: z.unknown().optional(),
+    'spec.run': z.unknown().optional(),
     llm_requester: z.unknown().optional(),
     task: z.unknown().optional(),
     database: z.unknown().optional(),

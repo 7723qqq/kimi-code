@@ -25,7 +25,7 @@ export interface IAgentPlanService {
   enter(id?: string, createFile?: boolean): Promise<void>;
   cancel(id?: string): void;
   clear(): Promise<void>;
-  exit(id?: string): void;
+  exit(id?: string, approved?: boolean): Promise<void>;
   recordRevision(): Promise<void>;
   resolveFile(path: string, operation?: 'read' | 'write'): Promise<PlanFileTarget | undefined>;
   status(): Promise<PlanData>;

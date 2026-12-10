@@ -119,7 +119,7 @@ export async function applyAgentConfigToSession(
     const active = (await plan.status()) !== null;
     if (active !== agentConfig.plan_mode) {
       if (agentConfig.plan_mode) await plan.enter();
-      else plan.exit();
+      else await plan.exit();
     }
   }
   if (agentConfig.spec_mode !== undefined) {
@@ -129,7 +129,7 @@ export async function applyAgentConfigToSession(
       if (agentConfig.spec_mode) {
         await agent.accessor.get(IAgentModeMutexService).switchTo('spec');
       } else {
-        spec.exit();
+        await spec.exit();
       }
     }
   }

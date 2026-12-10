@@ -110,7 +110,7 @@ describe('PlanModeService dynamic injection content', () => {
     await enterPlan(plan);
 
     await injectDynamic(ctx);
-    plan.exit();
+    await plan.exit();
     await injectDynamic(ctx);
 
     expect(planReminderMessages(context)).toHaveLength(2);

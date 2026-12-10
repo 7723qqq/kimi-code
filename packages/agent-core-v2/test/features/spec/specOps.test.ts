@@ -123,13 +123,13 @@ describe('spec ops (wire-backed)', () => {
     ]);
   });
 
-  it('keeps the last transition across a re-entry', async () => {
+  it('clears the last transition when a new spec is entered', async () => {
     await dispatcher.dispatch(new SpecModeEnter({ agentId: AGENT, id: 's1' }));
     await dispatcher.dispatch(new SpecModeExit({ agentId: AGENT, id: 's1' }));
     await dispatcher.dispatch(new SpecModeEnter({ agentId: AGENT, id: 's2' }));
 
     expect(agentState.get(specKey).active).toBe(true);
-    expect(agentState.get(specKey).lastTransition).toBe('exit');
+    expect(agentState.get(specKey).lastTransition).toBeUndefined();
   });
 
   it('emits one status update per termination', async () => {

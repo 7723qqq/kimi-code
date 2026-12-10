@@ -11,7 +11,7 @@ import DESCRIPTION from './enter-spec-mode.md?raw';
 export class EnterSpecModeTool implements IEnterSpecModeTool {
   declare readonly _serviceBrand: undefined;
   readonly name = 'EnterSpecMode' as const;
-  readonly sideEffect = ToolSideEffects.read;
+  readonly sideEffect = ToolSideEffects.write;
   readonly description: string = DESCRIPTION;
   readonly parameters: Record<string, unknown> = toInputJsonSchema(EnterSpecModeInputSchema);
 
@@ -69,7 +69,7 @@ function enteredSpecModeMessage(specDir: string | null, evicted: string | null):
     '',
     `Spec directory: ${specDir}`,
     '',
-    '1. Investigate with read-only tools (Read, Grep, Glob). Use Bash only when needed.',
+    '1. Investigate with read-only tools (Read, Grep, Glob). Shell tools are unavailable in spec mode.',
     '2. Write the requirements document — what to build, and what is out of scope.',
     '3. Write the design document — how to build it, and which alternatives you rejected.',
     '4. Write the tasks document — each task with acceptance criteria that can be checked.',

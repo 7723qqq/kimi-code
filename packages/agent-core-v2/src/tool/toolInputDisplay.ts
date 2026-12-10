@@ -70,6 +70,7 @@ export type ToolInputDisplay =
       kind: 'plan_review';
       plan: string;
       path?: string | undefined;
+      draftSha256?: string | undefined;
       preflight?: {
         readonly ok: boolean;
         readonly summary: string;
@@ -77,6 +78,7 @@ export type ToolInputDisplay =
           readonly severity: 'blocking' | 'suggestion';
           readonly area: string;
           readonly finding: string;
+          readonly requiredFix?: string | undefined;
         }[];
       } | undefined;
       options?: readonly { label: string; description: string }[] | undefined;
@@ -84,6 +86,7 @@ export type ToolInputDisplay =
   | {
       kind: 'spec_review';
       dir: string;
+      draftSha256?: string | undefined;
       documents: readonly { readonly name: string; readonly content: string }[];
       preflight?: {
         readonly ok: boolean;

@@ -254,6 +254,7 @@ describe('AgentSpecRunService.submitForReview', () => {
     const submitted = await failingService.submitForReview('T1.1: bun test');
 
     expect(submitted.ok).toBe(false);
+    expect(submitted.output).toContain('(round 1): 0/1 items passed, 0 unverifiable');
     expect(submitted.output).toContain('R1');
     expect(events.some((event) => (event as { type: string }).type === 'spec_run.completed')).toBe(false);
     expect(exit).not.toHaveBeenCalled();

@@ -84,7 +84,7 @@ export interface IAgentSpecService {
   resume(): Promise<void>;
   discard(): Promise<void>;
   cancel(id?: string): void;
-  exit(id?: string): void;
+  exit(id?: string): Promise<void>;
   clear(): Promise<void>;
   assertContractIntact(): Promise<boolean>;
   recordRevision(data?: SpecData): Promise<void>;

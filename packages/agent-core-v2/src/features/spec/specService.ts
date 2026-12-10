@@ -57,6 +57,7 @@ import {
   specExitNeedsApproval,
   specFormatFromRequirements,
   validateSpecFormat,
+  type SpecFormat,
 } from './specFormat';
 import { parseScopeMatrix } from './specScopeMatrix';
 import { validateSpecAcceptance } from './run/specAcceptanceLint';
@@ -78,6 +79,9 @@ export class AgentSpecService extends Service implements IAgentSpecService {
   private readonly writeDenied: string;
   private pendingApproval: SpecApprovalPreparation | undefined;
   private ledgerV1 = false;
+  private formatCache:
+    | { readonly specId: string; readonly sha256: string; readonly format: SpecFormat }
+    | undefined;
 
   constructor(
     @IHostFileSystem private readonly hostFs: IHostFileSystem,
@@ -152,6 +156,7 @@ export class AgentSpecService extends Service implements IAgentSpecService {
     }
     const dir = this.specDirPathFor(id);
     this.ledgerV1 = false;
+    this.formatCache = undefined;
 
     await this.hostFs.mkdir(dir, { recursive: true });
     await this.dispatcher.dispatch(new SpecModeEnter({ agentId: this.agentCtx.agentId, id }));
@@ -330,6 +335,7 @@ export class AgentSpecService extends Service implements IAgentSpecService {
   }
   cancel(id?: string): void {
     this.ledgerV1 = false;
+    this.formatCache = undefined;
     this.cancelRun('cancel');
     void this.dispatcher
       .dispatch(new SpecModeCancel({ agentId: this.agentCtx.agentId, id }))
@@ -337,13 +343,15 @@ export class AgentSpecService extends Service implements IAgentSpecService {
     this.telemetry.setContext({ mode: 'agent' });
   }
 
-  exit(id?: string): void {
+  async exit(id?: string): Promise<void> {
     this.ledgerV1 = false;
+    this.formatCache = undefined;
     this.cancelRun('exit');
-    void this.dispatcher
-      .dispatch(new SpecModeExit({ agentId: this.agentCtx.agentId, id }))
-      .catch(onUnexpectedError);
-    this.telemetry.setContext({ mode: 'agent' });
+    try {
+      await this.dispatcher.dispatch(new SpecModeExit({ agentId: this.agentCtx.agentId, id }));
+    } finally {
+      this.telemetry.setContext({ mode: 'agent' });
+    }
   }
 
   async clear(): Promise<void> {
@@ -478,12 +486,12 @@ export class AgentSpecService extends Service implements IAgentSpecService {
 
     const toolName = event.toolCall.name;
     if (toolName === 'ExitSpecMode') {
-      const format = this.ledgerV1 ? 'ledger-v1' : 'legacy';
-      if (!specExitNeedsApproval(format, this.modeService.mode)) return;
       event.waitUntil(async () => {
+        const format = await this.resolveFormat(dir);
+        if (!specExitNeedsApproval(format, this.modeService.mode)) return;
         const decision = await this.review.requestApproval(event);
         if (decision !== undefined) return decision;
-        if (this.ledgerV1) {
+        if (format === 'ledger-v1') {
           return {
             veto: denyToolExecution(
               this.toolApproval.formatDenyMessage(
@@ -494,6 +502,25 @@ export class AgentSpecService extends Service implements IAgentSpecService {
         }
         return;
       });
+      return;
+    }
+
+    if (SPEC_SHELL_TOOLS.has(toolName)) {
+      event.veto(
+        denyToolExecution(
+          this.toolApproval.formatDenyMessage(
+            'Shell tools are not available in spec mode. Use the dedicated Read/Write/Edit tools inside the spec directory, or exit spec mode first.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    if (toolName === 'Agent' || toolName === 'AgentSwarm') {
+      const denial = delegatedProfileDenial(event.args, SPEC_READ_ONLY_PROFILES, false);
+      if (denial !== undefined) {
+        event.veto(denyToolExecution(this.toolApproval.formatDenyMessage(denial)));
+      }
       return;
     }
 
@@ -509,6 +536,10 @@ export class AgentSpecService extends Service implements IAgentSpecService {
     }
 
     const accesses = event.execution.accesses ?? [];
+    if (SPEC_WRITE_TOOLS.has(toolName) && event.execution.accesses === undefined) {
+      event.veto(denyToolExecution(this.toolApproval.formatDenyMessage(this.writeDenied)));
+      return;
+    }
     const unidentified = accesses.filter((access) => access.kind !== 'file');
     if (unidentified.length > 0) {
       event.veto(denyToolExecution(this.toolApproval.formatDenyMessage(this.writeDenied)));
@@ -564,7 +595,48 @@ export class AgentSpecService extends Service implements IAgentSpecService {
 
     if (toolName === 'TaskStop') return;
 
+    if (SPEC_SHELL_TOOLS.has(toolName) || toolName === 'Agent' || toolName === 'AgentSwarm') {
+      event.waitUntil(async () => {
+        const format = await this.resolveFormat(dir);
+        if (SPEC_SHELL_TOOLS.has(toolName) && format === 'ledger-v1') {
+          return {
+            veto: denyToolExecution(
+              this.toolApproval.formatDenyMessage(
+                'Shell tools are not available on the main agent during a ledger-v1 spec-goal run. Delegate test execution to the verifier or a worker.',
+              ),
+            ),
+          };
+        }
+        if (toolName === 'Agent' || toolName === 'AgentSwarm') {
+          const allowed =
+            format === 'ledger-v1' ? SPEC_LEDGER_RUN_PROFILES : SPEC_LEGACY_RUN_PROFILES;
+          const denial = delegatedProfileDenial(
+            event.args,
+            allowed,
+            format !== 'ledger-v1',
+          );
+          if (denial !== undefined) {
+            return {
+              veto: denyToolExecution(this.toolApproval.formatDenyMessage(denial)),
+            };
+          }
+        }
+        return;
+      });
+      return;
+    }
+
     const accesses = event.execution.accesses ?? [];
+    if (SPEC_WRITE_TOOLS.has(toolName) && event.execution.accesses === undefined) {
+      event.veto(
+        denyToolExecution(
+          this.toolApproval.formatDenyMessage(
+            'Cannot verify this write against the frozen spec files. Write only progress.md, or cancel the run with /spec off.',
+          ),
+        ),
+      );
+      return;
+    }
     const writes = accesses.filter(
       (access): access is ToolFileAccess =>
         access.kind === 'file' &&
@@ -572,30 +644,88 @@ export class AgentSpecService extends Service implements IAgentSpecService {
     );
     if (writes.length === 0) return;
 
-    const frozen = new Set<string>([...SPEC_REQUIRED_FILES, ...SPEC_GENERATED_FILES]);
+    const frozen = [...SPEC_REQUIRED_FILES, ...SPEC_GENERATED_FILES];
     event.waitUntil(async () => {
       for (const access of writes) {
-        const name = basename(access.path);
-        if (!frozen.has(name)) continue;
-        const contained = await isWithinDirectoryResolved(
-          access.path,
-          dir,
-          this.hostFs,
-          pathClassFor(),
-        );
-        if (contained === true) {
-          return {
-            veto: denyToolExecution(
-              this.toolApproval.formatDenyMessage(
-                `${name} is frozen after spec approval. Write only progress.md, or cancel the run with /spec off.`,
+        for (const name of frozen) {
+          const resolved = await isWithinDirectoryResolved(
+            access.path,
+            join(dir, name),
+            this.hostFs,
+            pathClassFor(),
+          );
+          const unresolvedName =
+            resolved === undefined &&
+            basename(access.path).toLowerCase() === name.toLowerCase();
+          if (resolved === true || unresolvedName) {
+            return {
+              veto: denyToolExecution(
+                this.toolApproval.formatDenyMessage(
+                  `${name} is frozen after spec approval. Write only progress.md, or cancel the run with /spec off.`,
+                ),
               ),
-            ),
-          };
+            };
+          }
         }
       }
       return { executionMetadata: undefined };
     });
   }
+
+  private async resolveFormat(dir: string): Promise<SpecFormat> {
+    const state = this.agentState.get(specKey);
+    const id = state.id;
+    if (id === undefined) return 'legacy';
+    const content = await this.readSpecFile(dir, SPEC_REQUIREMENTS_FILE);
+    const sha256 = createHash('sha256').update(content).digest('hex');
+    const cached = this.formatCache;
+    if (cached !== undefined && cached.specId === id && cached.sha256 === sha256) {
+      return cached.format;
+    }
+    const format = specFormatFromRequirements(content);
+    this.formatCache = { specId: id, sha256, format };
+    this.ledgerV1 = format === 'ledger-v1';
+    return format;
+  }
+}
+
+const SPEC_SHELL_TOOLS: ReadonlySet<string> = new Set(['Bash', 'PowerShell', 'Terminal', 'run_code']);
+const SPEC_WRITE_TOOLS: ReadonlySet<string> = new Set(['Write', 'Edit', 'MultiEdit']);
+const SPEC_READ_ONLY_PROFILES: ReadonlySet<string> = new Set([
+  'explore',
+  'plan',
+  'spec-verifier',
+  'draft-reviewer',
+]);
+const SPEC_LEDGER_RUN_PROFILES: ReadonlySet<string> = new Set(['spec-worker', 'spec-verifier']);
+const SPEC_LEGACY_RUN_PROFILES: ReadonlySet<string> = new Set([
+  'coder',
+  'spec-worker',
+  'explore',
+  'plan',
+  'spec-verifier',
+  'draft-reviewer',
+]);
+
+function delegatedProfileDenial(
+  args: unknown,
+  allowed: ReadonlySet<string>,
+  allowResume: boolean,
+): string | undefined {
+  if (typeof args !== 'object' || args === null) {
+    return 'Delegation during a spec run requires an allowed subagent profile.';
+  }
+  const record = args as Record<string, unknown>;
+  if (record['resume'] !== undefined) {
+    return allowResume
+      ? undefined
+      : 'Resuming a subagent is not available here because its profile cannot be verified. Start a fresh allowed subagent instead.';
+  }
+  const profile = record['subagent_type'];
+  if (typeof profile !== 'string' || !allowed.has(profile)) {
+    return `Delegation is limited to allowed profiles (${[...allowed].join(', ')}).`;
+  }
+  return undefined;
 }
 
 function pathClassFor(): ReturnType<typeof defaultPathClass> {

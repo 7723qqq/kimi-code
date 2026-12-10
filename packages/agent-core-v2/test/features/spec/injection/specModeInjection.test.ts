@@ -217,7 +217,7 @@ describe('SpecModeInjection cadence', () => {
 
   it('injects the exit reminder once spec mode ends', async () => {
     await injectDynamic(ctx);
-    ctx.get(IAgentSpecService).exit();
+    await ctx.get(IAgentSpecService).exit();
     await injectDynamic(ctx);
 
     const text = lastSpecReminder(context);

@@ -1,10 +1,16 @@
+import { createHash } from 'node:crypto';
+
+import { join } from 'pathe';
+
 import { Disposable } from '#/_base/di/lifecycle';
 import { ILogService } from '#/_base/log/log';
 import { IConfigService } from '#/app/config/config';
 import { resolveSpecRunConfig } from '#/features/spec/configSection';
-import { IGitService, type FsGitStatusResponse } from '#/app/git/git';
+import { IGitService } from '#/app/git/git';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
+import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionSubagentService } from '#/session/subagent/subagent';
@@ -18,6 +24,7 @@ import {
   type SpecVerificationStatus,
 } from './specVerifier';
 import { buildSpecVerificationPrompt } from './specVerificationPrompt';
+import { isSpecVerifierCommandAllowed } from './specVerifierCommandGuard';
 import { attachTaskDataFlow } from './specVerifierDataFlow';
 
 interface RawVerdict {
@@ -42,6 +49,7 @@ export class SpecVerifierService extends Disposable implements ISpecVerifierServ
     @IGitService private readonly git: IGitService,
     @ISessionWorkspaceContext private readonly workspace: ISessionWorkspaceContext,
     @ILogService private readonly log: ILogService,
+    @IHostFileSystem private readonly hostFs: IHostFileSystem,
   ) {
     super();
   }
@@ -70,6 +78,25 @@ export class SpecVerifierService extends Disposable implements ISpecVerifierServ
       throw new Error(`Spec verifier agent "${spawned.agentId}" was not created`);
     }
     handle.accessor.get(IAgentPermissionModeService).setMode('auto');
+    const commandGuard = handle.accessor.get(IAgentToolExecutorService).registerLegacyStarting((event) => {
+      const name = event.toolCall.name;
+      if (name !== 'Bash' && name !== 'PowerShell') return;
+      const command = shellCommandOf(event.args);
+      if (command === undefined) {
+        event.veto({
+          isError: true,
+          output: 'Verifier shell command could not be verified against the allowlist.',
+        });
+        return;
+      }
+      const decision = isSpecVerifierCommandAllowed(command, this.workspace.workDir);
+      if (!decision.allowed) {
+        event.veto({
+          isError: true,
+          output: `Verifier command rejected: ${decision.reason ?? 'not allowed'}`,
+        });
+      }
+    });
     const controller = new AbortController();
     const timeoutMs = resolveSpecRunConfig(this.config).verifierTimeoutMs;
     const timer = setTimeout(() => {
@@ -83,7 +110,7 @@ export class SpecVerifierService extends Disposable implements ISpecVerifierServ
       if (signal.aborted) controller.abort(signal.reason);
       else signal.addEventListener('abort', onExternalAbort, { once: true });
     }
-    const before = await this.git.status(this.workspace.workDir).catch(() => null);
+    const before = await this.workspaceFingerprint();
     try {
       this.log.debug('spec.verify.start', {
         specId: request.spec.id,
@@ -96,9 +123,16 @@ export class SpecVerifierService extends Disposable implements ISpecVerifierServ
         { signal: controller.signal },
       );
       const completion = await run.completion;
-      const after = await this.git.status(this.workspace.workDir).catch(() => null);
-      if (before !== null && after !== null && !sameTrackedWorkspace(before, after)) {
-        throw new Error('verifier modified tracked workspace files');
+      const after = await this.workspaceFingerprint();
+      if (before !== null || after !== null) {
+        if (before !== after) {
+          throw new Error('verifier modified workspace files');
+        }
+      } else {
+        this.log.warn('spec.verify.workspace_unchecked', {
+          specId: request.spec.id,
+          round: request.round,
+        });
       }
       let verdict: RawVerdict;
       try {
@@ -138,6 +172,7 @@ export class SpecVerifierService extends Disposable implements ISpecVerifierServ
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener('abort', onExternalAbort);
+      commandGuard.dispose();
       try {
         if (this.lifecycle.removeById !== undefined) {
           await this.lifecycle.removeById(spawned.agentId);
@@ -146,22 +181,47 @@ export class SpecVerifierService extends Disposable implements ISpecVerifierServ
           if (target !== undefined) await this.lifecycle.remove?.(target);
         }
       } catch (error) {
-        void error;
+        this.log.warn('spec.verify.cleanup_failed', {
+          agentId: spawned.agentId,
+          error: error instanceof Error ? error.message : String(error),
+        });
       }
+    }
+  }
+
+  private async workspaceFingerprint(): Promise<string | null> {
+    const status = await this.git.status(this.workspace.workDir).catch(() => null);
+    if (status === null) return null;
+    const lines: string[] = [];
+    for (const [path, value] of Object.entries(status.entries).toSorted(([a], [b]) =>
+      a.localeCompare(b),
+    )) {
+      if (value === 'ignored') continue;
+      lines.push(`${path}:${value}:${await this.fileFingerprint(join(this.workspace.workDir, path))}`);
+    }
+    return lines.join('\n');
+  }
+
+  private async fileFingerprint(absPath: string): Promise<string> {
+    try {
+      const stat = await this.hostFs.stat(absPath);
+      if (!stat.isFile) return 'non-file';
+      const headLimit = 1024 * 1024;
+      const bytes =
+        stat.size <= 8 * 1024 * 1024
+          ? await this.hostFs.readBytes(absPath)
+          : await this.hostFs.readBytes(absPath, headLimit);
+      return `${String(stat.size)}:${createHash('sha256').update(bytes).digest('hex')}`;
+    } catch {
+      return 'unreadable';
     }
   }
 }
 
-function sameTrackedWorkspace(before: FsGitStatusResponse, after: FsGitStatusResponse): boolean {
-  return trackedSignature(before) === trackedSignature(after);
-}
-
-function trackedSignature(status: FsGitStatusResponse): string {
-  return Object.entries(status.entries)
-    .filter(([, value]) => value !== 'ignored')
-    .toSorted(([a], [b]) => a.localeCompare(b))
-    .map(([path, value]) => `${path}:${value}`)
-    .join('\n');
+function shellCommandOf(args: unknown): string | undefined {
+  if (typeof args !== 'object' || args === null) return undefined;
+  const command = (args as Record<string, unknown>)['command'];
+  return typeof command === 'string' && command.trim().length > 0 ? command : undefined;
 }
 
 function withCoverage(verdict: RawVerdict, spec: SpecVerificationRequest['spec']): RawVerdict {
@@ -193,11 +253,19 @@ function withCoverage(verdict: RawVerdict, spec: SpecVerificationRequest['spec']
     ...missingIds(spec.files['requirements.md'] ?? '', 'R', verdict.requirements),
     ...missingIds(spec.files['tasks.md'] ?? '', 'T', verdict.tasks),
   ];
-  if (missing.length === 0) return verdict;
+  const undetectable = [
+    ...(requirementIds.length === 0 ? ['no requirement ids detected in requirements.md'] : []),
+    ...(taskIds.length === 0 ? ['no task ids detected in tasks.md'] : []),
+  ];
+  if (missing.length === 0 && undetectable.length === 0) return verdict;
   return {
     ...verdict,
     ok: false,
-    unverifiable: [...verdict.unverifiable, ...missing.map((id) => `verifier did not report ${id}`)],
+    unverifiable: [
+      ...verdict.unverifiable,
+      ...missing.map((id) => `verifier did not report ${id}`),
+      ...undetectable,
+    ],
   };
 }
 

@@ -1,3 +1,4 @@
+import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { Service } from '#/_base/di/service';
 import { ILogService } from '#/_base/log/log';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
@@ -120,6 +121,10 @@ export class AgentSpecRunService extends Service implements IAgentSpecRunService
       return;
     }
     if (state.specId === undefined) return;
+    if (state.phase === 'verifying' && state.lastVerdict?.ok === true) {
+      void this.complete('recovered after verification passed').catch(onUnexpectedError);
+      return;
+    }
     if (state.phase === 'verifying') {
       void this.dispatcher
         .dispatch(new SpecRunRecovered({ agentId: this.scope.agentId, id: state.specId }))
@@ -144,20 +149,28 @@ export class AgentSpecRunService extends Service implements IAgentSpecRunService
     if (!this.agentState.get(specKey).active) return;
     const snapshot = this.loop.snapshot();
     if (snapshot.state !== 'idle' || snapshot.hasPendingRequests) return;
-    if (!(await this.spec.assertContractIntact())) {
-      await this.block('contract_tamper', 'The frozen spec changed after approval.');
-      return;
-    }
-    const config = resolveSpecRunConfig(this.configService);
-    if (config.maxTurns > 0 && state.turns >= config.maxTurns) {
-      await this.block('budget', `implementation turn budget exhausted (${String(config.maxTurns)})`);
-      return;
-    }
-    const status = await this.spec.status();
-    if (status === null) return;
     this.pending = true;
     const token = ++this.pendingToken;
+    const release = (): void => {
+      if (token === this.pendingToken) this.pending = false;
+    };
     try {
+      if (!(await this.spec.assertContractIntact())) {
+        await this.block('contract_tamper', 'The frozen spec changed after approval.');
+        release();
+        return;
+      }
+      const config = resolveSpecRunConfig(this.configService);
+      if (config.maxTurns > 0 && state.turns >= config.maxTurns) {
+        await this.block('budget', `implementation turn budget exhausted (${String(config.maxTurns)})`);
+        release();
+        return;
+      }
+      const status = await this.spec.status();
+      if (status === null) {
+        release();
+        return;
+      }
       await this.dispatcher.dispatch(
         new SpecRunTurnStarted({ agentId: this.scope.agentId, id: status.id }),
       );
@@ -174,16 +187,17 @@ export class AgentSpecRunService extends Service implements IAgentSpecRunService
       );
       const handle = this.loop.promptHandle(id);
       if (handle === undefined) {
-        this.pending = false;
+        this.log.warn('spec.run.continuation.handle_missing', { promptId: id });
+        release();
         return;
       }
       void handle.completion
         .finally(() => {
-          if (token === this.pendingToken) this.pending = false;
+          release();
         })
         .catch(() => {});
     } catch (error) {
-      this.pending = false;
+      release();
       this.log.warn('spec.run.continuation.failed', {
         error: error instanceof Error ? error.message : String(error),
       });
@@ -193,19 +207,25 @@ export class AgentSpecRunService extends Service implements IAgentSpecRunService
   async block(kind: SpecBlockedKind, reason: string): Promise<void> {
     const state = this.agentState.get(specRunKey);
     if (state.specId === undefined) return;
-    await this.dispatcher.dispatch(
-      new SpecRunBlocked({ agentId: this.scope.agentId, id: state.specId, kind, reason }),
-    );
-    await this.spec.exit();
+    try {
+      await this.dispatcher.dispatch(
+        new SpecRunBlocked({ agentId: this.scope.agentId, id: state.specId, kind, reason }),
+      );
+    } finally {
+      await this.spec.exit();
+    }
   }
 
   async complete(reason: string): Promise<void> {
     const state = this.agentState.get(specRunKey);
     if (state.specId === undefined) return;
-    await this.dispatcher.dispatch(
-      new SpecRunCompleted({ agentId: this.scope.agentId, id: state.specId, reason }),
-    );
-    await this.spec.exit();
+    try {
+      await this.dispatcher.dispatch(
+        new SpecRunCompleted({ agentId: this.scope.agentId, id: state.specId, reason }),
+      );
+    } finally {
+      await this.spec.exit();
+    }
   }
 
   async submitForReview(acceptanceReport: string, signal?: AbortSignal): Promise<SpecSubmitResult> {
@@ -306,6 +326,10 @@ export class AgentSpecRunService extends Service implements IAgentSpecRunService
       return { ok: false, output: `Spec verification is impossible: ${result.reason}` };
     }
     if (result.ok) {
+      if (!(await this.spec.assertContractIntact())) {
+        await this.block('contract_tamper', 'The frozen spec changed after approval.');
+        return { ok: false, output: 'The frozen spec changed after approval; the run is blocked.' };
+      }
       await this.complete(result.reason);
       return {
         ok: true,

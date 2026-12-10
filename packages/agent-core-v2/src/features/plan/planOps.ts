@@ -88,19 +88,20 @@ export const planKey = defineState('plan', (): PlanState => ({ active: false }))
   .undoable()
   .on(PlanModeEnter, (s, e, ctx) => {
     if (e.agentId !== MAIN_AGENT_ID) return;
-    if (!(s.active && s.id === e.id)) {
-      s.active = true;
-      s.id = e.id;
-    }
+    if (s.active) return;
+    s.active = true;
+    s.id = e.id;
+    delete s.lastTransition;
     ctx.emit(new AgentStatusUpdated({ agentId: e.agentId, planMode: true }));
   })
   .on(PlanModeCancel, (s, e, ctx) => {
-    deactivate(s, e.agentId, 'cancel', ctx);
+    deactivate(s, e.agentId, 'cancel', ctx, e.id);
   })
   .on(PlanModeExit, (s, e, ctx) => {
-    deactivate(s, e.agentId, 'exit', ctx);
+    deactivate(s, e.agentId, 'exit', ctx, e.id);
   })
   .on(PlanRevision, (s, e) => {
+    if (e.version <= (s.revisionCount?.[e.id] ?? 0)) return;
     s.revisionCount = { ...s.revisionCount, [e.id]: e.version };
   });
 
@@ -113,11 +114,12 @@ function deactivate(
   agentId: string,
   transition: 'cancel' | 'exit',
   ctx: { emit(event: AgentStatusUpdated): void },
+  eventId?: string,
 ): void {
-  if (s.active) {
-    s.active = false;
-    delete s.id;
-    s.lastTransition = transition;
-  }
+  if (!s.active) return;
+  if (eventId !== undefined && s.id !== eventId) return;
+  s.active = false;
+  delete s.id;
+  s.lastTransition = transition;
   ctx.emit(new AgentStatusUpdated({ agentId, planMode: false }));
 }
