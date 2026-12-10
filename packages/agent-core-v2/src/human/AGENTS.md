@@ -60,7 +60,7 @@ rules to review:
   other — both speak only the neutral types in that protocol's `contract.ts`.
 - `format`, `lower`, `patterns`, and `reasoning-key` are internal to the requester pipeline.
 
-Run `bun run check:boundaries` after touching this tree.
+Run `bun run check:boundaries` from the repository root after touching this tree.
 
 ## `human/` versus same-named v2 directories
 
@@ -77,24 +77,13 @@ modules, not duplicates:
 
 ## Removed: `human/compaction/`
 
-`human/compaction/` (controller, machine, summarize, shape, errors) was deleted because every
-symbol it exported had zero references outside itself — its only consumers were an
-unreferenced barrel export in `human/index.ts` and its own test. Compaction is implemented in
-`agent/fullCompaction/` and `agent/microCompaction/`, with the shared prompt assets at
-`agent/fullCompaction/compaction-instruction.md` and
-`agent/contextMemory/compaction-summary-prefix.md`.
-
-Two of its files had been byte-identical copies of those v2 assets
-(`compaction-summary-prefix.md`, `compaction-instruction.md`); deleting the orphan collapsed
-each to a single copy. If you find yourself adding a compaction module back under `human/`,
-you are almost certainly looking for the v2 domain instead.
-
-The pure selection and text helpers shared by live compaction and legacy replay live in
-`human/agent/compactionSelection.ts` and `compactionText.ts`, alongside the hook-part vocabulary.
-They have no DI or prompt-asset dependencies. V2 consumes them through
-`llm-adapter/contract/compaction.ts`; the handoff, hook-part and reminder domain entry points
-re-export the same functions. The unused domain `compactionText.ts` entry was removed.
-Compaction orchestration and summary prompt assets remain in the v2 domain.
+`human/compaction/` was deleted as orphaned (zero importers). Compaction lives only in the
+v2 domain — `agent/fullCompaction/` and `agent/microCompaction/`, with prompt assets
+`compaction-instruction.md` and `compaction-summary-prefix.md`. The pure selection/text
+helpers shared by live compaction and legacy replay live in `human/agent/compactionSelection.ts`
+and `human/agent/compactionText.ts` (no DI or prompt-asset dependencies), consumed by v2
+through `llm-adapter/contract/compaction.ts`. If you find yourself adding a compaction module
+back under `human/`, you almost certainly want the v2 domain instead.
 
 ## Tests
 

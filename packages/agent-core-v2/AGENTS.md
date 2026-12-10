@@ -18,4 +18,4 @@
 
 ## 导入边界
 
-`pnpm lint` 会运行 `scripts/check-import-boundaries.mjs`，检查包内的导入边界（也可以单独跑 `pnpm --filter @moonshot-ai/agent-core-v2 lint:imports`）。除了上面执行器的规则，它还管着 `src/remote/askpass.ts`、`src/os/backends/remote`、`src/environment`、`src/remote/declaration` 和 `src/human` 的边界，并禁止引擎代码导入 `src/remote/server`。违反时，报错信息会写明哪些导入是允许的；具体规则以这个脚本为准。
+`bun run lint`（仓库根）会运行 `scripts/check-import-boundaries.mjs`，检查包内的导入边界（也可以单独跑 `bun run lint:imports`）。除了上面执行器的规则，它还管着 `src/remote/askpass.ts`、`src/os/backends/remote`、`src/environment`、`src/remote/declaration` 和 `src/human` 的边界，并禁止引擎代码导入 `src/remote/server`。违反时，报错信息会写明哪些导入是允许的；具体规则以这个脚本为准。
