@@ -32,9 +32,18 @@ function makeHost(
         model: 'claude-opus-4-7',
         maxContextSize: 200_000,
       } as unknown as ModelAlias,
+      k2: {
+        provider: 'managed:kimi-code',
+        model: 'effort-model',
+        maxContextSize: 200_000,
+        capabilities: ['thinking'],
+        supportEfforts: ['low', 'high', 'max'],
+        defaultEffort: 'high',
+      } as unknown as ModelAlias,
     },
     availableProviders: {
       compatible: { type: 'anthropic' },
+      'managed:kimi-code': { type: 'kimi' },
     },
   };
   const host = {
@@ -62,24 +71,32 @@ function makeHost(
 }
 
 describe('setDefaultModel', () => {
-  it('applies an above-default pick to the runtime when the gate keeps it session-only', async () => {
+  it('applies an above-default pick to the runtime when only the default effort persists', async () => {
+    const { host } = makeHost();
+
+    await setDefaultModel(host, 'k2', 'max');
+
+    expect(host.harness.setConfig).toHaveBeenCalledWith({
+      defaultModel: 'k2',
+      thinking: { enabled: true, effort: 'high' },
+    });
+    expect(host.authFlow.activateModelAfterLogin).toHaveBeenCalledWith('k2', 'max');
+    expect(
+      host.authFlow.activateModelAfterLogin.mock.invocationCallOrder[0]!,
+    ).toBeGreaterThan(host.authFlow.refreshConfigAfterLogin.mock.invocationCallOrder[0]!);
+    expect(host.track).toHaveBeenCalledWith('model_switch', { model: 'k2' });
+  });
+
+  it('persists an above-default pick as picked for another provider model', async () => {
     const { host } = makeHost();
 
     await setDefaultModel(host, 'opus', 'xhigh');
 
     expect(host.harness.setConfig).toHaveBeenCalledWith({
       defaultModel: 'opus',
-      thinking: { enabled: true },
+      thinking: { enabled: true, effort: 'xhigh' },
     });
-    expect(host.authFlow.activateModelAfterLogin).toHaveBeenCalledWith('opus', 'xhigh');
-    // The application must come after the refresh, or the persisted value
-    // reactivated by refreshConfigAfterLogin would clobber the pick.
-    expect(host.authFlow.activateModelAfterLogin.mock.invocationCallOrder[0]!).toBeGreaterThan(
-      host.authFlow.refreshConfigAfterLogin.mock.invocationCallOrder[0]!,
-    );
-    // Without a session the engine never sees the pick, so the TUI stays the
-    // sole model_switch producer.
-    expect(host.track).toHaveBeenCalledWith('model_switch', { model: 'opus' });
+    expect(host.authFlow.activateModelAfterLogin).not.toHaveBeenCalled();
   });
 
   it('does not re-apply the effort when the pick persists', async () => {
@@ -124,9 +141,9 @@ describe('setDefaultModel', () => {
     // emits).
     const { host } = makeHost({ activateReachedLiveSession: true });
 
-    await setDefaultModel(host, 'opus', 'xhigh');
+    await setDefaultModel(host, 'k2', 'max');
 
-    expect(host.authFlow.activateModelAfterLogin).toHaveBeenCalledWith('opus', 'xhigh');
+    expect(host.authFlow.activateModelAfterLogin).toHaveBeenCalledWith('k2', 'max');
     expect(host.track).not.toHaveBeenCalled();
   });
 
@@ -140,10 +157,10 @@ describe('setDefaultModel', () => {
       activateReachedLiveSession: false,
     });
 
-    await setDefaultModel(host, 'opus', 'xhigh');
+    await setDefaultModel(host, 'k2', 'max');
 
-    expect(host.authFlow.activateModelAfterLogin).toHaveBeenCalledWith('opus', 'xhigh');
-    expect(host.track).toHaveBeenCalledWith('model_switch', { model: 'opus' });
+    expect(host.authFlow.activateModelAfterLogin).toHaveBeenCalledWith('k2', 'max');
+    expect(host.track).toHaveBeenCalledWith('model_switch', { model: 'k2' });
   });
 
   it('waits for an in-flight lazy creation before activating (v2)', async () => {

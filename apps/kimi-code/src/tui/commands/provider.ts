@@ -448,9 +448,9 @@ export async function setDefaultModel(
   const gateOwnsSwitch = refreshed === 'gated';
   let engineTrackedSwitch = refreshed === 'gated' ? true : refreshed;
   // refreshConfigAfterLogin reactivates from the persisted config, so a pick
-  // the gate keeps session-only never reaches the runtime — apply it after
-  // the refresh, or the persisted value would clobber it.
-  if (!gateOwnsSwitch && thinking.effort === undefined && effort !== 'off' && effort !== 'on') {
+  // whose persisted effort differs from the pick must be applied after the
+  // refresh, or the persisted value would clobber it.
+  if (!gateOwnsSwitch && thinking.effort !== effort && effort !== 'off' && effort !== 'on') {
     engineTrackedSwitch =
       (await host.authFlow.activateModelAfterLogin(alias, effort)) || engineTrackedSwitch;
   }

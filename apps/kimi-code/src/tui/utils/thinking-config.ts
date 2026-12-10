@@ -1,43 +1,32 @@
 import type { ModelAlias, ThinkingEffort } from '@moonshot-ai/kimi-code-sdk';
 
+import { DEFAULT_OAUTH_PROVIDER_NAME } from '#/constant/app';
+
 /**
  * Project a thinking effort to the `[thinking]` config patch persisted to
- * config.toml. `'off'` disables thinking; `'on'` is the boolean-model
- * on-signal rather than a declared effort, so it only persists `enabled` —
- * boolean models resolve back to `'on'` at runtime via
- * `defaultThinkingEffortFor`. A concrete effort persists as the global
- * default, EXCEPT when it ranks above the model's effective default
- * effort: `support_efforts` is ordered by strength (the same assumption
- * the `middleOf` default-effort resolution makes), and a pick more
- * expensive than the default stays session-only and records just
- * `enabled`, so it never becomes the global default for every new
- * session. The default here is the effective model's, however it arose —
- * declared via the catalog or `[models.*.overrides]`, or synthesized by
- * the protocol-profile inference (`withAnthropicProfile` resolves Claude
- * models to 'high', so an 'xhigh' pick stays session-only there). When
- * the effective model carries no default effort at all, its highest
- * declared level stays session-only (the historical rule). Undeclared
- * values persist as-is — the configured provider validates them.
+ * config.toml. `'off'` disables thinking; `'on'` only persists `enabled`
+ * (boolean models resolve back to `'on'` via `defaultThinkingEffortFor`).
+ * A concrete effort persists as-is, except for Kimi subscription (OAuth)
+ * models: there the persisted effort is capped at the model's declared
+ * default effort (or the middle of `support_efforts` when undeclared), so
+ * a pricier pick stays session-only instead of becoming the global default.
  */
 export function thinkingEffortToConfig(
   effort: ThinkingEffort,
-  model?: Pick<ModelAlias, 'supportEfforts' | 'defaultEffort'>,
+  model?: Pick<ModelAlias, 'provider' | 'supportEfforts' | 'defaultEffort'>,
 ): {
   enabled: boolean;
   effort?: string;
 } {
   if (effort === 'off') return { enabled: false };
   if (effort === 'on') return { enabled: true };
-  const efforts = model?.supportEfforts;
-  if (efforts !== undefined && efforts.includes(effort)) {
-    const declared = model?.defaultEffort;
-    const ceiling =
-      declared !== undefined && efforts.includes(declared)
-        ? efforts.indexOf(declared)
-        : efforts.length - 2;
-    if (efforts.indexOf(effort) > ceiling) return { enabled: true };
-  }
-  return { enabled: true, effort };
+  if (model?.provider !== DEFAULT_OAUTH_PROVIDER_NAME) return { enabled: true, effort };
+  const efforts = model.supportEfforts ?? [];
+  const picked = efforts.indexOf(effort);
+  if (picked < 0) return { enabled: true, effort };
+  const declared = model.defaultEffort === undefined ? -1 : efforts.indexOf(model.defaultEffort);
+  const ceiling = declared < 0 ? Math.floor(efforts.length / 2) : declared;
+  return { enabled: true, effort: picked >= ceiling ? efforts[ceiling]! : effort };
 }
 
 /**
