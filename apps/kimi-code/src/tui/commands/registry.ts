@@ -1,5 +1,6 @@
 import { readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
+import { isAbsolute, parse, sep } from 'node:path';
 
 import type { AutocompleteItem, TuiMode } from '@moonshot-ai/pi-tui';
 import { basename, dirname, join, relative, resolve } from 'pathe';
@@ -108,8 +109,9 @@ export function advisorArgumentCompletions(argumentPrefix: string): Autocomplete
 
 /** Argument autocompletion for the `/add-dir` command. */
 export function addDirArgumentCompletions(argumentPrefix: string): AutocompleteItem[] | null {
-  if (isPathLikeAddDirArgument(argumentPrefix)) {
-    return completeAddDirPath(argumentPrefix);
+  const pathPrefix = sep === '\\' ? argumentPrefix.replaceAll('\\', '/') : argumentPrefix;
+  if (isPathLikeAddDirArgument(pathPrefix)) {
+    return completeAddDirPath(pathPrefix);
   }
   return completeLeadingArg(addDirArgCompletions(), argumentPrefix);
 }
@@ -120,7 +122,7 @@ function isPathLikeAddDirArgument(argumentPrefix: string): boolean {
     argumentPrefix === '..' ||
     argumentPrefix.startsWith('./') ||
     argumentPrefix.startsWith('../') ||
-    argumentPrefix.startsWith('/') ||
+    isAbsolute(argumentPrefix) ||
     argumentPrefix.startsWith('~') ||
     // Windows drive-letter paths: `C:/dir`, `C:\dir`.
     /^[a-zA-Z]:[/\\]/.test(argumentPrefix)
@@ -165,16 +167,21 @@ function expandHomePrefix(argumentPrefix: string): string {
 }
 
 function getDirectoryCompletionParentInput(argumentPrefix: string, expandedPrefix: string): string {
-  if (argumentPrefix === '/') return '/';
+  if (isFilesystemRoot(argumentPrefix)) return argumentPrefix;
   if (argumentPrefix === '~/') return homedir();
   if (argumentPrefix.endsWith('/')) return expandedPrefix.slice(0, -1);
   return dirname(expandedPrefix);
 }
 
 function resolveDirectoryCompletionParent(parentInput: string): string {
+  if (isFilesystemRoot(parentInput)) return parentInput;
   if (parentInput === '~') return homedir();
   if (parentInput.startsWith('~/')) return join(homedir(), parentInput.slice(2));
   return resolve(parentInput);
+}
+
+function isFilesystemRoot(path: string): boolean {
+  return path.length > 0 && parse(path).root === path;
 }
 
 function isDirectoryPath(path: string, isDirectory: boolean, isSymlink: boolean): boolean {

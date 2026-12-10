@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { expect, afterEach, beforeEach, describe, it, test } from "bun:test";
 import { CombinedAutocompleteProvider } from "../src/autocomplete.ts";
 
@@ -590,6 +590,17 @@ describe("CombinedAutocompleteProvider", () => {
 			const applied = provider.applyCompletion([line], 0, cursorCol, item!, result!.prefix);
 			expect(applied.lines[0]).toBe('@"my folder/test.txt" ');
 		});
+
+		test("scopes @ completion to absolute directories written with native separators or forward slashes", async () => {
+			setupFolder(outsideDir, { files: { "notes/plan.md": "plan" } });
+			const provider = new CombinedAutocompleteProvider([], baseDir, requireFdPath());
+			const slashOutsideDir = outsideDir.replace(/\\/g, "/");
+			for (const prefix of [`@"${outsideDir}${sep}notes${sep}pl`, `@"${slashOutsideDir}/notes/pl`]) {
+				const result = await getSuggestions(provider, [prefix], 0, prefix.length);
+				expect(result).not.toBeNull();
+				expect(result?.items.map((item) => item.value)).toStrictEqual([`@"${slashOutsideDir}/notes/plan.md"`]);
+			}
+		});
 	});
 
 	describe("dot-slash path completion", () => {
@@ -635,6 +646,36 @@ describe("CombinedAutocompleteProvider", () => {
 			expect(result, "Should return suggestions for ./ directory path").not.toBe(null);
 			const values = result?.items.map((item) => item.value);
 			expect(values?.includes("./src/"), `Expected ./src/ in ${JSON.stringify(values)}`).toBeTruthy();
+		});
+	});
+
+	describe("native absolute path completion", () => {
+		let baseDir = "";
+
+		beforeEach(() => {
+			baseDir = mkdtempSync(join(tmpdir(), "pi-autocomplete-absolute-"));
+			setupFolder(baseDir, { files: { "src/main.ts": "export {};" } });
+		});
+
+		afterEach(() => {
+			rmSync(baseDir, { recursive: true, force: true });
+		});
+
+		test("lists absolute directories written with native separators or forward slashes", async () => {
+			const provider = new CombinedAutocompleteProvider([], join(baseDir, "src"));
+			const slashBaseDir = baseDir.replace(/\\/g, "/");
+			const completions = [
+				{ prefix: `${baseDir}${sep}`, value: `"${slashBaseDir}/src/"` },
+				{ prefix: `${slashBaseDir}/`, value: `"${slashBaseDir}/src/"` },
+				{ prefix: `${baseDir}${sep}sr`, value: `"${slashBaseDir}/src/"` },
+				{ prefix: `${baseDir}${sep}src${sep}ma`, value: `"${slashBaseDir}/src/main.ts"` },
+			];
+			for (const { prefix, value } of completions) {
+				const line = `ls "${prefix}`;
+				const result = await getSuggestions(provider, [line], 0, line.length, true);
+				expect(result).not.toBeNull();
+				expect(result?.items.map((item) => item.value)).toStrictEqual([value]);
+			}
 		});
 	});
 
