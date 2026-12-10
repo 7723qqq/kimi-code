@@ -229,6 +229,12 @@ export async function generate(
   }
   let streamStarted = false;
   let sink: EventSink | undefined;
+  const attempt = new AbortController();
+  const abortAttempt = (): void => {
+    attempt.abort(signal.reason);
+  };
+  signal.addEventListener('abort', abortAttempt, { once: true });
+  if (signal.aborted) abortAttempt();
   try {
     const endpoint = await resolveEndpoint(request.endpoint);
     const clientFactory = request.endpoint?.clientFactory;
@@ -239,8 +245,8 @@ export async function generate(
     sink = createEventSink({ onEvent, onToolCallEnd }, attemptClock, request.model.responseFormat === undefined);
     attemptClock.sent();
     const chunks = stream
-      ? receive(request, await base.sendStream(client, encodedRequest, signal), onEvent)
-      : base.replay(receive(request, await base.send(client, encodedRequest, signal), onEvent));
+      ? receive(request, await base.sendStream(client, encodedRequest, attempt.signal), onEvent)
+      : base.replay(receive(request, await base.send(client, encodedRequest, attempt.signal), onEvent));
     streamStarted = stream;
     const decoder = base.decoder(module, sink);
     for await (const chunk of chunks) {
@@ -265,5 +271,7 @@ export async function generate(
     };
     log.info({ ...failure, err: error }, 'llm transport failed');
     return failure;
+  } finally {
+    signal.removeEventListener('abort', abortAttempt);
   }
 }
