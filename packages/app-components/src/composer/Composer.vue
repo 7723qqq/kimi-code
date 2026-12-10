@@ -2811,7 +2811,6 @@ const menuDefaultThinkingLevel = computed(() =>
       menuModel.value,
       menuTargetSessionId === sessionId.value ? thinking.value : undefined,
       menuTargetSessionId !== sessionId.value || menuModel.value?.id !== currentModel.value?.id,
-      sessionId.value === null || sessionId.value === undefined ? client.config.value?.thinking : undefined,
     ),
   ),
 );
@@ -3196,6 +3195,7 @@ function openHostSetup(): void {
 }
 
 const currentProvider = computed(() => currentModel.value?.provider ?? '');
+
 const previewingCurrentSession = computed(
   () => dropdownOpen.value && menuOpenedSessionId === sessionId.value && menuTargetSessionId === sessionId.value,
 );
