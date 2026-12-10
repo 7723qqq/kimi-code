@@ -14,11 +14,14 @@ export type TextPartMeta = {
   [key: string]: unknown;
 };
 
+export type PassthroughFields = Record<string, Record<string, unknown>>;
+
 export interface TextPart {
   type: 'text';
   text: string;
   meta?: TextPartMeta;
   blockIndex?: number;
+  passthrough?: PassthroughFields;
 }
 
 export interface ThinkPart {
@@ -31,6 +34,7 @@ export interface ThinkPart {
   reasoningKey?: string;
   meta?: TextPartMeta;
   blockIndex?: number;
+  passthrough?: PassthroughFields;
 }
 
 export interface ImageDimensions {
@@ -93,6 +97,7 @@ export interface ToolCall {
   name: string;
   arguments: string | null;
   argumentsError?: string;
+  passthrough?: PassthroughFields;
   extras?: Record<string, unknown>;
   rawId?: string;
   blockIndex?: number;

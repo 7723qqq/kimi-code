@@ -1,4 +1,5 @@
 import multipleToolCalls from './multiple-tool-calls';
+import passthrough from './passthrough';
 import reasoningDetailsWire from './reasoning-details-wire';
 import textAndReasoning from './text-and-reasoning';
 import toolArgumentsBeforeName from './tool-arguments-before-name';
@@ -11,6 +12,7 @@ export const openAIDecodeFixtures = [
   textAndReasoning,
   toolArgumentsBeforeName,
   multipleToolCalls,
+  passthrough,
   usageCacheMissing,
   usageCacheZero,
   usageChoice,

@@ -3,7 +3,7 @@ import { isAbortError, toLlmErrorMessage, toLlmSyntaxErrorMessage } from '@moons
 import type { DecodeSink, LlmModule, ProtocolReply } from '#/llm/protocol/protocol';
 import { createThinkingTagParser } from '#/llm/thinking-tags';
 import type { StreamedMessagePart } from '@moonshot-ai/core/llm/message';
-import type { LlmRequest } from '@moonshot-ai/core/llm/request';
+import { passthroughKey, type LlmRequest } from '@moonshot-ai/core/llm/request';
 import type {
   LlmDeltaEvent,
   LlmErrorMessage,
@@ -36,6 +36,7 @@ function moduleOf(request: LlmRequest): LlmModule {
     profile: request.profile ?? {},
     content: request.content,
     options: request.protocol.options,
+    passthroughKey: passthroughKey(request.model.spec, request.endpoint),
   };
 }
 

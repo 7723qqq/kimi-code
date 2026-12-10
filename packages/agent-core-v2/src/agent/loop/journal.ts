@@ -481,6 +481,7 @@ export class LoopJournal {
           ...toolArguments(assistant, event.toolCall.id),
           extras: event.toolCall.extras,
           blockIndex: event.toolCall.blockIndex,
+          ...(event.toolCall.passthrough === undefined ? {} : { passthrough: event.toolCall.passthrough }),
           display: event.display as ToolInputDisplay | undefined,
         });
         return;
@@ -632,6 +633,7 @@ export class LoopJournal {
           ...toolArguments(assistant, toolCallId),
           extras: toolCall?.extras,
           blockIndex: toolCall?.blockIndex,
+          ...(toolCall?.passthrough === undefined ? {} : { passthrough: toolCall.passthrough }),
         });
       }
       this.appendContextMessage(entry);

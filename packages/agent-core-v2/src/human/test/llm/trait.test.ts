@@ -2024,7 +2024,9 @@ describe('anthropic thinking kwargs', () => {
     );
     body = client.body();
     bodyMessages = body['messages'] as Record<string, unknown>[];
-    expect(bodyMessages[0]?.['content']).toEqual([{ type: 'thinking', thinking: '' }]);
+    expect(bodyMessages[0]?.['content']).toEqual([
+      { type: 'text', text: 'hi', cache_control: { type: 'ephemeral' } },
+    ]);
 
     await requester.generate(
       { model: { ...model, model: 'claude-sonnet-4-5' }, thinking: { effort: 'off' } },
