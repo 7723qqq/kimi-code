@@ -15600,6 +15600,9 @@ describe('footer ctrl+o hint', () => {
     driver.toggleToolOutputExpansion();
     expect(renderFooterLine1(driver)).not.toContain('ctrl+o');
   });
+
+
+
 });
 
 describe('KimiTUI session rating survey', () => {
@@ -16584,6 +16587,52 @@ describe('activity bar turn time', () => {
       driver.state.transcriptContainer.clear();
     }
   });
+
+  it.each(['fullscreen', 'regular'] as const)(
+    'shows the finished turn summary again after /sessions closes, even if the session was named while it was open (%s)',
+    async (tuiMode) => {
+      const clock = installGlobalClock();
+      const { driver } = await makeActivityDriver(tuiMode);
+      try {
+        driver.handleUserInput('hello');
+        driver.sessionEventHandler.handleEvent(
+          { type: 'turn.started', agentId: 'main', turnId: 1, origin: { kind: 'user' } } as Event,
+          () => {},
+        );
+        await advanceClockAsync(clock, 3_000);
+        driver.sessionEventHandler.handleEvent(
+          { type: 'assistant.delta', agentId: 'main', turnId: 1, delta: 'Done.' } as Event,
+          () => {},
+        );
+        driver.sessionEventHandler.handleEvent(
+          { type: 'turn.ended', agentId: 'main', turnId: 1, reason: 'completed' } as Event,
+          () => {},
+        );
+        const doneAt = new Date(clock.now()).toLocaleTimeString('en-US', {
+          hour: 'numeric',
+          minute: '2-digit',
+          hour12: true,
+        });
+        expect(activityRows(driver)).toEqual(['', `Worked for 3s · done ${doneAt}`]);
+
+        await (driver as unknown as { showSessionPicker(): Promise<void> }).showSessionPicker();
+        driver.sessionEventHandler.handleEvent(
+          { type: 'session.meta.updated', agentId: 'main', title: 'Parser walkthrough' } as Event,
+          () => {},
+        );
+        const picker = (driver.state.editorContainer.children[0] ??
+          (driver as unknown as { dialogController: { sessionPickerComponent?: { handleInput(data: string): void } } })
+            .dialogController.sessionPickerComponent) as { handleInput(data: string): void };
+        picker.handleInput('\u001B');
+
+        expect(driver.state.activeDialog).toBeNull();
+        expect(activityRows(driver)).toEqual(['', `Worked for 3s · done ${doneAt}`]);
+      } finally {
+        restoreGlobalClock();
+        driver.state.transcriptContainer.clear();
+      }
+    },
+  );
 
   it.each(['cancelled', 'failed', 'blocked'] as const)(
     'sums up no turn that ended %s',

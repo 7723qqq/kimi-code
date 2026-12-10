@@ -72,6 +72,7 @@ export interface DialogHost {
   showError(message: string): void;
   patchLivePane(patch: Partial<LivePaneState>): void;
   toggleToolOutputExpansion(): void;
+  updateActivityPane(): void;
   updateEditorBorderHighlight(text: string): void;
   promptOptimizerEnabled(): boolean;
 }
@@ -278,6 +279,7 @@ export class DialogHostController {
     this.host.editorKeyboard.clearPendingExit();
     this.host.state.activeDialog = null;
     this.restoreEditor();
+    this.host.updateActivityPane();
   }
 
   private mountSessionPicker(options: {
