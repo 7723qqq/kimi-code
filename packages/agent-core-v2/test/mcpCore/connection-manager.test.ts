@@ -94,6 +94,30 @@ async function flushMicrotasks(): Promise<void> {
   for (let i = 0; i < 50; i += 1) await Promise.resolve();
 }
 
+const MOCK_FOUR_TOOLS = [
+  { name: 'echo', description: 'Echoes input text', inputSchema: { type: 'object' as const } },
+  { name: 'boom', description: 'Always returns an error result', inputSchema: { type: 'object' as const } },
+  { name: 'read_env', description: 'Returns env var value', inputSchema: { type: 'object' as const } },
+  { name: 'whoami', description: 'Returns client name', inputSchema: { type: 'object' as const } },
+];
+
+function deferred<T = void>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function mockSdkClient(tools: typeof MOCK_FOUR_TOOLS = MOCK_FOUR_TOOLS) {
+  const connect = spyOn(Client.prototype, 'connect').mockResolvedValue();
+  const listTools = spyOn(Client.prototype, 'listTools').mockResolvedValue({ tools } as never);
+  const close = spyOn(Client.prototype, 'close').mockResolvedValue();
+  return { connect, listTools, close };
+}
+
 function advanceTimers(ms: number): void {
   jest.advanceTimersByTime(ms);
 }
@@ -391,6 +415,7 @@ describe('McpConnectionManager', () => {
   });
 
   it('isolates permanent startup and discovery failures without retry or blocking the rest', async () => {
+    jest.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     const statuses: string[] = [];
     const cm = createManager({
       reconnectRetryEnabled: true,
@@ -405,13 +430,16 @@ describe('McpConnectionManager', () => {
       expect(cm.get('good')?.status).toBe('connected');
       expect(cm.get('bad')?.status).toBe('failed');
       expect(cm.get('bad')?.error).toBeDefined();
-      await sleep(300);
+      expect(cm.get('bad')?.nextRetryAt).toBeUndefined();
+      await advanceTimersByTimeAsync((ms) => jest.advanceTimersByTime(ms), 1_000);
       expect(cm.get('bad')?.status).toBe('failed');
       expect(statuses.filter((s) => s.startsWith('bad:'))).toEqual(['bad:pending', 'bad:failed']);
     } finally {
+      jest.useRealTimers();
       await cm.shutdown();
     }
 
+    jest.useFakeTimers();
     const connectSpy = spyOn(Client.prototype, 'connect').mockResolvedValue();
     const listTools = spyOn(Client.prototype, 'listTools');
     const discovery = createManager({
@@ -445,9 +473,10 @@ describe('McpConnectionManager', () => {
       } as never);
       await discovery.connect('schema', { transport: 'http', url: 'https://example.test/mcp' });
       expect(discovery.get('schema')).toMatchObject({ status: 'failed', nextRetryAt: undefined });
-      await sleep(250);
+      await advanceTimersByTimeAsync((ms) => jest.advanceTimersByTime(ms), 1_000);
       expect(listTools).toHaveBeenCalledTimes(4);
     } finally {
+      jest.useRealTimers();
       await discovery.shutdown();
       connectSpy.mockRestore();
       listTools.mockRestore();
@@ -455,6 +484,18 @@ describe('McpConnectionManager', () => {
   }, 20000);
 
   it('markRemoved tombstones the entry: client closed, entry kept, reconnect rejected, in-flight connects invalidated, re-connect revives', async () => {
+    const slowListStarted = deferred();
+    const slowListGate = deferred();
+    let listCalls = 0;
+    const { connect: sdkConnect, listTools, close: sdkClose } = mockSdkClient();
+    listTools.mockImplementation(async () => {
+      listCalls += 1;
+      if (listCalls === 3) {
+        slowListStarted.resolve();
+        await slowListGate.promise;
+      }
+      return { tools: MOCK_FOUR_TOOLS } as never;
+    });
     const cm = createManager();
     try {
       await cm.connectAll({ alpha: stdioConfig() });
@@ -478,16 +519,16 @@ describe('McpConnectionManager', () => {
       expect(cm.get('alpha')?.status).toBe('connected');
       expect(cm.resolved('alpha')).toBeDefined();
 
-      const delayedMockServer = mockStdioServer({ startDelayMs: 400 });
       const connecting = cm.connect('slow', {
-        transport: 'stdio',
-        ...delayedMockServer,
+        ...stdioConfig(),
         startupTimeoutMs: 5_000,
       });
-      await sleep(50);
-      expect(await cm.markRemoved('slow')).toBe(true);
+      await slowListStarted.promise;
+      const removing = cm.markRemoved('slow');
+      slowListGate.resolve();
+      expect(await removing).toBe(true);
       await connecting;
-      await sleep(600);
+      await flushMicrotasks();
       expect(cm.get('slow')?.status).toBe('removed');
       expect(cm.resolved('slow')).toBeUndefined();
       expect(statuses.filter((s) => s.startsWith('slow:'))).toEqual([
@@ -495,27 +536,38 @@ describe('McpConnectionManager', () => {
         'slow:removed',
       ]);
     } finally {
+      slowListGate.resolve();
+      sdkConnect.mockRestore();
+      listTools.mockRestore();
+      sdkClose.mockRestore();
       await cm.shutdown();
     }
   }, 20000);
 
   it('connect with the identical config is a no-op for a live entry', async () => {
+    const { connect, listTools, close } = mockSdkClient();
     const cm = createManager();
     const statuses: string[] = [];
     cm.onStatusChange((entry) => statuses.push(`${entry.name}:${entry.status}`));
     try {
       await cm.connect('alpha', stdioConfig());
       expect(cm.get('alpha')?.status).toBe('connected');
+      expect(connect).toHaveBeenCalledTimes(1);
       statuses.length = 0;
 
       await cm.connect('alpha', stdioConfig());
       expect(cm.get('alpha')?.status).toBe('connected');
+      expect(connect).toHaveBeenCalledTimes(1);
       expect(statuses).toEqual([]);
 
       await cm.connect('alpha', { ...stdioConfig(), startupTimeoutMs: 5_000 });
       expect(cm.get('alpha')?.status).toBe('connected');
+      expect(connect).toHaveBeenCalledTimes(2);
       expect(statuses).toEqual(['alpha:pending', 'alpha:connected']);
     } finally {
+      connect.mockRestore();
+      listTools.mockRestore();
+      close.mockRestore();
       await cm.shutdown();
     }
   }, 20000);
@@ -530,6 +582,7 @@ describe('McpConnectionManager', () => {
       { transport: 'sse' as const, url: 'https://example.invalid/sse', envVar: 'LEGACY_MCP_TOKEN' },
     ];
     for (const { transport, url, envVar } of cases) {
+      jest.useFakeTimers();
       const statuses: string[] = [];
       const cm = createManager({
         envLookup: () => undefined,
@@ -545,10 +598,12 @@ describe('McpConnectionManager', () => {
         expect(entry?.transport).toBe(transport);
         expect(entry?.status).toBe('failed');
         expect(entry?.error).toContain(`"${envVar}" is not set or is empty`);
-        await sleep(250);
+        expect(entry?.nextRetryAt).toBeUndefined();
+        await advanceTimersByTimeAsync((ms) => jest.advanceTimersByTime(ms), 1_000);
         expect(cm.get('remote')?.status).toBe('failed');
         expect(statuses).toEqual(['remote:pending', 'remote:failed']);
       } finally {
+        jest.useRealTimers();
         await cm.shutdown();
       }
     }
@@ -583,6 +638,7 @@ describe('McpConnectionManager', () => {
   }, 15000);
 
   it('reflects the per-server deferred field and the resolved default in the resolved view', async () => {
+    const sdk = mockSdkClient();
     const cm = createManager();
     try {
       await cm.connectAll({
@@ -638,6 +694,9 @@ describe('McpConnectionManager', () => {
       expect(captured.resolved('plain')?.deferred).toBe(false);
     } finally {
       await captured.shutdown();
+      sdk.connect.mockRestore();
+      sdk.listTools.mockRestore();
+      sdk.close.mockRestore();
     }
   }, 15000);
 
