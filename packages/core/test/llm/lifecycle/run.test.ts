@@ -1,4 +1,6 @@
 // Historical coverage: PR #101 (stream timing), PR #1448 (request trace), PR #3624 (retry lifecycle), PR #4820 (DI-free LLM core).
+import { getEventListeners } from 'node:events';
+
 import { describe, expect, it } from 'bun:test';
 
 import { anthropicProtocol } from '#/llm/builtin/protocol/anthropic/index';
@@ -296,6 +298,56 @@ describe('LLM run boundaries', () => {
     expect(result.outcome).toMatchObject({ type: 'aborted', message: null });
     expect(sends).toBe(0);
     expect(result.events.map((event) => event.type)).toEqual(['llm.started', 'llm.ended']);
+  });
+
+  it('as a long-running session, I want finished requests to leave no listener on my abort signal', async () => {
+    const received: AbortSignal[] = [];
+    const protocol = {
+      ...openAIProtocol,
+      sendStream: async (_client: unknown, _request: unknown, signal: AbortSignal) => {
+        received.push(signal);
+        signal.addEventListener('abort', () => {});
+        return {
+          body: asyncChunks([openAIChunk({ content: 'ok' }, { finishReason: 'stop' })]),
+          headers: {},
+        };
+      },
+      send: async (_client: unknown, _request: unknown, signal: AbortSignal) => {
+        received.push(signal);
+        signal.addEventListener('abort', () => {});
+        return { body: openAICompletion({ content: 'ok' }, { finishReason: 'stop' }), headers: {} };
+      },
+    };
+    const failing = {
+      ...protocol,
+      sendStream: async (_client: unknown, _request: unknown, signal: AbortSignal) => {
+        received.push(signal);
+        signal.addEventListener('abort', () => {});
+        throw new Error('provider rejected the request');
+      },
+    };
+
+    const callers: AbortSignal[] = [];
+    for (const [candidate, options, outcome] of [
+      [protocol, {}, 'done'],
+      [protocol, { stream: false }, 'done'],
+      [failing, {}, 'failed'],
+    ] as const) {
+      const session = new AbortController();
+      const signal = AbortSignal.any([session.signal, new AbortController().signal]);
+      callers.push(signal);
+      const result = await runGenerate(candidate, { module: testModule(), ...options, signal });
+
+      expect(result.outcome.type).toBe(outcome);
+      expect(getEventListeners(signal, 'abort')).toEqual([]);
+    }
+    expect(received).toHaveLength(3);
+    for (const signal of received) {
+      expect(callers).not.toContain(signal);
+    }
+    for (const signal of received) {
+      expect(getEventListeners(signal, 'abort')).toHaveLength(1);
+    }
   });
 
   it('as an event consumer, I want resolver rewrites to emit a notice before the requested summary', async () => {
