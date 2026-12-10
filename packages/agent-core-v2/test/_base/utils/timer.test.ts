@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, jest } from 'bun:test';
 
-import { IntervalTimer, type IntervalScheduler } from '#/_base/utils/timer';
+import { IntervalTimer, TimeoutTimer, type IntervalScheduler } from '#/_base/utils/timer';
 
 interface FakeIntervalScheduler extends IntervalScheduler {
   advance(byMs: number): void;
@@ -146,5 +146,31 @@ describe('IntervalTimer', () => {
     const timer = new IntervalTimer({ scheduler });
     expect(() => timer.cancel()).not.toThrow();
     expect(timer.isSet()).toBe(false);
+  });
+});
+
+describe('TimeoutTimer', () => {
+  it('reports a pending timeout until it fires or is cancelled', () => {
+    jest.useFakeTimers();
+    try {
+      const timer = new TimeoutTimer();
+      expect(timer.isSet()).toBe(false);
+
+      let setInsideRunner: boolean | undefined;
+      timer.cancelAndSet(() => {
+        setInsideRunner = timer.isSet();
+      }, 100);
+      expect(timer.isSet()).toBe(true);
+      jest.advanceTimersByTime(100);
+      expect(setInsideRunner).toBe(false);
+      expect(timer.isSet()).toBe(false);
+
+      timer.cancelAndSet(() => {}, 100);
+      timer.cancel();
+      expect(timer.isSet()).toBe(false);
+      timer.dispose();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

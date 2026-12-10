@@ -386,6 +386,7 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
     this.statusReason = undefined;
     this.lastDegradedKey = undefined;
     this.ensureReconcileTimer();
+    this.mirror.generationPublished();
   }
 
   private markSchemaMismatch(): void {

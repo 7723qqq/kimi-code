@@ -23,6 +23,12 @@ export const SYSTEM_INTERVAL_SCHEDULER: IntervalScheduler = {
   },
 };
 
+function unrefHandle(handle: unknown): void {
+  if (typeof handle === 'object' && handle !== null && 'unref' in handle) {
+    (handle as { unref: () => void }).unref();
+  }
+}
+
 export interface IntervalTimerOptions {
   readonly unref?: boolean;
   readonly scheduler?: IntervalScheduler;
@@ -46,14 +52,7 @@ export class IntervalTimer implements IDisposable {
   cancelAndSet(runner: () => void, intervalMs: number): void {
     this.cancel();
     const handle = this.scheduler.setInterval(runner, intervalMs);
-    if (
-      this.options.unref === true &&
-      typeof handle === 'object' &&
-      handle !== null &&
-      'unref' in handle
-    ) {
-      (handle as { unref: () => void }).unref();
-    }
+    if (this.options.unref === true) unrefHandle(handle);
     this.handle = handle;
   }
 
@@ -82,10 +81,12 @@ export class TimeoutTimer implements IDisposable {
       this.handle = undefined;
       runner();
     }, timeoutMs);
-    if (typeof handle === 'object' && handle !== null && 'unref' in handle) {
-      (handle as { unref: () => void }).unref();
-    }
+    unrefHandle(handle);
     this.handle = handle;
+  }
+
+  isSet(): boolean {
+    return this.handle !== undefined;
   }
 
   dispose(): void {

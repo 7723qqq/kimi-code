@@ -666,6 +666,18 @@ describe('FileSessionIndex (read model)', () => {
     expect(await store.count({ workspaceIds: [workspaceId], includeArchived: true })).toBe(2);
   });
 
+  it('writes summaries queued while no generation is published once prepare publishes a generation', async () => {
+    await seedSession('a', { title: 'on disk', createdAt: 1, updatedAt: 2 });
+    const store = build();
+    mirror.record(summary('a', { title: 'queued', updatedAt: 10 }));
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(mirror.pending().map((s) => s.id)).toEqual(['a']);
+
+    expect((await store.prepare()).state).toBe('ready');
+    await waitForAssertion(() => expect(mirror.pending()).toEqual([]));
+    expect(await queryStore.get(sessionCollection(1), 'a')).toMatchObject({ title: 'queued', updatedAt: 10 });
+  });
+
   it('prepare skips stray files and state-less directories instead of failing the projection', async () => {
     await seedSession('active', { title: 'hello', createdAt: 1, updatedAt: 2 });
     await fsp.writeFile(join(sessionsDir, 'workspace.json'), '{}');

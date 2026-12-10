@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'bun:test';
 import { promises as fsp } from 'node:fs';
 import os from 'node:os';
 import { join } from 'node:path';
@@ -33,6 +33,8 @@ import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageSe
 import { DATABASE_SECTION } from '#/persistence/configSection';
 import { IQueryStore } from '#/persistence/interface/queryStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
+
+import { waitForAssertion } from '#test/helpers/waitFor';
 
 import { stubLog } from '../../_base/log/stubs';
 import { stubBootstrap } from '../bootstrap/stubs';
@@ -276,9 +278,11 @@ describe('SessionIndexMirror', () => {
     expect(giveUps()).toHaveLength(2);
   });
 
-  it('tracks the give-up event when unpublished flushes precede a throwing one', async () => {
+  it('counts only store errors toward giving up, not flushes before a generation is published', async () => {
     const records: TelemetryRecord[] = [];
     build(true, recordingTelemetry(records));
+    const giveUps = (): TelemetryRecord[] =>
+      records.filter((record) => record.event === 'session_index_mirror_give_up');
 
     mirror.record(summary('a'));
     for (let i = 0; i < 5; i++) await mirror.drain();
@@ -288,12 +292,122 @@ describe('SessionIndexMirror', () => {
     queryStore.batch = async () => {
       throw new Error('injected flush failure');
     };
+    for (let i = 0; i < 4; i++) await mirror.drain();
+    expect(giveUps()).toEqual([]);
+
     for (let i = 0; i < 3; i++) await mirror.drain();
-    const giveUps = records.filter((record) => record.event === 'session_index_mirror_give_up');
-    expect(giveUps).toHaveLength(1);
-    expect(giveUps[0]?.properties).toMatchObject({
+    expect(giveUps()).toHaveLength(1);
+    expect(giveUps()[0]?.properties).toMatchObject({
       pending_count: 1,
-      consecutive_failures: 6,
+      consecutive_failures: 5,
     });
+  });
+
+  it('waits for a published generation without polling or counting toward giving up', async () => {
+    const records: TelemetryRecord[] = [];
+    build(true, recordingTelemetry(records));
+    expect(await queryStore.getCheckpoint(SESSION_INDEX_MANIFEST)).toBeUndefined();
+    const readCheckpoint = queryStore.getCheckpoint.bind(queryStore);
+    let manifestReads = 0;
+    queryStore.getCheckpoint = async (source: string) => {
+      manifestReads += 1;
+      return readCheckpoint(source);
+    };
+
+    mirror.record(summary('a'));
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(manifestReads).toBe(1);
+    expect(records).toEqual([]);
+
+    await publishGeneration();
+    mirror.generationPublished();
+    await mirror.drain();
+    expect(mirror.pending()).toEqual([]);
+    expect((await queryStore.getMany(sessionCollection(GENERATION), ['a'])).size).toBe(1);
+    expect(records).toEqual([]);
+
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(manifestReads).toBe(2);
+  });
+
+  it('flushes after a generation published while an earlier flush was still reading the manifest', async () => {
+    build();
+    const readCheckpoint = queryStore.getCheckpoint.bind(queryStore);
+    expect(await readCheckpoint(SESSION_INDEX_MANIFEST)).toBeUndefined();
+    let releaseStaleRead: () => void = () => {};
+    const staleReadHeld = new Promise<void>((resolve) => {
+      releaseStaleRead = resolve;
+    });
+    let manifestReads = 0;
+    queryStore.getCheckpoint = async (source: string) => {
+      const manifest = await readCheckpoint(source);
+      manifestReads += 1;
+      if (manifestReads === 1) await staleReadHeld;
+      return manifest;
+    };
+
+    mirror.record(summary('a'));
+    await waitForAssertion(() => expect(manifestReads).toBe(1));
+
+    await publishGeneration();
+    mirror.generationPublished();
+    const drained = mirror.drain();
+    releaseStaleRead();
+    await drained;
+    await waitForAssertion(() => expect(mirror.pending()).toEqual([]));
+
+    expect(await queryStore.get(sessionCollection(GENERATION), 'a')).toMatchObject({ id: 'a' });
+  });
+
+  it('keeps a summary re-recorded while its eviction waits for an in-flight flush out of later flushes', async () => {
+    build();
+    await publishGeneration();
+    const writeBatch = queryStore.batch.bind(queryStore);
+    let releaseFirstBatch: () => void = () => {};
+    const firstBatchHeld = new Promise<void>((resolve) => {
+      releaseFirstBatch = resolve;
+    });
+    onTestFinished(() => releaseFirstBatch());
+    const written: string[][] = [];
+    queryStore.batch = async (ops) => {
+      written.push(
+        ops.filter((op) => op.collection === sessionCollection(GENERATION)).map((op) => op.key),
+      );
+      if (written.length === 1) await firstBatchHeld;
+      return writeBatch(ops);
+    };
+
+    mirror.record(summary('a'));
+    await waitForAssertion(() => expect(written).toEqual([['a']]));
+    mirror.record(summary('b'));
+    const evicted = mirror.evict('a');
+    mirror.record(summary('a', { updatedAt: 9 }));
+    releaseFirstBatch();
+    await evicted;
+    await waitForAssertion(() => expect(written).toEqual([['a'], ['b']]));
+    await waitForAssertion(() => expect(mirror.pending()).toEqual([]));
+  });
+
+  it('stops retrying a failing store after giving up until the next record', async () => {
+    const records: TelemetryRecord[] = [];
+    build(true, recordingTelemetry(records));
+    await publishGeneration();
+    let attempts = 0;
+    queryStore.batch = async () => {
+      attempts += 1;
+      throw new Error('injected flush failure');
+    };
+
+    mirror.record(summary('a'));
+    await waitForAssertion(() => expect(attempts).toBe(5));
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(attempts).toBe(5);
+
+    mirror.record(summary('b'));
+    await waitForAssertion(() => expect(attempts).toBe(6));
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(attempts).toBe(6);
+    expect(mirror.pending().map((s) => s.id)).toEqual(['a', 'b']);
+    expect(records.filter((record) => record.event === 'session_index_mirror_give_up')).toHaveLength(1);
   });
 });
