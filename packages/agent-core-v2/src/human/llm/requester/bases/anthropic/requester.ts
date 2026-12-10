@@ -206,7 +206,7 @@ function buildAnthropicRequest(
                   {
                     name: 'traitMergeHistory',
                     rewrite: (items: readonly AnthropicNativeMessage[]) => {
-                      const merged = trait.mergeHistory!(
+                      const merged = trait.mergeHistory?.(
                         items as unknown as AnthropicNativeMessage[],
                         ctx,
                       );
@@ -337,12 +337,16 @@ export function createAnthropicRequester(options?: AnthropicRequesterOptions): L
       onEvent?.({ type: 'llm.sent' });
 
       let failed = false;
+      let lastMessageId: string | undefined;
       const sink = {
         onDelta: (part: StreamedMessagePart) =>
           onEvent?.({ type: 'llm.streaming.part', part: part as never }),
         onFinish: (finish: never) => onEvent?.({ type: 'llm.streaming.finish', finish }),
-        onMessageId: (id: string) =>
-          onEvent?.({ type: 'llm.streaming.message_id', messageId: id }),
+        onMessageId: (id: string) => {
+          if (id === lastMessageId) return;
+          lastMessageId = id;
+          onEvent?.({ type: 'llm.streaming.message_id', messageId: id });
+        },
         onUsage: (usage: never) => onEvent?.({ type: 'llm.streaming.usage', usage }),
         onError: (message: LlmRemoteErrorMessage) => {
           failed = true;

@@ -137,13 +137,14 @@ function buildOpenAIResponsesRequest(
   };
 
   const dispatcher = options.dispatcher;
+  const thinkingTrait = trait?.thinking;
   const protocol = openAIResponsesProtocol.with({
-    ...(trait?.thinking !== undefined
+    ...(thinkingTrait !== undefined
       ? {
           thinking: (thinking: FormatRequestInput['thinking']) => {
             if (thinking === undefined) return;
-            const applied = applyThinking({}, thinking, trait.thinking!, ctx);
-            return applied.kwargs as Partial<OpenAIResponsesParams>;
+            const applied = applyThinking({}, thinking, thinkingTrait, ctx);
+            return applied.kwargs;
           },
         }
       : {}),
@@ -277,13 +278,18 @@ export function createOpenAIResponsesRequester(
       onEvent?.({ type: 'llm.sent' });
 
       let failed = false;
+      let lastMessageId: string | undefined;
       let hookedUsage: OpenAIResponsesRawUsage | null = null;
       let hookedConsumed = false;
       const sink = {
         onDelta: (part: StreamedMessagePart) =>
           onEvent?.({ type: 'llm.streaming.part', part: part as never }),
         onFinish: (finish: never) => onEvent?.({ type: 'llm.streaming.finish', finish }),
-        onMessageId: (id: string) => onEvent?.({ type: 'llm.streaming.message_id', messageId: id }),
+        onMessageId: (id: string) => {
+          if (id === lastMessageId) return;
+          lastMessageId = id;
+          onEvent?.({ type: 'llm.streaming.message_id', messageId: id });
+        },
         onUsage: (usage: { readonly inputCacheRead?: number }) => {
           if (trait?.extractUsage !== undefined && !hookedConsumed && hookedUsage !== null) {
             hookedConsumed = true;
@@ -335,7 +341,7 @@ export function createOpenAIResponsesRequester(
         }
         for await (const chunk of chunks) {
           if (trait?.extractUsage !== undefined) {
-            hookedUsage = trait.extractUsage(chunk as OpenAIResponsesRawChunk) ?? null;
+            hookedUsage = trait.extractUsage(chunk) ?? null;
             hookedConsumed = false;
           }
           decoder.push(chunk);

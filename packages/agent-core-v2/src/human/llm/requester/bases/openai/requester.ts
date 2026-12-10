@@ -68,7 +68,7 @@ import { parseOpenAIUsage } from '@moonshot-ai/core/llm/builtin/protocol/openai/
 
 import type { OpenAITrait } from './trait';
 
-const DEFAULT_REASONING_KEY = OPENAI_REASONING_KEYS[0]!;
+const DEFAULT_REASONING_KEY = OPENAI_REASONING_KEYS[0] ?? 'reasoning_content';
 
 const OPENAI_CHAT_TOOL_CALL_ID_POLICY: ToolCallIdPolicy = {
   normalize: (id) => sanitizeToolCallId(id, 64),
@@ -264,14 +264,15 @@ function buildOpenAIRequest(
   };
 
   const dispatcher = options.dispatcher;
+  const thinkingTrait = trait?.thinking;
   const protocol = openAIProtocol.with({
-    ...(trait?.thinking !== undefined
+    ...(thinkingTrait !== undefined
       ? {
           thinking: (thinking: FormatRequestInput['thinking']) => {
             if (thinking === undefined) return;
-            const applied = applyThinking({}, thinking, trait.thinking!, ctx);
+            const applied = applyThinking({}, thinking, thinkingTrait, ctx);
             thinkingContribution.preserveThinking = applied.preserveThinking;
-            return applied.kwargs as Partial<OpenAIParams>;
+            return applied.kwargs;
           },
         }
       : {}),
@@ -462,13 +463,18 @@ export function createOpenAIRequester(options?: OpenAIRequesterOptions): LlmRequ
       onEvent?.({ type: 'llm.sent' });
 
       let failed = false;
+      let lastMessageId: string | undefined;
       let hookedUsage: ReturnType<NonNullable<OpenAITrait['extractUsage']>> | undefined;
       let hookedConsumed = false;
       const sink = {
         onDelta: (part: StreamedMessagePart) =>
           onEvent?.({ type: 'llm.streaming.part', part: part as never }),
         onFinish: (finish: never) => onEvent?.({ type: 'llm.streaming.finish', finish }),
-        onMessageId: (id: string) => onEvent?.({ type: 'llm.streaming.message_id', messageId: id }),
+        onMessageId: (id: string) => {
+          if (id === lastMessageId) return;
+          lastMessageId = id;
+          onEvent?.({ type: 'llm.streaming.message_id', messageId: id });
+        },
         onUsage: (usage: { readonly inputCacheRead?: number }) => {
           if (trait?.extractUsage !== undefined && !hookedConsumed && hookedUsage !== undefined) {
             hookedConsumed = true;

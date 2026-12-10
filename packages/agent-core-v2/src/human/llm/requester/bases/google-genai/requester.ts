@@ -1,3 +1,4 @@
+import type { GoogleGenAI } from '@google/genai';
 import { assign, shake } from 'radashi';
 
 import type { ToolDescription as CoreToolDescription } from '@moonshot-ai/core/llm/message';
@@ -41,7 +42,7 @@ export interface GoogleGenAIRequestParams {
 
 export interface GoogleGenAIRequesterOptions
   extends ProtocolRequesterOptions<GoogleGenAITrait>,
-    LlmRequesterOptions<import('@google/genai').GoogleGenAI> {
+    LlmRequesterOptions<GoogleGenAI> {
   readonly vertexai?: boolean;
 }
 
@@ -118,13 +119,14 @@ function buildGoogleRequest(
     options: moduleOptions,
   };
 
+  const thinkingTrait = trait?.thinking;
   const protocol = googleGenAIProtocol.with({
-    ...(trait?.thinking !== undefined
+    ...(thinkingTrait !== undefined
       ? {
           thinking: (thinking: FormatRequestInput['thinking']) => {
             if (thinking === undefined) return;
-            const applied = applyThinking({}, thinking, trait.thinking!, ctx);
-            return applied.kwargs as Partial<GoogleGenAIParams>;
+            const applied = applyThinking({}, thinking, thinkingTrait, ctx);
+            return applied.kwargs;
           },
         }
       : {}),
@@ -233,12 +235,16 @@ export function createGoogleGenAIRequester(options?: GoogleGenAIRequesterOptions
       onEvent?.({ type: 'llm.sent' });
 
       let failed = false;
+      let lastMessageId: string | undefined;
       const sink = {
         onDelta: (part: StreamedMessagePart) =>
           onEvent?.({ type: 'llm.streaming.part', part: part as never }),
         onFinish: (finish: never) => onEvent?.({ type: 'llm.streaming.finish', finish }),
-        onMessageId: (id: string) =>
-          onEvent?.({ type: 'llm.streaming.message_id', messageId: id }),
+        onMessageId: (id: string) => {
+          if (id === lastMessageId) return;
+          lastMessageId = id;
+          onEvent?.({ type: 'llm.streaming.message_id', messageId: id });
+        },
         onUsage: (usage: { readonly inputCacheRead?: number }) =>
           onEvent?.({
             type: 'llm.streaming.usage',
