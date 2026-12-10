@@ -6,18 +6,18 @@ import { ManagedPolicyErrors } from "#/app/managedPolicy/errors";
 import { ProfileErrors } from "#/agent/profile/errors";
 import { PromptErrors } from "#/agent/prompt/errors";
 import { TaskErrors } from "#/agent/task/errors";
-import { UsageErrors } from "#/features/usage/agent/errors";
-import { AuthErrors } from "#/features/auth/errors";
+import { UsageErrors } from "#/agent/usage/errors";
+import { AuthErrors } from "#/app/auth/errors";
 import { CapabilityErrors } from "#/app/capability/errors";
 import { ConfigErrors } from "#/app/config/errors";
 import { EventErrors } from "#/app/event/errors";
 import { FileErrors } from "#/app/file/fileService";
-import { ModelsDevImportErrors } from "#/features/providerCatalog/config/errors";
+import { ModelsDevImportErrors } from "#/app/kosongConfig/errors";
 import { PluginErrors } from "#/app/plugin/errors";
-import { SessionExportErrors } from "#/features/sessionExport/errors";
-import { WebErrors } from "#/features/web/app/errors";
+import { SessionExportErrors } from "#/app/sessionExport/errors";
+import { WebErrors } from "#/app/web/errors";
 import { ProjectErrors } from "#/app/project/errors";
-import { DebugErrors } from "#/features/debug/errors";
+import { DebugErrors } from "#/debug/errors";
 import { AttachmentErrors } from "#/features/attachment/errors";
 import { CronErrors } from "#/features/cron/errors";
 import { GoalErrors } from "#/features/goal/errors";
@@ -37,7 +37,7 @@ import { SessionErrors } from "#/session/errors";
 import { StateErrors } from "#/state/errors";
 import { WireErrors } from "#/wire/errors";
 import { FsErrors } from "#/project/projectFs/internal/errors";
-import { WorktreeErrors } from "#/features/worktree/app/errors";
+import { WorktreeErrors } from "#/app/worktree/errors";
 
 export * from '#/_base/errors/codes';
 export * from '#/_base/errors/errorMessage';
@@ -50,13 +50,13 @@ export { PromptOptimizerErrors } from '#/features/promptOptimizer/errors';
 export { SpecErrors } from '#/features/spec/errors';
 export * from '#/_base/errors/unexpectedError';
 export { AgentLifecycleErrors } from '#/session/agentLifecycle/errors';
-export { AuthErrors } from '#/features/auth/errors';
+export { AuthErrors } from '#/app/auth/errors';
 export { TaskErrors } from '#/agent/task/errors';
 export { ProtocolErrors } from '#/llm-adapter/protocol/errors';
 export { ConfigErrors } from '#/app/config/errors';
 export { CapabilityErrors } from '#/app/capability/errors';
 export { CronErrors } from '#/features/cron/errors';
-export { DebugErrors } from '#/features/debug/errors';
+export { DebugErrors } from '#/debug/errors';
 export { FileErrors } from '#/app/file/fileService';
 export { FsErrors } from '#/project/projectFs/internal/errors';
 export { FullCompactionErrors } from '#/agent/fullCompaction/errors';
@@ -70,16 +70,16 @@ export { OsProcessErrors } from '#/os/interface/hostProcess';
 export { PluginErrors } from '#/app/plugin/errors';
 export { ProfileErrors } from '#/agent/profile/errors';
 export { PromptErrors } from '#/agent/prompt/errors';
-export { ModelsDevImportErrors } from '#/features/providerCatalog/config/errors';
-export { SessionExportErrors } from '#/features/sessionExport/errors';
+export { ModelsDevImportErrors } from '#/app/kosongConfig/errors';
+export { SessionExportErrors } from '#/app/sessionExport/errors';
 export { SessionErrors } from '#/session/errors';
 export { SkillErrors } from '#/features/skill/catalog/errors';
 export { StorageErrors } from '#/persistence/interface/storage';
-export { UsageErrors } from '#/features/usage/agent/errors';
-export { WebErrors } from '#/features/web/app/errors';
+export { UsageErrors } from '#/agent/usage/errors';
+export { WebErrors } from '#/app/web/errors';
 export { WireErrors } from '#/wire/errors';
 export { ProjectErrors } from '#/app/project/errors';
-export { WorktreeErrors } from '#/features/worktree/app/errors';
+export { WorktreeErrors } from '#/app/worktree/errors';
 export { EventErrors } from '#/app/event/errors';
 export { StateErrors } from '#/state/errors';
 
@@ -169,7 +169,6 @@ export type KimiErrorCode =
   | 'capability.unsupported'
   | 'managed_policy.invalid'
   | 'managed_policy.blocked'
-
   | 'compaction.failed'
   | 'compaction.unable'
   | 'config.invalid'
@@ -216,7 +215,6 @@ export type KimiErrorCode =
   | 'file.too_large'
   | 'fs.already_exists'
   | 'fs.git_unavailable'
-  | 'fs.directory_not_found'
   | 'fs.grep_timeout'
   | 'fs.is_binary'
   | 'fs.is_directory'
@@ -320,7 +318,6 @@ export type KimiErrorCode =
   | 'session_query.session_not_found'
   | 'shell.git_bash_not_found'
   | 'skill.name_empty'
-
   | 'skill.not_found'
   | 'skill.parse_failed'
   | 'skill.type_unsupported'

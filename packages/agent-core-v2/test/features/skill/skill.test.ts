@@ -378,7 +378,7 @@ describe('AgentSkillService busy delivery (harness)', () => {
     expect(steer).toMatchObject({ origin: { kind: 'skill_activation', skillArgs: 'mission-1' } });
   });
 
-  it('resets nesting depth for each user activation in the same running turn', async () => {
+  it('tracks each user activation as the parent in the same running turn', async () => {
     const catalog = new InMemorySkillCatalog();
     catalog.register(stubSkill('tower'));
     const gate = createControlledPromise<void>();
