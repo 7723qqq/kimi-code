@@ -687,12 +687,26 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
       sessionId: this.sessionCtx.sessionId,
       pid: process.pid,
     });
-    await store
+    const entry = await store
       .markAgentDied(info.agentId, info.status, info.stopReason, this.sessionCtx.sessionId)
       .then(
-        () => undefined,
+        (recorded) => recorded,
         () => undefined,
       );
+    if (entry === undefined) return;
+    if (entry.deathReason?.trim() === userCancellationReason().message) return;
+    if (this.wakeDisposed || !this.isActive) return;
+    const missionId = entry.missionId ?? entry.reviewMissionId;
+    const label =
+      missionId === undefined ? entry.name.slice(0, 16) : `${entry.name.slice(0, 16)} ${missionId}`;
+    const status = entry.deathStatus ?? 'unknown';
+    this.enqueueInboxWake({
+      key: `reconcile:${entry.agentId}:${missionId ?? ''}:died:${entry.diedAt}`,
+      from: 'tower-reconcile',
+      subject: `${label} died (${status}) — inspect tower.worker.transcript({agent_id:"${entry.agentId}"}) before resuming or replacing`,
+      ...(missionId === undefined ? {} : { missionId }),
+    });
+    this.scheduleInboxWake();
   }
 
   private async clearTowerAgentDeath(agentId: string): Promise<void> {

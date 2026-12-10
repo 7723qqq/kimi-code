@@ -11,7 +11,7 @@ import { SyncDescriptor } from '#/_base/di/descriptors';
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { TestInstantiationService } from '#/_base/di/test';
 import { ILogService } from '#/_base/log/log';
-import { isUserCancellation } from '#/_base/utils/abort';
+import { isUserCancellation, userCancellationReason } from '#/_base/utils/abort';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
@@ -3372,6 +3372,86 @@ describe('AgentTowerService', () => {
       expect(text).toContain('w1');
       expect(text).toContain('need wider scope');
       expect(text).toContain('TowerInbox');
+    });
+
+    it('wakes the tower when a roster worker dies abnormally but not when the human stopped it', async () => {
+      const repo = await mkdtemp(join(tmpdir(), 'tower-death-wake-'));
+      try {
+        await initGitRepo(repo);
+        await writeFile(join(repo, 'README.md'), '# fixture\n');
+        await execFileAsync('git', ['add', 'README.md'], { cwd: repo });
+        await execFileAsync('git', ['commit', '-m', 'initial'], { cwd: repo });
+        const store = new TowerStore(repo);
+        await store.init('session-main');
+        await store.registerAgent({
+          name: 'w1',
+          kind: 'worker',
+          agentId: 'agent-w1',
+          sessionId: 'session-main',
+          missionId: 'M1',
+          spawnedAt: new Date().toISOString(),
+        });
+        await store.registerAgent({
+          name: 'w2',
+          kind: 'worker',
+          agentId: 'agent-w2',
+          sessionId: 'session-main',
+          missionId: 'M1',
+          spawnedAt: new Date().toISOString(),
+        });
+        ix.stub(ISessionContext, {
+          cwd: repo,
+          sessionId: 'session-main',
+        } as unknown as ISessionContext);
+        const tower = ix.get(IAgentTowerService);
+        await tower.enter();
+
+        publishAsMain(
+          ix,
+          new TaskTerminatedNotice({
+            agentId: 'main',
+            info: {
+              taskId: 'agent-dead1',
+              kind: 'agent',
+              description: 'tower worker w1: engine',
+              status: 'failed',
+              stopReason: 'provider blew up',
+              startedAt: 1,
+              endedAt: 2,
+              agentId: 'agent-w1',
+              subagentType: 'tower-worker',
+            },
+          }),
+        );
+        await flushWake();
+        const messages = drainWakeMessages();
+        expect(messages).toHaveLength(1);
+        const text = wakeText(messages[0]!);
+        expect(text).toContain('died (failed)');
+        expect(text).toContain('agent-w1');
+
+        publishAsMain(
+          ix,
+          new TaskTerminatedNotice({
+            agentId: 'main',
+            info: {
+              taskId: 'agent-dead2',
+              kind: 'agent',
+              description: 'tower worker w2: engine',
+              status: 'failed',
+              stopReason: userCancellationReason().message,
+              startedAt: 1,
+              endedAt: 2,
+              agentId: 'agent-w2',
+              subagentType: 'tower-worker',
+            },
+          }),
+        );
+        await settleWake();
+        expect(drainWakeMessages()).toEqual([]);
+      } finally {
+        await rm(repo, { recursive: true, force: true });
+      }
     });
 
     it('warns in the wake text when the tower state was recovered after a loss', async () => {
