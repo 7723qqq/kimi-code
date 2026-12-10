@@ -62,6 +62,42 @@ describe('emptyResponseError', () => {
     );
   });
 
+  it('reports commentary-only responses but accepts final text in any non-commentary phase', () => {
+    const commentaryOnly = accumulatedMessage([
+      { type: 'text', text: 'Checking', meta: { phase: 'commentary' } },
+    ]);
+    const error = emptyResponseError(commentaryOnly, model, NO_FINISH);
+    expect(error?.kind).toBe('empty_response');
+    expect(error?.retryable).toBe(true);
+    expect(error?.message).toContain('only pre-tool commentary');
+
+    const thinkAndCommentary = accumulatedMessage([
+      { type: 'think', think: 'reasoning' },
+      { type: 'text', text: 'Checking', meta: { phase: 'commentary' } },
+    ]);
+    expect(emptyResponseError(thinkAndCommentary, model, NO_FINISH)?.message).toContain(
+      'only pre-tool commentary',
+    );
+
+    const withFinalAnswer = accumulatedMessage([
+      { type: 'text', text: 'Checking', meta: { phase: 'commentary' } },
+      { type: 'text', text: 'Done', meta: { phase: 'final_answer' } },
+    ]);
+    expect(emptyResponseError(withFinalAnswer, model, NO_FINISH)).toBeNull();
+
+    const withUnphasedText = accumulatedMessage([
+      { type: 'text', text: 'Checking', meta: { phase: 'commentary' } },
+      { type: 'text', text: 'Done' },
+    ]);
+    expect(emptyResponseError(withUnphasedText, model, NO_FINISH)).toBeNull();
+
+    const commentaryWithToolCall = accumulatedMessage([
+      { type: 'text', text: 'Checking', meta: { phase: 'commentary' } },
+      { type: 'function', id: 'call_1', name: 'tool', arguments: '{}' },
+    ]);
+    expect(emptyResponseError(commentaryWithToolCall, model, NO_FINISH)).toBeNull();
+  });
+
   it('accepts text or tool calls unless the provider stopped for repeated output', () => {
     const text = accumulatedMessage([{ type: 'text', text: 'hi' }]);
     const toolCall = accumulatedMessage([

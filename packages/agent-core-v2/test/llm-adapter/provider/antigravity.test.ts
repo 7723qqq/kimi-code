@@ -154,7 +154,7 @@ describe('AntigravityStreamedMessage', () => {
 describe('detectAntigravityBinary', () => {
   it('detects existing binary if present on system', () => {
     const detected = detectAntigravityBinary();
-    expect(detected === undefined || typeof detected === 'string').toBe(true);
+    expect(['undefined', 'string']).toContain(typeof detected);
   });
 
   it('honors the AGY_PATH override', () => {

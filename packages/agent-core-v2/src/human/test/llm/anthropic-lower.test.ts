@@ -11,7 +11,7 @@ import {
 import type { LlmModel } from '#/llm/model';
 import { lowerMessage } from '@moonshot-ai/core/llm/builtin/protocol/anthropic/index';
 import { createAnthropicRequester } from '#/llm/requester/bases/anthropic/requester';
-import type { LlmClientContext } from '#/llm/requester/requester';
+import type { LlmClientContext, LlmRequestEvent } from '#/llm/requester/requester';
 
 const routedModel: LlmModel = {
   provider: 'anthropic',
@@ -19,6 +19,22 @@ const routedModel: LlmModel = {
   capability: UNKNOWN_CAPABILITY,
   baseUrl: 'https://example.test/v1',
 };
+
+function collectParts(accumulator: ReturnType<typeof createMessageAccumulator>) {
+  return (event: LlmRequestEvent) => {
+    if (event.type === 'llm.streaming.part') accumulator.push(event.part);
+  };
+}
+
+function isFailedRemoteEvent(
+  event: unknown,
+): event is { type: string; error: { kind: string; message: string } } {
+  return (
+    typeof event === 'object' &&
+    event !== null &&
+    (event as { type?: unknown }).type === 'llm.failed.remote'
+  );
+}
 
 const HEIC_URL = 'data:image/heic;base64,AAAA';
 
@@ -174,9 +190,7 @@ describe('anthropic stream accumulation of interleaved thinking', () => {
       { messages: [createUserMessage('hi')] },
       {
         signal: new AbortController().signal,
-        onEvent: (event) => {
-          if (event.type === 'llm.streaming.part') accumulator.push(event.part);
-        },
+        onEvent: collectParts(accumulator),
       },
     );
 
@@ -210,9 +224,7 @@ describe('anthropic stream accumulation of interleaved thinking', () => {
       { messages: [createUserMessage('hi')] },
       {
         signal: new AbortController().signal,
-        onEvent: (event) => {
-          if (event.type === 'llm.streaming.part') accumulator.push(event.part);
-        },
+        onEvent: collectParts(accumulator),
       },
     );
 
@@ -364,12 +376,7 @@ describe('anthropic mid-stream classifyError hook', () => {
       },
     );
 
-    const failed = events.find(
-      (event): event is { type: string; error: { kind: string; message: string } } =>
-        typeof event === 'object' &&
-        event !== null &&
-        (event as { type?: unknown }).type === 'llm.failed.remote',
-    );
+    const failed = events.find(isFailedRemoteEvent);
     expect(failed?.error).toMatchObject({ kind: 'quota_exhausted', message: 'hooked quota' });
   });
 });

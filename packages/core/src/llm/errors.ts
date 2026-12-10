@@ -1,5 +1,6 @@
 import { errorMessage } from '@moonshot-ai/runtime-shared';
 
+import { sanitizeTransportErrorMessage } from './protocol/rules/status';
 import type { FinishReason } from './provider';
 
 export interface ChatProviderErrorOptions {
@@ -306,7 +307,7 @@ export function isImageFormatError(error: unknown): boolean {
 // recognized here as a transport-layer connection failure. Shared by the
 // Anthropic and OpenAI providers so a raw, non-SDK transport error classifies
 // the same way regardless of which provider was streaming.
-const NETWORK_RE = /network|connection|connect|disconnect|terminated/i;
+const NETWORK_RE = /network|connection|connect|disconnect|terminated|socket|econnreset|epipe/i;
 const TIMEOUT_RE = /timed?\s*out|timeout|deadline/i;
 
 /**
@@ -317,7 +318,8 @@ const TIMEOUT_RE = /timed?\s*out|timeout|deadline/i;
  * `ChatProviderError`. Timeout is checked first so "connection timed out"
  * classifies as a timeout rather than a bare connection error.
  */
-export function classifyBaseApiError(message: string, cause?: unknown): ChatProviderError {
+export function classifyBaseApiError(rawMessage: string, cause?: unknown): ChatProviderError {
+  const message = sanitizeTransportErrorMessage(rawMessage);
   if (TIMEOUT_RE.test(message)) {
     return new APITimeoutError(message, { cause });
   }

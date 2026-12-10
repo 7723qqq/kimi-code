@@ -43,6 +43,7 @@ export type OpenAIRawChunk = {
     delta?: {
       content?: string | null;
       reasoning_content?: string | null;
+      reasoning_details?: Record<string, unknown>[];
       tool_calls?: OpenAIRawStreamToolCallDelta[];
     };
     finish_reason?: string | null;

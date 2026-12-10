@@ -201,10 +201,10 @@ function errorFromOpenAIResponsesEvent(
     return { kind: 'overloaded', message, retryable: true, ...statusInfo };
   }
   const embeddedStatus = readEmbeddedStatusCode(message);
-  if (isOpenAIRateLimitErrorCode(code) || embeddedStatus === 429) {
+  if (isOpenAIRateLimitErrorCode(code) || (code !== null && embeddedStatus === 429)) {
     return { kind: 'rate_limit', message, retryable: true, ...statusInfo };
   }
-  if (embeddedStatus !== undefined) {
+  if (code !== null && embeddedStatus !== undefined) {
     return toLlmStreamErrorMessage({
       businessCode: embeddedStatus,
       message,
@@ -597,7 +597,7 @@ export function createDecoder(sink: DecodeSink): Decoder<RawChunk> {
         const meta = { itemId: readStringField(event, 'item_id'), phase: undefined as string | undefined };
         const outputIndex = readNumberField(event, 'output_index');
         const indexed = outputIndex === undefined ? undefined : messageMetaByIndex.get(outputIndex);
-        if (meta.itemId === undefined) meta.itemId = indexed?.itemId;
+        meta.itemId ??= indexed?.itemId;
         meta.phase = indexed?.phase;
         const deltaText = requireStringField(event, 'delta', type);
         appendChannelText(

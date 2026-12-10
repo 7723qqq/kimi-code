@@ -3,16 +3,6 @@ import {
   APIConnectionTimeoutError as RawAnthropicSDKConnectionTimeoutError,
   APIError as RawAnthropicSDKAPIError,
 } from '@anthropic-ai/sdk';
-import { v4 as randomUUID } from 'uuid';
-
-import { headersToRecord, parseRetryAfterMs } from '#/llm/protocol/kit/http';
-import {
-  isTransientHttpStatus,
-  toLlmStatusErrorMessage,
-  toLlmStreamErrorMessage,
-  isUnreachableConnection,
-  toLlmTransportErrorMessage,
-} from '#/llm/protocol/rules/status';
 import {
   type LlmRemoteErrorMessage,
   NO_FINISH,
@@ -20,7 +10,18 @@ import {
   type FinishReason,
   type TokenUsage,
 } from '@moonshot-ai/core/llm/response';
+import { v4 as randomUUID } from 'uuid';
+
+import { headersToRecord, parseRetryAfterMs } from '#/llm/protocol/kit/http';
 import type { DecodeSink, Decoder } from '#/llm/protocol/protocol';
+import {
+  isTransientHttpStatus,
+  toLlmStatusErrorMessage,
+  toLlmStreamErrorMessage,
+  isUnreachableConnection,
+  sanitizeTransportErrorMessage,
+  toLlmTransportErrorMessage,
+} from '#/llm/protocol/rules/status';
 
 export type RawUsage = {
   input_tokens?: number | null;
@@ -250,15 +251,16 @@ export function createDecoder(sink: DecodeSink): Decoder<RawChunk> {
   return { push, end: () => {} };
 }
 
-function anthropicStreamErrorMessage(
-  error: RawChunk['error'],
-): LlmRemoteErrorMessage {
+function anthropicStreamErrorMessage(error: RawChunk['error']): LlmRemoteErrorMessage {
   const type = typeof error?.type === 'string' && error.type.length > 0 ? error.type : undefined;
   const message =
     typeof error?.message === 'string' && error.message.length > 0
       ? error.message
       : (type ?? 'Anthropic stream error');
   const statusInfo = { requestId: null, retryAfterMs: null, headers: null };
+  if (type === undefined) {
+    return toLlmStreamErrorMessage({ message, retryable: true });
+  }
   switch (type) {
     case 'insufficient_quota':
     case 'exceeded_current_quota_error':
@@ -289,7 +291,11 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
     return { kind: 'timeout', message: error.message, retryable: true };
   }
   if (error instanceof RawAnthropicSDKConnectionError) {
-    return { kind: 'connection', message: error.message, retryable: !isUnreachableConnection(error) };
+    return {
+      kind: 'connection',
+      message: sanitizeTransportErrorMessage(error.message),
+      retryable: !isUnreachableConnection(error),
+    };
   }
   if (error instanceof RawAnthropicSDKAPIError) {
     const body = error.error as

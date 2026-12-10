@@ -243,13 +243,17 @@ describe('openai-responses reasoning lowering', () => {
 });
 
 describe('openai-responses done reconciliation', () => {
+  function textCollector(texts: string[]) {
+    return (part: { type: string; text?: string }) => {
+      if (part.type === 'text' && part.text !== undefined) texts.push(part.text);
+    };
+  }
+
   it('emits only the missing suffix when delta and done identify the item differently', () => {
     const texts: string[] = [];
     const parse = parseEvent;
     const sink = {
-      onDelta: (part: { type: string; text?: string }) => {
-        if (part.type === 'text' && part.text !== undefined) texts.push(part.text);
-      },
+      onDelta: textCollector(texts),
       onFinish: () => {},
     };
     parse(

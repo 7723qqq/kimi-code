@@ -52,12 +52,15 @@ function createEmptyResponseError(
   model: LlmModelSpec,
   finish: FinishInfo,
   thinkOnly: boolean,
+  commentaryOnly = false,
 ): LlmErrorMessage<'empty_response'> {
   const detail = finish.rawFinishReason === 'repeat'
     ? 'The API stopped the response because it detected repeated output.'
-    : thinkOnly
-      ? 'The API returned a response containing only thinking content without any text or tool calls. This usually indicates the stream was interrupted or the output token budget was exhausted during reasoning.'
-      : 'The API returned an empty response (no content, no tool calls).';
+    : commentaryOnly
+      ? 'The API returned only pre-tool commentary without any final text or tool calls. This usually indicates the model stopped after its commentary instead of continuing to the answer or tool call.'
+      : thinkOnly
+        ? 'The API returned a response containing only thinking content without any text or tool calls. This usually indicates the stream was interrupted or the output token budget was exhausted during reasoning.'
+        : 'The API returned an empty response (no content, no tool calls).';
   return {
     kind: 'empty_response',
     message: `${detail}${formatFinishReasonHint(finish)} Provider: ${model.provider}, model: ${model.name}`,
@@ -83,6 +86,17 @@ export function emptyResponseError(
   const hasText = message.content.some(
     (part) => part.type === 'text' && part.text.trim().length > 0,
   );
+  const hasCommentaryText = message.content.some(
+    (part) =>
+      part.type === 'text' && part.text.trim().length > 0 && part.meta?.['phase'] === 'commentary',
+  );
+  const hasFinalText = message.content.some(
+    (part) =>
+      part.type === 'text' && part.text.trim().length > 0 && part.meta?.['phase'] !== 'commentary',
+  );
+  if (hasCommentaryText && !hasFinalText && !hasToolCalls) {
+    return createEmptyResponseError(model, finish, false, true);
+  }
   if (hasThink && !hasText && !hasToolCalls) {
     return createEmptyResponseError(model, finish, true);
   }

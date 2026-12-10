@@ -178,7 +178,7 @@ describe('google-genai vertex routing fields', () => {
         return {
           models: {
             generateContentStream: () => Promise.resolve({
-              async *[Symbol.asyncIterator]() {
+              *[Symbol.asyncIterator]() {
                 yield {
                   candidates: [
                     { content: { parts: [{ text: 'hi' }] }, finishReason: 'STOP' },
@@ -215,6 +215,16 @@ describe('google-genai vertex routing fields', () => {
 });
 
 describe('google-genai non-streaming replay', () => {
+  function isStreamPartEvent(
+    event: unknown,
+  ): event is { type: string; part: { type: string; text?: string } } {
+    return (
+      typeof event === 'object' &&
+      event !== null &&
+      (event as { type?: unknown }).type === 'llm.streaming.part'
+    );
+  }
+
   it('uses generateContent and parses the single response', async () => {
     let streamCalled = false;
     const requester = createGoogleGenAIRequester({
@@ -243,12 +253,7 @@ describe('google-genai non-streaming replay', () => {
     );
 
     expect(streamCalled).toBe(false);
-    const parts = events.filter(
-      (event): event is { type: string; part: { type: string; text?: string } } =>
-        typeof event === 'object' &&
-        event !== null &&
-        (event as { type?: unknown }).type === 'llm.streaming.part',
-    );
+    const parts = events.filter(isStreamPartEvent);
     expect(parts.map((event) => event.part)).toContainEqual(expect.objectContaining({ text: 'hi' }));
     expect(events).toContainEqual(
       expect.objectContaining({

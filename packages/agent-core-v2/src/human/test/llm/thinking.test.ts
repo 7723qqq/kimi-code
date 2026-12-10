@@ -284,6 +284,13 @@ describe('openai requester thinking', () => {
     expect(client.body()['thinking']).toBeUndefined();
   });
 
+  function syntaxErrorMessage(events: LlmRequestEvent[]): string {
+    const failed = events.find((event) => event.type === 'llm.failed.syntax');
+    if (failed?.type !== 'llm.failed.syntax') throw new Error('expected llm.failed.syntax');
+    expect(failed.error.code).toBe('thinking_config');
+    return failed.error.message;
+  }
+
   it('sends the configured offEffort when thinking is off', async () => {
     const client = stubOpenAIClient(chatCompletionChunks());
     const requester = createOpenAIRequester({ clientFactory: client.clientFactory });
@@ -311,20 +318,13 @@ describe('openai requester thinking', () => {
       expect(events.some((event) => event.type === 'llm.sent')).toBe(false);
       return events;
     };
-    const syntaxError = (events: LlmRequestEvent[]) => {
-      const failed = events.find((event) => event.type === 'llm.failed.syntax');
-      if (failed?.type !== 'llm.failed.syntax') throw new Error('expected llm.failed.syntax');
-      expect(failed.error.code).toBe('thinking_config');
-      return failed.error.message;
-    };
-
     const alwaysThinking = await failing(
       modelWith({ supportEfforts: ['low', 'high'], alwaysThinking: true }),
     );
-    expect(syntaxError(alwaysThinking)).toContain('always reasons');
+    expect(syntaxErrorMessage(alwaysThinking)).toContain('always reasons');
 
     const noOffEffort = await failing(modelWith({ supportEfforts: ['low', 'high'] }));
-    expect(syntaxError(noOffEffort)).toContain('offEffort');
+    expect(syntaxErrorMessage(noOffEffort)).toContain('offEffort');
   });
 
   it('rejects an effort outside the supported list under strict validation', async () => {
@@ -339,11 +339,9 @@ describe('openai requester thinking', () => {
       { messages },
       { signal: new AbortController().signal, onEvent: (event) => events.push(event) },
     );
-    const failed = events.find((event) => event.type === 'llm.failed.syntax');
-    if (failed?.type !== 'llm.failed.syntax') throw new Error('expected llm.failed.syntax');
-    expect(failed.error.code).toBe('thinking_config');
-    expect(failed.error.message).toContain("'max'");
-    expect(failed.error.message).toContain('low, high');
+    const message = syntaxErrorMessage(events);
+    expect(message).toContain("'max'");
+    expect(message).toContain('low, high');
     expect(events.some((event) => event.type === 'llm.sent')).toBe(false);
   });
 
@@ -753,7 +751,7 @@ describe('openai requester thinking', () => {
       },
       { signal: new AbortController().signal },
     );
-    const detectedAssistant = bodyMessages(captured[1]!)[1]!;
+    const detectedAssistant = bodyMessages(captured[1])[1];
     expect(detectedAssistant['reasoning']).toBe('abc');
     expect('reasoning_content' in detectedAssistant).toBe(false);
 
@@ -769,7 +767,7 @@ describe('openai requester thinking', () => {
       { messages: switchedHistory },
       { signal: new AbortController().signal },
     );
-    const switchedAssistant = bodyMessages(captured[2]!)[1]!;
+    const switchedAssistant = bodyMessages(captured[2])[1];
     expect(switchedAssistant['reasoning_content']).toBe('from-b');
     expect(switchedAssistant['reasoning']).toBe('unmarked');
 

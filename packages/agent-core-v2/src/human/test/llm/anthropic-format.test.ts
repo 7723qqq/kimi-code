@@ -3,10 +3,10 @@ import { describe, expect, it } from 'bun:test';
 import { UNKNOWN_CAPABILITY } from '#/llm/capability';
 import type { LlmRemoteErrorMessage } from '#/llm/errors';
 import { createMessageAccumulator, createUserMessage } from '#/llm/message';
-import type { LlmModel } from '#/llm/model';
 import { createDecoder } from '@moonshot-ai/core/llm/builtin/protocol/anthropic/decode';
 import { encodeThinkingParams } from '@moonshot-ai/core/llm/builtin/protocol/anthropic/lower';
 import { createAnthropicRequester } from '#/llm/requester/bases/anthropic/requester';
+import type { LlmRequestEvent } from '#/llm/requester/requester';
 
 function parseErrorEvent(error: { type?: string; message?: string }): LlmRemoteErrorMessage {
   const errors: LlmRemoteErrorMessage[] = [];
@@ -62,12 +62,6 @@ describe('anthropic stream error events', () => {
 });
 
 describe('anthropic budget thinking encoding', () => {
-  const model: LlmModel = {
-    provider: 'anthropic',
-    model: 'claude-sonnet-4-5',
-    capability: UNKNOWN_CAPABILITY,
-  };
-
   it('encodes a budget for a supported effort', () => {
     expect(
       encodeThinkingParams({ effort: 'low' }, { provider: 'anthropic', name: 'claude-sonnet-4-5' }),
@@ -86,6 +80,16 @@ describe('anthropic budget thinking encoding', () => {
 });
 
 describe('anthropic non-streaming replay', () => {
+  function collectEvent(
+    accumulator: ReturnType<typeof createMessageAccumulator>,
+    setFinish: (finish: string) => void,
+  ) {
+    return (event: LlmRequestEvent) => {
+      if (event.type === 'llm.streaming.part') accumulator.push(event.part);
+      if (event.type === 'llm.streaming.finish') setFinish(event.finish.finishReason);
+    };
+  }
+
   it('sends stream:false and replays the final message through the stream parser', async () => {
     const captured: Record<string, unknown>[] = [];
     const requester = createAnthropicRequester({
@@ -120,10 +124,9 @@ describe('anthropic non-streaming replay', () => {
       { messages: [createUserMessage('hi')] },
       {
         signal: new AbortController().signal,
-        onEvent: (event) => {
-          if (event.type === 'llm.streaming.part') accumulator.push(event.part);
-          if (event.type === 'llm.streaming.finish') finish = event.finish.finishReason;
-        },
+        onEvent: collectEvent(accumulator, (value) => {
+          finish = value;
+        }),
       },
     );
 

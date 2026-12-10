@@ -29,6 +29,7 @@ export interface ThinkPart {
   detailsIndex?: number;
   hidden?: boolean;
   reasoningKey?: string;
+  meta?: TextPartMeta;
   blockIndex?: number;
 }
 
@@ -183,7 +184,10 @@ export function mergeInPlace(target: StreamedMessagePart, source: StreamedMessag
     ) {
       return false;
     }
+    if (target.meta?.['phase'] !== source.meta?.['phase']) return false;
+    if (target.meta?.['itemId'] !== source.meta?.['itemId']) return false;
     target.text += source.text;
+    target.meta ??= source.meta;
     return true;
   }
 
@@ -200,10 +204,13 @@ export function mergeInPlace(target: StreamedMessagePart, source: StreamedMessag
     if (target.reasoningKey !== source.reasoningKey) {
       return false;
     }
+    if (target.meta?.['phase'] !== source.meta?.['phase']) return false;
+    if (target.meta?.['itemId'] !== source.meta?.['itemId']) return false;
     target.think += source.think;
     if (source.encrypted !== undefined) {
       target.encrypted = source.encrypted;
     }
+    target.meta ??= source.meta;
     return true;
   }
 

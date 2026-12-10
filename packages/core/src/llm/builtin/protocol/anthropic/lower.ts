@@ -131,15 +131,23 @@ function videoUrlPartToAnthropic(url: string): AnthropicWireVideoBlock {
   };
 }
 
-function parseToolArguments(args: string | null): unknown {
+function parseToolArguments(args: string | null, toolName: string): unknown {
   if (args === null || args.trim() === '') {
     return {};
   }
+  let parsed: unknown;
   try {
-    return JSON.parse(args);
+    parsed = JSON.parse(args);
   } catch {
+    throw new SyntaxRequestFormatError(`Invalid tool arguments for ${toolName}`);
+  }
+  if (parsed === null) {
     return {};
   }
+  if (typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new SyntaxRequestFormatError(`Invalid tool arguments for ${toolName}`);
+  }
+  return parsed;
 }
 
 function messageContent(message: NativeMessage): NativePart[] {
@@ -180,7 +188,7 @@ function toolCallToAnthropic(toolCall: ToolCall): NativePart {
     type: 'tool_use',
     id: toolCall.id,
     name: toolCall.name,
-    input: parseToolArguments(toolCall.arguments),
+    input: parseToolArguments(toolCall.arguments, toolCall.name),
   };
 }
 
@@ -373,7 +381,7 @@ function budgetTokensForEffort(effort: ThinkingEffort): number | undefined {
   return undefined;
 }
 
-function encodeThinkingParams(
+export function encodeThinkingParams(
   thinking: ThinkingRequestOptions,
   spec: LlmModelSpec,
 ): Partial<AnthropicParams> | undefined {

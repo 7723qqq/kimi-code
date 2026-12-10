@@ -133,7 +133,7 @@ function withResponseStream(chunks: readonly Record<string, unknown>[]): {
   withResponse: () => Promise<{ data: AsyncIterable<Record<string, unknown>>; response: Response }>;
 } {
   return {
-    withResponse: async () => ({
+    withResponse: () => Promise.resolve({
       data: createAsyncStream(chunks),
       response: new Response(null),
     }),
@@ -223,9 +223,9 @@ function stubAnthropicClient(events: readonly Record<string, unknown>[]): Client
 function stubGoogleClient(chunks: readonly Record<string, unknown>[]): ClientStub {
   return createClientStub((captured, request) => ({
     models: {
-      generateContentStream: async (params: Record<string, unknown>) => {
+      generateContentStream: (params: Record<string, unknown>) => {
         captured.push({ params, headers: request.headers });
-        return createAsyncStream(chunks);
+        return Promise.resolve(createAsyncStream(chunks));
       },
     },
   }));
@@ -267,6 +267,16 @@ describe('defaultHeaders', () => {
     expect(client.headers()?.['x-k']).toBe('model');
   });
 
+  function collectFinishAndMessageId(
+    setFinish: (finish: FinishInfo) => void,
+    setMessageId: (id: string) => void,
+  ) {
+    return (event: LlmRequestEvent) => {
+      if (event.type === 'llm.streaming.finish') setFinish(event.finish);
+      if (event.type === 'llm.streaming.message_id') setMessageId(event.messageId);
+    };
+  }
+
   it('sends merged headers on anthropic requests', async () => {
     const client = stubAnthropicClient(anthropicStreamEvents);
     const requester = createAnthropicRequester({
@@ -280,10 +290,14 @@ describe('defaultHeaders', () => {
       { messages },
       {
         signal: new AbortController().signal,
-        onEvent: (event) => {
-          if (event.type === 'llm.streaming.finish') finish = event.finish;
-          if (event.type === 'llm.streaming.message_id') messageId = event.messageId;
-        },
+        onEvent: collectFinishAndMessageId(
+          (value) => {
+            finish = value;
+          },
+          (value) => {
+            messageId = value;
+          },
+        ),
       },
     );
     expect(client.headers()?.['x-trait']).toBe('a');
@@ -405,11 +419,12 @@ describe('capability', () => {
     const provider = createProvider({
       id: 'test-list',
       protocols: { openai: { base: openAIBase } },
-      models: async () => [
-        { model: 'gpt-4o' },
-        { model: 'seed-cap', capability: TRAIT_CAPABILITY, baseUrl: 'https://seed.test/v1' },
-        { model: 'unknown-x' },
-      ],
+      models: () =>
+        Promise.resolve([
+          { model: 'gpt-4o' },
+          { model: 'seed-cap', capability: TRAIT_CAPABILITY, baseUrl: 'https://seed.test/v1' },
+          { model: 'unknown-x' },
+        ]),
     });
     const listed = await provider.listModels();
     expect(listed).toHaveLength(3);
@@ -512,11 +527,26 @@ describe('media', () => {
       return new KimiFiles({
         apiKey: 'sk-test',
         baseUrl: 'https://example.test/v1',
-        fetch: (async (input: RequestInfo | URL) => {
-          if (new Request(input).url === 'data:,') return new Response();
-          return responses.shift()!;
+        fetch: ((input: RequestInfo | URL) => {
+          if (new Request(input).url === 'data:,') return Promise.resolve(new Response());
+          return Promise.resolve(responses.shift()!);
         }) as unknown as KimiFilesFetch,
       });
+    }
+
+    function statusFetch(seen: string[]): KimiFilesFetch {
+      return ((input: RequestInfo | URL, init?: RequestInit) => {
+        const request = new Request(input as unknown as Request, init);
+        if (request.url === 'data:,') return Promise.resolve(new Response());
+        const { pathname } = new URL(request.url);
+        seen.push(`${request.method} ${pathname} ${request.headers.get('authorization') ?? ''}`);
+        const id = pathname.slice('/v1/files/'.length);
+        if (id === 'bad-status') return Promise.resolve(Response.json({ id, status: 'error' }));
+        if (id === 'bad-extract') {
+          return Promise.resolve(Response.json({ id, status: 'ready', extract_status: 'error' }));
+        }
+        return Promise.resolve(Response.json({ id, status: 'ready' }));
+      }) as unknown as KimiFilesFetch;
     }
 
     it('rejects failed or unfinished uploads instead of caching unusable file refs', async () => {
@@ -565,18 +595,7 @@ describe('media', () => {
       const files = new KimiFiles({
         apiKey: 'sk-test',
         baseUrl: 'https://example.test/v1',
-        fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
-          const request = new Request(input as unknown as Request, init);
-          if (request.url === 'data:,') return new Response();
-          const { pathname } = new URL(request.url);
-          seen.push(`${request.method} ${pathname} ${request.headers.get('authorization') ?? ''}`);
-          const id = pathname.slice('/v1/files/'.length);
-          if (id === 'bad-status') return Response.json({ id, status: 'error' });
-          if (id === 'bad-extract') {
-            return Response.json({ id, status: 'ready', extract_status: 'error' });
-          }
-          return Response.json({ id, status: 'ready' });
-        }) as unknown as KimiFilesFetch,
+        fetch: statusFetch(seen),
       });
 
       await expect(files.hasFailed('bad-status')).resolves.toBe(true);
@@ -677,7 +696,7 @@ describe('media', () => {
   });
 
   it('uploads a video ref once and serves later requests from the cache', async () => {
-    const uploadVideo = mock(async () => uploadedPart);
+    const uploadVideo = mock(() => Promise.resolve(uploadedPart));
     const provider = createProvider({
       id: 'test-media',
       protocols: { openai: { base: openAIBase } },
@@ -884,9 +903,9 @@ describe('protocol variant flags', () => {
       seen.push(request.model);
       return {
         models: {
-          generateContentStream: async (params: Record<string, unknown>) => {
+          generateContentStream: (params: Record<string, unknown>) => {
             captured.push({ params, headers: request.headers });
-            return createAsyncStream(chunks);
+            return Promise.resolve(createAsyncStream(chunks));
           },
         },
       };
@@ -2522,7 +2541,7 @@ describe('non-streaming replay', () => {
               create: (params: Record<string, unknown>) => {
                 captured.push(params);
                 return {
-                  withResponse: async () => ({
+                  withResponse: () => Promise.resolve({
                     data: {
                       id: 'chatcmpl-1',
                       choices: [
@@ -2581,7 +2600,7 @@ describe('non-streaming replay', () => {
           chat: {
             completions: {
               create: () => ({
-                withResponse: async () => ({
+                withResponse: () => Promise.resolve({
                   data: {
                     id: 'chatcmpl-2',
                     choices: [
@@ -2632,7 +2651,7 @@ describe('non-streaming replay', () => {
             create: (params: Record<string, unknown>) => {
               captured.push(params);
               return {
-                withResponse: async () => ({
+                withResponse: () => Promise.resolve({
                   data: {
                     id: 'resp_1',
                     status: 'completed',

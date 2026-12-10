@@ -483,6 +483,8 @@ export function isToolCallPart(part: StreamedMessagePart): part is ToolCallPart 
 }
 
 function samePartIdentity(target: ContentPartBase, source: ContentPartBase): boolean {
+  if (target.meta?.['phase'] !== source.meta?.['phase']) return false;
+  if (target.meta?.['itemId'] !== source.meta?.['itemId']) return false;
   if (
     source.contentType !== undefined &&
     target.contentType !== undefined &&

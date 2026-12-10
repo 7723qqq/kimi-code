@@ -297,6 +297,57 @@ describe('LLM request settlement', () => {
     ).toBeNull();
   });
 
+  it('classifies commentary-only responses but accepts final text in any non-commentary phase', () => {
+    const model: LlmModelSpec = { provider: 'test', name: 'test-model' };
+    const commentaryOnly = accumulatedMessage([
+      { type: 'text', text: 'Checking', meta: { phase: 'commentary' } },
+    ]);
+    const error = emptyResponseError(commentaryOnly, model, NO_FINISH);
+    expect(error?.kind).toBe('empty_response');
+    expect(error?.retryable).toBe(true);
+    expect(error?.message).toContain('only pre-tool commentary');
+    expect(
+      emptyResponseError(
+        accumulatedMessage([
+          { type: 'think', think: 'reasoning' },
+          { type: 'text', text: 'Checking', meta: { phase: 'commentary' } },
+        ]),
+        model,
+        NO_FINISH,
+      )?.message,
+    ).toContain('only pre-tool commentary');
+    expect(
+      emptyResponseError(
+        accumulatedMessage([
+          { type: 'text', text: 'Checking', meta: { phase: 'commentary' } },
+          { type: 'text', text: 'Done', meta: { phase: 'final_answer' } },
+        ]),
+        model,
+        NO_FINISH,
+      ),
+    ).toBeNull();
+    expect(
+      emptyResponseError(
+        accumulatedMessage([
+          { type: 'text', text: 'Checking', meta: { phase: 'commentary' } },
+          { type: 'text', text: 'Done' },
+        ]),
+        model,
+        NO_FINISH,
+      ),
+    ).toBeNull();
+    expect(
+      emptyResponseError(
+        accumulatedMessage([
+          { type: 'text', text: 'Checking', meta: { phase: 'commentary' } },
+          { type: 'function', id: 'call_1', name: 'tool', arguments: '{}' },
+        ]),
+        model,
+        NO_FINISH,
+      ),
+    ).toBeNull();
+  });
+
   it('rejects repeated output even when the provider returned visible content', async () => {
     const model: LlmModelSpec = { provider: 'test', name: 'test-model' };
     const finish = { finishReason: 'other', rawFinishReason: 'repeat' } as const;
