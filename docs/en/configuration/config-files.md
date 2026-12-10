@@ -119,6 +119,7 @@ Fields in the config file fall into two categories: **top-level scalars** that d
 | [`swarm`](#swarm) | `table` | — | `AgentSwarm` subagent runtime parameters |
 | [`mcp`](#mcp) | `table` | — | Global MCP connection and tool-call timeouts |
 | [`tools`](#tools) | `table` | — | Global tool switch |
+| [`skills`](#skills) | `table` | — | Disable Skills by name or path |
 | [`image`](#image) | `table` | — | Image compression parameters |
 | [`read`](#read) | `table` | — | `Read` tool character budgets |
 | [`database`](#database) | `table` | — | Embedded storage engines behind session indexing and search |
@@ -466,6 +467,28 @@ Selecting a backend that has no `command` configured is an error. A subagent dis
 `startup_timeout_ms`, `startup_wait_ms`, `tool_timeout_ms`, and `auto_defer_tool_threshold` can be overridden by the `KIMI_MCP_STARTUP_TIMEOUT_MS`, `KIMI_MCP_STARTUP_WAIT_MS`, `KIMI_MCP_TOOL_TIMEOUT_MS`, and `KIMI_MCP_AUTO_DEFER_TOOL_THRESHOLD` environment variables respectively, which take higher priority than `config.toml`. See [MCP](../customization/mcp.md) for the full MCP server configuration.
 
 `reconnect_initial_delay_ms` and `reconnect_max_delay_ms` can likewise be overridden by the `KIMI_MCP_RECONNECT_INITIAL_DELAY_MS` and `KIMI_MCP_RECONNECT_MAX_DELAY_MS` environment variables. Automatic reconnect applies to HTTP/SSE startup failures and to unexpected drops of established connections; stdio servers that fail their initial startup stay `failed` until manually reconnected. See [MCP](../customization/mcp.md).
+
+## `skills`
+
+Use `skills` to disable discovered Skills without editing or deleting their `SKILL.md` files. Declare one rule per `[[skills.config]]` entry:
+
+```toml
+[[skills.config]]
+name = "review-pr"
+enabled = false
+
+[[skills.config]]
+path = "/Users/me/.agents/skills/deploy/SKILL.md"
+enabled = false
+```
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | `string` | Either `name` or `path` | Matches by Skill name (case-insensitive) and disables every Skill with that name; plugin Skills can be written as `plugin:skill` |
+| `path` | `string` | Either `name` or `path` | Matches a single Skill file by the absolute path to its `SKILL.md` (or flat `.md` file) |
+| `enabled` | `boolean` | Yes | Set to `false` to disable; when multiple rules match the same Skill, the last matching rule wins |
+
+Disabled Skills are omitted from the model context, slash-command completion, and client Skill lists, and cannot be invoked via `/skill:<name>` or the API. Changes take effect in the current session immediately; content already loaded into the conversation history is not removed. To only block automatic model invocation while keeping manual invocation, set `disableModelInvocation: true` in the `SKILL.md` frontmatter instead — see [Agent Skills](../customization/skills.md#disabling-a-skill).
 
 ## `identity`
 

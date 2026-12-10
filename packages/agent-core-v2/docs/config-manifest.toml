@@ -590,6 +590,10 @@ mode = "off"
 [skills]
 # hidden_from_model: string[]
 # sub_skills: string[]
+# config: object[] — one entry per item:
+  # name: string
+  # path: string
+  # enabled: boolean
 
 # ##########################################################################
 # spec.run
@@ -598,7 +602,7 @@ mode = "off"
 # ##########################################################################
 
 [spec.run]
-max_turns = 0
+max_turns = 100
 max_verification_rounds = 12
 verifier_timeout_ms = 1800000
 max_consecutive_verifier_errors = 3

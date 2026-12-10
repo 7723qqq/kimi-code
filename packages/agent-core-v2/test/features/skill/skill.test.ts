@@ -12,6 +12,7 @@ import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import type { IEventService } from '#/app/event/event';
 import type { ITelemetryService } from '#/app/telemetry/telemetry';
 import { InMemorySkillCatalog } from '#/features/skill/catalog/registry';
+import { SkillDisablePolicy } from '#/features/skill/catalog/skillDisablePolicy';
 import { summarizeSkill } from '#/features/skill/catalog/types';
 import type { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import { AgentSkillService, IAgentSkillService } from '#/features/skill/skillService';
@@ -82,6 +83,20 @@ describe('AgentSkillService', () => {
     await expect(ctx.get(IAgentSkillService).activate({ name: 'missing' })).rejects.toThrow(
       /not found/i,
     );
+  });
+
+  it('activate rejects a disabled skill without launching a turn', async () => {
+    const skills = new InMemorySkillCatalog(
+      new SkillDisablePolicy({ config: [{ name: 'commit', enabled: false }] }),
+    );
+    skills.register(COMMIT_SKILL);
+    ctx = createTestAgent(skillServices(skills));
+
+    await expect(ctx.get(IAgentSkillService).activate({ name: 'commit' })).rejects.toThrow(
+      'Skill "commit" is disabled',
+    );
+    expect(ctx.llmCalls).toHaveLength(0);
+    expect(ctx.context.history()).toHaveLength(0);
   });
 
   it('activate waits for the catalog to be ready before resolving', async () => {
@@ -191,6 +206,26 @@ describe('SkillTool', () => {
       isError: true,
       output: 'Skill "missing" not found in the current skill listing.',
     });
+  });
+
+  it('returns a tool error when the skill is disabled by config', async () => {
+    const disabled = new InMemorySkillCatalog(
+      new SkillDisablePolicy({ config: [{ name: 'commit', enabled: false }] }),
+    );
+    disabled.register(COMMIT_SKILL);
+    await ctx.dispose();
+    ctx = createTestAgent(skillServices(disabled));
+
+    const result = await executeTool(
+      ctx.get(ISkillTool),
+      toolContext({ skill: 'commit' }),
+    );
+
+    expect(result).toMatchObject({
+      isError: true,
+      output: 'Skill "commit" is disabled.',
+    });
+    expect(ctx.context.history()).toHaveLength(0);
   });
 
   it('rejects skills that disable model invocation', async () => {

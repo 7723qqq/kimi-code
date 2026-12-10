@@ -13,6 +13,7 @@ import {
   IConfigService,
   IFileService,
   IFlagService,
+  IHostFileSystem,
   IPluginService,
   ISessionContext,
   ISessionIndex,
@@ -28,8 +29,11 @@ import {
   resumeSessionById,
   MERGE_ALL_AVAILABLE_SKILLS_SECTION,
   SKILL_SOURCE_PRIORITY,
+  SKILLS_SECTION,
+  SkillDisablePolicy,
   configuredRoots,
   projectRootsForDirs,
+  realpathOrSelf,
   sessionMediaOriginalsDir,
   userRoots,
   type ContentPart,
@@ -39,6 +43,7 @@ import {
   type ExtraSkillDirsConfig,
   type MergeAllAvailableSkillsConfig,
   IAgentProfileService,
+  type SkillsConfig,
 } from '@moonshot-ai/agent-core-v2';
 import { z } from 'zod';
 
@@ -262,6 +267,9 @@ export function registerSkillsRoutes(app: SkillsRouteHost, core: Scope): void {
             await catalog.ready;
             const skill = catalog.catalog.getSkill(parsed.id, req.body.path);
             if (skill === undefined) {
+              if (catalog.catalog.isDisabled(parsed.id, req.body.path)) {
+                throw new Error2(ErrorCodes.SKILL_NOT_FOUND, `Skill "${parsed.id}" is disabled`);
+              }
               throw new Error2(ErrorCodes.SKILL_NOT_FOUND, `Skill "${parsed.id}" was not found`);
             }
             if (!isUserActivatableSkillType(skill.metadata.type)) {
@@ -348,6 +356,8 @@ export function registerSkillsRoutes(app: SkillsRouteHost, core: Scope): void {
   );
 }
 
+
+
 async function listWorkspaceSkillsForRoots(
   core: Scope,
   workDir: string,
@@ -388,7 +398,6 @@ async function listWorkspaceSkillsForRoots(
     discovery.discover(pluginRootList),
   ]);
 
-  const catalog = new InMemorySkillCatalog();
   const builtinSkills = visibleBuiltinSkills(builtinProductSkillsEnabled(config), flags);
   const ordered = [
     {
@@ -402,10 +411,19 @@ async function listWorkspaceSkillsForRoots(
     { skills: explicit.skills, variants: explicit.variants, priority: SKILL_SOURCE_PRIORITY.user },
     { skills: project.skills, variants: project.variants, priority: SKILL_SOURCE_PRIORITY.workspace },
   ].toSorted((a, b) => a.priority - b.priority);
-  for (const { skills, variants } of ordered) {
-    for (const skill of skills) catalog.register(skill, { replace: true });
-    catalog.registerVariants(variants, { replace: true });
-  }
+  const knownPaths = ordered.flatMap((group) => [
+    ...group.skills.map((skill) => skill.path),
+    ...(group.variants ?? []).map((skill) => skill.path),
+  ]);
+  const hostFs = core.accessor.get(IHostFileSystem);
+  const catalog = new InMemorySkillCatalog(
+    await SkillDisablePolicy.create(
+      config.get<SkillsConfig>(SKILLS_SECTION),
+      (path) => realpathOrSelf(hostFs, path),
+      knownPaths,
+    ),
+  );
+  for (const group of ordered) catalog.applyContribution(group);
   return catalog.listSkills();
 }
 

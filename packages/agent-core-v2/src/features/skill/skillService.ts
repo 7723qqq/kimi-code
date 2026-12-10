@@ -76,6 +76,9 @@ export class AgentSkillService implements IAgentSkillService {
     await catalog.ready;
     const skill = catalog.catalog.getSkill(input.name, input.path);
     if (skill === undefined) {
+      if (catalog.catalog.isDisabled(input.name, input.path)) {
+        throw new Error2(ErrorCodes.SKILL_NOT_FOUND, `Skill "${input.name}" is disabled`);
+      }
       throw new Error2(ErrorCodes.SKILL_NOT_FOUND, `Skill "${input.name}" was not found`);
     }
     if (!isUserActivatableSkillType(skill.metadata.type)) {
@@ -268,6 +271,9 @@ export class AgentSkillService implements IAgentSkillService {
     const catalog = this.catalog;
     const skill = catalog.catalog.getSkill(input.name, input.path);
     if (skill === undefined) {
+      if (catalog.catalog.isDisabled(input.name, input.path)) {
+        throw new Error2(ErrorCodes.SKILL_NOT_FOUND, `Skill "${input.name}" is disabled`);
+      }
       throw new Error2(ErrorCodes.SKILL_NOT_FOUND, `Skill "${input.name}" was not found`);
     }
     if (!isUserActivatableSkillType(skill.metadata.type)) {
@@ -312,6 +318,7 @@ export class AgentSkillService implements IAgentSkillService {
       },
     };
   }
+
 
   private async recordActivation(
     origin: SkillActivationOrigin,

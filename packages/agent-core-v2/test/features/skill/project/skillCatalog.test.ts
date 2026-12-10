@@ -27,6 +27,7 @@ import { IAppStateService } from '#/app/state/appState';
 import { AppStateService } from '#/app/state/appStateService';
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 import { HostFileSystem } from '#/os/backends/host/hostFsService';
+import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import {
   BuiltinSkillSource,
   IBuiltinSkillSource,
@@ -430,6 +431,7 @@ describe('WorkspaceSkillCatalogService', () => {
     registerScopedService('program', IExtraFileSkillSource, ExtraFileSkillSource);
     registerScopedService('program', IProjectRootSkillSource, WorkspaceRootSkillSource);
     registerScopedService('program', IPluginSkillSource, PluginSkillSource);
+    registerScopedService(LifecycleScope.App, IHostFileSystem, HostFileSystem);
     registerScopedService(LifecycleScope.App, IAppStateService, AppStateService);
     registerScopedService('program', IProjectStateService, WorkspaceStateService);
   });
@@ -1811,6 +1813,8 @@ describe('WorkspaceSkillCatalogService', () => {
       new PluginSkillSource(discovery, plugins),
       new WorkspaceStateService(),
       configStub(),
+      new HostFileSystem(),
+      undefined,
       new PluginSkillSource(discovery, plugins, true),
     );
     await catalog.load();
@@ -1852,6 +1856,8 @@ describe('WorkspaceSkillCatalogService source reload', () => {
       source,
       states,
       config,
+      new HostFileSystem(),
+      undefined,
     );
     await service.ready;
 
