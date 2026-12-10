@@ -3207,6 +3207,36 @@ describe('ToolCallComponent', () => {
       expect(hasUnpairedSurrogate(cut ?? '')).toBe(false);
     });
 
+    it('omits the acceptance report from the SpecSubmitForReview header', () => {
+      expect(
+        extractKeyArgument('SpecSubmitForReview', {
+          acceptanceReport: 'Round 6 resubmission. Contract intact: requirements unchanged.',
+        }),
+      ).toBeNull();
+    });
+
+    it('omits the code from the run_code header', () => {
+      expect(extractKeyArgument('run_code', { code: 'const x = 1;\n'.repeat(40) })).toBeNull();
+    });
+
+    it('prefers the PowerShell description over its command in the header', () => {
+      expect(
+        extractKeyArgument('PowerShell', {
+          command: "Get-ChildItem -Recurse -File | Where-Object { $_.Length -gt 100000 }",
+          description: 'List large files',
+        }),
+      ).toBe('List large files');
+    });
+
+    it('shows the cron expression instead of the prompt in the CronCreate header', () => {
+      expect(
+        extractKeyArgument('CronCreate', {
+          prompt: 'a very long prompt that must not spill into the header line at all',
+          cron: '*/5 * * * *',
+        }),
+      ).toBe('*/5 * * * *');
+    });
+
     it('keeps a long CJK path tail whole, ending on the file name', () => {
       const cut = extractKeyArgument('Read', { path: `/tmp/${'漢'.repeat(60)}/file.ts` });
       expect(cut?.startsWith('…')).toBe(true);

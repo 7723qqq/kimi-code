@@ -27,7 +27,13 @@ function completeSpec(contents: Partial<Record<(typeof REQUIRED)[number], string
   const files: Record<string, string> = {};
   const missing: SpecData['missing'][number][] = [];
   for (const name of REQUIRED) {
-    const content = contents[name] ?? (name === 'tasks.md' ? VALID_TASKS : `# ${name}`);
+    const content =
+      contents[name] ??
+      (name === 'tasks.md'
+        ? VALID_TASKS
+        : name === 'requirements.md'
+          ? '# requirements.md\n\n### R1\nGoal\n'
+          : `# ${name}`);
     files[name] = content;
     if (content.trim().length === 0) missing.push(name);
   }
@@ -154,7 +160,7 @@ describe('ExitSpecModeTool telemetry and read cost', () => {
   it('reports the number of documents with content', async () => {
     const { tool } = toolFor({
       records,
-      spec: { status: completeSpec({ 'requirements.md': '# Requirements' }) },
+      spec: { status: completeSpec({ 'requirements.md': '# Requirements\n\n### R1\nGoal\n' }) },
     });
 
     await runTool(tool);

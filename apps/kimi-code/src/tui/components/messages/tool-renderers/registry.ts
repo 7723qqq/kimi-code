@@ -15,6 +15,7 @@ import { shellExecutionResultRenderer } from '../shell-execution';
 import { goalSummary } from './goal';
 import { parseReadMediaOutput, readMediaSummary } from './media';
 import { preflightResultRenderer } from './preflight';
+import { specSubmitResultRenderer } from './spec-submit';
 import {
   fetchSummary,
   fileChangeSummary,
@@ -58,6 +59,7 @@ export function pickResultRenderer(toolName: string): ResultRenderer {
     case 'WebSearch':
       return webSearchSummary;
     case 'Bash':
+    case 'PowerShell':
       return shellExecutionResultRenderer;
     case 'Think':
       return thinkSummary;
@@ -75,6 +77,8 @@ export function pickResultRenderer(toolName: string): ResultRenderer {
     case 'ExitSpecMode':
     case 'ExitPlanMode':
       return preflightResultRenderer;
+    case 'SpecSubmitForReview':
+      return specSubmitResultRenderer;
     default:
       return renderTruncated;
   }

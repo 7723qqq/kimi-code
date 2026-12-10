@@ -3575,6 +3575,8 @@ export default {
         preflightBlockedTitle: 'Preflight blocked',
         preflightTimedOutTitle: 'Review timed out',
         preflightUnavailableTitle: 'Review unavailable',
+        specVerifyFailed: 'Spec verification failed',
+        specVerifyPassed: 'Spec verification passed',
         preflightBlockingCount_one: '{{count}} blocking finding',
         preflightBlockingCount_other: '{{count}} blocking findings',
         preflightRequiredFix: 'Required fix: {{fix}}',
@@ -4086,6 +4088,7 @@ export default {
       goalToolCouldNotReport: 'Could not report goal{{suffix}}',
       goalToolReported: 'Reported goal {{suffix}}',
       goalToolReporting: 'Reporting goal{{suffix}}',
+      goalToolCompletionRejected: 'Goal completion rejected',
       // tui/goal-queue-store.ts
       goalQueueObjectiveEmpty: 'Goal objective cannot be empty',
       goalQueueObjectiveTooLong: 'Goal objective cannot exceed {{max}} characters',

@@ -6,6 +6,7 @@ import {
   isGenericToolResult,
   pickResultRenderer,
 } from '#/tui/components/messages/tool-renderers/registry';
+import { shellExecutionResultRenderer } from '#/tui/components/messages/shell-execution';
 import {
   isSpilledToolOutput,
   stripSpillPointer,
@@ -594,6 +595,77 @@ describe('preflight failures', () => {
     );
 
     expect(out).toContain('Spec approved.');
+  });
+
+  it('summarizes a failed spec verification instead of dumping the full reason', () => {
+    const renderer = pickResultRenderer('SpecSubmitForReview');
+    const output = [
+      'Spec verification failed: two checks missing',
+      '- T1: counts mismatch',
+      '- unverifiable: no requirement ids detected',
+      '- T9: extra',
+      '- T10: extra',
+      '- T11: extra',
+      '- T12: sixth item hidden when collapsed',
+    ].join('\n');
+    const out = strip(joinRender(renderer(call('SpecSubmitForReview'), result(output, true), ctx)));
+
+    expect(out).toContain('Spec verification failed: two checks missing');
+    expect(out).toContain('- T1: counts mismatch');
+    expect(out).toContain('- unverifiable: no requirement ids detected');
+    expect(out).not.toContain('sixth item hidden');
+  });
+
+  it('shows the full spec verification output when expanded', () => {
+    const renderer = pickResultRenderer('SpecSubmitForReview');
+    const output = [
+      'Spec verification failed: two checks missing',
+      '- T12: sixth item hidden when collapsed',
+    ].join('\n');
+    const out = strip(
+      joinRender(renderer(call('SpecSubmitForReview'), result(output, true), expandedCtx)),
+    );
+
+    expect(out).toContain('sixth item hidden');
+  });
+
+  it('renders a passed spec verification as one line without the follow-up instruction', () => {
+    const renderer = pickResultRenderer('SpecSubmitForReview');
+    const out = strip(
+      joinRender(
+        renderer(
+          call('SpecSubmitForReview'),
+          result('Spec verification passed. Write a concise final summary for the user.'),
+          ctx,
+        ),
+      ),
+    );
+
+    expect(out).toContain('Spec verification passed');
+    expect(out).not.toContain('concise final summary');
+  });
+
+  it('routes PowerShell results through the shell execution renderer', () => {
+    expect(pickResultRenderer('PowerShell')).toBe(shellExecutionResultRenderer);
+    expect(isGenericToolResult('PowerShell')).toBe(false);
+  });
+
+  it('shows the judge rejection reason for a rejected goal completion', () => {
+    const renderer = pickResultRenderer('UpdateGoal');
+    const out = strip(
+      joinRender(
+        renderer(
+          call('UpdateGoal', { status: 'complete' }),
+          result(
+            'Goal completion rejected by the independent judge: criterion X unmet\nGoal condition: X\nContinue working toward the condition.',
+          ),
+          ctx,
+        ),
+      ),
+    );
+
+    expect(out).toContain('Goal completion rejected');
+    expect(out).toContain('criterion X unmet');
   });
 
   it('keeps an unknown finding area as the raw identifier', () => {

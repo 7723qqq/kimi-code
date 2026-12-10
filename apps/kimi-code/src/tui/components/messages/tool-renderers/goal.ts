@@ -35,8 +35,11 @@ export const goalSummary: ResultRenderer = (toolCall, result, ctx) => {
     case 'GetGoal':
       return renderGoalSnapshot(toolCall, result, ctx);
     case 'SetGoalBudget':
-    case 'UpdateGoal':
       return [];
+    case 'UpdateGoal':
+      return result.output?.startsWith('Goal completion rejected')
+        ? renderTruncated(toolCall, result, ctx)
+        : [];
     default:
       return renderTruncated(toolCall, result, ctx);
   }
@@ -129,6 +132,9 @@ function goalToolLabel(
           ? t('tui.messages.goalToolSetBudget')
           : t('tui.messages.goalToolSettingBudget');
     case 'UpdateGoal': {
+      if (result?.output?.startsWith('Goal completion rejected')) {
+        return t('tui.messages.goalToolCompletionRejected');
+      }
       const status = stringArg(args, 'status');
       const suffix = status ?? 'status';
       return failed

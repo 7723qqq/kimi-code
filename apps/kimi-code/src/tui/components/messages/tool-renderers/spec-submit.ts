@@ -1,0 +1,41 @@
+import { Text, type Component } from '@moonshot-ai/pi-tui';
+
+import { t } from '#/i18n';
+import { currentTheme } from '#/tui/theme';
+
+import { truncateOneLine } from '../truncated-header-line';
+import { renderTruncated } from './truncated';
+import type { ResultRenderer } from './types';
+
+const FAILED_PREFIX = 'Spec verification failed';
+const MAX_ITEMS = 5;
+
+export const specSubmitResultRenderer: ResultRenderer = (toolCall, result, ctx) => {
+  const output = result.output ?? '';
+  if (!output || ctx.expanded) return renderTruncated(toolCall, result, ctx);
+  if (!result.is_error) {
+    return [new Text(currentTheme.dim(`  ${t('tui.messages.toolCall.specVerifyPassed')}`), 0, 0)];
+  }
+  const lines = output.split('\n');
+  const headline = lines.find((line) => line.trim().length > 0) ?? '';
+  const reason = headline.startsWith(FAILED_PREFIX)
+    ? headline.slice(FAILED_PREFIX.length).replace(/^[:：]\s*/, '').trim()
+    : headline.trim();
+  const title = t('tui.messages.toolCall.specVerifyFailed');
+  const headlineText =
+    reason.length > 0 ? `${title}: ${truncateOneLine(reason, 120)}` : title;
+  const components: Component[] = [
+    new Text(currentTheme.fg('error', `  ${headlineText}`), 0, 0),
+  ];
+  const items = lines.filter((line) => line.startsWith('- ')).slice(0, MAX_ITEMS);
+  for (const item of items) {
+    components.push(new Text(currentTheme.dim(`  ${truncateOneLine(item, 160)}`), 0, 0));
+  }
+  if (items.length === 0) {
+    const second = lines.slice(1).find((line) => line.trim().length > 0);
+    if (second !== undefined) {
+      components.push(new Text(currentTheme.dim(`  ${truncateOneLine(second, 160)}`), 0, 0));
+    }
+  }
+  return components;
+};

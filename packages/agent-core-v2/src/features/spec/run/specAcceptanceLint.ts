@@ -10,7 +10,7 @@ export interface SpecAcceptanceOptions {
 }
 
 const TASK_HEADING = /^###\s+(T[0-9][\w.-]*)\b/;
-const REQUIREMENT_HEADING = /^###\s+(R[0-9][\w.-]*)\b/;
+const REQUIREMENT_HEADING = /^#{2,4}\s+(R[0-9][\w.-]*)\b/;
 const ANY_HEADING = /^#{1,3}\s+/;
 const FIELD = /^\s*(?:[-*]\s*)?(verify|pass|evidence|report|covers)\s*:\s*(.*)$/i;
 const GENERIC = new Set([
@@ -88,6 +88,13 @@ export function validateSpecAcceptance(
         .map((line) => REQUIREMENT_HEADING.exec(line)?.[1])
         .filter((id): id is string => id !== undefined),
     );
+    if (requirementIds.size === 0) {
+      issues.push({
+        taskId: '(tasks)',
+        message:
+          'requirements.md must contain at least one requirement heading such as "### R1 ..." so verification can track it',
+      });
+    }
     for (const id of requirementIds) {
       if (!covered.has(id)) {
         issues.push({ taskId: '(tasks)', message: `requirement ${id} is not covered by any task Covers: line` });

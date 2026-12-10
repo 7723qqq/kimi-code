@@ -3439,6 +3439,8 @@ export default {
         preflightBlockedTitle: '预审未通过',
         preflightTimedOutTitle: '审查超时',
         preflightUnavailableTitle: '审查不可用',
+        specVerifyFailed: 'Spec 验证未通过',
+        specVerifyPassed: 'Spec 验证通过',
         preflightBlockingCount_one: '{{count}} 个阻塞问题',
         preflightBlockingCount_other: '{{count}} 个阻塞问题',
         preflightRequiredFix: '修复：{{fix}}',
@@ -3931,6 +3933,7 @@ export default {
       goalToolCouldNotReport: '无法报告目标{{suffix}}',
       goalToolReported: '已报告目标{{suffix}}',
       goalToolReporting: '正在报告目标{{suffix}}',
+      goalToolCompletionRejected: '目标完成被驳回',
       // tui/goal-queue-store.ts
       goalQueueObjectiveEmpty: '目标描述不能为空',
       goalQueueObjectiveTooLong: '目标描述不能超过 {{max}} 个字符',
