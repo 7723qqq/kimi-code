@@ -68,6 +68,11 @@ export function createAntigravityRequester(): LlmRequester {
           thinkingMetadataOf(config.model)?.adaptiveThinking === true ? 'high' : undefined,
       });
       try {
+        if (config.stream === false) {
+          throw new SyntaxRequestFormatError(
+            'antigravity does not support non-streaming requests (stream: false)',
+          );
+        }
         const streamed = await provider.generate(
           config.systemPrompt ?? '',
           [...(config.tools ?? [])],

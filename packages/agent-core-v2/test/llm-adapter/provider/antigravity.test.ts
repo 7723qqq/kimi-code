@@ -612,4 +612,30 @@ describe('createAntigravityRequester empty prompt', () => {
     );
     expect(events.some((event) => (event as { type?: string }).type === 'llm.done')).toBe(false);
   });
+
+  it('antigravity rejects stream:false with llm.failed.syntax instead of silently streaming', async () => {
+    const events: unknown[] = [];
+    const requester = createAntigravityRequester();
+    await requester.generate(
+      {
+        model: {
+          provider: 'antigravity',
+          model: 'gemini-3.7-flash',
+          capability: getAntigravityModelCapability(),
+        },
+        stream: false,
+      } as never,
+      {
+        messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
+      } as never,
+      {
+        signal: new AbortController().signal,
+        onEvent: (event: unknown) => events.push(event),
+      } as never,
+    );
+
+    const types = events.map((event) => (event as { type?: string }).type);
+    expect(types).toEqual(['llm.sent', 'llm.failed.syntax']);
+    expect(JSON.stringify(events)).toContain('stream: false');
+  });
 });

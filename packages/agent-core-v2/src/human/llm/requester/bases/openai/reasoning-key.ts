@@ -1,3 +1,8 @@
+import {
+  toReasoningDetailsElement,
+  type ReasoningDetailsElement,
+} from '@moonshot-ai/core/llm/protocol/kit/reasoning-details';
+
 import type { Message, StreamedMessagePart, ThinkPart } from '#/llm/message';
 
 export const KNOWN_REASONING_KEYS = [
@@ -82,27 +87,6 @@ export function historyReasoningKey(messages: readonly Message[]): string | unde
     }
   }
   return undefined;
-}
-
-export interface ReasoningDetailsElement {
-  readonly type?: string;
-  readonly index: number;
-  readonly summary?: string;
-  readonly encrypted?: string;
-}
-
-function toReasoningDetailsElement(
-  value: unknown,
-  position: number,
-): ReasoningDetailsElement | undefined {
-  if (typeof value !== 'object' || value === null) return undefined;
-  const record = value as Record<string, unknown>;
-  const type = typeof record['type'] === 'string' ? record['type'] : undefined;
-  if (type !== undefined && type !== 'summary' && type !== 'encrypted') return undefined;
-  const index = typeof record['index'] === 'number' ? record['index'] : position;
-  const summary = typeof record['summary'] === 'string' ? record['summary'] : undefined;
-  const encrypted = typeof record['encrypted'] === 'string' ? record['encrypted'] : undefined;
-  return { type, index, summary, encrypted };
 }
 
 export function extractReasoningDetails(source: unknown): ReasoningDetailsElement[] | undefined {

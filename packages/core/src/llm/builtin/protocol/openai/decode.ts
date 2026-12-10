@@ -7,6 +7,10 @@ import {
 import { v4 as randomUUID } from 'uuid';
 
 import { headersToRecord, parseRetryAfterMs } from '#/llm/protocol/kit/http';
+import {
+  toReasoningDetailsElement,
+  type ReasoningDetailsElement,
+} from '#/llm/protocol/kit/reasoning-details';
 import { isAbortError, toLlmErrorMessage } from '@moonshot-ai/core/llm/protocol/errors';
 import {
   isTransientHttpStatus,
@@ -45,6 +49,7 @@ export type RawChunk = {
     delta?: {
       content?: string | null;
       reasoning_content?: string | null;
+      reasoning_details?: Record<string, unknown>[];
       tool_calls?: RawStreamToolCallDelta[];
     };
     finish_reason?: string | null;
@@ -66,6 +71,7 @@ export type RawResponse = {
     message?: {
       content?: string | null;
       reasoning_content?: string | null;
+      reasoning_details?: Record<string, unknown>[];
       tool_calls?: RawToolCall[];
     } | null;
     finish_reason?: string | null;
@@ -93,27 +99,6 @@ export function extractReasoningStrings(source: unknown): { key: string; value: 
     if (typeof value === 'string') found.push({ key, value });
   }
   return found;
-}
-
-export interface ReasoningDetailsElement {
-  readonly type?: string;
-  readonly index: number;
-  readonly summary?: string;
-  readonly encrypted?: string;
-}
-
-function toReasoningDetailsElement(
-  value: unknown,
-  position: number,
-): ReasoningDetailsElement | undefined {
-  if (typeof value !== 'object' || value === null) return undefined;
-  const record = value as Record<string, unknown>;
-  const type = typeof record['type'] === 'string' ? record['type'] : undefined;
-  if (type !== undefined && type !== 'summary' && type !== 'encrypted') return undefined;
-  const index = typeof record['index'] === 'number' ? record['index'] : position;
-  const summary = typeof record['summary'] === 'string' ? record['summary'] : undefined;
-  const encrypted = typeof record['encrypted'] === 'string' ? record['encrypted'] : undefined;
-  return { type, index, summary, encrypted };
 }
 
 export function extractReasoningDetails(source: unknown): ReasoningDetailsElement[] | undefined {
