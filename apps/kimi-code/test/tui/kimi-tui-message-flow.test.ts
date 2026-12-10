@@ -17016,6 +17016,45 @@ describe('activity bar turn time', () => {
     }
   });
 
+  it.each(['fullscreen', 'regular'] as const)(
+    'shows the finished turn summary again after /sessions closes, even if the session was named while it was open (%s)',
+    async (tuiMode) => {
+      const clock = installGlobalClock();
+      const { driver } = await makeActivityDriver(tuiMode);
+      try {
+        driver.handleUserInput('hello');
+        driver.sessionEventHandler.handleEvent(
+          { type: 'turn.started', agentId: 'main', turnId: 1, origin: { kind: 'user' } } as Event,
+          () => {},
+        );
+        await advanceClockAsync(clock, 3_000);
+        driver.sessionEventHandler.handleEvent(
+          { type: 'turn.ended', agentId: 'main', turnId: 1, reason: 'completed' } as Event,
+          () => {},
+        );
+        const doneAt = new Date(clock.now()).toLocaleTimeString('en-US', {
+          hour: 'numeric',
+          minute: '2-digit',
+          hour12: true,
+        });
+        expect(activityRows(driver)).toEqual(['', `Worked for 3s · done ${doneAt}`]);
+
+        await (driver as unknown as { showSessionPicker(): Promise<void> }).showSessionPicker();
+        driver.sessionEventHandler.handleEvent(
+          { type: 'session.meta.updated', agentId: 'main', title: 'Parser walkthrough' } as Event,
+          () => {},
+        );
+        (driver as unknown as { dialogController: { hideSessionPicker(): void } }).dialogController.hideSessionPicker();
+
+        expect(driver.state.activeDialog).toBeNull();
+        expect(activityRows(driver)).toEqual(['', `Worked for 3s · done ${doneAt}`]);
+      } finally {
+        restoreGlobalClock();
+        driver.state.transcriptContainer.clear();
+      }
+    },
+  );
+
   it('mirrors disable_feedback_survey config changes into appState', async () => {
     let listener: ((change: { domain: string; value: unknown }) => void) | undefined;
     const unsubscribe = mock();
