@@ -16,6 +16,7 @@ import { authHeaders } from './helpers/auth';
 import { fakeModelCatalog } from './helpers/fakeModelCatalog';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 import { mappingHostFs } from './helpers/mappingHostFs';
+import { settleSessionIndexReadModel } from './helpers/readModel';
 import { removeTempHome } from './helpers/tempHome';
 import { waitForAssertion } from './helpers/waitFor';
 import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
@@ -1539,6 +1540,7 @@ describe('server-v2 /api/v1 fs routes', () => {
       } as never);
       const patchedBody = (await patched.json()) as Envelope<RegisteredWorkspaceWire>;
       expect(patchedBody.code).toBe(0);
+      await settleSessionIndexReadModel(server as RunningServer);
 
       const after = await postWorkspaceSearch<{ items: SuggestItemWire[] }>({
         workspace: workspace.id,
