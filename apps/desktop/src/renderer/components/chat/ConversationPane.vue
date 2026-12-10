@@ -20,7 +20,7 @@ import { Composer } from '@moonshot-ai/app-components';
 import { WorkspaceTrustDialog } from '@moonshot-ai/app-components';
 import ChatDock from './ChatDock.vue';
 import SessionInfoPanel from './SessionInfoPanel.vue';
-import { useSessionInfoLayout } from '../../composables/useSessionInfoLayout';
+import { useSessionInfoLayout, useSessionInfoMotion } from '../../composables/useSessionInfoLayout';
 import { toHtmlEl, useTranscriptScrollBinding } from '../../composables/useTranscriptScroll';
 import { useTranscriptStabilityProbe } from '../../composables/useTranscriptStabilityProbe';
 import WorkspaceHome from './WorkspaceHome.vue';
@@ -67,6 +67,8 @@ const props = defineProps<{
   mobile?: boolean;
   loadingMoreError?: boolean;
   rightPanelOpen?: boolean;
+  conversationWidth?: number;
+  layoutMoving?: boolean;
   mainView?: 'chat' | 'sessionAdmin';
   panelTabs?: PanelTab[];
   availableTabs?: PanelLauncherItem[];
@@ -265,21 +267,22 @@ const showTrustDialog = computed(
   () => trustDenied.value && (trustGateOpen.value || (isEmptyDraft.value && !trustRejected.value)),
 );
 
-const conversationRootRef = ref<HTMLElement | null>(null);
 const sessionInfoSessionId = computed(() => props.sessionId ?? '');
 const sessionInfoEligible = computed(() =>
   !props.mobile && props.mainView !== 'sessionAdmin' && !isEmptyDraft.value,
 );
+const conversationWidth = computed(() => props.conversationWidth ?? 0);
+const activeSessionId = computed(() => props.sessionId);
+const rightPanelOpen = computed(() => props.rightPanelOpen === true);
+const conversationHostWidth = conversationWidth;
 const {
-  hostWidth: conversationHostWidth,
   mode: sessionInfoMode,
   visible: sessionInfoVisible,
-  switching: sessionInfoSwitching,
   toggle: toggleSessionInfo,
 } = useSessionInfoLayout({
-  host: conversationRootRef,
-  activeSessionId: computed(() => props.sessionId),
-  rightPanelOpen: computed(() => props.rightPanelOpen === true),
+  conversationWidth,
+  activeSessionId,
+  rightPanelOpen,
   eligible: sessionInfoEligible,
 });
 
@@ -539,6 +542,15 @@ const sessionInfoPanelVisible = computed(() => sessionInfoVisible.value && !wide
 function syncWideTableToc(): void {
   syncWideTable(panesRef.value);
 }
+
+const sessionInfoAnimated = useSessionInfoMotion({
+  shown: sessionInfoVisible,
+  mode: sessionInfoMode,
+  activeSessionId,
+  eligible: sessionInfoEligible,
+  rightPanelOpen,
+  layoutMoving: computed(() => props.layoutMoving === true),
+});
 
 const pendingQuestion = computed<UIQuestion | undefined>(() =>
   questions.value.length > 0 ? questions.value[0] : undefined,
@@ -911,7 +923,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
 </script>
 
 <template>
-  <section ref="conversationRootRef" class="con" :class="{ mobile }">
+  <section class="con" :class="{ mobile }">
     <ChatHeader
       v-if="!mobile && !(turns.length === 0 && !sessionLoading)"
       :session-info-enabled="sessionInfoPanelVisible"
@@ -1225,7 +1237,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
         </button>
       </Transition>
       </div>
-      <Transition name="session-info-slide" :css="!sessionInfoSwitching">
+      <Transition name="session-info-slide" :css="sessionInfoAnimated">
       <SessionInfoPanel
         v-if="sessionInfoPanelVisible"
         :key="sessionInfoMode"
@@ -1352,7 +1364,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
 .chat-layout > .session-info-slide-enter-active.is-sidebar,
 .chat-layout > .session-info-slide-leave-active.is-sidebar {
   overflow: hidden;
-  transition: width var(--duration-slow) var(--ease-in-out);
+  transition: width var(--motion-layout);
 }
 .chat-layout > .session-info-slide-enter-from.is-sidebar,
 .chat-layout > .session-info-slide-leave-to.is-sidebar {

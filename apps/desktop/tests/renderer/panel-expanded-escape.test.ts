@@ -195,7 +195,6 @@ function mountExpandedPlanReview(withApproval = true) {
       return () => h('div', [
         h(PanelTabs, {
           panel,
-          sidebarCollapsed: false,
           filePreview: createFilePreviewStub(),
           onOpenMedia: vi.fn(),
           onOpenBtw: vi.fn(),

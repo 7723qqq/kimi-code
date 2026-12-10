@@ -70,6 +70,7 @@ export const STORAGE_KEYS = {
   notifyOnApproval: 'kimi-web.notify-on-approval',
   soundOnComplete: 'kimi-web.sound-on-complete',
   sessionInfoPanel: 'kimi-web.session-info-panel',
+  sessionInfoBesidePanel: 'kimi-web.session-info-beside-panel',
   contextInspector: 'kimi-web.context-inspector',
   browserTabTitle: 'kimi-web.browser-tab-title',
   sessionMentions: 'kimi-web.session-mentions',
@@ -334,6 +335,14 @@ export function loadSessionInfoPanelEnabled(): boolean {
 
 export function saveSessionInfoPanelEnabled(enabled: boolean): void {
   safeSetJson(STORAGE_KEYS.sessionInfoPanel, enabled);
+}
+
+export function loadSessionInfoBesidePanel(): boolean {
+  return safeGetJson<boolean>(STORAGE_KEYS.sessionInfoBesidePanel) === true;
+}
+
+export function saveSessionInfoBesidePanel(beside: boolean): void {
+  safeSetJson(STORAGE_KEYS.sessionInfoBesidePanel, beside);
 }
 
 export type BrowserTabTitleToken = 'workspace' | 'session';

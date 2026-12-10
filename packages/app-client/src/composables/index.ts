@@ -42,8 +42,7 @@ export * from './usePointerDragSession';
 export * from './useWrapReorderDrag';
 export * from './useTranscriptScroll';
 export * from './usePanelScroll';
-export * from './usePanelSlide';
-export * from './useContextSwitchFrame';
+export * from './useLayoutTransition';
 export * from './useFontMetadata';
 export * from './useTerminalFonts';
 
