@@ -267,7 +267,8 @@ export function promptVariableNames(template: string): ReadonlySet<string> {
 
 const COMPOSED_VAR_SOURCES: Readonly<Record<string, readonly string[]>> = {
   additional_dirs_section: ['additional_dirs_info'],
-  agents_section: ['agents_md'],
+  agents_section: ['agents_md', 'repo_memory'],
+  delivering_work_section: ['todo_list_guidance'],
   skills_section: ['skills'],
   memory_code_section: ['memory_code'],
 };
@@ -277,11 +278,7 @@ function droppedVariables(
   vars: Record<string, string>,
 ): readonly string[] | undefined {
   const referenced = promptVariableNames(template);
-  const carried = new Set<string>();
-  for (const [block, sources] of Object.entries(COMPOSED_VAR_SOURCES)) {
-    if (!referenced.has(block)) continue;
-    for (const source of sources) carried.add(source);
-  }
+  const carried = carriedVariableNames(referenced, vars);
   const dropped = Object.keys(vars).filter(
     (name) =>
       !referenced.has(name) && !carried.has(name) && vars[name] !== undefined && vars[name] !== '',
@@ -289,10 +286,14 @@ function droppedVariables(
   return dropped.length === 0 ? undefined : dropped;
 }
 
-function carriedVariableNames(referenced: ReadonlySet<string>): ReadonlySet<string> {
+function carriedVariableNames(
+  referenced: ReadonlySet<string>,
+  vars: Record<string, string>,
+): ReadonlySet<string> {
   const carried = new Set<string>();
   for (const [block, sources] of Object.entries(COMPOSED_VAR_SOURCES)) {
     if (!referenced.has(block)) continue;
+    if ((vars[block] ?? '').length === 0) continue;
     for (const source of sources) carried.add(source);
   }
   return carried;
@@ -304,7 +305,7 @@ function valueDeliveryFor(
   vars: Record<string, string>,
 ): readonly PromptValueDelivery[] {
   const referenced = promptVariableNames(template);
-  const carried = carriedVariableNames(referenced);
+  const carried = carriedVariableNames(referenced, vars);
   const out: PromptValueDelivery[] = [];
   for (const [name, value] of Object.entries(vars)) {
     if (value.length === 0) continue;

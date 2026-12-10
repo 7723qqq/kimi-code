@@ -645,6 +645,23 @@ describe('systemPromptVars todo_list_guidance', () => {
     expect(readOnlyResult.droppedVars).toBeUndefined();
     expect(readOnlyResult.text).not.toContain(TODO_LIST_GUIDANCE);
   });
+
+  it('does not report composed-section sources as dropped when their section renders', () => {
+    const full = renderSystemPromptResult(
+      '',
+      { todoListActive: true, repoMemory: 'REPO_MEMORY' },
+      { skillActive: false },
+    );
+    expect(full.text).toContain('REPO_MEMORY');
+    expect(full.droppedVars).toBeUndefined();
+
+    const readOnlyNoAgents = renderSystemPromptResult(
+      '',
+      { repoMemory: 'REPO_MEMORY' },
+      { skillActive: false, readOnly: true },
+    );
+    expect(readOnlyNoAgents.droppedVars).toContain('repo_memory');
+  });
 });
 
 describe('systemPromptVars plan_mode_guidance', () => {
