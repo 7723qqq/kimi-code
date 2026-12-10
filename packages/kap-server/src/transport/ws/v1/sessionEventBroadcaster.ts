@@ -1118,6 +1118,8 @@ export class SessionEventBroadcaster {
     return state;
   }
 
+
+
   private onCoreEvent(event: Event2<any>): void {
     const corePayload = (event as { readonly payload?: unknown }).payload;
     if (event.type === 'event.session.created') {
@@ -1522,9 +1524,15 @@ export class SessionEventBroadcaster {
     const tasks = new SessionTaskFeed(agents, (agentId, info) => {
       this.sendAgentFrame(state, agentId, toTaskMessage(state.sessionId, agentId, info));
     });
-    const agentStates = new SessionAgentFeed(sessionId, agents, (agentId, message) => {
-      this.sendAgentFrame(state, agentId, message);
-    });
+    const agentStates = new SessionAgentFeed(
+      sessionId,
+      agents,
+      (agentId, message) => {
+        this.sendAgentFrame(state, agentId, message);
+      },
+      undefined,
+      this.opts.logger,
+    );
     state.tasks = tasks;
     state.agents = agentStates;
     state.lifecycleDisposables.push(tasks, agentStates);
