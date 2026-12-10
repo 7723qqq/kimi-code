@@ -58,4 +58,9 @@ test('writes manual permissions to the test config', async ({ testHome }) => {
 
 比较一组帧或多个快照时，在**同一个测试**里复用 `createNormalizer({ idKeys: ['session_id'], paths: { '<workspace>': testHome.workspace } })` 返回的函数。它按首次出现的顺序为 ID 编号，所以同一个会话在前后两份数据里仍对应同一个标记。`paths` 的键是要显示的占位符，值是测试机上的实际路径。单份数据可以直接调用 `normalize(value, options)`。如果要验证两个真实 ID 是否相同，直接比较原始值即可。[快照规范化用例](../test/fixtures.test.ts)
 
+引擎、KAP 和 SDK 对外报告的本机路径统一用 `/` 分隔，Windows 上是 `C:/Users/me/app`。期望值来自 `mkdtemp`、`join` 这类返回原生路径的 API 时，用 `slashPathOf(path)` 换成这种写法再比较；已经用 `/` 分隔的路径原样返回。只换期望值，传给被测程序的输入保持原生路径。
+
+测 Windows 上用 8.3 短名写的路径（例如 `C:\Users\RUNNER~1\…`）时，用 `shortPathOf(path)` 取一个已存在目录的短名写法，只在 Windows 上调用。拿不到不同于原路径的短名时它直接报错，而不是原样返回，免得在不生成短名的卷上测成长名路径还照样通过，所以传入的路径里至少要有一段不符合 8.3 的名字（测试临时目录名里的 `UNUSUAL_PATH_PART` 就满足）。[短名用例](../test/fixtures.test.ts)
+
+
 构造图片输入时，`dataUrl('image/png', solidPng(2, 2))` 可以生成完整的 PNG。需要区分损坏的 Base64 和无法解码的图片时，从 `BROKEN_DATA_URLS` 选择对应样本。`mp4Header()` 只构造 MP4 的文件类型头，适合格式识别测试。[媒体样本](../src/fixtures/media.ts)
