@@ -703,7 +703,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     this.enqueueInboxWake({
       key: `reconcile:${entry.agentId}:${missionId ?? ''}:died:${entry.diedAt}`,
       from: 'tower-reconcile',
-      subject: `${label} died (${status}) — inspect tower.worker.transcript({agent_id:"${entry.agentId}"}) before resuming or replacing`,
+      subject: `${label} died (${status}) — inspect the transcript before resuming or replacing`,
       ...(missionId === undefined ? {} : { missionId }),
     });
     this.scheduleInboxWake();

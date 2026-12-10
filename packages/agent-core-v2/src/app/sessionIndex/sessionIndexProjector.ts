@@ -147,6 +147,7 @@ export class SessionIndexProjector {
     );
     const carried =
       generation > 1 ? await this.readCarriedSummaries(generation, summaries) : [];
+    let effectiveCounts = counts;
     if (carried.length > 0) {
       await this.batchChunks(
         carried.map((summary) => ({
@@ -157,17 +158,20 @@ export class SessionIndexProjector {
           columns: { [recencyColumn(generation)]: summary.updatedAt },
         })),
       );
+      effectiveCounts = new Map(
+        [...counts].map(([workspaceId, entry]) => [workspaceId, { ...entry }] as const),
+      );
       for (const summary of carried) {
-        const entry = counts.get(summary.workspaceId) ?? { active: 0, archived: 0 };
+        const entry = effectiveCounts.get(summary.workspaceId) ?? { active: 0, archived: 0 };
         if (summary.archived) {
           entry.archived += 1;
         } else {
           entry.active += 1;
         }
-        counts.set(summary.workspaceId, entry);
+        effectiveCounts.set(summary.workspaceId, entry);
       }
     }
-    await this.writeCounters(counters, counts);
+    await this.writeCounters(counters, effectiveCounts);
     const publishedCount = summaries.length + carried.length;
     await queryStore.setCheckpoint(
       SESSION_INDEX_MANIFEST,
