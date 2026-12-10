@@ -73,6 +73,55 @@ describe('SlashMenu pointer selection', () => {
 
 
 describe('skill source labels', () => {
+  it('shows only the workspace folder for project skills in zh', async () => {
+    app = createApp({
+      render: () => h(SlashMenu, {
+        items: [
+          { name: '/skill:review', desc: '项目技能', isSkill: true, sourceKind: 'project', workspaceLabel: 'frontend' },
+          { name: '/skill:review', desc: '项目技能', isSkill: true, sourceKind: 'project', workspaceLabel: 'backend' },
+          { name: '/skill:global', desc: '全局技能', isSkill: true, sourceKind: 'global' },
+          { name: '/builtin', desc: '内置技能', isSkill: true, sourceKind: 'builtin' },
+        ],
+        activeIndex: 0,
+      }),
+    });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.mount(host);
+    await nextTick();
+
+    expect([...document.querySelectorAll('.slash-dir')].map((element) => element.textContent)).toEqual([
+      'frontend',
+      'backend',
+      '全局',
+      '内置',
+    ]);
+  });
+
+  it('renders localized project, global, built-in and plugin labels in the mention menu', async () => {
+    app = createApp({
+      render: () => h(MentionMenu, {
+        items: [
+          { kind: 'skill', skill: { name: 'review', description: 'Project skill', source: 'project', path: '/work/workspace/review/SKILL.md', workspaceDir: '/work/workspace' } },
+          { kind: 'skill', skill: { name: 'global', description: 'Global skill', source: 'user', path: '/user/global/SKILL.md' } },
+          { kind: 'skill', skill: { name: 'builtin', description: 'Built-in skill', source: 'builtin', path: 'builtin://builtin' } },
+          { kind: 'skill', skill: { name: 'from-plugin', description: 'Plugin skill', source: 'plugin', path: '/plugins/demo/skills/from-plugin/SKILL.md' } },
+        ],
+        activeIndex: 0,
+        loading: false,
+      }),
+    });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.mount(host);
+    await nextTick();
+
+    expect([...document.querySelectorAll('.mention-dir')].map((element) => element.textContent)).toEqual([
+      '项目',
+      '全局',
+      '内置',
+      '插件',
+    ]);
+  });
+
   it('renders global, built-in and plugin labels in the slash menu only for skill rows', async () => {
     app = createApp({
       render: () => h(SlashMenu, {
