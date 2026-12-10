@@ -6,13 +6,21 @@ export type ResponsesInputContentItem =
   | { type: 'output_text'; text: string; annotations: unknown[] };
 
 export type ResponsesInputItem =
-  | { type: 'message'; role: string; content: ResponsesInputContentItem[] }
-  | { type: 'function_call'; call_id: string; name: string; arguments: string }
+  | {
+      type: 'message';
+      role: string;
+      content: ResponsesInputContentItem[];
+      id?: string;
+      status?: string;
+      phase?: string;
+    }
+  | { type: 'function_call'; call_id: string; name: string; arguments: string; id?: string; status?: string }
   | { type: 'function_call_output'; call_id: string; output: string | ResponsesInputContentItem[] }
   | {
       type: 'reasoning';
       summary: { type: 'summary_text'; text: string }[];
       encrypted_content?: string;
+      id?: string;
     };
 
 export type OpenAIResponsesRawChunk = Record<string, unknown>;

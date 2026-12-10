@@ -109,30 +109,65 @@ function contentPartsToOutputItems(parts: readonly ContentPart[]): NativePart[] 
   return items;
 }
 
-const OPENAI_RESPONSES_DEVELOPER_ROLE_MODELS = new Set([
-  'gpt-4.1',
-  'gpt-4.1-mini',
-  'gpt-4.1-nano',
-  'gpt-5-codex',
-  'o1',
-  'o1-mini',
-  'o1-pro',
-  'o3',
-  'o3-mini',
-  'o3-pro',
-  'o4-mini',
-]);
+const OPENAI_RESPONSES_DEVELOPER_ROLE_FAMILIES = ['gpt-4.1', 'gpt-5', 'o1', 'o3', 'o4-mini'] as const;
 
 function usesOpenAIResponsesDeveloperRole(modelName: string): boolean {
-  const normalized = modelName.toLowerCase();
-  if (OPENAI_RESPONSES_DEVELOPER_ROLE_MODELS.has(normalized)) return true;
-  for (const cataloguedModel of OPENAI_RESPONSES_DEVELOPER_ROLE_MODELS) {
-    if (normalized.startsWith(cataloguedModel + '-')) return true;
-  }
-  return false;
+  const normalized = modelName.toLowerCase().split('/').at(-1) ?? modelName.toLowerCase();
+  return OPENAI_RESPONSES_DEVELOPER_ROLE_FAMILIES.some(
+    (family) =>
+      normalized === family ||
+      normalized.startsWith(`${family}-`) ||
+      normalized.startsWith(`${family}.`),
+  );
 }
 
 type OpenAIResponsesModule = LlmModule<OpenAIResponsesOptions>;
+
+function partMetaString(part: ContentPart, key: string): string | undefined {
+  const value = (part as { readonly meta?: Record<string, unknown> }).meta?.[key];
+  return typeof value === 'string' && value.length > 0 ? value : undefined;
+}
+
+function rejectsPendingCommentary(module: OpenAIResponsesModule): boolean {
+  return (
+    module.model.spec.provider === 'meta' || /(?:^|\/)muse-/i.test(module.model.spec.name)
+  );
+}
+
+interface AssistantPartGroup {
+  readonly itemId?: string;
+  readonly phase?: string;
+  readonly parts: ContentPart[];
+}
+
+function groupAssistantParts(
+  parts: readonly ContentPart[],
+  module: OpenAIResponsesModule,
+  minToolBlock: number | undefined,
+): AssistantPartGroup[] {
+  const groups: AssistantPartGroup[] = [];
+  const stripPhase = rejectsPendingCommentary(module);
+  for (const part of parts) {
+    let phase = partMetaString(part, 'phase');
+    if (
+      stripPhase &&
+      phase === 'commentary' &&
+      part.blockIndex !== undefined &&
+      minToolBlock !== undefined &&
+      part.blockIndex > minToolBlock
+    ) {
+      phase = undefined;
+    }
+    const itemId = partMetaString(part, 'itemId');
+    const last = groups.at(-1);
+    if (last !== undefined && last.itemId === itemId && last.phase === phase) {
+      last.parts.push(part);
+    } else {
+      groups.push({ itemId, phase, parts: [part] });
+    }
+  }
+  return groups;
+}
 
 function lowerMessage(message: Message, module: OpenAIResponsesModule): NativeMessage[] {
   if (message.role === 'tool') {
@@ -156,15 +191,28 @@ function lowerMessage(message: Message, module: OpenAIResponsesModule): NativeMe
 
   if (message.content.length > 0) {
     const pendingParts: ContentPart[] = [];
+    const minToolBlock =
+      message.role === 'assistant'
+        ? message.toolCalls.reduce<number | undefined>(
+            (min, toolCall) =>
+              toolCall.blockIndex === undefined ? min : (min === undefined ? toolCall.blockIndex : Math.min(min, toolCall.blockIndex)),
+            undefined,
+          )
+        : undefined;
 
     const flushPendingParts = (): void => {
       if (pendingParts.length === 0) return;
       if (role === 'assistant') {
-        result.push({
-          content: contentPartsToOutputItems(pendingParts),
-          role,
-          type: 'message',
-        });
+        for (const group of groupAssistantParts(pendingParts, module, minToolBlock)) {
+          result.push({
+            content: contentPartsToOutputItems(group.parts),
+            role,
+            type: 'message',
+            status: 'completed',
+            ...(group.itemId === undefined ? {} : { id: group.itemId }),
+            ...(group.phase === undefined ? {} : { phase: group.phase }),
+          });
+        }
       } else {
         result.push({
           content: contentPartsToInputItems(pendingParts, 'auto'),
@@ -182,23 +230,32 @@ function lowerMessage(message: Message, module: OpenAIResponsesModule): NativeMe
       if (part === undefined) break;
       if (part.type === 'think') {
         flushPendingParts();
+        const groupItemId = partMetaString(part, 'itemId');
         const encryptedValue = part.encrypted;
-        const summaries: { type: 'summary_text'; text: string }[] = [
-          { type: 'summary_text', text: part.think },
-        ];
+        const summaries: { type: 'summary_text'; text: string }[] = [];
+        if (part.think.length > 0) summaries.push({ type: 'summary_text', text: part.think });
         i += 1;
         while (i < n) {
           const nextPart = message.content[i];
           if (nextPart === undefined) break;
           if (nextPart.type !== 'think') break;
-          if (nextPart.encrypted !== encryptedValue) break;
-          summaries.push({ type: 'summary_text', text: nextPart.think });
+          const nextItemId = partMetaString(nextPart, 'itemId');
+          const sameGroup =
+            groupItemId !== undefined
+              ? nextItemId === groupItemId
+              : nextItemId === undefined && nextPart.encrypted === encryptedValue;
+          if (!sameGroup) break;
+          if (nextPart.think.length > 0) {
+            summaries.push({ type: 'summary_text', text: nextPart.think });
+          }
           i += 1;
         }
+        if (summaries.length === 0 && encryptedValue === undefined) continue;
         result.push({
           summary: summaries,
           type: 'reasoning',
           encrypted_content: encryptedValue,
+          ...(groupItemId === undefined ? {} : { id: groupItemId }),
         });
       } else {
         pendingParts.push(part);
@@ -211,11 +268,15 @@ function lowerMessage(message: Message, module: OpenAIResponsesModule): NativeMe
 
   if (message.role === 'assistant') {
     for (const toolCall of message.toolCalls) {
+      const itemId =
+        typeof toolCall.extras?.['itemId'] === 'string' ? toolCall.extras['itemId'] : undefined;
       result.push({
         arguments: toolCall.arguments ?? '{}',
         call_id: toolCall.id,
         name: toolCall.name,
         type: 'function_call',
+        status: 'completed',
+        ...(itemId === undefined ? {} : { id: itemId }),
       });
     }
   }

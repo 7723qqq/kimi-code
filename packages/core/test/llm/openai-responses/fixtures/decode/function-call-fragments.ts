@@ -40,6 +40,7 @@ export default {
         name: 'weather',
         arguments: '',
         _streamIndex: 'item_1',
+        extras: { itemId: 'item_1' },
       },
     },
     {
@@ -69,6 +70,7 @@ export default {
           name: 'weather',
           arguments: '{"city":"sf"}',
           _streamIndex: 'item_1',
+          extras: { itemId: 'item_1' },
         },
       },
       { type: 'toolCallEnd', index: 'item_1' },
