@@ -4083,6 +4083,30 @@ describe('server-v2 /api/v1/sessions status context window', () => {
     expect(usage?.max_context_tokens).toBe(131072);
     expect(usage?.context_tokens).toBe(0);
   });
+
+  it('falls back to the default model context window for a subagent whose model was removed', async () => {
+    const cwd = home as string;
+    const created = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd } });
+    const session = getLiveSessionById(
+      (server as RunningServer).core.accessor,
+      created.body.data.id,
+    )!;
+    const lifecycle = session.accessor.get(IAgentLifecycleService);
+    await lifecycle.create({ agentId: 'agent-removed-model' });
+    const handle = lifecycle.handleOf('agent-removed-model')!;
+    const profile = handle.accessor.get(IAgentProfileService);
+    spyOn(profile, 'getModel').mockReturnValue('legacy-provider/retired-model');
+    spyOn(profile, 'getModelCapabilities').mockReturnValue({
+      image_in: false,
+      video_in: false,
+      audio_in: false,
+      thinking: false,
+      tool_use: false,
+      pdf_in: false,
+      max_context_tokens: 0,
+    });
+    expect(readUsageState(handle)).toEqual({ context_tokens: 0, max_context_tokens: 131072 });
+  });
 });
 
 describe('server-v2 /api/v1/sessions (minidb read model)', () => {
