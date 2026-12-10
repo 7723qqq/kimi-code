@@ -52,10 +52,10 @@ describe('createBusyLongtaskWatcher', () => {
     expect(state.observed).toBe(1);
     expect(state.disconnected).toBe(1);
     expect(samples).toHaveLength(1);
-    expect(samples[0].sessionId).toBe('session-1');
-    expect(samples[0].longtaskCount).toBe(3);
-    expect(samples[0].longtaskTotalMs).toBe(1320);
-    expect(samples[0].longtaskMaxMs).toBe(900);
+    expect(samples[0]?.sessionId).toBe('session-1');
+    expect(samples[0]?.longtaskCount).toBe(3);
+    expect(samples[0]?.longtaskTotalMs).toBe(1320);
+    expect(samples[0]?.longtaskMaxMs).toBe(900);
   });
 
   it('does not emit when the observer never started', () => {
@@ -80,8 +80,8 @@ describe('createBusyLongtaskWatcher', () => {
     watcher.stop();
 
     expect(samples).toHaveLength(2);
-    expect(samples[0].sessionId).toBe('session-1');
-    expect(samples[1].sessionId).toBe('session-2');
-    expect(samples[1].longtaskCount).toBe(0);
+    expect(samples[0]?.sessionId).toBe('session-1');
+    expect(samples[1]?.sessionId).toBe('session-2');
+    expect(samples[1]?.longtaskCount).toBe(0);
   });
 });

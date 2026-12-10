@@ -29,7 +29,7 @@ function fakeSource(
 ): SessionBusySource {
   return {
     activeSessionId: () => activeSessionId.value,
-    isBusy: (sessionId) => busyBySession.value[sessionId],
+    isBusy: (sessionId) => busyBySession.value[sessionId] ?? false,
   };
 }
 
@@ -39,7 +39,9 @@ describe('useSessionBusyLongtasks', () => {
     const busyBySession = ref<Record<string, boolean>>({});
     const { watcher, calls } = fakeWatcher();
     const scope = effectScope();
-    scope.run(() => useSessionBusyLongtasks(watcher, fakeSource(activeSessionId, busyBySession)));
+    scope.run(() => {
+      useSessionBusyLongtasks(watcher, fakeSource(activeSessionId, busyBySession));
+    });
 
     await nextTick();
     expect(calls).toEqual([]);
@@ -71,7 +73,9 @@ describe('useSessionBusyLongtasks', () => {
     const busyBySession = ref<Record<string, boolean>>({ s1: true });
     const { watcher, calls } = fakeWatcher();
     const scope = effectScope();
-    scope.run(() => useSessionBusyLongtasks(watcher, fakeSource(activeSessionId, busyBySession)));
+    scope.run(() => {
+      useSessionBusyLongtasks(watcher, fakeSource(activeSessionId, busyBySession));
+    });
 
     await nextTick();
     expect(calls).toEqual(['start:s1']);
