@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, mock } from 'bun
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 
 import { FileMentionProvider } from '#/tui/components/editor/file-mention-provider';
 
@@ -942,7 +942,7 @@ describe('FileMentionProvider', () => {
         writeFileSync(join(workDir, 'normal.txt'), '');
 
         const provider = new FileMentionProvider([], workDir, NO_FD, [], () => 'bash');
-        const text = `cd ${workDir}/`;
+        const text = `cd "${workDir}/`;
         const result = await provider.getSuggestions([text], 0, text.length, {
           signal: ctrl(),
           force: true,
@@ -961,7 +961,7 @@ describe('FileMentionProvider', () => {
         writeFileSync(join(workDir, '.dotfile'), '');
 
         const provider = new FileMentionProvider([], workDir, NO_FD, [], () => 'prompt');
-        const text = `cd ${workDir}/`;
+        const text = `cd "${workDir}/`;
         const result = await provider.getSuggestions([text], 0, text.length, {
           signal: ctrl(),
           force: true,
@@ -974,6 +974,33 @@ describe('FileMentionProvider', () => {
       });
     },
   );
+
+  describe('native absolute path completion', () => {
+    it.each(['bash', 'prompt'] as const)(
+      'completes absolute paths written with native separators or forward slashes in %s mode',
+      async (mode) => {
+        mkdirSync(join(workDir, 'visible'));
+        writeFileSync(join(workDir, 'visible', 'notes.md'), '');
+        const slashWorkDir = workDir.replaceAll('\\', '/');
+        const provider = new FileMentionProvider([], workDir, NO_FD, [], () => mode);
+        const cases = [
+          { prefix: `${workDir}${sep}`, value: `"${slashWorkDir}/visible/"` },
+          { prefix: `${slashWorkDir}/`, value: `"${slashWorkDir}/visible/"` },
+          { prefix: `${workDir}${sep}vis`, value: `"${slashWorkDir}/visible/"` },
+          { prefix: `${workDir}${sep}visible${sep}no`, value: `"${slashWorkDir}/visible/notes.md"` },
+        ];
+
+        for (const { prefix, value } of cases) {
+          const text = `cd "${prefix}`;
+          const result = await provider.getSuggestions([text], 0, text.length, {
+            signal: ctrl(),
+            force: true,
+          });
+          expect(result?.items.map((item) => item.value), text).toEqual([value]);
+        }
+      },
+    );
+  });
 
   describe('bash-mode path applyCompletion', () => {
     it('does not double the leading slash for a bare / path', () => {
