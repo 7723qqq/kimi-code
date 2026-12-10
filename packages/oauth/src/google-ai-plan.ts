@@ -25,8 +25,17 @@ import { isRecord } from './utils';
 import type { ManagedKimiConfigShape, ManagedKimiModelAlias } from './managed-kimi-code';
 
 export const GOOGLE_AI_PLAN_PROVIDER_ID = 'google-ai-plan';
-export const GOOGLE_AI_PLAN_CLIENT_ID = process.env['GOOGLE_AI_PLAN_CLIENT_ID'] ?? '';
-export const GOOGLE_AI_PLAN_CLIENT_SECRET = process.env['GOOGLE_AI_PLAN_CLIENT_SECRET'] ?? '';
+// Default OAuth client for the AI plan login, overridable via
+// GOOGLE_AI_PLAN_CLIENT_ID and GOOGLE_AI_PLAN_CLIENT_SECRET. The pair below is
+// the well-known installed-client credential published by google-gemini-cli
+// (Apache-2.0), the same default GOOGLE_DEFAULT_CLIENT_ID falls back to, so
+// tokens obtained through this login flow refresh against their issuing
+// client instead of failing with a missing-client configuration error.
+export const GOOGLE_AI_PLAN_CLIENT_ID =
+  process.env['GOOGLE_AI_PLAN_CLIENT_ID'] ||
+  '681255809395-oo8ft2oprdrnp9e3aqf6av3hmdib135j.apps.googleusercontent.com';
+export const GOOGLE_AI_PLAN_CLIENT_SECRET =
+  process.env['GOOGLE_AI_PLAN_CLIENT_SECRET'] || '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';
 export const GOOGLE_AI_PLAN_AUTH_ENDPOINT = 'https://accounts.google.com/o/oauth2/v2/auth';
 export const GOOGLE_AI_PLAN_TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token';
 export const GOOGLE_AI_PLAN_QUOTA_SCOPE =
