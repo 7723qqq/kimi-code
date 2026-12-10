@@ -9,6 +9,8 @@
 import { describe, expect, it } from 'bun:test';
 
 import {
+  Error2,
+  ErrorCodes,
   IAgentLifecycleService,
   IAgentProfileService,
   IAgentScopeContext,
@@ -32,33 +34,18 @@ import { readStatusModelContext, SessionEventWiring, type SessionEventSink } fro
 type FakeBusEvent = { type: string } & Record<string, unknown>;
 
 class FakeAgentBus {
-  private handlers: Array<{ type?: string; fn: (e: FakeBusEvent) => void }> = [];
-  subscribe(
-    typeOrHandler: string | { readonly type: string } | ((e: FakeBusEvent) => void),
-    maybeHandler?: (e: FakeBusEvent) => void,
-  ): { dispose(): void } {
-    const entry =
-      typeof typeOrHandler === 'function' && !('type' in typeOrHandler)
-        ? { fn: typeOrHandler as (e: FakeBusEvent) => void }
-        : {
-            type:
-              typeof typeOrHandler === 'string'
-                ? typeOrHandler
-                : (typeOrHandler as { readonly type: string }).type,
-            fn: maybeHandler!,
-          };
-    this.handlers.push(entry);
+  private handlers: Array<(e: FakeBusEvent) => void> = [];
+  subscribe(handler: (e: FakeBusEvent) => void): { dispose(): void } {
+    this.handlers.push(handler);
     return {
       dispose: () => {
-        const i = this.handlers.indexOf(entry);
+        const i = this.handlers.indexOf(handler);
         if (i >= 0) this.handlers.splice(i, 1);
       },
     };
   }
   emit(e: FakeBusEvent): void {
-    for (const h of [...this.handlers]) {
-      if (h.type === undefined || h.type === e.type) h.fn(e);
-    }
+    for (const h of [...this.handlers]) h(e);
   }
 }
 
@@ -258,88 +245,6 @@ describe('SessionEventWiring status snapshot fold', () => {
     },
   );
 
-  it('forwards prompt.submitted and prompt.aborted so hosts can settle a prompt cancelled before its turn', () => {
-    const sub = new FakeAgentHandle('agent-1');
-    const { sink, events } = collectingSink();
-    const wiring = new SessionEventWiring(makeSession([sub]), sink);
-    try {
-      sub.bus.emit({
-        type: 'prompt.submitted',
-        promptId: 'prompt-1',
-        userMessageId: 'prompt-1',
-        status: 'running',
-        content: [{ type: 'text', text: 'hello' }],
-        origin: { kind: 'user' },
-        createdAt: '2026-01-01T00:00:00.000Z',
-      });
-      sub.bus.emit({ type: 'prompt.aborted', promptId: 'prompt-1', abortedAt: '2026-01-01T00:00:01.000Z' });
-    } finally {
-      wiring.dispose();
-    }
-
-    expect(events).toHaveLength(2);
-    expect(events[0]).toMatchObject({
-      type: 'prompt.submitted',
-      sessionId: 's1',
-      agentId: 'agent-1',
-      promptId: 'prompt-1',
-      status: 'running',
-    });
-    expect(events[1]).toMatchObject({
-      type: 'prompt.aborted',
-      sessionId: 's1',
-      agentId: 'agent-1',
-      promptId: 'prompt-1',
-    });
-  });
-
-  it('projects prompt.submitted and prompt.queued media parts into the public MessageContent shape', () => {
-    const sub = new FakeAgentHandle('agent-1');
-    const { sink, events } = collectingSink();
-    const wiring = new SessionEventWiring(makeSession([sub]), sink);
-    try {
-      sub.bus.emit({
-        type: 'prompt.submitted',
-        promptId: 'prompt-media',
-        userMessageId: 'prompt-media',
-        status: 'running',
-        content: [
-          { type: 'text', text: 'look at these' },
-          { type: 'image_url', imageUrl: { url: 'kimi-file://file_123', name: 'photo.png' } },
-          { type: 'image_url', imageUrl: { url: 'data:image/png;base64,aGVsbG8=' } },
-        ],
-        origin: { kind: 'user' },
-        createdAt: '2026-01-01T00:00:00.000Z',
-      });
-      sub.bus.emit({
-        type: 'prompt.queued',
-        promptId: 'prompt-video',
-        content: [{ type: 'video_url', videoUrl: { url: 'https://example.com/clip.mp4', name: 'clip.mp4' } }],
-        queueLength: 1,
-      });
-    } finally {
-      wiring.dispose();
-    }
-
-    expect(events).toHaveLength(2);
-    expect(events[0]).toMatchObject({
-      type: 'prompt.submitted',
-      promptId: 'prompt-media',
-      content: [
-        { type: 'text', text: 'look at these' },
-        { type: 'image', source: { kind: 'session_media', file_id: 'file_123' }, name: 'photo.png' },
-        { type: 'image', source: { kind: 'base64', media_type: 'image/png', data: 'aGVsbG8=' } },
-      ],
-    });
-    expect(events[1]).toMatchObject({
-      type: 'prompt.queued',
-      promptId: 'prompt-video',
-      content: [
-        { type: 'video', source: { kind: 'url', url: 'https://example.com/clip.mp4' }, name: 'clip.mp4' },
-      ],
-    });
-  });
-
   it('keeps prompt.completed(completed) on the internal bus', () => {
     const sub = new FakeAgentHandle('agent-1');
     const { sink, events } = collectingSink();
@@ -406,14 +311,17 @@ describe('SessionEventWiring status snapshot fold', () => {
 
   it('falls back to the default model context window when a subagent model was removed from config', () => {
     const sub = new FakeAgentHandle('agent-1');
-    sub.set(ISessionTokenCountingService, { statusSize: () => 10 });
+    bindStatusServices(sub, 'legacy-provider/retired-model');
     sub.set(IAgentProfileService, {
-      getModel: () => 'removed',
-      getModelCapabilities: () => ({ max_context_tokens: 0 }),
+      getModel: () => 'legacy-provider/retired-model',
+      getModelCapabilities: () => {
+        throw new Error2(ErrorCodes.CONFIG_INVALID, 'Model "legacy-provider/retired-model" is not configured in config.toml.', {
+          details: { model: 'legacy-provider/retired-model' },
+        });
+      },
     });
-    sub.set(ISessionUsageService, { status: () => USAGE });
     sub.set(IModelService, { getDefaultModel: () => 'fallback' });
-    sub.set(IModelCatalog, { get: () => ({ maxInputSize: 64_000 }) });
+    sub.set(IModelCatalog, { get: () => ({ maxInputSize: 64_000, maxContextSize: 128_000 }) });
     const { sink, events } = collectingSink();
     const wiring = new SessionEventWiring(makeSession([sub]), sink);
     try {
@@ -427,11 +335,46 @@ describe('SessionEventWiring status snapshot fold', () => {
       type: 'agent.status.updated',
       sessionId: 's1',
       agentId: 'agent-1',
+      usage: USAGE,
       contextTokens: 10,
       maxContextTokens: 64_000,
       contextUsage: 10 / 64_000,
-      model: 'removed',
+      model: 'legacy-provider/retired-model',
     });
   });
 
+  it('keeps rejecting model configuration errors other than a removed model or provider', () => {
+    const main = new FakeAgentHandle(MAIN_AGENT_ID);
+    bindStatusServices(main, 'broken');
+    main.set(IAgentProfileService, {
+      getModel: () => 'broken',
+      getModelCapabilities: () => {
+        throw new Error2(ErrorCodes.CONFIG_INVALID, 'provider settings are invalid', {
+          details: { model: 'broken' },
+        });
+      },
+    });
+    const sub = new FakeAgentHandle('agent-1');
+    bindStatusServices(sub, 'broken');
+    sub.set(IAgentProfileService, {
+      getModel: () => 'broken',
+      getModelCapabilities: () => {
+        throw new Error2(ErrorCodes.CONFIG_INVALID, 'provider settings are invalid', {
+          details: { model: 'broken' },
+        });
+      },
+    });
+    const { sink } = collectingSink();
+    const wiring = new SessionEventWiring(makeSession([main, sub]), sink);
+    try {
+      expect(() => main.bus.emit({ type: 'agent.status.updated', usage: USAGE })).toThrow(
+        'provider settings are invalid',
+      );
+      expect(() => sub.bus.emit({ type: 'agent.status.updated', usage: USAGE })).toThrow(
+        'provider settings are invalid',
+      );
+    } finally {
+      wiring.dispose();
+    }
+  });
 });

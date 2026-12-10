@@ -1,20 +1,17 @@
 import {
   agentContextOf,
-  CoreLoopEvent,
   INTERACTION_TAG_AGENT_ID,
   INTERACTION_TAG_SESSION_ID,
   IAgentLifecycleService,
-  IAgentLoopService,
   IAgentProfileService,
   IEventBus,
+  isMissingConfiguredModelError,
   IModelCatalog,
   IModelService,
   interactions,
   ISessionTokenCountingService,
   ISessionUsageService,
-  lastUserMessage,
   MAIN_AGENT_ID,
-  subscribeLegacyTurnEvents,
   toDisposable,
   type Event2,
   type IAgentScopeHandle,
@@ -110,7 +107,7 @@ interface UserToolInteractionPayload {
 
 export class SessionEventWiring {
   private readonly disposables: IDisposable[] = [];
-  private readonly agentSubscriptions = new Map<string, IDisposable[]>();
+  private readonly agentSubscriptions = new Map<string, IDisposable>();
   /** Pending interactions already handed to the sink (the kernel re-fires the full pending set on every change). */
   private readonly bridgedInteractionIds = new Set<string>();
   private disposed = false;
@@ -153,8 +150,8 @@ export class SessionEventWiring {
     for (const disposable of this.disposables) {
       disposable.dispose();
     }
-    for (const subscriptions of this.agentSubscriptions.values()) {
-      for (const subscription of subscriptions) subscription.dispose();
+    for (const subscription of this.agentSubscriptions.values()) {
+      subscription.dispose();
     }
     this.agentSubscriptions.clear();
   }
@@ -163,34 +160,22 @@ export class SessionEventWiring {
     if (this.disposed || this.agentSubscriptions.has(agent.id)) return;
     const sessionId = this.session.id;
     const agentId = agent.id;
-    const bus = agent.accessor.get(IEventBus);
-    const loop = agent.accessor.get(IAgentLoopService) as IAgentLoopService | undefined;
-    this.agentSubscriptions.set(agentId, [
-      subscribeLegacyTurnEvents(bus, {
-        agentId,
-        fallbackMessage: () => (loop === undefined ? undefined : lastUserMessage(loop.rawHistory())),
-        isTurnEnding: () => loop?.snapshot().turn?.ending === true,
-        snapshot: () => loop?.snapshot(),
-        onEvent: (event) => {
-          const translated = translateDomainEvent(event, sessionId, agentId);
-          if (translated !== undefined) this.sink.receiveEvent(translated);
-        },
-      }),
-      bus.subscribe((event) => {
-        if (event instanceof CoreLoopEvent || event.type === CoreLoopEvent.type) return;
+    this.agentSubscriptions.set(
+      agentId,
+      agent.accessor.get(IEventBus).subscribe((event) => {
         const enriched =
           event.type === 'agent.status.updated' ? withStatusSnapshot(agent, event) : event;
         const translated = translateDomainEvent(enriched, sessionId, agentId);
         if (translated !== undefined) this.sink.receiveEvent(translated);
       }),
-    ]);
+    );
   }
 
   private detachAgent(agentId: string): void {
-    const subscriptions = this.agentSubscriptions.get(agentId);
-    if (subscriptions === undefined) return;
+    const subscription = this.agentSubscriptions.get(agentId);
+    if (subscription === undefined) return;
     this.agentSubscriptions.delete(agentId);
-    for (const subscription of subscriptions) subscription.dispose();
+    subscription.dispose();
   }
 
   private bridgeNewPendingInteractions(): void {
@@ -342,12 +327,19 @@ export function readStatusModelContext(agent: IAgentScopeHandle): {
 } {
   const profile = agent.accessor.get(IAgentProfileService) as IAgentProfileService | undefined;
   const modelAlias = profile?.getModel() ?? '';
-  const capabilities = profile?.getModelCapabilities();
+  let capabilities: ReturnType<IAgentProfileService['getModelCapabilities']> | undefined;
+  let missingModel = false;
+  try {
+    capabilities = profile?.getModelCapabilities();
+  } catch (error) {
+    if (!isMissingConfiguredModelError(error, modelAlias)) throw error;
+    missingModel = true;
+  }
   let maxContextTokens =
     capabilities === undefined
       ? 0
       : capabilities.max_input_tokens ?? capabilities.max_context_tokens;
-  if (maxContextTokens === 0) {
+  if (maxContextTokens === 0 && (agent.id === MAIN_AGENT_ID || modelAlias === '' || missingModel)) {
     maxContextTokens = defaultModelContextTokens(agent) ?? 0;
   }
   return { modelAlias, maxContextTokens };
