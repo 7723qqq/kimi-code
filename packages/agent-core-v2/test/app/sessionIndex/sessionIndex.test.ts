@@ -707,6 +707,7 @@ describe('FileSessionIndex (read model)', () => {
     },
   );
 
+
   it('prepare skips stray files and state-less directories instead of failing the projection', async () => {
     await seedSession('active', { title: 'hello', createdAt: 1, updatedAt: 2 });
     await fsp.writeFile(join(sessionsDir, 'workspace.json'), '{}');
