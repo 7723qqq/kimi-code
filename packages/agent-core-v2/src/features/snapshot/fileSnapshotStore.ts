@@ -1,8 +1,9 @@
-import { createHash } from 'node:crypto';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readdir, rename, rm, stat, unlink, utimes, writeFile } from 'node:fs/promises';
 
 import { dirname, join } from 'pathe';
+
+import { sha256Hex } from '#/agent/fileCapture/fileCapture';
 
 import {
   SNAPSHOT_RECORD_VERSION,
@@ -30,10 +31,6 @@ interface RootLockQueue {
 }
 
 const localStoreLocks = new Map<string, RootLockQueue>();
-
-function sha256Hex(value: Uint8Array | string): string {
-  return createHash('sha256').update(value).digest('hex');
-}
 
 function errorCode(error: unknown): string | undefined {
   if (typeof error !== 'object' || error === null) return undefined;

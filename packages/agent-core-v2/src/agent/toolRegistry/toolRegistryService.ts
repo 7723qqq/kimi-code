@@ -26,6 +26,15 @@ interface ToolEntry {
   readonly info: ToolInfo;
 }
 
+function normalizeToolParameters(parameters: Record<string, unknown>): Record<string, unknown> {
+  if (parameters['type'] !== undefined) return parameters;
+  return {
+    ...parameters,
+    type: 'object',
+    properties: parameters['properties'] ?? {},
+  };
+}
+
 function createEntry(
   tool: ExecutableTool,
   source: ToolSource,
@@ -38,7 +47,10 @@ function createEntry(
     info: {
       name: tool.name,
       description: tool.description,
-      parameters: tool.parameters === undefined ? undefined : structuredClone(tool.parameters),
+      parameters:
+        tool.parameters === undefined
+          ? undefined
+          : structuredClone(normalizeToolParameters(tool.parameters)),
       source,
       disclosure,
     },
@@ -46,10 +58,11 @@ function createEntry(
 }
 
 function liveInfo(entry: ToolEntry): ToolInfo {
+  const parameters = entry.tool.parameters;
   return {
     name: entry.tool.name,
     description: entry.tool.description,
-    parameters: entry.tool.parameters,
+    parameters: parameters === undefined ? undefined : normalizeToolParameters(parameters),
     source: entry.source,
     disclosure: entry.disclosure,
   };

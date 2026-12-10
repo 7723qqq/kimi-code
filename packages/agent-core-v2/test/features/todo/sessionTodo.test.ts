@@ -7,7 +7,6 @@ import { TurnStarted } from '#/agent/loop/turnEvents';
 import { TurnEnded } from '#/agent/loop/turnOps';
 import { IEventBus } from '#/app/event/eventBus';
 import { IFeatureManager } from '#/app/feature/featureManager';
-import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { TodoFeature } from '#/features/todo/todoFeature';
 import type { TodoItem } from '#/features/todo/todoItem';
 import { TODO_LIST_REMINDER_VARIANT } from '#/features/todo/todoListReminder';
@@ -37,7 +36,6 @@ function reminderCount(memory: IAgentContextMemoryService): number {
         message.origin.variant === TODO_LIST_REMINDER_VARIANT,
     ).length;
 }
-
 
 async function runReminderStep(loop: IAgentLoopService): Promise<void> {
   await loop.hooks.onWillBeginStep.run({
@@ -422,5 +420,54 @@ describe('KeyedResourceLeasePool', () => {
     lease.release();
     await withdrawal;
     expect(disposed).toBe(true);
+  });
+});
+
+describe('todo text-only turns are not auto-continued', () => {
+  function pushAssistantText(memory: IAgentContextMemoryService, text: string): void {
+    memory.append({ role: 'assistant', content: [{ type: 'text', text }], toolCalls: [] });
+  }
+
+  function hasTodoContinuation(memory: IAgentContextMemoryService): boolean {
+    return memory
+      .get()
+      .some(
+        (message) =>
+          message.origin?.kind === 'system_trigger' &&
+          message.origin.name === 'todo_continuation',
+      );
+  }
+
+  it('does not submit a continuation when a text-only turn ends with open todos', async () => {
+    const agent = createTestAgent();
+    try {
+      await agent.restorePersisted();
+      await agent.get(IAgentTodoService).replace([todoItem('T1', 'finish task', 'pending')]);
+      agent.mockNextResponse({ type: 'text', text: 'Continuing now.' });
+      pushAssistantText(agent.context, 'I will continue.');
+      agent
+        .get(IEventBus)
+        .publish(new TurnEnded({ agentId: 'main', turnId: 1, reason: 'completed' }));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(hasTodoContinuation(agent.context)).toBe(false);
+    } finally {
+      await agent.dispose();
+    }
+  });
+
+  it('does not submit a continuation when a text-only turn ends with a question', async () => {
+    const agent = createTestAgent();
+    try {
+      await agent.restorePersisted();
+      agent.mockNextResponse({ type: 'text', text: 'Proceeding.' });
+      pushAssistantText(agent.context, 'Should I proceed?');
+      agent
+        .get(IEventBus)
+        .publish(new TurnEnded({ agentId: 'main', turnId: 1, reason: 'completed' }));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(hasTodoContinuation(agent.context)).toBe(false);
+    } finally {
+      await agent.dispose();
+    }
   });
 });

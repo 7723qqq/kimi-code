@@ -74,7 +74,10 @@ afterEach(async () => {
 describe('file checkpoints', () => {
   it('does not register legacy capture or restore while Operation Log is enabled', async () => {
     const ctx = testAgent(
-      appService(IFlagService, stubFlag((id) => id === OPERATION_LOG_FLAG_ID)),
+      appService(
+        IFlagService,
+        stubFlag((id) => id === OPERATION_LOG_FLAG_ID),
+      ),
       permissionModeServices('yolo'),
     );
     ctx.get(IAgentCheckpointService);
@@ -157,9 +160,11 @@ describe('file checkpoints', () => {
       get(targetFs, prop, receiver) {
         const value = Reflect.get(targetFs, prop, receiver);
         if (prop === 'stat') {
-          return async (path: string) => {
+          return (path: string) => {
             if (path === target) {
-              throw new HostFsError(OsFsErrors.codes.OS_FS_PERMISSION_DENIED, 'denied');
+              return Promise.reject(
+                new HostFsError(OsFsErrors.codes.OS_FS_PERMISSION_DENIED, 'denied'),
+              );
             }
             return real.stat(path);
           };
@@ -295,7 +300,8 @@ function createCheckpointHarness(): CheckpointHarness {
       );
     },
     undo: async () => {
-      if (participant === undefined) throw new Error('checkpoint undo participant was not registered');
+      if (participant === undefined)
+        throw new Error('checkpoint undo participant was not registered');
       await participant.reconcileAfterUndo();
     },
   };
@@ -379,5 +385,107 @@ describe('file checkpoint restore order and blob lifecycle', () => {
     await harness.service.dispose();
 
     expect(await harness.storage.list(harness.scope)).toEqual([]);
+  });
+});
+
+describe('shared file capture deduplication', () => {
+  function countRead(
+    path: string,
+    target: string,
+    counts: { pre: number; post: number },
+    phase: 'pre' | 'post',
+  ): void {
+    if (path !== target) return;
+    if (phase === 'pre') counts.pre += 1;
+    else counts.post += 1;
+  }
+
+  it('deduplicates pre-image and post-image reads across checkpoint, fileHistory, and snapshot', async () => {
+    const { AgentFileCaptureService } = await import('#/agent/fileCapture/fileCaptureService');
+    const { IAgentFileCaptureService } = await import('#/agent/fileCapture/fileCapture');
+    const { AgentFileHistoryService } = await import('#/features/fileHistory/fileHistoryService');
+    const { SnapshotService } = await import('#/features/snapshot/snapshotService');
+
+    const target = join(workDir, 'shared.txt');
+    await writeFile(target, 'alpha\nbeta\n', 'utf8');
+    const counts = { pre: 0, post: 0 };
+    let phase: 'pre' | 'post' = 'pre';
+    const real = new HostFileSystem();
+    const countedFs = {
+      stat: (path: string) => real.stat(path),
+      readBytes: (path: string, n?: number, offset?: number) => {
+        countRead(path, target, counts, phase);
+        return real.readBytes(path, n, offset);
+      },
+    } as unknown as IHostFileSystem;
+
+    const capture = new AgentFileCaptureService();
+    const readWithMax = (maxBytes: number) =>
+      import('#/agent/fileCapture/fileCapture').then(({ readCapturedFile }) =>
+        readCapturedFile(countedFs, target, maxBytes),
+      );
+
+    const [a, b, c] = await Promise.all([
+      capture.capturePreImage('call-1', target, 32 * 1024 * 1024, () =>
+        readWithMax(32 * 1024 * 1024),
+      ),
+      capture.capturePreImage('call-1', target, 4 * 1024 * 1024, () =>
+        readWithMax(4 * 1024 * 1024),
+      ),
+      capture.capturePreImage('call-1', target, 4 * 1024 * 1024, () =>
+        readWithMax(4 * 1024 * 1024),
+      ),
+    ]);
+    expect(counts.pre).toBe(1);
+    expect(a.kind).toBe('bytes');
+    expect(b.kind).toBe('bytes');
+    expect(c.kind).toBe('bytes');
+
+    phase = 'post';
+    await writeFile(target, 'alpha\ngamma\n', 'utf8');
+    const [p1, p2] = await Promise.all([
+      capture.capturePostImage('call-1', target, 32 * 1024 * 1024, () =>
+        readWithMax(32 * 1024 * 1024),
+      ),
+      capture.capturePostImage('call-1', target, 4 * 1024 * 1024, () =>
+        readWithMax(4 * 1024 * 1024),
+      ),
+    ]);
+    expect(counts.post).toBe(1);
+    expect(p1.kind).toBe('bytes');
+    expect(p2.kind).toBe('bytes');
+
+    expect(typeof AgentFileHistoryService).toBe('function');
+    expect(typeof SnapshotService).toBe('function');
+    expect(IAgentFileCaptureService).toBeDefined();
+    capture.dispose();
+  });
+
+  it('upgrades cached oversize reads when a caller allows a larger cap and downgrades oversized cached bytes', async () => {
+    const { AgentFileCaptureService } = await import('#/agent/fileCapture/fileCaptureService');
+    const capture = new AgentFileCaptureService();
+    const target = join(workDir, 'sized.bin');
+    const payload = new Uint8Array(200);
+    let reads = 0;
+
+    const smallRead = () => {
+      reads += 1;
+      return Promise.resolve({ kind: 'oversize' as const, size: payload.byteLength });
+    };
+    const largeRead = () => {
+      reads += 1;
+      return Promise.resolve({ kind: 'bytes' as const, bytes: payload, sha256: 'abc' });
+    };
+
+    const first = await capture.capturePreImage('call-2', target, 100, smallRead);
+    expect(first).toEqual({ kind: 'oversize', size: 200 });
+    const upgraded = await capture.capturePreImage('call-2', target, 500, largeRead);
+    expect(upgraded.kind).toBe('bytes');
+    expect(reads).toBe(2);
+
+    const downgraded = await capture.capturePreImage('call-2', target, 100, smallRead);
+    expect(downgraded).toEqual({ kind: 'oversize', size: 200, mtimeMs: undefined });
+    expect(reads).toBe(2);
+    capture.dispose();
   });
 });

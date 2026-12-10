@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { IInstantiationService } from "#/_base/di/instantiation";
 import { Disposable } from "#/_base/di/lifecycle";
 import { ScopeActivation, registerScopedService } from "#/_base/di/scope";
@@ -104,6 +106,17 @@ export const profileEmittedPluginBudgetWarningsKey = defineState<Set<string>>(
   'profile.emittedPluginBudgetWarnings',
   () => new Set(),
 );
+
+export function promptCacheKeyFor(systemPrompt: string, modelAlias: string, profileName: string): string {
+  return createHash('sha256')
+    .update(systemPrompt)
+    .update('\0')
+    .update(modelAlias)
+    .update('\0')
+    .update(profileName)
+    .digest('hex')
+    .slice(0, 32);
+}
 
 export class AgentProfileService extends Disposable implements IAgentProfileService {
   declare readonly _serviceBrand: undefined;
@@ -666,7 +679,11 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     };
     return {
       model: {
-        cacheKey: this.sessionContext.sessionId,
+        cacheKey: promptCacheKeyFor(
+          this.systemPrompt,
+          this.profileState.modelAlias ?? '',
+          this.profileName ?? '',
+        ),
         sampling:
           sampling.temperature === undefined && sampling.topP === undefined ? undefined : sampling,
         thinking: {

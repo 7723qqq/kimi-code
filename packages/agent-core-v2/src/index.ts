@@ -838,6 +838,13 @@ export * from '#/agent/fullCompaction/types';
 export * from '#/agent/microCompaction/microCompaction';
 export * from '#/agent/microCompaction/microCompactionOps';
 export * from '#/agent/microCompaction/microCompactionService';
+export {
+  IAgentFileCaptureService,
+  readCapturedFile,
+  type CapturedFileResult,
+  type ReadCapturedFileOptions,
+} from '#/agent/fileCapture/fileCapture';
+export * from '#/agent/fileCapture/fileCaptureService';
 export * from '#/agent/checkpoint/checkpointService';
 export * from '#/agent/progressTrack/progressTrackerService';
 export * from '#/agent/goal/judge/goalJudgeService';
