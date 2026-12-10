@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, jest, spyOn } from 'bun:test';
 import { promises as fsp } from 'node:fs';
 import os from 'node:os';
 import { join } from 'node:path';
@@ -38,6 +38,8 @@ import {
   markSessionDirty,
   pruneDirtyMarks,
 } from '#/app/sessionIndex/sessionIndexDirtyJournal';
+import { SESSION_INDEX_SCHEMA_VERSION } from '#/app/sessionIndex/sessionIndexModel';
+import { SESSION_INDEX_SCAN_CACHE_DIR, summaryEquals } from '#/app/sessionIndex/sessionIndexSource';
 import {
   drainSessionIndexMirror,
   SessionIndexMirror,
@@ -69,7 +71,7 @@ import {
   type WriteOp,
 } from '#/persistence/interface/queryStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
-import { waitForAssertion } from '#test/helpers/waitFor';
+import { advanceTimersByTimeAsync, waitForAssertion } from '#test/helpers/waitFor';
 
 import { stubLog } from '../../_base/log/stubs';
 import { stubQueryStore } from '../../persistence/interface/stubs';
@@ -440,7 +442,7 @@ describe('FileSessionIndex (read model)', () => {
   let homeDir: string;
   let sessionsDir: string;
   let workspaceId: string;
-  let disposeHost: (() => void) | undefined;
+  let disposeHost: (() => void | Promise<void>) | undefined;
   let queryStore: IQueryStore;
   let mirror: ISessionIndexMirror;
   let activatePrimary: () => void = () => {};
@@ -474,7 +476,7 @@ describe('FileSessionIndex (read model)', () => {
   });
 
   afterEach(async () => {
-    disposeHost?.();
+    await disposeHost?.();
     disposeHost = undefined;
     await drainSessionIndexMirror();
     await drainQueryStoreDisposals();
@@ -488,13 +490,14 @@ describe('FileSessionIndex (read model)', () => {
       readonly persistence: IProjectPersistence;
       readonly deferActivation?: boolean;
     },
+    readModelEnabled = true,
   ): FileSessionIndex {
     const host = createScopedTestHost([
       stubPair(IFileSystemStorageService, fileStorage),
       stubPair(IAtomicDocumentStore, new JsonAtomicDocumentStore(fileStorage)),
       stubPair(IBootstrapService, stubBootstrap(homeDir)),
       stubPair(ILogService, stubLog()),
-      stubPair(IConfigService, stubConfigService({ [DATABASE_SECTION]: { base: true } })),
+      stubPair(IConfigService, stubConfigService({ [DATABASE_SECTION]: { base: readModelEnabled } })),
       stubPair(ITelemetryService, noopTelemetryService),
       ...(primary === undefined || primary.deferActivation === true
         ? []
@@ -505,6 +508,7 @@ describe('FileSessionIndex (read model)', () => {
     ]);
     disposeHost = () => {
       host.dispose();
+      return host.app.instantiation.disposeAsync();
     };
     activatePrimary =
       primary?.deferActivation === true
@@ -553,6 +557,7 @@ describe('FileSessionIndex (read model)', () => {
     } while (cursor !== undefined);
     return ids;
   }
+
 
   class CountingStorage extends FileStorageService {
     listCalls = 0;
@@ -665,6 +670,42 @@ describe('FileSessionIndex (read model)', () => {
     expect(await store.count({ workspaceIds: [workspaceId] })).toBe(1);
     expect(await store.count({ workspaceIds: [workspaceId], includeArchived: true })).toBe(2);
   });
+
+  it.each([
+    ['startup projection', true, (index: FileSessionIndex) => index.prepare()],
+  ] as const)(
+    'finishes an in-flight scan cache write before index disposal resolves (%s)',
+    async (_source, readModelEnabled, startScan) => {
+      await seedSession('active', { createdAt: 1, updatedAt: 2 });
+      const storage = new FileStorageService(homeDir);
+      const store = build(storage, undefined, readModelEnabled);
+      const writing = deferred();
+      const releaseWrite = deferred();
+      const events: string[] = [];
+      const write = storage.write.bind(storage);
+      spyOn(storage, 'write').mockImplementation(async (scope, key, data, options) => {
+        if (scope !== `sessions/${SESSION_INDEX_SCAN_CACHE_DIR}` || key !== 'scan.json') {
+          return write(scope, key, data, options);
+        }
+        writing.resolve();
+        await releaseWrite.promise;
+        await write(scope, key, data, options);
+        events.push('scan cache written');
+      });
+
+      const scanning = startScan(store);
+      await writing.promise;
+      const closing = Promise.resolve(store.dispose()).then(() => {
+        events.push('index disposed');
+      });
+      releaseWrite.resolve();
+      await Promise.all([scanning, closing]);
+
+      expect(events).toEqual(['scan cache written', 'index disposed']);
+      await expect(store.listRecent({})).rejects.toThrow('session index is closed');
+      await expect(store.count({})).rejects.toThrow('session index is closed');
+    },
+  );
 
   it('prepare skips stray files and state-less directories instead of failing the projection', async () => {
     await seedSession('active', { title: 'hello', createdAt: 1, updatedAt: 2 });
@@ -1457,7 +1498,7 @@ describe('FileSessionIndex (read model)', () => {
     await first.prepare();
     expect(first.status().state).toBe('ready');
 
-    disposeHost?.();
+    await disposeHost?.();
     disposeHost = undefined;
     await drainSessionIndexMirror();
     await drainQueryStoreDisposals();
@@ -1798,7 +1839,7 @@ describe('FileSessionIndex (read model)', () => {
     await store.reprojectNow();
     expect(store.status()).toEqual({ state: 'ready', generation: 1, degradedCount: 0 });
 
-    disposeHost?.();
+    await disposeHost?.();
     disposeHost = undefined;
     await drainSessionIndexMirror();
     await drainQueryStoreDisposals();
@@ -1825,7 +1866,7 @@ describe('FileSessionIndex (read model)', () => {
     expect(first.status()).toEqual({ state: 'ready', generation: 1, degradedCount: 0 });
     const published = await queryStore.getCheckpoint(SESSION_INDEX_MANIFEST);
     expect(published).toMatchObject({ seq: 1, sourceSessionCount: 3 });
-    disposeHost?.();
+    await disposeHost?.();
     disposeHost = undefined;
     await drainSessionIndexMirror();
     await drainQueryStoreDisposals();
@@ -1897,7 +1938,7 @@ describe('FileSessionIndex (read model)', () => {
       [workspaceId]: '/new',
     });
 
-    disposeHost?.();
+    await disposeHost?.();
     disposeHost = undefined;
     await drainSessionIndexMirror();
     await drainQueryStoreDisposals();
@@ -2017,7 +2058,7 @@ describe('FileSessionIndex (read model)', () => {
       scanCachePath,
       JSON.stringify({ version: 1, sessions: { remote: { ...scanCache.sessions['remote'], summary: legacy } } }),
     );
-    disposeHost?.();
+    await disposeHost?.();
     disposeHost = undefined;
     await drainSessionIndexMirror();
     await drainQueryStoreDisposals();
@@ -2082,7 +2123,7 @@ describe('FileSessionIndex (read model)', () => {
         sessions: { pinned: { ...cached, summary: { ...cached.summary, cwd: 'C:\\repo\\app-fix', environmentCwd: 'C:\\repo\\app-fix' } } },
       }),
     );
-    disposeHost?.();
+    await disposeHost?.();
     disposeHost = undefined;
     await drainSessionIndexMirror();
     await drainQueryStoreDisposals();
@@ -2101,7 +2142,7 @@ describe('FileSessionIndex (read model)', () => {
     const first = build();
     await first.prepare();
     expect(first.status()).toEqual({ state: 'ready', generation: 1, degradedCount: 0 });
-    disposeHost?.();
+    await disposeHost?.();
     disposeHost = undefined;
     await drainSessionIndexMirror();
     await drainQueryStoreDisposals();
@@ -2416,7 +2457,7 @@ describe('FileSessionIndex (read model)', () => {
     const first = buildWithDocs();
     await first.store.prepare();
     expect(first.docs.gets).toBe(4);
-    disposeHost?.();
+    await disposeHost?.();
     disposeHost = undefined;
     await drainSessionIndexMirror();
     await drainQueryStoreDisposals();
