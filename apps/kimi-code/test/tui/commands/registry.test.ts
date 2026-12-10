@@ -150,8 +150,11 @@ describe('built-in slash command registry', () => {
       mkdirSync(join(dir, 'alpha'));
       writeFileSync(join(dir, 'notes.md'), '');
       const slashDir = dir.replaceAll('\\', '/');
-      const values = (prefix: string): string[] | null =>
-        addDirArgumentCompletions(prefix)?.map((item) => item.value) ?? null;
+      const values = (prefix: string): string[] => {
+        const items = addDirArgumentCompletions(prefix);
+        expect(items).not.toBeNull();
+        return items!.map((item) => item.value);
+      };
 
       expect(values(`${dir}${sep}`)).toEqual([`${slashDir}/alpha/`]);
       expect(values(`${slashDir}/`)).toEqual([`${slashDir}/alpha/`]);
@@ -159,9 +162,12 @@ describe('built-in slash command registry', () => {
 
       const root = parse(dir).root;
       const slashRoot = root.replaceAll('\\', '/');
-      const rootCompletions = values(root) ?? [];
+      const rootCompletions = values(root);
       expect(rootCompletions.length).toBeGreaterThan(0);
-      expect(rootCompletions.every((value) => value.startsWith(slashRoot) && value.endsWith('/'))).toBe(true);
+      for (const value of rootCompletions) {
+        expect(value.startsWith(slashRoot)).toBe(true);
+        expect(value.endsWith('/')).toBe(true);
+      }
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

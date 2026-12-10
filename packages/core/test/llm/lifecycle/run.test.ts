@@ -304,26 +304,26 @@ describe('LLM run boundaries', () => {
     const received: AbortSignal[] = [];
     const protocol = {
       ...openAIProtocol,
-      sendStream: async (_client: unknown, _request: unknown, signal: AbortSignal) => {
+      sendStream: (_client: unknown, _request: unknown, signal: AbortSignal) => {
         received.push(signal);
         signal.addEventListener('abort', () => {});
-        return {
+        return Promise.resolve({
           body: asyncChunks([openAIChunk({ content: 'ok' }, { finishReason: 'stop' })]),
           headers: {},
-        };
+        });
       },
-      send: async (_client: unknown, _request: unknown, signal: AbortSignal) => {
+      send: (_client: unknown, _request: unknown, signal: AbortSignal) => {
         received.push(signal);
         signal.addEventListener('abort', () => {});
-        return { body: openAICompletion({ content: 'ok' }, { finishReason: 'stop' }), headers: {} };
+        return Promise.resolve({ body: openAICompletion({ content: 'ok' }, { finishReason: 'stop' }), headers: {} });
       },
     };
     const failing = {
       ...protocol,
-      sendStream: async (_client: unknown, _request: unknown, signal: AbortSignal) => {
+      sendStream: (_client: unknown, _request: unknown, signal: AbortSignal) => {
         received.push(signal);
         signal.addEventListener('abort', () => {});
-        throw new Error('provider rejected the request');
+        return Promise.reject(new Error('provider rejected the request'));
       },
     };
 

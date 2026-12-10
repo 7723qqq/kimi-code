@@ -61,7 +61,7 @@ async function noisePng(edge: number): Promise<Buffer> {
   let state = 0x2545f491;
   for (let offset = 0; offset < image.bitmap.data.length; offset += 4) {
     for (let channel = 0; channel < 3; channel += 1) {
-      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+      state = Math.trunc(Math.imul(state, 1664525) + 1013904223);
       image.bitmap.data[offset + channel] = state >>> 24;
     }
   }
