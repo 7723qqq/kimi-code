@@ -57,7 +57,7 @@ describe('loop requester', () => {
   test('keeps the prompt cache prefix when the model service rejects the message structure and the strict retry resends a well-formed history', async () => {
     const agent = newAgent();
     agent.mockNextResponse({ type: 'text', text: 'turn one' });
-    agent.mockNextResponse(providerHttpError(400, 'roles must alternate between user and assistant'));
+    agent.mockNextProviderResponse(providerHttpError(400, 'roles must alternate between user and assistant'));
     agent.mockNextResponse({ type: 'text', text: 'turn two' });
     agent.mockNextResponse({ type: 'text', text: 'turn three' });
 

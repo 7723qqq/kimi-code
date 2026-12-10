@@ -59,7 +59,6 @@ import { ISessionWorkdir } from "#/session/workdir/workdir";
 import { ISessionToolPolicy } from "#/session/sessionToolPolicy/sessionToolPolicy";
 import { ISessionNotify } from "#/features/notify/sessionNotify";
 import { IEventDispatcher } from "#/state/eventDispatcher";
-import { normalizeLegacyTurnSteerRecords } from "#/wire/human";
 import { repairWireJournal } from "#/wire/repair";
 import { flattenChain } from "#/wire/tree/index";
 import { IModelService } from "#/llm-adapter/model/model";
@@ -87,7 +86,7 @@ import { drainSessionMetadataWrites, encodeSessionMeta, toEpochMs } from "#/sess
 import { AGENT_WIRE_RECORD_KEY, assertWireRecordsReaderVersion, createWireMetadataRecord, type WireRecord } from "#/wire/record";
 import { IExplicitAgentProfileLoader } from "#/project/projectAgentProfileLoader/explicitAgentProfileLoader";
 import { IExtraAgentProfileLoader } from "#/project/projectAgentProfileLoader/extraAgentProfileLoader";
-import { assertForkTurnIndex, sliceMainRecordsAtTurn, sliceMainRecordsForRunningFork, sliceRecordsBeforePendingWork, sliceSubagentRecordsAtTime } from "#/wire/forkTurnSlice";
+import { assertForkTurnIndex, sliceMainRecordsForFork, sliceRecordsBeforePendingWork, sliceSubagentRecordsAtTime } from "#/wire/forkTurnSlice";
 import { type CreateChildSessionOptions, type CreateSessionOptions, type ForkSessionOptions, type MoveSessionOptions, type ResumeSessionOptions, type SessionArchivedEvent, type SessionClosedEvent, type SessionCloseReason, type SessionCreatedEvent, type SessionCreateSource, type SessionForkedEvent, type SessionWillCloseEvent, type SessionWillCreateEvent, ISessionLifecycleService } from "./sessionLifecycle";
 
 type MaterializeSessionOptions = Omit<CreateSessionOptions, 'sessionId'> & {
@@ -1211,32 +1210,18 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         );
       }
 
-      const runningFork = historySnapshotAgentIds.size > 0;
-      const mainRecords =
-        opts.turnIndex === undefined && !runningFork
-          ? undefined
-          : normalizeLegacyTurnSteerRecords(
-              flattenChain(await this.readSourceWireRecords(sourceHandle, sourceId, MAIN_AGENT_ID)),
-            );
-      const completedMainRecords =
-        mainRecords === undefined || !runningFork
-          ? mainRecords
-          : sliceRecordsBeforePendingWork(
-              mainRecords,
-              activeTurnIds.get(MAIN_AGENT_ID),
-              queuedPromptIds.get(MAIN_AGENT_ID) ?? [],
-            );
+      const pendingMainWork = historySnapshotAgentIds.size > 0
+        ? { activeTurnId: activeTurnIds.get(MAIN_AGENT_ID), queuedPromptIds: queuedPromptIds.get(MAIN_AGENT_ID) ?? [] }
+        : undefined;
       const turnSlice =
-        opts.turnIndex !== undefined
-          ? sliceMainRecordsAtTurn(completedMainRecords!, sourceId, opts.turnIndex)
-          : runningFork
-            ? sliceMainRecordsForRunningFork(
-                mainRecords!,
-                sourceId,
-                activeTurnIds.get(MAIN_AGENT_ID),
-                queuedPromptIds.get(MAIN_AGENT_ID) ?? [],
-              )
-            : undefined;
+        opts.turnIndex === undefined && pendingMainWork === undefined
+          ? undefined
+          : sliceMainRecordsForFork(
+              flattenChain(await this.readSourceWireRecords(sourceHandle, sourceId, MAIN_AGENT_ID)),
+              sourceId,
+              opts.turnIndex,
+              pendingMainWork,
+            );
 
       targetSessionDir = sessionDirOf(this.bootstrap.homeDir, this.handlerScope, targetId);
       await this.copySessionFiles(

@@ -415,7 +415,7 @@ describe('McpConnectionManager', () => {
   });
 
   it('isolates permanent startup and discovery failures without retry or blocking the rest', async () => {
-    jest.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    jest.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] } as never);
     const statuses: string[] = [];
     const cm = createManager({
       reconnectRetryEnabled: true,
@@ -431,7 +431,9 @@ describe('McpConnectionManager', () => {
       expect(cm.get('bad')?.status).toBe('failed');
       expect(cm.get('bad')?.error).toBeDefined();
       expect(cm.get('bad')?.nextRetryAt).toBeUndefined();
-      await advanceTimersByTimeAsync((ms) => jest.advanceTimersByTime(ms), 1_000);
+      await advanceTimersByTimeAsync((ms) => {
+        jest.advanceTimersByTime(ms);
+      }, 1_000);
       expect(cm.get('bad')?.status).toBe('failed');
       expect(statuses.filter((s) => s.startsWith('bad:'))).toEqual(['bad:pending', 'bad:failed']);
     } finally {
@@ -473,7 +475,9 @@ describe('McpConnectionManager', () => {
       } as never);
       await discovery.connect('schema', { transport: 'http', url: 'https://example.test/mcp' });
       expect(discovery.get('schema')).toMatchObject({ status: 'failed', nextRetryAt: undefined });
-      await advanceTimersByTimeAsync((ms) => jest.advanceTimersByTime(ms), 1_000);
+      await advanceTimersByTimeAsync((ms) => {
+        jest.advanceTimersByTime(ms);
+      }, 1_000);
       expect(listTools).toHaveBeenCalledTimes(4);
     } finally {
       jest.useRealTimers();
@@ -599,7 +603,9 @@ describe('McpConnectionManager', () => {
         expect(entry?.status).toBe('failed');
         expect(entry?.error).toContain(`"${envVar}" is not set or is empty`);
         expect(entry?.nextRetryAt).toBeUndefined();
-        await advanceTimersByTimeAsync((ms) => jest.advanceTimersByTime(ms), 1_000);
+        await advanceTimersByTimeAsync((ms) => {
+        jest.advanceTimersByTime(ms);
+      }, 1_000);
         expect(cm.get('remote')?.status).toBe('failed');
         expect(statuses).toEqual(['remote:pending', 'remote:failed']);
       } finally {

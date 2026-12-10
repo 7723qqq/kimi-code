@@ -12,7 +12,11 @@ import {
   promptMetadataTextFromText,
 } from '#/agent/prompt/promptMetadataText';
 import { matchWireTurnInputRecords } from '#/agent/replayBuilder/fold';
-import { promptMetadataTextFromSkill, skillCommandLabel } from '#/features/skill/prompt';
+import {
+  promptMetadataTextFromSkill,
+  skillCommandLabel,
+} from '#/features/skill/prompt';
+import { normalizeLegacyTurnSteerRecords } from '#/wire/human';
 import type { WireRecord } from '#/wire/record';
 
 export interface MainTurnSlice {
@@ -20,6 +24,27 @@ export interface MainTurnSlice {
   readonly cutoffTime?: number;
   readonly lastPrompt?: string;
   readonly lastTurnReason?: 'completed' | 'cancelled' | 'failed';
+}
+
+export interface PendingMainWork {
+  readonly activeTurnId?: number;
+  readonly queuedPromptIds: readonly string[];
+}
+
+export function sliceMainRecordsForFork(
+  records: readonly WireRecord[],
+  sourceSessionId: string,
+  turnIndex: number | undefined,
+  pending: PendingMainWork | undefined,
+): MainTurnSlice {
+  const mainRecords = normalizeLegacyTurnSteerRecords(records);
+  if (turnIndex === undefined) {
+    return sliceMainRecordsForRunningFork(mainRecords, sourceSessionId, pending?.activeTurnId, pending?.queuedPromptIds ?? []);
+  }
+  const completed = pending === undefined
+    ? mainRecords
+    : sliceRecordsBeforePendingWork(mainRecords, pending.activeTurnId, pending.queuedPromptIds);
+  return sliceMainRecordsAtTurn(completed, sourceSessionId, turnIndex);
 }
 
 export function assertForkTurnIndex(turnIndex: number | undefined): void {
@@ -77,7 +102,7 @@ export function sliceMainRecordsAtLatestTurn(
     return sliceMainRecordsAtLegacyTurn(records, sourceSessionId, latestLegacy.turnIndex);
   }
   if (latest !== undefined) return sliceMainRecordsAtTurn(records, sourceSessionId, latest.id);
-  return { records: [] };
+  return { records: records.filter((record) => !record.type.startsWith(FILE_HISTORY_RECORD_PREFIX)) };
 }
 
 export function sliceMainRecordsForRunningFork(

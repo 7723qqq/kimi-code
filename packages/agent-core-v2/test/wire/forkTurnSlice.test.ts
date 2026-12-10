@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 
 import {
+  sliceMainRecordsAtLatestTurn,
   sliceMainRecordsAtTurn,
   sliceMainRecordsForRunningFork,
   sliceRecordsBeforePendingWork,
@@ -18,6 +19,20 @@ function userTurnRecord(text: string, time: number): WireRecord {
     time,
   };
 }
+
+describe('sliceMainRecordsAtLatestTurn', () => {
+  it('keeps the records written before the first turn when no turn has started', () => {
+    const slice = sliceMainRecordsAtLatestTurn(
+      [
+        { type: 'metadata', protocol_version: '1.5', created_at: 1 },
+        { type: 'file_history.snapshot', id: 'fh-1', time: 2 },
+        { type: 'agent.profile.updated', time: 3 },
+      ] as WireRecord[],
+      'example-source',
+    );
+    expect(slice.records.map((record) => record.type)).toEqual(['metadata', 'agent.profile.updated']);
+  });
+});
 
 describe('sliceMainRecordsAtTurn', () => {
   it('derives a fork last prompt from readable client metadata while retaining the original message', () => {

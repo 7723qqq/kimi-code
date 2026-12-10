@@ -170,7 +170,7 @@ describe('sessionExport', () => {
     await writeFile(join(sessionDir, 'state.json'), '{}\n', 'utf-8');
     const summary = { id: 'ses_repeated_export', sessionDir };
 
-    jest.useFakeTimers({ toFake: ['Date'] });
+    jest.useFakeTimers({ toFake: ['Date'] } as never);
     jest.setSystemTime(new Date('2026-01-02T03:04:05.000Z'));
     let first: Awaited<ReturnType<typeof exportSessionDirectory>> | undefined;
     let second: Awaited<ReturnType<typeof exportSessionDirectory>> | undefined;
