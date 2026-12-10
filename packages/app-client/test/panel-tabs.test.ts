@@ -3,7 +3,7 @@ import { effectScope, nextTick, ref } from 'vue';
 import { describe, expect, it, vi } from 'vitest';
 
 import { destroyPanelBtwTab } from '../src/panel/panelPersistence';
-import { destroyPanelSessionSnapshot, panelDraftContextKey, forkPanelBrowserTabs, usePanelTabs } from '../src/composables';
+import { destroyPanelSessionSnapshot, panelDraftContextKey, forkPanelBrowserTabs, usePanelTabs, type PanelTab } from '../src/composables';
 import { sideChatDrafts } from '../src/client/sideChatDrafts';
 import type {
   BrowserTabPayload,
@@ -2110,7 +2110,7 @@ it('keeps a background agent session within the parked-page budget while it crea
 
 it('reclaims parked pages that were kept alive only by control once that control ends', async () => {
   const client = createClient();
-  const suspended = vi.fn();
+  const suspended = vi.fn<(tab: PanelTab) => void>();
   const panel = usePanelTabs({ client, sideWidth: ref(280), t, onBrowserSuspended: suspended });
   client.activeSessionId.value = 'visible';
   await nextTick();

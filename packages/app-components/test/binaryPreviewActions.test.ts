@@ -79,7 +79,7 @@ describe('binary document preview actions', () => {
 
   it.each([
     ['without desktop support', '/work/report.docx', undefined],
-    ['for files the default app action does not cover', '/work/archive.bin', vi.fn(async () => true)],
+    ['for files the default app action does not cover', '/work/archive.bin', vi.fn<(path: string) => Promise<boolean>>(async () => true)],
   ])('does not tell the user to open the file with an app %s', (_case, path, openWithDefaultApp) => {
     const el = mount(binaryFile(path), openWithDefaultApp);
     expect(el.textContent).not.toMatch(openWithAppGuidance);

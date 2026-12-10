@@ -1,6 +1,4 @@
-import { ISessionIndex, ISessionIndexMirror } from '@moonshot-ai/agent-core-v2/app/sessionIndex/sessionIndex';
-import { drainSessionIndexMirror } from '@moonshot-ai/agent-core-v2/app/sessionIndex/sessionIndexMirrorService';
-import { drainSessionMetadataWrites } from '@moonshot-ai/agent-core-v2/session/sessionMetadata/sessionMetadataService';
+import { drainSessionIndexMirror, drainSessionMetadataWrites, ISessionIndex, ISessionIndexMirror } from '@moonshot-ai/agent-core-v2';
 import { expect } from 'bun:test';
 
 import type { RunningServer } from '../../src/start';

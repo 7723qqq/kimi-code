@@ -11,13 +11,13 @@ function createClient() {
     activeAppTasks: ref([]),
     activeSessionId: ref<string | null>('session-a'),
     activeWorkspaceId: ref<string | null>('workspace-1'),
-    auxiliaryConversations: { getEntry: () => undefined, activate: vi.fn(), deactivate: vi.fn(), loadOlder: vi.fn() },
-    loadGitStatus: vi.fn(async () => {}),
-    loadFileDiff: vi.fn(async () => {}),
-    clearFileDiff: vi.fn(),
+    auxiliaryConversations: { getEntry: () => undefined, activate: vi.fn<() => void>(), deactivate: vi.fn<() => void>(), loadOlder: vi.fn<() => void>() },
+    loadGitStatus: vi.fn<() => Promise<void>>(async () => {}),
+    loadFileDiff: vi.fn<() => Promise<void>>(async () => {}),
+    clearFileDiff: vi.fn<() => void>(),
     getDraftPromotion: () => null,
     sideChatTargetsOfSession: () => [],
-    closeSideChat: vi.fn(),
+    closeSideChat: vi.fn<() => void>(),
   };
 }
 
