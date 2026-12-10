@@ -22,6 +22,7 @@ import {
   mapBounded,
   readSessionScanCache,
   readSessionSummary,
+
   statSessionStateFile,
   summaryEquals,
   writeSessionScanCache,
@@ -144,7 +145,30 @@ export class SessionIndexProjector {
         columns: { [recencyColumn(generation)]: summary.updatedAt },
       })),
     );
+    const carried =
+      generation > 1 ? await this.readCarriedSummaries(generation, summaries) : [];
+    if (carried.length > 0) {
+      await this.batchChunks(
+        carried.map((summary) => ({
+          kind: 'put' as const,
+          collection,
+          key: summary.id,
+          value: withRecencyField(generation, summary),
+          columns: { [recencyColumn(generation)]: summary.updatedAt },
+        })),
+      );
+      for (const summary of carried) {
+        const entry = counts.get(summary.workspaceId) ?? { active: 0, archived: 0 };
+        if (summary.archived) {
+          entry.archived += 1;
+        } else {
+          entry.active += 1;
+        }
+        counts.set(summary.workspaceId, entry);
+      }
+    }
     await this.writeCounters(counters, counts);
+    const publishedCount = summaries.length + carried.length;
     await queryStore.setCheckpoint(
       SESSION_INDEX_MANIFEST,
       {
@@ -158,7 +182,7 @@ export class SessionIndexProjector {
     );
     log.info('session index generation published', {
       generation,
-      sessions: summaries.length,
+      sessions: publishedCount,
     });
 
     if (generation > 1) {
@@ -174,7 +198,28 @@ export class SessionIndexProjector {
           });
         });
     }
-    return { generation, sessions: summaries.length };
+    return { generation, sessions: publishedCount };
+  }
+
+  private async readCarriedSummaries(
+    generation: number,
+    summaries: readonly SessionSummary[],
+  ): Promise<readonly SessionSummary[]> {
+    const { queryStore, docs, storage, sessionsScope } = this.deps;
+    const previous = sessionCollection(generation - 1);
+    const liveIds = new Set(summaries.map((summary) => summary.id));
+    const unscanned = (await queryStore.listKeys(previous)).filter((key) => !liveIds.has(key));
+    if (unscanned.length === 0) return [];
+    const stored = await queryStore.getMany<SessionSummary>(previous, unscanned);
+    const carried = await mapBounded(unscanned, SCAN_CONCURRENCY, async (key) => {
+      const workspaceId = stored.get(key)?.workspaceId;
+      if (workspaceId === undefined) return undefined;
+      if ((await statSessionStateFile(storage, sessionsScope, workspaceId, key)) === undefined) {
+        return undefined;
+      }
+      return readSessionSummary(docs, sessionsScope, workspaceId, key);
+    });
+    return carried.filter((summary): summary is SessionSummary => summary !== undefined);
   }
 
   async reconcile(generation: number): Promise<ReconcileResult> {
