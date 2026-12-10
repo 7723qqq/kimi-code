@@ -115,3 +115,143 @@ export const fileChangeSummary: ResultRenderer = (toolCall, result, ctx) => {
 // Tools that benefit from inline path samples below the chip.
 export const grepSummary: ResultRenderer = withGlance(grepGlance);
 export const globSummary: ResultRenderer = withGlance(globGlance);
+
+// ── GitHub read tools ──────────────────────────────────────────────────
+// Engine outputs (github-shape.ts) are line-oriented: a JSON header line
+// (`{items,total?}` for lists/searches/wrapped lists, `{entries,shown}` for
+// the tree) followed by one projected JSON object per line; a single
+// projected or raw JSON object; a file header + `---` + decoded text (or a
+// header-only JSON for directories' siblings/binary files); or plain diff
+// text. Every form may carry a trailing rate-limit notice line.
+
+const GITHUB_RATE_NOTICE = '(GitHub rate limit remaining:';
+
+function stripGitHubRateNotice(output: string): string {
+  const lines = output.split('\n');
+  while (lines.length > 0) {
+    const last = lines[lines.length - 1] ?? '';
+    if (last.trim().length === 0 || last.startsWith(GITHUB_RATE_NOTICE)) {
+      lines.pop();
+      continue;
+    }
+    break;
+  }
+  return lines.join('\n');
+}
+
+function parseJsonRecord(text: string): Record<string, unknown> | undefined {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+function strField(record: Record<string, unknown>, key: string): string | undefined {
+  const value = record[key];
+  return typeof value === 'string' && value.length > 0 ? value : undefined;
+}
+
+function numField(record: Record<string, unknown>, key: string): number | undefined {
+  const value = record[key];
+  return typeof value === 'number' ? value : undefined;
+}
+
+function firstLineCapped(text: string, max: number): string {
+  const line = text.split('\n')[0] ?? '';
+  return line.length > max ? `${line.slice(0, max)}…` : line;
+}
+
+// Field precedence follows the github-shape.ts projectors: issue/PR
+// (number+title, repo-prefixed for issue search), repo search (full_name),
+// release (tag, projected from tag_name), PR file (filename), commit
+// (short sha + message), comment (user + body), code search (repo:path),
+// tree entry / file header (path), branch/run/job/check run/file listing
+// (name), then raw-object identity fields (login/ref).
+function gitHubSample(record: Record<string, unknown>): string | undefined {
+  const number = numField(record, 'number');
+  const title = strField(record, 'title');
+  if (number !== undefined && title !== undefined) {
+    const repo = strField(record, 'repo');
+    return `${repo !== undefined ? `${repo} ` : ''}#${number} ${firstLineCapped(title, 80)}`;
+  }
+  const fullName = strField(record, 'full_name');
+  if (fullName !== undefined) return fullName;
+  const tag = strField(record, 'tag');
+  if (tag !== undefined) return tag;
+  const filename = strField(record, 'filename');
+  if (filename !== undefined) return filename;
+  const sha = strField(record, 'sha');
+  const message = strField(record, 'message');
+  if (sha !== undefined && message !== undefined) {
+    return `${sha.slice(0, 7)} ${firstLineCapped(message, 60)}`;
+  }
+  const user = strField(record, 'user');
+  const body = strField(record, 'body');
+  if (user !== undefined && body !== undefined) return `${user}: ${firstLineCapped(body, 60)}`;
+  const path = strField(record, 'path');
+  const repo = strField(record, 'repo');
+  if (path !== undefined && repo !== undefined) return `${repo}:${path}`;
+  if (path !== undefined) return path;
+  const name = strField(record, 'name');
+  if (name !== undefined) return name;
+  const login = strField(record, 'login');
+  if (login !== undefined) return login;
+  const ref = strField(record, 'ref');
+  if (ref !== undefined) return ref;
+  return title;
+}
+
+function gitHubListGlance(
+  lines: readonly string[],
+  header: Record<string, unknown>,
+): Glance | 'fallback' {
+  const total = numField(header, 'total') ?? numField(header, 'items') ?? numField(header, 'entries');
+  const samples: string[] = [];
+  for (const line of lines) {
+    const record = parseJsonRecord(line);
+    if (record === undefined) continue;
+    const sample = gitHubSample(record);
+    if (sample !== undefined) samples.push(sample);
+  }
+  if (samples.length === 0) return 'fallback';
+  return sampleList(samples, total ?? samples.length) ?? 'fallback';
+}
+
+const githubGlance: GlanceFn = (toolCall, result) => {
+  const text = stripGitHubRateNotice(result.output);
+  const lines = text.split('\n').filter((line) => line.length > 0);
+  if (lines.length === 0) return 'fallback';
+  if (toolCall.name === 'GitHubGetPRDiff') {
+    const paths = lines
+      .filter((line) => line.startsWith('diff --git '))
+      .map((line) => /^diff --git a\/.+ b\/(.+)$/.exec(line)?.[1] ?? line);
+    return paths.length === 0 ? 'fallback' : (sampleList(paths) ?? 'fallback');
+  }
+  const [first, second] = lines;
+  const header = first !== undefined ? parseJsonRecord(first) : undefined;
+  if (second === '---') {
+    const path = header !== undefined ? strField(header, 'path') : undefined;
+    return path !== undefined ? (sampleList([path]) ?? 'fallback') : 'fallback';
+  }
+  if (
+    header !== undefined &&
+    (numField(header, 'items') !== undefined || numField(header, 'entries') !== undefined)
+  ) {
+    return gitHubListGlance(lines.slice(1), header);
+  }
+  const record = parseJsonRecord(text);
+  if (record === undefined) return 'fallback';
+  let sample = gitHubSample(record);
+  if (sample !== undefined && record['binary'] === true) {
+    const path = strField(record, 'path');
+    if (path !== undefined) sample = `${path} (binary)`;
+  }
+  return sample !== undefined ? (sampleList([sample]) ?? 'fallback') : 'fallback';
+};
+
+export const githubSummary: ResultRenderer = withGlance(githubGlance);

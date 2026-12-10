@@ -105,7 +105,46 @@ function areaLabel(area: string): string {
   return key === undefined ? area : t(key);
 }
 
+const SPEC_APPROVED_PREFIX = 'Spec approved';
+const SPEC_AUTO_MARK = 'without user review';
+const SPEC_DIR_RE = /started at (.+?) and continues/;
+
+interface SpecSuccess {
+  readonly auto: boolean;
+  readonly dir: string;
+}
+
+function parseSpecSuccess(output: string): SpecSuccess | undefined {
+  if (!output.startsWith(SPEC_APPROVED_PREFIX)) return undefined;
+  const dir = SPEC_DIR_RE.exec(output)?.[1]?.trim();
+  if (dir === undefined || dir.length === 0) return undefined;
+  return { auto: output.includes(SPEC_AUTO_MARK), dir };
+}
+
 export const preflightResultRenderer: ResultRenderer = (toolCall, result, ctx) => {
+  const success =
+    toolCall.name === 'ExitSpecMode' && result.is_error !== true
+      ? parseSpecSuccess(result.output)
+      : undefined;
+  if (success !== undefined) {
+    if (ctx.expanded) return renderTruncated(toolCall, result, ctx);
+    return [
+      new Text(
+        currentTheme.fg(
+          'success',
+          t(
+            success.auto
+              ? 'tui.messages.toolCall.specApprovedAutoTitle'
+              : 'tui.messages.toolCall.specApprovedTitle',
+          ),
+        ),
+        2,
+        0,
+      ),
+      new Text(currentTheme.dim(`  ${success.dir}`), 2, 0),
+      new Text(currentTheme.dim(`  ${t('tui.messages.toolCall.specApprovedHint')}`), 2, 0),
+    ];
+  }
   if (!isPreflightFailureOutput(toolCall.name, result.output)) {
     return renderTruncated(toolCall, result, ctx);
   }
