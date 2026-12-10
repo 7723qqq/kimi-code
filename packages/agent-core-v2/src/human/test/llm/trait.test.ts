@@ -1461,9 +1461,9 @@ describe('request pipeline', () => {
       'encodeCacheKey',
       'thinking',
       'convertMessage:user',
-      'mergeHistory',
       'convertTool',
       'buildParams',
+      'mergeHistory',
     ]);
     const body = client.body();
     expect(body['prompt_cache_key']).toBe('cache-1');
@@ -2058,7 +2058,7 @@ describe('openai responses base', () => {
       },
     );
     expect(parts).toEqual([
-      { type: 'think', think: 'checking the patch' },
+      { type: 'think', think: 'checking the patch', meta: { itemId: 'r_1' } },
       { type: 'text', text: 'done' },
     ]);
   });
@@ -2176,6 +2176,7 @@ describe('openai responses base', () => {
     expect(input[2]).toEqual({
       type: 'message',
       role: 'assistant',
+      status: 'completed',
       content: [{ type: 'output_text', text: 'checking', annotations: [] }],
     });
     expect(input[3]).toEqual({
@@ -2183,6 +2184,7 @@ describe('openai responses base', () => {
       call_id: 'call',
       name: 'get_weather',
       arguments: '{"city":"sf"}',
+      status: 'completed',
     });
     expect(input[4]).toEqual({
       type: 'function_call_output',
@@ -2205,13 +2207,19 @@ describe('openai responses base', () => {
       raw: { input_tokens: 12, output_tokens: 7, input_tokens_details: { cached_tokens: 5 } },
     });
     expect(parts).toContainEqual({ type: 'think', think: 'thinking' });
-    expect(parts).toContainEqual({ type: 'think', think: '', encrypted: 'enc_1' });
+    expect(parts).toContainEqual({
+      type: 'think',
+      think: '',
+      encrypted: 'enc_1',
+      meta: { itemId: 'r_1' },
+    });
     expect(parts).toContainEqual({
       type: 'function',
       id: 'call_1',
       name: 'get_weather',
       arguments: '',
       _streamIndex: 'fc_1',
+      extras: { itemId: 'fc_1' },
     });
     expect(parts).toContainEqual({
       type: 'tool_call_part',
@@ -2564,6 +2572,55 @@ describe('non-streaming replay', () => {
     expect(message.toolCalls).toEqual([
       expect.objectContaining({ id: 'call_1', name: 'read', arguments: '{"path":"x"}' }),
     ]);
+  });
+
+  it('openai chat: replays reasoning_details from a non-streaming completion', async () => {
+    const requester = createOpenAIRequester({
+      clientFactory: (() =>
+        ({
+          chat: {
+            completions: {
+              create: () => ({
+                withResponse: async () => ({
+                  data: {
+                    id: 'chatcmpl-2',
+                    choices: [
+                      {
+                        message: {
+                          content: 'hi',
+                          reasoning_details: [
+                            { index: 0, type: 'reasoning.encrypted', data: 'cipher-wire' },
+                          ],
+                        },
+                        finish_reason: 'stop',
+                      },
+                    ],
+                    usage: { prompt_tokens: 3, completion_tokens: 4, total_tokens: 7 },
+                  },
+                  response: new Response(null),
+                }),
+              }),
+            },
+          },
+        }) as never) as never,
+    });
+    const accumulator = createMessageAccumulator();
+    await requester.generate(
+      { model, stream: false },
+      { messages },
+      {
+        signal: new AbortController().signal,
+        onEvent: (event) => {
+          if (event.type === 'llm.streaming.part') accumulator.push(event.part);
+        },
+      },
+    );
+
+    const message = accumulator.finish();
+    expect(message.content).toContainEqual(
+      expect.objectContaining({ type: 'think', encrypted: 'cipher-wire' }),
+    );
+    expect(message.content).toContainEqual(expect.objectContaining({ type: 'text', text: 'hi' }));
   });
 
   it('openai responses: sends stream:false and replays output items', async () => {

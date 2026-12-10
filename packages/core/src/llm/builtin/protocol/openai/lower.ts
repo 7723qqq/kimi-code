@@ -4,6 +4,13 @@ import { shake } from 'radashi';
 import { extractText, type ContentPart, type Message, type ToolDescription } from '@moonshot-ai/core/llm/message';
 import type { LlmModelSpec, LlmSampling, ResponseFormat, ThinkingRequestOptions } from '@moonshot-ai/core/llm/request';
 import { resolveThinkingEffort } from '@moonshot-ai/core/llm/thinking';
+import { SyntaxRequestFormatError } from '@moonshot-ai/core/llm/protocol/errors';
+import {
+  fullReasoningEchoRequired,
+  ignoredSamplingParamsForModel,
+  reasoningEffortForModel,
+  resolveModelFamily,
+} from '#/llm/modelFamily';
 import { mediaFileIdOf, mediaUrlOf } from '#/llm/protocol/kit/media';
 import { withExtras } from '#/llm/protocol/kit/params';
 import type { NativeModule, PipelineSpec } from '#/llm/protocol/pipeline';
@@ -12,7 +19,7 @@ import type { MediaSupport } from '#/llm/protocol/rules/media';
 
 import { sanitizeToolCallId } from '../tool-call-id';
 import type { OpenAIContentPart, OpenAIWireMessage, OpenAIWireToolCall } from './contract';
-import { DEFAULT_REASONING_KEY, REASONING_DETAILS_KEY } from './decode';
+import { REASONING_DETAILS_KEY } from './decode';
 import {
   openAIModelLegality,
   openAIThinkingHistoryPatterns,
@@ -109,18 +116,20 @@ function convertToolMessageMediaText(message: Message): string {
 export interface OpenAILowerContext {
   readonly reasoningKey: string;
   readonly preserveThinking: boolean;
+  readonly echoFullReasoning?: boolean;
   readonly toolMessageConversion: ToolMessageConversion | undefined;
 }
 
 export function lowerMessage(message: Message, lower: OpenAILowerContext): NativeMessage[] {
   const { reasoningKey, preserveThinking } = lower;
+  const includeHidden = lower.echoFullReasoning === true;
   let reasoningContent = '';
   let hasReasoningPart = false;
   const nonThinkParts: ContentPart[] = [];
   for (const part of message.content) {
     if (part.type === 'think') {
       hasReasoningPart = true;
-      if (part.hidden !== true) {
+      if (includeHidden || part.hidden !== true) {
         reasoningContent += part.think;
       }
     } else {
@@ -166,18 +175,15 @@ export function lowerMessage(message: Message, lower: OpenAILowerContext): Nativ
   } else {
     converted = { role: message.role, content: content ?? '' };
   }
-  const reasoningDetails: Record<string, unknown>[] = [];
   const stringFields = new Map<string, string>();
   let unstamped = '';
   let hasUnstamped = false;
   for (const part of message.content) {
     if (part.type !== 'think') continue;
     if (part.detailsIndex !== undefined) {
-      if (part.think.length > 0) {
-        reasoningDetails.push({ type: 'summary', summary: part.think });
-      }
-      if (part.encrypted !== undefined) {
-        reasoningDetails.push({ type: 'encrypted', encrypted: part.encrypted });
+      hasUnstamped = true;
+      if (includeHidden || part.hidden !== true) {
+        unstamped += part.think;
       }
       continue;
     }
@@ -185,29 +191,23 @@ export function lowerMessage(message: Message, lower: OpenAILowerContext): Nativ
       const current = stringFields.get(part.reasoningKey) ?? '';
       stringFields.set(
         part.reasoningKey,
-        part.hidden === true ? current : current + part.think,
+        includeHidden || part.hidden !== true ? current + part.think : current,
       );
       continue;
     }
     hasUnstamped = true;
-    if (part.hidden !== true) {
+    if (includeHidden || part.hidden !== true) {
       unstamped += part.think;
     }
   }
   if (hasUnstamped) {
     stringFields.set(reasoningKey, (stringFields.get(reasoningKey) ?? '') + unstamped);
   }
-  if (reasoningDetails.length > 0) {
-    (converted as Record<string, unknown>)[REASONING_DETAILS_KEY] = reasoningDetails;
-    (converted as Record<string, unknown>)[DEFAULT_REASONING_KEY] =
-      stringFields.get(DEFAULT_REASONING_KEY) ?? reasoningContent;
-  }
   for (const [key, value] of stringFields) {
     (converted as Record<string, unknown>)[key] = value;
   }
   if (
     stringFields.size === 0 &&
-    reasoningDetails.length === 0 &&
     (hasReasoningPart || (preserveThinking && message.role === 'assistant'))
   ) {
     (converted as Record<string, unknown>)[reasoningKey] = reasoningContent;
@@ -238,9 +238,10 @@ function encodeThinking(
 ): Partial<OpenAIParams> | undefined {
   const effort = thinking === undefined ? undefined : resolveReasoningEffort(thinking, module.model.spec);
   if (effort !== undefined) return { reasoning_effort: effort };
-  return thinking?.effort !== 'off' && replaysThinkHistory(module)
-    ? { reasoning_effort: 'medium' }
-    : undefined;
+  if (thinking?.effort === 'off' || !replaysThinkHistory(module)) return undefined;
+  const capability = module.model.spec.capability;
+  if (capability?.thinking === false) return undefined;
+  return { reasoning_effort: reasoningEffortForModel(module.model.spec.name)?.historyDefault ?? 'medium' };
 }
 
 function encodeResponseFormat(format: ResponseFormat): Record<string, unknown> {
@@ -262,7 +263,7 @@ const CHAT_COMPLETIONS_MAX_OUTPUT_TOKENS_CEILING = 128 * 1024;
 
 function usesMaxCompletionTokens(model: string): boolean {
   const normalized = model.toLowerCase();
-  return /^o\d(?:$|[-.])/.test(normalized) || /^gpt-5(?:$|[-.])/.test(normalized);
+  return /^o\d+(?:$|[-.])/.test(normalized) || /^gpt-(?:[5-9]|\d{2,})(?:$|[-.])/.test(normalized);
 }
 
 function encodeMaxTokens(cap: number, model: LlmModelSpec): Partial<OpenAIParams> {
@@ -299,6 +300,12 @@ function flatten(
   native: NativeModule<NativeMessage, NativeTool, OpenAIParams>,
   module: OpenAIModule,
 ): Request {
+  const isDeepSeek = resolveModelFamily(module.model.spec.name)?.id === 'deepseek';
+  if (isDeepSeek && native.tools.length > 0 && module.model.responseFormat !== undefined) {
+    throw new SyntaxRequestFormatError(
+      `Model '${module.model.spec.name}' does not support response_format together with tools`,
+    );
+  }
   const params = withExtras(
     {
       model: module.model.spec.name,
@@ -309,7 +316,15 @@ function flatten(
       ...native.params,
     },
     module.options?.extras,
-  );
+  ) as Record<string, unknown>;
+  if (isDeepSeek && native.tools.length > 0) {
+    delete params['response_format'];
+  }
+  if (isDeepSeek && module.model.thinking?.effort !== 'off') {
+    for (const key of ignoredSamplingParamsForModel(module.model.spec.name)) {
+      delete params[key];
+    }
+  }
   return { params: params as unknown as Request['params'] };
 }
 
@@ -351,7 +366,10 @@ export const openAIPipeline: PipelineSpec<
         module.options?.reasoningKey,
         module.options?.detectedReasoningKey,
       ),
-      preserveThinking: false,
+      preserveThinking: module.options?.preserveThinking ?? false,
+      echoFullReasoning:
+        module.options?.echoFullReasoning === true &&
+        fullReasoningEchoRequired(module.model.spec.name, (module.profile.tools?.length ?? 0) > 0),
       toolMessageConversion: module.options?.toolMessageConversion,
     });
     const [native] = converted;

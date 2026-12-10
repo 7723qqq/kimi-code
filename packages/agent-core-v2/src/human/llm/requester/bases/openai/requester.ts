@@ -1,34 +1,47 @@
 import OpenAI from 'openai';
-import { assign, shake } from 'radashi';
+import { shake } from 'radashi';
 
-import { isUnknownCapability } from '#/llm/capability';
-import { headersToRecord, type LlmRemoteErrorMessage } from '#/llm/errors';
-import { modelKey, type LlmModel } from '#/llm/model';
 import {
-  type FamilyMaxOutputDefaults,
+  lowerMessage as coreLowerMessage,
+  openAIProtocol,
+  resolveOpenAIReasoningKey,
+  type OpenAINativeMessage,
+  type OpenAIOptions,
+  type OpenAIParams,
+  type OpenAIRawChunk as CoreRawChunk,
+} from '@moonshot-ai/core/llm/builtin/protocol/openai/index';
+import {
   fullReasoningEchoRequired,
   ignoredSamplingParamsForModel,
-  maxOutputDefaultsForModel,
   resolveModelFamily,
-} from '#/llm/modelFamily';
+} from '@moonshot-ai/core/llm/modelFamily';
+import { toLlmSyntaxErrorMessage as coreToLlmSyntaxErrorMessage } from '@moonshot-ai/core/llm/protocol/errors';
+import type {
+  Message as CoreMessage,
+  ToolDescription as CoreToolDescription,
+} from '@moonshot-ai/core/llm/message';
+import type { LlmModule } from '@moonshot-ai/core/llm/protocol/protocol';
+import type { LlmModelSpec } from '@moonshot-ai/core/llm/request';
+
+import { isUnknownCapability } from '#/llm/capability';
+import { isAbortError, toLlmErrorMessage, type LlmRemoteErrorMessage } from '#/llm/errors';
+import { modelKey, type LlmModel } from '#/llm/model';
+import type { StreamedMessagePart, ToolDescription } from '#/llm/message';
 import type { ProtocolBase, ProtocolRequesterOptions, TraitContext } from '#/llm/protocol/base';
 import { resolveModelConnection } from '#/llm/protocol/connection';
 import {
   remainingContextTokens,
   resolveMaxCompletionCap,
   type FormatRequestInput,
-  type StreamParseSink,
 } from '#/llm/protocol/format';
 import { applyThinking } from '#/llm/protocol/thinking';
 import {
   mergeRequestHeaders,
-  type LlmClientContext,
   type LlmRequestConfig,
   type LlmRequestContent,
   type LlmRequestControl,
   type LlmRequester,
   type LlmRequesterOptions,
-  type LlmRequestEvent,
   type ToolCallIdPolicy,
 } from '#/llm/requester/requester';
 import { createThinkingTagEventHandler } from '#/llm/requester/thinking-tags';
@@ -37,47 +50,33 @@ import { SyntaxRequestFormatError, toLlmSyntaxErrorMessage } from '#/llm/syntax-
 import {
   encodeReasoningEffortFallback,
   resolveThinkingEffortForModel,
+  thinkingMetadataOf,
   type ThinkingEffort,
 } from '#/llm/thinking';
 import type { LlmLogger } from '#/log/log';
+import { maxOutputDefaultsForModel, type FamilyMaxOutputDefaults } from '#/llm/modelFamily';
 
 import { normalizeToolCallIdsForProvider, sanitizeToolCallId } from '../tool-call-id';
 import { getOpenAILegacyModelCapability } from './capability';
 import type { OpenAIRawChunk, OpenAIWireMessage } from './contract';
-import {
-  assembleOpenAIRequest,
-  convertOpenAIError,
-  createOpenAIFormat,
-  defaultOpenAITool,
-  encodeOpenAICacheKey,
-  encodeOpenAIMaxCompletionTokens,
-  encodeOpenAIRequest,
-  encodeOpenAIThinkHistoryKwargs,
-  lowerOpenAIMessages,
-  openAICompletionToStreamChunk,
-  parseOpenAIUsage,
-  responseFormatToOpenAI,
-  stripIgnoredSamplingParams,
-  type OpenAIRequestParams,
-} from './format';
-import { DEFAULT_REASONING_KEY, ReasoningKeyDialect } from './reasoning-key';
+import { DEFAULT_REASONING_KEY } from './reasoning-key';
 import type { OpenAITrait } from './trait';
+import { parseOpenAIUsage } from './usage';
 
 const OPENAI_CHAT_TOOL_CALL_ID_POLICY: ToolCallIdPolicy = {
   normalize: (id) => sanitizeToolCallId(id, 64),
   maxLength: 64,
 };
 
-function createClient(model: LlmModel, headers: Record<string, string> | undefined): OpenAI {
-  const dispatcher = getLlmDispatcher();
-  return new OpenAI({
-    apiKey: model.apiKey ?? 'unused',
-    baseURL: model.baseUrl,
-    defaultHeaders: headers,
-    maxRetries: 0,
-    fetchOptions: dispatcher === undefined ? undefined : { dispatcher },
-  });
-}
+const SAMPLING_WIRE_NAMES = {
+  temperature: 'temperature',
+  topP: 'top_p',
+  topK: 'top_k',
+  stop: 'stop',
+  seed: 'seed',
+  presencePenalty: 'presence_penalty',
+  frequencyPenalty: 'frequency_penalty',
+} as const;
 
 export interface OpenAIRequesterOptions
   extends ProtocolRequesterOptions<OpenAITrait>, LlmRequesterOptions<OpenAI> {
@@ -87,6 +86,11 @@ export interface OpenAIRequesterOptions
 export interface OpenAIRequestPreparationOptions {
   readonly trait?: OpenAITrait;
   readonly reasoningKey?: string;
+}
+
+export interface OpenAIRequestParams {
+  readonly params: OpenAI.Chat.ChatCompletionCreateParamsStreaming;
+  readonly headers?: Record<string, string>;
 }
 
 function outputTierForEffort(defaults: FamilyMaxOutputDefaults, effort: ThinkingEffort): number {
@@ -120,7 +124,7 @@ function firstUserText(messages: FormatRequestInput['messages']): string {
 }
 
 function deriveDeterminismSeed(model: string, messages: FormatRequestInput['messages']): number {
-  const source = `${model}\u0000${firstUserText(messages)}`;
+  const source = `${model}${firstUserText(messages)}`;
   let hash = 2166136261;
   for (let index = 0; index < source.length; index += 1) {
     hash ^= source.charCodeAt(index);
@@ -129,221 +133,276 @@ function deriveDeterminismSeed(model: string, messages: FormatRequestInput['mess
   return hash >>> 0;
 }
 
+interface OpenAIBuildOptions {
+  readonly trait?: OpenAITrait;
+  readonly explicitReasoningKey?: string;
+  readonly detectedReasoningKey?: () => string | undefined;
+  readonly onReasoningKey?: (key: string) => void;
+  readonly dispatcher?: unknown;
+  readonly log?: LlmLogger;
+}
+
+interface BuiltOpenAIRequest {
+  readonly protocol: typeof openAIProtocol;
+  readonly module: LlmModule<OpenAIOptions>;
+  readonly params: Record<string, unknown>;
+}
+
+function coreCapabilityOf(model: LlmModel): LlmModelSpec['capability'] {
+  if (isUnknownCapability(model.capability)) return { thinking: undefined };
+  return {
+    image_in: model.capability.image_in,
+    video_in: model.capability.video_in,
+    audio_in: model.capability.audio_in,
+    thinking: model.capability.thinking,
+    tool_use: model.capability.tool_use,
+    pdf_in: model.capability.pdf_in,
+    dynamically_loaded_tools: model.capability.dynamically_loaded_tools,
+  };
+}
+
+function buildOpenAIRequest(
+  input: FormatRequestInput,
+  options: OpenAIBuildOptions,
+): BuiltOpenAIRequest {
+  const trait = options.trait;
+  const model = input.model;
+  const ctx: TraitContext = { model };
+  const strict = trait?.strictThinkingValidation === true;
+
+  const thinkingContribution: { preserveThinking?: boolean } = {};
+  if (input.thinking !== undefined && trait?.thinking === undefined && strict) {
+    encodeReasoningEffortFallback(input.thinking, model, true);
+  }
+
+  if (
+    input.tools.length > 0 &&
+    resolveModelFamily(model.model)?.id === 'deepseek' &&
+    input.responseFormat !== undefined
+  ) {
+    throw new SyntaxRequestFormatError(
+      `Model '${model.model}' does not support response_format together with tools`,
+    );
+  }
+
+  const requested = input.maxCompletionTokens;
+  const cap =
+    requested !== undefined && requested <= 0
+      ? undefined
+      : (resolveMaxCompletionCap(input) ??
+        trait?.completionTokensWhenUnset?.(input) ??
+        familyDefaultCap(input, strict));
+
+  const extras: Record<string, unknown> = { ...input.extraParams?.openai };
+  if (input.determinism !== undefined && extras['seed'] === undefined) {
+    extras['seed'] =
+      input.determinism.seed ?? deriveDeterminismSeed(model.model, input.messages);
+  }
+  const effectiveThinkingEffort = resolveThinkingEffortForModel(
+    input.thinking?.effort,
+    undefined,
+    model,
+    strict,
+  );
+  if (effectiveThinkingEffort !== 'off' || input.thinking?.effort === undefined) {
+    for (const wireName of [
+      SAMPLING_WIRE_NAMES.temperature,
+      SAMPLING_WIRE_NAMES.topP,
+      SAMPLING_WIRE_NAMES.topK,
+      SAMPLING_WIRE_NAMES.stop,
+      SAMPLING_WIRE_NAMES.seed,
+      SAMPLING_WIRE_NAMES.presencePenalty,
+      SAMPLING_WIRE_NAMES.frequencyPenalty,
+    ]) {
+      if (wireName in extras && ignoredSamplingParamsForModel(model.model).includes(wireName)) {
+        delete extras[wireName];
+      }
+    }
+  }
+
+  const spec: LlmModelSpec = {
+    provider: model.provider,
+    name: model.model,
+    capability: coreCapabilityOf(model),
+    thinking: thinkingMetadataOf(model),
+    maxContextSize: model.maxContextSize,
+    maxInputSize: model.maxInputSize,
+  };
+  const moduleOptions: OpenAIOptions = {
+    echoFullReasoning: true,
+    preserveThinking: false,
+    reasoningKey: options.explicitReasoningKey ?? trait?.reasoningKey,
+    detectedReasoningKey: options.detectedReasoningKey,
+    onReasoningKey: options.onReasoningKey,
+    toolMessageConversion: input.toolMessageConversion ?? trait?.toolMessageConversion,
+  };
+  const module: LlmModule<OpenAIOptions> = {
+    model: {
+      spec,
+      cacheKey: input.cacheKey,
+      thinking: input.thinking,
+      responseFormat: input.responseFormat,
+      maxOutputTokens: cap,
+      sampling: undefined,
+    },
+    profile: {
+      systemPrompt: input.systemPrompt,
+      tools: input.tools as unknown as CoreToolDescription[],
+    },
+    content: {
+      messages: input.messages as unknown as CoreMessage[],
+      usedTokens: input.usedContextTokens,
+    },
+    options: moduleOptions,
+  };
+
+  const dispatcher = options.dispatcher;
+  const protocol = openAIProtocol.with({
+    ...(trait?.thinking !== undefined
+      ? {
+          thinking: (thinking: FormatRequestInput['thinking']) => {
+            if (thinking === undefined) return undefined;
+            const applied = applyThinking({}, thinking, trait.thinking!, ctx);
+            thinkingContribution.preserveThinking = applied.preserveThinking;
+            return applied.kwargs as Partial<OpenAIParams>;
+          },
+        }
+      : {}),
+    ...(trait?.encodeCacheKey !== undefined
+      ? {
+          cacheKey: (key: string) =>
+            (trait.encodeCacheKey?.(key, ctx) ?? { prompt_cache_key: key }) as Partial<OpenAIParams>,
+        }
+      : {}),
+    ...(trait?.encodeMaxCompletionTokens !== undefined
+      ? {
+          maxOutputTokens: (value: number, modelSpec: LlmModelSpec) =>
+            (trait.encodeMaxCompletionTokens?.(value, ctx) ??
+              openAIProtocol.maxOutputTokens(value, modelSpec)) as Partial<OpenAIParams>,
+        }
+      : {}),
+    ...(trait?.convertTool !== undefined
+      ? {
+          tool: (tool: ToolDescription) =>
+            trait.convertTool?.(tool as never, ctx) ?? openAIProtocol.tool(tool as never),
+        }
+      : {}),
+    ...(trait?.convertMessage !== undefined || trait?.thinking !== undefined
+      ? {
+          message: (message: CoreMessage, mod: LlmModule<OpenAIOptions>) => {
+            const converted = coreLowerMessage(message as never, {
+              reasoningKey: resolveOpenAIReasoningKey(
+                mod.content.messages,
+                mod.options?.reasoningKey,
+                mod.options?.detectedReasoningKey,
+              ),
+              preserveThinking:
+                thinkingContribution.preserveThinking ?? mod.options?.preserveThinking ?? false,
+              echoFullReasoning:
+                mod.options?.echoFullReasoning === true &&
+                fullReasoningEchoRequired(
+                  mod.model.spec.name,
+                  (mod.profile.tools?.length ?? 0) > 0,
+                ),
+              toolMessageConversion: mod.options?.toolMessageConversion,
+            });
+            const first = converted[0];
+            if (first === undefined) return converted;
+            const hooked = trait.convertMessage?.(
+              message as never,
+              first as unknown as OpenAIWireMessage,
+              ctx,
+            );
+            if (hooked === null) return [];
+            const out = (hooked ?? first) as OpenAINativeMessage;
+            if (
+              message.role === 'system' &&
+              message.content.length === 0 &&
+              (message as { readonly tools?: readonly ToolDescription[] }).tools !== undefined &&
+              ((message as { readonly tools?: readonly ToolDescription[] }).tools?.length ?? 0) > 0 &&
+              out.role === 'system' &&
+              out.content === '' &&
+              !('tools' in out)
+            ) {
+              return [];
+            }
+            return [out];
+          },
+        }
+      : {}),
+    ...(Object.keys(extras).length > 0 || trait?.buildParams !== undefined
+      ? {
+          finalize: (native: {
+            readonly system: string | undefined;
+            readonly messages: readonly OpenAINativeMessage[];
+            readonly tools: readonly Record<string, unknown>[];
+            readonly params: OpenAIParams;
+          }) => {
+            const merged = shake({
+              ...(native.params as Record<string, unknown>),
+              ...extras,
+            });
+            const params = (trait?.buildParams?.(merged, ctx) ?? merged) as OpenAIParams;
+            return { ...native, params };
+          },
+        }
+      : {}),
+    ...(dispatcher !== undefined
+      ? {
+          client: (endpoint: {
+            readonly baseUrl?: string;
+            readonly apiKey?: string;
+            readonly headers?: Record<string, string>;
+          }) =>
+            new OpenAI({
+              apiKey: endpoint.apiKey ?? 'unused',
+              baseURL: endpoint.baseUrl,
+              defaultHeaders: endpoint.headers,
+              maxRetries: 0,
+              fetchOptions: { dispatcher } as never,
+            }),
+        }
+      : {}),
+  });
+
+  const encoded = protocol.encode(module);
+  const params = { ...(encoded.params as Record<string, unknown>) };
+  if (trait?.mergeHistory !== undefined) {
+    params['messages'] =
+      trait.mergeHistory(params['messages'] as OpenAIWireMessage[], ctx) ?? params['messages'];
+  }
+  return { protocol, module, params };
+}
+
+function syntaxErrorOf(error: unknown): ReturnType<typeof toLlmSyntaxErrorMessage> {
+  if (error instanceof SyntaxRequestFormatError) {
+    return toLlmSyntaxErrorMessage(error);
+  }
+  return coreToLlmSyntaxErrorMessage(error) as unknown as ReturnType<
+    typeof toLlmSyntaxErrorMessage
+  >;
+}
+
 export function prepareOpenAIRequest(
   input: FormatRequestInput,
   options?: OpenAIRequestPreparationOptions,
 ): OpenAIRequestParams {
-  const trait = options?.trait;
-  const ctx: TraitContext = { model: input.model };
-  let kwargs: Record<string, unknown> = {};
-  if (input.cacheKey !== undefined) {
-    kwargs = trait?.encodeCacheKey?.(input.cacheKey, ctx) ?? encodeOpenAICacheKey(input.cacheKey);
-  }
-  let preserveThinking = false;
-  if (input.thinking !== undefined) {
-    const applied = applyThinking(kwargs, input.thinking, trait?.thinking, ctx, (t) =>
-      encodeReasoningEffortFallback(t, ctx.model, trait?.strictThinkingValidation === true),
-    );
-    kwargs = applied.kwargs;
-    preserveThinking = applied.preserveThinking;
-  }
-  if (
-    trait?.thinking === undefined &&
-    input.thinking?.effort !== 'off' &&
-    kwargs['reasoning_effort'] === undefined &&
-    (ctx.model.capability.thinking === true || isUnknownCapability(ctx.model.capability)) &&
-    input.messages.some((message) => message.content.some((part) => part.type === 'think'))
-  ) {
-    kwargs = { ...kwargs, ...encodeOpenAIThinkHistoryKwargs(ctx.model.model) };
-  }
-  if (input.determinism !== undefined) {
-    const seed = input.determinism.seed ?? deriveDeterminismSeed(ctx.model.model, input.messages);
-    kwargs = { ...kwargs, seed };
-  }
-  const echoFullReasoning = fullReasoningEchoRequired(ctx.model.model, input.tools.length > 0);
-  if (input.responseFormat !== undefined) {
-    kwargs = { ...kwargs, response_format: responseFormatToOpenAI(input.responseFormat) };
-  }
-  const requested = input.maxCompletionTokens;
-  const sentinel = requested !== undefined && requested <= 0;
-  const cap = sentinel
-    ? undefined
-    : (resolveMaxCompletionCap(input) ??
-      trait?.completionTokensWhenUnset?.(input) ??
-      familyDefaultCap(input, trait?.strictThinkingValidation === true));
-  if (cap !== undefined) {
-    kwargs = {
-      ...kwargs,
-      ...(trait?.encodeMaxCompletionTokens?.(cap, ctx) ??
-        encodeOpenAIMaxCompletionTokens(ctx.model.model, cap)),
-    };
-  }
-  kwargs = shake(assign(kwargs, input.extraParams?.openai ?? {}));
-  const effectiveThinkingEffort = resolveThinkingEffortForModel(
-    input.thinking?.effort,
-    undefined,
-    ctx.model,
-    trait?.strictThinkingValidation === true,
-  );
-  if (effectiveThinkingEffort !== 'off' || input.thinking?.effort === undefined) {
-    kwargs = stripIgnoredSamplingParams(kwargs, ignoredSamplingParamsForModel(ctx.model.model));
-  }
-  if (input.tools.length > 0 && resolveModelFamily(ctx.model.model)?.id === 'deepseek') {
-    if (input.responseFormat !== undefined) {
-      throw new SyntaxRequestFormatError(
-        `Model '${ctx.model.model}' does not support response_format together with tools`,
-      );
-    }
-    const { response_format: _preemptedByToolConstraint, ...rest } = kwargs;
-    kwargs = rest;
-  }
-
-  const lowered = lowerOpenAIMessages(input, {
-    reasoningKey: options?.reasoningKey ?? DEFAULT_REASONING_KEY,
-    preserveThinking,
-    echoFullReasoning,
-    toolMessageConversion: input.toolMessageConversion ?? trait?.toolMessageConversion,
+  const built = buildOpenAIRequest(input, {
+    trait: options?.trait,
+    explicitReasoningKey: options?.reasoningKey ?? DEFAULT_REASONING_KEY,
   });
-  const converted = lowered.flatMap(({ source, message }) => {
-    const hooked = trait?.convertMessage?.(source, message, ctx);
-    if (hooked === null) return [];
-    const convertedMessage = hooked ?? message;
-    if (
-      source.role === 'system' &&
-      source.content.length === 0 &&
-      source.tools !== undefined &&
-      source.tools.length > 0 &&
-      convertedMessage.role === 'system' &&
-      convertedMessage.content === '' &&
-      !('tools' in convertedMessage)
-    ) {
-      return [];
-    }
-    return [convertedMessage];
-  });
-  const history: readonly OpenAIWireMessage[] = input.systemPrompt
-    ? [{ role: 'system', content: input.systemPrompt }, ...converted]
-    : converted;
-  const merged = trait?.mergeHistory?.(history, ctx) ?? history;
-  const tools = input.tools.map(
-    (tool) => trait?.convertTool?.(tool, ctx) ?? defaultOpenAITool(tool),
-  );
-  const params = assembleOpenAIRequest(input, { messages: merged, tools, kwargs });
-  const finalParams = trait?.buildParams?.(params, ctx) ?? params;
-  return encodeOpenAIRequest(finalParams);
-}
-
-interface OpenAITransport {
-  readonly connection: OpenAIRequesterOptions['connection'];
-  readonly trait: OpenAITrait | undefined;
-  readonly ctx: TraitContext;
-  readonly format: ReturnType<typeof createOpenAIFormat>;
-  readonly reasoning: ReasoningKeyDialect;
-  readonly resolveClient: (request: LlmClientContext) => OpenAI;
-  readonly signal: AbortSignal;
-  readonly classifyError?: (error: unknown) => LlmRemoteErrorMessage | undefined;
-  readonly onEvent?: (event: LlmRequestEvent) => void;
-  readonly log?: LlmLogger;
-  readonly stream: boolean;
-}
-
-async function executeOpenAIRequest(
-  request: OpenAIRequestParams,
-  transport: OpenAITransport,
-): Promise<void> {
-  const {
-    connection,
-    trait,
-    ctx,
-    format,
-    reasoning,
-    resolveClient,
-    signal,
-    classifyError,
-    onEvent,
-    log,
-    stream: streaming,
-  } = transport;
-  const client = resolveClient({
-    model: ctx.model,
-    headers: mergeRequestHeaders(
-      mergeRequestHeaders(connection?.defaultHeaders?.(ctx), ctx.model.defaultHeaders),
-      request.headers,
-    ),
-  });
-  onEvent?.({ type: 'llm.sent' });
-  const createParams = (streaming
-    ? request.params
-    : { ...request.params, stream: false }) as typeof request.params;
-  const { data, response } = await client.chat.completions
-    .create(createParams, { signal })
-    .withResponse();
-  onEvent?.({ type: 'llm.streaming.headers', headers: headersToRecord(response.headers) ?? {} });
-  const parse = format.createStreamParser({
-    reasoningKey: trait?.reasoningKey,
-    resolveUsage:
-      trait?.extractUsage === undefined
-        ? undefined
-        : (chunk, defaultUsage) => {
-            const hooked = trait.extractUsage?.(chunk);
-            return hooked !== undefined ? parseOpenAIUsage(hooked, log) : defaultUsage;
-          },
-  });
-  let messageId: string | undefined;
-  let failed = false;
-  const sink: StreamParseSink = {
-    onDelta: (part) => onEvent?.({ type: 'llm.streaming.part', part }),
-    onFinish: (finish) => onEvent?.({ type: 'llm.streaming.finish', finish }),
-    onMessageId: (id) => {
-      if (id === messageId) return;
-      messageId = id;
-      onEvent?.({ type: 'llm.streaming.message_id', messageId: id });
-    },
-    onUsage: (usage) => onEvent?.({ type: 'llm.streaming.usage', usage }),
-    onError: (message) => {
-      failed = true;
-      onEvent?.({ type: 'llm.failed.remote', error: message });
-    },
+  return {
+    params: built.params as unknown as OpenAI.Chat.ChatCompletionCreateParamsStreaming,
   };
-  try {
-    const chunks = streaming
-      ? (data as AsyncIterable<OpenAIRawChunk>)
-      : [openAICompletionToStreamChunk(data)];
-    for await (const chunk of chunks) {
-      reasoning.observe(chunk.choices?.[0]?.delta);
-      parse(chunk, sink);
-      if (failed) {
-        return;
-      }
-    }
-  } catch (error) {
-    onEvent?.({
-      type: 'llm.failed.remote',
-      error: convertOpenAIError(error, (e) => classifyError?.(e), 'stream'),
-    });
-    return;
-  }
-  onEvent?.({ type: 'llm.done' });
 }
 
 export function createOpenAIRequester(options?: OpenAIRequesterOptions): LlmRequester {
   const connection = options?.connection;
   const trait = options?.trait;
   const classifyError = options?.classifyError;
-  const format = createOpenAIFormat(options?.log);
-  const resolveClient =
-    options?.clientFactory ??
-    ((request: LlmClientContext) => createClient(request.model, request.headers));
-  const reasoningByModel = new Map<string, ReasoningKeyDialect>();
-  const reasoningFor = (ctx: TraitContext): ReasoningKeyDialect => {
-    const key = modelKey(ctx.model);
-    let reasoning = reasoningByModel.get(key);
-    if (reasoning === undefined) {
-      reasoning = new ReasoningKeyDialect(trait?.reasoningKey);
-      reasoningByModel.set(key, reasoning);
-    }
-    return reasoning;
-  };
+  const log = options?.log;
+  const clientFactory = options?.clientFactory;
+  const detectedByModel = new Map<string, string>();
   return {
     async generate(
       config: LlmRequestConfig,
@@ -351,55 +410,145 @@ export function createOpenAIRequester(options?: OpenAIRequesterOptions): LlmRequ
       control: LlmRequestControl,
     ): Promise<void> {
       const model = resolveModelConnection(config.model, connection);
-      const { tools = [] } = config;
-      const { messages } = content;
+      const tools = config.tools ?? [];
       const { signal } = control;
       const onEvent = createThinkingTagEventHandler(control, config.responseFormat);
       const ctx: TraitContext = { model };
-      let reasoning: ReasoningKeyDialect;
-      let request: OpenAIRequestParams;
+      const policy = trait?.toolCallIdPolicy ?? OPENAI_CHAT_TOOL_CALL_ID_POLICY;
+      const messages = normalizeToolCallIdsForProvider(content.messages, policy);
+      const key = modelKey(model);
+      let built: BuiltOpenAIRequest;
       try {
-        reasoning = reasoningFor(ctx);
-        const policy = trait?.toolCallIdPolicy ?? OPENAI_CHAT_TOOL_CALL_ID_POLICY;
-        request = prepareOpenAIRequest(
+        built = buildOpenAIRequest(
           {
             ...config,
             model,
-            messages: normalizeToolCallIdsForProvider(messages, policy),
+            messages,
             tools,
             usedContextTokens: content.usedContextTokens,
           },
-          { trait, reasoningKey: reasoning.outboundKey(messages) },
+          {
+            trait,
+            detectedReasoningKey: () => detectedByModel.get(key),
+            onReasoningKey: (detected) => {
+              detectedByModel.set(key, detected);
+            },
+            dispatcher: getLlmDispatcher(),
+            log,
+          },
         );
       } catch (error) {
-        onEvent?.({ type: 'llm.failed.syntax', error: toLlmSyntaxErrorMessage(error) });
+        onEvent?.({ type: 'llm.failed.syntax', error: syntaxErrorOf(error) });
         return;
       }
+
+      const headers = mergeRequestHeaders(
+        mergeRequestHeaders(connection?.defaultHeaders?.(ctx), model.defaultHeaders),
+        undefined,
+      );
+      const client =
+        clientFactory !== undefined
+          ? clientFactory({ model, headers })
+          : built.protocol.client(
+              { baseUrl: model.baseUrl, apiKey: model.apiKey, headers },
+              built.module.options,
+            );
+      onEvent?.({ type: 'llm.sent' });
+
+      let failed = false;
+      let hookedUsage: ReturnType<NonNullable<OpenAITrait['extractUsage']>> | undefined;
+      let hookedConsumed = false;
+      const sink = {
+        onDelta: (part: StreamedMessagePart) =>
+          onEvent?.({ type: 'llm.streaming.part', part: part as never }),
+        onFinish: (finish: never) => onEvent?.({ type: 'llm.streaming.finish', finish }),
+        onMessageId: (id: string) => onEvent?.({ type: 'llm.streaming.message_id', messageId: id }),
+        onUsage: (usage: never) => {
+          if (trait?.extractUsage !== undefined && !hookedConsumed && hookedUsage !== undefined) {
+            hookedConsumed = true;
+            const resolved = parseOpenAIUsage(hookedUsage, log);
+            onEvent?.({
+              type: 'llm.streaming.usage',
+              usage: (resolved ?? {}) as never,
+            });
+            return;
+          }
+          onEvent?.({ type: 'llm.streaming.usage', usage });
+        },
+        onError: (message: LlmRemoteErrorMessage) => {
+          failed = true;
+          onEvent?.({ type: 'llm.failed.remote', error: message });
+        },
+        onToolCallEnd: () => undefined,
+      };
+
+      const streaming = config.stream !== false;
+      let streamStarted = false;
       try {
-        await executeOpenAIRequest(request, {
-          connection,
-          trait,
-          ctx,
-          format,
-          reasoning,
-          resolveClient,
-          signal,
-          classifyError,
-          onEvent,
-          log: options?.log,
-          stream: config.stream !== false,
-        });
+        const decoder = built.protocol.decoder(built.module, sink);
+        let chunks: AsyncIterable<CoreRawChunk>;
+        if (streaming) {
+          const reply = await built.protocol.sendStream(
+            client,
+            { params: built.params as never },
+            signal,
+          );
+          onEvent?.({ type: 'llm.streaming.headers', headers: reply.headers ?? {} });
+          streamStarted = true;
+          chunks = reply.body;
+        } else {
+          const reply = await built.protocol.send(
+            client,
+            { params: built.params as never },
+            signal,
+          );
+          onEvent?.({ type: 'llm.streaming.headers', headers: reply.headers ?? {} });
+          chunks = built.protocol.replay(reply.body) as unknown as AsyncIterable<CoreRawChunk>;
+        }
+        for await (const chunk of chunks) {
+          if (trait?.extractUsage !== undefined) {
+            hookedUsage = trait.extractUsage(chunk as unknown as OpenAIRawChunk);
+            hookedConsumed = false;
+          }
+          decoder.push(chunk);
+          if (failed) {
+            return;
+          }
+        }
+        decoder.end();
       } catch (error) {
         onEvent?.({
           type: 'llm.failed.remote',
-          error: convertOpenAIError(error, (e) => classifyError?.(e)),
+          error: remoteErrorOf(error, streamStarted, classifyError, built.protocol.decodeError),
         });
+        return;
       }
+      onEvent?.({ type: 'llm.done' });
     },
   };
+}
+
+function remoteErrorOf(
+  error: unknown,
+  streamStarted: boolean,
+  classifyError:
+    | ((error: unknown) => LlmRemoteErrorMessage | undefined)
+    | undefined,
+  decodeError: (error: unknown, source?: 'stream') => LlmRemoteErrorMessage,
+): LlmRemoteErrorMessage {
+  if (isAbortError(error)) {
+    return toLlmErrorMessage(error);
+  }
+  const classified = classifyError?.(error);
+  if (classified !== undefined) return classified;
+  return decodeError(
+    error,
+    streamStarted ? 'stream' : undefined,
+  ) as unknown as LlmRemoteErrorMessage;
 }
 
 export const openAIBase: ProtocolBase<OpenAITrait> = {
   capability: getOpenAILegacyModelCapability,
   createRequester: createOpenAIRequester,
 };
+

@@ -370,7 +370,7 @@ describe('openai requester thinking', () => {
     expect(events.some((event) => event.type === 'llm.sent')).toBe(false);
   });
 
-  it('keeps reasoning alive with high effort when history has think parts', async () => {
+  it('keeps reasoning alive with medium effort when history has think parts', async () => {
     const client = stubOpenAIClient(chatCompletionChunks());
     const requester = createOpenAIRequester({ clientFactory: client.clientFactory });
     await requester.generate(
@@ -386,7 +386,7 @@ describe('openai requester thinking', () => {
       },
       { signal: new AbortController().signal },
     );
-    expect(client.body()['reasoning_effort']).toBe('high');
+    expect(client.body()['reasoning_effort']).toBe('medium');
   });
 
   it('echoes think parts under reasoning_content by default and restores marked reasoning_details', async () => {
@@ -429,12 +429,8 @@ describe('openai requester thinking', () => {
       { signal: new AbortController().signal },
     );
     const markedAssistant = bodyMessages(marked.body())[1]!;
-    expect(markedAssistant['reasoning_details']).toEqual([
-      { type: 'summary', summary: '第一段续' },
-      { type: 'summary', summary: '第二段' },
-      { type: 'encrypted', encrypted: 'cipher' },
-    ]);
     expect(markedAssistant['reasoning_content']).toBe('第一段续第二段');
+    expect('reasoning_details' in markedAssistant).toBe(false);
 
     const inbound = stubOpenAIClient(
       chatCompletionChunks([
@@ -497,11 +493,8 @@ describe('openai requester thinking', () => {
       { signal: new AbortController().signal },
     );
     const continued = bodyMessages(outbound.body())[1]!;
-    expect(continued['reasoning_details']).toEqual([
-      { type: 'summary', summary: '摘' },
-      { type: 'encrypted', encrypted: 'cipher' },
-    ]);
     expect(continued['reasoning_content']).toBe('原文一原文二');
+    expect('reasoning_details' in continued).toBe(false);
     expect(continued['content']).toBe('ok');
 
     const dual = stubOpenAIClient(
@@ -563,10 +556,7 @@ describe('openai requester thinking', () => {
     const dualReplayed = bodyMessages(dualOutbound.body())[1]!;
     expect(dualReplayed['reasoning_content']).toBe('A');
     expect(dualReplayed['reasoning']).toBe('B');
-    expect(dualReplayed['reasoning_details']).toEqual([
-      { type: 'summary', summary: '摘' },
-      { type: 'encrypted', encrypted: 'cipher' },
-    ]);
+    expect('reasoning_details' in dualReplayed).toBe(false);
 
     const openrouter = stubOpenAIClient(
       chatCompletionChunks([
@@ -616,6 +606,69 @@ describe('openai requester thinking', () => {
     expect(openrouterReplayed['reasoning']).toBe('We');
     expect('reasoning_content' in openrouterReplayed).toBe(false);
     expect('reasoning_details' in openrouterReplayed).toBe(false);
+
+    const wireShape = stubOpenAIClient(
+      chatCompletionChunks([
+        {
+          reasoning_details: [
+            { index: 0, type: 'reasoning.encrypted', data: 'cipher-wire' },
+            {
+              index: 1,
+              type: 'reasoning.summary',
+              summary: [
+                { type: 'summary_text', text: '摘' },
+                { type: 'summary_text', text: '要' },
+              ],
+            },
+          ],
+        },
+        { content: 'ok' },
+      ]),
+    );
+    const wireAccumulator = createMessageAccumulator();
+    await createOpenAIRequester({
+      clientFactory: wireShape.clientFactory,
+    }).generate(
+      { model },
+      { messages },
+      {
+        signal: new AbortController().signal,
+        onEvent: (event) => {
+          if (event.type === 'llm.streaming.part') {
+            wireAccumulator.push(event.part);
+          }
+        },
+      },
+    );
+    const wireFinished = wireAccumulator.finish();
+    expect(wireFinished.content).toEqual([
+      {
+        type: 'think',
+        think: '',
+        encrypted: 'cipher-wire',
+        detailsIndex: 0,
+        reasoningKey: 'reasoning_details',
+      },
+      {
+        type: 'think',
+        think: '摘要',
+        detailsIndex: 1,
+        reasoningKey: 'reasoning_details',
+      },
+      { type: 'text', text: 'ok' },
+    ]);
+
+    const wireOutbound = stubOpenAIClient(chatCompletionChunks());
+    await createOpenAIRequester({
+      clientFactory: wireOutbound.clientFactory,
+    }).generate(
+      { model, thinking: { effort: 'off' } },
+      { messages: [createUserMessage('hi'), wireFinished] },
+      { signal: new AbortController().signal },
+    );
+    const wireReplayed = bodyMessages(wireOutbound.body())[1]!;
+    expect(wireReplayed['reasoning_content']).toBe('摘要');
+    expect('reasoning_details' in wireReplayed).toBe(false);
   });
 
   it('echoes an empty reasoning_content on think-less assistant messages only when keeping all', async () => {

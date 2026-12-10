@@ -309,6 +309,12 @@ export function createDecoder(
         const reasoningDetails =
           reasoningKey === undefined ? extractReasoningDetails(delta) : undefined;
         const reasoningStrings = extractReasoningStrings(delta);
+        if (reasoningKey !== undefined && !reasoningStrings.some((r) => r.key === reasoningKey)) {
+          const explicit = (delta as Record<string, unknown>)[reasoningKey];
+          if (typeof explicit === 'string') {
+            reasoningStrings.unshift({ key: reasoningKey, value: explicit });
+          }
+        }
         const detected = reasoningStrings[0];
         if (reasoningKey === undefined && detected !== undefined) {
           onReasoningKey?.(detected.key);

@@ -11,6 +11,7 @@ export interface ModelCapability {
   readonly audio_in?: boolean;
   readonly thinking?: boolean;
   readonly tool_use?: boolean;
+  readonly pdf_in?: boolean;
   readonly dynamically_loaded_tools?: boolean;
 }
 

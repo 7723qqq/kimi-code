@@ -36,6 +36,8 @@ export { openAIModelLegality, resolveOpenAIReasoningKey } from './legalize';
 
 export interface OpenAIOptions {
   readonly extras?: OpenAIExtraParams;
+  readonly echoFullReasoning?: boolean;
+  readonly preserveThinking?: boolean;
   readonly reasoningKey?: string;
   readonly detectedReasoningKey?: string | (() => string | undefined);
   readonly onReasoningKey?: (reasoningKey: string) => void;

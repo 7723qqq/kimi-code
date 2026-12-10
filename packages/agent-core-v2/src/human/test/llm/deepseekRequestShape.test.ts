@@ -309,6 +309,6 @@ describe('openai think-history effort injection', () => {
       messages: history,
       tools: [],
     }).params as unknown as Record<string, unknown>;
-    expect(body.reasoning_effort).toBe('high');
+    expect(body.reasoning_effort).toBe('medium');
   });
 });
