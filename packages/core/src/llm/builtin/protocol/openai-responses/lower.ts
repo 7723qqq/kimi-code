@@ -231,7 +231,7 @@ export function lowerMessage(message: Message, module: OpenAIResponsesModule): N
       if (part.type === 'think') {
         flushPendingParts();
         const groupItemId = partMetaString(part, 'itemId');
-        const encryptedValue = part.encrypted;
+        let encryptedValue = part.encrypted;
         const summaries: { type: 'summary_text'; text: string }[] = [];
         if (part.think.length > 0) summaries.push({ type: 'summary_text', text: part.think });
         i += 1;
@@ -240,11 +240,22 @@ export function lowerMessage(message: Message, module: OpenAIResponsesModule): N
           if (nextPart === undefined) break;
           if (nextPart.type !== 'think') break;
           const nextItemId = partMetaString(nextPart, 'itemId');
+          if (
+            nextItemId === undefined &&
+            nextPart.think.length === 0 &&
+            nextPart.encrypted === undefined
+          ) {
+            i += 1;
+            continue;
+          }
           const sameGroup =
             groupItemId !== undefined
               ? nextItemId === groupItemId
               : nextItemId === undefined && nextPart.encrypted === encryptedValue;
           if (!sameGroup) break;
+          if (encryptedValue === undefined && nextPart.encrypted !== undefined) {
+            encryptedValue = nextPart.encrypted;
+          }
           if (nextPart.think.length > 0) {
             summaries.push({ type: 'summary_text', text: nextPart.think });
           }
@@ -327,6 +338,23 @@ function defaultTool(tool: ToolDescription): Record<string, unknown> {
   };
 }
 
+function dedupeItemIds(items: readonly NativeMessage[]): NativeMessage[] {
+  const seen = new Set<string>();
+  return items.map((item) => {
+    const id = (item as unknown as { readonly id?: unknown }).id;
+    if (typeof id !== 'string' || id.length === 0) return item;
+    if (!seen.has(id)) {
+      seen.add(id);
+      return item;
+    }
+    const copy: Record<string, unknown> = {
+      ...(item as unknown as Record<string, unknown>),
+    };
+    delete copy['id'];
+    return copy as unknown as NativeMessage;
+  });
+}
+
 function flatten(
   native: NativeModule<NativeMessage, NativeTool, OpenAIResponsesParams>,
   module: OpenAIResponsesModule,
@@ -335,7 +363,7 @@ function flatten(
     {
       model: module.model.spec.name,
       instructions: native.system ? native.system : undefined,
-      input: native.messages,
+      input: dedupeItemIds(native.messages),
       tools: native.tools.length === 0 ? undefined : native.tools,
       store: false,
       ...native.params,

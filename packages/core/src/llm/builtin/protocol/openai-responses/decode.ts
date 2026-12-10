@@ -770,9 +770,18 @@ export function createDecoder(sink: DecodeSink): Decoder<RawChunk> {
         }
         return;
       }
-      case 'response.reasoning_summary_part.added':
-        sink.onDelta({ type: 'think', think: '' });
+      case 'response.reasoning_summary_part.added': {
+        const outputIndex = readNumberField(event, 'output_index');
+        const indexed =
+          outputIndex === undefined ? undefined : messageMetaByIndex.get(outputIndex);
+        const itemId = readStringField(event, 'item_id') ?? indexed?.itemId;
+        sink.onDelta({
+          type: 'think',
+          think: '',
+          ...(itemId === undefined ? {} : { meta: { itemId } }),
+        });
         return;
+      }
       case 'response.reasoning_summary_text.delta': {
         const deltaText = requireStringField(event, 'delta', type);
         appendChannelText(

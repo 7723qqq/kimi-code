@@ -1,4 +1,5 @@
 import doneReconciliation from './done-reconciliation';
+import reasoningSummaryParts from './reasoning-summary-parts';
 import doneOnlyFunctionCall from './done-only-function-call';
 import argumentsBeforeAdded from './arguments-before-added';
 import functionCallFragments from './function-call-fragments';
@@ -11,6 +12,7 @@ import textAndReasoning from './text-and-reasoning';
 
 export const openAIResponsesDecodeFixtures = [
   doneReconciliation,
+  reasoningSummaryParts,
   messagePhaseAndIds,
   textAndReasoning,
   functionCallFragments,
