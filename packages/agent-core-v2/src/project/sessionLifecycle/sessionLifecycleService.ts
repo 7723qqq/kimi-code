@@ -87,7 +87,7 @@ import { drainSessionMetadataWrites, encodeSessionMeta, toEpochMs } from "#/sess
 import { AGENT_WIRE_RECORD_KEY, assertWireRecordsReaderVersion, createWireMetadataRecord, type WireRecord } from "#/wire/record";
 import { IExplicitAgentProfileLoader } from "#/project/projectAgentProfileLoader/explicitAgentProfileLoader";
 import { IExtraAgentProfileLoader } from "#/project/projectAgentProfileLoader/extraAgentProfileLoader";
-import { assertForkTurnIndex, sliceMainRecordsAtTurn, sliceMainRecordsForRunningFork, sliceRecordsBeforePendingWork, sliceSubagentRecordsAtTime } from "./internal/forkTurnSlice";
+import { assertForkTurnIndex, sliceMainRecordsAtTurn, sliceMainRecordsForRunningFork, sliceRecordsBeforePendingWork, sliceSubagentRecordsAtTime } from "#/wire/forkTurnSlice";
 import { type CreateChildSessionOptions, type CreateSessionOptions, type ForkSessionOptions, type MoveSessionOptions, type ResumeSessionOptions, type SessionArchivedEvent, type SessionClosedEvent, type SessionCloseReason, type SessionCreatedEvent, type SessionCreateSource, type SessionForkedEvent, type SessionWillCloseEvent, type SessionWillCreateEvent, ISessionLifecycleService } from "./sessionLifecycle";
 
 type MaterializeSessionOptions = Omit<CreateSessionOptions, 'sessionId'> & {

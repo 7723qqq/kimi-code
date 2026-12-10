@@ -642,7 +642,7 @@ export * from '#/project/sessionLifecycle/sessionLifecycle';
 export * from '#/project/sessionLifecycle/sessionLifecycleEvents';
 export * from '#/project/sessionLifecycle/sessionLifecycleService';
 export * from '#/project/sessionLifecycle/coldSessionArchive';
-export { sliceMainRecordsAtTurn } from '#/project/sessionLifecycle/internal/forkTurnSlice';
+export { sliceMainRecordsAtTurn } from '#/wire/forkTurnSlice';
 export * from '#/project/sessionLifecycle/internal/addressing';
 import '#/app/workflow/tools/workflow';
 import '#/app/sessionExport/errors';

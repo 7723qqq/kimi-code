@@ -4,7 +4,7 @@ import {
   sliceMainRecordsAtTurn,
   sliceMainRecordsForRunningFork,
   sliceRecordsBeforePendingWork,
-} from '#/project/sessionLifecycle/internal/forkTurnSlice';
+} from '#/wire/forkTurnSlice';
 import type { WireRecord } from '#/wire/record';
 
 function userTurnRecord(text: string, time: number): WireRecord {
