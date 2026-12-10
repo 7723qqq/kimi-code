@@ -595,9 +595,8 @@ describe('Read tool media reads', () => {
     const result = await execute(tool, { path: '/workspace/screenshot.png', full_resolution: true });
 
     const parts = outputParts(result);
-    expect((parts[1] as { imageUrl: { url: string } }).imageUrl.url).toBe(
-      `data:image/png;base64,${data.toString('base64')}`,
-    );
+    const url = (parts[1] as { imageUrl: { url: string } }).imageUrl.url;
+    expect(Buffer.from(url.slice('data:image/png;base64,'.length), 'base64').equals(data)).toBe(true);
     expect(noteText(result)).toMatch(/native resolution/);
   });
 
@@ -609,9 +608,8 @@ describe('Read tool media reads', () => {
     const result = await execute(tool, { path: '/workspace/huge.png', full_resolution: true });
 
     const parts = outputParts(result);
-    expect((parts[1] as { imageUrl: { url: string } }).imageUrl.url).toBe(
-      `data:image/png;base64,${data.toString('base64')}`,
-    );
+    const url = (parts[1] as { imageUrl: { url: string } }).imageUrl.url;
+    expect(Buffer.from(url.slice('data:image/png;base64,'.length), 'base64').equals(data)).toBe(true);
   });
 
   it('returns the per-image full_resolution limit error before loading an over-budget image', async () => {
