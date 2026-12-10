@@ -2227,7 +2227,10 @@ describe('FileSessionIndex (read model)', () => {
     const page = await second.listRecent({ workspaceIds: [workspaceId] });
     expect(page.items.map((s) => s.id)).toEqual(['c', 'b', 'a']);
 
-    if (disposeHost !== undefined) await disposeHost();
+    const disposeSecond: () => Promise<void> = async () => {
+      await disposeHost?.();
+    };
+    await disposeSecond();
     disposeHost = undefined;
     await drainSessionIndexMirror();
     await drainQueryStoreDisposals();
