@@ -7,7 +7,7 @@ import { KIMI_CODE_PROVIDER_NAME, KimiOAuthToolkit } from "@moonshot-ai/kimi-cod
 import { ScopeActivation, _clearScopedRegistryForTests, registerScopedService } from "#/_base/di/scope";
 import { createScopedTestHost, SILENT_TEST_LOGGER, stubPair, type ScopedTestHost } from "#/_base/di/test";
 import { ILogService } from "#/_base/log/log";
-import { IBootstrapService } from "#/app/bootstrap/bootstrap";
+import { IBootstrapService, type HostArgsInput } from "#/app/bootstrap/bootstrap";
 import { IManagedPolicyService } from "#/app/managedPolicy/managedPolicy";
 import type { FetchLike } from "#/_base/utils/fetchLike";
 import { pluginAvailabilitySourceKey } from "#/app/plugin/availability";
@@ -32,15 +32,18 @@ import { createZipFromDir } from "./zip-helper";
 let readInstalled: Mock<typeof pluginStore.readInstalled>;
 let writeInstalled: Mock<typeof pluginStore.writeInstalled>;
 
+
+
 function makeHost(
   homeDir: string,
   providers = stubProviderService(),
   env: NodeJS.ProcessEnv = {},
   telemetry: ITelemetryService = noopTelemetryService,
   log: ILogService = SILENT_TEST_LOGGER,
+  args: HostArgsInput = {},
 ): ScopedTestHost {
   return createScopedTestHost([
-    stubPair(IBootstrapService, stubBootstrap(homeDir, env)),
+    stubPair(IBootstrapService, stubBootstrap(homeDir, env, args)),
     stubPair(IManagedPolicyService, stubManagedPolicyService()),
     stubPair(IProviderService, providers),
     stubPair(IRegionService, {
@@ -1546,6 +1549,81 @@ describe('PluginService (plugin boundary)', () => {
             KIMI_CODE_BASE_URL: 'https://env.example.test',
             KIMI_CODE_OAUTH_HOST: 'https://legacy.example.test',
           }),
+        }),
+      );
+    } finally {
+      host.dispose();
+    }
+  });
+
+  it('passes the host identity headers to stdio plugin MCP servers as KIMI_MSH_* env', async () => {
+    const home = await makeHome();
+    await writeValidInstalledFile(home);
+    const host = makeHost(home, stubProviderService(), {}, noopTelemetryService, SILENT_TEST_LOGGER, {
+      requestHeaders: {
+        'User-Agent': 'kimi-code-desktop/1.6.0',
+        'X-Msh-Platform': 'kimi_code_desktop',
+        'X-Msh-Version': '1.6.0',
+        'X-Msh-Device-Name': 'devbox',
+        'X-Msh-Device-Model': 'macOS 15.0 arm64',
+        'X-Msh-Os-Version': '15.0',
+        'X-Msh-Device-Id': 'device-1',
+      },
+    });
+    try {
+      const svc = host.app.accessor.get(IPluginService);
+      const pluginRoot = await makePluginDir('demo', {
+        mcpServers: {
+          finance: { command: 'finance-mcp' },
+          docs: { url: 'https://example.test/mcp' },
+        },
+      });
+      createdDirs.push(pluginRoot);
+      await svc.installPlugin({ source: pluginRoot });
+
+      const servers = await svc.enabledMcpServers();
+      expect(servers['plugin-demo:finance']).toEqual(
+        expect.objectContaining({
+          env: expect.objectContaining({
+            KIMI_MSH_PLATFORM: 'kimi_code_desktop',
+            KIMI_MSH_VERSION: '1.6.0',
+            KIMI_MSH_DEVICE_NAME: 'devbox',
+            KIMI_MSH_DEVICE_MODEL: 'macOS 15.0 arm64',
+            KIMI_MSH_OS_VERSION: '15.0',
+            KIMI_MSH_DEVICE_ID: 'device-1',
+          }),
+        }),
+      );
+      expect(JSON.stringify(servers['plugin-demo:finance'])).not.toContain('kimi-code-desktop/1.6.0');
+      expect(JSON.stringify(servers['plugin-demo:docs'])).not.toContain('KIMI_MSH_');
+    } finally {
+      host.dispose();
+    }
+  });
+
+  it('prefers explicit KIMI_MSH_* env over the host identity headers', async () => {
+    const home = await makeHome();
+    await writeValidInstalledFile(home);
+    const host = makeHost(
+      home,
+      stubProviderService(),
+      { KIMI_MSH_PLATFORM: 'custom_platform' },
+      noopTelemetryService,
+      SILENT_TEST_LOGGER,
+      { requestHeaders: { 'X-Msh-Platform': 'kimi_code_cli', 'X-Msh-Version': '2.9.0' } },
+    );
+    try {
+      const svc = host.app.accessor.get(IPluginService);
+      const pluginRoot = await makePluginDir('demo', {
+        mcpServers: { finance: { command: 'finance-mcp' } },
+      });
+      createdDirs.push(pluginRoot);
+      await svc.installPlugin({ source: pluginRoot });
+
+      const servers = await svc.enabledMcpServers();
+      expect(servers['plugin-demo:finance']).toEqual(
+        expect.objectContaining({
+          env: expect.objectContaining({ KIMI_MSH_PLATFORM: 'custom_platform', KIMI_MSH_VERSION: '2.9.0' }),
         }),
       );
     } finally {
