@@ -1,6 +1,7 @@
 import {
   hasPassthrough,
   isVacuousContentPart,
+  TOOL_LIFECYCLE_PART_KIND,
   type ContentPart,
   type Message,
   type ToolMessage,
@@ -19,6 +20,7 @@ function isBlankText(
   passthroughKey?: string | null,
 ): boolean {
   if (part.type !== 'text') return false;
+  if (part.meta?.['kind'] === TOOL_LIFECYCLE_PART_KIND) return false;
   const signedByPassthrough = passthroughKey === null
     ? false
     : hasPassthrough(part.passthrough, passthroughKey);
