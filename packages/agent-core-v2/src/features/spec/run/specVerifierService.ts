@@ -165,6 +165,30 @@ function trackedSignature(status: FsGitStatusResponse): string {
 }
 
 function withCoverage(verdict: RawVerdict, spec: SpecVerificationRequest['spec']): RawVerdict {
+  const requirementIds = idsFromMarkdown(spec.files['requirements.md'] ?? '', 'R');
+  const taskIds = idsFromMarkdown(spec.files['tasks.md'] ?? '', 'T');
+  if (requirementIds.length === 0 || taskIds.length === 0) {
+    const defects = [
+      ...(requirementIds.length === 0 ? ['no requirement ids detected in requirements.md'] : []),
+      ...(taskIds.length === 0 ? ['no task ids detected in tasks.md'] : []),
+    ];
+    const defectText = defects.join('; ');
+    const fix = 'add ## R1-style requirement headings and ### T task headings before approval';
+    return {
+      ...verdict,
+      ok: false,
+      specDefect: true,
+      reason:
+        verdict.reason.trim().length > 0
+          ? `${verdict.reason} (spec defect: ${defectText}; ${fix})`
+          : `spec defect: ${defectText}; ${fix}`,
+      unverifiable: [
+        ...verdict.unverifiable,
+        'no verifiable criteria detected in spec documents',
+        ...defects,
+      ],
+    };
+  }
   const missing = [
     ...missingIds(spec.files['requirements.md'] ?? '', 'R', verdict.requirements),
     ...missingIds(spec.files['tasks.md'] ?? '', 'T', verdict.tasks),

@@ -95,8 +95,8 @@ export class AgentSpecRunService extends Service implements IAgentSpecRunService
               reason: 'fork',
             }),
           )
-          .then(() => {
-            this.spec.exit();
+          .then(async () => {
+            await this.spec.exit();
             return true;
           })
           .catch(() => {});
@@ -196,7 +196,7 @@ export class AgentSpecRunService extends Service implements IAgentSpecRunService
     await this.dispatcher.dispatch(
       new SpecRunBlocked({ agentId: this.scope.agentId, id: state.specId, kind, reason }),
     );
-    this.spec.exit();
+    await this.spec.exit();
   }
 
   async complete(reason: string): Promise<void> {
@@ -205,7 +205,7 @@ export class AgentSpecRunService extends Service implements IAgentSpecRunService
     await this.dispatcher.dispatch(
       new SpecRunCompleted({ agentId: this.scope.agentId, id: state.specId, reason }),
     );
-    this.spec.exit();
+    await this.spec.exit();
   }
 
   async submitForReview(acceptanceReport: string, signal?: AbortSignal): Promise<SpecSubmitResult> {
@@ -309,7 +309,7 @@ export class AgentSpecRunService extends Service implements IAgentSpecRunService
       await this.complete(result.reason);
       return {
         ok: true,
-        output: `Spec verification passed. Write a concise final summary for the user; do not call SpecSubmitForReview again.`,
+        output: `Spec verification passed (round ${String(round)}). Write a concise final summary for the user; do not call SpecSubmitForReview again.`,
       };
     }
     if (maxRounds > 0 && round >= maxRounds) {
@@ -319,7 +319,7 @@ export class AgentSpecRunService extends Service implements IAgentSpecRunService
         output: `Spec verification failed; round budget exhausted (${String(maxRounds)}).`,
       };
     }
-    return { ok: false, output: formatFailure(result) };
+    return { ok: false, output: formatFailure(result, round) };
   }
 }
 
@@ -329,12 +329,18 @@ function taskIds(tasks: string): readonly string[] {
     .filter((id): id is string => id !== undefined);
 }
 
-function formatFailure(result: {
-  readonly reason: string;
-  readonly items: readonly { readonly id: string; readonly ok: boolean; readonly evidence: string; readonly missing?: string }[];
-  readonly unverifiable: readonly string[];
-}): string {
-  const lines = [`Spec verification failed: ${result.reason}`];
+function formatFailure(
+  result: {
+    readonly reason: string;
+    readonly items: readonly { readonly id: string; readonly ok: boolean; readonly evidence: string; readonly missing?: string }[];
+    readonly unverifiable: readonly string[];
+  },
+  round: number,
+): string {
+  const passed = result.items.filter((item) => item.ok).length;
+  const lines = [
+    `Spec verification failed (round ${String(round)}): ${String(passed)}/${String(result.items.length)} items passed, ${String(result.unverifiable.length)} unverifiable — ${result.reason}`,
+  ];
   for (const item of result.items) {
     if (item.ok) continue;
     lines.push(`- ${item.id}: ${item.missing ?? item.evidence}`);

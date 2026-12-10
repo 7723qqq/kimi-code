@@ -600,7 +600,7 @@ describe('preflight failures', () => {
   it('summarizes a failed spec verification instead of dumping the full reason', () => {
     const renderer = pickResultRenderer('SpecSubmitForReview');
     const output = [
-      'Spec verification failed: two checks missing',
+      'Spec verification failed (round 2): 0/2 items passed, 1 unverifiable — two checks missing',
       '- T1: counts mismatch',
       '- unverifiable: no requirement ids detected',
       '- T9: extra',
@@ -610,7 +610,7 @@ describe('preflight failures', () => {
     ].join('\n');
     const out = strip(joinRender(renderer(call('SpecSubmitForReview'), result(output, true), ctx)));
 
-    expect(out).toContain('Spec verification failed: two checks missing');
+    expect(out).toContain('Spec verification failed (round 2): 0/2 items passed');
     expect(out).toContain('- T1: counts mismatch');
     expect(out).toContain('- unverifiable: no requirement ids detected');
     expect(out).not.toContain('sixth item hidden');
@@ -635,7 +635,7 @@ describe('preflight failures', () => {
       joinRender(
         renderer(
           call('SpecSubmitForReview'),
-          result('Spec verification passed. Write a concise final summary for the user.'),
+          result('Spec verification passed (round 1). Write a concise final summary for the user.'),
           ctx,
         ),
       ),
@@ -657,7 +657,7 @@ describe('preflight failures', () => {
         renderer(
           call('UpdateGoal', { status: 'complete' }),
           result(
-            'Goal completion rejected by the independent judge: criterion X unmet\nGoal condition: X\nContinue working toward the condition.',
+            'Goal completion rejected by the independent judge (turn 3): criterion X unmet\nGoal condition: X\nContinue working toward the condition.',
           ),
           ctx,
         ),

@@ -18,14 +18,18 @@ export const specSubmitResultRenderer: ResultRenderer = (toolCall, result, ctx) 
   }
   const lines = output.split('\n');
   const headline = lines.find((line) => line.trim().length > 0) ?? '';
+  const iteration = headline.startsWith(`${FAILED_PREFIX} (round `);
   const reason = headline.startsWith(FAILED_PREFIX)
     ? headline.slice(FAILED_PREFIX.length).replace(/^[:：]\s*/, '').trim()
     : headline.trim();
   const title = t('tui.messages.toolCall.specVerifyFailed');
-  const headlineText =
-    reason.length > 0 ? `${title}: ${truncateOneLine(reason, 120)}` : title;
+  const headlineText = iteration
+    ? truncateOneLine(headline, 160)
+    : reason.length > 0
+      ? `${title}: ${truncateOneLine(reason, 120)}`
+      : title;
   const components: Component[] = [
-    new Text(currentTheme.fg('error', `  ${headlineText}`), 0, 0),
+    new Text(currentTheme.fg(iteration ? 'warning' : 'error', `  ${headlineText}`), 0, 0),
   ];
   const items = lines.filter((line) => line.startsWith('- ')).slice(0, MAX_ITEMS);
   for (const item of items) {

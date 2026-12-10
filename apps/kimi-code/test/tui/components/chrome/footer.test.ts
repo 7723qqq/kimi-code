@@ -355,6 +355,14 @@ describe('FooterComponent', () => {
     expect(runningLine).toContain('spec-goal:verifying 2');
     expect(runningLine).not.toContain('spec:implement');
 
+    const implementing = new FooterComponent({
+      ...appState,
+      specMode: true,
+      specStage: 'implement',
+      specGoal: { phase: 'implementing', round: 3 },
+    });
+    expect(stripAnsi(lineAt(implementing.render(160), 0))).toContain('spec-goal:implementing 3');
+
     const authoring = new FooterComponent({ ...appState, specMode: true, specStage: 'tasks' });
     expect(stripAnsi(lineAt(authoring.render(160), 0))).toContain('spec:tasks');
   });

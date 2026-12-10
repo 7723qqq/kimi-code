@@ -700,7 +700,7 @@ export class FooterComponent implements Component {
     if (state.specMode) {
       const goal = state.specGoal;
       if (goal !== undefined) {
-        const round = goal.phase === 'verifying' ? ` ${String(goal.round)}` : '';
+        const round = goal.round > 0 ? ` ${String(goal.round)}` : '';
         modes.push(
           chalk.hex(colors.accent).bold(`spec-goal:${goal.phase}${round}`),
         );

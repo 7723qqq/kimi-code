@@ -78,7 +78,7 @@ export class UpdateGoalTool implements IUpdateGoalTool {
             }
             return {
               output:
-                `Goal completion rejected by the independent judge: ${verdict.reason}\n` +
+                `Goal completion rejected by the independent judge (turn ${String(goalAtExecution.turnsUsed)}): ${verdict.reason}\n` +
                 `Goal condition: ${goalAtExecution.completionCriterion?.trim() || goalAtExecution.objective}\n` +
                 'Continue working toward the condition. Do not ask the user whether to continue.',
             };

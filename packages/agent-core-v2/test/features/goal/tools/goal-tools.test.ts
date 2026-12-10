@@ -308,7 +308,7 @@ describe('goal tools', () => {
 
     expect(result.stopTurn).toBeUndefined();
     expect(result.output).toContain(
-      'Goal completion rejected by the independent judge: the tests were never run',
+      'Goal completion rejected by the independent judge (turn 0): the tests were never run',
     );
     expect(result.output).toContain('Goal condition: ship it');
     expect(result.output).toContain('Do not ask the user whether to continue.');
