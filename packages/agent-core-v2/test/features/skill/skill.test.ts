@@ -17,11 +17,8 @@ import type { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog
 import { AgentSkillService, IAgentSkillService } from '#/features/skill/skillService';
 import {
   ISkillTool,
-  MAX_SKILL_QUERY_DEPTH,
-  NestedSkillTooDeepError,
   SkillToolInputSchema,
 } from '#/features/skill/tools/skill';
-import { SkillTool } from '#/features/skill/tools/skillTool';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import type { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
@@ -148,13 +145,8 @@ describe('SkillTool', () => {
     };
   }
 
-  function makeTool(depth?: number): SkillTool {
-    const tool = ctx.get(ISkillTool) as SkillTool;
-    return depth === undefined ? tool : tool.withInitialQueryDepth(depth);
-  }
-
   it('exposes metadata and schema for model-invoked skills', () => {
-    const tool = makeTool();
+    const tool = ctx.get(ISkillTool);
 
     expect(tool.name).toBe('Skill');
     expect(tool.parameters).toMatchObject({
@@ -179,7 +171,7 @@ describe('SkillTool', () => {
     );
 
     const result = await executeTool(
-      makeTool(),
+      ctx.get(ISkillTool),
       toolContext({ skill: 'rename-session', args: 'Tokenizer Myths' }),
     );
     const part = result.delivery?.message.content[0];
@@ -193,7 +185,7 @@ describe('SkillTool', () => {
   });
 
   it('returns a tool error when the skill is unknown', async () => {
-    const result = await executeTool(makeTool(), toolContext({ skill: 'missing' }));
+    const result = await executeTool(ctx.get(ISkillTool), toolContext({ skill: 'missing' }));
 
     expect(result).toMatchObject({
       isError: true,
@@ -204,7 +196,7 @@ describe('SkillTool', () => {
   it('rejects skills that disable model invocation', async () => {
     skills.register(stubSkill('private', { metadata: { disableModelInvocation: true } }));
 
-    const result = await executeTool(makeTool(), toolContext({ skill: 'private' }));
+    const result = await executeTool(ctx.get(ISkillTool), toolContext({ skill: 'private' }));
 
     expect(result).toMatchObject({
       isError: true,
@@ -215,7 +207,7 @@ describe('SkillTool', () => {
   it('rejects non-inline skill types in the current v1 runtime', async () => {
     skills.register(stubSkill('flow-only', { metadata: { type: 'flow' } }));
 
-    const result = await executeTool(makeTool(), toolContext({ skill: 'flow-only' }));
+    const result = await executeTool(ctx.get(ISkillTool), toolContext({ skill: 'flow-only' }));
 
     expect(result).toMatchObject({
       isError: true,
@@ -230,7 +222,7 @@ describe('SkillTool', () => {
     skills.register(stubSkill('oversized', { content: skillContent }));
 
     const result = await executeTool(
-      makeTool(),
+      ctx.get(ISkillTool),
       toolContext({ skill: 'oversized', args: 'src/app.ts' }),
     );
 
@@ -269,27 +261,6 @@ describe('SkillTool', () => {
     expect(new TextDecoder().decode(saved)).toBe(renderedSkillContent);
   });
 
-  it('honors initialQueryDepth as an alias for queryDepth', async () => {
-    const nested = await executeTool(makeTool(2), toolContext({ skill: 'commit' }));
-    const root = await executeTool(makeTool(0), toolContext({ skill: 'commit' }));
-
-    expect(ctx.context.get()).toHaveLength(0);
-    expect(nested.delivery?.message.origin).toMatchObject({
-      kind: 'skill_activation',
-      trigger: 'nested-skill',
-    });
-    expect(root.delivery?.message.origin).toMatchObject({
-      kind: 'skill_activation',
-      trigger: 'model-tool',
-    });
-  });
-
-  it('throws a structured recursion error when nested skill invocation is too deep', async () => {
-    await expect(
-      executeTool(makeTool(MAX_SKILL_QUERY_DEPTH), toolContext({ skill: 'commit' })),
-    ).rejects.toBeInstanceOf(NestedSkillTooDeepError);
-    expect(ctx.context.get()).toHaveLength(0);
-  });
 });
 
 describe('AgentSkillService busy delivery (harness)', () => {
@@ -397,7 +368,7 @@ describe('AgentSkillService busy delivery (harness)', () => {
     await service.activate({ name: 'tower', args: 'two' });
     await service.activate({ name: 'tower', args: 'three' });
 
-    expect(service.modelToolContext()).toEqual({ queryDepth: 1, workspaceDir: undefined });
+    expect(service.modelToolContext()).toEqual({ workspaceDir: undefined });
     gate.resolve();
     await promptPromise;
     await ctx.untilTurnEnd();

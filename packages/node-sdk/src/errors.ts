@@ -892,12 +892,6 @@ export const KIMI_ERROR_INFO = {
     public: true,
     action: 'Reindex the session or pick another one.',
   },
-  'skill.nested_too_deep': {
-    title: 'Skill nesting too deep',
-    retryable: false,
-    public: true,
-    action: 'Reduce the nesting depth of the skill chain.',
-  },
   'skill.parse_failed': {
     title: 'Skill failed to parse',
     retryable: false,

@@ -165,7 +165,6 @@ export const ErrorCodes = {
   SESSION_QUERY_INDEX_UNAVAILABLE: 'session_query.index_unavailable',
   SESSION_QUERY_INVALID_FILTER: 'session_query.invalid_filter',
   SESSION_QUERY_SESSION_NOT_FOUND: 'session_query.session_not_found',
-  SKILL_NESTED_TOO_DEEP: 'skill.nested_too_deep',
   SKILL_PARSE_FAILED: 'skill.parse_failed',
   SPEC_INCOMPLETE: 'spec.incomplete',
   SPEC_MODE_INVALID: 'spec.mode_invalid',

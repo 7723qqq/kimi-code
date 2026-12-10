@@ -115,7 +115,7 @@ Users can invoke a Skill manually with a slash command:
 /skill:git-commits fix concurrency issue in login endpoint
 ```
 
-The model can also invoke a Skill automatically based on `description` and `whenToUse` (unless `disableModelInvocation` is `true` or `type` is `flow`). Skill invocations allow up to 3 levels of nesting; beyond that they are terminated.
+The model can also invoke a Skill automatically based on `description` and `whenToUse` (unless `disableModelInvocation` is `true` or `type` is `flow`).
 
 ## Complete Example
 

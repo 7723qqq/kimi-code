@@ -169,6 +169,7 @@ export type KimiErrorCode =
   | 'capability.unsupported'
   | 'managed_policy.invalid'
   | 'managed_policy.blocked'
+
   | 'compaction.failed'
   | 'compaction.unable'
   | 'config.invalid'
@@ -318,7 +319,7 @@ export type KimiErrorCode =
   | 'session_query.session_not_found'
   | 'shell.git_bash_not_found'
   | 'skill.name_empty'
-  | 'skill.nested_too_deep'
+
   | 'skill.not_found'
   | 'skill.parse_failed'
   | 'skill.type_unsupported'
