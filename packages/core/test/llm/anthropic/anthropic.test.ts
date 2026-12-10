@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 
+import { getAnthropicModelCapability } from '#/llm/builtin/protocol/anthropic/capability';
 import { anthropicProtocol } from '#/llm/builtin/protocol/anthropic/index';
 
 import {
@@ -61,5 +62,38 @@ describe('Anthropic output token ceilings', () => {
     expect(maxTokens('claude-opus-5-5', 64_000)).toBe(64_000);
     expect(maxTokens('claude-unknown-5-5', 130_173)).toBe(130_173);
     expect(maxTokens('claude-unknown-5-5')).toBe(64_000);
+  });
+});
+
+describe('Anthropic model capability by parsed version', () => {
+  it('declares thinking and pdf input for current families', () => {
+    expect(getAnthropicModelCapability('claude-sonnet-5')).toMatchObject({
+      thinking: true,
+      pdf_in: true,
+    });
+    expect(getAnthropicModelCapability('anthropic.claude-opus-4-5')).toMatchObject({
+      thinking: true,
+      pdf_in: true,
+    });
+    expect(getAnthropicModelCapability('claude-mythos-5')).toMatchObject({
+      thinking: true,
+      pdf_in: true,
+    });
+    expect(getAnthropicModelCapability('claude-fable')).toMatchObject({
+      thinking: true,
+      pdf_in: true,
+    });
+  });
+
+  it('declares vision without thinking for older families', () => {
+    expect(getAnthropicModelCapability('claude-3-5-sonnet-20241022')).toMatchObject({
+      thinking: false,
+      pdf_in: true,
+    });
+  });
+
+  it('returns undefined for pre-5 mythos and unknown models', () => {
+    expect(getAnthropicModelCapability('claude-mythos-1')).toBeUndefined();
+    expect(getAnthropicModelCapability('some-other-model')).toBeUndefined();
   });
 });

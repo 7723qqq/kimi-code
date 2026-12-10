@@ -1,53 +1,50 @@
 import Anthropic from '@anthropic-ai/sdk';
-import { assign, shake } from 'radashi';
+import { shake } from 'radashi';
 
-import { headersToRecord, type LlmRemoteErrorMessage } from '#/llm/errors';
-import { providerImagePolicy } from '#/llm/media/image-formats';
+import {
+  anthropicProtocol,
+  buildDefaultHeaders,
+  type AnthropicNativeMessage,
+  type AnthropicOptions,
+  type AnthropicParams,
+  type AnthropicRequest,
+} from '@moonshot-ai/core/llm/builtin/protocol/anthropic/index';
+import { resolveDefaultMaxTokens } from '@moonshot-ai/core/llm/builtin/protocol/anthropic/legalize';
+import type {
+  Message as CoreMessage,
+  ToolDescription as CoreToolDescription,
+} from '@moonshot-ai/core/llm/message';
+import { toLlmSyntaxErrorMessage as coreToLlmSyntaxErrorMessage } from '@moonshot-ai/core/llm/protocol/errors';
+import type { LlmModule } from '@moonshot-ai/core/llm/protocol/protocol';
+import type { LlmModelSpec } from '@moonshot-ai/core/llm/request';
+
+import { isUnknownCapability } from '#/llm/capability';
+import { isAbortError, toLlmErrorMessage, type LlmRemoteErrorMessage } from '#/llm/errors';
 import type { LlmModel } from '#/llm/model';
+import type { StreamedMessagePart } from '#/llm/message';
 import type { ProtocolBase, ProtocolRequesterOptions, TraitContext } from '#/llm/protocol/base';
 import { resolveModelConnection } from '#/llm/protocol/connection';
-import {
-  resolveMaxCompletionCap,
-  type FormatRequestInput,
-  type StreamParseSink,
-} from '#/llm/protocol/format';
+import { resolveMaxCompletionCap, type FormatRequestInput } from '#/llm/protocol/format';
 import { applyThinking } from '#/llm/protocol/thinking';
 import {
   mergeRequestHeaders,
-  type LlmClientContext,
   type LlmRequestConfig,
   type LlmRequestContent,
   type LlmRequestControl,
   type LlmRequester,
   type LlmRequesterOptions,
-  type LlmRequestEvent,
   type ToolCallIdPolicy,
 } from '#/llm/requester/requester';
 import { createThinkingTagEventHandler } from '#/llm/requester/thinking-tags';
 import { getLlmDispatcher } from '#/llm/requester/timeout';
-import { toLlmSyntaxErrorMessage } from '#/llm/syntax-errors';
-import { ThinkingConfigError } from '#/llm/thinking';
+import { SyntaxRequestFormatError, toLlmSyntaxErrorMessage } from '#/llm/syntax-errors';
+import { ThinkingConfigError, thinkingMetadataOf } from '#/llm/thinking';
 
 import { normalizeToolCallIdsForProvider, sanitizeToolCallId } from '../tool-call-id';
 import { getAnthropicModelCapability } from './capability';
-import type { AnthropicFinalMessage } from './contract';
-import {
-  anthropicMessageToStreamEvents,
-  applyAnthropicResponseFormat,
-  applyAnthropicThinkingKeep,
-  assembleAnthropicRequest,
-  createAnthropicFormat,
-  defaultAnthropicMergeHistory,
-  defaultAnthropicTool,
-  encodeAnthropicMaxTokens,
-  encodeAnthropicRequest,
-  lowerAnthropicMessages,
-  type AnthropicFormatOptions,
-  type AnthropicRequestParams,
-  convertAnthropicError,
-} from './format';
+import type { AnthropicWireMessage } from './contract';
+import type { AnthropicRequestParams } from './format';
 import { isAnthropicWireMessageEmpty } from './lower';
-import { encodeThinking, INTERLEAVED_THINKING_BETA, resolveDefaultMaxTokens } from './profile';
 import type { AnthropicTrait } from './trait';
 
 const ANTHROPIC_TOOL_CALL_ID_POLICY: ToolCallIdPolicy = {
@@ -56,57 +53,8 @@ const ANTHROPIC_TOOL_CALL_ID_POLICY: ToolCallIdPolicy = {
 };
 
 export interface AnthropicRequesterOptions
-  extends
-    ProtocolRequesterOptions<AnthropicTrait>,
-    AnthropicFormatOptions,
-    LlmRequesterOptions<Anthropic> {}
-
-function anthropicCustomHeaderEnvNames(): string[] {
-  const customHeaders = process.env['ANTHROPIC_CUSTOM_HEADERS'];
-  if (customHeaders === undefined || customHeaders.length === 0) return [];
-
-  const names: string[] = [];
-  for (const line of customHeaders.split('\n')) {
-    const colonIndex = line.indexOf(':');
-    if (colonIndex < 0) continue;
-
-    const name = line.slice(0, colonIndex).trim().toLowerCase();
-    if (name.length > 0) names.push(name);
-  }
-  return names;
-}
-
-function isAnthropicOAuthApiKey(apiKey: string): boolean {
-  return apiKey.startsWith('sk-ant-oat01-');
-}
-
-function buildDefaultHeaders(
-  apiKey: string | undefined,
-  headers: Record<string, string> | undefined,
-): Record<string, string | null> {
-  const defaultHeaders: Record<string, string | null> =
-    apiKey !== undefined && isAnthropicOAuthApiKey(apiKey)
-      ? { authorization: `Bearer ${apiKey}` }
-      : { authorization: null };
-  for (const name of anthropicCustomHeaderEnvNames()) {
-    defaultHeaders[name] = null;
-  }
-  for (const [name, value] of Object.entries(headers ?? {})) {
-    defaultHeaders[name.toLowerCase()] = value;
-  }
-  return defaultHeaders;
-}
-
-function createClient(model: LlmModel, headers: Record<string, string> | undefined): Anthropic {
-  const dispatcher = getLlmDispatcher();
-  return new Anthropic({
-    apiKey: model.apiKey ?? 'unused',
-    authToken: null,
-    baseURL: model.baseUrl ?? null,
-    defaultHeaders: buildDefaultHeaders(model.apiKey, headers),
-    maxRetries: 0,
-    fetchOptions: dispatcher === undefined ? undefined : { dispatcher },
-  });
+  extends ProtocolRequesterOptions<AnthropicTrait>, LlmRequesterOptions<Anthropic> {
+  readonly betaApi?: boolean;
 }
 
 export interface AnthropicRequestPreparationOptions {
@@ -135,140 +83,221 @@ function clampThinkingBudget(
   (thinking as Record<string, unknown>)['budget_tokens'] = clamped;
 }
 
+interface AnthropicBuildOptions {
+  readonly trait?: AnthropicTrait;
+  readonly betaApi?: boolean;
+  readonly dispatcher?: unknown;
+}
+
+interface BuiltAnthropicRequest {
+  readonly protocol: typeof anthropicProtocol;
+  readonly module: LlmModule<AnthropicOptions>;
+  readonly request: AnthropicRequest;
+  readonly params: Record<string, unknown>;
+}
+
+function coreCapabilityOf(model: LlmModel): LlmModelSpec['capability'] {
+  if (isUnknownCapability(model.capability)) return { thinking: undefined };
+  return {
+    image_in: model.capability.image_in,
+    video_in: model.capability.video_in,
+    audio_in: model.capability.audio_in,
+    thinking: model.capability.thinking,
+    tool_use: model.capability.tool_use,
+    pdf_in: model.capability.pdf_in,
+    dynamically_loaded_tools: model.capability.dynamically_loaded_tools,
+  };
+}
+
+function buildAnthropicRequest(
+  input: FormatRequestInput,
+  options: AnthropicBuildOptions,
+): BuiltAnthropicRequest {
+  const trait = options.trait;
+  const model = input.model;
+  const ctx: TraitContext = { model };
+
+  const cap = resolveMaxCompletionCap(input);
+  const finalCap = resolveDefaultMaxTokens(model.model, cap);
+
+  const extras: Record<string, unknown> = { ...input.extraParams?.anthropic };
+
+  const spec: LlmModelSpec = {
+    provider: model.provider,
+    name: model.model,
+    capability: coreCapabilityOf(model),
+    thinking: thinkingMetadataOf(model),
+    maxContextSize: model.maxContextSize,
+    maxInputSize: model.maxInputSize,
+  };
+  const moduleOptions: AnthropicOptions = {
+    betaApi:
+      options.betaApi === true || model.betaApi === true ? true : undefined,
+    acceptedImageMimes: trait?.acceptedImageMimes?.(ctx),
+  };
+  const module: LlmModule<AnthropicOptions> = {
+    model: {
+      spec,
+      cacheKey: input.cacheKey,
+      thinking: input.thinking,
+      responseFormat: input.responseFormat,
+      maxOutputTokens: cap,
+      sampling: undefined,
+    },
+    profile: {
+      systemPrompt: input.systemPrompt,
+      tools: input.tools,
+    },
+    content: {
+      messages: input.messages,
+      usedTokens: input.usedContextTokens,
+    },
+    options: moduleOptions,
+  };
+
+  const dispatcher = options.dispatcher;
+  const protocol = anthropicProtocol.with({
+    thinking: (thinking, mod) => {
+      if (thinking === undefined) return undefined;
+      const applied = applyThinking({}, thinking, trait?.thinking, ctx, (t) =>
+        (anthropicProtocol.thinking(t, mod) ?? {}) as Record<string, unknown>,
+      );
+      clampThinkingBudget(applied.kwargs, finalCap, model.model);
+      return applied.kwargs as Partial<AnthropicParams>;
+    },
+    ...(trait?.encodeMaxCompletionTokens !== undefined
+      ? {
+          maxOutputTokens: (value: number, modelSpec: LlmModelSpec) =>
+            (trait.encodeMaxCompletionTokens?.(finalCap, ctx) ??
+              anthropicProtocol.maxOutputTokens(value, modelSpec)) as Partial<AnthropicParams>,
+        }
+      : {}),
+    ...(trait?.convertTool !== undefined
+      ? {
+          tool: (tool: CoreToolDescription) =>
+            trait.convertTool?.(tool as never, ctx) ?? anthropicProtocol.tool(tool),
+        }
+      : {}),
+    ...(trait?.convertMessage !== undefined || trait?.mergeHistory !== undefined
+      ? {
+          message: (message: CoreMessage, mod: LlmModule<AnthropicOptions>) => {
+            const converted = anthropicProtocol.message(message, mod);
+            const out: AnthropicNativeMessage[] = [];
+            for (const item of converted) {
+              if (trait?.convertMessage === undefined) {
+                out.push(item);
+                continue;
+              }
+              const hooked = trait.convertMessage(
+                message as never,
+                item as unknown as AnthropicWireMessage,
+                ctx,
+              );
+              if (hooked === null) continue;
+              const msg = hooked as unknown as AnthropicNativeMessage;
+              if (isAnthropicWireMessageEmpty(msg as unknown as AnthropicWireMessage)) continue;
+              out.push(msg);
+            }
+            return out;
+          },
+          ...(trait.mergeHistory !== undefined
+            ? {
+                mergeTurns: [
+                  {
+                    name: 'traitMergeHistory',
+                    rewrite: (items: readonly AnthropicNativeMessage[]) => {
+                      const merged = trait.mergeHistory!(
+                        items as unknown as AnthropicWireMessage[],
+                        ctx,
+                      );
+                      return merged === undefined
+                        ? null
+                        : {
+                            consumed: items.length,
+                            replacement: merged as unknown as AnthropicNativeMessage[],
+                          };
+                    },
+                  },
+                ],
+              }
+            : {}),
+        }
+      : {}),
+    ...(Object.keys(extras).length > 0 || trait?.buildParams !== undefined
+      ? {
+          finalize: (native: {
+            readonly system: string | undefined;
+            readonly messages: readonly AnthropicNativeMessage[];
+            readonly tools: readonly Record<string, unknown>[];
+            readonly params: AnthropicParams;
+          }, mod: LlmModule<AnthropicOptions>) => {
+            const kept =
+              anthropicProtocol.finalize !== undefined
+                ? anthropicProtocol.finalize(native as never, mod)
+                : native;
+            const merged = shake({
+              ...(kept.params as Record<string, unknown>),
+              ...extras,
+            });
+            const params = (trait?.buildParams?.(merged, ctx) ?? merged) as AnthropicParams;
+            return { ...kept, params };
+          },
+        }
+      : {}),
+    ...(dispatcher !== undefined
+      ? {
+          client: (endpoint: {
+            readonly baseUrl?: string;
+            readonly apiKey?: string;
+            readonly headers?: Record<string, string>;
+          }) =>
+            new Anthropic({
+              apiKey: endpoint.apiKey ?? 'unused',
+              authToken: null,
+              baseURL: endpoint.baseUrl ?? null,
+              defaultHeaders: buildDefaultHeaders(endpoint.headers, endpoint.apiKey),
+              maxRetries: 0,
+              fetchOptions: { dispatcher } as never,
+            }),
+        }
+      : {}),
+  });
+
+  const encoded = protocol.encode(module);
+  const params = { ...(encoded.params as unknown as Record<string, unknown>) };
+  const request: AnthropicRequest = encoded;
+  return { protocol, module, request, params };
+}
+
+function syntaxErrorOf(error: unknown): ReturnType<typeof toLlmSyntaxErrorMessage> {
+  if (error instanceof SyntaxRequestFormatError) {
+    return toLlmSyntaxErrorMessage(error);
+  }
+  return coreToLlmSyntaxErrorMessage(error) as unknown as ReturnType<
+    typeof toLlmSyntaxErrorMessage
+  >;
+}
+
 export function prepareAnthropicRequest(
   input: FormatRequestInput,
   options?: AnthropicRequestPreparationOptions,
 ): AnthropicRequestParams {
-  const trait = options?.trait;
-  const ctx: TraitContext = { model: input.model };
-  let kwargs: Record<string, unknown> = { betaFeatures: [INTERLEAVED_THINKING_BETA] };
-  if (input.thinking !== undefined) {
-    kwargs = applyThinking(kwargs, input.thinking, trait?.thinking, ctx, (t, c) =>
-      encodeThinking(t, c.model),
-    ).kwargs;
-  }
-  if (input.responseFormat !== undefined) {
-    kwargs = applyAnthropicResponseFormat(kwargs, input.responseFormat);
-  }
-  const cap = resolveMaxCompletionCap(input);
-  const finalCap = resolveDefaultMaxTokens(ctx.model.model, cap);
-  clampThinkingBudget(kwargs, finalCap, ctx.model.model);
-  if (cap !== undefined) {
-    kwargs = {
-      ...kwargs,
-      ...(trait?.encodeMaxCompletionTokens?.(finalCap, ctx) ?? encodeAnthropicMaxTokens(finalCap)),
-    };
-  }
-  kwargs = assign(kwargs, input.extraParams?.anthropic ?? {});
-  if (input.thinking?.keep !== undefined) {
-    kwargs = applyAnthropicThinkingKeep(kwargs, input.thinking.keep);
-  }
-  kwargs = shake(kwargs);
-
-  const acceptedMimes = trait?.acceptedImageMimes?.(ctx) ?? providerImagePolicy().acceptedMimes;
-  const lowered = lowerAnthropicMessages(input, acceptedMimes);
-  const converted = lowered
-    .flatMap(({ source, message }) => {
-      if (trait?.convertMessage === undefined) {
-        return [message];
-      }
-      const hooked = trait.convertMessage(source, message, ctx);
-      return hooked === null ? [] : [hooked];
-    })
-    .filter((message) => !isAnthropicWireMessageEmpty(message));
-  const merged = trait?.mergeHistory?.(converted, ctx) ?? defaultAnthropicMergeHistory(converted);
-  const tools = input.tools.map(
-    (tool) => trait?.convertTool?.(tool, ctx) ?? defaultAnthropicTool(tool),
-  );
-  const assembly = assembleAnthropicRequest(input, {
-    messages: merged,
-    tools,
-    kwargs,
-    betaApi: options?.betaApi === true,
+  const built = buildAnthropicRequest(input, {
+    trait: options?.trait,
+    betaApi: options?.betaApi,
   });
-  const finalParams = trait?.buildParams?.(assembly.params, ctx) ?? assembly.params;
-  return encodeAnthropicRequest({ ...assembly, params: finalParams });
-}
-
-interface AnthropicTransport {
-  readonly connection: AnthropicRequesterOptions['connection'];
-  readonly ctx: TraitContext;
-  readonly format: ReturnType<typeof createAnthropicFormat>;
-  readonly resolveClient: (request: LlmClientContext) => Anthropic;
-  readonly signal: AbortSignal;
-  readonly classifyError?: (error: unknown) => LlmRemoteErrorMessage | undefined;
-  readonly onEvent?: (event: LlmRequestEvent) => void;
-  readonly stream: boolean;
-}
-
-async function executeAnthropicRequest(
-  request: AnthropicRequestParams,
-  transport: AnthropicTransport,
-): Promise<void> {
-  const { connection, ctx, format, resolveClient, signal, classifyError, onEvent, stream: streaming } =
-    transport;
-  const client = resolveClient({
-    model: ctx.model,
-    headers: mergeRequestHeaders(connection?.defaultHeaders?.(ctx), ctx.model.defaultHeaders),
-  });
-  onEvent?.({ type: 'llm.sent' });
-  const betaHeaders =
-    !request.useBetaApi && request.betas.length > 0
-      ? { 'anthropic-beta': request.betas.join(',') }
-      : undefined;
-  const requestOptions = { signal, headers: betaHeaders };
-  const createParams = (streaming
-    ? request.params
-    : { ...request.params, stream: false }) as typeof request.params;
-  const { data, response } = request.useBetaApi
-    ? await client.beta.messages.create(createParams, requestOptions).withResponse()
-    : await client.messages.create(createParams, requestOptions).withResponse();
-  onEvent?.({ type: 'llm.streaming.headers', headers: headersToRecord(response.headers) ?? {} });
-  const parse = format.createStreamParser();
-  let messageId: string | undefined;
-  let failed = false;
-  const sink: StreamParseSink = {
-    onDelta: (part) => onEvent?.({ type: 'llm.streaming.part', part }),
-    onFinish: (finish) => onEvent?.({ type: 'llm.streaming.finish', finish }),
-    onMessageId: (id) => {
-      if (id === messageId) return;
-      messageId = id;
-      onEvent?.({ type: 'llm.streaming.message_id', messageId: id });
-    },
-    onUsage: (usage) => onEvent?.({ type: 'llm.streaming.usage', usage }),
-    onError: (message) => {
-      failed = true;
-      onEvent?.({ type: 'llm.failed.remote', error: message });
-    },
+  return {
+    params: built.params as unknown as AnthropicRequestParams['params'],
+    betas: built.request.betas,
+    useBetaApi: built.request.useBetaApi,
   };
-  try {
-    const events = streaming
-      ? (data as AsyncIterable<never>)
-      : anthropicMessageToStreamEvents(data as AnthropicFinalMessage);
-    for await (const event of events) {
-      parse(event, sink);
-      if (failed) {
-        return;
-      }
-    }
-  } catch (error) {
-    onEvent?.({
-      type: 'llm.failed.remote',
-      error: convertAnthropicError(error, (e) => classifyError?.(e), 'stream'),
-    });
-    return;
-  }
-  onEvent?.({ type: 'llm.done' });
 }
 
 export function createAnthropicRequester(options?: AnthropicRequesterOptions): LlmRequester {
   const connection = options?.connection;
   const trait = options?.trait;
   const classifyError = options?.classifyError;
-  const format = createAnthropicFormat();
-  const resolveClient =
-    options?.clientFactory ??
-    ((request: LlmClientContext) => createClient(request.model, request.headers));
+  const clientFactory = options?.clientFactory;
   return {
     async generate(
       config: LlmRequestConfig,
@@ -276,51 +305,115 @@ export function createAnthropicRequester(options?: AnthropicRequesterOptions): L
       control: LlmRequestControl,
     ): Promise<void> {
       const model = resolveModelConnection(config.model, connection);
-      const { tools = [] } = config;
-      const { messages } = content;
+      const tools = config.tools ?? [];
       const { signal } = control;
       const onEvent = createThinkingTagEventHandler(control, config.responseFormat);
       const ctx: TraitContext = { model };
-      let request: AnthropicRequestParams;
+      const policy = trait?.toolCallIdPolicy ?? ANTHROPIC_TOOL_CALL_ID_POLICY;
+      const messages = normalizeToolCallIdsForProvider(content.messages, policy);
+      let built: BuiltAnthropicRequest;
       try {
-        const policy = trait?.toolCallIdPolicy ?? ANTHROPIC_TOOL_CALL_ID_POLICY;
-        request = prepareAnthropicRequest(
+        built = buildAnthropicRequest(
           {
             ...config,
             model,
-            messages: normalizeToolCallIdsForProvider(messages, policy),
+            messages: messages as never,
             tools,
             usedContextTokens: content.usedContextTokens,
           },
-          { trait, betaApi: options?.betaApi },
+          { trait, betaApi: options?.betaApi, dispatcher: getLlmDispatcher() },
         );
       } catch (error) {
-        onEvent?.({ type: 'llm.failed.syntax', error: toLlmSyntaxErrorMessage(error) });
+        onEvent?.({ type: 'llm.failed.syntax', error: syntaxErrorOf(error) });
         return;
       }
+
+      const headers = mergeRequestHeaders(
+        mergeRequestHeaders(connection?.defaultHeaders?.(ctx), model.defaultHeaders),
+        undefined,
+      );
+      const client =
+        clientFactory !== undefined
+          ? clientFactory({ model, headers })
+          : built.protocol.client(
+              { baseUrl: model.baseUrl, apiKey: model.apiKey, headers },
+              built.module.options,
+            );
+      onEvent?.({ type: 'llm.sent' });
+
+      let failed = false;
+      const sink = {
+        onDelta: (part: StreamedMessagePart) =>
+          onEvent?.({ type: 'llm.streaming.part', part: part as never }),
+        onFinish: (finish: never) => onEvent?.({ type: 'llm.streaming.finish', finish }),
+        onMessageId: (id: string) =>
+          onEvent?.({ type: 'llm.streaming.message_id', messageId: id }),
+        onUsage: (usage: never) => onEvent?.({ type: 'llm.streaming.usage', usage }),
+        onError: (message: LlmRemoteErrorMessage) => {
+          failed = true;
+          onEvent?.({ type: 'llm.failed.remote', error: message });
+        },
+        onToolCallEnd: () => undefined,
+      };
+
+      const streaming = config.stream !== false;
+      let streamStarted = false;
       try {
-        await executeAnthropicRequest(request, {
-          connection,
-          ctx,
-          format,
-          resolveClient,
-          signal,
-          classifyError,
-          onEvent,
-          stream: config.stream !== false,
-        });
+        const decoder = built.protocol.decoder(built.module, sink);
+        if (streaming) {
+          const reply = await built.protocol.sendStream(client, built.request, signal);
+          onEvent?.({ type: 'llm.streaming.headers', headers: reply.headers ?? {} });
+          streamStarted = true;
+          for await (const chunk of reply.body) {
+            decoder.push(chunk);
+            if (failed) {
+              return;
+            }
+          }
+        } else {
+          const reply = await built.protocol.send(client, built.request, signal);
+          onEvent?.({ type: 'llm.streaming.headers', headers: reply.headers ?? {} });
+          for (const chunk of built.protocol.replay(reply.body)) {
+            decoder.push(chunk);
+            if (failed) {
+              return;
+            }
+          }
+        }
+        decoder.end();
       } catch (error) {
         onEvent?.({
           type: 'llm.failed.remote',
-          error: convertAnthropicError(error, (e) => classifyError?.(e)),
+          error: remoteErrorOf(error, streamStarted, classifyError, built.protocol.decodeError),
         });
+        return;
       }
+      onEvent?.({ type: 'llm.done' });
     },
   };
 }
 
+function remoteErrorOf(
+  error: unknown,
+  streamStarted: boolean,
+  classifyError:
+    | ((error: unknown) => LlmRemoteErrorMessage | undefined)
+    | undefined,
+  decodeError: (error: unknown, source?: 'stream') => LlmRemoteErrorMessage,
+): LlmRemoteErrorMessage {
+  if (isAbortError(error)) {
+    return toLlmErrorMessage(error);
+  }
+  const classified = classifyError?.(error);
+  if (classified !== undefined) return classified;
+  return decodeError(
+    error,
+    streamStarted ? 'stream' : undefined,
+  ) as unknown as LlmRemoteErrorMessage;
+}
+
 export function createAnthropicBase(
-  options?: AnthropicFormatOptions & LlmRequesterOptions<Anthropic>,
+  options?: { readonly betaApi?: boolean } & LlmRequesterOptions<Anthropic>,
 ): ProtocolBase<AnthropicTrait> {
   return {
     capability: getAnthropicModelCapability,

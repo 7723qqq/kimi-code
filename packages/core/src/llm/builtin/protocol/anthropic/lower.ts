@@ -235,6 +235,7 @@ export function lowerMessage(
       type: 'tool_result',
       tool_use_id: message.toolCallId,
       content: blocks,
+      ...(message.attributes?.isError === true ? { is_error: true } : {}),
     });
   } else {
     const ordered =
@@ -398,11 +399,14 @@ function encodeThinkingParams(
     };
   }
   const budgetTokens = budgetTokensForEffort(effort);
-  const thinkingParam =
-    budgetTokens === undefined
-      ? { type: 'enabled' }
-      : { type: 'enabled', budget_tokens: budgetTokens };
-  return (profile.supportsEffortParam || budgetTokens === undefined) && effort !== 'on'
+  if (budgetTokens === undefined) {
+    throw new ThinkingConfigError(
+      'effort-unsupported',
+      `Model '${spec.name}' does not support thinking effort '${effort}'. Supported efforts: ${profile.efforts.join(', ')}.`,
+    );
+  }
+  const thinkingParam = { type: 'enabled' as const, budget_tokens: budgetTokens };
+  return profile.supportsEffortParam && effort !== 'on'
     ? { thinking: thinkingParam, output_config: { effort } }
     : { thinking: thinkingParam };
 }
@@ -470,7 +474,7 @@ export const anthropicPipeline: PipelineSpec<
   maxOutputTokens: (cap) => ({ max_tokens: cap }),
   sampling: encodeSampling,
   tool: defaultTool,
-  message: (message) => lowerMessage(message),
+  message: (message, module) => lowerMessage(message, module.options?.acceptedImageMimes),
   mergeTurns: mergeTurnPatterns,
   annotate: annotateCache,
   finalize: finalizeParams,

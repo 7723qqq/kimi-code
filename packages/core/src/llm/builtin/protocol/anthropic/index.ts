@@ -33,6 +33,7 @@ export {
 
 export interface AnthropicOptions {
   readonly betaApi?: boolean;
+  readonly acceptedImageMimes?: ReadonlySet<string>;
   readonly extras?: AnthropicExtraParams;
 }
 
@@ -53,8 +54,12 @@ function anthropicCustomHeaderEnvNames(): string[] {
 
 export function buildDefaultHeaders(
   headers: Record<string, string> | undefined,
+  apiKey?: string,
 ): Record<string, string | null> {
-  const defaultHeaders: Record<string, string | null> = { authorization: null };
+  const defaultHeaders: Record<string, string | null> = {
+    authorization:
+      apiKey !== undefined && apiKey.startsWith('sk-ant-oat01-') ? `Bearer ${apiKey}` : null,
+  };
   for (const name of anthropicCustomHeaderEnvNames()) {
     defaultHeaders[name] = null;
   }
@@ -69,7 +74,7 @@ function createClient(endpoint: ResolvedEndpoint): Anthropic {
     apiKey: endpoint.apiKey ?? 'unused',
     authToken: null,
     baseURL: endpoint.baseUrl ?? null,
-    defaultHeaders: buildDefaultHeaders(endpoint.headers),
+    defaultHeaders: buildDefaultHeaders(endpoint.headers, endpoint.apiKey),
     maxRetries: 0,
     fetch: endpoint.fetch,
   });
