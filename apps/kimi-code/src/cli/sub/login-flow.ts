@@ -1,8 +1,8 @@
 /**
  * Shared device-code login flow used by both `kimi login` (top-level
  * subcommand) and `kimi acp --login` (the first-class ACP terminal-auth
- * entry point). Exiting the process is part of the contract — callers
- * MUST treat the returned promise as `Promise<never>`.
+ * entry point). The flow sets process.exitCode and finishes through
+ * finalizeHeadlessRun so the process exits on its own.
  */
 
 import type { ManagedAccountProfile } from '@moonshot-ai/kimi-code-sdk';
@@ -12,6 +12,7 @@ import type {
   ManagedKimiConfigShape,
 } from '@moonshot-ai/kimi-code-oauth';
 
+import { finalizeHeadlessRun } from '#/cli/headless-exit';
 import { createKimiCodeHostIdentity } from '#/cli/version';
 import { CLI_SHUTDOWN_TIMEOUT_MS, CLI_USER_AGENT_PRODUCT } from '#/constant/app';
 import { t } from '#/i18n';
@@ -45,7 +46,7 @@ export function parseRegionFlag(value: string): KimiRegion {
 
 export async function runLoginFlow(
   options: { region?: KimiRegion; provider?: string } = {},
-): Promise<never> {
+): Promise<void> {
   if (options.provider === 'google-ai-plan' || options.provider === 'google-pro' || options.provider === 'google-ultra') {
     return runGoogleAIPlanLoginFlow();
   }
@@ -112,6 +113,7 @@ export async function runLoginFlow(
   process.once('SIGINT', () => {
     controller.abort();
   });
+  let exitCode = 1;
   try {
     const result = await harness.auth.login(undefined, {
       signal: controller.signal,
@@ -156,8 +158,7 @@ export async function runLoginFlow(
       t('tui.statusMessages.loginSuccess', { provider: result.providerName }),
     );
     process.stderr.write(`${loginLabel}\n`);
-    await flushTelemetry({ timeoutMs: CLI_SHUTDOWN_TIMEOUT_MS });
-    process.exit(0);
+    exitCode = 0;
   } catch (error) {
     if (controller.signal.aborted) {
       process.stderr.write(t('tui.statusMessages.loginCancelledMsg') + '\n');
@@ -168,12 +169,13 @@ export async function runLoginFlow(
       const message = error instanceof Error ? error.message : String(error);
       process.stderr.write(t('tui.statusMessages.loginFailedMsg', { message }) + '\n');
     }
-    await flushTelemetry({ timeoutMs: CLI_SHUTDOWN_TIMEOUT_MS });
-    process.exit(1);
   }
+  await flushTelemetry({ timeoutMs: CLI_SHUTDOWN_TIMEOUT_MS });
+  process.exitCode = exitCode;
+  await finalizeHeadlessRun(process, [process.stdout, process.stderr], () => exitCode);
 }
 
-export async function runGoogleLoginFlow(): Promise<never> {
+export async function runGoogleLoginFlow(): Promise<void> {
   const [
     { GoogleOAuthManager, applyGoogleGeminiConfig, GOOGLE_GEMINI_DEFAULT_MODEL_ID },
     createCliHarness,
@@ -185,6 +187,7 @@ export async function runGoogleLoginFlow(): Promise<never> {
     controller.abort();
   });
 
+  let exitCode = 1;
   try {
     const result = await manager.startLoginFlow({
       signal: controller.signal,
@@ -227,7 +230,7 @@ export async function runGoogleLoginFlow(): Promise<never> {
         model: applied.defaultModel,
       }) + '\n',
     );
-    process.exit(0);
+    exitCode = 0;
   } catch (error) {
     if (controller.signal.aborted) {
       process.stderr.write(t('tui.statusMessages.loginCancelledMsg') + '\n');
@@ -235,11 +238,12 @@ export async function runGoogleLoginFlow(): Promise<never> {
       const message = error instanceof Error ? error.message : String(error);
       process.stderr.write(t('tui.statusMessages.googleLoginFailedMsg', { message }) + '\n');
     }
-    process.exit(1);
   }
+  process.exitCode = exitCode;
+  await finalizeHeadlessRun(process, [process.stdout, process.stderr], () => exitCode);
 }
 
-export async function runGoogleAIPlanLoginFlow(): Promise<never> {
+export async function runGoogleAIPlanLoginFlow(): Promise<void> {
   const [
     { GoogleAIPlanOAuthManager, applyGoogleAIPlanConfig, GOOGLE_AI_PLAN_DEFAULT_MODEL_ID },
     createCliHarness,
@@ -251,6 +255,7 @@ export async function runGoogleAIPlanLoginFlow(): Promise<never> {
     controller.abort();
   });
 
+  let exitCode = 1;
   try {
     await manager.startLoginFlow({
       signal: controller.signal,
@@ -292,7 +297,7 @@ export async function runGoogleAIPlanLoginFlow(): Promise<never> {
         model: applied.defaultModel,
       }) + '\n',
     );
-    process.exit(0);
+    exitCode = 0;
   } catch (error) {
     if (controller.signal.aborted) {
       process.stderr.write(t('tui.statusMessages.loginCancelledMsg') + '\n');
@@ -300,11 +305,12 @@ export async function runGoogleAIPlanLoginFlow(): Promise<never> {
       const message = error instanceof Error ? error.message : String(error);
       process.stderr.write(t('tui.statusMessages.googleLoginFailedMsg', { message }) + '\n');
     }
-    process.exit(1);
   }
+  process.exitCode = exitCode;
+  await finalizeHeadlessRun(process, [process.stdout, process.stderr], () => exitCode);
 }
 
-export async function runAntigravitySyncFlow(): Promise<never> {
+export async function runAntigravitySyncFlow(): Promise<void> {
   const [
     { GoogleOAuthManager, applyGoogleGeminiConfig, GOOGLE_GEMINI_DEFAULT_MODEL_ID },
     createCliHarness,
@@ -315,13 +321,17 @@ export async function runAntigravitySyncFlow(): Promise<never> {
   const detection = GoogleOAuthManager.detectAntigravityCredentials();
   if (!detection.available) {
     process.stderr.write(t('tui.statusMessages.loginAntigravityNoCreds') + '\n');
-    process.exit(1);
+    process.exitCode = 1;
+    await finalizeHeadlessRun(process, [process.stdout, process.stderr], () => 1);
+    return;
   }
 
   const token = await manager.importAntigravityCredentials();
   if (!token) {
     process.stderr.write(t('tui.statusMessages.loginAntigravityImportFailed') + '\n');
-    process.exit(1);
+    process.exitCode = 1;
+    await finalizeHeadlessRun(process, [process.stdout, process.stderr], () => 1);
+    return;
   }
 
   const config = await harness.getConfig();
@@ -345,5 +355,6 @@ export async function runAntigravitySyncFlow(): Promise<never> {
       model: applied.defaultModel,
     }) + '\n',
   );
-  process.exit(0);
+  process.exitCode = 0;
+  await finalizeHeadlessRun(process, [process.stdout, process.stderr], () => 0);
 }
