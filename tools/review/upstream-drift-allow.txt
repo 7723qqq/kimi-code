@@ -324,6 +324,11 @@ apps/desktop/e2e/desktop-feedback.spec.ts
 packages/agent-core-v2/src/project/sessionLifecycle/sessionMetadataPatch.ts
 packages/kap-server/test/worktreeInventory.test.ts
 packages/kap-server/test/worktrees.test.ts
+# Upstream #6106 worktree service lives at features/worktree/app/ upstream; this fork
+# carries the same service and suite under app/worktree/ (src/app/worktree/worktreeService.ts,
+# test/app/worktree/worktreeService.test.ts), so the upstream paths are not carried as-is.
+packages/agent-core-v2/src/features/worktree/app/worktreeService.ts
+packages/agent-core-v2/test/features/worktree/app/worktreeService.test.ts
 # Upstream #5672 / #5673 turn submodules: this fork runs turn machinery directly in
 # packages/core/src/loop/loop-actor.ts instead of splitting turn/{contract,create-turn}.ts,
 # and carries the envelope stamping and dangling-tool-call pruning in loop-actor.ts/record.ts/request.ts.

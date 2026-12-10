@@ -157,6 +157,11 @@
 | 上游 #6015 的 abort 监听器用例用 aimock 服务器驱动真实 provider 响应 | fork 的 core lifecycle 测试改用桩协议（覆写 `send`/`sendStream`），没有 aimock | 断言改写为桩记录收到的 signal：调用方 signal 上无残留监听、且桩收到的不是调用方 signal 本身，stream/non-stream/failed 三路都钉；`getEventListeners` 在 Bun 下可用 |
 | 上游 #6065 用 `isAbsolute` 取代 `startsWith('/')`，并加 sep 归一化与 `isFilesystemRoot` | fork 的 `isPathLikeAddDirArgument` 已有盘符正则（更早的局部修复） | 盘符正则保留，与 `isAbsolute` 并存；归一化只在 `sep === '\\'` 时做；`isFilesystemRoot` 用 `node:path` 的 `parse(path).root === path` |
 
+| 上游 #6048 把项目锁的 `storage.write(atomic)` 换成 append，并给 chokidar 打 EPERM patch | fork 用 minidb LockFile（tryCreate 走 tmp+hardlink、renew 同长原地覆盖），锁文件从不被替换，该 hunk 无落点；但 fork 的 `withLock` 有同类并发 bug：`LockFile.acquire` 对持有者可重入，同一客户端的并发 update 互不串行、丢失更新 | `fileProjectPersistence.withLock` 加每实例 promise 队列（projectService 多客户端用例钉住）；chokidar patch 直搬并注册进根 `patchedDependencies`，Bun 安装时应用；`nodeShellCommand` 用 `process.execPath` 启动不按名启动 node；status-line 产品侧统一包一层引号，测试 helper 不再预包（Bun.spawn verbatim 下双包必失败）；kap worktree inventory/relocation 依赖未搬的 #5091 服务层，记 partial |
+| 上游 #6024 取消 projection lock 的重试等待 | fork 的 FileSessionIndex 没有 withProjectionLock/sessionLocks（21 代集合 + epoch 承担并发控制），该 hunk 无落点 | 其余 drain-on-shutdown（shutdown AbortController、runWhileOpen、dispose 等待在途）按 fork 结构落码；测试里自定义 host 的 disposeHost 必须返回 `disposeAsync()` 并 await 调用点，否则与已 dispose 的旧 store 竞态造成 flaky |
+| 上游 #6021 在同一 collection 里保留扫描未见的 key | fork 是分代集合：`project()` 写新代、发布后异步删上一代 | 发布前从上一代 carry：`statSessionStateFile` 不存在或 `readSessionSummary` 读不出即丢弃，存活者以新读到的 summary 与计数进新代；carry 整体失败只 warn，靠 dirty marks 愈合 |
+| 上游 #6058 用 `snapshot.result` 是否存在判 settled，并从 tool message attributes 取 durationMs 落盘 | fork core snapshot 没有 result 字段，只有 status；fork 的 enrich 投影在 journal 前还有 event.result 回退 | settled 以 status 离开 running/stopping 表达，未 settled 时保留 event.result 回退；durationMs 一律取 `outcome.message.attributes.durationMs`。patched 测试须直接断言 wire journal 记录（fork 的 resume snapshot 对 durationMs 不敏感，crash 用例无修复也能过 snapshot 比对） |
+
 ## 每条的落地顺序
 
 1. `git show <sha>` 读上游改动
