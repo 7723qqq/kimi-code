@@ -1216,7 +1216,7 @@ describe('Agent resume', () => {
 
   function toolMessagesOf(ctx: ReturnType<typeof testAgent>): unknown[] {
     const last = ctx.llmCalls.at(-1);
-    return last.history.filter((message) => message.role === 'tool');
+    return last === undefined ? [] : last.history.filter((message) => message.role === 'tool');
   }
 
   const crashingTool: ExecutableTool<Record<string, never>> = {
@@ -1285,14 +1285,14 @@ describe('Agent resume', () => {
       await ctx.untilTurnEnd();
 
       expect(JSON.stringify(toolMessagesOf(ctx))).toContain('the crash tool crashed');
-      const journaled = (await ctx.wireHistory()).find(
+      const journaled = (await ctx.persistedWireRecords()).find(
         (record) =>
           record.type === 'context.append_loop_event' &&
-          (record.event as { type?: string }).type === 'tool.result' &&
-          (record.event as { toolCallId?: string }).toolCallId === 'call_crash',
+          (record['event'] as { type?: string }).type === 'tool.result' &&
+          (record['event'] as { toolCallId?: string }).toolCallId === 'call_crash',
       );
       expect(journaled).toBeDefined();
-      expect((journaled!.event as { result: object }).result).not.toHaveProperty('durationMs');
+      expect((journaled!['event'] as { result: object }).result).not.toHaveProperty('durationMs');
       await ctx.expectResumeMatches();
     } finally {
       await ctx.dispose();
