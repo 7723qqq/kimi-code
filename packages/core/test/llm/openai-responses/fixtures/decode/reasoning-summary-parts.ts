@@ -82,4 +82,42 @@ export default {
     },
     { type: 'finish', finish: { finishReason: 'completed', rawFinishReason: 'completed' } },
   ],
+  replay: {
+    response: {
+      id: 'resp-1',
+      status: 'completed',
+      output: [
+        {
+          type: 'reasoning',
+          id: 'rs_1',
+          summary: [
+            { type: 'summary_text', text: 'abc' },
+            { type: 'summary_text', text: 'def' },
+          ],
+          encrypted_content: 'enc-1',
+        },
+      ],
+      usage,
+    },
+    expected: [
+      { type: 'part', part: { type: 'think', think: 'abc', meta: { itemId: 'rs_1' } } },
+      { type: 'part', part: { type: 'think', think: 'def', meta: { itemId: 'rs_1' } } },
+      {
+        type: 'part',
+        part: { type: 'think', think: '', encrypted: 'enc-1', meta: { itemId: 'rs_1' } },
+      },
+      { type: 'messageId', messageId: 'resp-1' },
+      {
+        type: 'usage',
+        usage: {
+          inputOther: 8,
+          output: 3,
+          inputCacheRead: 2,
+          inputCacheCreation: 0,
+          raw: usage,
+        },
+      },
+      { type: 'finish', finish: { finishReason: 'completed', rawFinishReason: 'completed' } },
+    ],
+  },
 } satisfies OpenAIResponsesDecodeFixture;
