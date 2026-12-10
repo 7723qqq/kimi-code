@@ -10,8 +10,12 @@ import {
 } from '#/_base/errors/unexpectedError';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { turnKey } from '#/agent/loop/turnOps';
+import { IAgentProfileService } from '#/agent/profile/profile';
 import { IAgentTaskService } from '#/agent/task/task';
+import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentPlanService } from '#/features/plan/plan';
+import type { ExecutableTool } from '#/tool/toolContract';
+import type { ToolCall } from '#human/llm/message';
 import {
   WIRE_PROTOCOL_VERSION,
   IAgentGoalService,
@@ -27,6 +31,8 @@ import {
   createTestAgent,
   execEnvServices,
   homeDirServices,
+  permissionModeServices,
+  permissionRulesServices,
   renderSnapshot,
   testAgent,
 } from '../harness';
@@ -1197,6 +1203,156 @@ describe('Agent resume', () => {
       } finally {
         resetUnexpectedErrorHandler();
       }
+    }
+  });
+
+  const TIMED_TOOL = 'TimedTool';
+  const DENIED_TOOL = 'DeniedTool';
+  const SHAPE_TOOL = 'ShapeTool';
+
+  function resumeToolCall(id: string, name: string, args: Record<string, unknown>): ToolCall {
+    return { type: 'function', id, name, arguments: JSON.stringify(args) };
+  }
+
+  function toolMessagesOf(ctx: ReturnType<typeof testAgent>): unknown[] {
+    const last = ctx.llmCalls.at(-1);
+    return last.history.filter((message) => message.role === 'tool');
+  }
+
+  const crashingTool: ExecutableTool<Record<string, never>> = {
+    name: TIMED_TOOL,
+    description: 'Always throws.',
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
+    resolveExecution: () => ({
+      approvalRule: TIMED_TOOL,
+      execute: async () => {
+        throw new Error('the crash tool crashed');
+      },
+    }),
+  };
+
+  function stoppableTool(name: string, started: () => void): ExecutableTool<Record<string, never>> {
+    return {
+      name,
+      description: 'Run until the turn is stopped, then throw.',
+      parameters: { type: 'object', properties: {}, additionalProperties: false },
+      resolveExecution: () => ({
+        approvalRule: name,
+        execute: async ({ signal }) => {
+          started();
+          await new Promise<void>((resolve) => {
+            signal.addEventListener('abort', () => resolve(), { once: true });
+          });
+          throw new Error(`the ${name} tool saw the stop and threw`);
+        },
+      }),
+    };
+  }
+
+  const echoTool: ExecutableTool<{ readonly shape: string }> = {
+    name: SHAPE_TOOL,
+    description: 'Echo a fixed result.',
+    parameters: {
+      type: 'object',
+      properties: { shape: { type: 'string' } },
+      required: ['shape'],
+      additionalProperties: false,
+    },
+    resolveExecution: () => ({
+      approvalRule: SHAPE_TOOL,
+      execute: async () => ({ output: 'echo-result' }),
+    }),
+  };
+
+  const deniedTool: ExecutableTool<Record<string, never>> = {
+    name: DENIED_TOOL,
+    description: 'Denied by permission rule.',
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
+    resolveExecution: () => ({
+      approvalRule: DENIED_TOOL,
+      execute: async () => ({ output: 'denied-result' }),
+    }),
+  };
+
+  it('carries the error of a timed tool that threw exactly as the live session sent it', async () => {
+    const ctx = testAgent(permissionModeServices('yolo'));
+    try {
+      ctx.get(IAgentToolRegistryService).register(crashingTool);
+      ctx.get(IAgentProfileService).update({ activeToolNames: [TIMED_TOOL] });
+      ctx.mockNextResponse(resumeToolCall('call_crash', TIMED_TOOL, {}));
+      ctx.mockNextResponse({ type: 'text', text: 'The timed tool crashed.' });
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Run the timed tool.' }] });
+      await ctx.untilTurnEnd();
+
+      expect(JSON.stringify(toolMessagesOf(ctx))).toContain('the crash tool crashed');
+      const journaled = (await ctx.wireHistory()).find(
+        (record) =>
+          record.type === 'context.append_loop_event' &&
+          (record.event as { type?: string }).type === 'tool.result' &&
+          (record.event as { toolCallId?: string }).toolCallId === 'call_crash',
+      );
+      expect(journaled).toBeDefined();
+      expect((journaled!.event as { result: object }).result).not.toHaveProperty('durationMs');
+      await ctx.expectResumeMatches();
+    } finally {
+      await ctx.dispose();
+    }
+  });
+
+  it('carries the result of a timed tool that a stop cut off exactly as the live session sent it', async () => {
+    const ctx = testAgent(permissionModeServices('yolo'));
+    try {
+      let startedResolve: () => void = () => {};
+      const started = new Promise<void>((resolve) => {
+        startedResolve = resolve;
+      });
+      ctx.get(IAgentToolRegistryService).register(stoppableTool(TIMED_TOOL, () => startedResolve()));
+      ctx.get(IAgentProfileService).update({ activeToolNames: [TIMED_TOOL] });
+      ctx.mockNextResponse(resumeToolCall('call_stopped', TIMED_TOOL, {}));
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Run the timed tool.' }] });
+      await started;
+      const stopped = ctx.untilTurnEnd();
+      await ctx.rpc.cancel({});
+      await stopped;
+      ctx.mockNextResponse({ type: 'text', text: 'The timed tool was stopped.' });
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'What happened to the timed tool?' }] });
+      await ctx.untilTurnEnd();
+
+      expect(toolMessagesOf(ctx)).toHaveLength(1);
+      await ctx.expectResumeMatches();
+    } finally {
+      await ctx.dispose();
+    }
+  });
+
+  it('carries the result of a denied call exactly as the live session sent it when two stops end the turn during an approval', async () => {
+    const ctx = testAgent(
+      permissionRulesServices([{ decision: 'deny', scope: 'user', pattern: DENIED_TOOL, reason: 'This test denies it.' }]),
+    );
+    try {
+      const registry = ctx.get(IAgentToolRegistryService);
+      registry.register(deniedTool);
+      registry.register(echoTool);
+      ctx.get(IAgentProfileService).update({ activeToolNames: [DENIED_TOOL, SHAPE_TOOL] });
+      ctx.mockNextResponse(
+        resumeToolCall('call_denied', DENIED_TOOL, {}),
+        resumeToolCall('call_asked', SHAPE_TOOL, { shape: 'text' }),
+        resumeToolCall('call_asked_too', SHAPE_TOOL, { shape: 'withNote' }),
+      );
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Run the batch.' }] });
+      await ctx.untilApprovalRequest();
+      const stopped = ctx.untilTurnEnd();
+      void ctx.rpc.cancel({});
+      void ctx.rpc.cancel({});
+      await stopped;
+      ctx.mockNextResponse({ type: 'text', text: 'The batch was stopped.' });
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'What happened to the batch?' }] });
+      await ctx.untilTurnEnd();
+
+      expect(toolMessagesOf(ctx)).toHaveLength(3);
+      await ctx.expectResumeMatches();
+    } finally {
+      await ctx.dispose();
     }
   });
 });
