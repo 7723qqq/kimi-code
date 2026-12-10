@@ -355,7 +355,6 @@ export class PluginService extends Service implements IPluginService {
         input.marketplaceId,
         input.expectedVersion,
         input.expectedSha256,
-        input.marketplaceSource,
       );
       return this.manager.inspect(resolved.source, {
         expectedSha256: resolved.sha256sum,
@@ -556,7 +555,7 @@ export function installResolvedMarketplacePlugin(
 function hostIdentityEnvForPlugins(bootstrap: IBootstrapService): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [header, name] of Object.entries(HOST_IDENTITY_ENV_BY_HEADER)) {
-    const value = bootstrap.getEnv(name) ?? bootstrap.args?.requestHeaders?.[header];
+    const value = bootstrap.getEnv(name) ?? bootstrap.args.requestHeaders[header];
     if (value !== undefined) env[name] = value;
   }
   return env;
