@@ -3,7 +3,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { createUserMessage } from '@moonshot-ai/core/llm/message';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { runOperationRequest } from '#/agent/loop/operationRequest';
-import { createTestAgent, type TestAgentContext } from '../../harness';
+import { createTestAgent, providerHttpError, type TestAgentContext } from '../../harness';
 
 const agents: TestAgentContext[] = [];
 
@@ -52,6 +52,25 @@ describe('loop requester', () => {
       (event) => event.type === '[wire]' && event.event === 'llm.request',
     );
     expect(requestRecord?.args).toMatchObject({ turnStep: '0.1' });
+  });
+
+  test('keeps the prompt cache prefix when the model service rejects the message structure and the strict retry resends a well-formed history', async () => {
+    const agent = newAgent();
+    agent.mockNextResponse({ type: 'text', text: 'turn one' });
+    agent.mockNextResponse(providerHttpError(400, 'roles must alternate between user and assistant'));
+    agent.mockNextResponse({ type: 'text', text: 'turn two' });
+    agent.mockNextResponse({ type: 'text', text: 'turn three' });
+
+    for (const text of ['first', 'second', 'third']) {
+      await agent.rpc.prompt({ input: [{ type: 'text', text }] });
+      await agent.untilTurnEnd();
+    }
+
+    const calls = agent.llmCalls;
+    expect(calls).toHaveLength(4);
+    const [, rejected, retried, next] = calls;
+    expect(retried!.history).toEqual(rejected!.history);
+    expect(next!.history.slice(0, retried!.history.length)).toEqual(retried!.history);
   });
 
   test('surfaces a failed operation outcome as a thrown provider error', async () => {
