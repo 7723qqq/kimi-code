@@ -716,6 +716,7 @@ describe('file history through real scripted turns', () => {
 
 describe('displacedCheckpoints', () => {
   function record(turnId: number, phase: 'start' | 'end') {
+
     return { turnId, phase, entries: {} };
   }
 
@@ -938,6 +939,23 @@ describe('fileHistoryKey folds at scale', () => {
 
     const second = foldEvents(events, freshState(), { checkpoints: [], tracked: [] });
     expect(second).toEqual(first);
+  });
+
+  it('folds the whole sequence into one draft, as a resume replays it, to the same state as the linear reference', () => {
+    const events = scriptedEvents();
+    const reference: ReferenceState = { checkpoints: [], tracked: [] };
+    const draft = replayImmer.createDraft(freshState());
+    for (const event of events) {
+      const fold = fileHistoryKey.replayable.folds.get(
+        event instanceof FileHistoryCheckpointed ? FileHistoryCheckpointed : FileHistoryTracked,
+      )!;
+      fold(draft, event, foldCtx);
+      referenceFold(reference, event);
+    }
+    const state = replayImmer.finishDraft(draft) as FileHistoryState;
+    expect(state.tracked).toEqual(reference.tracked);
+    expect(state.checkpoints).toEqual(reference.checkpoints);
+    expect(state).toEqual(foldEvents(events, freshState(), { checkpoints: [], tracked: [] }));
   });
 
   it('resumes folding from a mid-sequence state snapshot identically', () => {
