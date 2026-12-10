@@ -620,6 +620,13 @@ export function extractKeyArgumentDetail(
     NotifyUser: ['title', 'message'],
     PowerShell: ['description', 'command'],
     CronCreate: ['cron'],
+    Memory: ['action', 'query'],
+    Knowledge: ['action', 'query', 'title'],
+    MemoryGraph: ['action', 'query'],
+    Workflow: ['operation', 'name'],
+    session_query: ['operation'],
+    Skill: ['skill'],
+    TowerSpawn: ['name'],
   };
 
   // Glob: concatenate multiple args into a single summary so the header
