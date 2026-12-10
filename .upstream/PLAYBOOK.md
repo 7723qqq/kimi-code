@@ -153,6 +153,10 @@
 | 上游 #4876 的反馈预览显示 session 文件列表并把 request_id 写进 feedback info | fork 的 `FeedbackSessionPreview` 没有 requestId；TUI 用 `PreviewChoicePickerComponent` + en/zh 文案 | 预览 UI 已接；request_id 仍 blocked，文案里不得声称包含 request ID |
 | 上游 #4995 文档说 Stop 在回合结束前触发 | fork 的 Stop 在回合完成后触发，并带 `response_text`、`transcript_path`、`stop_hook_active` | `docs/en|zh/customization/hooks.md` 的 Stop 行按 fork 语义写 |
 
+| 上游 #6046 把 full_resolution 上限改成 max(单一 IMAGE_BYTE_BUDGET, readByteBudget)，实现在单个 `readMediaFileTool.ts` | fork 已拆为 `execute-media-read.ts`，且 inline 预算按 provider 分开（baseline 3.75 MB、kimi 5 MB，见 `providerImagePolicy`） | 取并集：`fullResolutionByteLimit = max(inlineImageByteBudget, readByteBudget)`，stat 前检与载入后检共用。集成投递在本 fork 是内联 data URL（Attached media 的 user 消息），无 provider files 上传与 `ms://`，集成断言改 pin 完整 data URL 字节相等（`read-media-full-resolution.test.ts`，镜像 `blobref-resume` 的 harness） |
+| 上游 #6015 的 abort 监听器用例用 aimock 服务器驱动真实 provider 响应 | fork 的 core lifecycle 测试改用桩协议（覆写 `send`/`sendStream`），没有 aimock | 断言改写为桩记录收到的 signal：调用方 signal 上无残留监听、且桩收到的不是调用方 signal 本身，stream/non-stream/failed 三路都钉；`getEventListeners` 在 Bun 下可用 |
+| 上游 #6065 用 `isAbsolute` 取代 `startsWith('/')`，并加 sep 归一化与 `isFilesystemRoot` | fork 的 `isPathLikeAddDirArgument` 已有盘符正则（更早的局部修复） | 盘符正则保留，与 `isAbsolute` 并存；归一化只在 `sep === '\\'` 时做；`isFilesystemRoot` 用 `node:path` 的 `parse(path).root === path` |
+
 ## 每条的落地顺序
 
 1. `git show <sha>` 读上游改动
