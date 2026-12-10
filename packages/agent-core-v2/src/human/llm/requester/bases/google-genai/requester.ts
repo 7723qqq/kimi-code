@@ -1,4 +1,4 @@
-import { shake } from 'radashi';
+import { assign, shake } from 'radashi';
 
 import type { ToolDescription as CoreToolDescription } from '@moonshot-ai/core/llm/message';
 import {
@@ -6,6 +6,7 @@ import {
   type GoogleGenAINativeMessage,
   type GoogleGenAIOptions,
   type GoogleGenAIParams,
+  type GoogleGenAIRequest,
 } from '@moonshot-ai/core/llm/builtin/protocol/google-genai/index';
 import { toLlmSyntaxErrorMessage as coreToLlmSyntaxErrorMessage } from '@moonshot-ai/core/llm/protocol/errors';
 import type { LlmModule } from '@moonshot-ai/core/llm/protocol/protocol';
@@ -32,8 +33,11 @@ import { SyntaxRequestFormatError, toLlmSyntaxErrorMessage } from '#/llm/syntax-
 import { thinkingMetadataOf } from '#/llm/thinking';
 
 import { getGoogleGenAIModelCapability } from './capability';
-import type { GoogleGenAIRequestParams } from './format';
 import type { GoogleGenAITrait } from './trait';
+
+export interface GoogleGenAIRequestParams {
+  readonly params: GoogleGenAIRequest['params'];
+}
 
 export interface GoogleGenAIRequesterOptions
   extends ProtocolRequesterOptions<GoogleGenAITrait>,
@@ -118,7 +122,7 @@ function buildGoogleRequest(
     ...(trait?.thinking !== undefined
       ? {
           thinking: (thinking: FormatRequestInput['thinking']) => {
-            if (thinking === undefined) return undefined;
+            if (thinking === undefined) return;
             const applied = applyThinking({}, thinking, trait.thinking!, ctx);
             return applied.kwargs as Partial<GoogleGenAIParams>;
           },
@@ -145,10 +149,9 @@ function buildGoogleRequest(
             readonly tools: readonly Record<string, unknown>[];
             readonly params: GoogleGenAIParams;
           }) => {
-            const merged = shake({
-              ...(native.params as Record<string, unknown>),
-              ...extras,
-            });
+            const merged = shake(
+              assign({ ...(native.params as Record<string, unknown>) }, extras),
+            );
             const params = (trait?.buildParams?.(merged, ctx) ?? merged) as GoogleGenAIParams;
             return { ...native, params };
           },
@@ -217,8 +220,8 @@ export function createGoogleGenAIRequester(options?: GoogleGenAIRequesterOptions
       }
 
       const headers = mergeRequestHeaders(
-        mergeRequestHeaders(connection?.defaultHeaders?.(ctx), model.defaultHeaders),
-        undefined,
+        connection?.defaultHeaders?.(ctx),
+        model.defaultHeaders,
       );
       const client =
         clientFactory !== undefined
@@ -236,12 +239,18 @@ export function createGoogleGenAIRequester(options?: GoogleGenAIRequesterOptions
         onFinish: (finish: never) => onEvent?.({ type: 'llm.streaming.finish', finish }),
         onMessageId: (id: string) =>
           onEvent?.({ type: 'llm.streaming.message_id', messageId: id }),
-        onUsage: (usage: never) => onEvent?.({ type: 'llm.streaming.usage', usage }),
+        onUsage: (usage: { readonly inputCacheRead?: number }) =>
+          onEvent?.({
+            type: 'llm.streaming.usage',
+            usage: { ...usage, inputCacheRead: usage.inputCacheRead ?? 0 } as never,
+          }),
         onError: (message: LlmRemoteErrorMessage) => {
           failed = true;
           onEvent?.({ type: 'llm.failed.remote', error: message });
         },
-        onToolCallEnd: () => undefined,
+        onToolCallEnd: () => {
+          return;
+        },
       };
 
       const streaming = config.stream !== false;

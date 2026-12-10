@@ -2,12 +2,48 @@ import { describe, expect, it } from 'bun:test';
 
 import type { LlmRemoteErrorMessage } from '#/llm/errors';
 import type { Message } from '#/llm/message';
-import { createOpenAIResponsesFormat } from '#/llm/requester/bases/openai-responses/format';
-import { lowerMessage } from '#/llm/requester/bases/openai-responses/lower';
+import type { StreamedMessagePart } from '@moonshot-ai/core/llm/message';
+import { createDecoder } from '@moonshot-ai/core/llm/builtin/protocol/openai-responses/decode';
+import { lowerMessage as coreLowerMessage } from '@moonshot-ai/core/llm/builtin/protocol/openai-responses/lower';
+
+type ParserSink = {
+  readonly onDelta?: (part: never) => void;
+  readonly onFinish?: () => void;
+  readonly onError?: (message: never) => void;
+};
+
+const decoders = new WeakMap<ParserSink, ReturnType<typeof createDecoder>>();
+
+function parseEvent(event: unknown, sink: ParserSink): void {
+  let decoder = decoders.get(sink);
+  if (decoder === undefined) {
+    decoder = createDecoder({
+      onDelta: (part) => sink.onDelta?.(part as never),
+      onFinish: () => sink.onFinish?.(),
+      onMessageId: () => {},
+      onUsage: () => {},
+      onError: (message) => sink.onError?.(message as never),
+      onToolCallEnd: () => {},
+    });
+    decoders.set(sink, decoder);
+  }
+  decoder.push(event as never);
+}
+
+function lowerMessage(message: Message, options: { modelName: string; extractText: boolean }) {
+  return coreLowerMessage(message, {
+    model: { spec: { provider: 'openai', name: options.modelName } },
+    profile: {},
+    content: { messages: [message] },
+    options: {
+      toolMessageConversion: options.extractText ? 'extract_text' : undefined,
+    },
+  });
+}
 
 function parseErrorEvent(event: Record<string, unknown>): LlmRemoteErrorMessage {
   const errors: LlmRemoteErrorMessage[] = [];
-  const parse = createOpenAIResponsesFormat().createStreamParser();
+  const parse = parseEvent;
   parse(event, {
     onDelta: () => {},
     onFinish: () => {},
@@ -78,16 +114,17 @@ describe('openai-responses done reconciliation', () => {
     const texts: string[] = [];
     const thinks: string[] = [];
     const errors: LlmRemoteErrorMessage[] = [];
-    const parse = createOpenAIResponsesFormat().createStreamParser();
+    const parse = parseEvent;
+    const sink = {
+      onDelta: (part: { type: string; text?: string; think?: string }) => {
+        if (part.type === 'text' && part.text !== undefined) texts.push(part.text);
+        if (part.type === 'think' && part.think !== undefined) thinks.push(part.think);
+      },
+      onFinish: () => {},
+      onError: (message: LlmRemoteErrorMessage) => errors.push(message),
+    };
     for (const event of events) {
-      parse(event, {
-        onDelta: (part) => {
-          if (part.type === 'text') texts.push(part.text);
-          if (part.type === 'think') thinks.push(part.think);
-        },
-        onFinish: () => {},
-        onError: (message) => errors.push(message),
-      });
+      parse(event, sink);
     }
     return { texts, thinks, errors };
   }
@@ -202,5 +239,147 @@ describe('openai-responses reasoning lowering', () => {
       type: 'reasoning',
       encrypted_content: undefined,
     });
+  });
+});
+
+describe('openai-responses done reconciliation', () => {
+  it('emits only the missing suffix when delta and done identify the item differently', () => {
+    const texts: string[] = [];
+    const parse = parseEvent;
+    const sink = {
+      onDelta: (part: { type: string; text?: string }) => {
+        if (part.type === 'text' && part.text !== undefined) texts.push(part.text);
+      },
+      onFinish: () => {},
+    };
+    parse(
+      {
+        type: 'response.output_item.added',
+        output_index: 0,
+        item: { type: 'message', id: 'msg_1', role: 'assistant', content: [] },
+      },
+      sink,
+    );
+    parse({ type: 'response.output_text.delta', output_index: 0, delta: 'Hello ' }, sink);
+    parse(
+      { type: 'response.output_text.done', item_id: 'msg_1', text: 'Hello world' },
+      sink,
+    );
+    expect(texts.join('')).toBe('Hello world');
+  });
+});
+
+describe('openai-responses function calls without prior added', () => {
+  function collectParts(events: readonly Record<string, unknown>[]): {
+    parts: StreamedMessagePart[];
+    errors: LlmRemoteErrorMessage[];
+  } {
+    const parts: StreamedMessagePart[] = [];
+    const errors: LlmRemoteErrorMessage[] = [];
+    const parse = parseEvent;
+    const sink = {
+      onDelta: (part: StreamedMessagePart) => {
+        parts.push(part);
+      },
+      onFinish: () => {},
+      onError: (message: LlmRemoteErrorMessage) => errors.push(message),
+    };
+    for (const event of events) {
+      parse(event, sink);
+    }
+    return { parts, errors };
+  }
+
+  const callItem = {
+    type: 'function_call',
+    id: 'item_1',
+    call_id: 'call_1',
+    name: 'weather',
+    arguments: '',
+  };
+
+  it('emits the function delta when only output_item.done arrives', () => {
+    const { parts, errors } = collectParts([
+      {
+        type: 'response.output_item.done',
+        output_index: 1,
+        item: { ...callItem, arguments: '{"city":"sf"}' },
+      },
+    ]);
+    expect(errors).toEqual([]);
+    expect(parts).toEqual([
+      expect.objectContaining({ type: 'function', name: 'weather' }),
+      { type: 'tool_call_part', argumentsPart: '{"city":"sf"}', index: 'item_1' },
+    ]);
+  });
+
+  it('buffers arguments that arrive before added and flushes them after', () => {
+    const { parts, errors } = collectParts([
+      {
+        type: 'response.function_call_arguments.delta',
+        item_id: 'item_1',
+        output_index: 1,
+        delta: '{"city":',
+      },
+      {
+        type: 'response.function_call_arguments.done',
+        item_id: 'item_1',
+        output_index: 1,
+        arguments: '{"city":"sf"}',
+      },
+      { type: 'response.output_item.added', output_index: 1, item: callItem },
+      {
+        type: 'response.output_item.done',
+        output_index: 1,
+        item: { ...callItem, arguments: '{"city":"sf"}' },
+      },
+    ]);
+    expect(errors).toEqual([]);
+    expect(parts.map((part) => part.type)).toEqual(['function', 'tool_call_part', 'tool_call_part']);
+    expect(parts).toContainEqual({
+      type: 'tool_call_part',
+      argumentsPart: '{"city":',
+      index: 'item_1',
+    });
+    expect(parts).toContainEqual({
+      type: 'tool_call_part',
+      argumentsPart: '"sf"}',
+      index: 'item_1',
+    });
+  });
+
+  it('fails explicitly when a done-only function call has no name', () => {
+    const { errors } = collectParts([
+      {
+        type: 'response.output_item.done',
+        output_index: 1,
+        item: { type: 'function_call', id: 'item_1', call_id: 'call_1', arguments: '{}' },
+      },
+    ]);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]?.message).toContain('missing a name');
+  });
+
+  it('keeps the commentary phase when text arrives only via output_item.done', () => {
+    const { parts } = collectParts([
+      {
+        type: 'response.output_item.done',
+        output_index: 0,
+        item: {
+          type: 'message',
+          id: 'msg_1',
+          phase: 'commentary',
+          role: 'assistant',
+          content: [{ type: 'output_text', text: 'Checking' }],
+        },
+      },
+    ]);
+    expect(parts).toEqual([
+      expect.objectContaining({
+        type: 'text',
+        text: 'Checking',
+        meta: expect.objectContaining({ phase: 'commentary' }),
+      }),
+    ]);
   });
 });

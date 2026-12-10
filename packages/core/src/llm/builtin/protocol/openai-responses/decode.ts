@@ -7,7 +7,7 @@ import {
 } from '@moonshot-ai/core/llm/response';
 import type { StreamedMessagePart } from '@moonshot-ai/core/llm/message';
 import type { DecodeSink, Decoder } from '#/llm/protocol/protocol';
-import { toLlmStreamErrorMessage } from '#/llm/protocol/rules/status';
+import { isTransientHttpStatus, toLlmStreamErrorMessage } from '#/llm/protocol/rules/status';
 
 import {
   isContextOverflowErrorCode,
@@ -175,6 +175,13 @@ function functionCallId(callId: string | undefined): string {
   return callId === undefined || callId.length === 0 ? randomUUID() : callId;
 }
 
+const EMBEDDED_STATUS_CODE_RE = /\bstatus_code\s*[:=]\s*(\d{3})\b/;
+
+function readEmbeddedStatusCode(message: string): number | undefined {
+  const match = EMBEDDED_STATUS_CODE_RE.exec(message);
+  return match === null ? undefined : Number(match[1]);
+}
+
 function errorFromOpenAIResponsesEvent(
   code: string | null,
   message: string,
@@ -190,11 +197,31 @@ function errorFromOpenAIResponsesEvent(
   if (isOpenAIInsufficientQuotaCode(code)) {
     return { kind: 'quota_exhausted', message, retryable: false, ...statusInfo };
   }
-  if (isOpenAIRateLimitErrorCode(code)) {
-    return { kind: 'rate_limit', message, retryable: true, ...statusInfo };
-  }
   if (isOpenAIOverloadedErrorCode(code)) {
     return { kind: 'overloaded', message, retryable: true, ...statusInfo };
+  }
+  const embeddedStatus = readEmbeddedStatusCode(message);
+  if (isOpenAIRateLimitErrorCode(code) || embeddedStatus === 429) {
+    return { kind: 'rate_limit', message, retryable: true, ...statusInfo };
+  }
+  if (embeddedStatus !== undefined) {
+    return toLlmStreamErrorMessage({
+      businessCode: embeddedStatus,
+      message,
+      retryable: isTransientHttpStatus(embeddedStatus),
+      ...statusInfo,
+    });
+  }
+  if (code === 'invalid_api_key' || code === 'unauthorized' || code === 'authentication_error') {
+    return { kind: 'auth', message, retryable: false, ...statusInfo };
+  }
+  if (
+    code !== null &&
+    (code.startsWith('invalid_request') ||
+      code === 'invalid_prompt' ||
+      code === 'content_policy_violation')
+  ) {
+    return { kind: 'provider', message, retryable: false };
   }
   return toLlmStreamErrorMessage({ message, retryable: true, ...statusInfo });
 }
@@ -275,7 +302,7 @@ function normalizeResponsesFinish(
   return NO_FINISH;
 }
 
-function parseUsage(usage: RawObject | null | undefined): Partial<TokenUsage> | undefined {
+export function parseUsage(usage: RawObject | null | undefined): Partial<TokenUsage> | undefined {
   if (usage === null || usage === undefined) {
     return undefined;
   }
@@ -533,7 +560,7 @@ export function createDecoder(sink: DecodeSink): Decoder<RawChunk> {
     }
   };
 
-  const push = (chunk: RawChunk): void => {
+  const pushEvent = (chunk: RawChunk): void => {
     const event = asRawObject(chunk);
     if (event === null) {
       return;
@@ -854,6 +881,19 @@ export function createDecoder(sink: DecodeSink): Decoder<RawChunk> {
         return;
     }
   };
+
+  const push = (chunk: RawChunk): void => {
+    try {
+      pushEvent(chunk);
+    } catch (error) {
+      sink.onError({
+        kind: 'provider',
+        message: error instanceof Error ? error.message : String(error),
+        retryable: false,
+      });
+    }
+  };
+
   return {
     push,
     end: () => {

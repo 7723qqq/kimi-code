@@ -4,18 +4,21 @@ import { UNKNOWN_CAPABILITY } from '#/llm/capability';
 import type { LlmRemoteErrorMessage } from '#/llm/errors';
 import { createMessageAccumulator, createUserMessage } from '#/llm/message';
 import type { LlmModel } from '#/llm/model';
-import { createAnthropicFormat } from '#/llm/requester/bases/anthropic/format';
-import { encodeThinking } from '#/llm/requester/bases/anthropic/profile';
+import { createDecoder } from '@moonshot-ai/core/llm/builtin/protocol/anthropic/decode';
+import { encodeThinkingParams } from '@moonshot-ai/core/llm/builtin/protocol/anthropic/lower';
 import { createAnthropicRequester } from '#/llm/requester/bases/anthropic/requester';
 
 function parseErrorEvent(error: { type?: string; message?: string }): LlmRemoteErrorMessage {
   const errors: LlmRemoteErrorMessage[] = [];
-  const parse = createAnthropicFormat().createStreamParser();
-  parse({ type: 'error', error } as never, {
+  const decoder = createDecoder({
     onDelta: () => {},
     onFinish: () => {},
+    onMessageId: () => {},
+    onUsage: () => {},
+    onToolCallEnd: () => {},
     onError: (message) => errors.push(message),
   });
+  decoder.push({ type: 'error', error } as never);
   const [first] = errors;
   if (first === undefined) throw new Error('expected an error event');
   return first;
@@ -66,13 +69,17 @@ describe('anthropic budget thinking encoding', () => {
   };
 
   it('encodes a budget for a supported effort', () => {
-    expect(encodeThinking({ effort: 'low' }, model)).toEqual({
+    expect(
+      encodeThinkingParams({ effort: 'low' }, { provider: 'anthropic', name: 'claude-sonnet-4-5' }),
+    ).toEqual({
       thinking: { type: 'enabled', budget_tokens: 1024 },
     });
   });
 
   it('rejects an effort with no budget mapping instead of sending budget-less enabled thinking', () => {
-    expect(() => encodeThinking({ effort: 'max' }, model)).toThrow(
+    expect(() =>
+      encodeThinkingParams({ effort: 'max' }, { provider: 'anthropic', name: 'claude-sonnet-4-5' }),
+    ).toThrow(
       'does not support thinking effort',
     );
   });
@@ -88,7 +95,7 @@ describe('anthropic non-streaming replay', () => {
             create: (params: Record<string, unknown>) => {
               captured.push(params);
               return {
-                withResponse: async () => ({
+                withResponse: () => Promise.resolve({
                   data: {
                     id: 'msg_1',
                     content: [

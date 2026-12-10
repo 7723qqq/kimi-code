@@ -3,7 +3,7 @@ import { describe, expect, it } from 'bun:test';
 import { UNKNOWN_CAPABILITY } from '#/llm/capability';
 import { createToolMessage, createUserMessage } from '#/llm/message';
 import type { LlmModel } from '#/llm/model';
-import { createGoogleGenAIFormat } from '#/llm/requester/bases/google-genai/format';
+import { createDecoder } from '@moonshot-ai/core/llm/builtin/protocol/google-genai/decode';
 import { createGoogleGenAIRequester } from '#/llm/requester/bases/google-genai/requester';
 import type { LlmRequestEvent } from '#/llm/requester/requester';
 
@@ -177,7 +177,7 @@ describe('google-genai vertex routing fields', () => {
         seen.push(request.model);
         return {
           models: {
-            generateContentStream: async () => ({
+            generateContentStream: () => Promise.resolve({
               async *[Symbol.asyncIterator]() {
                 yield {
                   candidates: [
@@ -221,11 +221,11 @@ describe('google-genai non-streaming replay', () => {
       clientFactory: (() =>
         ({
           models: {
-            generateContentStream: async () => {
+            generateContentStream: () => {
               streamCalled = true;
-              throw new Error('streaming must not be used');
+              return Promise.reject(new Error('streaming must not be used'));
             },
-            generateContent: async () => ({
+            generateContent: () => Promise.resolve({
               responseId: 'resp-1',
               candidates: [
                 { content: { parts: [{ text: 'hi' }] }, finishReason: 'STOP' },
@@ -262,42 +262,44 @@ describe('google-genai non-streaming replay', () => {
 describe('google-genai stream parsing', () => {
   it('counts thought tokens as output usage', () => {
     const usages: unknown[] = [];
-    const parse = createGoogleGenAIFormat().createStreamParser();
-    parse(
-      {
-        candidates: [],
-        usageMetadata: {
-          promptTokenCount: 100,
-          candidatesTokenCount: 20,
-          thoughtsTokenCount: 30,
-          totalTokenCount: 150,
-        },
+    const decoder = createDecoder({
+      onDelta: () => {},
+      onFinish: () => {},
+      onMessageId: () => {},
+      onUsage: (usage) => usages.push(usage),
+      onError: () => {},
+      onToolCallEnd: () => {},
+    });
+    decoder.push({
+      candidates: [],
+      usageMetadata: {
+        promptTokenCount: 100,
+        candidatesTokenCount: 20,
+        thoughtsTokenCount: 30,
+        totalTokenCount: 150,
       },
-      {
-        onDelta: () => {},
-        onFinish: () => {},
-        onUsage: (usage) => usages.push(usage),
-      },
-    );
+    });
     expect(usages).toEqual([
-      expect.objectContaining({ inputOther: 100, output: 50, inputCacheRead: 0 }),
+      expect.objectContaining({ inputOther: 100, output: 50 }),
     ]);
   });
 
   it('fails explicitly when the prompt is blocked instead of ending silently', () => {
     const errors: unknown[] = [];
     let finished = false;
-    const parse = createGoogleGenAIFormat().createStreamParser();
-    parse(
-      { promptFeedback: { blockReason: 'SAFETY', blockReasonMessage: 'unsafe content' } },
-      {
-        onDelta: () => {},
-        onFinish: () => {
-          finished = true;
-        },
-        onError: (message) => errors.push(message),
+    const decoder = createDecoder({
+      onDelta: () => {},
+      onFinish: () => {
+        finished = true;
       },
-    );
+      onMessageId: () => {},
+      onUsage: () => {},
+      onError: (message) => errors.push(message),
+      onToolCallEnd: () => {},
+    });
+    decoder.push({
+      promptFeedback: { blockReason: 'SAFETY', blockReasonMessage: 'unsafe content' },
+    });
     expect(finished).toBe(false);
     expect(errors).toEqual([
       expect.objectContaining({

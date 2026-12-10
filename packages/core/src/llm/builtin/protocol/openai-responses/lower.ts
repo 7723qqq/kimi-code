@@ -67,7 +67,7 @@ function mapAudioUrlToInputItem(url: string): NativePart | null {
 
 function contentPartsToInputItems(
   parts: readonly ContentPart[],
-  detail: 'auto' | undefined,
+  detail?: 'auto',
 ): NativePart[] {
   const items: NativePart[] = [];
   for (const part of parts) {
@@ -169,7 +169,7 @@ function groupAssistantParts(
   return groups;
 }
 
-function lowerMessage(message: Message, module: OpenAIResponsesModule): NativeMessage[] {
+export function lowerMessage(message: Message, module: OpenAIResponsesModule): NativeMessage[] {
   if (message.role === 'tool') {
     return [
       {
@@ -177,7 +177,7 @@ function lowerMessage(message: Message, module: OpenAIResponsesModule): NativeMe
         output:
           module.options?.toolMessageConversion === 'extract_text'
             ? convertToolResultToPlainText(message)
-            : contentPartsToInputItems(message.content, undefined),
+            : contentPartsToInputItems(message.content),
         type: 'function_call_output',
       },
     ];
@@ -191,14 +191,14 @@ function lowerMessage(message: Message, module: OpenAIResponsesModule): NativeMe
 
   if (message.content.length > 0) {
     const pendingParts: ContentPart[] = [];
-    const minToolBlock =
-      message.role === 'assistant'
-        ? message.toolCalls.reduce<number | undefined>(
-            (min, toolCall) =>
-              toolCall.blockIndex === undefined ? min : (min === undefined ? toolCall.blockIndex : Math.min(min, toolCall.blockIndex)),
-            undefined,
-          )
-        : undefined;
+    let minToolBlock: number | undefined;
+    if (message.role === 'assistant') {
+      for (const toolCall of message.toolCalls) {
+        if (toolCall.blockIndex === undefined) continue;
+        minToolBlock =
+          minToolBlock === undefined ? toolCall.blockIndex : Math.min(minToolBlock, toolCall.blockIndex);
+      }
+    }
 
     const flushPendingParts = (): void => {
       if (pendingParts.length === 0) return;

@@ -1,3 +1,12 @@
+import type { StreamedMessagePart, ThinkPart } from '@moonshot-ai/core/llm/message';
+import { isAbortError, toLlmErrorMessage } from '@moonshot-ai/core/llm/protocol/errors';
+import {
+  type LlmRemoteErrorMessage,
+  NO_FINISH,
+  type FinishInfo,
+  type FinishReason,
+  type TokenUsage,
+} from '@moonshot-ai/core/llm/response';
 import {
   APIConnectionError as RawOpenAISDKConnectionError,
   APIConnectionTimeoutError as RawOpenAISDKConnectionTimeoutError,
@@ -11,23 +20,15 @@ import {
   toReasoningDetailsElement,
   type ReasoningDetailsElement,
 } from '#/llm/protocol/kit/reasoning-details';
-import { isAbortError, toLlmErrorMessage } from '@moonshot-ai/core/llm/protocol/errors';
+import type { DecodeSink, Decoder } from '#/llm/protocol/protocol';
 import {
   isTransientHttpStatus,
   toLlmStatusErrorMessage,
   toLlmStreamErrorMessage,
   isUnreachableConnection,
+  sanitizeTransportErrorMessage,
   toLlmTransportErrorMessage,
 } from '#/llm/protocol/rules/status';
-import {
-  type LlmRemoteErrorMessage,
-  NO_FINISH,
-  type FinishInfo,
-  type FinishReason,
-  type TokenUsage,
-} from '@moonshot-ai/core/llm/response';
-import type { StreamedMessagePart, ThinkPart } from '@moonshot-ai/core/llm/message';
-import type { DecodeSink, Decoder } from '#/llm/protocol/protocol';
 
 export type RawUsage = {
   prompt_tokens?: number;
@@ -119,7 +120,11 @@ export function convertReasoningDetails(
 ): StreamedMessagePart[] {
   const parts: StreamedMessagePart[] = [];
   for (const element of elements) {
-    if (element.type !== 'encrypted' && element.summary !== undefined && element.summary.length > 0) {
+    if (
+      element.type !== 'encrypted' &&
+      element.summary !== undefined &&
+      element.summary.length > 0
+    ) {
       parts.push({
         type: 'think',
         think: element.summary,
@@ -128,7 +133,11 @@ export function convertReasoningDetails(
         reasoningKey: REASONING_DETAILS_KEY,
       } satisfies ThinkPart);
     }
-    if (element.type !== 'summary' && element.encrypted !== undefined && element.encrypted.length > 0) {
+    if (
+      element.type !== 'summary' &&
+      element.encrypted !== undefined &&
+      element.encrypted.length > 0
+    ) {
       parts.push({
         type: 'think',
         think: '',
@@ -200,7 +209,14 @@ export function replay(response: RawResponse): RawChunk[] {
                 tool_calls: message.tool_calls?.flatMap((toolCall, index) =>
                   toolCall.type !== undefined && toolCall.type !== 'function'
                     ? []
-                    : [{ index, id: toolCall.id, function: toolCall.function, extras: toolCall.extras }],
+                    : [
+                        {
+                          index,
+                          id: toolCall.id,
+                          function: toolCall.function,
+                          extras: toolCall.extras,
+                        },
+                      ],
                 ),
               },
       })),
@@ -226,9 +242,7 @@ export function createDecoder(
     lastActiveIndex = undefined;
   };
 
-  function convertStreamToolCall(
-    toolCall: RawStreamToolCallDelta,
-  ): StreamedMessagePart[] {
+  function convertStreamToolCall(toolCall: RawStreamToolCallDelta): StreamedMessagePart[] {
     if (toolCall.function === undefined || toolCall.function === null) {
       return [];
     }
@@ -399,24 +413,23 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
     const cause = error.cause;
     return {
       kind: 'connection',
-      message: cause instanceof Error ? cause.message : error.message,
+      message: sanitizeTransportErrorMessage(
+        cause instanceof Error ? cause.message : error.message,
+      ),
       retryable: !isUnreachableConnection(error),
       code:
-        typeof cause === 'object' && cause !== null && typeof (cause as { code?: unknown }).code === 'string'
+        typeof cause === 'object' &&
+        cause !== null &&
+        typeof (cause as { code?: unknown }).code === 'string'
           ? (cause as { code: string }).code
           : undefined,
-      name: cause instanceof Error ? cause.name : undefined,
     };
   }
   if (error instanceof RawOpenAISDKAPIError) {
-    const body = error.error as
-      | { code?: unknown; message?: unknown; type?: unknown }
-      | undefined;
+    const body = error.error as { code?: unknown; message?: unknown; type?: unknown } | undefined;
     const message = typeof body?.message === 'string' ? body.message : '';
-    const code =
-      error.code ?? (typeof body?.code === 'string' ? body.code : undefined);
-    const type =
-      error.type ?? (typeof body?.type === 'string' ? body.type : undefined);
+    const code = error.code ?? (typeof body?.code === 'string' ? body.code : undefined);
+    const type = error.type ?? (typeof body?.type === 'string' ? body.type : undefined);
     const statusCode = source === 'stream' ? undefined : error.status;
     const statusInfo = {
       requestId: error.requestID ?? null,

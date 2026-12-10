@@ -1,5 +1,5 @@
 import { type ModelCapability } from '#/llm/capability';
-import { getAnthropicModelCapability } from '#/llm/requester/bases/anthropic/capability';
+import { getAnthropicModelCapability } from '@moonshot-ai/core/llm/builtin/protocol/anthropic/capability';
 import { getOpenAILegacyModelCapability } from '#/llm/requester/bases/openai/capability';
 import { getOpenAIResponsesModelCapability } from '#/llm/requester/bases/openai-responses/capability';
 

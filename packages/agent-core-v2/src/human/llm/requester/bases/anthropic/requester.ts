@@ -1,5 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk';
-import { shake } from 'radashi';
+import { assign, shake } from 'radashi';
 
 import {
   anthropicProtocol,
@@ -41,10 +41,8 @@ import { SyntaxRequestFormatError, toLlmSyntaxErrorMessage } from '#/llm/syntax-
 import { ThinkingConfigError, thinkingMetadataOf } from '#/llm/thinking';
 
 import { normalizeToolCallIdsForProvider, sanitizeToolCallId } from '../tool-call-id';
-import { getAnthropicModelCapability } from './capability';
-import type { AnthropicWireMessage } from './contract';
-import type { AnthropicRequestParams } from './format';
-import { isAnthropicWireMessageEmpty } from './lower';
+import { getAnthropicModelCapability } from '@moonshot-ai/core/llm/builtin/protocol/anthropic/capability';
+
 import type { AnthropicTrait } from './trait';
 
 const ANTHROPIC_TOOL_CALL_ID_POLICY: ToolCallIdPolicy = {
@@ -158,7 +156,7 @@ function buildAnthropicRequest(
   const dispatcher = options.dispatcher;
   const protocol = anthropicProtocol.with({
     thinking: (thinking, mod) => {
-      if (thinking === undefined) return undefined;
+      if (thinking === undefined) return;
       const applied = applyThinking({}, thinking, trait?.thinking, ctx, (t) =>
         (anthropicProtocol.thinking(t, mod) ?? {}) as Record<string, unknown>,
       );
@@ -190,12 +188,14 @@ function buildAnthropicRequest(
               }
               const hooked = trait.convertMessage(
                 message as never,
-                item as unknown as AnthropicWireMessage,
+                item as unknown as AnthropicNativeMessage,
                 ctx,
               );
               if (hooked === null) continue;
               const msg = hooked as unknown as AnthropicNativeMessage;
-              if (isAnthropicWireMessageEmpty(msg as unknown as AnthropicWireMessage)) continue;
+              if ((msg as { readonly content?: readonly unknown[] }).content?.length === 0) {
+                continue;
+              }
               out.push(msg);
             }
             return out;
@@ -207,7 +207,7 @@ function buildAnthropicRequest(
                     name: 'traitMergeHistory',
                     rewrite: (items: readonly AnthropicNativeMessage[]) => {
                       const merged = trait.mergeHistory!(
-                        items as unknown as AnthropicWireMessage[],
+                        items as unknown as AnthropicNativeMessage[],
                         ctx,
                       );
                       return merged === undefined
@@ -235,10 +235,9 @@ function buildAnthropicRequest(
               anthropicProtocol.finalize !== undefined
                 ? anthropicProtocol.finalize(native as never, mod)
                 : native;
-            const merged = shake({
-              ...(kept.params as Record<string, unknown>),
-              ...extras,
-            });
+            const merged = shake(
+              assign({ ...(kept.params as Record<string, unknown>) }, extras),
+            );
             const params = (trait?.buildParams?.(merged, ctx) ?? merged) as AnthropicParams;
             return { ...kept, params };
           },
@@ -281,16 +280,12 @@ function syntaxErrorOf(error: unknown): ReturnType<typeof toLlmSyntaxErrorMessag
 export function prepareAnthropicRequest(
   input: FormatRequestInput,
   options?: AnthropicRequestPreparationOptions,
-): AnthropicRequestParams {
+): AnthropicRequest {
   const built = buildAnthropicRequest(input, {
     trait: options?.trait,
     betaApi: options?.betaApi,
   });
-  return {
-    params: built.params as unknown as AnthropicRequestParams['params'],
-    betas: built.request.betas,
-    useBetaApi: built.request.useBetaApi,
-  };
+  return built.request;
 }
 
 export function createAnthropicRequester(options?: AnthropicRequesterOptions): LlmRequester {
@@ -329,8 +324,8 @@ export function createAnthropicRequester(options?: AnthropicRequesterOptions): L
       }
 
       const headers = mergeRequestHeaders(
-        mergeRequestHeaders(connection?.defaultHeaders?.(ctx), model.defaultHeaders),
-        undefined,
+        connection?.defaultHeaders?.(ctx),
+        model.defaultHeaders,
       );
       const client =
         clientFactory !== undefined
@@ -353,7 +348,9 @@ export function createAnthropicRequester(options?: AnthropicRequesterOptions): L
           failed = true;
           onEvent?.({ type: 'llm.failed.remote', error: message });
         },
-        onToolCallEnd: () => undefined,
+        onToolCallEnd: () => {
+          return;
+        },
       };
 
       const streaming = config.stream !== false;

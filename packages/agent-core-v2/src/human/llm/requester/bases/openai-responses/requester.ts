@@ -1,5 +1,5 @@
 import OpenAI from 'openai';
-import { shake } from 'radashi';
+import { assign, shake } from 'radashi';
 
 import {
   openAIResponsesProtocol,
@@ -7,6 +7,7 @@ import {
   type OpenAIResponsesOptions,
   type OpenAIResponsesParams,
   type OpenAIResponsesRawChunk,
+  type OpenAIResponsesRequest,
 } from '@moonshot-ai/core/llm/builtin/protocol/openai-responses/index';
 import { toLlmSyntaxErrorMessage as coreToLlmSyntaxErrorMessage } from '@moonshot-ai/core/llm/protocol/errors';
 import type { ToolDescription as CoreToolDescription } from '@moonshot-ai/core/llm/message';
@@ -38,9 +39,12 @@ import type { LlmLogger } from '#/log/log';
 
 import { normalizeToolCallIdsForProvider, sanitizeOpenAIResponsesCallId } from '../tool-call-id';
 import { getOpenAIResponsesModelCapability } from './capability';
-import type { OpenAIResponsesRawUsage } from './contract';
-import { parseOpenAIResponsesUsage, type OpenAIResponsesRequestParams } from './format';
 import type { OpenAIResponsesTrait } from './trait';
+import type { OpenAIResponsesRawUsage } from '@moonshot-ai/core/llm/builtin/protocol/openai-responses/contract';
+import { parseUsage as parseOpenAIResponsesUsage } from '@moonshot-ai/core/llm/builtin/protocol/openai-responses/decode';
+export interface OpenAIResponsesRequestParams {
+  readonly params: OpenAIResponsesRequest['params'];
+}
 
 const OPENAI_RESPONSES_TOOL_CALL_ID_POLICY: ToolCallIdPolicy = {
   normalize: (id) => sanitizeOpenAIResponsesCallId(id, 64),
@@ -137,7 +141,7 @@ function buildOpenAIResponsesRequest(
     ...(trait?.thinking !== undefined
       ? {
           thinking: (thinking: FormatRequestInput['thinking']) => {
-            if (thinking === undefined) return undefined;
+            if (thinking === undefined) return;
             const applied = applyThinking({}, thinking, trait.thinking!, ctx);
             return applied.kwargs as Partial<OpenAIResponsesParams>;
           },
@@ -170,10 +174,9 @@ function buildOpenAIResponsesRequest(
             readonly tools: readonly Record<string, unknown>[];
             readonly params: OpenAIResponsesParams;
           }) => {
-            const merged = shake({
-              ...(native.params as Record<string, unknown>),
-              ...extras,
-            });
+            const merged = shake(
+              assign({ ...(native.params as Record<string, unknown>) }, extras),
+            );
             const params = (trait?.buildParams?.(merged, ctx) ?? merged) as OpenAIResponsesParams;
             return { ...native, params };
           },
@@ -261,8 +264,8 @@ export function createOpenAIResponsesRequester(
       }
 
       const headers = mergeRequestHeaders(
-        mergeRequestHeaders(connection?.defaultHeaders?.(ctx), model.defaultHeaders),
-        undefined,
+        connection?.defaultHeaders?.(ctx),
+        model.defaultHeaders,
       );
       const client =
         clientFactory !== undefined
@@ -274,7 +277,7 @@ export function createOpenAIResponsesRequester(
       onEvent?.({ type: 'llm.sent' });
 
       let failed = false;
-      let hookedUsage: OpenAIResponsesRawUsage | null | undefined;
+      let hookedUsage: OpenAIResponsesRawUsage | null = null;
       let hookedConsumed = false;
       const sink = {
         onDelta: (part: StreamedMessagePart) =>
@@ -282,7 +285,7 @@ export function createOpenAIResponsesRequester(
         onFinish: (finish: never) => onEvent?.({ type: 'llm.streaming.finish', finish }),
         onMessageId: (id: string) => onEvent?.({ type: 'llm.streaming.message_id', messageId: id }),
         onUsage: (usage: { readonly inputCacheRead?: number }) => {
-          if (trait?.extractUsage !== undefined && !hookedConsumed && hookedUsage !== undefined) {
+          if (trait?.extractUsage !== undefined && !hookedConsumed && hookedUsage !== null) {
             hookedConsumed = true;
             const resolved = parseOpenAIResponsesUsage(hookedUsage);
             onEvent?.({
@@ -300,7 +303,9 @@ export function createOpenAIResponsesRequester(
           failed = true;
           onEvent?.({ type: 'llm.failed.remote', error: message });
         },
-        onToolCallEnd: () => undefined,
+        onToolCallEnd: () => {
+          return;
+        },
       };
 
       const streaming = config.stream !== false;
@@ -330,7 +335,7 @@ export function createOpenAIResponsesRequester(
         }
         for await (const chunk of chunks) {
           if (trait?.extractUsage !== undefined) {
-            hookedUsage = trait.extractUsage(chunk as OpenAIResponsesRawChunk);
+            hookedUsage = trait.extractUsage(chunk as OpenAIResponsesRawChunk) ?? null;
             hookedConsumed = false;
           }
           decoder.push(chunk);

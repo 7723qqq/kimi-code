@@ -1,8 +1,9 @@
 import OpenAI from 'openai';
-import { shake } from 'radashi';
+import { assign, shake } from 'radashi';
 
 import {
   lowerMessage as coreLowerMessage,
+  OPENAI_REASONING_KEYS,
   openAIProtocol,
   resolveOpenAIReasoningKey,
   type OpenAINativeMessage,
@@ -58,10 +59,16 @@ import { maxOutputDefaultsForModel, type FamilyMaxOutputDefaults } from '#/llm/m
 
 import { normalizeToolCallIdsForProvider, sanitizeToolCallId } from '../tool-call-id';
 import { getOpenAILegacyModelCapability } from './capability';
-import type { OpenAIRawChunk, OpenAIWireMessage } from './contract';
-import { DEFAULT_REASONING_KEY } from './reasoning-key';
+import type {
+  OpenAIRawChunk,
+  OpenAIWireMessage,
+} from '@moonshot-ai/core/llm/builtin/protocol/openai/contract';
+
+import { parseOpenAIUsage } from '@moonshot-ai/core/llm/builtin/protocol/openai/usage';
+
 import type { OpenAITrait } from './trait';
-import { parseOpenAIUsage } from './usage';
+
+const DEFAULT_REASONING_KEY = OPENAI_REASONING_KEYS[0]!;
 
 const OPENAI_CHAT_TOOL_CALL_ID_POLICY: ToolCallIdPolicy = {
   normalize: (id) => sanitizeToolCallId(id, 64),
@@ -261,7 +268,7 @@ function buildOpenAIRequest(
     ...(trait?.thinking !== undefined
       ? {
           thinking: (thinking: FormatRequestInput['thinking']) => {
-            if (thinking === undefined) return undefined;
+            if (thinking === undefined) return;
             const applied = applyThinking({}, thinking, trait.thinking!, ctx);
             thinkingContribution.preserveThinking = applied.preserveThinking;
             return applied.kwargs as Partial<OpenAIParams>;
@@ -338,10 +345,9 @@ function buildOpenAIRequest(
             readonly tools: readonly Record<string, unknown>[];
             readonly params: OpenAIParams;
           }) => {
-            const merged = shake({
-              ...(native.params as Record<string, unknown>),
-              ...extras,
-            });
+            const merged = shake(
+              assign({ ...(native.params as Record<string, unknown>) }, extras),
+            );
             const params = (trait?.buildParams?.(merged, ctx) ?? merged) as OpenAIParams;
             return { ...native, params };
           },
@@ -443,8 +449,8 @@ export function createOpenAIRequester(options?: OpenAIRequesterOptions): LlmRequ
       }
 
       const headers = mergeRequestHeaders(
-        mergeRequestHeaders(connection?.defaultHeaders?.(ctx), model.defaultHeaders),
-        undefined,
+        connection?.defaultHeaders?.(ctx),
+        model.defaultHeaders,
       );
       const client =
         clientFactory !== undefined
@@ -463,23 +469,31 @@ export function createOpenAIRequester(options?: OpenAIRequesterOptions): LlmRequ
           onEvent?.({ type: 'llm.streaming.part', part: part as never }),
         onFinish: (finish: never) => onEvent?.({ type: 'llm.streaming.finish', finish }),
         onMessageId: (id: string) => onEvent?.({ type: 'llm.streaming.message_id', messageId: id }),
-        onUsage: (usage: never) => {
+        onUsage: (usage: { readonly inputCacheRead?: number }) => {
           if (trait?.extractUsage !== undefined && !hookedConsumed && hookedUsage !== undefined) {
             hookedConsumed = true;
-            const resolved = parseOpenAIUsage(hookedUsage, log);
+            const resolved = parseOpenAIUsage(hookedUsage);
             onEvent?.({
               type: 'llm.streaming.usage',
-              usage: (resolved ?? {}) as never,
+              usage: {
+                ...resolved,
+                inputCacheRead: resolved?.inputCacheRead ?? 0,
+              } as never,
             });
             return;
           }
-          onEvent?.({ type: 'llm.streaming.usage', usage });
+          onEvent?.({
+            type: 'llm.streaming.usage',
+            usage: { ...usage, inputCacheRead: usage.inputCacheRead ?? 0 } as never,
+          });
         },
         onError: (message: LlmRemoteErrorMessage) => {
           failed = true;
           onEvent?.({ type: 'llm.failed.remote', error: message });
         },
-        onToolCallEnd: () => undefined,
+        onToolCallEnd: () => {
+          return;
+        },
       };
 
       const streaming = config.stream !== false;

@@ -9,7 +9,7 @@ import {
   type Message,
 } from '#/llm/message';
 import type { LlmModel } from '#/llm/model';
-import { lowerMessage } from '#/llm/requester/bases/anthropic/lower';
+import { lowerMessage } from '@moonshot-ai/core/llm/builtin/protocol/anthropic/index';
 import { createAnthropicRequester } from '#/llm/requester/bases/anthropic/requester';
 import type { LlmClientContext } from '#/llm/requester/requester';
 
@@ -48,7 +48,7 @@ function stubAnthropicClient(events: readonly Record<string, unknown>[] = [
           create: (params: Record<string, unknown>) => {
             captured.push(params);
             return {
-              withResponse: async () => ({
+              withResponse: () => Promise.resolve({
                 data: {
                   async *[Symbol.asyncIterator]() {
                     for (const event of events) yield event;
@@ -341,7 +341,7 @@ describe('anthropic mid-stream classifyError hook', () => {
         ({
           messages: {
             create: () => ({
-              withResponse: async () => ({
+              withResponse: () => Promise.resolve({
                 data: {
                   async *[Symbol.asyncIterator]() {
                     yield { type: 'message_start', message: { usage: { input_tokens: 1 } } };

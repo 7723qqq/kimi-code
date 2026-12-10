@@ -9,7 +9,7 @@ import {
   resolveBedrockBaseUrl,
   stripBedrockInferenceProfilePrefix,
 } from '#human/llm/provider/bedrock/routing';
-import { getAnthropicModelCapability } from '#human/llm/requester/bases/anthropic/capability';
+import { getAnthropicModelCapability } from '@moonshot-ai/core/llm/builtin/protocol/anthropic/capability';
 
 describe('Bedrock provider', () => {
   it('keeps token lifecycle, routing, and Anthropic authentication provider-local', async () => {
