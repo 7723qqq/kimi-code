@@ -379,3 +379,7 @@ packages/app-ui/src/icons/icons.ts
 packages/app-ui/src/icons/kimi/git-branch-cloud.svg
 packages/app-ui/src/icons/kimi/git-fork-cloud.svg
 packages/app-ui/src/icons/kimi/git-fork-off.svg
+# Upstream #6189 touches the Playwright e2e feature map; this fork has no
+# tests/e2e harness, and the scenarios are the equivalent coverage.
+tests/e2e/feature-map/features/engine.json
+tests/e2e/feature-map/features/kap.json

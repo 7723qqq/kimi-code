@@ -72,7 +72,7 @@ import { workspaceIdParamSchema } from '../protocol/rest-workspace';
 import type { SkillDescriptor } from '../protocol/skill';
 import { ensureMainAgent as ensureMainAgentHandle } from '../transport/mainAgent';
 import { parseActionSuffix } from './action-suffix';
-import { sendEnvironmentError } from './environment';
+import { sendEnvironmentError } from '../lib/environmentError';
 import { reservePromptId, type PromptIdReservation } from './prompts';
 import {
   sendMappedError as sendSessionMappedError,

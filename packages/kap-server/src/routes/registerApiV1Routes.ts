@@ -50,7 +50,7 @@ import { registerOperationsRoutes } from './operations';
 import { registerPluginsRoutes } from './plugins';
 import { registerPromptsRoutes } from './prompts';
 import { registerRemoteControlRoutes, type RemoteControlRouteOptions } from './remoteControl';
-import { registerEnvironmentRoutes } from './environment';
+import { registerSessionRuntimeRoutes } from './sessionRuntime';
 import { registerSearchRoutes } from './search';
 import { registerSessionExportRoute } from './sessionExport';
 import { registerSessionImportRoutes } from './sessionImport';
@@ -217,7 +217,7 @@ export async function registerApiV1Routes(
         opts.worktrees,
         hostSources(opts.hosts),
       );
-      registerEnvironmentRoutes(apiV1 as unknown as Parameters<typeof registerEnvironmentRoutes>[0], core);
+      registerSessionRuntimeRoutes(apiV1 as unknown as Parameters<typeof registerSessionRuntimeRoutes>[0], core);
       if (opts.managedHost === true) {
         registerImportProvidersRoute(
           apiV1 as unknown as Parameters<typeof registerImportProvidersRoute>[0],

@@ -9,7 +9,6 @@ import {
   IBootstrapService,
   IHostFileSystem,
   IHostFolderBrowser,
-  IEnvironmentService,
   isError2,
   type HostFileStat,
   type Scope,
@@ -40,7 +39,6 @@ import {
   FileWriteError,
   WritableHostFiles,
 } from '../services/writableHostFiles';
-import { sendEnvironmentError } from './environment';
 import { createEnvironmentReadStream, type EnvironmentReadStreamSource } from './fs';
 
 interface FsContentReply {
@@ -57,7 +55,7 @@ interface WorkspaceFsRouteHost extends Pick<FastifyInstance, 'register'> {
     handler: (
       req: {
         id: string;
-        query: { path?: string; environment_id?: string };
+        query: { path?: string };
         headers: Record<string, unknown>;
       },
       reply: FsContentReply,
@@ -138,11 +136,9 @@ export function registerWorkspaceFsRoutes(app: WorkspaceFsRouteHost, core: Scope
         [ErrorCode.FS_PATH_NOT_FOUND]: {},
         [ErrorCode.FS_PERMISSION_DENIED]: {},
         [ErrorCode.FS_IS_DIRECTORY]: {},
-        [ErrorCode.ENVIRONMENT_NOT_FOUND]: {},
-        [ErrorCode.ENVIRONMENT_UNAVAILABLE]: {},
       },
       description:
-        'Serve the raw content of any file on the host filesystem by absolute path. Supports ETag caching and single-range requests. `environment_id` selects the filesystem of a shared app-level environment; defaults to local.',
+        'Serve the raw content of any file on the local host filesystem by absolute path. Supports ETag caching and single-range requests.',
       tags: ['workspaces'],
       operationId: 'fsContent',
     },
@@ -230,12 +226,6 @@ export function registerWorkspaceFsRoutes(app: WorkspaceFsRouteHost, core: Scope
         if (mediaType !== 'text/plain' || req.body.includes('\0')) {
           return fail(ErrorCode.VALIDATION_FAILED, 'Expected a text/plain UTF-8 file');
         }
-        if (req.query.environment_id !== undefined && req.query.environment_id !== 'local') {
-          return fail(
-            ErrorCode.FS_WRITE_NOT_ALLOWED,
-            'Remote environment writes are not allowed',
-          );
-        }
         try {
           reply.send(
             okEnvelope(
@@ -277,11 +267,9 @@ export function registerWorkspaceFsRoutes(app: WorkspaceFsRouteHost, core: Scope
         [ErrorCode.FS_PATH_NOT_FOUND]: {},
         [ErrorCode.FS_PERMISSION_DENIED]: {},
         [ErrorCode.FS_ALREADY_EXISTS]: {},
-        [ErrorCode.ENVIRONMENT_NOT_FOUND]: {},
-        [ErrorCode.ENVIRONMENT_UNAVAILABLE]: {},
       },
       description:
-        'Create a directory on the host filesystem by absolute path (folder-picker "new folder" backend). Non-recursive: the parent directory must already exist. `environment_id` selects the filesystem of a shared app-level environment; defaults to local.',
+        'Create a directory on the local host filesystem by absolute path (folder-picker "new folder" backend). Non-recursive: the parent directory must already exist.',
       tags: ['workspaces'],
       operationId: 'fsMkdir',
     },
@@ -299,54 +287,20 @@ export function registerWorkspaceFsRoutes(app: WorkspaceFsRouteHost, core: Scope
 const fsContentQuerySchema = z
   .object({
     path: z.string().min(1),
-    environment_id: z.string().min(1).optional(),
   })
   .strict();
 
 interface FsContentRequest {
   id: string;
-  query: { path: string; environment_id?: string };
+  query: { path: string };
   headers: Record<string, unknown>;
 }
 
-async function acquireFsSource(
-  core: Scope,
-  environmentId: string,
-): Promise<EnvironmentReadStreamSource> {
-  if (environmentId === 'local') {
-    return {
-      hostFs: core.accessor.get(IHostFileSystem),
-      lease: { track: (resource) => resource, dispose: () => {} },
-    };
-  }
-  const lease = core.accessor.get(IEnvironmentService).acquire({ environmentId }, ['fs']);
-  return { hostFs: lease.environment.fs!, lease };
-}
-
-function sendAcquireError(
-  reply: { send(payload: unknown): unknown },
-  requestId: string,
-  err: unknown,
-  rawResponse = false,
-): void {
-  if (rawResponse) {
-    const rawReply = reply as FsContentReply;
-    reply = {
-      send: (payload) => sendRawError(rawReply, payload as { code: ErrorCode }),
-    };
-  }
-  if (sendEnvironmentError(reply, requestId, err)) return;
-  if (rawResponse) {
-    reply.send(
-      errEnvelope(
-        ErrorCode.INTERNAL_ERROR,
-        err instanceof Error ? err.message : String(err),
-        requestId,
-      ),
-    );
-    return;
-  }
-  throw err;
+function localFsSource(core: Scope): EnvironmentReadStreamSource {
+  return {
+    hostFs: core.accessor.get(IHostFileSystem),
+    lease: { track: (resource) => resource, dispose: () => undefined },
+  };
 }
 
 async function handleFsContent(
@@ -364,13 +318,7 @@ async function handleFsContent(
     return;
   }
 
-  let source: EnvironmentReadStreamSource;
-  try {
-    source = await acquireFsSource(core, req.query.environment_id ?? 'local');
-  } catch (error) {
-    sendAcquireError(reply, requestId, error, true);
-    return;
-  }
+  const source = localFsSource(core);
 
   let streaming = false;
   try {
@@ -479,7 +427,6 @@ async function handleFsContent(
 const fsMkdirBodySchema = z
   .object({
     path: z.string().min(1),
-    environment_id: z.string().min(1).optional(),
   })
   .strict();
 
@@ -491,7 +438,7 @@ const fsMkdirResponseSchema = z
 
 interface FsMkdirRequest {
   id: string;
-  body: { path: string; environment_id?: string };
+  body: { path: string };
 }
 
 async function handleFsMkdir(
@@ -508,13 +455,7 @@ async function handleFsMkdir(
     return;
   }
 
-  let source: EnvironmentReadStreamSource;
-  try {
-    source = await acquireFsSource(core, req.body.environment_id ?? 'local');
-  } catch (error) {
-    sendAcquireError(reply, requestId, error);
-    return;
-  }
+  const source = localFsSource(core);
 
   try {
     await source.hostFs.mkdir(path);

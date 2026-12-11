@@ -73,7 +73,7 @@ import { projectPromptContentParts } from '../services/messages/messageProjectio
 import type { TranscriptService } from '../services/transcript/transcriptService';
 import { ensureMainAgent, MAIN_AGENT_ID } from '../transport/mainAgent';
 import { type ActionTable, resolveActionTarget, runAction } from './action-dispatch';
-import { sendEnvironmentError } from './environment';
+import { sendEnvironmentError } from '../lib/environmentError';
 import { withdrawHeldPrompt } from '../services/worktrees/heldPrompts';
 import { skillsForCheckout } from './checkoutSkillPaths';
 import { holdSubmissionForWorktree } from './worktreeHold';
