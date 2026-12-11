@@ -1369,7 +1369,7 @@ describe('SessionManager move', () => {
       mirror,
     );
 
-    const moved = await manager.move('session-1', { workspaceId: 'ws-destination', root: '/dst' });
+    const moved = await manager.moveToProject('session-1', { workspaceId: 'ws-destination', root: '/dst' });
 
     expect(moved).toBe(targetHandle);
     expect(appended).toHaveLength(1);

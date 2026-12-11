@@ -216,6 +216,7 @@ export type KimiErrorCode =
   | 'file.too_large'
   | 'fs.already_exists'
   | 'fs.git_unavailable'
+  | 'fs.directory_not_found'
   | 'fs.grep_timeout'
   | 'fs.is_binary'
   | 'fs.is_directory'

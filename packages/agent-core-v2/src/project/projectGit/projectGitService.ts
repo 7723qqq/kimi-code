@@ -3,6 +3,7 @@ import {
   type FsDiffResponse,
   type FsGitStatusResponse,
   type FsPullRequest,
+  type FsPullRequestLookup,
   type GitStatusOptions,
   IGitService,
 } from '#/app/git/git';
@@ -28,6 +29,10 @@ export class WorkspaceGitService implements IProjectGitService {
 
   pullRequestAt(cwd: string): Promise<FsPullRequest | null> {
     return this.git.current!.pullRequest(cwd);
+  }
+
+  pullRequestLookupAt(cwd: string): Promise<FsPullRequestLookup> {
+    return this.git.current!.pullRequestLookup(cwd);
   }
 
   diff(relPath: string, absPath: string): Promise<FsDiffResponse> {

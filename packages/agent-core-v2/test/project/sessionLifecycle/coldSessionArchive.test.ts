@@ -18,6 +18,7 @@ import {
   ISessionIndexMirror,
   type SessionSummary,
 } from '#/app/sessionIndex/sessionIndex';
+import { IProjectService } from '#/app/project/project';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { InMemorySessionLockService } from '#/persistence/backends/memory/sessionLockService';
@@ -99,6 +100,7 @@ function coldPathAccessor(options: ColdPathOptions): ServicesAccessor {
       { record: (recorded: SessionSummary) => options.onMirrorRecord?.(recorded) },
     ],
     [IEventService, { publish: () => {} }],
+    [IProjectService, { get: async () => undefined }],
     [ISessionLockService, new InMemorySessionLockService()],
   ]);
 }

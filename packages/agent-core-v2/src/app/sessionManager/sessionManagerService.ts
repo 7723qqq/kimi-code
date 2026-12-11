@@ -1,7 +1,7 @@
 import { dirname } from 'node:path';
 
 import { DisposableStore } from '#/_base/di/lifecycle';
-import { normalizeDir, sameDir } from '#/_base/utils/workdir-slug';
+import { normalizeDir, sameDir, toAbsoluteDir } from '#/_base/utils/workdir-slug';
 import { ScopeActivation, registerScopedService, type ISessionScopeHandle } from '#/_base/di/scope';
 import { Emitter, type Event, type IWaitUntil } from '#/_base/event';
 import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
@@ -12,6 +12,7 @@ import { IEnvironmentService } from '#/app/environment/environment';
 import { IEnvironmentDeclarationService } from '#/app/environmentDeclaration/environmentDeclaration';
 import { SESSION_INDEX_KEY, SESSION_INDEX_SCOPE } from '#/app/project/projectAlias';
 import { LifecycleScope } from '#/app/scopes';
+import { locateCheckout } from '#/app/git/workTree';
 import { ISessionIndexMirror } from '#/app/sessionIndex/sessionIndex';
 import { ISessionIndex, type SessionSummary } from '#/app/sessionIndex/sessionIndex';
 import { sessionRetentionHolds } from '#/app/sessionManager/sessionRetention';
@@ -145,7 +146,7 @@ export class SessionManager implements ISessionManager {
     }
   }
 
-  async moveToWorkDir(options: MoveManagedSessionOptions): Promise<ISessionScopeHandle> {
+  async move(options: MoveManagedSessionOptions): Promise<ISessionScopeHandle> {
     await this.environments.ready;
     await this.assertUsableWorkDir(options.workDir);
     return this.serializeLifecycle(options.sessionId, async () => {
@@ -157,11 +158,7 @@ export class SessionManager implements ISessionManager {
         );
       }
       return this.runControllerOperation(entry, async (controller) => {
-        const targetLease = await this.workspaces.acquire(
-          options.workspaceId === undefined
-            ? { root: options.workDir }
-            : { workspaceId: options.workspaceId, root: options.workDir },
-        );
+        const targetLease = await this.acquireMoveTarget(entry.workspaceId, options.workDir);
         try {
           if (targetLease.instance.id !== entry.workspaceId) {
             throw new Error2(
@@ -192,6 +189,28 @@ export class SessionManager implements ISessionManager {
         }
       });
     });
+  }
+
+  async moveToWorkDir(options: MoveManagedSessionOptions): Promise<ISessionScopeHandle> {
+    return this.move(options);
+  }
+
+  private async acquireMoveTarget(
+    workspaceId: string,
+    workDir: string,
+  ): Promise<WorkspaceInstanceLease> {
+    const own = await this.workspaces.acquire({ workspaceId });
+    if (await this.isCheckoutOf(own.instance.root, workDir)) return own;
+    own.dispose();
+    return this.workspaces.acquire({ root: workDir });
+  }
+
+  private async isCheckoutOf(root: string, workDir: string): Promise<boolean> {
+    const dir = toAbsoluteDir(workDir);
+    if (dir === undefined) return false;
+    const location = await locateCheckout(this.hostFs, dir).catch(() => undefined);
+    if (location?.kind !== 'grouped') return false;
+    return [location.mainDir, location.canonicalMainDir].some((mainDir) => sameDir(mainDir, root));
   }
 
   private async openCreation(options: CreateManagedSessionOptions) {
@@ -381,7 +400,7 @@ export class SessionManager implements ISessionManager {
     });
   }
 
-  move(
+  moveToProject(
     sessionId: string,
     destination: { readonly workspaceId: string; readonly root: string },
   ): Promise<ISessionScopeHandle> {

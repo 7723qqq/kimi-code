@@ -1,4 +1,5 @@
 import '#/app/managedPolicy/managedPolicyService';
+import '#/app/sessionAdmission/sessionAdmissionService';
 import '#/features/draftReview/draftReviewFeature';
 export * from '#/_base/di/descriptors';
 export * from '#/_base/di/errors';
@@ -643,6 +644,8 @@ export * from '#/project/sessionLifecycle/sessionLifecycle';
 export * from '#/project/sessionLifecycle/sessionLifecycleEvents';
 export * from '#/project/sessionLifecycle/sessionLifecycleService';
 export * from '#/project/sessionLifecycle/coldSessionArchive';
+export * from '#/project/sessionLifecycle/sessionMetadataPatch';
+export * from '#/app/sessionAdmission/sessionAdmission';
 export { sliceMainRecordsAtTurn } from '#/wire/forkTurnSlice';
 export * from '#/project/sessionLifecycle/internal/addressing';
 import '#/app/workflow/tools/workflow';

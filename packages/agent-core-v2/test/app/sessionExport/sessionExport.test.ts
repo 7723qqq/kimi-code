@@ -1300,6 +1300,9 @@ function registerSessionExportServices(
     create: async () => {
       throw new Error('create should not be called by session export');
     },
+    move: () => {
+      throw new Error('move should not be called by session export');
+    },
     moveToWorkDir: () => {
       throw new Error('move should not be called by session export');
     },
@@ -1313,7 +1316,7 @@ function registerSessionExportServices(
     ): Promise<T> => work({ archive: async () => {}, restore: async () => undefined }),
     list: () => (options.lifecycleHandle === undefined ? [] : [options.lifecycleHandle]),
     close: async () => {},
-    move: async () => { throw new Error('move should not be called by session export'); },
+    moveToProject: async () => { throw new Error('move should not be called by session export'); },
     closeIfIdle: async () => false,
     archive: async () => {},
     restore: async () => options.lifecycleHandle,

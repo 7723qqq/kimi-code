@@ -200,7 +200,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     const environment = sessionEnvironment(opts.environmentId, opts.environmentCwd);
     const workDir = this.sessionWorkDir(opts.workDir, environment);
     const effective = { ...opts, workDir: opts.workDir };
-    const workdir = await this.openWorkdir(environment, workDir);
+    const workdir = await this.openWorkdir(environment, workDir, true);
     await workdir.skills
       .reloadSources(SESSION_CREATE_RELOAD_SKILL_SOURCES)
       .catch(() => undefined);
@@ -319,7 +319,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
 
       this.assertSessionIdleForMove(sessionId, oldHandle);
 
-      const nextWorkdir = await this.openWorkdir(nextEnv, nextWorkDir);
+      const nextWorkdir = await this.openWorkdir(nextEnv, nextWorkDir, true);
       await nextWorkdir.skills
         .reloadSources(SESSION_CREATE_RELOAD_SKILL_SOURCES)
         .catch(() => {});
@@ -832,10 +832,11 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
   private async openWorkdir(
     environment: (EnvironmentBinding & { readonly cwd: string }) | undefined,
     workDir: string,
+    requiresCwd: boolean,
   ): Promise<WorkdirWithMcp> {
     const mcp = await this.acquireMcp();
     try {
-      const workdir = await this.connectWorkdir(environment, workDir);
+      const workdir = await this.connectWorkdir(environment, workDir, requiresCwd);
       return {
         ...workdir,
         mcp: mcp.service,
@@ -896,36 +897,13 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
   private async connectWorkdir(
     environment: (EnvironmentBinding & { readonly cwd: string }) | undefined,
     workDir: string,
+    requiresCwd: boolean,
   ): Promise<ProgramWorkdir> {
     if (environment === undefined) {
       return this.acquireWorkdir(LOCAL_ENVIRONMENT_ID, workDir, true);
     }
-    const { environmentId, cwd } = environment;
-    let lease: EnvironmentLease;
-    try {
-      lease = await this.environments.acquireWhenReady({ environmentId }, ['fs']);
-    } catch (error) {
-      if (error instanceof EnvironmentError) throw error;
-      throw new EnvironmentError(
-        'environment.unavailable',
-        `failed to connect environment ${environmentId}: ${error instanceof Error ? error.message : String(error)}`,
-        { cause: error },
-      );
-    }
-    try {
-      const stat = await lease.environment.fs!.stat(cwd).catch((error: unknown) => {
-        throw new EnvironmentError(
-          'environment.invalid_cwd',
-          `cwd ${cwd} is not readable on environment ${environmentId}: ${error instanceof Error ? error.message : String(error)}`,
-        );
-      });
-      if (!stat.isDirectory) {
-        throw new EnvironmentError('environment.invalid_cwd', `cwd ${cwd} is not a directory on environment ${environmentId}`);
-      }
-    } finally {
-      lease.dispose();
-    }
-    return this.acquireWorkdir(environmentId, cwd, false);
+    if (requiresCwd) await this.requireReadableCwd(environment);
+    return this.acquireWorkdir(environment.environmentId, environment.cwd, false);
   }
 
   private async appendSessionIndexEntry(sessionId: string, workDir: string): Promise<void> {
@@ -1006,7 +984,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       additionalDirs: opts?.additionalDirs,
       mcpServers: opts?.mcpServers,
       disabledMcpSources: opts?.disabledMcpSources,
-    }, environment, await this.openWorkdir(environment, workDir));
+    }, environment, await this.openWorkdir(environment, workDir, environment?.environmentId !== LOCAL_ENVIRONMENT_ID));
     try {
       const agents = handle.accessor.get(IAgentLifecycleService);
       if (agents.get(MAIN_AGENT_ID) === undefined) {
