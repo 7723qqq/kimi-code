@@ -8,4 +8,5 @@ export default {
   closeConfirmMessage: 'Closing will clear this side chat conversation and it cannot be recovered.',
   closeConfirmMultipleMessage: 'Closing {count} side chat tabs will clear their conversations and they cannot be recovered.',
   closeConfirmAction: 'Close side chat',
+  waitsForWorktree: 'Side chat is available once the worktree is ready',
 } as const;
