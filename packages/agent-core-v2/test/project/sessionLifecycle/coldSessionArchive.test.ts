@@ -12,6 +12,7 @@ import type { IConfigService } from '#/app/config/config';
 import { IEventService } from '#/app/event/event';
 import { ISessionManager, type UnguardedSessionLifecycle } from '#/app/sessionManager/sessionManager';
 import { SessionManager } from '#/app/sessionManager/sessionManagerService';
+import { noopTelemetryService } from '#/app/telemetry/telemetry';
 import { EnvironmentDeclarationService } from '#/app/environmentDeclaration/environmentDeclarationService';
 import {
   ISessionIndex,
@@ -270,6 +271,7 @@ function sessionManagerResuming(sessionId: string): SessionManager {
     undefined as never,
     undefined as never,
     undefined as never,
+    noopTelemetryService,
   );
 }
 

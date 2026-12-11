@@ -5,6 +5,7 @@ import type { Session } from '@moonshot-ai/app-core/client/types';
 import {
   applySessionEmoji,
   copyTextToClipboard,
+  isWorktreeSession,
   sessionLink,
   sessionLinksSupported,
   splitSessionEmoji,
@@ -17,7 +18,7 @@ import SessionWorktreeIcon from './worktree/SessionWorktreeIcon.vue';
 import { useOpenPullRequest } from './worktree/sessionPullRequest';
 import { useSessionHoverCard } from './sidebar/useSessionHoverCard';
 import { track } from '@moonshot-ai/app-client/contracts';
-import { configStore, sessionViewsStore } from '@moonshot-ai/app-client/stores';
+import { configStore, sessionViewsStore, sessionsStore } from '@moonshot-ai/app-client/stores';
 import { useSidebarTabs } from '@moonshot-ai/app-core';
 import { sessionDisplayStatus } from '@moonshot-ai/app-core/lib';
 
@@ -496,7 +497,14 @@ defineExpose({ closeMenu });
 
 const openPullRequestUrl = useOpenPullRequest();
 function openPullRequest(): void {
-  openPullRequestUrl(props.session.pullRequest?.url);
+  const url = props.session.pullRequest?.url;
+  const record = sessionsStore().sessions.find((item) => item.id === props.session.id);
+  if (isWorktreeSession(record)) {
+    track('worktree_artifact_opened', { target: 'pr', source: 'session_row', outcome: url ? 'ok' : 'error' });
+  } else {
+    track('session_menu_action', { action: 'openPr' });
+  }
+  openPullRequestUrl(url);
 }
 </script>
 

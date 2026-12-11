@@ -116,7 +116,7 @@ export interface IWorktreeService {
     options?: { readonly signal?: AbortSignal },
   ): Promise<readonly string[]>;
   inspectRemoval(input: InspectWorktreeRemovalInput): Promise<WorktreeRemovalCheck>;
-  remove(input: RemoveWorktreeInput): Promise<void>;
+  remove(input: RemoveWorktreeInput): Promise<WorktreeRemovalCheck>;
 }
 
 export const IWorktreeService: ServiceIdentifier<IWorktreeService> =

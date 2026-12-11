@@ -49,6 +49,7 @@ export interface WorktreeCreationHost {
   applyWorkLocation(location: WorkLocation): Promise<void>;
   showError(message: string): void;
   exitWithError(message: string): void;
+  track(event: string, props?: Record<string, unknown>): void;
 }
 
 type PlannedWorktree = Extract<WorktreeCreateEvent, { type: 'planned' }>;
@@ -68,6 +69,7 @@ export class WorktreeCreationController {
   cancel(): boolean {
     const abort = this.abort;
     if (abort === undefined || abort.signal.aborted) return false;
+    this.host.track('worktree_action_invoked', { action: 'cancel', source: 'cli_prompt' });
     abort.abort();
     return true;
   }
@@ -261,6 +263,10 @@ export class WorktreeCreationController {
           (onChoose) => createWorktreeFailedPrompt({ sourceDir, onChoose }),
           'stay',
         );
+        this.host.track('worktree_action_invoked', {
+          action: choice === 'retry' ? 'retry' : 'use_local',
+          source: 'cli_prompt',
+        });
         if (choice === 'stay') return undefined;
       }
     }

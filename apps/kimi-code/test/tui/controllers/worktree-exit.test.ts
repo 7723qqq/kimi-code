@@ -60,6 +60,7 @@ function makeHost(options: { readonly worktree?: typeof WORKTREE; readonly inspe
       mounted = undefined;
     }),
     stop: mock(() => Promise.resolve()),
+    track: mock(),
   };
   const controller = new WorktreeExitController(host as unknown as WorktreeExitHost);
   const prompt = async (): Promise<Component & Focusable> => {
@@ -112,6 +113,40 @@ describe('WorktreeExitController', () => {
       path: WORKTREE.root,
       branch: 'feat/login',
       uniqueCommits: 0,
+      uncommittedFiles: 0,
+    });
+    expect(host.track).toHaveBeenCalledWith('worktree_remove_finished', {
+      trigger: 'cli_exit',
+      outcome: 'kept',
+      batch_count: 1,
+      delete_branch: false,
+      duration_ms: 0,
+      worktree_origin: 'product',
+      has_uncommitted: false,
+      unpushed_commits_bucket: '0',
+    });
+  });
+
+  it('records uncommitted and bucketed commits when keeping a dirty worktree', async () => {
+    const { host, controller, prompt } = makeHost({ worktree: WORKTREE });
+    host.harness.inspectWorktreeRemoval.mockResolvedValue(
+      removalCheck({ uncommittedFiles: 3, uniqueCommits: 2 }),
+    );
+
+    const exit = controller.exit();
+    const leave = await prompt();
+    leave.handleInput!('\r');
+    await exit;
+
+    expect(host.track).toHaveBeenCalledWith('worktree_remove_finished', {
+      trigger: 'cli_exit',
+      outcome: 'kept',
+      batch_count: 1,
+      delete_branch: false,
+      duration_ms: 0,
+      worktree_origin: 'product',
+      has_uncommitted: true,
+      unpushed_commits_bucket: '1-5',
     });
   });
 
@@ -125,6 +160,14 @@ describe('WorktreeExitController', () => {
 
     expect(host.stop).not.toHaveBeenCalled();
     expect(controller.outcome).toBeUndefined();
+    expect(host.track).toHaveBeenCalledWith('worktree_remove_finished', {
+      trigger: 'cli_exit',
+      outcome: 'cancelled',
+      batch_count: 1,
+      delete_branch: false,
+      duration_ms: 0,
+      worktree_origin: 'product',
+    });
   });
 
   it('deletes the worktree on shutdown when the user chooses delete', async () => {
@@ -152,6 +195,44 @@ describe('WorktreeExitController', () => {
       name: 'fix-login',
       branch: undefined,
     });
+    expect(host.track).toHaveBeenCalledWith('worktree_remove_finished', {
+      trigger: 'cli_exit',
+      outcome: 'removed',
+      batch_count: 1,
+      delete_branch: false,
+      duration_ms: expect.any(Number),
+      worktree_origin: 'product',
+      has_uncommitted: false,
+      unpushed_commits_bucket: '0',
+    });
+  });
+
+  it('records a failed shutdown delete without leaking the path or branch', async () => {
+    const { host, controller, prompt } = makeHost({ worktree: WORKTREE });
+    host.harness.removeWorktree.mockRejectedValue(new Error('Could not delete branch feat.'));
+    host.stop.mockImplementation(async () => {
+      await controller.finishShutdown();
+    });
+
+    const exit = controller.exit();
+    const leave = await prompt();
+    leave.handleInput!('\u001B[B');
+    leave.handleInput!('\r');
+    await exit;
+
+    expect(controller.outcome).toMatchObject({ kind: 'delete-failed', name: 'fix-login' });
+    expect(host.track).toHaveBeenCalledWith('worktree_remove_finished', {
+      trigger: 'cli_exit',
+      outcome: 'failed',
+      batch_count: 1,
+      delete_branch: false,
+      duration_ms: expect.any(Number),
+      worktree_origin: 'product',
+      has_uncommitted: false,
+      unpushed_commits_bucket: '0',
+      failure_reason: 'unknown',
+    });
+    expect(JSON.stringify(host.track.mock.calls)).not.toContain(WORKTREE.root);
   });
 
   it('keeps the worktree when another window holds it open', async () => {
@@ -165,6 +246,15 @@ describe('WorktreeExitController', () => {
     expect(controller.outcome).toEqual({ kind: 'in-use', name: 'fix-login' });
     expect(host.stop).toHaveBeenCalledTimes(1);
     expect(host.mountEditorReplacement).not.toHaveBeenCalled();
+    expect(host.track).toHaveBeenCalledWith('worktree_remove_finished', {
+      trigger: 'cli_exit',
+      outcome: 'kept_in_use',
+      batch_count: 1,
+      delete_branch: false,
+      duration_ms: 0,
+      worktree_origin: 'product',
+      failure_reason: 'in_use',
+    });
   });
 
   it('records an unchecked outcome when inspection fails', async () => {
@@ -203,6 +293,7 @@ describe('formatWorktreeExit', () => {
         path: '/home/me/.kimi-code/worktrees/wd_repo/fix-login',
         branch: 'feat/login',
         uniqueCommits: 0,
+        uncommittedFiles: 0,
       },
       t('tui.worktree.exit.kept', {
         name: 'fix-login',
@@ -233,6 +324,7 @@ describe('formatWorktreeExit', () => {
       path: '/home/me/.kimi-code/worktrees/wd_repo/fix-login',
       branch: undefined,
       uniqueCommits: 2,
+      uncommittedFiles: 0,
     });
     expect(lines[1]).toContain(
       t('tui.worktree.exit.uniqueCommit_other', { count: '2' }),

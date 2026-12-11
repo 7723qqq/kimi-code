@@ -13,6 +13,7 @@ import { IEnvironmentDeclarationService } from '#/app/environmentDeclaration/env
 import { SESSION_INDEX_KEY, SESSION_INDEX_SCOPE } from '#/app/project/projectAlias';
 import { LifecycleScope } from '#/app/scopes';
 import { locateCheckout } from '#/app/git/workTree';
+import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { ISessionIndexMirror } from '#/app/sessionIndex/sessionIndex';
 import { ISessionIndex, type SessionSummary } from '#/app/sessionIndex/sessionIndex';
 import { sessionRetentionHolds } from '#/app/sessionManager/sessionRetention';
@@ -106,6 +107,7 @@ export class SessionManager implements ISessionManager {
     @IAtomicDocumentStore private readonly docs: IAtomicDocumentStore,
     @IFileSystemStorageService private readonly storage: IFileSystemStorageService,
     @ISessionIndexMirror private readonly mirror: ISessionIndexMirror,
+    @ITelemetryService private readonly telemetry: ITelemetryService,
   ) {}
 
   async resolveCreationEnvironment(options: CreateManagedSessionOptions) {
@@ -161,6 +163,9 @@ export class SessionManager implements ISessionManager {
         const targetLease = await this.acquireMoveTarget(entry.workspaceId, options.workDir);
         try {
           if (targetLease.instance.id !== entry.workspaceId) {
+            this.telemetry
+              .withContext({ session_id: options.sessionId })
+              .track2('worktree_resume_relocated', { outcome: 'rejected_cross_project' });
             throw new Error2(
               ErrorCodes.REQUEST_INVALID,
               `Directory "${options.workDir}" belongs to a different project`,

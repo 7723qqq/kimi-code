@@ -6,6 +6,7 @@ import type { SessionUrlMode } from '@moonshot-ai/app-core/lib';
 import { offsetAttachmentLinkIndices } from '@moonshot-ai/app-composer/model';
 import { buildPromptContent, buildPromptMetadata, promptFromSentContent } from '../lib/browserReferenceSubmission';
 import { prepareMergedPromptSnapshots } from '../lib/composerMessageSnapshot';
+import { hasUnresolvedSessionReferences, resolveSessionReferences } from '../lib/sessionReferences';
 import { getKimiWebApi, t } from './deps';
 import { markDraftPromotion } from './draftPromotion';
 import { newPromptId } from './promptId';
@@ -338,7 +339,13 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     markDraftPromotion({ workspaceId, sessionId: sid });
     modeStore().draftThinkingExplicit = false;
     workspacesStore().selectWorkspace(session.workspaceId ?? workspaceIdForCreate ?? workspaceId);
-    track('session_created', { kind: 'new', source: sessionSource });
+    const isWorktree = session.worktree !== undefined && session.worktree.setup.status !== 'local';
+    track('session_created', {
+      kind: 'new',
+      source: sessionSource,
+      is_worktree: isWorktree,
+      ...(isWorktree ? { worktree_origin: 'product' } : {}),
+    });
     await selectSession(session.id, {
       skipTrack: true,
       skipStatusRefresh: true,
@@ -534,6 +541,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     let outcome: 'ok' | 'rejected' | null = null;
     try {
       const api = getKimiWebApi();
+      if (hasUnresolvedSessionReferences(text)) await resolveSessionReferences(text);
       const content = buildPromptContent(prompt);
       if (content.length === 0) return 'rejected';
 
@@ -680,6 +688,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
       if (!mainBusy(sid) && isMainWaitForWaiting?.(sid) !== true) {
         return await submitPromptInternal(sid, prompt);
       }
+      if (hasUnresolvedSessionReferences(prompt.text)) await resolveSessionReferences(prompt.text);
 
       const content = buildPromptContent(prompt);
       const tempId = nextOptimisticMsgId();
