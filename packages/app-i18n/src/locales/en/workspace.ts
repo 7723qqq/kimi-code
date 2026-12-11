@@ -95,6 +95,7 @@ export default {
     importProjectConfigFailed: 'Failed to read the project config',
     pickFailed: "Couldn't select the directory. Try again",
     primaryBadge: 'Primary',
+    subfolderOfRepo: 'Subfolder of the Git repository {repo}',
     removeDir: 'Remove',
     setPrimary: 'Set as primary',
     primaryChanged: '{name} is now the primary directory',

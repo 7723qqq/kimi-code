@@ -45,5 +45,8 @@ export * from './usePanelScroll';
 export * from './useLayoutTransition';
 export * from './useFontMetadata';
 export * from './useTerminalFonts';
+export * from './useNewSessionEnvironment';
+export * from './useSessionInfo';
+export * from './useWorktreeManageDialogs';
 
 

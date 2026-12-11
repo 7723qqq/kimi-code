@@ -57,7 +57,7 @@ export function useWorktrees(api: KimiWebApi = getKimiWebApi()): UseWorktrees {
     loading.value = true;
     errorRef.value = null;
     try {
-      listing.value = await api.listWorktrees(workspaceId);
+      listing.value = await api.listWorkspaceWorktrees(workspaceId);
     } catch (error) {
       errorRef.value = messageOf(error);
     } finally {
@@ -99,7 +99,7 @@ export function useWorktrees(api: KimiWebApi = getKimiWebApi()): UseWorktrees {
   async function remove(workspaceId: string, input: WorktreeRemoveInput): Promise<boolean> {
     errorRef.value = null;
     try {
-      await api.removeWorktree(workspaceId, input);
+      await api.removeWorkspaceWorktree(workspaceId, input);
       await refresh(workspaceId);
       return true;
     } catch (error) {
