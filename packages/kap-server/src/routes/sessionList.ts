@@ -14,6 +14,7 @@ import {
 } from '@moonshot-ai/agent-core-v2';
 import { IGitService, type FsPullRequest } from '@moonshot-ai/agent-core-v2/app/git/git';
 import { GitService } from '@moonshot-ai/agent-core-v2/app/git/gitService';
+import type { SessionWorktreeService } from '../services/worktrees/sessionWorktreeService';
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
@@ -309,6 +310,7 @@ async function runBatchArchive(
 
 async function listSessionsHere(
   core: Scope,
+  worktrees: Pick<SessionWorktreeService, 'refreshFacts'>,
   gitResolver: GitDomainResolver,
   raw: Omit<SessionListQuery, 'hosts'>,
   options: { readonly remoteHosts?: boolean } = {},
@@ -431,6 +433,7 @@ async function listSessionsHere(
       const requiredCwdOf = (summary: SessionSummary): string => cwdOf(summary)!;
 
       const buildItems = async (summaries: readonly SessionSummary[]): Promise<Session[]> => {
+        await worktrees.refreshFacts(summaries);
         let gitBySession: ReadonlyMap<string, SessionGit> | undefined;
         if (query.includeGit) {
           gitBySession = await gitResolver.resolveAll(summaries, requiredCwdOf);
@@ -608,6 +611,7 @@ async function listSessionsHere(
 export function registerSessionListAndBatchRoutes(
   app: SessionListRouteHost,
   core: Scope,
+  worktrees: Pick<SessionWorktreeService, 'refreshFacts'>,
   hosts?: HostSources,
 ): void {
   const gitResolver = new GitDomainResolver(core);
@@ -632,6 +636,7 @@ export function registerSessionListAndBatchRoutes(
       const local = (next: Omit<ListSessionsQuery, 'hosts'>) =>
         listSessionsHere(
           core,
+          worktrees,
           gitResolver,
           { ...next, include_superagent: includeSuperAgent },
           { remoteHosts: includeHosts === 'include' && hosts !== undefined },

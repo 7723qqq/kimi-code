@@ -22,6 +22,7 @@ import {
   INTERACTION_TAG_SESSION_ID,
   INTERACTION_TAG_TOOL_CALL_ID,
   ISessionActivityView,
+  ISessionIndex,
   ISessionManager,
   followSessionLifecycles,
   getLiveSessionById,
@@ -72,6 +73,8 @@ import {
   type ExternalLockFacts,
 } from '../../../services/conversation/externalSessionWatcher';
 import { projectPromptContentParts } from '../../../services/messages/messageProjection';
+import { sessionWorktreeWire } from '../../../services/worktrees/sessionWorktreeState';
+import type { SessionWorktreeService } from '../../../services/worktrees/sessionWorktreeService';
 import type { TranscriptService } from '../../../services/transcript/transcriptService';
 import { mapError } from '../../errors';
 import { ensureMainAgent } from '../../mainAgent';
@@ -199,6 +202,7 @@ export class SessionEventBroadcaster {
       readonly logger?: BroadcastLogger;
       readonly transcriptService?: TranscriptService;
       readonly conversations: ConversationService;
+      readonly worktrees?: Pick<SessionWorktreeService, 'refreshFacts'>;
     },
   ) {
     const sessionManager = opts.core.accessor.get(ISessionManager);
@@ -1125,14 +1129,23 @@ export class SessionEventBroadcaster {
     if (event.type === 'event.session.created') {
       const payload = sessionCreatedPayload(corePayload);
       if (payload === undefined) return;
-      void this.dispatchSessionEvent(payload.sessionId, {
-        type: 'event.session.created',
-        session: payload.session,
-        agentId: 'main',
-        sessionId: payload.sessionId,
-      } as Event).catch((error: unknown) => {
+      void (async () => {
+        let session = payload.session;
+        if (this.opts.worktrees !== undefined) {
+          const summary = await this.opts.core.accessor.get(ISessionIndex).get(payload.sessionId);
+          if (summary !== undefined) {
+            await this.opts.worktrees.refreshFacts([summary]);
+            session = { ...session, worktree: sessionWorktreeWire(summary.custom) };
+          }
+        }
+        await this.dispatchSessionEvent(payload.sessionId, {
+          type: 'event.session.created',
+          session,
+          agentId: 'main',
+          sessionId: payload.sessionId,
+        } as Event);
+      })().catch((error: unknown) => {
         this.logDispatchError(payload.sessionId, 'event.session.created', error);
-
       });
       return;
     }

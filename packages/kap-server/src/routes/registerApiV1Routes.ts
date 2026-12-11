@@ -70,6 +70,7 @@ import { registerConversationRoutes } from './conversation';
 import { registerWorkspaceFsRoutes } from './workspaceFs';
 import { registerWorkspacesRoutes } from './workspaces';
 import { registerWorktreeRoutes } from './worktrees';
+import type { SessionWorktreeService } from '../services/worktrees/sessionWorktreeService';
 
 interface ApiV1AppHost {
   register(
@@ -99,6 +100,7 @@ export interface RegisterApiV1RoutesOptions {
   readonly conversations: ConversationService;
   readonly transcriptService: TranscriptService;
   readonly hosts: HostBridgeManager;
+  readonly worktrees: SessionWorktreeService;
   readonly sessionRating: SessionRatingHost;
   readonly remoteControl: RemoteControlRouteOptions;
   readonly uiPreferences: UiPreferencesStore;
@@ -202,6 +204,7 @@ export async function registerApiV1Routes(
         apiV1 as unknown as Parameters<typeof registerSessionsRoutes>[0],
         core,
         opts.conversations,
+        opts.worktrees,
         hostSources(opts.hosts),
       );
       registerGoalQueueRoutes(
@@ -211,6 +214,7 @@ export async function registerApiV1Routes(
       registerSessionListAndBatchRoutes(
         apiV1 as unknown as Parameters<typeof registerSessionListAndBatchRoutes>[0],
         core,
+        opts.worktrees,
         hostSources(opts.hosts),
       );
       registerEnvironmentRoutes(apiV1 as unknown as Parameters<typeof registerEnvironmentRoutes>[0], core);
@@ -271,6 +275,7 @@ export async function registerApiV1Routes(
       registerWorktreeRoutes(
         apiV1 as unknown as Parameters<typeof registerWorktreeRoutes>[0],
         core,
+        opts.worktrees,
       );
       registerWorkspaceFsRoutes(
         apiV1 as unknown as Parameters<typeof registerWorkspaceFsRoutes>[0],

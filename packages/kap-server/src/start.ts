@@ -91,6 +91,8 @@ import {
 } from './transport/ws/connectionRegistry';
 import { extractWsBearerToken } from './transport/ws/bearerProtocol';
 import { SessionEventBroadcaster, toConfigWarningItems } from './transport/ws/v1/sessionEventBroadcaster';
+import { heldPromptDispatcher } from './routes/heldPromptDispatcher';
+import { SessionWorktreeService } from './services/worktrees/sessionWorktreeService';
 import { registerWsV1, WS_PATH as WS_PATH_V1 } from './transport/ws/v1/registerWsV1';
 import { registerWsDebug, WS_DEBUG_PATH } from './transport/ws/debug/registerWsDebug';
 import { startUnixRpcServer } from './transport/stdioRpc';
@@ -415,6 +417,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     }
     configChangedPublisher.close();
     await remoteControlManager.close();
+    await worktrees.close();
     await app.close();
     if (superAgentService !== undefined) {
       try {
@@ -497,12 +500,22 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
         );
   const transcriptService = new TranscriptService({ homeDir, core, logger });
   const conversations = new ConversationService(core);
+  const worktrees = new SessionWorktreeService(core, { logger, dispatchHeld: heldPromptDispatcher(core) });
+  try {
+    await worktrees.recoverInterrupted();
+  } catch (error) {
+    logger.warn(
+      { err: error instanceof Error ? error.message : String(error) },
+      'interrupted worktree setups could not be settled',
+    );
+  }
   const sessionRating = createServerSessionRating(core, { debugEndpoints, logger });
   const broadcaster = new SessionEventBroadcaster({
     core,
     logger,
     transcriptService,
     conversations,
+    worktrees,
   });
   notifyHosts = () => {
     if (hostNotifyTimer !== undefined) clearTimeout(hostNotifyTimer);
@@ -562,6 +575,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
           { name: 'providers', description: 'Configured providers' },
           { name: 'sessions', description: 'Session lifecycle' },
           { name: 'workspaces', description: 'Workspace registry + folder picker' },
+          { name: 'worktrees', description: 'Git worktrees for sessions' },
           { name: 'messages', description: 'Message history' },
           { name: 'search', description: 'Global message search' },
           { name: 'transcript', description: 'Turn-granular session transcript' },
@@ -617,6 +631,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     connectionRegistry,
     broadcaster,
     conversations,
+    worktrees,
     transcriptService,
     hosts: hostBridges,
     sessionRating,

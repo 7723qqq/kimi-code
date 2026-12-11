@@ -11,6 +11,7 @@ import { ErrorCode } from './error-codes';
 import { goalSnapshotSchema } from './goal';
 import { workspaceIdSchema } from './workspace';
 import { pendingInteractionSchema } from './interaction';
+import { deleteSessionWorktreeOutcomeSchema } from './rest-worktree';
 import { cursorQuerySchema, pageResponseSchema } from './pagination';
 import { booleanQueryParam } from './query-params';
 import {
@@ -528,6 +529,7 @@ export type RestoreSessionResponse = z.infer<typeof restoreSessionResponseSchema
 
 export const deleteSessionResponseSchema = z.object({
   deleted: z.literal(true),
+  worktree: deleteSessionWorktreeOutcomeSchema.optional(),
 });
 export type DeleteSessionResponse = z.infer<typeof deleteSessionResponseSchema>;
 
