@@ -1,6 +1,7 @@
 
 import type { AppTask, ExternalSessionOwner, SessionPlan } from '../api/types';
 import type { ConversationContinuation, ConversationRequestDebug } from '../conversation/types';
+import type { SessionEnvironmentKind } from '../lib/sessionWorktree';
 
 export interface FileData {
   path: string;
@@ -41,6 +42,7 @@ export interface Session {
   cwdLabel?: string;
   pullRequest?: { number: number; state: 'open' | 'closed' | 'merged'; url: string } | null;
   externalOwner?: ExternalSessionOwner;
+  environment?: Exclude<SessionEnvironmentKind, 'local'>;
 }
 
 export interface Workspace {
