@@ -200,6 +200,7 @@ import {
   type SetSessionHelloWorldStageRpcInput,
   type WaiveHelloWorldRunItemRpcInput,
   type SetSessionThinkingRpcInput,
+  type SetSessionPersistentRpcInput,
   type SetSessionTowerModeRpcInput,
   type SetSessionSuperAgentModeRpcInput,
   type SessionSuperAgentModeResult,
@@ -2272,6 +2273,11 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     agent.accessor.get(IAgentProfileService).setThinking(input.effort);
   }
 
+  override async setPersistent(input: SetSessionPersistentRpcInput): Promise<void> {
+    const agent = await this.agentScope(input.sessionId);
+    agent.accessor.get(IAgentProfileService).setPersistent(input.persistent);
+  }
+
   override async setPermission(input: SetSessionPermissionRpcInput): Promise<void> {
     const agent = await this.agentFacade(input.sessionId);
     return agent.setPermission(input.mode);
@@ -2450,6 +2456,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     return {
       model: profile.modelAlias,
       thinkingEffort: profile.thinkingLevel,
+      persistent: profile.persistent,
       permission: agent.accessor.get(IAgentPermissionModeService).mode,
       planMode: plan !== null,
       specMode: spec !== null,

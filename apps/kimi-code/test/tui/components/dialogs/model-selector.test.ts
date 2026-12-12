@@ -3,7 +3,7 @@ import { describe, expect, it, mock } from 'bun:test';
 import { type ModelAlias } from '@moonshot-ai/kimi-code-sdk';
 import { visibleWidth } from '@moonshot-ai/pi-tui';
 
-import { ModelSelectorComponent } from '#/tui/components/dialogs/model-selector';
+import { ModelSelectorComponent, effortLabel, segmentsFor } from '#/tui/components/dialogs/model-selector';
 import { currentTheme } from '#/tui/theme';
 import { mouse, pastSettlingWindow } from '#test/helpers/mouse';
 
@@ -418,7 +418,7 @@ describe('ModelSelectorComponent', () => {
     picker.handleInput(RIGHT);
     picker.handleInput(RIGHT);
     picker.handleInput('\r');
-    expect(onSelect).toHaveBeenLastCalledWith({ alias: 'kimi', thinking: 'max' });
+    expect(onSelect).toHaveBeenLastCalledWith({ alias: 'kimi', thinking: 'maxpro' });
 
     picker.handleInput(LEFT);
     picker.handleInput(LEFT);
@@ -447,7 +447,7 @@ describe('ModelSelectorComponent', () => {
     picker.handleInput(RIGHT);
     picker.handleInput(RIGHT);
     picker.handleInput('\r');
-    expect(onSelect).toHaveBeenLastCalledWith({ alias: 'kimi', thinking: 'max' });
+    expect(onSelect).toHaveBeenLastCalledWith({ alias: 'kimi', thinking: 'maxpro' });
   });
 
   it('defaults an effort model without a current level to its defaultEffort', () => {
@@ -598,5 +598,27 @@ describe('ModelSelectorComponent — mouse', () => {
 
     for (const type of ['press', 'release', 'click'] as const) picker.handleMouse(mouse(type, row));
     expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ alias: 'other' }));
+  });
+});
+
+describe('segmentsFor persistent combinations', () => {
+  it('adds a Pro entry after xhigh and max', () => {
+    const k2 = effortModel('Kimi K2', ['low', 'high', 'xhigh', 'max']);
+    expect(segmentsFor(k2)).toEqual([
+      'off',
+      'low',
+      'high',
+      'xhigh',
+      'xhighpro',
+      'max',
+      'maxpro',
+    ]);
+    expect(segmentsFor(k2, false)).toEqual(['off', 'low', 'high', 'xhigh', 'max']);
+  });
+
+  it('labels Pro entries with the shared display suffix', () => {
+    expect(effortLabel('maxpro')).toBe('Max Pro');
+    expect(effortLabel('xhighpro')).toBe('XHigh Pro');
+    expect(effortLabel('max')).toBe('Max');
   });
 });

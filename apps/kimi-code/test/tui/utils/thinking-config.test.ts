@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'bun:test';
 
-import { thinkingEffortFromConfig, thinkingEffortToConfig } from '@/tui/utils/thinking-config';
+import {
+  persistentFromConfig,
+  thinkingEffortFromConfig,
+  thinkingEffortToConfig,
+} from '@/tui/utils/thinking-config';
 
 const SUBSCRIPTION = 'managed:kimi-code';
 
@@ -98,5 +102,18 @@ describe('thinkingEffortFromConfig', () => {
     [{ effort: 'max' }, 'max'],
   ] as const)('%o → %s', (config, expected) => {
     expect(thinkingEffortFromConfig(config)).toBe(expected);
+  });
+});
+
+describe('persistentFromConfig', () => {
+  it.each([
+    [undefined, false],
+    [{}, false],
+    [{ enabled: true }, false],
+    [{ enabled: true, persistent: true }, true],
+    [{ persistent: true }, true],
+    [{ enabled: false, persistent: true }, false],
+  ] as const)('%o → %s', (config, expected) => {
+    expect(persistentFromConfig(config)).toBe(expected);
   });
 });

@@ -590,6 +590,7 @@ export const agentStatusUpdatedEventSchema = z.object({
   agentId: z.string(),
   model: z.string().optional(),
   thinkingEffort: z.string().optional(),
+  persistent: z.boolean().optional(),
   contextTokens: z.number().optional(),
   maxContextTokens: z.number().optional(),
   contextUsage: z.number().optional(),

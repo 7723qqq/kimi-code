@@ -82,6 +82,7 @@ import {
   performModelSwitch,
   type ModelSwitchPersistence,
 } from '../utils/model-switch';
+import { currentEffortId } from '../utils/thinking-label';
 import { permissionModeDescription, permissionModeDisplayName } from '../utils/permission-mode';
 import { isSessionOccupiedError } from '../utils/session-lock-errors';
 import type { SlashCommandHost } from './dispatch';
@@ -486,7 +487,10 @@ function showEffortPicker(
   model: ModelAlias,
   segments: readonly string[],
 ): void {
-  const liveEffort = host.state.appState.thinkingEffort;
+  const liveEffort = currentEffortId(
+    host.state.appState.thinkingEffort,
+    host.state.appState.persistent ?? false,
+  );
   const currentValue = segments.includes(liveEffort) ? liveEffort : (segments[0] ?? 'off');
   const alias = host.state.appState.model;
   host.mountEditorReplacement(
@@ -641,7 +645,10 @@ export function showModelPicker(
       providers: host.state.appState.availableProviders,
       currentValue: host.state.appState.model,
       selectedValue,
-      currentThinkingEffort: host.state.appState.thinkingEffort,
+      currentThinkingEffort: currentEffortId(
+        host.state.appState.thinkingEffort,
+        host.state.appState.persistent ?? false,
+      ),
       layout:
         host.state.dockContainer === undefined
           ? undefined
@@ -965,6 +972,7 @@ function showAdvisorModelPicker(
       currentValue,
       selectedValue,
       currentThinkingEffort,
+      allowPersistent: false,
       layout:
         host.state.dockContainer === undefined
           ? undefined
@@ -1879,7 +1887,7 @@ export async function showPromptOptimizerSettingsPanel(host: SlashCommandHost): 
   const efforts =
     model === undefined
       ? (['off', 'low', 'medium', 'high'] as const).slice()
-      : segmentsFor(effectiveModelForHost(host, model));
+      : segmentsFor(effectiveModelForHost(host, model), false);
   host.mountEditorReplacement(
     new PromptOptimizerSettingsComponent({
       initial: {

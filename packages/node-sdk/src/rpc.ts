@@ -173,6 +173,10 @@ export interface SetSessionThinkingRpcInput extends SessionIdRpcInput {
   readonly effort: string;
 }
 
+export interface SetSessionPersistentRpcInput extends SessionIdRpcInput {
+  readonly persistent: boolean;
+}
+
 export interface SetSessionPermissionRpcInput extends SessionIdRpcInput {
   readonly mode: PermissionMode;
 }
@@ -501,6 +505,8 @@ export abstract class SDKRpcClientBase {
   abstract setModel(input: SetSessionModelRpcInput): Promise<SetSessionModelRpcResult>;
 
   abstract setThinking(input: SetSessionThinkingRpcInput): Promise<void>;
+
+  abstract setPersistent(input: SetSessionPersistentRpcInput): Promise<void>;
 
   abstract setPermission(input: SetSessionPermissionRpcInput): Promise<void>;
 

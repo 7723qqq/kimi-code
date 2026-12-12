@@ -749,6 +749,7 @@ timeout_ms = 7200000
 [thinking]
 # enabled: boolean
 # effort: string
+# persistent: boolean
 # forced_effort: string
 # keep: string
 

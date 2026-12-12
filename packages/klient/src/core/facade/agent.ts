@@ -81,6 +81,7 @@ export interface AgentFacade {
   setModel(model: string): Promise<SetModelResult>;
   getThinking(): Promise<ThinkingLevel>;
   setThinking(level: string): Promise<void>;
+  setPersistent(enabled: boolean): Promise<void>;
   setPermission(mode: PermissionMode): Promise<void>;
   getUsage(): Promise<UsageStatus>;
   getContext(): Promise<AgentContextData>;
@@ -144,6 +145,8 @@ export function createAgentFacade(call: ScopedCaller, scope: ScopeRef): AgentFac
       call(scope, 'agentProfileService', 'getEffectiveThinkingLevel', []) as Promise<ThinkingLevel>,
     setThinking: (level) =>
       call(scope, 'agentProfileService', 'setThinking', [level]) as Promise<void>,
+    setPersistent: (enabled) =>
+      call(scope, 'agentProfileService', 'setPersistent', [enabled]) as Promise<void>,
     setPermission: (mode) =>
       call(scope, 'agentPermissionModeService', 'setModeAndBroadcast', [mode]) as Promise<void>,
     getUsage: () => call(scope, 'agentUsageService', 'status', []) as Promise<UsageStatus>,

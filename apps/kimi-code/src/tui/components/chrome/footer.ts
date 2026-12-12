@@ -19,6 +19,7 @@ import { truncateToWidth, visibleWidth } from '@moonshot-ai/pi-tui';
 import chalk from 'chalk';
 
 import { t } from '#/i18n';
+import { effortLabel, proEffortOf, supportsProEffort } from '#/tui/utils/thinking-label';
 import { getAllTips, getTranscriptGroupingTip } from '#/tui/constant/tips';
 import { transcriptGroupingActive } from '#/tui/config';
 import {
@@ -193,8 +194,12 @@ function thinkingSuffixLabel(state: AppState): string {
   // Only effort-capable models (those declaring support_efforts) show the
   // concrete effort; legacy boolean models keep the plain "thinking" suffix.
   const hasEfforts = (currentModel?.supportEfforts?.length ?? 0) > 0;
+  const label =
+    state.persistent === true && supportsProEffort(effort)
+      ? effortLabel(proEffortOf(effort))
+      : effort;
   return hasEfforts && effort !== 'on'
-    ? t('tui.chrome.footer.thinkingEffort', { effort })
+    ? t('tui.chrome.footer.thinkingEffort', { effort: label })
     : t('tui.chrome.footer.thinking');
 }
 

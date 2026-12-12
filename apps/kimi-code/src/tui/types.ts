@@ -96,6 +96,9 @@ export interface AppState {
    * mirrors the runtime. The single source of truth for the thinking state in
    * the TUI. */
   thinkingEffort: ThinkingEffort;
+  /** Whether the active session keeps working under Persistent mode. The
+   * engine owns the runtime value; the TUI mirrors it from session status. */
+  persistent?: boolean;
   /**
    * The current `defaultPlanMode` value from config (false when absent),
    * refreshed by `hydrateLazyConfigDefaults`. Used to tell a config-driven
@@ -110,6 +113,8 @@ export interface AppState {
    * default is used instead when unset.
    */
   lazySessionThinking?: ThinkingEffort;
+  /** Session-only Persistent choice made before the first session exists. */
+  lazySessionPersistent?: boolean;
   contextUsage: number;
   contextTokens: number;
   maxContextTokens: number;

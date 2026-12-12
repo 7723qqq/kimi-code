@@ -12,6 +12,7 @@ export interface AgentStatusUpdatedEvent {
   readonly type: 'agent.status.updated';
   readonly model?: string;
   readonly thinkingEffort?: string;
+  readonly persistent?: boolean;
   readonly contextTokens?: number;
   readonly maxContextTokens?: number;
   readonly contextUsage?: number;

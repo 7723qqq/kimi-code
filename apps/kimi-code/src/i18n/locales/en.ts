@@ -1910,6 +1910,7 @@ export default {
         hintSelect: 'Enter select',
         hintSessionOnly: 'Alt+S session-only',
         hintCancel: 'Esc cancel',
+        proEffort: '{{effort}} Pro',
       },
       experimentsSelector: {
         title: 'Experimental features',

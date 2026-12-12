@@ -60,6 +60,7 @@ const REMINDER_VARIANT_PRIORITY = new Map<string, number>([
   ['active_background_tasks', 8],
   ['subagent_background_task', 8],
   ['goal', 10],
+  ['persistent', 11],
   ['goal_tail', 20],
 ]);
 

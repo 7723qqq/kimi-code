@@ -169,6 +169,7 @@ function createHarness(
       agentState.contributeState(profileKey);
       agentState.set(profileKey, {
         thinkingLevel: 'off',
+        persistent: false,
         renderGeneration: 0,
         systemPrompt: options.restoredProfile?.systemPrompt ?? '',
         agentsMdPaths: options.restoredProfile?.agentsMdPaths,

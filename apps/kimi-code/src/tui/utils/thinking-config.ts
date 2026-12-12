@@ -29,6 +29,20 @@ export function thinkingEffortToConfig(
   return { enabled: true, effort: picked >= ceiling ? efforts[ceiling]! : effort };
 }
 
+export function persistentFromConfig(
+  config: { enabled?: boolean; persistent?: boolean } | undefined,
+): boolean {
+  if (config?.enabled === false) return false;
+  return config?.persistent === true;
+}
+
+export function configuredPersistentFromConfig(
+  config: { enabled?: boolean; persistent?: boolean } | undefined,
+): boolean | undefined {
+  if (config?.enabled === false) return false;
+  return config?.persistent;
+}
+
 /**
  * Inverse of {@link thinkingEffortToConfig}: derive the runtime thinking effort
  * to activate a model with from the persisted `[thinking]` config. Returns

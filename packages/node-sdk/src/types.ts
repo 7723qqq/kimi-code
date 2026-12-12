@@ -602,6 +602,7 @@ export type SpecStage = 'specify' | 'plan' | 'tasks' | 'implement';
 export interface SessionStatus {
   readonly model?: string;
   readonly thinkingEffort: string;
+  readonly persistent?: boolean;
   readonly permission: PermissionMode;
   readonly planMode: boolean;
   readonly specMode?: boolean;

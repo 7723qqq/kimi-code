@@ -289,11 +289,14 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     this.activeToolNamesOverlay = undefined;
     const agentsMdPaths =
       snapshot.agentsMdPaths ?? extractAgentsMdPathsFromSystemPrompt(snapshot.systemPrompt);
+    const persistent =
+      snapshot.persistent ?? this.config.get<ThinkingConfig>(THINKING_SECTION)?.persistent ?? false;
     const event = new ProfileBind({
       agentId: this.scopeContext.agentId,
       modelAlias: snapshot.modelAlias,
       profileName: snapshot.profileName,
       thinkingEffort: snapshot.thinkingLevel,
+      persistent,
       systemPrompt: snapshot.systemPrompt,
       environmentDisclosure: snapshot.environmentDisclosure,
       renderGeneration: snapshot.renderGeneration,
@@ -308,6 +311,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
       modelAlias: snapshot.modelAlias,
       profileName: snapshot.profileName,
       thinkingLevel: snapshot.thinkingLevel,
+      persistent,
       systemPrompt: snapshot.systemPrompt,
       environmentDisclosure: snapshot.environmentDisclosure,
       agentsMdPaths,
@@ -480,6 +484,11 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
       input.thinking ?? (currentProfileName !== undefined ? this.thinkingLevel : undefined),
       model,
     );
+    const persistent =
+      input.persistent ??
+      (currentProfileName !== undefined
+        ? this.profileState.persistent
+        : (this.config.get<ThinkingConfig>(THINKING_SECTION)?.persistent ?? false));
 
     this.activeToolNamesOverlay = undefined;
     const event = new ProfileBind({
@@ -487,6 +496,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
       modelAlias: alias,
       profileName: profile.name,
       thinkingEffort: thinkingLevel,
+      persistent,
       systemPrompt: rendered.text,
       environmentDisclosure: rendered.environment,
       agentsMdPaths: context.agentsMdPaths ?? [],
@@ -512,6 +522,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
       modelAlias: alias,
       profileName: profile.name,
       thinkingLevel,
+      persistent,
       systemPrompt: rendered.text,
       environmentDisclosure: rendered.environment,
       agentsMdPaths: context.agentsMdPaths ?? [],
@@ -549,6 +560,11 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
         from: previousEffort,
       });
     }
+  }
+
+  setPersistent(enabled: boolean): void {
+    if (enabled === this.profileState.persistent) return;
+    this.update({ persistent: enabled });
   }
 
   private assertThinkingEffortSupported(
@@ -644,6 +660,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
       modelCapabilities: capabilityOf(model),
       profileName: this.profileName,
       thinkingLevel: this.thinkingLevel,
+      persistent: this.profileState.persistent,
       systemPrompt: this.systemPrompt,
       agentsMdPaths: this.profileState.agentsMdPaths,
       activeToolNames: this.activeToolNames === undefined ? undefined : [...this.activeToolNames],
@@ -802,6 +819,9 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     if (changed.disallowedTools !== undefined) {
       payload.disallowedTools = [...changed.disallowedTools];
     }
+    if (changed.persistent !== undefined) {
+      payload.persistent = changed.persistent;
+    }
     return payload;
   }
 
@@ -812,7 +832,11 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     if (changed.modelAlias !== undefined || changed.thinkingLevel !== undefined) {
       this.warnAboutAnthropicThinkingEffort();
     }
-    this.emitStatusUpdated(changed.modelAlias !== undefined || changed.thinkingLevel !== undefined);
+    this.emitStatusUpdated(
+      changed.modelAlias !== undefined ||
+        changed.thinkingLevel !== undefined ||
+        changed.persistent !== undefined,
+    );
   }
 
   private syncTelemetryModelContext(modelAlias: string | undefined): void {
@@ -881,6 +905,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
         agentId: this.scopeContext.agentId,
         model: modelAlias,
         thinkingEffort: includeThinkingEffort ? this.getEffectiveThinkingLevel() : undefined,
+        persistent: this.profileState.persistent,
         maxContextTokens:
           maxContextTokens !== undefined && maxContextTokens > 0 ? maxContextTokens : undefined,
       }),
@@ -1227,7 +1252,11 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     if (changed.modelAlias !== undefined || changed.thinkingLevel !== undefined) {
       this.warnAboutAnthropicThinkingEffort();
     }
-    this.emitStatusUpdated(changed.modelAlias !== undefined || changed.thinkingLevel !== undefined);
+    this.emitStatusUpdated(
+      changed.modelAlias !== undefined ||
+        changed.thinkingLevel !== undefined ||
+        changed.persistent !== undefined,
+    );
   }
 
   defaultProfile(): ProfileBindingSnapshot {
@@ -1236,6 +1265,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
       modelAlias: snapshot.modelAlias,
       profileName: snapshot.profileName,
       thinkingLevel: snapshot.thinkingLevel,
+      persistent: snapshot.persistent,
       systemPrompt: snapshot.systemPrompt,
       environmentDisclosure: snapshot.environmentDisclosure,
       renderGeneration: snapshot.renderGeneration,

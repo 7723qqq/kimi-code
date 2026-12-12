@@ -332,6 +332,53 @@ describe('AgentProfileService (wire-backed config.update)', () => {
     expect(modelOf(agentState)).toBe(before);
   });
 
+  it('persists persistent mode as a config.update flag and exposes it on profile data', async () => {
+    svc.setPersistent(true);
+
+    expect(modelOf(agentState).persistent).toBe(true);
+    expect(svc.data().persistent).toBe(true);
+
+    const records = await readRecords();
+    expect(records).toEqual([
+      {
+        type: 'config.update',
+        agentId: 'test-agent',
+        persistent: true,
+        time: expect.any(Number),
+      },
+    ]);
+  });
+
+  it('does not emit a config.update when persistent mode is unchanged', () => {
+    const before = modelOf(agentState);
+    svc.setPersistent(false);
+    expect(modelOf(agentState)).toBe(before);
+  });
+
+  it('carries persistent mode through a binding snapshot', () => {
+    svc.applyBindingSnapshot({
+      profileName: 'restored',
+      thinkingLevel: 'max',
+      persistent: true,
+      systemPrompt: 'restored',
+    });
+
+    expect(modelOf(agentState).persistent).toBe(true);
+    expect(svc.data().persistent).toBe(true);
+  });
+
+  it('falls back to the configured thinking.persistent when a snapshot omits it', () => {
+    configValues['thinking'] = { persistent: true };
+
+    svc.applyBindingSnapshot({
+      profileName: 'restored',
+      thinkingLevel: 'max',
+      systemPrompt: 'restored',
+    });
+
+    expect(modelOf(agentState).persistent).toBe(true);
+  });
+
   it('persists and replays an allowlist reset to unrestricted', async () => {
     svc.applyBindingSnapshot({
       profileName: 'restricted',

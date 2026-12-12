@@ -1848,6 +1848,7 @@ export default {
         hintSelect: 'Enter 选择',
         hintSessionOnly: 'Alt+S 仅当前会话',
         hintCancel: 'Esc 取消',
+        proEffort: '{{effort}} Pro',
       },
       experimentsSelector: {
         title: '实验功能',

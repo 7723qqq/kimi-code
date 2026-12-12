@@ -265,6 +265,25 @@ describe('FooterComponent', () => {
     expect(footer.render(120).join('\n')).toContain('thinking: max');
   });
 
+  it('shows the Pro label while persistent mode is on', () => {
+    const effortModel: ModelAlias = {
+      provider: 'managed:kimi-code',
+      model: 'kimi-k2',
+      maxContextSize: 262144,
+      supportEfforts: ['low', 'high', 'xhigh', 'max'],
+      defaultEffort: 'high',
+    };
+    const state: AppState = {
+      ...appState,
+      thinkingEffort: 'max',
+      persistent: true,
+      availableModels: { 'kimi-k2': effortModel },
+    };
+    const footer = new FooterComponent(state);
+
+    expect(footer.render(120).join('\n')).toContain('thinking: Max Pro');
+  });
+
   it('routes clicks on the model name and effort suffix separately', () => {
     const effortModel: ModelAlias = {
       provider: 'managed:kimi-code',

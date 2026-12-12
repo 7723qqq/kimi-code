@@ -49,6 +49,7 @@ export interface SystemPromptContext extends AgentProfileContext {
 export type ResolvedAgentProfile = AgentProfile;
 
 export interface ProfileData extends AgentConfigData {
+  readonly persistent?: boolean;
   readonly agentsMdPaths?: readonly string[];
   readonly activeToolNames?: readonly string[];
   readonly disallowedTools?: readonly string[];
@@ -61,6 +62,7 @@ export type ProfileUpdateData = Partial<{
   modelAlias: string;
   profileName: string;
   thinkingLevel: string;
+  persistent: boolean;
   systemPrompt: string;
   environmentDisclosure: EnvironmentDisclosureSnapshot;
   agentsMdPaths: readonly string[];
@@ -72,6 +74,7 @@ export interface ProfileBindingSnapshot {
   readonly modelAlias?: string;
   readonly profileName?: string;
   readonly thinkingLevel: string;
+  readonly persistent?: boolean;
   readonly systemPrompt: string;
   readonly environmentDisclosure?: EnvironmentDisclosureSnapshot;
   readonly renderGeneration?: number;
@@ -109,6 +112,7 @@ export interface BindAgentInput {
   readonly profile: string;
   readonly model?: string;
   readonly thinking?: string;
+  readonly persistent?: boolean;
   readonly strictThinking?: boolean;
 }
 
@@ -123,6 +127,7 @@ export interface IAgentProfileService {
   bind(input: BindAgentInput): Promise<ProfileBindingSnapshot>;
   setModel(model: string): Promise<ProfileSetModelResult>;
   setThinking(level: string): void;
+  setPersistent(enabled: boolean): void;
   republishStatus(snapshot?: ProfileBindingSnapshot): void;
   getModel(snapshot?: ProfileBindingSnapshot): string;
   useProfile(profile: ResolvedAgentProfile, context: SystemPromptContext): ProfileUpdateData;
