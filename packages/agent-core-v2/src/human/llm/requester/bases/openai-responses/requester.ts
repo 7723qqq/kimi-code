@@ -2,7 +2,9 @@ import OpenAI from 'openai';
 import { assign, shake } from 'radashi';
 
 import {
+  createOpenAIResponsesBetaProtocol,
   openAIResponsesProtocol,
+  type OpenAIResponsesBetaOptions,
   type OpenAIResponsesNativeMessage,
   type OpenAIResponsesOptions,
   type OpenAIResponsesParams,
@@ -54,15 +56,18 @@ const OPENAI_RESPONSES_TOOL_CALL_ID_POLICY: ToolCallIdPolicy = {
 export interface OpenAIResponsesRequesterOptions
   extends ProtocolRequesterOptions<OpenAIResponsesTrait>, LlmRequesterOptions<OpenAI> {
   readonly log?: LlmLogger;
+  readonly beta?: OpenAIResponsesBetaOptions;
 }
 
 export interface OpenAIResponsesRequestPreparationOptions {
   readonly trait?: OpenAIResponsesTrait;
+  readonly beta?: OpenAIResponsesBetaOptions;
 }
 
 interface OpenAIResponsesBuildOptions {
   readonly trait?: OpenAIResponsesTrait;
   readonly dispatcher?: unknown;
+  readonly beta?: OpenAIResponsesBetaOptions;
 }
 
 interface BuiltResponsesRequest {
@@ -115,6 +120,7 @@ function buildOpenAIResponsesRequest(
   };
   const moduleOptions: OpenAIResponsesOptions = {
     toolMessageConversion: input.toolMessageConversion ?? trait?.toolMessageConversion,
+    beta: options.beta,
   };
   const module: LlmModule<OpenAIResponsesOptions> = {
     model: {
@@ -138,7 +144,11 @@ function buildOpenAIResponsesRequest(
 
   const dispatcher = options.dispatcher;
   const thinkingTrait = trait?.thinking;
-  const protocol = openAIResponsesProtocol.with({
+  const baseProtocol =
+    options.beta?.enabled === true
+      ? createOpenAIResponsesBetaProtocol(options.beta)
+      : openAIResponsesProtocol;
+  const protocol = baseProtocol.with({
     ...(thinkingTrait !== undefined
       ? {
           thinking: (thinking: FormatRequestInput['thinking']) => {
@@ -223,7 +233,7 @@ export function prepareOpenAIResponsesRequest(
   input: FormatRequestInput,
   options?: OpenAIResponsesRequestPreparationOptions,
 ): OpenAIResponsesRequestParams {
-  const built = buildOpenAIResponsesRequest(input, { trait: options?.trait });
+  const built = buildOpenAIResponsesRequest(input, { trait: options?.trait, beta: options?.beta });
   return { params: built.params as unknown as OpenAIResponsesRequestParams['params'] };
 }
 
@@ -234,6 +244,7 @@ export function createOpenAIResponsesRequester(
   const trait = options?.trait;
   const classifyError = options?.classifyError;
   const clientFactory = options?.clientFactory;
+  const betaOption = options?.beta;
   return {
     async generate(
       config: LlmRequestConfig,
@@ -247,6 +258,16 @@ export function createOpenAIResponsesRequester(
       const ctx: TraitContext = { model };
       const policy = trait?.toolCallIdPolicy ?? OPENAI_RESPONSES_TOOL_CALL_ID_POLICY;
       const messages = normalizeToolCallIdsForProvider(content.messages, policy);
+      const effectiveBeta: OpenAIResponsesBetaOptions | undefined =
+        betaOption?.enabled === true
+          ? {
+              ...betaOption,
+              onPoll: () => {
+                control.onBufferedPart?.();
+                betaOption.onPoll?.();
+              },
+            }
+          : betaOption;
       let built: BuiltResponsesRequest;
       try {
         built = buildOpenAIResponsesRequest(
@@ -257,7 +278,7 @@ export function createOpenAIResponsesRequester(
             tools,
             usedContextTokens: content.usedContextTokens,
           },
-          { trait, dispatcher: getLlmDispatcher() },
+          { trait, dispatcher: getLlmDispatcher(), beta: effectiveBeta },
         );
       } catch (error) {
         onEvent?.({ type: 'llm.failed.syntax', error: syntaxErrorOf(error) });
@@ -381,7 +402,21 @@ function remoteErrorOf(
   ) as unknown as LlmRemoteErrorMessage;
 }
 
+export function createOpenAIResponsesBetaBase(
+  beta?: OpenAIResponsesBetaOptions,
+): ProtocolBase<OpenAIResponsesTrait> {
+  const effectiveBeta: OpenAIResponsesBetaOptions = { enabled: true, ...beta };
+  return {
+    capability: getOpenAIResponsesModelCapability,
+    createRequester: (options) =>
+      createOpenAIResponsesRequester({ ...options, beta: effectiveBeta }),
+  };
+}
+
 export const openAIResponsesBase: ProtocolBase<OpenAIResponsesTrait> = {
   capability: getOpenAIResponsesModelCapability,
   createRequester: createOpenAIResponsesRequester,
 };
+
+export const openAIResponsesBetaBase: ProtocolBase<OpenAIResponsesTrait> =
+  createOpenAIResponsesBetaBase();

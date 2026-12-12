@@ -5,9 +5,18 @@ import { headersToRecord, requestIdFromHeader } from '#/llm/protocol/kit/http';
 import { defineProtocol, type ToolMessageConversion } from '#/llm/protocol/protocol';
 
 import { decodeError } from '../openai/decode';
+import {
+  sendOpenAIResponsesBeta,
+  sendStreamOpenAIResponsesBeta,
+  type OpenAIResponsesBetaOptions,
+} from './beta';
 import { getOpenAIResponsesModelCapability } from './capability';
 import { createDecoder, replay, type RawChunk, type RawResponse } from './decode';
 import type { OpenAIResponsesExtraParams } from './extra-params';
+export type {
+  OpenAIResponsesBetaOptions,
+  OpenAIResponsesPersistentOptions,
+} from './beta';
 import {
   openAIResponsesPipeline,
   type NativeMessage,
@@ -33,6 +42,7 @@ export {
 export interface OpenAIResponsesOptions {
   readonly extras?: OpenAIResponsesExtraParams;
   readonly toolMessageConversion?: ToolMessageConversion;
+  readonly beta?: OpenAIResponsesBetaOptions;
 }
 
 function createClient(endpoint: ResolvedEndpoint): OpenAI {
@@ -78,3 +88,28 @@ export const openAIResponsesProtocol = defineProtocol<
   requestId: requestIdFromHeader('x-request-id'),
   decodeError,
 });
+
+export function createOpenAIResponsesBetaProtocol(
+  beta: OpenAIResponsesBetaOptions = { enabled: true },
+) {
+  const effectiveBeta: OpenAIResponsesBetaOptions = { enabled: true, ...beta };
+  if (effectiveBeta.enabled !== true) {
+    return openAIResponsesProtocol;
+  }
+  return openAIResponsesProtocol.with({
+    send: (client, request, signal) =>
+      sendOpenAIResponsesBeta(
+        client,
+        request.params as unknown as Record<string, unknown>,
+        signal,
+        effectiveBeta,
+      ),
+    sendStream: (client, request, signal) =>
+      sendStreamOpenAIResponsesBeta(
+        client,
+        request.params as unknown as Record<string, unknown>,
+        signal,
+        effectiveBeta,
+      ),
+  });
+}

@@ -1,6 +1,7 @@
 import type { FinishReason } from '#human/llm/finish-reason';
 import type { ImageUploadInput, VideoUploadInput } from '#human/llm/media/upload';
 import type { ResponseFormat } from '#human/llm/response-format';
+import type { ExtraParams } from '#human/llm/requester/requester';
 import type { ThinkingEffort } from '#human/llm/thinking';
 import type { TokenUsage } from '#human/llm/usage';
 
@@ -69,6 +70,7 @@ export interface ModelRequestParams {
   readonly maxCompletionTokens?: number;
   readonly usedContextTokens?: number;
   readonly maxContextTokens?: number;
+  readonly extraParams?: ExtraParams;
   readonly onTraceId?: (traceId: string | null) => void;
   readonly onAttemptFailure?: (failure: ModelRequestAttemptFailure) => void;
 }

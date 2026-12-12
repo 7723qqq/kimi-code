@@ -15,7 +15,7 @@ import { convertToolResultToPlainText } from '../tool-result-text';
 import type { ResponsesInputContentItem, ResponsesInputItem } from './contract';
 import { asRawObject } from './decode';
 import { openAIResponsesModelLegality } from './legalize';
-import type { OpenAIResponsesOptions } from './index';
+import { applyOpenAIResponsesBetaParams, type OpenAIResponsesBetaOptions } from './beta';
 
 export type NativePart = ResponsesInputContentItem;
 
@@ -109,7 +109,16 @@ function contentPartsToOutputItems(parts: readonly ContentPart[]): NativePart[] 
   return items;
 }
 
-const OPENAI_RESPONSES_DEVELOPER_ROLE_FAMILIES = ['gpt-4.1', 'gpt-5', 'o1', 'o3', 'o4-mini'] as const;
+import type { OpenAIResponsesOptions } from './index';
+
+const OPENAI_RESPONSES_DEVELOPER_ROLE_FAMILIES = [
+  'gpt-4.1',
+  'gpt-5',
+  'gpt-6',
+  'o1',
+  'o3',
+  'o4-mini',
+] as const;
 
 function usesOpenAIResponsesDeveloperRole(modelName: string): boolean {
   const normalized = modelName.toLowerCase().split('/').at(-1) ?? modelName.toLowerCase();
@@ -359,7 +368,7 @@ function flatten(
   native: NativeModule<NativeMessage, NativeTool, OpenAIResponsesParams>,
   module: OpenAIResponsesModule,
 ): Request {
-  const params = withExtras(
+  const baseParams = withExtras(
     {
       model: module.model.spec.name,
       instructions: native.system ? native.system : undefined,
@@ -370,6 +379,11 @@ function flatten(
     },
     module.options?.extras,
   );
+  const beta: OpenAIResponsesBetaOptions | undefined = module.options?.beta;
+  const params =
+    beta?.enabled === true
+      ? applyOpenAIResponsesBetaParams(baseParams as Record<string, unknown>, native.tools, beta)
+      : baseParams;
   return { params: params as unknown as Request['params'] };
 }
 

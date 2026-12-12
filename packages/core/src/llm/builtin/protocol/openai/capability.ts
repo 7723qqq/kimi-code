@@ -15,6 +15,15 @@ export const OPENAI_GPT5_CAPABILITY = Object.freeze({
   pdf_in: true,
 });
 
+export const OPENAI_GPT6_CAPABILITY = Object.freeze({
+  image_in: true,
+  video_in: false,
+  audio_in: false,
+  thinking: true,
+  tool_use: true,
+  pdf_in: true,
+});
+
 export const OPENAI_VISION_TOOL_CAPABILITY = Object.freeze({
   image_in: true,
   video_in: false,
@@ -53,6 +62,14 @@ export function isOpenAIGpt5Model(normalizedModelName: string): boolean {
   );
 }
 
+export function isOpenAIGpt6Model(normalizedModelName: string): boolean {
+  return (
+    normalizedModelName === 'gpt-6' ||
+    normalizedModelName.startsWith('gpt-6-') ||
+    normalizedModelName.startsWith('gpt-6.')
+  );
+}
+
 export function isOpenAIReasoningModel(normalizedModelName: string): boolean {
   return /^o\d/.test(normalizedModelName);
 }
@@ -65,6 +82,9 @@ export function getOpenAILegacyModelCapability(modelName: string) {
   const normalized = bareOpenAIModelName(modelName);
   if (isOpenAIReasoningModel(normalized)) {
     return OPENAI_REASONING_CAPABILITY;
+  }
+  if (isOpenAIGpt6Model(normalized)) {
+    return OPENAI_GPT6_CAPABILITY;
   }
   if (isOpenAIGpt5Model(normalized)) {
     return OPENAI_GPT5_CAPABILITY;

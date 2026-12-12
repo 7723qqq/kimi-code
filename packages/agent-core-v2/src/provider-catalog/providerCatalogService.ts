@@ -939,6 +939,7 @@ function buildProtocolProviderOptions(
     }
     case 'openai_responses':
       if (model.offEffort !== undefined) options.offEffort = model.offEffort;
+      if (model.betaApi !== undefined) options.betaApi = model.betaApi;
       if (provider?.toolMessageConversion !== undefined)
         options.toolMessageConversion = provider.toolMessageConversion;
       break;

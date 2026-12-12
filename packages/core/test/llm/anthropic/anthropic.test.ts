@@ -97,3 +97,51 @@ describe('Anthropic model capability by parsed version', () => {
     expect(getAnthropicModelCapability('some-other-model')).toBeUndefined();
   });
 });
+
+describe('Anthropic cache breakpoints', () => {
+  it('places both a sliding stable breakpoint and a tail breakpoint once length reaches 4', () => {
+    const baseMessages = [
+      { role: 'user' as const, content: [{ type: 'text' as const, text: 'turn 1' }] },
+      { role: 'assistant' as const, content: [{ type: 'text' as const, text: 'reply 1' }], toolCalls: [] },
+      { role: 'user' as const, content: [{ type: 'text' as const, text: 'turn 2' }] },
+      { role: 'assistant' as const, content: [{ type: 'text' as const, text: 'reply 2' }], toolCalls: [] },
+    ];
+    const encoded4 = anthropicProtocol.encode(testModule({ messages: baseMessages }));
+    const msgs4 = encoded4.params.messages as Array<{ content: Array<{ cache_control?: unknown }> }>;
+    expect(msgs4[0]?.content[0]?.cache_control).toBeUndefined();
+    expect(msgs4[1]?.content[0]?.cache_control).toEqual({ type: 'ephemeral' });
+    expect(msgs4[2]?.content[0]?.cache_control).toBeUndefined();
+    expect(msgs4[3]?.content[0]?.cache_control).toEqual({ type: 'ephemeral' });
+
+    const encoded6 = anthropicProtocol.encode(testModule({
+      messages: [
+        ...baseMessages,
+        { role: 'user' as const, content: [{ type: 'text' as const, text: 'turn 3' }] },
+        { role: 'assistant' as const, content: [{ type: 'text' as const, text: 'reply 3' }], toolCalls: [] },
+      ],
+    }));
+    const msgs6 = encoded6.params.messages as Array<{ content: Array<{ cache_control?: unknown }> }>;
+    expect(msgs6[1]?.content[0]?.cache_control).toBeUndefined();
+    expect(msgs6[3]?.content[0]?.cache_control).toEqual({ type: 'ephemeral' });
+    expect(msgs6[4]?.content[0]?.cache_control).toBeUndefined();
+    expect(msgs6[5]?.content[0]?.cache_control).toEqual({ type: 'ephemeral' });
+  });
+
+  it('falls back to the last cacheable block when a message trails with thinking', () => {
+    const encoded = anthropicProtocol.encode(testModule({
+      messages: [
+        {
+          role: 'assistant',
+          content: [
+            { type: 'text', text: 'visible preamble', blockIndex: 0 },
+            { type: 'think', think: 'hidden tail', encrypted: 'sig-1', blockIndex: 1 },
+          ],
+          toolCalls: [],
+        },
+      ],
+    }));
+    const msgs = encoded.params.messages as Array<{ content: Array<{ type: string; cache_control?: unknown }> }>;
+    expect(msgs[0]?.content[0]?.cache_control).toEqual({ type: 'ephemeral' });
+    expect(msgs[0]?.content[1]?.cache_control).toBeUndefined();
+  });
+});

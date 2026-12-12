@@ -284,16 +284,41 @@ const CACHEABLE_TYPES: ReadonlySet<string> = new Set([
   'web_search_tool_result',
 ]);
 
+const HISTORY_CACHE_GAP = 2;
+
+function hasCacheControl(content: readonly NativePart[]): boolean {
+  return content.some((block) => block.cache_control !== undefined);
+}
+
+function markMessageCacheBreakpoint(
+  message: NativeMessage,
+  keepExisting = false,
+): NativeMessage {
+  const content = messageContent(message);
+  if (keepExisting && hasCacheControl(content)) return message;
+  for (let index = content.length - 1; index >= 0; index -= 1) {
+    const block = content[index]!;
+    if (!CACHEABLE_TYPES.has(block.type)) continue;
+    return {
+      ...message,
+      content: [
+        ...content.slice(0, index),
+        { ...block, cache_control: CACHE_CONTROL },
+        ...content.slice(index + 1),
+      ],
+    };
+  }
+  return message;
+}
+
 function annotateCache(module: AnthropicNativeModule): AnthropicNativeModule {
   const messages = [...module.messages];
-  const lastMessage = messages.at(-1);
-  const content = lastMessage === undefined ? [] : messageContent(lastMessage);
-  const lastBlock = content.at(-1);
-  if (lastMessage !== undefined && lastBlock !== undefined && CACHEABLE_TYPES.has(lastBlock.type)) {
-    messages[messages.length - 1] = {
-      ...lastMessage,
-      content: [...content.slice(0, -1), { ...lastBlock, cache_control: CACHE_CONTROL }],
-    };
+  if (messages.length > 0) {
+    messages[messages.length - 1] = markMessageCacheBreakpoint(messages[messages.length - 1]!);
+    if (messages.length >= HISTORY_CACHE_GAP + 2) {
+      const stableIndex = messages.length - HISTORY_CACHE_GAP - 1;
+      messages[stableIndex] = markMessageCacheBreakpoint(messages[stableIndex]!, true);
+    }
   }
   const tools = module.tools.map((tool, index) =>
     index === module.tools.length - 1 ? { ...tool, cache_control: CACHE_CONTROL } : tool,
