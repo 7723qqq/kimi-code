@@ -37,7 +37,7 @@ import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/st
 import {
   appService,
   configServices,
-  createTestAgent,
+  openTestAgent,
   externalHookServices,
   homeDirServices,
   telemetryServices,
@@ -294,14 +294,14 @@ async function advanceHostTime(timers: FakeHostTimers, byMs: number): Promise<vo
   await flushHostWork();
 }
 
-function createAgentTaskService(
+async function createAgentTaskService(
   options: {
     sessionDir?: string;
     maxRunningTasks?: number;
     hooks?: FakeTaskAgent['hooks'];
     timers?: FakeHostTimers;
   } = {},
-): TaskServiceFixture {
+): Promise<TaskServiceFixture> {
   const records: TelemetryRecord[] = [];
   const telemetry = recordingTelemetry(records);
   const hookEngine:
@@ -333,7 +333,7 @@ function createAgentTaskService(
   if (hookEngine !== undefined) {
     overrides.push(externalHookServices(hookEngine));
   }
-  const ctx = createTestAgent(...overrides);
+  const ctx = await openTestAgent(...overrides);
 
   const emittedEvents: Array<{ type: string; info?: unknown }> = [];
   const events = ctx.get(IEventBus);
@@ -469,8 +469,8 @@ function registerStoppableAgent(
 }
 
 describe('AgentTaskService — event emission', () => {
-  it('emits task.started for process tasks', () => {
-    const { agent, manager, records } = createAgentTaskService();
+  it('emits task.started for process tasks', async () => {
+    const { agent, manager, records } = await createAgentTaskService();
     const taskId = registerProcess(manager, pendingProcess(), 'sleep 60', 'demo');
 
     expect(agent.emittedEvents).toContainEqual(
@@ -497,8 +497,8 @@ describe('AgentTaskService — event emission', () => {
     });
   });
 
-  it('emits task.started for agent tasks', () => {
-    const { agent, manager, records } = createAgentTaskService();
+  it('emits task.started for agent tasks', async () => {
+    const { agent, manager, records } = await createAgentTaskService();
     const taskId = manager.registerTask(agentTask(new Promise(() => {}), 'agent task'));
 
     expect(agent.emittedEvents).toContainEqual(
@@ -526,7 +526,7 @@ describe('AgentTaskService — event emission', () => {
   });
 
   it('emits process task changes and persists only detached tasks', async () => {
-    const { ctx, manager } = createAgentTaskService();
+    const { ctx, manager } = await createAgentTaskService();
     const changes: AgentTaskInfo[] = [];
     manager.onDidChangeTask((info) => changes.push(info));
     const sh = controllableProcess();
@@ -574,7 +574,7 @@ describe('AgentTaskService — event emission', () => {
     expect(changes).toHaveLength(delivered);
     expect(await recordsOf('task.terminated')).toHaveLength(1);
 
-    const background = createAgentTaskService();
+    const background = await createAgentTaskService();
     const backgroundChanges: AgentTaskInfo[] = [];
     background.manager.onDidChangeTask((info) => backgroundChanges.push(info));
     const backgroundSh = controllableProcess();
@@ -597,7 +597,7 @@ describe('AgentTaskService — event emission', () => {
   });
 
   it('emits agent task changes and persists only detached tasks', async () => {
-    const { ctx, manager } = createAgentTaskService();
+    const { ctx, manager } = await createAgentTaskService();
     const changes: AgentTaskInfo[] = [];
     manager.onDidChangeTask((info) => changes.push(info));
     let resolveCompletion!: (value: { result: string }) => void;
@@ -632,7 +632,7 @@ describe('AgentTaskService — event emission', () => {
     expect(changes).toHaveLength(delivered);
     expect(await recordsOf('task.terminated')).toHaveLength(1);
 
-    const background = createAgentTaskService();
+    const background = await createAgentTaskService();
     const backgroundChanges: AgentTaskInfo[] = [];
     background.manager.onDidChangeTask((info) => backgroundChanges.push(info));
     let resolveBackground!: (value: { result: string }) => void;
@@ -654,7 +654,7 @@ describe('AgentTaskService — event emission', () => {
   });
 
   it('emits task.terminated and telemetry on natural exit', async () => {
-    const { agent, manager, records } = createAgentTaskService();
+    const { agent, manager, records } = await createAgentTaskService();
     const taskId = registerProcess(manager, immediateProcess(0), 'echo', 'done');
     records.length = 0;
 
@@ -683,7 +683,7 @@ describe('AgentTaskService — event emission', () => {
 
   it('tracks failed and timed-out terminal statuses', async () => {
     const timers = createFakeHostTimers();
-    const { manager, records } = createAgentTaskService({ timers });
+    const { manager, records } = await createAgentTaskService({ timers });
     const failedId = registerProcess(manager, immediateProcess(1), 'false', 'failed');
     const timedOutId = manager.registerTask(
       agentTask(new Promise(() => {}), 'slow agent', { timeoutMs: 1 }),
@@ -706,7 +706,7 @@ describe('AgentTaskService — event emission', () => {
   });
 
   it('emits task.terminated on stop', async () => {
-    const { agent, manager } = createAgentTaskService();
+    const { agent, manager } = await createAgentTaskService();
     const taskId = registerProcess(manager, pendingProcess(), 'sleep 60', 'long');
     agent.emittedEvents.length = 0;
 
@@ -738,7 +738,7 @@ describe('AgentTaskService — event emission', () => {
           status: 'running',
         }),
       );
-      fixture = createAgentTaskService({ sessionDir });
+      fixture = await createAgentTaskService({ sessionDir });
       const { agent, manager } = fixture;
 
       await manager.loadFromDisk();
@@ -761,7 +761,7 @@ describe('AgentTaskService — event emission', () => {
 
 describe('AgentTaskService — notification delivery', () => {
   it('delivers completed agent task notifications through an auto-launched turn', async () => {
-    const { agent, ctx, manager } = createAgentTaskService();
+    const { agent, ctx, manager } = await createAgentTaskService();
     ctx.mockNextResponse({ type: 'text', text: 'notification ack' });
     const turnEnd = ctx.untilTurnEnd();
     const taskId = manager.registerTask(
@@ -790,7 +790,7 @@ describe('AgentTaskService — notification delivery', () => {
   });
 
   it('inlines the answer in completed question task notifications', async () => {
-    const { agent, ctx, manager } = createAgentTaskService();
+    const { agent, ctx, manager } = await createAgentTaskService();
     ctx.mockNextResponse({ type: 'text', text: 'notification ack' });
     const turnEnd = ctx.untilTurnEnd();
     const answer = JSON.stringify({ answers: { 'Which database?': 'Postgres' } });
@@ -826,7 +826,7 @@ describe('AgentTaskService — notification delivery', () => {
   });
 
   it('reports a dismissed question task without an output file', async () => {
-    const { agent, ctx, manager } = createAgentTaskService();
+    const { agent, ctx, manager } = await createAgentTaskService();
     ctx.mockNextResponse({ type: 'text', text: 'notification ack' });
     const turnEnd = ctx.untilTurnEnd();
     const dismissed = JSON.stringify({
@@ -857,7 +857,7 @@ describe('AgentTaskService — notification delivery', () => {
   });
 
   it('keeps the generic wording for question output that is not an answer payload', async () => {
-    const { agent, ctx, manager } = createAgentTaskService();
+    const { agent, ctx, manager } = await createAgentTaskService();
     ctx.mockNextResponse({ type: 'text', text: 'notification ack' });
     const turnEnd = ctx.untilTurnEnd();
     const taskId = manager.registerTask(
@@ -885,7 +885,7 @@ describe('AgentTaskService — notification delivery', () => {
   });
 
   it('reports a failed question task with its reason and no answer block', async () => {
-    const { agent, ctx, manager } = createAgentTaskService();
+    const { agent, ctx, manager } = await createAgentTaskService();
     ctx.mockNextResponse({ type: 'text', text: 'notification ack' });
     const turnEnd = ctx.untilTurnEnd();
     const taskId = manager.registerTask(
@@ -919,7 +919,7 @@ describe('AgentTaskService — notification delivery', () => {
   });
 
   it('enqueues completed process task notifications into the turn flow', async () => {
-    const { agent, ctx, manager } = createAgentTaskService();
+    const { agent, ctx, manager } = await createAgentTaskService();
     const taskId = registerProcess(manager, immediateProcess(0), 'echo ok', 'shell task');
 
     await manager.wait(taskId);
@@ -943,7 +943,7 @@ describe('AgentTaskService — notification delivery', () => {
   });
 
   it('enqueues stopped process task notifications into the turn flow', async () => {
-    const { agent, ctx, manager } = createAgentTaskService();
+    const { agent, ctx, manager } = await createAgentTaskService();
     const taskId = registerProcess(manager, pendingProcess(), 'sleep 60', 'long shell task');
 
     await manager.stopByUser(taskId);
@@ -964,7 +964,7 @@ describe('AgentTaskService — notification delivery', () => {
   });
 
   it('TaskStopTool suppresses the real terminal notification for model-requested stops', async () => {
-    const { agent, ctx, manager } = createAgentTaskService();
+    const { agent, ctx, manager } = await createAgentTaskService();
     const taskId = registerProcess(manager, pendingProcess(), 'sleep 60', 'stop test');
 
     const result = await executeTool(
@@ -989,7 +989,7 @@ describe('AgentTaskService — notification delivery', () => {
     let writerFixture: TaskServiceFixture | undefined;
     let readerFixture: TaskServiceFixture | undefined;
     try {
-      writerFixture = createAgentTaskService({ sessionDir });
+      writerFixture = await createAgentTaskService({ sessionDir });
       const taskId = registerProcess(
         writerFixture.manager,
         pendingProcess(),
@@ -1003,7 +1003,7 @@ describe('AgentTaskService — notification delivery', () => {
       );
       expect(result.isError ?? false).toBe(false);
 
-      readerFixture = createAgentTaskService({ sessionDir });
+      readerFixture = await createAgentTaskService({ sessionDir });
       const { agent, manager: reader } = readerFixture;
       await reader.loadFromDisk();
       expect(reader.getTask(taskId)).toMatchObject({
@@ -1025,7 +1025,7 @@ describe('AgentTaskService — notification delivery', () => {
   });
 
   it('TaskStopTool hands back a stopped agent task partial output once without notifying', async () => {
-    const { agent, ctx, manager } = createAgentTaskService();
+    const { agent, ctx, manager } = await createAgentTaskService();
     const taskId = registerStoppableAgent(manager, () => STOPPED_AGENT_FINDING);
     const tool = new TaskStopTool(manager);
 
@@ -1053,7 +1053,7 @@ describe('AgentTaskService — notification delivery', () => {
   });
 
   it('TaskStopTool says when a stopped agent task wrote no text', async () => {
-    const { manager } = createAgentTaskService();
+    const { manager } = await createAgentTaskService();
     const taskId = registerStoppableAgent(manager, () => '   ');
 
     const output = outputString(
@@ -1067,7 +1067,7 @@ describe('AgentTaskService — notification delivery', () => {
   });
 
   it('TaskStopTool keeps the full result when the agent completes before the stop lands', async () => {
-    const { manager } = createAgentTaskService();
+    const { manager } = await createAgentTaskService();
     const taskId = registerStoppableAgent(
       manager,
       () => STOPPED_AGENT_FINDING,
@@ -1089,14 +1089,14 @@ describe('AgentTaskService — notification delivery', () => {
     let writerFixture: TaskServiceFixture | undefined;
     let readerFixture: TaskServiceFixture | undefined;
     try {
-      writerFixture = createAgentTaskService({ sessionDir });
+      writerFixture = await createAgentTaskService({ sessionDir });
       const taskId = registerStoppableAgent(writerFixture.manager, () => STOPPED_AGENT_FINDING);
       await executeTool(
         new TaskStopTool(writerFixture.manager),
         toolContext('task_stop_reload', { task_id: taskId }),
       );
 
-      readerFixture = createAgentTaskService({ sessionDir });
+      readerFixture = await createAgentTaskService({ sessionDir });
       await readerFixture.manager.loadFromDisk();
       const output = outputString(
         await executeTool(
@@ -1123,7 +1123,7 @@ describe('AgentTaskService — notification delivery', () => {
       const persistence = createAgentTaskPersistence(sessionDir);
       await persistence.writeTask(persistedAgent());
       await persistence.appendTaskOutput('agent-done0000', 'restored subagent summary');
-      fixture = createAgentTaskService({ sessionDir });
+      fixture = await createAgentTaskService({ sessionDir });
       const { agent, manager } = fixture;
 
       await manager.loadFromDisk();
@@ -1156,7 +1156,7 @@ describe('AgentTaskService — notification delivery', () => {
       const persistence = createAgentTaskPersistence(sessionDir);
       await persistence.writeTask(persistedProcess());
       await persistence.appendTaskOutput('bash-done0000', 'restored shell output');
-      fixture = createAgentTaskService({ sessionDir });
+      fixture = await createAgentTaskService({ sessionDir });
       const { agent, manager } = fixture;
 
       await manager.loadFromDisk();
@@ -1191,7 +1191,7 @@ describe('AgentTaskService — notification delivery', () => {
       const persistence = createAgentTaskPersistence(sessionDir);
       await persistence.writeTask(persistedProcess({ taskId }));
       await persistence.appendTaskOutput(taskId, largeOutput);
-      fixture = createAgentTaskService({ sessionDir });
+      fixture = await createAgentTaskService({ sessionDir });
       const { agent, manager } = fixture;
 
       await manager.loadFromDisk();
@@ -1224,7 +1224,7 @@ describe('AgentTaskService — notification delivery', () => {
       const persistence = createAgentTaskPersistence(sessionDir);
       await persistence.writeTask(persistedAgent({ taskId: 'agent-seen0000' }));
       await persistence.appendTaskOutput('agent-seen0000', 'already delivered summary');
-      fixture = createAgentTaskService({ sessionDir });
+      fixture = await createAgentTaskService({ sessionDir });
       const { agent, ctx, manager } = fixture;
       const context = ctx.get(IAgentContextMemoryService);
       context.append({
@@ -1252,7 +1252,7 @@ describe('AgentTaskService — notification delivery', () => {
       const persistence = createAgentTaskPersistence(sessionDir);
       await persistence.writeTask(persistedAgent());
       await persistence.appendTaskOutput('agent-done0000', 'restored subagent summary');
-      fixture = createAgentTaskService({ sessionDir });
+      fixture = await createAgentTaskService({ sessionDir });
       const { agent, ctx, manager } = fixture;
       ctx.appendUserTurn('start the background task');
       agent.context.appendUserMessage.mockClear();
@@ -1279,7 +1279,7 @@ describe('AgentTaskService — notification delivery', () => {
   });
 
   it('preserves a queued notification when undo rejects an active turn', async () => {
-    const fixture = createAgentTaskService();
+    const fixture = await createAgentTaskService();
     const { ctx, manager } = fixture;
     const loop = ctx.get(IAgentLoopService);
     let markStarted!: () => void;
@@ -1352,7 +1352,7 @@ describe('AgentTaskService — notification delivery', () => {
           status: 'running',
         }),
       );
-      fixture = createAgentTaskService({
+      fixture = await createAgentTaskService({
         sessionDir,
         hooks: { fireAndForgetTrigger },
       });
@@ -1407,7 +1407,7 @@ describe('AgentTaskService — notification delivery', () => {
           status: 'lost',
         }),
       );
-      fixture = createAgentTaskService({ sessionDir });
+      fixture = await createAgentTaskService({ sessionDir });
       const { agent, ctx, manager } = fixture;
       ctx.appendSystemReminder('- agent-hist0000 "interrupted task" (subagent)', {
         kind: 'injection',
@@ -1440,7 +1440,7 @@ describe('AgentTaskService — notification delivery', () => {
           status: 'lost',
         }),
       );
-      fixture = createAgentTaskService({ sessionDir });
+      fixture = await createAgentTaskService({ sessionDir });
       const { agent, ctx, manager } = fixture;
       ctx.get(IAgentContextMemoryService).append({
         role: 'user',
@@ -1489,7 +1489,7 @@ describe('AgentTaskService — notification delivery', () => {
           status: 'lost',
         }),
       );
-      fixture = createAgentTaskService({ sessionDir });
+      fixture = await createAgentTaskService({ sessionDir });
       const { agent, manager } = fixture;
       await manager.loadFromDisk();
       const internalPersistence = (
@@ -1518,7 +1518,7 @@ describe('AgentTaskService — notification delivery', () => {
 
   it('fires a Notification hook when a task agent notification is delivered', async () => {
     const fireAndForgetTrigger = mock<FireAndForgetTrigger>(async () => []);
-    const { ctx, manager } = createAgentTaskService({
+    const { ctx, manager } = await createAgentTaskService({
       hooks: { fireAndForgetTrigger },
     });
     const taskId = manager.registerTask(
@@ -1554,7 +1554,7 @@ describe('AgentTaskService — notification delivery', () => {
     const fireAndForgetTrigger = mock<FireAndForgetTrigger>(() => {
       throw new Error('notification hook failed');
     });
-    const { agent, ctx, manager } = createAgentTaskService({
+    const { agent, ctx, manager } = await createAgentTaskService({
       hooks: { fireAndForgetTrigger },
     });
     const taskId = manager.registerTask(
@@ -1576,7 +1576,7 @@ describe('AgentTaskService — notification delivery', () => {
 
   it('fires Notification hooks for process task notifications', async () => {
     const fireAndForgetTrigger = mock<FireAndForgetTrigger>(async () => []);
-    const { ctx, manager } = createAgentTaskService({
+    const { ctx, manager } = await createAgentTaskService({
       hooks: { fireAndForgetTrigger },
     });
     const taskId = registerProcess(manager, immediateProcess(0), 'echo', 'done');
@@ -1607,7 +1607,7 @@ describe('AgentTaskService — notification delivery', () => {
 
 describe('AgentTaskService — agent recovery notification bodies', () => {
   it('failed agent task body includes resume instructions with the correct agent_id', async () => {
-    const { agent, ctx, manager } = createAgentTaskService();
+    const { agent, ctx, manager } = await createAgentTaskService();
     const taskId = manager.registerTask(
       agentTask(Promise.reject(new Error('subagent crashed')), 'inspect repository', {
         agentId: 'agent-7',
@@ -1627,7 +1627,7 @@ describe('AgentTaskService — agent recovery notification bodies', () => {
   });
 
   it('completed agent task body does not add resume instructions', async () => {
-    const { agent, ctx, manager } = createAgentTaskService();
+    const { agent, ctx, manager } = await createAgentTaskService();
     const taskId = manager.registerTask(
       agentTask(Promise.resolve({ result: 'all good' }), 'inspect repository', {
         agentId: 'agent-8',
@@ -1646,7 +1646,7 @@ describe('AgentTaskService — agent recovery notification bodies', () => {
   });
 
   it('process task body never mentions resume', async () => {
-    const { agent, ctx, manager } = createAgentTaskService();
+    const { agent, ctx, manager } = await createAgentTaskService();
     const taskId = registerProcess(manager, immediateProcess(1), 'false', 'shell');
 
     await manager.wait(taskId);

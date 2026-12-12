@@ -496,7 +496,7 @@ registerScopedService(
   LifecycleScope.App,
   IManagedPolicyOptions,
   DefaultManagedPolicyOptions,
-  ScopeActivation.OnDemand,
+  ScopeActivation.OnScopeCreated,
   'managedPolicy',
 );
 
@@ -504,6 +504,6 @@ registerScopedService(
   LifecycleScope.App,
   IManagedPolicyService,
   ManagedPolicyService,
-  ScopeActivation.OnDemand,
+  ScopeActivation.OnScopeCreated,
   'managedPolicy',
 );

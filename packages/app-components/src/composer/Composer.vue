@@ -648,6 +648,11 @@ onMounted(() => {
     onCompositionStart: handleCompositionStart,
     onCompositionEnd: handleCompositionEnd,
     pastedTextMeta: (lineCount) => t('composer.pastedTextLines', { n: lineCount }, lineCount),
+    sessionLinks: {
+      enabled: () => client.sessionMentionsAvailable.value,
+      title: client.sessionLinkTitle,
+      loadTitle: client.loadSessionLinkTitle,
+    },
     recognizeSlashCommands: !isSideChat.value,
     slashCommands: highlightCommands.value,
     attachments: {
@@ -925,6 +930,7 @@ const {
   text,
   editorRef,
   skills: () => skills.value,
+  currentDir: () => status.value.cwd || client.visibleWorkspace.value?.root,
   inlineSlashEnabled: () => inlineSlashTrigger.value,
   insertSkillMention: insertMentionEntry,
   replaceText: (value, range) => editor?.replaceTextRange(range, value),
@@ -976,18 +982,22 @@ const {
   active: mentionActive,
   loading: mentionLoading,
   query: mentionQuery,
+  sessionMenuOpen: mentionSessionMenuOpen,
   update: updateMentionMenu,
   close: closeMentionMenu,
   dismiss: dismissMentionMenu,
   select: selectMentionItem,
   complete: completeMentionItem,
   navigate: mentionNavigate,
+  leaveSessionMenu: leaveMentionSessionMenu,
   getToken: getMentionToken,
 } = useMentionMenu({
   text,
   editorRef,
   searchFiles: () => searchFiles,
   skills: () => skills.value,
+  sessions: () => client.sessionMentionCandidates.value,
+  searchSessions: client.searchSessionMentions,
   attachments: () => attachmentMentionCandidates.value,
   browsers: () => browserCaptures.value.map((capture) => ({
     captureId: capture.id, label: capture.label, title: capture.page.title, url: capture.page.url,
@@ -1001,6 +1011,8 @@ const {
     }
   },
 });
+
+const mentionSubmenuTitle = computed(() => (mentionSessionMenuOpen.value ? t('mention.sessions') : undefined));
 
 const slashSheetQuery = computed<string>({
   get: () => slashQuery.value,
@@ -2180,6 +2192,11 @@ function handleKeydown(e: KeyboardEvent): boolean {
       dismissMentionMenu();
       return true;
     }
+    if (e.key === 'Backspace' && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey && mentionSessionMenuOpen.value && getMentionToken()?.token === '') {
+      e.preventDefault();
+      leaveMentionSessionMenu();
+      return true;
+    }
     if (e.key === 'Tab' && mentionItems.value.length === 0) {
       closeMentionMenu();
       return false;
@@ -2811,7 +2828,6 @@ const menuDefaultThinkingLevel = computed(() =>
       menuModel.value,
       menuTargetSessionId === sessionId.value ? thinking.value : undefined,
       menuTargetSessionId !== sessionId.value || menuModel.value?.id !== currentModel.value?.id,
-      sessionId.value === null || sessionId.value === undefined ? client.config.value?.thinking : undefined,
     ),
   ),
 );
@@ -3196,6 +3212,7 @@ function openHostSetup(): void {
 }
 
 const currentProvider = computed(() => currentModel.value?.provider ?? '');
+
 const previewingCurrentSession = computed(
   () => dropdownOpen.value && menuOpenedSessionId === sessionId.value && menuTargetSessionId === sessionId.value,
 );
@@ -3541,8 +3558,10 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
           :active-index="mentionActive"
           :loading="mentionLoading"
           :query="mentionQuery"
+          :submenu-title="mentionSubmenuTitle"
           @select="selectMentionItem"
           @hover="mentionNavigate"
+          @back="leaveMentionSessionMenu"
         />
 
         <Transition name="composer-menu-pop">
@@ -4031,8 +4050,10 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
         :active-index="mentionActive"
         :loading="mentionLoading"
         :query="mentionQuery"
+        :submenu-title="mentionSubmenuTitle"
         @select="selectMentionItem"
         @hover="mentionNavigate"
+        @back="leaveMentionSessionMenu"
       />
     </BottomSheet>
   </Teleport>

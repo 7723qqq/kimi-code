@@ -20,14 +20,18 @@ const BRACKET_PASTE_END = '\u001B[201~';
 const UP = `${ESC}[A`;
 const DOWN = `${ESC}[B`;
 
-function goal(id: string, objective: string): UpcomingGoal {
+function goal(id: string, objective: string, completionCriterion?: string): UpcomingGoal {
   return {
     id,
     objective,
+    ...(completionCriterion !== undefined ? { completionCriterion } : {}),
     createdAt: '2026-06-03T00:00:00.000Z',
     updatedAt: '2026-06-03T00:00:00.000Z',
   };
 }
+
+const TAB = '\t';
+const BACKSPACE = '\u007f';
 
 function snapshot(goals: readonly UpcomingGoal[]): GoalQueueSnapshot {
   return { goals };
@@ -164,6 +168,16 @@ describe('GoalQueueManagerComponent', () => {
     }
   });
 
+  it('renders the completion criterion as a suffix on the goal row', () => {
+    const manager = new GoalQueueManagerComponent({
+      goals: [goal('g1', 'Ship queued goal', 'tests pass')],
+      onAction: mock(),
+      onCancel: mock(),
+    });
+
+    expect(text(manager)).toContain('1. Ship queued goal — tests pass');
+  });
+
   it('renders multiline objectives as a single selectable row', () => {
     const manager = new GoalQueueManagerComponent({
       goals: [goal('g1', 'First line\nSecond line')],
@@ -193,6 +207,44 @@ describe('GoalQueueEditDialogComponent', () => {
       kind: 'save',
       goalId: 'g1',
       objective: 'Ship queued goal safely',
+    });
+  });
+
+  it('edits the completion criterion after Tab and saves it on Enter', () => {
+    const onDone = mock();
+    const dialog = new GoalQueueEditDialogComponent({
+      goal: goal('g1', 'Ship queued goal'),
+      onDone,
+    });
+
+    dialog.handleInput(TAB);
+    dialog.handleInput('the test suite passes');
+    dialog.handleInput('\r');
+
+    expect(onDone).toHaveBeenCalledWith({
+      kind: 'save',
+      goalId: 'g1',
+      objective: 'Ship queued goal',
+      completionCriterion: 'the test suite passes',
+    });
+  });
+
+  it('saves an empty criterion when the existing one is cleared', () => {
+    const onDone = mock();
+    const dialog = new GoalQueueEditDialogComponent({
+      goal: goal('g1', 'Ship queued goal', 'tests pass'),
+      onDone,
+    });
+
+    dialog.handleInput(TAB);
+    for (const _ of 'tests pass') dialog.handleInput(BACKSPACE);
+    dialog.handleInput('\r');
+
+    expect(onDone).toHaveBeenCalledWith({
+      kind: 'save',
+      goalId: 'g1',
+      objective: 'Ship queued goal',
+      completionCriterion: '',
     });
   });
 

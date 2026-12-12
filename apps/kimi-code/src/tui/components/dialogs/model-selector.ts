@@ -28,6 +28,9 @@ import {
   type ListRowRegion,
 } from '#/tui/utils/mouse';
 import { SearchableList } from '#/tui/utils/searchable-list';
+import { effortLabel, proEffortOf, supportsProEffort } from '#/tui/utils/thinking-label';
+
+export { effortLabel };
 
 
 type ThinkingAvailabilityKind = 'toggle' | 'always-on' | 'unsupported';
@@ -102,6 +105,7 @@ export interface ModelSelectorOptions {
   /** Set to false to hide the Thinking footer and disable ←/→ effort
    * switching — for pickers whose selection carries no thinking level. */
   readonly thinkingControl?: boolean;
+  readonly allowPersistent?: boolean;
   readonly effortDescriptions?: Readonly<Record<string, string>>;
   readonly onSelect: (selection: ModelSelection) => void;
   /** When provided, Alt+S invokes this instead of onSelect — used to apply the
@@ -136,20 +140,29 @@ export function effortsOf(model: ModelAlias): readonly string[] {
  * always-on); legacy boolean models expose 'on'/'off'; single-segment lists
  * mean the control is effectively locked.
  */
-export function segmentsFor(model: ModelAlias): readonly string[] {
+export function segmentsFor(
+  model: ModelAlias,
+  allowPersistent = true,
+): readonly string[] {
   const efforts = effortsOf(model);
   const availability = thinkingAvailabilityKind(model);
+  let base: readonly string[];
   if (efforts.length > 0) {
-    return availability === 'always-on' ? efforts : ['off', ...efforts];
+    base = availability === 'always-on' ? efforts : ['off', ...efforts];
+  } else if (availability === 'always-on') {
+    base = ['on'];
+  } else if (availability === 'unsupported') {
+    base = ['off'];
+  } else {
+    base = ['on', 'off'];
   }
-  if (availability === 'always-on') return ['on'];
-  if (availability === 'unsupported') return ['off'];
-  return ['on', 'off'];
-}
-
-export function effortLabel(effort: string): string {
-  if (effort.length === 0) return effort;
-  return effort.charAt(0).toUpperCase() + effort.slice(1);
+  if (!allowPersistent) return base;
+  const expanded: string[] = [];
+  for (const effort of base) {
+    expanded.push(effort);
+    if (supportsProEffort(effort)) expanded.push(proEffortOf(effort));
+  }
+  return expanded;
 }
 
 /**
@@ -269,11 +282,15 @@ export class ModelSelectorComponent extends DockSection implements Focusable {
     return thinkingAvailabilityKind(choice.model) !== 'unsupported' ? 'on' : 'off';
   }
 
+  private segmentsOf(model: ModelAlias): readonly string[] {
+    return segmentsFor(model, this.opts.allowPersistent !== false);
+  }
+
   /** Draft coerced onto the model's segment list so rendering/selection never
    * reference a effort the model cannot actually select. */
   private effectiveEffort(choice: ModelChoice): string {
     const draft = this.draftFor(choice);
-    const segments = segmentsFor(choice.model);
+    const segments = this.segmentsOf(choice.model);
     return segments.includes(draft) ? draft : (segments[0] ?? draft);
   }
 
@@ -300,7 +317,7 @@ export class ModelSelectorComponent extends DockSection implements Focusable {
     ) {
       const selected = this.selectedChoice();
       if (selected !== undefined) {
-        const segments = segmentsFor(selected.model);
+        const segments = this.segmentsOf(selected.model);
         if (segments.length > 1) {
           const current = this.effectiveEffort(selected);
           const idx = segments.indexOf(current);
@@ -422,7 +439,7 @@ export class ModelSelectorComponent extends DockSection implements Focusable {
   private selectThinkingSegment(index: number): boolean {
     const selected = this.selectedChoice();
     if (selected === undefined) return false;
-    const segments = segmentsFor(selected.model);
+    const segments = this.segmentsOf(selected.model);
     const target = segments[index];
     if (target === undefined) return false;
     if (this.effectiveEffort(selected) === target) return false;
@@ -506,11 +523,13 @@ export class ModelSelectorComponent extends DockSection implements Focusable {
 
     // Column width for model names so the provider column lines up. Capped so
     // the provider + "← current" marker still fit on normal terminal widths.
+    // Measured over every filtered choice, not the visible slice: the slice
+    // slides one row at a time now, and measuring only it would make the
+    // column width (and alignment) jitter on every arrow key.
     const nameCap = Math.max(8, Math.floor(width * 0.5));
     let nameWidth = 0;
-    for (let i = start; i < end; i++) {
-      const choice = view.items[i];
-      if (choice !== undefined) nameWidth = Math.max(nameWidth, visibleWidth(choice.name));
+    for (const choice of view.items) {
+      nameWidth = Math.max(nameWidth, visibleWidth(choice.name));
     }
     nameWidth = Math.min(nameWidth, nameCap);
 
@@ -570,7 +589,7 @@ export class ModelSelectorComponent extends DockSection implements Focusable {
     lines.push('');
     const selected = this.selectedChoice();
     if (selected !== undefined && this.opts.thinkingControl !== false) {
-      const canSwitch = segmentsFor(selected.model).length > 1;
+      const canSwitch = this.segmentsOf(selected.model).length > 1;
       const thinkingHeader = canSwitch
         ? t('tui.dialogs.modelSelector.thinkingSwitchable')
         : t('tui.dialogs.modelSelector.thinking');
@@ -633,7 +652,7 @@ export class ModelSelectorComponent extends DockSection implements Focusable {
       };
     }
 
-    const segments = segmentsFor(choice.model);
+    const segments = this.segmentsOf(choice.model);
     const active = this.effectiveEffort(choice);
     const rendered = segments.map((effort) => segment(effortLabel(effort), effort === active));
     const regions: ListRowRegion[] = [];

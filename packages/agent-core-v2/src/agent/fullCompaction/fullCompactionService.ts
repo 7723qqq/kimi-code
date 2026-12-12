@@ -158,9 +158,8 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
       (message) => this.tokenCounting.estimateMessage(message),
     );
     this._register(
-      this.dispatcher.hooks.onDidRestore.register('full-compaction', async (_ctx, next) => {
+      this.dispatcher.afterRestore('full-compaction', () => {
         this.normalizeAfterReplay();
-        await next();
       }),
     );
     this._register(this.eventBus.subscribe(TurnStarted, () => this.resetForTurn()));
@@ -296,7 +295,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
   private defaultTools(): readonly Tool[] {
     const baseline = this.loopService.baselineTools();
     if (baseline.length > 0) return baseline;
-    return this.toolSelect.defaultTools().length > 0 ? this.toolSelect.defaultTools() : this.toolSelect.initialTools();
+    return this.toolSelect.defaultTools();
   }
 
   private shouldRecoverFromContextOverflow(
@@ -645,7 +644,8 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
   ): Promise<CompactionResult> {
     const startedAt = Date.now();
     this.loopService.flushReminders();
-    const originalHistory = [...this.context.get()];
+    const capturedHistory = [...this.context.get()];
+    const originalHistory = withoutTrailingEmptyLoadableSnapshot(capturedHistory);
     const applyDeps = {
       context: this.context,
       todo: this.todo,
@@ -719,6 +719,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
           attemptSummaryOutputTokens: attempt.summaryOutputTokens,
           attemptUsage: attempt.usage,
           originalHistory,
+          safeHistory: capturedHistory,
           nonHistoryStateBefore,
           tokensBefore,
           droppedCount,
@@ -728,7 +729,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         },
         signal,
         () => {
-          if (!historySafeToCompact(this.context.get(), originalHistory)) {
+          if (!historySafeToCompact(this.context.get(), capturedHistory)) {
             throw this.discardForChangedHistory(active);
           }
           this.cancelActive(active);
@@ -807,6 +808,40 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     const usageAnchored = this.usageAnchoredRequestTokens(this.context.get());
     return usageAnchored === undefined ? counted : Math.max(counted, usageAnchored);
   }
+}
+
+function withoutTrailingEmptyLoadableSnapshot(
+  history: readonly ContextMessage[],
+): readonly ContextMessage[] {
+  let lastRealUserIndex = -1;
+  for (let i = history.length - 1; i >= 0; i--) {
+    const candidate = history[i];
+    if (candidate !== undefined && isRealUserInput(candidate)) {
+      lastRealUserIndex = i;
+      break;
+    }
+  }
+  if (lastRealUserIndex < 0) return history;
+  let filtered: ContextMessage[] | undefined;
+  for (let i = 0; i < history.length; i++) {
+    const message = history[i];
+    if (message === undefined) continue;
+    if (i > lastRealUserIndex && isEmptyLoadableSnapshot(message)) {
+      filtered ??= history.slice(0, i);
+      continue;
+    }
+    filtered?.push(message);
+  }
+  return filtered ?? history;
+}
+
+function isEmptyLoadableSnapshot(message: ContextMessage): boolean {
+  const origin = message.origin;
+  if (origin?.kind !== 'injection' || origin.variant !== 'loadable-tools') return false;
+  const disclosure = origin.disclosure as
+    | { readonly kind?: unknown; readonly tools?: readonly unknown[] }
+    | undefined;
+  return disclosure?.kind === 'snapshot' && (disclosure.tools?.length ?? 0) === 0;
 }
 
 function isContextOverflowPayload(error: unknown): boolean {

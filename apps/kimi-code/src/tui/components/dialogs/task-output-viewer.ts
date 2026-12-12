@@ -18,14 +18,18 @@ export interface TaskOutputViewerProps {
   readonly onClose: () => void;
 }
 
-export const STATUS_LABEL: Record<BackgroundTaskStatus, string> = {
-  running: 'running',
-  completed: 'completed',
-  failed: 'failed',
-  timed_out: 'timed out',
-  killed: 'killed',
-  lost: 'lost',
+const STATUS_KEYS: Record<BackgroundTaskStatus, string> = {
+  running: 'tui.dialogs.tasksBrowser.statusRunning',
+  completed: 'tui.dialogs.tasksBrowser.statusCompleted',
+  failed: 'tui.dialogs.tasksBrowser.statusFailed',
+  timed_out: 'tui.dialogs.tasksBrowser.statusTimedOut',
+  killed: 'tui.dialogs.tasksBrowser.statusKilled',
+  lost: 'tui.dialogs.tasksBrowser.statusLost',
 };
+
+export function taskStatusLabel(status: BackgroundTaskStatus): string {
+  return t(STATUS_KEYS[status]);
+}
 
 export function statusColor(status: BackgroundTaskStatus): 'success' | 'textMuted' | 'error' {
   switch (status) {
@@ -66,16 +70,20 @@ export class TaskOutputViewer extends FramedScrollViewer {
   }
 
   private splitOutput(output: string): string[] {
-    return (output.length > 0 ? sanitizeShellOutput(output) : '[no output captured]').split('\n');
+    return (
+      output.length > 0
+        ? sanitizeShellOutput(output)
+        : t('tui.dialogs.tasksBrowser.noOutputCaptured')
+    ).split('\n');
   }
 
   protected override renderHeaderLine(width: number): string {
-    const title = currentTheme.boldFg('primary', ' Task output ');
+    const title = currentTheme.boldFg('primary', ` ${t('tui.dialogs.tasksBrowser.outputTitle')} `);
     const id = currentTheme.boldFg('text', this.props.taskId);
     const info = this.props.info;
     const segments: string[] = [];
     if (info !== undefined) {
-      segments.push(currentTheme.fg(statusColor(info.status), STATUS_LABEL[info.status]));
+      segments.push(currentTheme.fg(statusColor(info.status), taskStatusLabel(info.status)));
       if (info.kind === 'process' && info.exitCode !== null) {
         segments.push(currentTheme.fg('textMuted', `exit ${String(info.exitCode)}`));
       }

@@ -312,7 +312,7 @@ kimi login --provider google-ai-plan
 
 The command writes a `google-ai-plan` provider and the `gemini-4-hydrogen` (default), `gemini-4-neon`, and `gemini-4-carbon` models, then sets Hydrogen as the default model. Thinking levels: Hydrogen and Neon accept `low`, `medium`, `high`, and `xhigh`; Carbon accepts up to `high`; thinking cannot be disabled. Google returns plan and daily-quota errors as normal provider failures, so an ineligible account fails at the first request rather than at login.
 
-The provider is experimental and requires network access to `generativelanguage.googleapis.com`.
+The provider is experimental and requires network access to `generativelanguage.googleapis.com`. Login uses a built-in OAuth client by default; set `GOOGLE_AI_PLAN_CLIENT_ID` and `GOOGLE_AI_PLAN_CLIENT_SECRET` to override it.
 
 ## `bedrock`
 

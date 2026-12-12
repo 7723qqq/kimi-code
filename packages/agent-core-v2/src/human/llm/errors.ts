@@ -46,7 +46,6 @@ export type LlmErrorKind =
   | 'request_too_large'
   | 'request_structure'
   | 'image_format'
-  | 'invalid_tool_arguments'
   | 'empty_response'
   | 'provider'
   | 'unknown';
@@ -132,10 +131,17 @@ export function toLlmErrorMessage(error: unknown): LlmRemoteErrorMessage {
   };
 }
 
-const NETWORK_RE = /network|connection|connect|disconnect|terminated/i;
+const NETWORK_RE = /network|connection|connect|disconnect|terminated|socket|econnreset|epipe/i;
 const TIMEOUT_RE = /timed?\s*out|timeout|deadline/i;
+const FETCH_VERBOSE_HINT_RE =
+  /\s*For more information, pass `verbose: true` in the second argument to fetch\(\)\.?$/;
 
-export function toLlmTransportErrorMessage(message: string): LlmRemoteErrorMessage {
+export function sanitizeTransportErrorMessage(message: string): string {
+  return message.replace(FETCH_VERBOSE_HINT_RE, '').trimEnd();
+}
+
+export function toLlmTransportErrorMessage(rawMessage: string): LlmRemoteErrorMessage {
+  const message = sanitizeTransportErrorMessage(rawMessage);
   if (TIMEOUT_RE.test(message)) {
     return { kind: 'timeout', message, retryable: true };
   }

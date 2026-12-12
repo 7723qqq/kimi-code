@@ -8,6 +8,7 @@ import type { LoopAck, LoopEmitted } from './contract/emitted';
 import type { LoopHooks } from './contract/hook';
 import type { RemindMessage } from './contract/inbox';
 import type { TurnOutcome } from './contract/outcome';
+import type { LoopProfile } from './contract/profile';
 import type { FullLoopLlmRequester, LoopLlmRunObserver, LoopRequester, LoopRequestRuntime } from './request';
 import type { LoopState } from './state';
 import type { WaitForTasks } from './tool/tasks';
@@ -75,6 +76,7 @@ export interface Loop {
   operation<T>(create: (runtime: LoopRequestRuntime) => T): T;
   setContext(messages: Message[], reason?: string): LoopAck<'context.settled' | 'context.rejected'> | undefined;
   setSystemPrompt(systemPrompt: string): LoopAck<'system_prompt.settled'> | undefined;
+  seedProfile(profile: LoopProfile): void;
   subscribe(listener: (event: LoopEmitted) => void): () => void;
   wait<T extends LoopEmitted['type']>(type: T, opts?: WaitOpts<LoopAck<T>>): Promise<LoopAck<T>>;
   runTurn(message: UserMessage, opts?: { readonly signal?: AbortSignal }): Promise<TurnOutcome>;

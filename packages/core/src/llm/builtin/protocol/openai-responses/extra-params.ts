@@ -1,3 +1,15 @@
+export interface OpenAIResponsesPersistentReasoning {
+  readonly deadline?: string;
+}
+
+export interface OpenAIResponsesReasoningExtraParams {
+  readonly effort?: string;
+  readonly summary?: 'auto' | 'concise' | 'detailed';
+  readonly experimental?: {
+    readonly persistent?: OpenAIResponsesPersistentReasoning;
+  };
+}
+
 export interface OpenAIResponsesExtraParams {
   readonly temperature?: number;
   readonly top_p?: number;
@@ -8,6 +20,8 @@ export interface OpenAIResponsesExtraParams {
   readonly store?: boolean;
   readonly truncation?: 'auto' | 'disabled';
   readonly user?: string;
+  readonly background?: boolean;
+  readonly tools?: readonly Record<string, unknown>[];
   readonly text?: { verbosity?: 'low' | 'medium' | 'high' };
-  readonly reasoning?: { effort?: string; summary?: 'auto' | 'concise' | 'detailed' };
+  readonly reasoning?: OpenAIResponsesReasoningExtraParams;
 }

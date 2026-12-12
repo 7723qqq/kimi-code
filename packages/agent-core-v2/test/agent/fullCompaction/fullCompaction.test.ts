@@ -77,18 +77,11 @@ import {
   renderSnapshot,
   requesterFromGenerateFn,
   sessionServices,
-  testAgent as createTestAgent,
+  openTestAgent,
   type LegacyGenerateResult,
 } from '../../harness';
 
 type GenerateFn = NonNullable<TestAgentOptions['generate']>;
-
-function testAgent(
-  ...inputs: readonly (TestAgentServiceOverride | TestAgentOptions)[]
-): TestAgentContext {
-  const context = createTestAgent(...inputs);
-  return context;
-}
 
 const CATALOGUED_PROVIDER = {
   type: 'kimi',
@@ -252,7 +245,7 @@ describe('FullCompaction', () => {
 
   it('runs manual compaction and applies the compacted context', async () => {
     const records: TelemetryRecord[] = [];
-    const ctx = testAgent({ telemetry: recordingTelemetry(records) });
+    const ctx = await openTestAgent({ telemetry: recordingTelemetry(records) });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -261,7 +254,7 @@ describe('FullCompaction', () => {
     ctx.appendExchange(1, 'old user one', 'old assistant one', 20);
     ctx.appendExchange(2, 'old user two', 'old assistant two', 40);
     ctx.appendExchange(3, 'recent user three', 'recent assistant three', 120);
-    expect(ctx.get(IAgentLoopService).started).toBe(false);
+    expect(ctx.get(IAgentLoopService).snapshot().state).toBe('idle');
     const compacted = new Promise<void>((resolve) => {
       ctx.emitter.once('full_compaction.complete', () => {
         resolve();
@@ -347,7 +340,7 @@ describe('FullCompaction', () => {
   });
 
   it('finishes compaction and logs a failed optional memory write without console output', async () => {
-    const ctx = testAgent();
+    const ctx = await openTestAgent();
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -386,7 +379,7 @@ describe('FullCompaction', () => {
   });
 
   it('finishes compaction without a recovery pointer when the wire flush fails', async () => {
-    const ctx = testAgent();
+    const ctx = await openTestAgent();
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -426,7 +419,7 @@ describe('FullCompaction', () => {
         return textResult('Snipped compaction summary.');
       },
     );
-    const ctx = testAgent({ generate });
+    const ctx = await openTestAgent({ generate });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: { ...CATALOGUED_MODEL_CAPABILITIES, max_context_tokens: 2_000 },
@@ -481,7 +474,7 @@ describe('FullCompaction', () => {
         return Promise.resolve(textResult('Unsnipped compaction summary.'));
       },
     );
-    const ctx = testAgent({ generate });
+    const ctx = await openTestAgent({ generate });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -522,7 +515,7 @@ describe('FullCompaction', () => {
 
   it('probes the compaction request against the last completed turn', async () => {
     const records: TelemetryRecord[] = [];
-    const ctx = testAgent({ telemetry: recordingTelemetry(records) });
+    const ctx = await openTestAgent({ telemetry: recordingTelemetry(records) });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -555,7 +548,7 @@ describe('FullCompaction', () => {
   });
 
   it('holds the loop quiescence lease for the full manual compaction', async () => {
-    const ctx = testAgent();
+    const ctx = await openTestAgent();
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -596,7 +589,7 @@ describe('FullCompaction', () => {
     const workDir = mkdtempSync(join(tmpdir(), 'kimi-compact-refresh-work-'));
     try {
       writeFileSync(join(workDir, 'AGENTS.md'), 'old project instructions', 'utf-8');
-      const ctx = testAgent(
+      const ctx = await openTestAgent(
         execEnvServices({ hostFs: new HostFileSystem() }),
         hostEnvironmentServices(homeDir),
         { autoConfigure: false, cwd: workDir },
@@ -627,7 +620,7 @@ describe('FullCompaction', () => {
   });
 
   it('rejects a manual compaction while a turn is active', async () => {
-    const ctx = testAgent(
+    const ctx = await openTestAgent(
       execEnvServices({ processRunner: createCommandRunner('should-not-run') }),
     );
     ctx.configure({
@@ -659,7 +652,7 @@ describe('FullCompaction', () => {
   });
 
   it('projects the compacted prefix before sending the summary request', async () => {
-    const ctx = testAgent();
+    const ctx = await openTestAgent();
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -715,7 +708,7 @@ describe('FullCompaction', () => {
         return textResult('Recovered compacted summary.');
       },
     );
-    const ctx = testAgent(oauthOptions.services, {
+    const ctx = await openTestAgent(oauthOptions.services, {
       initialConfig: oauthOptions.initialConfig,
       generate,
     });
@@ -775,7 +768,7 @@ describe('FullCompaction', () => {
     const dir = mkdtempSync(join(tmpdir(), 'kimi-compact-hooks-'));
     const hookLog = join(dir, 'hooks.jsonl');
     const hookCommand = hookPayloadLoggerCommand(hookLog);
-    const ctx = testAgent({
+    const ctx = await openTestAgent({
       hookEngine: makeHookRunner(
         [
           { event: 'PreCompact', matcher: 'auto', command: hookCommand, timeout: 5 },
@@ -837,7 +830,7 @@ describe('FullCompaction', () => {
       });
       return [];
     });
-    const ctx = testAgent({ hookEngine: { trigger } as unknown as IExternalHooksRunnerService });
+    const ctx = await openTestAgent({ hookEngine: { trigger } as unknown as IExternalHooksRunnerService });
 
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
@@ -876,7 +869,7 @@ describe('FullCompaction', () => {
       }
       return textResult('Recovered compacted summary.', 'trace-compact-1');
     });
-    const ctx = testAgent({ generate, telemetry: recordingTelemetry(records) });
+    const ctx = await openTestAgent({ generate, telemetry: recordingTelemetry(records) });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -912,7 +905,7 @@ describe('FullCompaction', () => {
       if (attempts === 2) throw new APIStatusError(404, 'model not found', false, null, 1);
       return textResult('Recovered compacted summary.');
     });
-    const ctx = testAgent({ generate });
+    const ctx = await openTestAgent({ generate });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -938,7 +931,7 @@ describe('FullCompaction', () => {
       if (attempts === 1) throw new APIContextOverflowError(400, 'context length exceeded');
       return textResult('Recovered compacted summary.');
     });
-    const ctx = testAgent({ generate });
+    const ctx = await openTestAgent({ generate });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -974,7 +967,7 @@ describe('FullCompaction', () => {
         return textResult('Recovered compacted summary.');
       },
     );
-    const ctx = testAgent({ generate });
+    const ctx = await openTestAgent({ generate });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -1017,7 +1010,7 @@ describe('FullCompaction', () => {
         return textResult('Recovered compacted summary.');
       },
     );
-    const ctx = testAgent({ generate });
+    const ctx = await openTestAgent({ generate });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -1051,7 +1044,7 @@ describe('FullCompaction', () => {
       }
       return textResult('Recovered compacted summary.');
     });
-    const ctx = testAgent({ generate });
+    const ctx = await openTestAgent({ generate });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -1107,7 +1100,7 @@ describe('FullCompaction', () => {
       }
       return mockStreamedMessage([{ type: 'text', text: 'Recovered compacted summary.' }]);
     });
-    const ctx = testAgent({ generate });
+    const ctx = await openTestAgent({ generate });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -1157,7 +1150,7 @@ describe('FullCompaction', () => {
         return textResult('Recovered compacted summary.');
       },
     );
-    const ctx = testAgent({ generate });
+    const ctx = await openTestAgent({ generate });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: {
@@ -1209,7 +1202,7 @@ describe('FullCompaction', () => {
         { type: 'think', think: 'Still only thinking, no summary produced.' },
       ]);
     });
-    const ctx = testAgent({ generate, telemetry: recordingTelemetry(records) });
+    const ctx = await openTestAgent({ generate, telemetry: recordingTelemetry(records) });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -1257,7 +1250,7 @@ describe('FullCompaction', () => {
         { finishReason: 'filtered', rawFinishReason: 'content_filter' },
       );
     });
-    const ctx = testAgent({ generate });
+    const ctx = await openTestAgent({ generate });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -1287,7 +1280,7 @@ describe('FullCompaction', () => {
       }
       return textResult('Groundless summary.');
     });
-    const ctx = testAgent({ generate });
+    const ctx = await openTestAgent({ generate });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -1319,7 +1312,7 @@ describe('FullCompaction', () => {
       }
       return textResult('Recovered compacted summary.');
     });
-    const ctx = testAgent({ generate });
+    const ctx = await openTestAgent({ generate });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -1362,7 +1355,7 @@ describe('FullCompaction', () => {
       }
       throw new APIStatusError(429, 'rate limited', true, null, null, 'trace-compact-retry');
     });
-    const ctx = testAgent({ generate, telemetry: recordingTelemetry(records) });
+    const ctx = await openTestAgent({ generate, telemetry: recordingTelemetry(records) });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -1411,7 +1404,7 @@ describe('FullCompaction', () => {
     const generate: GenerateFn = requesterFromGenerateFn(async () => {
       throw new Error('compaction exploded');
     });
-    const ctx = testAgent({ generate, telemetry: recordingTelemetry(records) });
+    const ctx = await openTestAgent({ generate, telemetry: recordingTelemetry(records) });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -1473,7 +1466,7 @@ describe('FullCompaction', () => {
     const generate: GenerateFn = requesterFromGenerateFn(async () => {
       throw new APIStatusError(400, 'Bad request', false, null, null, 'trace-compact-fail');
     });
-    const ctx = testAgent({ generate, telemetry: recordingTelemetry(records) });
+    const ctx = await openTestAgent({ generate, telemetry: recordingTelemetry(records) });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -1508,7 +1501,7 @@ describe('FullCompaction', () => {
         },
       };
     });
-    const ctx = testAgent({ generate, telemetry: recordingTelemetry(records) });
+    const ctx = await openTestAgent({ generate, telemetry: recordingTelemetry(records) });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -1540,7 +1533,7 @@ describe('FullCompaction', () => {
       attempts += 1;
       throw new APIStatusError(400, 'Bad request', false);
     });
-    const ctx = testAgent({ generate });
+    const ctx = await openTestAgent({ generate });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: { ...CATALOGUED_MODEL_CAPABILITIES, max_context_tokens: 14 },
@@ -1597,7 +1590,7 @@ describe('FullCompaction', () => {
         return new Promise(() => {});
       },
     );
-    const ctx = testAgent({ generate });
+    const ctx = await openTestAgent({ generate });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -1631,7 +1624,7 @@ describe('FullCompaction', () => {
         control.onEvent?.({ type: 'llm.done' });
       },
     };
-    const ctx = testAgent({ generate });
+    const ctx = await openTestAgent({ generate });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -1667,7 +1660,7 @@ describe('FullCompaction', () => {
         rawFinishReason: 'length',
       };
     });
-    const ctx = testAgent({ generate });
+    const ctx = await openTestAgent({ generate });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -1707,7 +1700,7 @@ describe('FullCompaction', () => {
       }
       throw new APIConnectionError('socket hang up');
     });
-    const ctx = testAgent({ generate, telemetry: recordingTelemetry(records) });
+    const ctx = await openTestAgent({ generate, telemetry: recordingTelemetry(records) });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -1754,7 +1747,7 @@ describe('FullCompaction', () => {
       }
       throw new APIConnectionError('socket hang up');
     });
-    const ctx = testAgent({
+    const ctx = await openTestAgent({
       generate,
       telemetry: recordingTelemetry(records),
       initialConfig: {
@@ -1804,7 +1797,7 @@ describe('FullCompaction', () => {
         rawFinishReason: 'length',
       };
     });
-    const ctx = testAgent({
+    const ctx = await openTestAgent({
       generate,
       initialConfig: {
         providers: {},
@@ -1851,7 +1844,7 @@ describe('FullCompaction', () => {
         rawFinishReason: 'length',
       };
     });
-    const ctx = testAgent({
+    const ctx = await openTestAgent({
       generate,
       initialConfig: {
         providers: {},
@@ -1883,7 +1876,7 @@ describe('FullCompaction', () => {
   });
 
   it('renders rich compacted history without dropping non-text context', async () => {
-    const ctx = testAgent();
+    const ctx = await openTestAgent();
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -1906,7 +1899,7 @@ describe('FullCompaction', () => {
   });
 
   it('closes an unresolved tool exchange in the compaction prompt with a synthetic result', async () => {
-    const ctx = testAgent();
+    const ctx = await openTestAgent();
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -1959,7 +1952,7 @@ describe('FullCompaction', () => {
   });
 
   it('keeps messages appended while compacting an unchanged prefix', async () => {
-    const ctx = testAgent();
+    const ctx = await openTestAgent();
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -2036,7 +2029,7 @@ describe('FullCompaction', () => {
   });
 
   it('cancels a manual compaction when an assistant exchange is appended while compacting', async () => {
-    const ctx = testAgent();
+    const ctx = await openTestAgent();
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: {
@@ -2101,7 +2094,7 @@ describe('FullCompaction', () => {
         return textResult('Auto summary.');
       },
     );
-    const ctx = testAgent({ generate });
+    const ctx = await openTestAgent({ generate });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       tools: SNAPSHOT_VISIBLE_TOOLS,
@@ -2138,7 +2131,7 @@ describe('FullCompaction', () => {
 
 
   it('cancels when the compacted prefix changes before completion', async () => {
-    const ctx = testAgent();
+    const ctx = await openTestAgent();
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -2193,7 +2186,7 @@ describe('FullCompaction', () => {
       });
       return textResult('Compacted summary.');
     });
-    ctx = testAgent({ generate });
+    ctx = await openTestAgent({ generate });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -2222,7 +2215,7 @@ describe('FullCompaction', () => {
   });
 
   it('completes when the request-time reconcile injects a tool update reminder', async () => {
-    const ctx = testAgent();
+    const ctx = await openTestAgent();
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -2257,7 +2250,7 @@ describe('FullCompaction', () => {
 
   it('blocks the turn until auto compaction finishes', async () => {
     const records: TelemetryRecord[] = [];
-    const ctx = testAgent({ telemetry: recordingTelemetry(records) });
+    const ctx = await openTestAgent({ telemetry: recordingTelemetry(records) });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -2346,7 +2339,7 @@ describe('FullCompaction', () => {
         return textResult('Answer after compacting.');
       },
     ]);
-    const ctx = testAgent({
+    const ctx = await openTestAgent({
       generate,
       initialConfig: { providers: {}, loopControl: { compactionTriggerRatio: 0.5 } },
     });
@@ -2409,7 +2402,7 @@ describe('FullCompaction', () => {
         return textResult('Continued the goal.');
       },
     ]);
-    const ctx = testAgent({
+    const ctx = await openTestAgent({
       generate,
       initialConfig: { providers: {}, loopControl: { compactionTriggerRatio: 0.5 } },
     });
@@ -2472,7 +2465,7 @@ describe('FullCompaction', () => {
       }
       throw new Error(`Unexpected generate call ${String(llmCallCount)}`);
     });
-    ctx = testAgent({
+    ctx = await openTestAgent({
       generate,
       telemetry: recordingTelemetry(records),
     });
@@ -2511,7 +2504,7 @@ describe('FullCompaction', () => {
   });
 
   it('keeps a deferred system reminder behind an unresolved tool exchange across compaction', async () => {
-    const ctx = testAgent();
+    const ctx = await openTestAgent();
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -2574,7 +2567,7 @@ describe('FullCompaction', () => {
   });
 
   it('keeps a deferred system reminder behind a partially resolved tool exchange across compaction', async () => {
-    const ctx = testAgent();
+    const ctx = await openTestAgent();
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -2629,7 +2622,7 @@ describe('FullCompaction', () => {
   });
 
   it('compacts a single user message and keeps it ahead of the summary', async () => {
-    const ctx = testAgent();
+    const ctx = await openTestAgent();
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -2656,7 +2649,7 @@ describe('FullCompaction', () => {
   });
 
   it('manual compaction can run after a previous single-message compaction', async () => {
-    const ctx = testAgent();
+    const ctx = await openTestAgent();
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -2692,7 +2685,7 @@ describe('FullCompaction', () => {
   });
 
   it('rejects manual compaction with compaction.unable when history is empty', async () => {
-    const ctx = testAgent();
+    const ctx = await openTestAgent();
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -2706,7 +2699,7 @@ describe('FullCompaction', () => {
   });
 
   it('does not auto compact small contexts when reserved size exceeds the model window', async () => {
-    const ctx = testAgent({
+    const ctx = await openTestAgent({
       initialConfig: {
         providers: {},
         loopControl: { reservedContextSize: 50_000 },
@@ -2734,7 +2727,7 @@ describe('FullCompaction', () => {
 
   it('does not trigger auto compaction from a deferred loaded MCP schema', async () => {
     setEnv(MASTER_ENV, '1');
-    const ctx = testAgent(
+    const ctx = await openTestAgent(
       agentService(IAgentToolSelectAnnouncementsService, {
         _serviceBrand: undefined,
         dispose: () => {},
@@ -2796,7 +2789,7 @@ describe('FullCompaction', () => {
   });
 
   it('triggers auto compaction when pending tokens cross the reserved threshold', async () => {
-    const ctx = testAgent({
+    const ctx = await openTestAgent({
       initialConfig: {
         providers: {},
         loopControl: { reservedContextSize: 500 },
@@ -2830,7 +2823,7 @@ describe('FullCompaction', () => {
   });
 
   it('includes an oversized pending user prompt in auto compaction', async () => {
-    const ctx = testAgent();
+    const ctx = await openTestAgent();
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: {
@@ -2870,7 +2863,7 @@ describe('FullCompaction', () => {
   });
 
   it('triggers auto compaction when pending tokens cross the ratio threshold', async () => {
-    const ctx = testAgent();
+    const ctx = await openTestAgent();
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: {
@@ -2934,7 +2927,7 @@ describe('FullCompaction', () => {
         throw new Error(`Unexpected generate call ${String(callCount)}`);
       },
     );
-    const ctx = testAgent({ generate });
+    const ctx = await openTestAgent({ generate });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -3084,7 +3077,7 @@ describe('FullCompaction', () => {
         throw new Error(`Unexpected generate call ${String(callCount)}`);
       },
     );
-    const ctx = testAgent({
+    const ctx = await openTestAgent({
       generate,
       initialConfig: {
         providers: {},
@@ -3154,7 +3147,7 @@ describe('FullCompaction', () => {
         throw new Error(`Unexpected generate call ${String(callCount)}`);
       },
     );
-    const ctx = testAgent({ generate });
+    const ctx = await openTestAgent({ generate });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: {
@@ -3213,7 +3206,7 @@ describe('FullCompaction', () => {
         return textResult('Answered after input-cap compaction.');
       },
     );
-    const ctx = testAgent({ generate });
+    const ctx = await openTestAgent({ generate });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: {
@@ -3264,7 +3257,7 @@ describe('FullCompaction', () => {
         throw new Error(`Unexpected generate call ${String(callCount)}`);
       },
     );
-    const ctx = testAgent({ generate });
+    const ctx = await openTestAgent({ generate });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: {
@@ -3310,7 +3303,7 @@ describe('FullCompaction', () => {
         return textResult('Recovered after plain 413 compaction.');
       },
     );
-    const ctx = testAgent({ generate });
+    const ctx = await openTestAgent({ generate });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: {
@@ -3354,7 +3347,7 @@ describe('FullCompaction', () => {
     const generate: GenerateFn = requesterFromGenerateFn(async () => {
       throw new APIStatusError(413, 'Request Entity Too Large', false, 'req-small-413');
     });
-    const ctx = testAgent({ generate });
+    const ctx = await openTestAgent({ generate });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: {
@@ -3393,7 +3386,7 @@ describe('FullCompaction', () => {
         return textResult('Should not run.');
       },
     );
-    const ctx = testAgent({
+    const ctx = await openTestAgent({
       generate,
       initialConfig: {
         providers: {},
@@ -3456,7 +3449,7 @@ describe('FullCompaction', () => {
         throw new Error(`Unexpected generate call ${String(callCount)}`);
       },
     );
-    const ctx = testAgent({ generate, telemetry: recordingTelemetry(records) });
+    const ctx = await openTestAgent({ generate, telemetry: recordingTelemetry(records) });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -3504,7 +3497,7 @@ describe('FullCompaction', () => {
         throw new Error(`Unexpected generate call ${String(callCount)}`);
       },
     );
-    const ctx = testAgent({ generate });
+    const ctx = await openTestAgent({ generate });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -3572,7 +3565,7 @@ describe('FullCompaction', () => {
         return textResult('Recovered with hard cap.');
       },
     );
-    const ctx = testAgent({ generate });
+    const ctx = await openTestAgent({ generate });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -3610,7 +3603,7 @@ describe('FullCompaction', () => {
           return textResult('Recovered with opt-out.');
         },
       );
-      const ctx = testAgent({ generate });
+      const ctx = await openTestAgent({ generate });
       ctx.configure({
         provider: CATALOGUED_PROVIDER,
         modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -3646,7 +3639,7 @@ describe('FullCompaction', () => {
         return textResult('Recovered with max output.');
       },
     );
-    const ctx = testAgent({ generate });
+    const ctx = await openTestAgent({ generate });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -3687,7 +3680,7 @@ describe('FullCompaction', () => {
         return textResult('Recovered with default cap.');
       },
     );
-    const ctx = testAgent({ generate });
+    const ctx = await openTestAgent({ generate });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -3729,7 +3722,7 @@ describe('FullCompaction', () => {
         throw new Error(`Unexpected generate call ${String(callCount)}`);
       },
     );
-    const ctx = testAgent({
+    const ctx = await openTestAgent({
       generate,
     });
     ctx.configure({
@@ -3914,7 +3907,7 @@ describe('FullCompaction', () => {
       { id: 't1', parentId: null, kind: 'task', title: 'Fix the auth bug', status: 'in_progress' },
       { id: 't2', parentId: null, kind: 'task', title: 'Add tests', status: 'pending' },
     ] as const;
-    const ctx = testAgent();
+    const ctx = await openTestAgent();
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -3967,7 +3960,7 @@ describe('FullCompaction', () => {
   });
 
   it('appends active skills and recent working set sections and replays identically on resume', async () => {
-    const ctx = testAgent();
+    const ctx = await openTestAgent();
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -4044,7 +4037,7 @@ describe('FullCompaction', () => {
   });
 
   it('carries active skills into a later compaction after the activation message was compacted away', async () => {
-    const ctx = testAgent();
+    const ctx = await openTestAgent();
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -4094,7 +4087,7 @@ describe('FullCompaction', () => {
   });
 
   it('discards the summary when the todo store changes during compaction', async () => {
-    const ctx = testAgent();
+    const ctx = await openTestAgent();
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -4163,10 +4156,10 @@ describe('FullCompaction context recovery pointer', () => {
     }) as unknown as IFileSystemStorageService;
   }
 
-  function recoveryAgent(
+  async function recoveryAgent(
     ...inputs: readonly (TestAgentServiceOverride | TestAgentOptions)[]
-  ): TestAgentContext {
-    const ctx = testAgent(...inputs);
+  ): Promise<TestAgentContext> {
+    const ctx = await openTestAgent(...inputs);
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -4197,7 +4190,7 @@ describe('FullCompaction context recovery pointer', () => {
   }
 
   it('appends the journal location and window line ranges to the model-facing note', async () => {
-    const ctx = recoveryAgent(appService(IFileSystemStorageService, locatedStorage(JOURNAL_HOME)));
+    const ctx = await recoveryAgent(appService(IFileSystemStorageService, locatedStorage(JOURNAL_HOME)));
     ctx.appendExchange(1, 'old user one', 'old assistant one', 20);
     ctx.appendExchange(2, 'recent user two', 'recent assistant two', 40);
 
@@ -4223,7 +4216,7 @@ describe('FullCompaction context recovery pointer', () => {
   });
 
   it('lists every earlier window after repeated compactions', async () => {
-    const ctx = recoveryAgent(appService(IFileSystemStorageService, locatedStorage(JOURNAL_HOME)));
+    const ctx = await recoveryAgent(appService(IFileSystemStorageService, locatedStorage(JOURNAL_HOME)));
     ctx.appendExchange(1, 'old user one', 'old assistant one', 20);
     await compactOnce(ctx, 'First summary.');
     ctx.appendExchange(2, 'recent user two', 'recent assistant two', 40);
@@ -4247,7 +4240,7 @@ describe('FullCompaction context recovery pointer', () => {
   });
 
   it('renders recovery windows over a journal carrying undo switch edges', async () => {
-    const ctx = recoveryAgent(appService(IFileSystemStorageService, locatedStorage(JOURNAL_HOME)));
+    const ctx = await recoveryAgent(appService(IFileSystemStorageService, locatedStorage(JOURNAL_HOME)));
     await ctx.restorePersisted();
     ctx.appendExchange(1, 'old user one', 'old assistant one', 20);
     ctx.appendExchange(2, 'doomed user two', 'doomed assistant two', 40);
@@ -4265,7 +4258,7 @@ describe('FullCompaction context recovery pointer', () => {
   });
 
   it('records window line ranges but omits the pointer when the journal has no on-disk path', async () => {
-    const ctx = recoveryAgent();
+    const ctx = await recoveryAgent();
     ctx.appendExchange(1, 'old user one', 'old assistant one', 20);
     ctx.appendExchange(2, 'recent user two', 'recent assistant two', 40);
 
@@ -4278,7 +4271,7 @@ describe('FullCompaction context recovery pointer', () => {
   });
 
   it('starts the window after the latest context.clear record', async () => {
-    const ctx = recoveryAgent(appService(IFileSystemStorageService, locatedStorage(JOURNAL_HOME)));
+    const ctx = await recoveryAgent(appService(IFileSystemStorageService, locatedStorage(JOURNAL_HOME)));
     ctx.appendExchange(1, 'discarded user one', 'discarded assistant one', 20);
     ctx.context.clear();
     ctx.appendExchange(2, 'post-clear user two', 'post-clear assistant two', 40);
@@ -4303,10 +4296,10 @@ describe('FullCompaction context recovery pointer', () => {
   });
 
   it('counts the appended recovery footer into the compacted token floor', async () => {
-    const withFooter = recoveryAgent(
+    const withFooter = await recoveryAgent(
       appService(IFileSystemStorageService, locatedStorage(JOURNAL_HOME)),
     );
-    const bare = recoveryAgent();
+    const bare = await recoveryAgent();
     for (const ctx of [withFooter, bare]) {
       ctx.appendExchange(1, 'old user one', 'old assistant one', 20);
       ctx.appendExchange(2, 'recent user two', 'recent assistant two', 40);
@@ -4700,7 +4693,7 @@ describe('prompt deferral during full compaction', () => {
         return textResult('Deferred turn reply.');
       },
     );
-    const ctx = testAgent({ generate });
+    const ctx = await openTestAgent({ generate });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -4752,7 +4745,7 @@ describe('prompt deferral during full compaction', () => {
         return textResult('Recovered turn reply.');
       },
     );
-    const ctx = testAgent({ generate });
+    const ctx = await openTestAgent({ generate });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -4800,7 +4793,7 @@ describe('goal reminder re-injection after full compaction', () => {
   }
 
   it('re-injects the goal reminder before the first post-compaction request', async () => {
-    const ctx = testAgent();
+    const ctx = await openTestAgent();
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -4822,7 +4815,7 @@ describe('goal reminder re-injection after full compaction', () => {
 
   it('re-injects the goal reminder at the first step after compaction', async () => {
     const records: TelemetryRecord[] = [];
-    const ctx = testAgent({ telemetry: recordingTelemetry(records) });
+    const ctx = await openTestAgent({ telemetry: recordingTelemetry(records) });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -4879,7 +4872,7 @@ describe('goal reminder re-injection after full compaction', () => {
         throw new Error(`Unexpected generate call #${String(llmCallCount)}`);
       },
     );
-    const ctx = testAgent({ generate });
+    const ctx = await openTestAgent({ generate });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -4924,7 +4917,7 @@ describe('FullCompaction cache probe', () => {
         },
       };
     });
-    const ctx = testAgent({ generate, telemetry: recordingTelemetry(records) });
+    const ctx = await openTestAgent({ generate, telemetry: recordingTelemetry(records) });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -4971,7 +4964,7 @@ describe('FullCompaction cache probe', () => {
       }
       return textResult(attempts === 1 ? 'Turn response.' : 'Compacted summary.');
     });
-    const ctx = testAgent({ generate, telemetry: recordingTelemetry(records) });
+    const ctx = await openTestAgent({ generate, telemetry: recordingTelemetry(records) });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: {
@@ -5009,7 +5002,7 @@ describe('FullCompaction cache probe', () => {
 
   it('marks a model change without comparing unrelated request prefixes', async () => {
     const records: TelemetryRecord[] = [];
-    const ctx = testAgent({ telemetry: recordingTelemetry(records) });
+    const ctx = await openTestAgent({ telemetry: recordingTelemetry(records) });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -5044,7 +5037,7 @@ describe('FullCompaction cache probe', () => {
 
   it('omits baseline comparisons after the context prefix revision changes', async () => {
     const records: TelemetryRecord[] = [];
-    const ctx = testAgent({ telemetry: recordingTelemetry(records) });
+    const ctx = await openTestAgent({ telemetry: recordingTelemetry(records) });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -5085,7 +5078,7 @@ describe('FullCompaction cache probe', () => {
       if (attempts === 1) throw new APIConnectionError('socket hang up');
       return textResult('Recovered compacted summary.');
     });
-    const ctx = testAgent({ generate, telemetry: recordingTelemetry(records) });
+    const ctx = await openTestAgent({ generate, telemetry: recordingTelemetry(records) });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -5131,7 +5124,7 @@ describe('FullCompaction pre-shrink', () => {
   }
 
   it('sends the whole history to the summary request', async () => {
-    const ctx = testAgent();
+    const ctx = await openTestAgent();
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: PRE_SHRINK_CAPABILITIES,
@@ -5161,7 +5154,7 @@ describe('FullCompaction pre-shrink', () => {
 
 
   it('sends the full history on the first request when it already fits the budget', async () => {
-    const ctx = testAgent();
+    const ctx = await openTestAgent();
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -5214,7 +5207,7 @@ describe('FullCompaction pre-shrink', () => {
         return textResult('Shrunk summary.');
       },
     );
-    const ctx = testAgent({ generate });
+    const ctx = await openTestAgent({ generate });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: PRE_SHRINK_CAPABILITIES,
@@ -5233,7 +5226,7 @@ describe('FullCompaction pre-shrink', () => {
 
 
   it('sends the full history when an auto compaction request fits the window', async () => {
-    const ctx = testAgent();
+    const ctx = await openTestAgent();
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -5282,7 +5275,7 @@ describe('FullCompaction pre-shrink', () => {
       await callbacks?.onMessagePart?.({ type: 'text', text: 'Answer after clamped compaction.' });
       return textResult('Answer after clamped compaction.');
     });
-    const ctx = testAgent({ generate });
+    const ctx = await openTestAgent({ generate });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -5317,7 +5310,7 @@ describe('FullCompaction pre-shrink', () => {
   });
 
   it('does not pre-shrink when the effective context window is unknown', async () => {
-    const ctx = testAgent();
+    const ctx = await openTestAgent();
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
@@ -5348,7 +5341,7 @@ describe('FullCompaction pre-shrink', () => {
   });
 
   it('sends the full history when the newest message alone exceeds the budget', async () => {
-    const ctx = testAgent();
+    const ctx = await openTestAgent();
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: PRE_SHRINK_CAPABILITIES,
@@ -5400,7 +5393,7 @@ describe('FullCompaction prompt-cache prefix', () => {
     loadSchema: boolean,
     media: (typeof MEDIA_SCENARIOS)[number],
   ): Promise<TestAgentContext> {
-    const ctx = testAgent({
+    const ctx = await openTestAgent({
       initialConfig: { providers: {}, loopControl: { reservedContextSize: 0 } },
     });
     ctx.configure({

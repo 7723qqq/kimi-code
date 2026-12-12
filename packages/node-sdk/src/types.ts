@@ -299,6 +299,7 @@ export interface UploadFileOptions {
 
 export interface CreateGoalInput {
   readonly objective: string;
+  readonly completionCriterion?: string;
   readonly replace?: boolean;
 }
 
@@ -601,6 +602,7 @@ export type SpecStage = 'specify' | 'plan' | 'tasks' | 'implement';
 export interface SessionStatus {
   readonly model?: string;
   readonly thinkingEffort: string;
+  readonly persistent?: boolean;
   readonly permission: PermissionMode;
   readonly planMode: boolean;
   readonly specMode?: boolean;

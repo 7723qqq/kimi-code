@@ -10,6 +10,17 @@ export class TimeoutError extends Error {
   }
 }
 
+export class ProtocolError extends Error {
+  constructor(
+    readonly code: ErrorCode,
+    message: string,
+    readonly details?: unknown,
+  ) {
+    super(message);
+    this.name = 'ProtocolError';
+  }
+}
+
 export function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   if (ms <= 0) return promise;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -125,6 +136,9 @@ export function mapError(
       requestId,
       details,
     );
+  }
+  if (err instanceof ProtocolError) {
+    return errEnvelope(err.code, err.message, requestId, err.details);
   }
   return errEnvelope(ErrorCode.INTERNAL_ERROR, 'internal error', requestId);
 }

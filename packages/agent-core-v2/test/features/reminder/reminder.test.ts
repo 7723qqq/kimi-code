@@ -8,12 +8,10 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolSelectAnnouncementsService } from '#/agent/toolSelect/toolSelectAnnouncements';
 import { IEventBus } from '#/app/event/eventBus';
 import { IFeatureManager } from '#/app/feature/featureManager';
-import { ReminderFeature } from '#/features/reminder/reminderFeature';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
-import { waitForAssertion, waitUntil } from '#test/helpers/waitFor';
 
 import { runWillBeginStepHooks, type StubLoop } from '../../agent/loop/stubs';
-import { createTestAgent, type TestAgentContext } from '../../harness';
+import { createTestAgent, openTestAgent, type TestAgentContext } from '../../harness';
 
 function userMessage(text: string): ContextMessage {
   return {
@@ -47,6 +45,7 @@ describe('AgentReminderService', () => {
 
   beforeEach(async () => {
     ctx = createTestAgent({ initialConfig: { experimental: { tool_select: false } } });
+    await ctx.open();
     context = ctx.get(IAgentContextMemoryService);
     loop = ctx.get(IAgentLoopService) as StubLoop;
     await ctx.restorePersisted();
@@ -406,7 +405,7 @@ describe('AgentReminderService', () => {
   });
 
   it('installs effects only after restore and only once', async () => {
-    const local = createTestAgent();
+    const local = await openTestAgent();
     const localLoop = local.get(IAgentLoopService) as StubLoop;
     const localReminder = local.get(IAgentReminderService);
     let calls = 0;
@@ -441,25 +440,6 @@ describe('AgentReminderService', () => {
 
     expect(calls).toBe(1);
     expect(() => ctx.get(IAgentReminderService)).toThrow("unknown service 'agentReminderService'");
-  });
-
-  it('resumes injection when the feature is re-provided after restore', async () => {
-    await ctx.get(IFeatureManager).unprovideUnit('reminder');
-    expect(() => ctx.get(IAgentReminderService)).toThrow("unknown service 'agentReminderService'");
-
-    ctx.get(IFeatureManager).provideUnit(ReminderFeature);
-
-    let calls = 0;
-    const revived = await waitUntil(() => ctx.get(IAgentReminderService));
-    revived.register('reprovide_test', () => {
-      calls += 1;
-      return undefined;
-    });
-    loop = ctx.get(IAgentLoopService) as StubLoop;
-    await waitForAssertion(async () => {
-      await runInjectionStep();
-      expect(calls).toBeGreaterThan(0);
-    });
   });
 
   it('orders ambient disclosures, passive context, mode reminders, and tail anchors deterministically', async () => {

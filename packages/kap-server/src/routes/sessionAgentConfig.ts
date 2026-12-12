@@ -4,7 +4,6 @@ import {
   Error2,
   IAgentGoalService,
   IAgentHelloWorldService,
-  IAgentLifecycleService,
   IAgentModeMutexService,
   IAgentPlanService,
   IAgentProfileService,
@@ -14,6 +13,7 @@ import {
   IModelCatalog,
   IModelService,
   IProviderService,
+  ISessionPermissionModeCoordinator,
   resumeSessionById,
   towerEnterFailureMessage,
   type BindAgentInput,
@@ -110,16 +110,16 @@ export async function applyAgentConfigToSession(
     applyThinking(profile, agentConfig.thinking);
   }
   if (agentConfig.permission_mode !== undefined) {
-    agent.accessor
-      .get(IAgentLifecycleService)
-      .broadcastPermissionMode(agentConfig.permission_mode as PermissionMode);
+    session.accessor
+      .get(ISessionPermissionModeCoordinator)
+      .broadcast(agentConfig.permission_mode as PermissionMode);
   }
   if (agentConfig.plan_mode !== undefined) {
     const plan = agent.accessor.get(IAgentPlanService);
     const active = (await plan.status()) !== null;
     if (active !== agentConfig.plan_mode) {
       if (agentConfig.plan_mode) await plan.enter();
-      else plan.exit();
+      else await plan.exit();
     }
   }
   if (agentConfig.spec_mode !== undefined) {
@@ -129,7 +129,7 @@ export async function applyAgentConfigToSession(
       if (agentConfig.spec_mode) {
         await agent.accessor.get(IAgentModeMutexService).switchTo('spec');
       } else {
-        spec.exit();
+        await spec.exit();
       }
     }
   }
@@ -170,9 +170,10 @@ export async function applyAgentConfigToSession(
     }
   }
   if (agentConfig.goal_objective !== undefined) {
-    await agent.accessor
-      .get(IAgentGoalService)
-      .createGoal({ objective: agentConfig.goal_objective });
+    await agent.accessor.get(IAgentGoalService).createGoal({
+      objective: agentConfig.goal_objective,
+      completionCriterion: agentConfig.goal_completion_criterion,
+    });
   }
   if (agentConfig.goal_control !== undefined) {
     const goal = agent.accessor.get(IAgentGoalService);

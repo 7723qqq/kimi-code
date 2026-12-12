@@ -154,7 +154,18 @@ describe('AntigravityStreamedMessage', () => {
 describe('detectAntigravityBinary', () => {
   it('detects existing binary if present on system', () => {
     const detected = detectAntigravityBinary();
-    expect(detected === undefined || typeof detected === 'string').toBe(true);
+    expect(['undefined', 'string']).toContain(typeof detected);
+  });
+
+  it('honors the AGY_PATH override', () => {
+    const previous = process.env['AGY_PATH'];
+    process.env['AGY_PATH'] = '/custom/agy-bin';
+    try {
+      expect(detectAntigravityBinary()).toBe('/custom/agy-bin');
+    } finally {
+      if (previous === undefined) delete process.env['AGY_PATH'];
+      else process.env['AGY_PATH'] = previous;
+    }
   });
 });
 
@@ -525,11 +536,106 @@ describe('buildAntigravityPrompt thread decisions', () => {
     expect(plan.promptText).toBe('only message');
   });
 
-  it('degrades an empty extraction to a placeholder prompt', () => {
+  it('includes the system prompt and unavailable host tools when rebuilding a transcript', () => {
+    const plan = buildAntigravityPrompt(
+      [msg('user', 'q1'), msg('assistant', 'a1')],
+      undefined,
+      'Be terse',
+      ['read_file', 'bash'],
+    );
+    expect(plan.promptText).toBe(
+      '[System]:\nBe terse\n\n[System]:\nHost tools are not available through this bridge and cannot be called: read_file, bash\n\n[User]:\nq1\n\n[Assistant]:\na1',
+    );
+  });
+
+  it('does not repeat the system prompt when resuming a known thread', () => {
+    const plan = buildAntigravityPrompt(
+      [msg('user', 'q1'), msg('assistant', 'a1'), msg('user', 'q2')],
+      'conv-1',
+      'Be terse',
+      ['read_file'],
+    );
+    expect(plan.promptText).toBe('q2');
+  });
+
+  it('keeps system messages and media placeholders in rebuilt transcripts', () => {
+    const systemMsg: Message = {
+      role: 'system',
+      content: [{ type: 'text', text: 'rules' }],
+    };
+    const mediaUser: Message = {
+      role: 'user',
+      content: [
+        { type: 'text', text: 'look' },
+        { type: 'image_url', imageUrl: { url: 'data:image/png;base64,AAAA' } },
+      ],
+    };
+    const plan = buildAntigravityPrompt([systemMsg, mediaUser, msg('assistant', 'seen')], undefined);
+    expect(plan.promptText).toContain('[System]:\nrules');
+    expect(plan.promptText).toContain('[image omitted: antigravity does not support images]');
+  });
+
+  it('returns empty prompt text when extraction finds no text', () => {
     const plan = buildAntigravityPrompt(
       [{ role: 'assistant', content: [{ type: 'think', think: 'only thoughts' }], toolCalls: [] }],
       undefined,
     );
-    expect(plan.promptText).toBe('hi');
+    expect(plan.promptText).toBe('');
+  });
+});
+
+describe('createAntigravityRequester empty prompt', () => {
+  it('fails with a syntax error instead of spawning agy with a fabricated prompt', async () => {
+    const events: unknown[] = [];
+    const requester = createAntigravityRequester();
+    await requester.generate(
+      {
+        model: {
+          provider: 'antigravity',
+          model: 'gemini-3.7-flash',
+          capability: getAntigravityModelCapability(),
+        },
+      } as never,
+      {
+        messages: [
+          { role: 'assistant', content: [{ type: 'think', think: 'only thoughts' }], toolCalls: [] },
+        ],
+      } as never,
+      {
+        signal: new AbortController().signal,
+        onEvent: (event: unknown) => events.push(event),
+      } as never,
+    );
+
+    expect(events).toContainEqual(
+      expect.objectContaining({ type: 'llm.failed.syntax' }),
+    );
+    expect(events.some((event) => (event as { type?: string }).type === 'llm.done')).toBe(false);
+  });
+
+  it('antigravity rejects stream:false with llm.failed.syntax instead of silently streaming', async () => {
+    const events: unknown[] = [];
+    const requester = createAntigravityRequester();
+    await requester.generate(
+      {
+        model: {
+          provider: 'antigravity',
+          model: 'gemini-3.7-flash',
+          capability: getAntigravityModelCapability(),
+        },
+        stream: false,
+      } as never,
+      {
+        messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
+      } as never,
+      {
+        signal: new AbortController().signal,
+        onEvent: (event: unknown) => events.push(event),
+      } as never,
+    );
+
+    const types = events.map((event) => (event as { type?: string }).type);
+    expect(types).toEqual(['llm.sent', 'llm.failed.syntax']);
+    expect(JSON.stringify(events)).toContain('stream: false');
   });
 });

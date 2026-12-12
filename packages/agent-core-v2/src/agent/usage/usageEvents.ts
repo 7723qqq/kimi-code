@@ -30,6 +30,7 @@ export interface AgentStatusUpdatedPayload {
   superagentMode?: boolean;
   model?: string;
   thinkingEffort?: string;
+  persistent?: boolean;
   maxContextTokens?: number;
   contextTokens?: number;
   permission?: PermissionMode;
@@ -98,6 +99,7 @@ export interface AgentStatusUpdatedEvent {
   readonly type: 'agent.status.updated';
   readonly model?: string;
   readonly thinkingEffort?: string;
+  readonly persistent?: boolean;
   readonly contextTokens?: number;
   readonly maxContextTokens?: number;
   readonly contextUsage?: number;

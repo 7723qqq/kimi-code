@@ -20,6 +20,7 @@ import { createMediaRefResolver } from '#/llm/media/resolver';
 import { createMemoryMediaSource } from '#/llm/media/source';
 import {
   createAssistantMessage,
+  createMessageAccumulator,
   createToolMessage,
   createUserMessage,
   extractText,
@@ -34,6 +35,7 @@ import { createProvider } from '#/llm/provider/definition';
 import {
   anthropicProvider,
   googleGenAIConnection,
+  googleProvider,
   openaiProvider,
 } from '#/llm/provider/providers/standard';
 import { createAnthropicRequester } from '#/llm/requester/bases/anthropic/requester';
@@ -131,7 +133,7 @@ function withResponseStream(chunks: readonly Record<string, unknown>[]): {
   withResponse: () => Promise<{ data: AsyncIterable<Record<string, unknown>>; response: Response }>;
 } {
   return {
-    withResponse: async () => ({
+    withResponse: () => Promise.resolve({
       data: createAsyncStream(chunks),
       response: new Response(null),
     }),
@@ -221,9 +223,9 @@ function stubAnthropicClient(events: readonly Record<string, unknown>[]): Client
 function stubGoogleClient(chunks: readonly Record<string, unknown>[]): ClientStub {
   return createClientStub((captured, request) => ({
     models: {
-      generateContentStream: async (params: Record<string, unknown>) => {
+      generateContentStream: (params: Record<string, unknown>) => {
         captured.push({ params, headers: request.headers });
-        return createAsyncStream(chunks);
+        return Promise.resolve(createAsyncStream(chunks));
       },
     },
   }));
@@ -265,6 +267,16 @@ describe('defaultHeaders', () => {
     expect(client.headers()?.['x-k']).toBe('model');
   });
 
+  function collectFinishAndMessageId(
+    setFinish: (finish: FinishInfo) => void,
+    setMessageId: (id: string) => void,
+  ) {
+    return (event: LlmRequestEvent) => {
+      if (event.type === 'llm.streaming.finish') setFinish(event.finish);
+      if (event.type === 'llm.streaming.message_id') setMessageId(event.messageId);
+    };
+  }
+
   it('sends merged headers on anthropic requests', async () => {
     const client = stubAnthropicClient(anthropicStreamEvents);
     const requester = createAnthropicRequester({
@@ -278,10 +290,14 @@ describe('defaultHeaders', () => {
       { messages },
       {
         signal: new AbortController().signal,
-        onEvent: (event) => {
-          if (event.type === 'llm.streaming.finish') finish = event.finish;
-          if (event.type === 'llm.streaming.message_id') messageId = event.messageId;
-        },
+        onEvent: collectFinishAndMessageId(
+          (value) => {
+            finish = value;
+          },
+          (value) => {
+            messageId = value;
+          },
+        ),
       },
     );
     expect(client.headers()?.['x-trait']).toBe('a');
@@ -358,10 +374,35 @@ describe('capability', () => {
     const thinkingVision = anthropicProvider.resolveModel('claude-sonnet-4-20250514').capability;
     expect(thinkingVision.thinking).toBe(true);
     expect(thinkingVision.image_in).toBe(true);
+    expect(thinkingVision.pdf_in).toBe(true);
     const legacyVision = anthropicProvider.resolveModel('claude-3-haiku').capability;
     expect(legacyVision.image_in).toBe(true);
     expect(legacyVision.thinking).toBe(false);
+    expect(legacyVision.pdf_in).toBe(true);
     expect(isUnknownCapability(anthropicProvider.resolveModel('no-such-model').capability)).toBe(
+      true,
+    );
+    expect(anthropicProvider.resolveModel('claude-sonnet-5').capability.thinking).toBe(true);
+    expect(
+      anthropicProvider.resolveModel('us.anthropic.claude-opus-4-5-20251101-v1:0').capability
+        .thinking,
+    ).toBe(true);
+    expect(anthropicProvider.resolveModel('claude-mythos-5').capability.thinking).toBe(true);
+
+    const gpt5 = openaiProvider.resolveModel('gpt-5').capability;
+    expect(gpt5.thinking).toBe(true);
+    expect(gpt5.image_in).toBe(true);
+    expect(gpt5.pdf_in).toBe(true);
+    expect(openaiProvider.resolveModel('gpt-5.1-codex').capability.thinking).toBe(true);
+    expect(openaiProvider.resolveModel('chatgpt-4o-latest').capability.image_in).toBe(true);
+    expect(openaiProvider.resolveModel('chatgpt-4o-latest').capability.pdf_in).toBe(true);
+
+    const gemini3 = googleProvider.resolveModel('gemini-3.1-pro-preview').capability;
+    expect(gemini3.thinking).toBe(true);
+    expect(gemini3.pdf_in).toBe(true);
+    expect(googleProvider.resolveModel('gemini-4-flash').capability.thinking).toBe(true);
+    expect(googleProvider.resolveModel('gemini-2.5-flash').capability.pdf_in).toBe(true);
+    expect(isUnknownCapability(googleProvider.resolveModel('gemini-2.0-thing').capability)).toBe(
       true,
     );
 
@@ -378,11 +419,12 @@ describe('capability', () => {
     const provider = createProvider({
       id: 'test-list',
       protocols: { openai: { base: openAIBase } },
-      models: async () => [
-        { model: 'gpt-4o' },
-        { model: 'seed-cap', capability: TRAIT_CAPABILITY, baseUrl: 'https://seed.test/v1' },
-        { model: 'unknown-x' },
-      ],
+      models: () =>
+        Promise.resolve([
+          { model: 'gpt-4o' },
+          { model: 'seed-cap', capability: TRAIT_CAPABILITY, baseUrl: 'https://seed.test/v1' },
+          { model: 'unknown-x' },
+        ]),
     });
     const listed = await provider.listModels();
     expect(listed).toHaveLength(3);
@@ -485,11 +527,26 @@ describe('media', () => {
       return new KimiFiles({
         apiKey: 'sk-test',
         baseUrl: 'https://example.test/v1',
-        fetch: (async (input: RequestInfo | URL) => {
-          if (new Request(input).url === 'data:,') return new Response();
-          return responses.shift()!;
+        fetch: ((input: RequestInfo | URL) => {
+          if (new Request(input).url === 'data:,') return Promise.resolve(new Response());
+          return Promise.resolve(responses.shift()!);
         }) as unknown as KimiFilesFetch,
       });
+    }
+
+    function statusFetch(seen: string[]): KimiFilesFetch {
+      return ((input: RequestInfo | URL, init?: RequestInit) => {
+        const request = new Request(input as unknown as Request, init);
+        if (request.url === 'data:,') return Promise.resolve(new Response());
+        const { pathname } = new URL(request.url);
+        seen.push(`${request.method} ${pathname} ${request.headers.get('authorization') ?? ''}`);
+        const id = pathname.slice('/v1/files/'.length);
+        if (id === 'bad-status') return Promise.resolve(Response.json({ id, status: 'error' }));
+        if (id === 'bad-extract') {
+          return Promise.resolve(Response.json({ id, status: 'ready', extract_status: 'error' }));
+        }
+        return Promise.resolve(Response.json({ id, status: 'ready' }));
+      }) as unknown as KimiFilesFetch;
     }
 
     it('rejects failed or unfinished uploads instead of caching unusable file refs', async () => {
@@ -538,18 +595,7 @@ describe('media', () => {
       const files = new KimiFiles({
         apiKey: 'sk-test',
         baseUrl: 'https://example.test/v1',
-        fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
-          const request = new Request(input as unknown as Request, init);
-          if (request.url === 'data:,') return new Response();
-          const { pathname } = new URL(request.url);
-          seen.push(`${request.method} ${pathname} ${request.headers.get('authorization') ?? ''}`);
-          const id = pathname.slice('/v1/files/'.length);
-          if (id === 'bad-status') return Response.json({ id, status: 'error' });
-          if (id === 'bad-extract') {
-            return Response.json({ id, status: 'ready', extract_status: 'error' });
-          }
-          return Response.json({ id, status: 'ready' });
-        }) as unknown as KimiFilesFetch,
+        fetch: statusFetch(seen),
       });
 
       await expect(files.hasFailed('bad-status')).resolves.toBe(true);
@@ -650,7 +696,7 @@ describe('media', () => {
   });
 
   it('uploads a video ref once and serves later requests from the cache', async () => {
-    const uploadVideo = mock(async () => uploadedPart);
+    const uploadVideo = mock(() => Promise.resolve(uploadedPart));
     const provider = createProvider({
       id: 'test-media',
       protocols: { openai: { base: openAIBase } },
@@ -857,9 +903,9 @@ describe('protocol variant flags', () => {
       seen.push(request.model);
       return {
         models: {
-          generateContentStream: async (params: Record<string, unknown>) => {
+          generateContentStream: (params: Record<string, unknown>) => {
             captured.push({ params, headers: request.headers });
-            return createAsyncStream(chunks);
+            return Promise.resolve(createAsyncStream(chunks));
           },
         },
       };
@@ -1434,9 +1480,9 @@ describe('request pipeline', () => {
       'encodeCacheKey',
       'thinking',
       'convertMessage:user',
-      'mergeHistory',
       'convertTool',
       'buildParams',
+      'mergeHistory',
     ]);
     const body = client.body();
     expect(body['prompt_cache_key']).toBe('cache-1');
@@ -1978,7 +2024,9 @@ describe('anthropic thinking kwargs', () => {
     );
     body = client.body();
     bodyMessages = body['messages'] as Record<string, unknown>[];
-    expect(bodyMessages[0]?.['content']).toEqual([{ type: 'thinking', thinking: '' }]);
+    expect(bodyMessages[0]?.['content']).toEqual([
+      { type: 'text', text: 'hi', cache_control: { type: 'ephemeral' } },
+    ]);
 
     await requester.generate(
       { model: { ...model, model: 'claude-sonnet-4-5' }, thinking: { effort: 'off' } },
@@ -2031,7 +2079,7 @@ describe('openai responses base', () => {
       },
     );
     expect(parts).toEqual([
-      { type: 'think', think: 'checking the patch' },
+      { type: 'think', think: 'checking the patch', meta: { itemId: 'r_1' } },
       { type: 'text', text: 'done' },
     ]);
   });
@@ -2149,6 +2197,7 @@ describe('openai responses base', () => {
     expect(input[2]).toEqual({
       type: 'message',
       role: 'assistant',
+      status: 'completed',
       content: [{ type: 'output_text', text: 'checking', annotations: [] }],
     });
     expect(input[3]).toEqual({
@@ -2156,6 +2205,7 @@ describe('openai responses base', () => {
       call_id: 'call',
       name: 'get_weather',
       arguments: '{"city":"sf"}',
+      status: 'completed',
     });
     expect(input[4]).toEqual({
       type: 'function_call_output',
@@ -2178,13 +2228,19 @@ describe('openai responses base', () => {
       raw: { input_tokens: 12, output_tokens: 7, input_tokens_details: { cached_tokens: 5 } },
     });
     expect(parts).toContainEqual({ type: 'think', think: 'thinking' });
-    expect(parts).toContainEqual({ type: 'think', think: '', encrypted: 'enc_1' });
+    expect(parts).toContainEqual({
+      type: 'think',
+      think: '',
+      encrypted: 'enc_1',
+      meta: { itemId: 'r_1' },
+    });
     expect(parts).toContainEqual({
       type: 'function',
       id: 'call_1',
       name: 'get_weather',
       arguments: '',
       _streamIndex: 'fc_1',
+      extras: { itemId: 'fc_1' },
     });
     expect(parts).toContainEqual({
       type: 'tool_call_part',
@@ -2473,5 +2529,180 @@ describe('google genai base', () => {
     expect(failed.error.code).toBe('thinking_config');
     expect(failed.error.message).toContain('always reasons');
     expect(events.some((event) => event.type === 'llm.sent')).toBe(false);
+  });
+});
+
+describe('non-streaming replay', () => {
+  it('openai chat: sends stream:false and replays the completion as one chunk', async () => {
+    const captured: Record<string, unknown>[] = [];
+    const requester = createOpenAIRequester({
+      clientFactory: (() =>
+        ({
+          chat: {
+            completions: {
+              create: (params: Record<string, unknown>) => {
+                captured.push(params);
+                return {
+                  withResponse: () => Promise.resolve({
+                    data: {
+                      id: 'chatcmpl-1',
+                      choices: [
+                        {
+                          message: {
+                            content: 'hi',
+                            reasoning_content: 'thought',
+                            tool_calls: [
+                              {
+                                id: 'call_1',
+                                type: 'function',
+                                function: { name: 'read', arguments: '{"path":"x"}' },
+                              },
+                            ],
+                          },
+                          finish_reason: 'tool_calls',
+                        },
+                      ],
+                      usage: { prompt_tokens: 3, completion_tokens: 4, total_tokens: 7 },
+                    },
+                    response: new Response(null),
+                  }),
+                };
+              },
+            },
+          },
+        }) as never) as never,
+    });
+    const accumulator = createMessageAccumulator();
+    let finish: string | undefined;
+    await requester.generate(
+      { model, stream: false },
+      { messages },
+      {
+        signal: new AbortController().signal,
+        onEvent: (event) => {
+          if (event.type === 'llm.streaming.part') accumulator.push(event.part);
+          if (event.type === 'llm.streaming.finish') finish = event.finish.finishReason;
+        },
+      },
+    );
+
+    expect(captured[0]?.['stream']).toBe(false);
+    expect(finish).toBe('tool_calls');
+    const message = accumulator.finish();
+    expect(message.content).toContainEqual(expect.objectContaining({ type: 'text', text: 'hi' }));
+    expect(message.toolCalls).toEqual([
+      expect.objectContaining({ id: 'call_1', name: 'read', arguments: '{"path":"x"}' }),
+    ]);
+  });
+
+  it('openai chat: replays reasoning_details from a non-streaming completion', async () => {
+    const requester = createOpenAIRequester({
+      clientFactory: (() =>
+        ({
+          chat: {
+            completions: {
+              create: () => ({
+                withResponse: () => Promise.resolve({
+                  data: {
+                    id: 'chatcmpl-2',
+                    choices: [
+                      {
+                        message: {
+                          content: 'hi',
+                          reasoning_details: [
+                            { index: 0, type: 'reasoning.encrypted', data: 'cipher-wire' },
+                          ],
+                        },
+                        finish_reason: 'stop',
+                      },
+                    ],
+                    usage: { prompt_tokens: 3, completion_tokens: 4, total_tokens: 7 },
+                  },
+                  response: new Response(null),
+                }),
+              }),
+            },
+          },
+        }) as never) as never,
+    });
+    const accumulator = createMessageAccumulator();
+    await requester.generate(
+      { model, stream: false },
+      { messages },
+      {
+        signal: new AbortController().signal,
+        onEvent: (event) => {
+          if (event.type === 'llm.streaming.part') accumulator.push(event.part);
+        },
+      },
+    );
+
+    const message = accumulator.finish();
+    expect(message.content).toContainEqual(
+      expect.objectContaining({ type: 'think', encrypted: 'cipher-wire' }),
+    );
+    expect(message.content).toContainEqual(expect.objectContaining({ type: 'text', text: 'hi' }));
+  });
+
+  it('openai responses: sends stream:false and replays output items', async () => {
+    const captured: Record<string, unknown>[] = [];
+    const requester = createOpenAIResponsesRequester({
+      clientFactory: (() =>
+        ({
+          responses: {
+            create: (params: Record<string, unknown>) => {
+              captured.push(params);
+              return {
+                withResponse: () => Promise.resolve({
+                  data: {
+                    id: 'resp_1',
+                    status: 'completed',
+                    output: [
+                      {
+                        type: 'reasoning',
+                        summary: [{ type: 'summary_text', text: 'why' }],
+                        encrypted_content: 'enc-1',
+                      },
+                      {
+                        type: 'function_call',
+                        call_id: 'c1',
+                        name: 'read',
+                        arguments: '{"path":"x"}',
+                      },
+                      {
+                        type: 'message',
+                        content: [{ type: 'output_text', text: 'done' }],
+                      },
+                    ],
+                    usage: { input_tokens: 10, output_tokens: 5 },
+                  },
+                  response: new Response(null),
+                }),
+              };
+            },
+          },
+        }) as never) as never,
+    });
+    const accumulator = createMessageAccumulator();
+    let finish: string | undefined;
+    await requester.generate(
+      { model, stream: false },
+      { messages },
+      {
+        signal: new AbortController().signal,
+        onEvent: (event) => {
+          if (event.type === 'llm.streaming.part') accumulator.push(event.part);
+          if (event.type === 'llm.streaming.finish') finish = event.finish.finishReason;
+        },
+      },
+    );
+
+    expect(captured[0]?.['stream']).toBe(false);
+    expect(finish).toBe('completed');
+    const message = accumulator.finish();
+    expect(message.content).toContainEqual(expect.objectContaining({ type: 'text', text: 'done' }));
+    expect(message.toolCalls).toEqual([
+      expect.objectContaining({ id: 'c1', name: 'read', arguments: '{"path":"x"}' }),
+    ]);
   });
 });

@@ -40,6 +40,15 @@ export async function pickNativeFile(opts: { title: string; defaultPath?: string
   return result.canceled ? undefined : result.filePaths[0];
 }
 
+export async function pickNativeDirectory(opts: { title: string; defaultPath?: string }): Promise<string | undefined> {
+  const result = await (window as unknown as { kimiDesktop: DesktopBridge }).kimiDesktop.showOpenDialog({
+    title: opts.title,
+    defaultPath: opts.defaultPath,
+    properties: ['openDirectory', 'showHiddenFiles'],
+  });
+  return result.canceled ? undefined : result.filePaths[0];
+}
+
 export async function pickWorkspaceDirectoryWithFallback(opts: {
   title: string;
   fallback: () => Promise<string[]>;

@@ -7,6 +7,7 @@ import { formatTokenCount } from '#/utils/usage/usage-format';
 
 import { formatGoalElapsed, pluralizeGoalCount } from '../goal-format';
 import { truncateOneLine } from '../truncated-header-line';
+import { GOAL_COMPLETION_REJECTED_OUTPUT_PREFIX } from './protocol-anchors';
 import { renderTruncated } from './truncated';
 import type { ResultRenderer } from './types';
 
@@ -35,8 +36,11 @@ export const goalSummary: ResultRenderer = (toolCall, result, ctx) => {
     case 'GetGoal':
       return renderGoalSnapshot(toolCall, result, ctx);
     case 'SetGoalBudget':
-    case 'UpdateGoal':
       return [];
+    case 'UpdateGoal':
+      return result.output?.startsWith(GOAL_COMPLETION_REJECTED_OUTPUT_PREFIX)
+        ? renderTruncated(toolCall, result, ctx)
+        : [];
     default:
       return renderTruncated(toolCall, result, ctx);
   }
@@ -129,6 +133,9 @@ function goalToolLabel(
           ? t('tui.messages.goalToolSetBudget')
           : t('tui.messages.goalToolSettingBudget');
     case 'UpdateGoal': {
+      if (result?.output?.startsWith(GOAL_COMPLETION_REJECTED_OUTPUT_PREFIX)) {
+        return t('tui.messages.goalToolCompletionRejected');
+      }
       const status = stringArg(args, 'status');
       const suffix = status ?? 'status';
       return failed

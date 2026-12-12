@@ -33,12 +33,22 @@ export const promptSubmissionSchema = z
     plan_mode: z.boolean().optional().meta({ deprecated: true }),
     swarm_mode: z.boolean().optional().meta({ deprecated: true }),
     goal_objective: z.string().optional().meta({ deprecated: true }),
+    goal_completion_criterion: z.string().optional().meta({ deprecated: true }),
     goal_control: z.enum(['pause', 'resume', 'cancel']).optional().meta({ deprecated: true }),
     disabled_tools: z.array(z.string()).optional(),
     prompt_id: z.string().min(1).optional(),
     skills: z.array(promptSkillActivationSchema).min(1).optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((value, ctx) => {
+    if (value.goal_completion_criterion !== undefined && value.goal_objective === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'goal_completion_criterion requires goal_objective',
+        path: ['goal_completion_criterion'],
+      });
+    }
+  });
 export type PromptSubmission = z.infer<typeof promptSubmissionSchema>;
 
 export const promptStatusSchema = z.enum(['running', 'queued', 'blocked', 'failed']);

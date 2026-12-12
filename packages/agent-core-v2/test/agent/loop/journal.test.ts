@@ -2,10 +2,10 @@ import { describe, expect, it } from 'bun:test';
 import { TestInstantiationService } from '#/_base/di/test';
 
 import {
-  dehydrateLoopJournalRecord,
   LoopJournal,
   restoreLoopJournal,
 } from '#/agent/loop/journal';
+import { dehydrateLoopJournalRecord } from '#/wire/dehydrate';
 import { createLoop } from '@moonshot-ai/core/loop/index';
 import { successfulExecutor } from './core/executor';
 import { usableOutputOf } from '@moonshot-ai/core/llm/policy/settle';
@@ -234,7 +234,7 @@ describe('loop journal restore', () => {
     expect(parts).toMatchObject([{ stepUuid: begins[1]!.uuid }]);
   });
 
-  it('round-trips public message media and rich metadata through persistent Wire encoding', async () => {
+  it('round-trips public message media and rich metadata through persistent Wire encoding', () => {
     const entry: UserMessage = {
       role: 'user',
       content: [
@@ -252,7 +252,7 @@ describe('loop journal restore', () => {
     const restored = fromPersistentWireRecord(persistent);
     expect(restored).toEqual(record);
 
-    const dehydrated = await dehydrateLoopJournalRecord(record, async () => [{ type: 'text', text: 'offloaded' }]);
+    const dehydrated = dehydrateLoopJournalRecord(record, () => [{ type: 'text', text: 'offloaded' }]);
     expect(dehydrated).toMatchObject({
       message: { content: [{ type: 'text', text: 'offloaded' }] },
     });
@@ -273,16 +273,25 @@ describe('loop journal restore', () => {
         ],
         attributes: { source: 'input', promptId: 'media' },
       };
-      const answer = assistant('answer', [
-        {
-          type: 'function',
-          id: 'local_call',
-          rawId: 'call_native',
-          name: 'get_weather',
-          arguments: '{}',
-          extras: { thought_signature_b64: 'sig-tool' },
-        },
-      ]);
+      const passthroughKey = 'https://relay.example.com/v1#gemini-3-pro';
+      const answer = {
+        ...assistant('answer', [
+          {
+            type: 'function',
+            id: 'local_call',
+            rawId: 'call_native',
+            name: 'get_weather',
+            arguments: '{}',
+            extras: { thought_signature_b64: 'sig-tool' },
+            passthrough: { [passthroughKey]: { extra_content: { google: { thought_signature: 'sig-tool' } } } },
+          },
+        ]),
+        content: [{
+          type: 'text' as const,
+          text: '',
+          passthrough: { [passthroughKey]: { extra_content: { google: { thought_signature: 'sig-part' } } } },
+        }],
+      };
       journal.append({ type: 'turn.started', turnId: 0, trigger: 'normal' });
       journal.append({ type: 'message.appended', turnId: 0, step: 0, source: 'normal', message: entry });
       journal.append({ type: 'step.started', turnId: 0, step: 1, stepId: 'step-media-1' });
@@ -319,6 +328,7 @@ describe('loop journal restore', () => {
           toolCallId: 'local_call',
           rawId: 'call_native',
           extras: { thought_signature_b64: 'sig-tool' },
+          passthrough: { [passthroughKey]: { extra_content: { google: { thought_signature: 'sig-tool' } } } },
         }),
       });
       expect(persisted.some((record) => record.type === 'context.append_message')).toBe(true);

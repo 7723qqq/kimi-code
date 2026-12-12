@@ -131,15 +131,23 @@ function videoUrlPartToAnthropic(url: string): AnthropicWireVideoBlock {
   };
 }
 
-function parseToolArguments(args: string | null): unknown {
+function parseToolArguments(args: string | null, toolName: string): unknown {
   if (args === null || args.trim() === '') {
     return {};
   }
+  let parsed: unknown;
   try {
-    return JSON.parse(args);
+    parsed = JSON.parse(args);
   } catch {
+    throw new SyntaxRequestFormatError(`Invalid tool arguments for ${toolName}`);
+  }
+  if (parsed === null) {
     return {};
   }
+  if (typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new SyntaxRequestFormatError(`Invalid tool arguments for ${toolName}`);
+  }
+  return parsed;
 }
 
 function messageContent(message: NativeMessage): NativePart[] {
@@ -180,7 +188,7 @@ function toolCallToAnthropic(toolCall: ToolCall): NativePart {
     type: 'tool_use',
     id: toolCall.id,
     name: toolCall.name,
-    input: parseToolArguments(toolCall.arguments),
+    input: parseToolArguments(toolCall.arguments, toolCall.name),
   };
 }
 
@@ -235,6 +243,7 @@ export function lowerMessage(
       type: 'tool_result',
       tool_use_id: message.toolCallId,
       content: blocks,
+      ...(message.attributes?.isError === true ? { is_error: true } : {}),
     });
   } else {
     const ordered =
@@ -275,16 +284,41 @@ const CACHEABLE_TYPES: ReadonlySet<string> = new Set([
   'web_search_tool_result',
 ]);
 
+const HISTORY_CACHE_GAP = 2;
+
+function hasCacheControl(content: readonly NativePart[]): boolean {
+  return content.some((block) => block.cache_control !== undefined);
+}
+
+function markMessageCacheBreakpoint(
+  message: NativeMessage,
+  keepExisting = false,
+): NativeMessage {
+  const content = messageContent(message);
+  if (keepExisting && hasCacheControl(content)) return message;
+  for (let index = content.length - 1; index >= 0; index -= 1) {
+    const block = content[index]!;
+    if (!CACHEABLE_TYPES.has(block.type)) continue;
+    return {
+      ...message,
+      content: [
+        ...content.slice(0, index),
+        { ...block, cache_control: CACHE_CONTROL },
+        ...content.slice(index + 1),
+      ],
+    };
+  }
+  return message;
+}
+
 function annotateCache(module: AnthropicNativeModule): AnthropicNativeModule {
   const messages = [...module.messages];
-  const lastMessage = messages.at(-1);
-  const content = lastMessage === undefined ? [] : messageContent(lastMessage);
-  const lastBlock = content.at(-1);
-  if (lastMessage !== undefined && lastBlock !== undefined && CACHEABLE_TYPES.has(lastBlock.type)) {
-    messages[messages.length - 1] = {
-      ...lastMessage,
-      content: [...content.slice(0, -1), { ...lastBlock, cache_control: CACHE_CONTROL }],
-    };
+  if (messages.length > 0) {
+    messages[messages.length - 1] = markMessageCacheBreakpoint(messages[messages.length - 1]!);
+    if (messages.length >= HISTORY_CACHE_GAP + 2) {
+      const stableIndex = messages.length - HISTORY_CACHE_GAP - 1;
+      messages[stableIndex] = markMessageCacheBreakpoint(messages[stableIndex]!, true);
+    }
   }
   const tools = module.tools.map((tool, index) =>
     index === module.tools.length - 1 ? { ...tool, cache_control: CACHE_CONTROL } : tool,
@@ -372,7 +406,7 @@ function budgetTokensForEffort(effort: ThinkingEffort): number | undefined {
   return undefined;
 }
 
-function encodeThinkingParams(
+export function encodeThinkingParams(
   thinking: ThinkingRequestOptions,
   spec: LlmModelSpec,
 ): Partial<AnthropicParams> | undefined {
@@ -398,11 +432,14 @@ function encodeThinkingParams(
     };
   }
   const budgetTokens = budgetTokensForEffort(effort);
-  const thinkingParam =
-    budgetTokens === undefined
-      ? { type: 'enabled' }
-      : { type: 'enabled', budget_tokens: budgetTokens };
-  return (profile.supportsEffortParam || budgetTokens === undefined) && effort !== 'on'
+  if (budgetTokens === undefined) {
+    throw new ThinkingConfigError(
+      'effort-unsupported',
+      `Model '${spec.name}' does not support thinking effort '${effort}'. Supported efforts: ${profile.efforts.join(', ')}.`,
+    );
+  }
+  const thinkingParam = { type: 'enabled' as const, budget_tokens: budgetTokens };
+  return profile.supportsEffortParam && effort !== 'on'
     ? { thinking: thinkingParam, output_config: { effort } }
     : { thinking: thinkingParam };
 }
@@ -470,7 +507,7 @@ export const anthropicPipeline: PipelineSpec<
   maxOutputTokens: (cap) => ({ max_tokens: cap }),
   sampling: encodeSampling,
   tool: defaultTool,
-  message: (message) => lowerMessage(message),
+  message: (message, module) => lowerMessage(message, module.options?.acceptedImageMimes),
   mergeTurns: mergeTurnPatterns,
   annotate: annotateCache,
   finalize: finalizeParams,

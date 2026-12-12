@@ -7,6 +7,7 @@
 - 引擎是 DI × Scope 架构。`LifecycleScope` 有三个层级：`App`、`Session`、`Agent`（`src/app/scopes.ts`）。
 - L3 单元层提供 `Service` 和 `Fiber` 单元、集合贡献点，以及 `src/features/` 里的 Feature 接缝。
 - `ProjectInstance` 和 `Program` 图在运行时通过 `IProjectInstanceManager` 实例化；App 作用域的 `ISessionManager` 通过 `Program` 为每个项目创建会话控制器。
+- Goal 完成判定器只经 `src/features/goal/goalFeature.ts` 注册（不得在判定器文件底部自注册），`UpdateGoal` 的 complete/blocked 与回合结束两处调用不得删；`tools/review` 的 `goal-judge-wiring` 检查与 `test/features/goal/goalJudgeWiring.test.ts` 守卫该接线。
 
 ## 远程执行（`src/remote`）
 
@@ -18,4 +19,4 @@
 
 ## 导入边界
 
-`pnpm lint` 会运行 `scripts/check-import-boundaries.mjs`，检查包内的导入边界（也可以单独跑 `pnpm --filter @moonshot-ai/agent-core-v2 lint:imports`）。除了上面执行器的规则，它还管着 `src/remote/askpass.ts`、`src/os/backends/remote`、`src/environment`、`src/remote/declaration` 和 `src/human` 的边界，并禁止引擎代码导入 `src/remote/server`。违反时，报错信息会写明哪些导入是允许的；具体规则以这个脚本为准。
+`bun run lint`（仓库根）会运行 `scripts/check-import-boundaries.mjs`，检查包内的导入边界（也可以单独跑 `bun run lint:imports`）。除了上面执行器的规则，它还管着 `src/remote/askpass.ts`、`src/os/backends/remote`、`src/environment`、`src/remote/declaration` 和 `src/human` 的边界，并禁止引擎代码导入 `src/remote/server`。违反时，报错信息会写明哪些导入是允许的；具体规则以这个脚本为准。

@@ -263,7 +263,7 @@ jobs:
       # deliberately, and dropping one from the gate is a visible edit rather
       # than a silent change of what CI enforces. `--list` prints the same set.
       - name: Run the review checks
-        run: ./tools/review/zig-out/bin/review --check=gate-wiring,ci-coverage,stale-artifacts,upstream-drift,orphan-exports,silent-catch,workflow-triggers,dangling-refs,scripts-wiring,text-as-protocol,bun-native,node-launch,bun-gap
+        run: ./tools/review/zig-out/bin/review --check=gate-wiring,ci-coverage,stale-artifacts,upstream-drift,orphan-exports,silent-catch,workflow-triggers,dangling-refs,scripts-wiring,text-as-protocol,bun-native,node-launch,bun-gap,goal-judge-wiring
 
   typecheck:
     runs-on: ubuntu-latest

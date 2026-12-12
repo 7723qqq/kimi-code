@@ -362,11 +362,6 @@ scripts/select-vitest-targets.mjs
 # this fork's TranscriptList.vue carries the same protectInteraction popover guard.
 packages/app-components/src/chat/HistoryWindow.vue
 packages/app-components/test/historyWindowResize.test.ts
-# Upstream #5822 (via #5091) worktree session-info layer; this fork keeps session
-# observation in the renderer and deliberately does not carry the worktree panel.
-packages/app-client/src/composables/useSessionInfo.ts
-packages/app-i18n/src/locales/en/worktreeSession.ts
-packages/app-i18n/src/locales/zh/worktreeSession.ts
 # Upstream test-harness migrations (#5254, #5272, #5385, #5422, #5437, #5441,
 # #5445, #5657); this fork's runner, checks and suites are the equivalent.
 scripts/checks/test-doubles.mjs
@@ -378,3 +373,60 @@ scripts/checks/legacy-e2e.mjs
 scripts/checks/legacy-e2e.test.mjs
 packages/agent-core-v2/test/harness/scripted-generate.test.ts
 tests/e2e/scenarios/config/invalid-config-sections-are-shown.spec.ts
+# Upstream #5091's icon registry lives in app-ui; this fork keeps the registry in
+# app-client (PLAYBOOK #5557) and carries the three kimi SVGs there instead.
+packages/app-ui/src/icons/icons.ts
+packages/app-ui/src/icons/kimi/git-branch-cloud.svg
+packages/app-ui/src/icons/kimi/git-fork-cloud.svg
+packages/app-ui/src/icons/kimi/git-fork-off.svg
+# Upstream #6189 touches the Playwright e2e feature map; this fork has no
+# tests/e2e harness, and the scenarios are the equivalent coverage.
+tests/e2e/feature-map/features/engine.json
+tests/e2e/feature-map/features/kap.json
+
+# Upstream #6034 added undoAnchor.ts; the fork anchor helpers live in
+# conversationTime.ts (isUndoAnchorOrigin) and turnUndo.ts
+# (isUndoAnchorTurnPrompt/isValidUndoCount), which the kap fold imports.
+packages/agent-core-v2/src/agent/undo/undoAnchor.ts
+
+# Upstream #6034 moved the tokenCounting agent tests under features/;
+# the fork suite lives at test/agent/tokenCounting/ and covers the same cases.
+packages/agent-core-v2/test/features/tokenCounting/agent/tokenCounting.test.ts
+
+# Upstream #6034 added a fixed-waits baseline this fork never carried;
+# the fork has no fixed-wait lint baseline file.
+scripts/checks/baselines/fixed-waits.json
+
+# Upstream #6085 moved toolSelect under features/; the fork deliberately
+# keeps it at agent/toolSelect/ (plus agent/loop/toolSelectPolicy.ts).
+packages/agent-core-v2/src/features/toolSelect/toolSelect.ts
+packages/agent-core-v2/src/features/toolSelect/toolSelectPolicy.ts
+packages/agent-core-v2/src/features/toolSelect/toolSelectService.ts
+packages/agent-core-v2/test/features/toolSelect/toolSelect.e2e.test.ts
+packages/agent-core-v2/test/features/toolSelect/toolSelectService.test.ts
+
+# Upstream #6085 harness testkit.ts has no fork counterpart; the fork
+# equivalents are openTestAgent/open() and the testkitModel config branch.
+packages/agent-core-v2/test/harness/testkit.ts
+
+# Upstream #6085 randomSequences runner has no fork counterpart; randomized
+# conversation coverage lives in the fork scenario suites.
+packages/agent-core-v2/test/integration/conversation/randomSequences/runner.ts
+
+# Upstream #6085 desktop browser main-process tests; this fork has no
+# browser test harness at this path.
+apps/desktop/tests/main/browser/browser-agent-tool.test.ts
+apps/desktop/tests/main/browser/browser-dialog-reminder.test.ts
+
+# Upstream #6173 feature files whose tokens this fork registers directly
+# instead of via contributeService feature wrappers: debug ledger/graph
+# services, the host-request-headers adapter, the session title prompt
+# source, and the worktree service flipped at their fork registration points.
+packages/agent-core-v2/src/features/debug/debugFeature.ts
+packages/agent-core-v2/src/features/providerCatalog/providerCatalogFeature.ts
+packages/agent-core-v2/src/features/sessionTitle/sessionTitleFeature.ts
+packages/agent-core-v2/src/features/worktree/worktreeFeature.ts
+
+# Upstream #6183 sessionExport test lives under features/; the fork suite
+# is at test/app/sessionExport/.
+packages/agent-core-v2/test/features/sessionExport/sessionExport.test.ts

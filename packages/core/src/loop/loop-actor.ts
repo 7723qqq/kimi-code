@@ -370,10 +370,7 @@ class LoopActor implements Loop {
     const profile = input.profile ?? {};
     this.durable = {
       ...this.projection.initial(),
-      profile: {
-        ...(profile.systemPrompt === undefined ? {} : { systemPrompt: profile.systemPrompt }),
-        ...(profile.tools === undefined ? {} : { tools: [...profile.tools] }),
-      },
+      profile: cloneProfile(profile),
       messages: [...(input.messages ?? [])],
       nextTurnId: Math.max(input.nextTurnId ?? 0, unfinished === undefined ? 0 : unfinished.turnId + 1),
       ...(unfinished === undefined ? {} : { unfinished: { ...unfinished } }),
@@ -1009,10 +1006,7 @@ class LoopActor implements Loop {
       const revision = Math.max(this.revision, input.historyRevision ?? 0);
       this.durable = {
         ...this.projection.initial(),
-        profile: {
-          ...(profile.systemPrompt === undefined ? {} : { systemPrompt: profile.systemPrompt }),
-          ...(profile.tools === undefined ? {} : { tools: [...profile.tools] }),
-        },
+        profile: cloneProfile(profile),
         messages: [...(input.messages ?? [])],
         nextTurnId,
         ...(unfinished === undefined ? {} : { unfinished: { ...unfinished } }),
@@ -1069,6 +1063,19 @@ class LoopActor implements Loop {
     const ack = this.record({ type: 'system_prompt.settled', systemPrompt });
     this.kick();
     return ack;
+  }
+
+  seedProfile(profile: LoopProfile): void {
+    const invalid = inputError({ profile });
+    if (invalid !== undefined) throw new TypeError(invalid);
+    if (!this.open()) return;
+    if (this.resetting || this.phase !== 'idle') {
+      throw new Error('Loop seedProfile requires an idle open loop');
+    }
+    this.durable = {
+      ...this.durable,
+      profile: cloneProfile(profile),
+    };
   }
 
   subscribe(listener: (event: LoopEmitted) => void): () => void {
@@ -2468,6 +2475,13 @@ function isToolDescription(value: unknown): value is ToolDescription {
 
 const SYSTEM_PROMPT_ERROR = 'systemPrompt must be a string';
 const TOOLS_ERROR = 'tools must be an array of tool descriptions';
+
+function cloneProfile(profile: LoopProfile): LoopProfile {
+  return {
+    ...(profile.systemPrompt === undefined ? {} : { systemPrompt: profile.systemPrompt }),
+    ...(profile.tools === undefined ? {} : { tools: [...profile.tools] }),
+  };
+}
 
 function inputError(input: LoopInput): string | undefined {
   if (input.messages !== undefined && !arrayOf(input.messages, isMessage)) {

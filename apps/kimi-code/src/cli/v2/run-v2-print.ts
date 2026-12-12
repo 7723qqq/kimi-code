@@ -289,6 +289,11 @@ export async function runV2Print(
     }
 
     if (opts.worktree !== undefined) {
+      const available = await client.resolveWorkLocation(workDir).then(
+        (location) => location.isGitRepo,
+        () => false,
+      );
+      telemetryService?.track2('worktree_entry_selected', { source: 'cli_flag', available });
       const prepared = await prepareLaunchWorktree(
         client,
         { name: opts.worktree, base: opts.worktreeBase },
@@ -796,6 +801,9 @@ async function ensureNativeGoal(
   await goalService.createGoal({
     objective: goal.objective,
     replace: goal.replace,
+    ...(goal.completionCriterion !== undefined
+      ? { completionCriterion: goal.completionCriterion }
+      : {}),
   });
 }
 

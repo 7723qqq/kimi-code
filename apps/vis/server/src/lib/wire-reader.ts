@@ -1,4 +1,3 @@
-import { fromPersistentWireRecord } from '@moonshot-ai/agent-core-v2';
 import { createReadStream } from 'node:fs';
 import { basename, dirname } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -10,7 +9,8 @@ import {
   resolveWireMigrations,
   type WireMigration,
 } from '@moonshot-ai/agent-core-v2/wire/migration/migration';
-import type { WireRecord } from '@moonshot-ai/agent-core-v2/wire/record';
+import { extractLegacyPlanRevisionKey, type WireRecord } from '@moonshot-ai/agent-core-v2/wire/record';
+import { fromPersistentWireRecord } from '@moonshot-ai/agent-core-v2/wire/wireService';
 
 import type { AgentRecord, WireEntry } from './agent-record-types';
 
@@ -126,24 +126,6 @@ function normalizePlanRevisionRecord(
   if (key === undefined) return undefined;
   const { path: _path, ...rest } = record;
   return { ...rest, key };
-}
-
-function extractLegacyPlanRevisionKey(path: string, agentId: string): string | undefined {
-  if (path.includes('\\')) return undefined;
-  const segments = path.split('/');
-  if (
-    segments.length < 8 ||
-    segments[0] !== 'sessions' ||
-    segments[3] !== 'agents' ||
-    segments[4] !== agentId ||
-    segments
-      .slice(1, 3)
-      .some((segment) => segment.length === 0 || segment === '.' || segment === '..')
-  ) {
-    return undefined;
-  }
-  const key = segments.slice(5).join('/');
-  return /^plan\/[^/]+\/v[0-9]+\.md$/.test(key) ? key : undefined;
 }
 
 function isObject(v: unknown): v is Record<string, unknown> {

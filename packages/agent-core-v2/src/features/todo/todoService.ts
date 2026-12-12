@@ -10,7 +10,6 @@ import {
 } from '#/agent/actorService/agentActorService';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { TurnStarted } from '#/agent/loop/turnEvents';
 import { TurnEnded } from '#/agent/loop/turnOps';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
@@ -66,7 +65,7 @@ const todoReminder = fromCallback(
           history: memory.get(),
           todos,
         });
-        if (reminder === undefined) return undefined;
+        if (reminder === undefined) return;
         const progress = todoProgress(todos);
         const properties: TodoReminderShownEvent = {
           turn_id: runtime.get(IAgentLoopService).snapshot().activeTurnId,
@@ -80,23 +79,21 @@ const todoReminder = fromCallback(
     const change = runtime.onDidChange(() => {
       updatedInTurn = true;
     });
-    const started = bus.subscribe(TurnStarted, () => {
-      updatedInTurn = false;
-    });
     const ended = bus.subscribe(TurnEnded, (event) => {
       const progress = todoProgress(runtime.getState());
-      if (progress.total === 0 && !updatedInTurn) return;
-      telemetry.track2('todo_turn_ended', {
-        turn_id: event.turnId,
-        reason: event.reason,
-        item_count: progress.total,
-        open_count: progress.open,
-        updated_in_turn: updatedInTurn,
-      });
+      if (!(progress.total === 0 && !updatedInTurn)) {
+        telemetry.track2('todo_turn_ended', {
+          turn_id: event.turnId,
+          reason: event.reason,
+          item_count: progress.total,
+          open_count: progress.open,
+          updated_in_turn: updatedInTurn,
+        });
+      }
+      updatedInTurn = false;
     });
     return () => {
       ended.dispose();
-      started.dispose();
       change.dispose();
       registration.dispose();
     };
@@ -136,6 +133,7 @@ export interface IAgentTodoService {
   readonly onDidChange: Event<TodoState>;
   get(): readonly TodoItem[];
   replace(todos: readonly TodoItem[]): Promise<void>;
+  replaceIfEmpty(todos: readonly TodoItem[]): Promise<boolean>;
   clear(): Promise<void>;
 }
 
@@ -148,6 +146,7 @@ export class AgentTodoService extends AgentActorService<TodoState> implements IA
   private readonly actor: AgentActorContext<TodoState>;
   private rev = 0;
   private hasPublished = false;
+  private commitChain: Promise<void> = Promise.resolve();
 
   constructor(
     @IEventDispatcher dispatcher: IEventDispatcher,
@@ -168,6 +167,9 @@ export class AgentTodoService extends AgentActorService<TodoState> implements IA
         commit: (actor, todos, silent) => {
           actor.send({ type: 'todo.commit', todos });
           if (!silent) this.publish(todos);
+        },
+        onDidReplay: (todos, outcome) => {
+          if (outcome.ok) this.publish(todos);
         },
       },
     });
@@ -194,11 +196,27 @@ export class AgentTodoService extends AgentActorService<TodoState> implements IA
     return this.commit(todos);
   }
 
+  replaceIfEmpty(todos: readonly TodoItem[]): Promise<boolean> {
+    const run = this.commitChain.then(async (): Promise<boolean> => {
+      if (this.get().length > 0) return false;
+      await this.dispatchTodos(todos);
+      return true;
+    });
+    this.commitChain = run.then(() => undefined, onUnexpectedError);
+    return run;
+  }
+
   clear(): Promise<void> {
     return this.commit([]);
   }
 
   private commit(todos: readonly TodoItem[]): Promise<void> {
+    const run = this.commitChain.then(() => this.dispatchTodos(todos));
+    this.commitChain = run.catch(onUnexpectedError);
+    return run;
+  }
+
+  private dispatchTodos(todos: readonly TodoItem[]): Promise<void> {
     return this.actor.dispatch(
       new ToolsUpdateStore({ agentId: this.actor.agent.agentId, key: 'todo', value: todos }),
     );

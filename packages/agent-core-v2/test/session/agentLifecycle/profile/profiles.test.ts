@@ -26,6 +26,7 @@ describe('builtin agent profiles', () => {
       'plan',
       'draft-reviewer',
       'spec-verifier',
+      'goal-verifier',
     ]);
   });
 

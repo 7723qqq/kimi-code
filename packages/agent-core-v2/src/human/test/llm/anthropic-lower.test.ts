@@ -9,9 +9,9 @@ import {
   type Message,
 } from '#/llm/message';
 import type { LlmModel } from '#/llm/model';
-import { lowerMessage } from '#/llm/requester/bases/anthropic/lower';
+import { lowerMessage } from '@moonshot-ai/core/llm/builtin/protocol/anthropic/index';
 import { createAnthropicRequester } from '#/llm/requester/bases/anthropic/requester';
-import type { LlmClientContext } from '#/llm/requester/requester';
+import type { LlmClientContext, LlmRequestEvent } from '#/llm/requester/requester';
 
 const routedModel: LlmModel = {
   provider: 'anthropic',
@@ -19,6 +19,22 @@ const routedModel: LlmModel = {
   capability: UNKNOWN_CAPABILITY,
   baseUrl: 'https://example.test/v1',
 };
+
+function collectParts(accumulator: ReturnType<typeof createMessageAccumulator>) {
+  return (event: LlmRequestEvent) => {
+    if (event.type === 'llm.streaming.part') accumulator.push(event.part);
+  };
+}
+
+function isFailedRemoteEvent(
+  event: unknown,
+): event is { type: string; error: { kind: string; message: string } } {
+  return (
+    typeof event === 'object' &&
+    event !== null &&
+    (event as { type?: unknown }).type === 'llm.failed.remote'
+  );
+}
 
 const HEIC_URL = 'data:image/heic;base64,AAAA';
 
@@ -48,7 +64,7 @@ function stubAnthropicClient(events: readonly Record<string, unknown>[] = [
           create: (params: Record<string, unknown>) => {
             captured.push(params);
             return {
-              withResponse: async () => ({
+              withResponse: () => Promise.resolve({
                 data: {
                   async *[Symbol.asyncIterator]() {
                     for (const event of events) yield event;
@@ -174,9 +190,7 @@ describe('anthropic stream accumulation of interleaved thinking', () => {
       { messages: [createUserMessage('hi')] },
       {
         signal: new AbortController().signal,
-        onEvent: (event) => {
-          if (event.type === 'llm.streaming.part') accumulator.push(event.part);
-        },
+        onEvent: collectParts(accumulator),
       },
     );
 
@@ -210,9 +224,7 @@ describe('anthropic stream accumulation of interleaved thinking', () => {
       { messages: [createUserMessage('hi')] },
       {
         signal: new AbortController().signal,
-        onEvent: (event) => {
-          if (event.type === 'llm.streaming.part') accumulator.push(event.part);
-        },
+        onEvent: collectParts(accumulator),
       },
     );
 
@@ -258,5 +270,113 @@ describe('anthropic lowering of interleaved thinking', () => {
       providerImagePolicy().acceptedMimes,
     );
     expect(wire[0]?.content).toEqual([{ type: 'redacted_thinking', data: 'opaque' }]);
+  });
+});
+
+describe('anthropic tool result error flag', () => {
+  it('marks failed tool results with is_error', () => {
+    const wire = lowerMessage(
+      {
+        role: 'tool',
+        content: [{ type: 'text', text: 'Permission denied' }],
+        toolCallId: 'call_1',
+        attributes: { isError: true },
+      },
+      providerImagePolicy().acceptedMimes,
+    );
+    expect(wire[0]?.content).toEqual([
+      { type: 'tool_result', tool_use_id: 'call_1', content: [{ type: 'text', text: 'Permission denied' }], is_error: true },
+    ]);
+  });
+
+  it('omits is_error for successful tool results', () => {
+    const wire = lowerMessage(
+      {
+        role: 'tool',
+        content: [{ type: 'text', text: 'done' }],
+        toolCallId: 'call_1',
+      },
+      providerImagePolicy().acceptedMimes,
+    );
+    expect(wire[0]?.content).toEqual([
+      { type: 'tool_result', tool_use_id: 'call_1', content: [{ type: 'text', text: 'done' }] },
+    ]);
+  });
+});
+
+describe('anthropic tool argument parsing', () => {
+  const assistantWithArgs = (args: string): Message => ({
+    role: 'assistant',
+    content: [],
+    toolCalls: [{ type: 'function', id: 'call_1', name: 'read', arguments: args }],
+  });
+
+  it('keeps empty and null arguments as an empty object', () => {
+    for (const args of ['', '   ', 'null']) {
+      const wire = lowerMessage(assistantWithArgs(args), providerImagePolicy().acceptedMimes);
+      expect(wire[0]?.content).toEqual([
+        { type: 'tool_use', id: 'call_1', name: 'read', input: {} },
+      ]);
+    }
+  });
+
+  it('rejects invalid JSON arguments instead of silently sending {}', () => {
+    expect(() =>
+      lowerMessage(assistantWithArgs('{invalid'), providerImagePolicy().acceptedMimes),
+    ).toThrow('Invalid tool arguments for read');
+  });
+
+  it('rejects non-object JSON arguments', () => {
+    expect(() =>
+      lowerMessage(assistantWithArgs('5'), providerImagePolicy().acceptedMimes),
+    ).toThrow('Invalid tool arguments for read');
+    expect(() =>
+      lowerMessage(assistantWithArgs('[1,2]'), providerImagePolicy().acceptedMimes),
+    ).toThrow('Invalid tool arguments for read');
+  });
+});
+
+describe('anthropic mid-stream classifyError hook', () => {
+  it('applies the provider classifier to errors thrown while streaming', async () => {
+    const events: unknown[] = [];
+    const requester = createAnthropicRequester({
+      classifyError: () => ({
+        kind: 'quota_exhausted',
+        message: 'hooked quota',
+        statusCode: undefined,
+        requestId: null,
+        retryAfterMs: null,
+        headers: null,
+        retryable: false,
+      }),
+      clientFactory: () =>
+        ({
+          messages: {
+            create: () => ({
+              withResponse: () => Promise.resolve({
+                data: {
+                  async *[Symbol.asyncIterator]() {
+                    yield { type: 'message_start', message: { usage: { input_tokens: 1 } } };
+                    throw new Error('socket reset');
+                  },
+                },
+                response: new Response(null),
+              }),
+            }),
+          },
+        }) as never,
+    });
+
+    await requester.generate(
+      { model: routedModel },
+      { messages: [createUserMessage('hi')] },
+      {
+        signal: new AbortController().signal,
+        onEvent: (event) => events.push(event),
+      },
+    );
+
+    const failed = events.find(isFailedRemoteEvent);
+    expect(failed?.error).toMatchObject({ kind: 'quota_exhausted', message: 'hooked quota' });
   });
 });

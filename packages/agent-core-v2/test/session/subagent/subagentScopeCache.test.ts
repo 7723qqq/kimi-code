@@ -76,6 +76,8 @@ import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalo
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionInstructionsProvider } from '#/session/sessionInstructions/instructionsProvider';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
+import { ISessionPermissionModeCoordinator } from '#/session/permissionMode/sessionPermissionModeCoordinator';
+import { SessionPermissionModeCoordinator } from '#/session/permissionMode/sessionPermissionModeCoordinatorService';
 import { ISessionToolPolicy } from '#/session/sessionToolPolicy/sessionToolPolicy';
 import { ISessionToolPolicyGate } from '#/session/sessionToolPolicyGate/sessionToolPolicyGate';
 import { ISessionStateService } from '#/session/state/sessionState';
@@ -343,6 +345,7 @@ describe('SessionSubagentScopeCacheService', () => {
     disposables = new DisposableStore();
     ix = disposables.add(new TestInstantiationService());
     ix.set(ISessionStateService, new SessionStateService());
+    ix.set(ISessionPermissionModeCoordinator, disposables.add(new SessionPermissionModeCoordinator()));
     ix.set(IAgentStateService, new AgentStateService());
     ix.set(ISessionEventBus, new SyncDescriptor(EventBusService));
     ix.get(IAgentStateService).contributeState(permissionModeKey);
@@ -574,6 +577,7 @@ describe('SessionSubagentScopeCacheService', () => {
     ix.stub(IAgentPermissionModeService, {
       _serviceBrand: undefined,
       mode: 'manual',
+      applyStartupDefault: () => {},
       setMode: () => {},
       onDidChangeMode: Event.None,
     } as unknown as IAgentPermissionModeService);
@@ -960,7 +964,6 @@ describe('SessionSubagentScopeCacheService eviction guards', () => {
         closingAgents.has(agentId) ? undefined : handles.get(agentId),
       list: () => [],
       remove: removeAgent,
-      broadcastPermissionMode: () => {},
       adopt: () => stubAgentContext('unused'),
     } as unknown as IAgentLifecycleService);
     ix.stub(ISessionEventBus, bus);

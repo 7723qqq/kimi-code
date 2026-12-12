@@ -41,6 +41,7 @@ import type {
   TowerState,
 } from '../../../src/features/tower/protocol';
 
+
 const execFileAsync = promisify(execFile);
 
 async function git(cwd: string, ...args: string[]): Promise<string> {
@@ -4858,6 +4859,7 @@ describe('state lock reaper guard', () => {
   });
 
   type LockDriver = {
+    readDeadStateLockHolder(lockPath: string): Promise<string | undefined>;
     acquireStateLockReaper(
       lockPath: string,
     ): Promise<{ readonly ref: string; readonly token: string } | undefined>;
@@ -5064,6 +5066,80 @@ describe('state lock reaper guard', () => {
       }
     },
   );
+
+  it('rechecks the holder before removal and never deletes a replacement lock', async () => {
+    const lockPath = `${store.abs(STATE_FILE)}.lock`;
+    await writeFile(lockPath, 'pid=999999 since=2026-09-26T00:00:00.000Z token=stale');
+    const driver = store as unknown as LockDriver;
+    const original = driver.readDeadStateLockHolder;
+    const reachedSecondCheck = deferred();
+    const replaced = deferred();
+    let calls = 0;
+    driver.readDeadStateLockHolder = async (path) => {
+      calls += 1;
+      const value = await original.call(store, path);
+      if (calls === 1) {
+        reachedSecondCheck.resolve();
+        await replaced.promise;
+      }
+      return value;
+    };
+    const reap = driver.reapStaleStateLock(lockPath);
+    try {
+      await reachedSecondCheck.promise;
+      await rm(lockPath);
+      expect(await driver.tryAcquireStateLock(lockPath, 'replacement')).toBe(true);
+      replaced.resolve();
+      expect(await reap).toBe(false);
+      expect(await driver.reapStaleStateLock(lockPath)).toBe(false);
+      expect(await readFile(lockPath, 'utf8')).toContain('token=replacement');
+    } finally {
+      replaced.resolve();
+      await Promise.allSettled([reap]);
+      driver.readDeadStateLockHolder = original;
+      await driver.releaseStateLock(lockPath, 'replacement');
+      await rm(lockPath, { force: true });
+    }
+  });
+
+
+  it('keeps a second waiter out while the first is removing the same dead lock', async () => {
+    const lockPath = `${store.abs(STATE_FILE)}.lock`;
+    await writeFile(lockPath, 'pid=999999 since=2026-09-26T00:00:00.000Z token=stale');
+    const first = store as unknown as LockDriver;
+    const second = new TowerStore(repo) as unknown as LockDriver;
+    const original = first.readDeadStateLockHolder;
+    const reachedSecondCheck = deferred();
+    const releaseFirst = deferred();
+    let calls = 0;
+    first.readDeadStateLockHolder = async (path) => {
+      calls += 1;
+      const value = await original.call(store, path);
+      if (calls === 2) {
+        reachedSecondCheck.resolve();
+        await releaseFirst.promise;
+      }
+      return value;
+    };
+    const firstReaped = first.reapStaleStateLock(lockPath);
+    try {
+      await reachedSecondCheck.promise;
+      expect(await second.reapStaleStateLock(lockPath)).toBe(false);
+      expect(await second.tryAcquireStateLock(lockPath, 'second')).toBe(false);
+      releaseFirst.resolve();
+      expect(await firstReaped).toBe(true);
+      await expect(stat(lockPath)).rejects.toThrow(/ENOENT/);
+      expect(
+        (await readdir(dirname(lockPath))).filter((name) => name.startsWith('state.json.lock')),
+      ).toEqual([]);
+    } finally {
+      releaseFirst.resolve();
+      await Promise.allSettled([firstReaped]);
+      first.readDeadStateLockHolder = original;
+      await second.releaseStateLock(lockPath, 'second');
+      await rm(lockPath, { force: true });
+    }
+  });
 
   it('recovers from incomplete legacy claims and a crashed reaper guard', async () => {
     const logDir = join(repo, '.tower/comms/log');

@@ -15,7 +15,7 @@ import { waitForAssertion } from '#test/helpers/waitFor';
 
 import {
   taskServices,
-  createTestAgent,
+  openTestAgent,
   homeDirServices,
   type TestAgentContext,
 } from '../../harness';
@@ -113,10 +113,10 @@ describe('AgentTaskService — foreground persistence', () => {
   let ctx: TestAgentContext;
   let background: IAgentTaskService;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     sessionDir = mkdtempSync(join(tmpdir(), 'bpm-fg-'));
     persistence = createAgentTaskPersistence(sessionDir);
-    ctx = createTestAgent(homeDirServices(sessionDir), taskServices());
+    ctx = await openTestAgent(homeDirServices(sessionDir), taskServices());
     background = ctx.get(IAgentTaskService);
   });
 

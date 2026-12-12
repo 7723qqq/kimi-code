@@ -89,7 +89,9 @@ export interface KimiHarnessEnvironmentOptions {
    * engine-owned: they win over both the static and the per-call
    * session-scoped properties, and lose only to the canonical harness fields.
    */
-  readonly sessionStartedDynamicProperties?: () => TelemetryProperties;
+  readonly sessionStartedDynamicProperties?: (session: {
+    sessionId: string;
+  }) => TelemetryProperties | Promise<TelemetryProperties>;
   readonly imageLimits?: ImageLimits | undefined;
 }
 
@@ -109,7 +111,9 @@ export class KimiHarness {
   private readonly ensureConfigFileImpl: () => Promise<void>;
   private readonly closeImpl: () => void | Promise<void>;
   private readonly sessionStartedProperties: TelemetryProperties;
-  private readonly sessionStartedDynamicProperties: (() => TelemetryProperties) | undefined;
+  private readonly sessionStartedDynamicProperties:
+    | ((session: { sessionId: string }) => TelemetryProperties | Promise<TelemetryProperties>)
+    | undefined;
 
   /**
    * Ingestion-side [image] limits owned by this harness's core; undefined for
@@ -196,7 +200,7 @@ export class KimiHarness {
     if (planMode === true) {
       await session.setPlanMode(true);
     }
-    this.trackSessionStarted(summary.id, false, { ...sessionStartedProperties, source: 'startup' });
+    await this.trackSessionStarted(summary.id, false, { ...sessionStartedProperties, source: 'startup' });
     this.trackSessionEvent(session.id, 'session_new');
     return session;
   }
@@ -251,19 +255,19 @@ export class KimiHarness {
     return session;
   }
 
-  private registerActiveSession(
+  private async registerActiveSession(
     summary: SessionSummary,
     sessionStartedProperties?: ResumeSessionInput['sessionStartedProperties'],
-  ): Session {
+  ): Promise<Session> {
     const session = this.bindSessionInstance(summary);
-    this.trackSessionStarted(summary.id, true, { ...sessionStartedProperties, source: 'resume' });
+    await this.trackSessionStarted(summary.id, true, { ...sessionStartedProperties, source: 'resume' });
     return session;
   }
 
   private async doResumeSession(input: ResumeSessionInput, id: string): Promise<Session> {
     const { sessionStartedProperties, ...resumeInput } = stripLegacyKaosOptions(input);
     const summary = await this.rpc.resumeSession({ ...resumeInput, id });
-    const session = this.registerActiveSession(summary, sessionStartedProperties);
+    const session = await this.registerActiveSession(summary, sessionStartedProperties);
     this.trackSessionEvent(session.id, 'session_resume');
     return session;
   }
@@ -283,7 +287,7 @@ export class KimiHarness {
       sessionId: id,
       forcePluginSessionStartReminder: input.forcePluginSessionStartReminder,
     });
-    const session = this.registerActiveSession(summary);
+    const session = await this.registerActiveSession(summary);
     this.trackSessionEvent(session.id, 'session_reload');
     return session;
   }
@@ -310,8 +314,8 @@ export class KimiHarness {
       metadata: input.metadata,
       turnIndex: input.turnIndex,
     });
-    const session = this.registerActiveSession(summary);
-    this.trackSessionStarted(summary.id, false, { source: 'fork' });
+    const session = await this.registerActiveSession(summary);
+    await this.trackSessionStarted(summary.id, false, { source: 'fork' });
     this.trackSessionEvent(session.id, 'session_fork');
     return session;
   }
@@ -748,15 +752,18 @@ export class KimiHarness {
     withTelemetryContext(this.telemetry, { sessionId: eventSessionId }).track(event);
   }
 
-  private trackSessionStarted(
+  private async trackSessionStarted(
     eventSessionId: string,
     resumed: boolean,
     sessionScoped?: TelemetryProperties,
-  ): void {
+  ): Promise<void> {
+    const dynamic = await Promise.resolve()
+      .then(() => this.sessionStartedDynamicProperties?.({ sessionId: eventSessionId }))
+      .catch(() => undefined);
     withTelemetryContext(this.telemetry, { sessionId: eventSessionId }).track('session_started', {
       ...this.sessionStartedProperties,
       ...sessionScoped,
-      ...this.sessionStartedDynamicProperties?.(),
+      ...dynamic,
       // Canonical fields are owned by the harness and must win over any
       // caller-supplied sessionStartedProperties that happen to share a key.
       // A single-process host has no per-connection client id, so `client_id`

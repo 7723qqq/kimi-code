@@ -17,7 +17,7 @@ import { advanceTimersByTimeAsync, waitForAssertion, waitUntil } from '#test/hel
 
 import {
   configServices,
-  createTestAgent,
+  openTestAgent,
   homeDirServices,
   type TestAgentContext,
   type TestAgentServiceOverride,
@@ -33,7 +33,7 @@ interface TaskServiceFixture {
   persistence?: ReturnType<typeof createAgentTaskPersistence>;
 }
 
-const sessionDirContexts: Array<ReturnType<typeof createTestAgent>> = [];
+const sessionDirContexts: TestAgentContext[] = [];
 
 async function removeSessionDir(dir: string): Promise<void> {
   while (sessionDirContexts.length > 0) {
@@ -42,12 +42,12 @@ async function removeSessionDir(dir: string): Promise<void> {
   await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }
 
-function createAgentTaskService(
+async function createAgentTaskService(
   options: {
     sessionDir?: string;
     maxRunningTasks?: number;
   } = {},
-): TaskServiceFixture {
+): Promise<TaskServiceFixture> {
   const persistence =
     options.sessionDir === undefined ? undefined : createAgentTaskPersistence(options.sessionDir);
   const overrides: TestAgentServiceOverride[] = [];
@@ -63,7 +63,7 @@ function createAgentTaskService(
       })),
     );
   }
-  const ctx = createTestAgent(...overrides);
+  const ctx = await openTestAgent(...overrides);
   if (options.sessionDir !== undefined) sessionDirContexts.push(ctx);
   return {
     ctx,
@@ -398,8 +398,8 @@ describe('AgentTaskService', () => {
     jest.useRealTimers();
   });
 
-  it('registers process tasks and exposes process metadata', () => {
-    const { manager } = createAgentTaskService();
+  it('registers process tasks and exposes process metadata', async () => {
+    const { manager } = await createAgentTaskService();
     const proc = immediateProcess(0);
 
     const taskId = registerProcess(manager, proc, 'echo hello', 'test echo');
@@ -415,8 +415,8 @@ describe('AgentTaskService', () => {
     });
   });
 
-  it('registers agent tasks and exposes agent metadata', () => {
-    const { manager } = createAgentTaskService();
+  it('registers agent tasks and exposes agent metadata', async () => {
+    const { manager } = await createAgentTaskService();
 
     const taskId = manager.registerTask(
       agentTask(new Promise(() => {}), 'investigate bug', {
@@ -439,7 +439,7 @@ describe('AgentTaskService', () => {
   });
 
   it('tracks foreground tasks and releases their waiter when detached', async () => {
-    const { manager } = createAgentTaskService();
+    const { manager } = await createAgentTaskService();
     const taskId = manager.registerTask(agentTask(new Promise(() => {}), 'foreground agent'), {
       detached: false,
     });
@@ -459,7 +459,7 @@ describe('AgentTaskService', () => {
   });
 
   it('releases foreground waiters when a foreground task completes', async () => {
-    const { manager } = createAgentTaskService();
+    const { manager } = await createAgentTaskService();
     const taskId = manager.registerTask(
       agentTask(Promise.resolve({ result: 'done' }), 'foreground agent'),
       { detached: false },
@@ -473,7 +473,7 @@ describe('AgentTaskService', () => {
   });
 
   it('stops foreground tasks from their register-time signal', async () => {
-    const { manager } = createAgentTaskService();
+    const { manager } = await createAgentTaskService();
     const { proc, killSpy } = pendingProcess();
     const controller = new AbortController();
     const taskId = manager.registerTask(new ProcessTask(proc, 'sleep 10', 'foreground process'), {
@@ -493,7 +493,7 @@ describe('AgentTaskService', () => {
   });
 
   it('keeps a detached process task running when the register-time signal aborts', async () => {
-    const { manager } = createAgentTaskService();
+    const { manager } = await createAgentTaskService();
     const { proc, killSpy } = pendingProcess();
     const controller = new AbortController();
     const taskId = manager.registerTask(new ProcessTask(proc, 'sleep 10', 'foreground process'), {
@@ -514,7 +514,7 @@ describe('AgentTaskService', () => {
   });
 
   it('forwards foreground signal abort reasons to agent task controllers', async () => {
-    const { manager } = createAgentTaskService();
+    const { manager } = await createAgentTaskService();
     const foregroundController = new AbortController();
     const subagentController = new AbortController();
     const completion = new Promise<{ result: string }>((_resolve, reject) => {
@@ -545,7 +545,7 @@ describe('AgentTaskService', () => {
   });
 
   it('does not forward register-time signal aborts to a detached agent task', async () => {
-    const { manager } = createAgentTaskService();
+    const { manager } = await createAgentTaskService();
     const foregroundController = new AbortController();
     const subagentController = new AbortController();
     const taskId = manager.registerTask(
@@ -568,8 +568,8 @@ describe('AgentTaskService', () => {
     });
   });
 
-  it('does not count foreground tasks against the detached task limit', () => {
-    const { manager } = createAgentTaskService({ maxRunningTasks: 1 });
+  it('does not count foreground tasks against the detached task limit', async () => {
+    const { manager } = await createAgentTaskService({ maxRunningTasks: 1 });
     manager.registerTask(agentTask(new Promise(() => {}), 'foreground agent'), {
       detached: false,
     });
@@ -581,8 +581,8 @@ describe('AgentTaskService', () => {
     }).toThrow('Too many background tasks are already running.');
   });
 
-  it('does not count foreground tasks detached later against the detached task limit', () => {
-    const { manager } = createAgentTaskService({ maxRunningTasks: 1 });
+  it('does not count foreground tasks detached later against the detached task limit', async () => {
+    const { manager } = await createAgentTaskService({ maxRunningTasks: 1 });
     const taskId = manager.registerTask(agentTask(new Promise(() => {}), 'foreground agent'), {
       detached: false,
     });
@@ -596,8 +596,8 @@ describe('AgentTaskService', () => {
     }).toThrow('Too many background tasks are already running.');
   });
 
-  it('lists active tasks by default', () => {
-    const { manager } = createAgentTaskService();
+  it('lists active tasks by default', async () => {
+    const { manager } = await createAgentTaskService();
     registerProcess(manager, pendingProcess().proc, 'sleep 60', 'task 1');
     registerProcess(manager, pendingProcess().proc, 'sleep 60', 'task 2');
 
@@ -605,7 +605,7 @@ describe('AgentTaskService', () => {
   });
 
   it('excludes terminal detached tasks from active listings and includes them in all-task listings', async () => {
-    const { manager } = createAgentTaskService();
+    const { manager } = await createAgentTaskService();
     const taskId = registerProcess(manager, immediateProcess(0), 'echo done', 'done');
 
     await manager.wait(taskId);
@@ -621,8 +621,8 @@ describe('AgentTaskService', () => {
     ]);
   });
 
-  it('honours the list limit parameter', () => {
-    const { manager } = createAgentTaskService();
+  it('honours the list limit parameter', async () => {
+    const { manager } = await createAgentTaskService();
     const first = registerProcess(manager, pendingProcess().proc, 'sleep 1', 'one');
     const second = registerProcess(manager, pendingProcess().proc, 'sleep 2', 'two');
 
@@ -630,9 +630,9 @@ describe('AgentTaskService', () => {
     expect(manager.list(true, 1)).not.toEqual([expect.objectContaining({ taskId: second })]);
   });
 
-  it('lists running tasks synchronously without waiting for task completion', () => {
+  it('lists running tasks synchronously without waiting for task completion', async () => {
     jest.useFakeTimers();
-    const { manager } = createAgentTaskService();
+    const { manager } = await createAgentTaskService();
     const taskId = registerProcess(manager, pendingProcess().proc, 'sleep 60', 'running list');
 
     const tasks = manager.list(true);
@@ -646,8 +646,8 @@ describe('AgentTaskService', () => {
     ]);
   });
 
-  it('rejects new tasks when maxRunningTasks is reached', () => {
-    const { manager } = createAgentTaskService({ maxRunningTasks: 1 });
+  it('rejects new tasks when maxRunningTasks is reached', async () => {
+    const { manager } = await createAgentTaskService({ maxRunningTasks: 1 });
 
     registerProcess(manager, pendingProcess().proc, 'sleep 60', 'first task');
 
@@ -660,7 +660,7 @@ describe('AgentTaskService', () => {
   });
 
   it('captures process output', async () => {
-    const { manager } = createAgentTaskService();
+    const { manager } = await createAgentTaskService();
     const taskId = registerProcess(
       manager,
       immediateProcess(0, 'captured output\n'),
@@ -674,7 +674,7 @@ describe('AgentTaskService', () => {
   });
 
   it('terminates a foreground process task that exceeds the output limit', async () => {
-    const { manager } = createAgentTaskService();
+    const { manager } = await createAgentTaskService();
     const chunks = Array.from({ length: 20 }, () => 'x'.repeat(MiB));
     const { proc, killSpy } = streamingProcess(chunks);
     let forwardedChars = 0;
@@ -700,7 +700,7 @@ describe('AgentTaskService', () => {
   });
 
   it('also terminates a detached process task that exceeds the output limit', async () => {
-    const { manager } = createAgentTaskService();
+    const { manager } = await createAgentTaskService();
     const chunks = Array.from({ length: 20 }, () => 'x'.repeat(MiB));
     const { proc, killSpy } = streamingProcess(chunks);
 
@@ -719,7 +719,7 @@ describe('AgentTaskService', () => {
   it('stops appending persisted foreground output once the output limit trips', async () => {
     const sessionDir = await mkdtemp(join(tmpdir(), 'kimi-bg-limit-fg-'));
     try {
-      const { manager } = createAgentTaskService({ sessionDir });
+      const { manager } = await createAgentTaskService({ sessionDir });
       const chunks = Array.from({ length: 20 }, () => 'x'.repeat(MiB));
       const { proc } = sigtermIgnoringProcess(chunks);
 
@@ -742,7 +742,7 @@ describe('AgentTaskService', () => {
   it('stops appending persisted output once the output limit trips for a detached process task', async () => {
     const sessionDir = await mkdtemp(join(tmpdir(), 'kimi-bg-limit-bg-'));
     try {
-      const { manager } = createAgentTaskService({ sessionDir });
+      const { manager } = await createAgentTaskService({ sessionDir });
       const chunks = Array.from({ length: 20 }, () => 'x'.repeat(MiB));
       const { proc } = sigtermIgnoringProcess(chunks);
 
@@ -768,7 +768,7 @@ describe('AgentTaskService', () => {
   it('does not cap a detached subagent result larger than the process output limit', async () => {
     const sessionDir = await mkdtemp(join(tmpdir(), 'kimi-bg-limit-agent-'));
     try {
-      const { manager } = createAgentTaskService({ sessionDir });
+      const { manager } = await createAgentTaskService({ sessionDir });
       const result = 'y'.repeat(20 * MiB);
       const taskId = manager.registerTask(
         agentTask(Promise.resolve({ result }), 'big subagent result'),
@@ -786,7 +786,7 @@ describe('AgentTaskService', () => {
   });
 
   it('fails process tasks when output capture errors after successful exit', async () => {
-    const { manager } = createAgentTaskService();
+    const { manager } = await createAgentTaskService();
     const taskId = registerProcess(
       manager,
       processWithStdoutError(),
@@ -803,7 +803,7 @@ describe('AgentTaskService', () => {
   });
 
   it('fails the process task once wait settles after an earlier stream error', async () => {
-    const { manager } = createAgentTaskService();
+    const { manager } = await createAgentTaskService();
     const { proc, failStdout, resolveWait } = processWithStdoutErrorBeforeWait();
     const taskId = registerProcess(
       manager,
@@ -833,7 +833,7 @@ describe('AgentTaskService', () => {
   });
 
   it('disposes process resources after a process task completes', async () => {
-    const { manager } = createAgentTaskService();
+    const { manager } = await createAgentTaskService();
     const dispose = jest.fn();
     const proc = {
       ...immediateProcess(0, 'hello'),
@@ -849,7 +849,7 @@ describe('AgentTaskService', () => {
   });
 
   it('transitions process status from exit code', async () => {
-    const { manager } = createAgentTaskService();
+    const { manager } = await createAgentTaskService();
     const successId = registerProcess(manager, immediateProcess(0), 'echo done', 'ok');
     const failureId = registerProcess(manager, immediateProcess(42), 'exit 42', 'fail');
 
@@ -866,7 +866,7 @@ describe('AgentTaskService', () => {
   });
 
   it('records failed runtime when proc.wait rejects', async () => {
-    const { manager } = createAgentTaskService();
+    const { manager } = await createAgentTaskService();
     const taskId = registerProcess(
       manager,
       rejectedProcess(new Error('launch failed')),
@@ -884,7 +884,7 @@ describe('AgentTaskService', () => {
   });
 
   it('does not finalize from a visible process exit code before wait settles', async () => {
-    const { manager } = createAgentTaskService();
+    const { manager } = await createAgentTaskService();
     const { proc, markExited } = processWithVisibleExitCodeBeforeWait(143);
     const taskId = registerProcess(manager, proc, 'sleep 60', 'external kill test');
 
@@ -904,7 +904,7 @@ describe('AgentTaskService', () => {
   });
 
   it('stop kills a running process and records the stop reason', async () => {
-    const { manager } = createAgentTaskService();
+    const { manager } = await createAgentTaskService();
     const { proc, killSpy } = pendingProcess(143);
     const taskId = registerProcess(manager, proc, 'sleep 60', 'kill test');
 
@@ -919,7 +919,7 @@ describe('AgentTaskService', () => {
   });
 
   it('includes stopReason for stopped tasks in all-task listings', async () => {
-    const { manager } = createAgentTaskService();
+    const { manager } = await createAgentTaskService();
     const taskId = registerProcess(manager, pendingProcess().proc, 'sleep 60', 'stop reason');
 
     await manager.stop(taskId, 'superseded by newer task');
@@ -934,7 +934,7 @@ describe('AgentTaskService', () => {
   });
 
   it('disposes process resources after a stopped process task settles', async () => {
-    const { manager } = createAgentTaskService();
+    const { manager } = await createAgentTaskService();
     const { proc, killSpy } = pendingProcess(143);
     const dispose = jest.fn();
     const disposableProc = {
@@ -950,7 +950,7 @@ describe('AgentTaskService', () => {
   });
 
   it('stop normalizes blank reasons', async () => {
-    const { manager } = createAgentTaskService();
+    const { manager } = await createAgentTaskService();
     const { proc, resolve } = manuallyResolvedProcess();
     const taskId = registerProcess(manager, proc, 'sleep 60', 'blank reason test');
 
@@ -963,7 +963,7 @@ describe('AgentTaskService', () => {
   });
 
   it('stop keeps graceful process shutdown classified as killed', async () => {
-    const { manager } = createAgentTaskService();
+    const { manager } = await createAgentTaskService();
     const { proc, killSpy, resolve } = manuallyResolvedProcess();
     const taskId = registerProcess(manager, proc, 'sleep 60', 'process race test');
 
@@ -1015,7 +1015,7 @@ describe('AgentTaskService', () => {
 
   it('escalates a wall-clock timeout to SIGKILL when the process ignores SIGTERM', async () => {
     jest.useFakeTimers();
-    const { manager } = createAgentTaskService();
+    const { manager } = await createAgentTaskService();
     const { proc, killSpy } = sigtermOnlyKillProcess(54327);
     const taskId = manager.registerTask(new ProcessTask(proc, 'runaway', 'timeout sigkill'), {
       timeoutMs: 1,
@@ -1039,7 +1039,7 @@ describe('AgentTaskService', () => {
 
   it('reports timed_out when a timed-out process exits to SIGTERM within the grace window', async () => {
     jest.useFakeTimers();
-    const { manager } = createAgentTaskService();
+    const { manager } = await createAgentTaskService();
     const { proc, killSpy } = pendingProcess();
     const taskId = manager.registerTask(new ProcessTask(proc, 'sleep 60', 'timeout graceful'), {
       timeoutMs: 1,
@@ -1058,7 +1058,7 @@ describe('AgentTaskService', () => {
 
   it('applies the SIGTERM grace + SIGKILL escalation to a detachTimeout deadline', async () => {
     jest.useFakeTimers();
-    const { manager } = createAgentTaskService();
+    const { manager } = await createAgentTaskService();
     const { proc, killSpy } = sigtermOnlyKillProcess(54328);
     const taskId = manager.registerTask(new ProcessTask(proc, 'runaway', 'detach timeout'), {
       detached: false,
@@ -1082,7 +1082,7 @@ describe('AgentTaskService', () => {
 
   it('auto-backgrounds a foreground task instead of killing it when its deadline fires', async () => {
     jest.useFakeTimers();
-    const { manager } = createAgentTaskService();
+    const { manager } = await createAgentTaskService();
     const { proc, killSpy } = pendingProcess();
     const taskId = manager.registerTask(new ProcessTask(proc, 'sleep 60', 'auto background'), {
       detached: false,
@@ -1115,7 +1115,7 @@ describe('AgentTaskService', () => {
 
   it('kills a foreground task on timeout when auto-background is not enabled', async () => {
     jest.useFakeTimers();
-    const { manager } = createAgentTaskService();
+    const { manager } = await createAgentTaskService();
     const { proc, killSpy } = pendingProcess();
     const taskId = manager.registerTask(new ProcessTask(proc, 'sleep 60', 'plain timeout'), {
       detached: false,
@@ -1135,7 +1135,7 @@ describe('AgentTaskService', () => {
   it('persists graceful process shutdown as killed when stop was requested', async () => {
     const sessionDir = await mkdtemp(join(tmpdir(), 'kimi-bg-stop-race-'));
     try {
-      const writer = createAgentTaskService({ sessionDir }).manager;
+      const writer = (await createAgentTaskService({ sessionDir })).manager;
       const { proc, resolve } = manuallyResolvedProcess();
       const taskId = registerProcess(writer, proc, 'sleep 60', 'persisted race');
 
@@ -1143,7 +1143,7 @@ describe('AgentTaskService', () => {
       resolve(0);
       await stopPromise;
 
-      const reader = createAgentTaskService({ sessionDir }).manager;
+      const reader = (await createAgentTaskService({ sessionDir })).manager;
       await reader.loadFromDisk();
 
       expect(reader.getTask(taskId)).toMatchObject({
@@ -1158,7 +1158,7 @@ describe('AgentTaskService', () => {
   });
 
   it('stop preserves agent completion when it wins the stop race', async () => {
-    const { manager } = createAgentTaskService();
+    const { manager } = await createAgentTaskService();
     let resolveCompletion!: (value: { result: string }) => void;
     const completion = new Promise<{ result: string }>((resolve) => {
       resolveCompletion = resolve;
@@ -1180,7 +1180,7 @@ describe('AgentTaskService', () => {
   });
 
   it('stop preserves agent failure when a non-abort rejection wins', async () => {
-    const { manager } = createAgentTaskService();
+    const { manager } = await createAgentTaskService();
     let rejectCompletion!: (error: Error) => void;
     const completion = new Promise<{ result: string }>((_resolve, reject) => {
       rejectCompletion = reject;
@@ -1203,7 +1203,7 @@ describe('AgentTaskService', () => {
   });
 
   it('stop marks agent task killed when abort rejection wins', async () => {
-    const { manager } = createAgentTaskService();
+    const { manager } = await createAgentTaskService();
     let rejectCompletion!: (error: Error) => void;
     const completion = new Promise<{ result: string }>((_resolve, reject) => {
       rejectCompletion = reject;
@@ -1230,7 +1230,7 @@ describe('AgentTaskService', () => {
 
   it('stop finalizes a never-settling agent task after the grace window', async () => {
     jest.useFakeTimers();
-    const { manager } = createAgentTaskService();
+    const { manager } = await createAgentTaskService();
     const controller = new AbortController();
     const abort = jest.spyOn(controller, 'abort');
     const taskId = manager.registerTask(
@@ -1252,7 +1252,7 @@ describe('AgentTaskService', () => {
   });
 
   it('wait resolves on completion and returns the current snapshot on timeout', async () => {
-    const { manager } = createAgentTaskService();
+    const { manager } = await createAgentTaskService();
     const completedId = registerProcess(manager, immediateProcess(0), 'echo fast', 'wait test');
 
     expect(await manager.wait(completedId, 5_000)).toMatchObject({ status: 'completed' });
@@ -1262,7 +1262,7 @@ describe('AgentTaskService', () => {
   });
 
   it('rejects a cancelled wait without stopping the running task', async () => {
-    const { ctx, manager } = createAgentTaskService();
+    const { ctx, manager } = await createAgentTaskService();
     const taskId = registerProcess(manager, pendingProcess().proc, 'sleep 60', 'cancelled wait');
     const controller = new AbortController();
     const waiting = manager.wait(taskId, 60_000, controller.signal);
@@ -1277,7 +1277,7 @@ describe('AgentTaskService', () => {
   });
 
   it('wait with a zero timeout returns an already-completed snapshot', async () => {
-    const { manager } = createAgentTaskService();
+    const { manager } = await createAgentTaskService();
     const proc = manuallyResolvedProcess();
     const taskId = registerProcess(manager, proc.proc, 'sleep 0', 'task completion');
 
@@ -1291,7 +1291,7 @@ describe('AgentTaskService', () => {
   });
 
   it('wait with a zero timeout returns the immediate snapshot before task completion', async () => {
-    const { manager } = createAgentTaskService();
+    const { manager } = await createAgentTaskService();
     const proc = manuallyResolvedProcess();
     const taskId = registerProcess(manager, proc.proc, 'sleep 0', 'task completion');
 
@@ -1312,7 +1312,7 @@ describe('AgentTaskService', () => {
 
   it('clears task deadline timers when completion wins the race', async () => {
     jest.useFakeTimers();
-    const { ctx, manager } = createAgentTaskService();
+    const { ctx, manager } = await createAgentTaskService();
     const warmupId = manager.registerTask(
       agentTask(Promise.resolve({ result: 'done' }), 'warmup task', {
         timeoutMs: 60_000,
@@ -1338,7 +1338,7 @@ describe('AgentTaskService', () => {
   });
 
   it('returns undefined or empty output for unknown task ids', async () => {
-    const { manager } = createAgentTaskService();
+    const { manager } = await createAgentTaskService();
 
     expect(manager.getTask('bash-nonexist')).toBeUndefined();
     expect(await manager.readOutput('bash-nonexist')).toBe('');
@@ -1346,7 +1346,7 @@ describe('AgentTaskService', () => {
   });
 
   it('stop returns terminal info for an already-exited task', async () => {
-    const { manager } = createAgentTaskService();
+    const { manager } = await createAgentTaskService();
     const taskId = registerProcess(manager, immediateProcess(0), 'echo done', 'already done');
 
     await manager.wait(taskId);
@@ -1360,7 +1360,7 @@ describe('AgentTaskService', () => {
   it('getTask on an unknown id does not create persisted state', async () => {
     const sessionDir = await mkdtemp(join(tmpdir(), 'kimi-bg-mgr-missing-'));
     try {
-      const { ctx, manager, persistence } = createAgentTaskService({ sessionDir });
+      const { ctx, manager, persistence } = await createAgentTaskService({ sessionDir });
 
       expect(manager.getTask('bash-bogusss0')).toBeUndefined();
 
@@ -1373,7 +1373,7 @@ describe('AgentTaskService', () => {
 
   it('launches a real process and waits to completion', async () => {
     const { spawn } = await import('node:child_process');
-    const { manager } = createAgentTaskService();
+    const { manager } = await createAgentTaskService();
     const child = spawn(process.execPath, ['-e', "process.stdout.write('bg-ok\\n')"], {
       stdio: 'pipe',
     });

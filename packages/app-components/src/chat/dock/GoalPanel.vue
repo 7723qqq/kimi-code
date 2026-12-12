@@ -34,6 +34,21 @@ const tooLong = computed(() => trimmedLength.value > GOAL_OBJECTIVE_MAX_LENGTH);
 const canSave = computed(() => !saving.value && trimmedLength.value > 0 && !tooLong.value);
 const isEditing = computed(() => props.editing === true && props.goal.status !== 'complete');
 
+const judge = computed(() => client.goalJudge.value);
+const judgeVerifying = computed(() => judge.value?.phase === 'started');
+const judgeRejectedReason = computed(() => {
+  const current = judge.value;
+  if (
+    current?.phase !== 'completed' ||
+    current.mode !== 'checkin' ||
+    current.ok !== false ||
+    current.impossible === true
+  ) {
+    return null;
+  }
+  return current.reason ?? '';
+});
+
 watch(isEditing, (next) => {
   if (!next) return;
   draft.value = props.goal.objective;
@@ -108,6 +123,16 @@ function onKeydown(e: KeyboardEvent): void {
       </div>
     </div>
     <Markdown v-else :text="goal.objective" :open-file="panelApi?.openFile" :resolve-file-path="assumedFilePathResolver" />
+    <div v-if="judgeVerifying" class="goal-judge">
+      <Icon name="refresh" size="sm" class="goal-judge-spinner" />
+      <span>{{
+        judge?.path === 'subagent' ? t('status.goalJudgeVerifyingSubagent') : t('status.goalJudgeVerifying')
+      }}</span>
+    </div>
+    <div v-else-if="judgeRejectedReason !== null" class="goal-judge goal-judge-rejected">
+      <span v-if="judgeRejectedReason">{{ t('status.goalJudgeRejected') }}: {{ judgeRejectedReason }}</span>
+      <span v-else>{{ t('status.goalJudgeRejected') }}</span>
+    </div>
     <div v-if="goal.completionCriterion" class="goal-criterion">
       <span class="goal-criterion-label">
         <Icon name="check-list" size="md" />
@@ -148,6 +173,24 @@ function onKeydown(e: KeyboardEvent): void {
   display: flex;
   gap: var(--space-1-5);
   margin-left: auto;
+}
+.goal-judge {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  color: var(--color-text-muted);
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  line-height: 20px;
+}
+.goal-judge-spinner {
+  animation: goal-judge-spin 1s linear infinite;
+}
+@keyframes goal-judge-spin {
+  to { transform: rotate(360deg); }
+}
+.goal-judge-rejected {
+  color: var(--color-warning);
 }
 .goal-criterion {
   padding-top: var(--space-2);

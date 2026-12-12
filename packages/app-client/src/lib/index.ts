@@ -28,4 +28,5 @@ export * from './dockMetrics';
 export * from './dockPills';
 export * from './appViewportVars';
 export * from './sessionReferences';
+export * from './worktreeManage';
 

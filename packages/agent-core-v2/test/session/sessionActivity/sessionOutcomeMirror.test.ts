@@ -58,7 +58,7 @@ class FakeBus {
 class FakeAgentLifecycle implements IAgentLifecycleService {
   declare readonly _serviceBrand: undefined;
   readonly bus = new FakeBus();
-  readonly restoreHooks: Array<(ctx: undefined, next: () => Promise<void>) => Promise<void>> = [];
+  readonly restoreTasks: Array<() => void | Promise<void>> = [];
   lastEnded: TurnModelState['lastEnded'];
   private readonly context: AgentContext = stubAgentContext(MAIN_AGENT_ID, 1);
   private readonly createEmitter = new Emitter<AgentContext>();
@@ -70,16 +70,9 @@ class FakeAgentLifecycle implements IAgentLifecycleService {
   readonly onDidClose = this.didCloseEmitter.event;
   private mainPresent = false;
   private readonly dispatcher = {
-    hooks: {
-      onDidRestore: {
-        register: (
-          _id: string,
-          fn: (ctx: undefined, next: () => Promise<void>) => Promise<void>,
-        ) => {
-          this.restoreHooks.push(fn);
-          return { dispose: () => {} };
-        },
-      },
+    afterRestore: (_id: string, task: () => void | Promise<void>) => {
+      this.restoreTasks.push(task);
+      return { dispose: () => {} };
     },
   };
   private readonly agentStates = {
@@ -134,9 +127,6 @@ class FakeAgentLifecycle implements IAgentLifecycleService {
     throw new Error('not implemented');
   }
   remove(): Promise<void> {
-    throw new Error('not implemented');
-  }
-  broadcastPermissionMode(): void {
     throw new Error('not implemented');
   }
   adopt(): AgentContext {
@@ -381,7 +371,7 @@ describe('SessionOutcomeMirror (Session scope)', () => {
     staleLifecycle.addMain();
     await tick();
     expect(writes).toEqual([]);
-    for (const hook of staleLifecycle.restoreHooks) await hook(undefined, async () => {});
+    for (const task of staleLifecycle.restoreTasks) await task();
     expect(writes).toEqual([undefined]);
     expect(touches).toEqual([false]);
   });
@@ -403,7 +393,7 @@ describe('SessionOutcomeMirror (Session scope)', () => {
     freshLifecycle.addMain();
     freshLifecycle.lastEnded = { turnId: 3, reason: 'cancelled', durationMs: 5 };
     await tick();
-    for (const hook of freshLifecycle.restoreHooks) await hook(undefined, async () => {});
+    for (const task of freshLifecycle.restoreTasks) await task();
     expect(writes).toEqual([]);
   });
 

@@ -4,11 +4,13 @@ import {
   declaredProviderCredential,
 } from '@moonshot-ai/kimi-code-oauth/provider-credential';
 
+import { type LiveRef, ref } from '#/_base/di/instantiation';
 import { Disposable } from '#/_base/di/lifecycle';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { Error2 } from '#/_base/errors/errors';
 import { IConfigService } from '#/app/config/config';
 import { ConfigErrors } from '#/app/config/errors';
+import { IFlagService } from '#/app/flag/flag';
 import { DEFAULT_MODEL_SECTION } from '#/app/kosongConfig/configSection';
 import { LifecycleScope } from '#/app/scopes';
 import {
@@ -91,6 +93,7 @@ export class ModelCatalog extends Disposable implements IModelCatalog {
     private readonly protocolRegistry: IProtocolAdapterRegistry,
     @IHostRequestHeaders private readonly hostRequestHeaders: IHostRequestHeaders,
     @IConfigService private readonly config: IConfigService,
+    @ref(IFlagService) private readonly flags?: LiveRef<IFlagService>,
   ) {
     super();
     this._register(
@@ -98,6 +101,14 @@ export class ModelCatalog extends Disposable implements IModelCatalog {
         this.invalidate(event.providers);
       }),
     );
+    const flagService = this.flags?.current;
+    if (flagService !== undefined) {
+      this._register(
+        flagService.onDidChangeFlags(() => {
+          this.cache.clear();
+        }),
+      );
+    }
   }
 
   notifyConfigChanged(): void {
@@ -618,6 +629,7 @@ function buildProtocolProviderOptions(
       break;
     case 'openai_responses':
       if (model.offEffort !== undefined) options.offEffort = model.offEffort;
+      if (model.betaApi !== undefined) options.betaApi = model.betaApi;
       if (provider?.toolMessageConversion !== undefined)
         options.toolMessageConversion = provider.toolMessageConversion;
       break;

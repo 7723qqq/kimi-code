@@ -43,7 +43,6 @@ import {
   renderLoadableToolsAnnouncement,
   renderRetrievedToolsAnnouncement,
   stripDynamicToolContext,
-  stripStaleRetrievedToolsAnnouncements,
 } from './dynamicTools';
 import { rankToolsByQuery, type ToolSearchHit } from './toolRetriever';
 import {
@@ -232,10 +231,6 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
     return this.defaultToolsForDisclosure(disclosure);
   }
 
-  initialTools(): readonly Tool[] {
-    return this.defaultToolsForDisclosure(this.enabled());
-  }
-
   requestTools(
     base: readonly Tool[] | undefined,
     disclosure = this.enabled(),
@@ -306,7 +301,7 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
     deferred?: readonly Tool[],
   ): readonly ContextMessage[] {
     if (!disclosure) return stripDynamicToolContext(messages);
-    const shaped = stripStaleRetrievedToolsAnnouncements(this.shapeActiveHistory(messages, tools));
+    const shaped = this.shapeActiveHistory(messages, tools);
     if (deferred === undefined) return shaped;
     const candidates = deferred.length > 0 ? deferred : this.loadableEntries();
     const deferredNames = new Set(candidates.map((tool) => tool.name));
@@ -470,13 +465,9 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
     }
     const change = mergeToolChanges(state.changes.slice(lastRevision));
     const added = change.added.filter((tool) => this.isDynamicallyLoadable(tool));
-    const removed = change.removed.filter(
-      (tool) =>
-        this.isDynamicallyLoadable(tool) ||
-        !change.added.some(
-          (next) => next.name === tool.name && !this.isDynamicallyLoadable(next),
-        ),
-    );
+    const switchedInline = (name: string): boolean =>
+      change.added.some((next) => next.name === name && !this.isDynamicallyLoadable(next));
+    const removed = change.removed.filter((tool) => !switchedInline(tool.name));
     if (added.length > 0 || removed.length > 0) {
       return {
         content: [
@@ -620,24 +611,31 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
       return;
     }
     const current = state.current;
-    const currentNames = new Set(current.map((tool) => tool.name));
+    const currentByName = new Map(current.map((tool) => [tool.name, tool]));
     const active = this.activeTools('initial');
-    const activeNames = new Set(active.map((tool) => tool.name));
+    const activeByName = new Map(active.map((tool) => [tool.name, tool]));
     const pendingMcpPrefixes = this.mcpHandle.connectionManager
       .list()
       .filter((entry) => entry.status === 'pending')
       .map((entry) => `mcp__${sanitizeMcpNamePart(entry.name)}__`);
-    const removed = current.filter(
-      (tool) =>
-        !activeNames.has(tool.name) &&
-        !(
-          tool.source === 'mcp' &&
-          pendingMcpPrefixes.some((prefix) => tool.name.startsWith(prefix))
-        ),
-    );
-    const added = active.flatMap((tool) =>
-      currentNames.has(tool.name) ? [] : [{ ...tool, origin: 'runtime' as const }],
-    );
+    const removed = current.filter((tool) => {
+      const next = activeByName.get(tool.name);
+      if (next !== undefined && !(tool.origin === 'runtime' && tool.disclosure !== next.disclosure)) {
+        return false;
+      }
+      return !(
+        tool.source === 'mcp' &&
+        pendingMcpPrefixes.some((prefix) => tool.name.startsWith(prefix))
+      );
+    });
+    const added = active.flatMap((tool) => {
+      const prev = currentByName.get(tool.name);
+      if (prev === undefined) return [{ ...tool, origin: 'runtime' as const }];
+      if (prev.origin === 'runtime' && prev.disclosure !== tool.disclosure) {
+        return [{ ...tool, origin: 'runtime' as const }];
+      }
+      return [];
+    });
     if (added.length > 0 || removed.length > 0) {
       signal?.throwIfAborted();
       await this.dispatcher.dispatch(
@@ -1181,6 +1179,7 @@ function mergeToolChanges(changes: readonly ToolSelectChange[]): ToolSelectChang
       before !== undefined &&
       after !== undefined &&
       before.source === after.source &&
+      before.disclosure === after.disclosure &&
       toolSelectSchemaSignature(before) === toolSelectSchemaSignature(after)
     );
   };

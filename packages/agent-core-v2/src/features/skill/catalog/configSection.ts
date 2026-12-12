@@ -10,12 +10,25 @@ import {
 import { registerConfigSection } from '#/app/config/configSectionContributions';
 
 export const SKILLS_SECTION = 'skills';
+
+export const SkillConfigEntrySchema = z
+  .object({
+    name: z.string().min(1).optional(),
+    path: z.string().min(1).optional(),
+    enabled: z.boolean(),
+  })
+  .refine((entry) => (entry.name === undefined) !== (entry.path === undefined), {
+    error: 'exactly one of "name" or "path" must be provided',
+  });
+
 export const SkillsConfigSchema = z
   .object({
     hiddenFromModel: z.array(z.string()).optional(),
     subSkills: z.array(z.string()).optional(),
+    config: z.array(SkillConfigEntrySchema).optional(),
   })
   .optional();
+export type SkillConfigEntry = z.infer<typeof SkillConfigEntrySchema>;
 export type SkillsConfig = z.infer<typeof SkillsConfigSchema>;
 
 registerConfigSection(SKILLS_SECTION, SkillsConfigSchema, { defaultValue: {} });

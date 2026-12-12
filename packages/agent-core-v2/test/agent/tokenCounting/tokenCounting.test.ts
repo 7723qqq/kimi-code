@@ -21,6 +21,7 @@ import type { TokenUsage } from '#human/llm/usage';
 import {
   createTestAgent,
   InMemoryWireRecordPersistence,
+  openTestAgent,
   type TestAgentContext,
 } from '../../harness';
 
@@ -126,6 +127,7 @@ describe('Agent token counting', () => {
 
   beforeEach(async () => {
     ctx = createTestAgent({ initialConfig: { experimental: { tool_select: false } } });
+    await ctx.open();
     context = ctx.get(IAgentContextMemoryService);
     tokenCounting = ctx.tokenCounting;
     profile = ctx.get(IAgentProfileService);
@@ -253,8 +255,8 @@ describe('Agent token counting', () => {
     expect(tokenCountingState(ctx).anchors).toEqual([{ length: 0, tokens: 0, measured: true }]);
   });
 
-  it('keeps estimates and anchors live for internal reads under the measured strategy', () => {
-    const measured = createTestAgent({
+  it('keeps estimates and anchors live for internal reads under the measured strategy', async () => {
+    const measured = await openTestAgent({
       initialConfig: { tokenCounting: { strategy: 'measured' } },
     });
     try {
@@ -276,8 +278,8 @@ describe('Agent token counting', () => {
     }
   });
 
-  it('keeps anchors in internal reads under the estimated strategy', () => {
-    const estimated = createTestAgent({
+  it('keeps anchors in internal reads under the estimated strategy', async () => {
+    const estimated = await openTestAgent({
       initialConfig: { tokenCounting: { strategy: 'estimated' } },
     });
     try {
@@ -293,7 +295,7 @@ describe('Agent token counting', () => {
 
   it('keeps the measured size across a close → resume round trip', async () => {
     const persistence = new InMemoryWireRecordPersistence();
-    const live = createTestAgent({ persistence });
+    const live = await openTestAgent({ persistence });
     try {
       live.appendTurnExchange('u1', 'a1', 1_000);
       live.appendTurnExchange('u2', 'a2', 2_000);
@@ -318,8 +320,8 @@ describe('Agent token counting', () => {
     }
   });
 
-  it('statusSize reports the strategy-selected reading', () => {
-    const measured = createTestAgent({
+  it('statusSize reports the strategy-selected reading', async () => {
+    const measured = await openTestAgent({
       initialConfig: { tokenCounting: { strategy: 'measured' } },
     });
     try {
@@ -333,7 +335,7 @@ describe('Agent token counting', () => {
       void measured.dispose();
     }
 
-    const estimated = createTestAgent({
+    const estimated = await openTestAgent({
       initialConfig: { tokenCounting: { strategy: 'estimated' } },
     });
     try {
@@ -354,7 +356,7 @@ describe('Agent token counting', () => {
 
   it('journals the reported size as a durable record at every turn end', async () => {
     const persistence = new InMemoryWireRecordPersistence();
-    const live = createTestAgent({ persistence });
+    const live = await openTestAgent({ persistence });
     try {
       live.get(IAgentProfileService).update({ activeToolNames: [] });
 
@@ -377,7 +379,7 @@ describe('Agent token counting', () => {
         tokens: reported,
       });
       expect(tokenCountingState(live).anchors).toEqual([
-        { length: 2, tokens: reported, measured: true },
+        { length: live.get(IAgentContextMemoryService).get().length, tokens: reported, measured: true },
       ]);
     } finally {
       await live.dispose();
@@ -529,7 +531,7 @@ describe('Agent token counting', () => {
 
   it('restores a large anchor ledger from the wire byte-for-byte', async () => {
     const persistence = new InMemoryWireRecordPersistence();
-    const live = createTestAgent({ persistence });
+    const live = await openTestAgent({ persistence });
     try {
       for (let i = 1; i <= 150; i += 1) {
         await live.dispatcher.dispatch(

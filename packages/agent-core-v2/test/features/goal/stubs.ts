@@ -1,4 +1,8 @@
-import type { IAgentGoalJudgeService, JudgeVerdict } from '#/agent/goal/judge/goalJudgeService';
+import type {
+  GoalJudgeMode,
+  IAgentGoalJudgeService,
+  JudgeVerdict,
+} from '#/agent/goal/judge/goalJudgeService';
 import type { IAgentGoalService } from '#/features/goal/goalService';
 import type { GoalStatus } from '#/features/goal/types';
 import type { IAgentSwarmService } from '#/features/swarm/agent/swarm';
@@ -13,11 +17,19 @@ export function stubGoalJudge(
 }
 
 export function stubGoalJudgeDynamic(
-  next: () => JudgeVerdict | undefined,
+  next: (mode?: GoalJudgeMode) => JudgeVerdict | undefined,
 ): IAgentGoalJudgeService {
   return {
     _serviceBrand: undefined,
-    evaluate: () => Promise.resolve(next() ?? { ok: true, reason: '' }),
+    evaluate: (_goal, options) => {
+      const mode = options instanceof AbortSignal ? undefined : options?.mode;
+      return Promise.resolve(
+        next(mode) ??
+          (mode === 'completion'
+            ? { ok: true, reason: '' }
+            : { ok: false, reason: 'stub judge: condition not met' }),
+      );
+    },
   };
 }
 

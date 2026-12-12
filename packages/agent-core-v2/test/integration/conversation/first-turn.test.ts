@@ -1,9 +1,9 @@
 import { expect, it } from 'bun:test';
 
-import { createTestAgent } from '../../harness';
+import { openTestAgent } from '../../harness';
 
 it('[L0:core.first-turn] finishes a first turn and carries the exchange into the next model request', async () => {
-  const agent = createTestAgent();
+  const agent = await openTestAgent();
   try {
     agent.mockNextResponse({ type: 'text', text: 'Hello from the agent.' });
     agent.mockNextResponse({ type: 'text', text: 'I remember.' });

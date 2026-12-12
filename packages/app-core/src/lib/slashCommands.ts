@@ -66,7 +66,8 @@ export const SLASH_COMMANDS: SlashCommand[] = [
   { name: '/yolo',            desc: 'commands.yolo.desc', noArgs: true },
   { name: '/auto',            desc: 'commands.auto.desc', noArgs: true },
   { name: '/theme',           desc: 'commands.theme.desc' },
-  { name: '/plugins',         desc: 'commands.plugins.desc', noArgs: true },
+  { name: '/plugins',         desc: 'commands.plugins.desc', acceptsInput: true },
+  { name: '/skills',          desc: 'commands.skills.desc', noArgs: true },
   { name: '/remote-control',  desc: 'commands.remoteControl.desc', noArgs: true },
   { name: '/settings',        desc: 'commands.settings.desc', noArgs: true },
   { name: '/feedback',        desc: 'commands.feedback.desc', noArgs: true },
@@ -229,24 +230,13 @@ export function skillDirectoryName(workspaceDir?: string): string | undefined {
   return name.length === 0 ? workspaceDir : name;
 }
 
-export function hasMultipleSkillWorkspaces(skills: ReadonlyArray<{ workspaceDir?: string }>): boolean {
-  const seen = new Set<string>();
-  for (const skill of skills) {
-    if (skill.workspaceDir === undefined || skill.workspaceDir.length === 0) continue;
-    seen.add(skill.workspaceDir.replace(/[\\/]+$/, ''));
-    if (seen.size > 1) return true;
-  }
-  return false;
-}
-
 export function formatSkillSourceLabel(
   sourceKind: SkillSourceKind | undefined,
   workspaceLabel: string | undefined,
   t: (key: string) => string,
 ): string | undefined {
   if (sourceKind === undefined) return undefined;
-  const label = t(`mention.${sourceKind}`);
-  return workspaceLabel === undefined ? label : `${label} · ${workspaceLabel}`;
+  return sourceKind === 'project' && workspaceLabel !== undefined ? workspaceLabel : t(`mention.${sourceKind}`);
 }
 
 export function skillCommandArgs(cmd: string, skillName: string, restoreText?: string): string | undefined {
@@ -284,18 +274,19 @@ export function buildSlashItems(
     sourceKind: 'plugin',
     acceptsInput: true,
   }));
-  const multiWorkspace = hasMultipleSkillWorkspaces(skills);
   const skillItems: SlashCommand[] = skills.map((s) => ({
     name: s.source === 'builtin' ? `/${s.name}` : `/${SKILL_COMMAND_PREFIX}${s.name}`,
     desc: s.description,
     isSkill: true,
     skillPath: s.path,
     sourceKind: skillSourceKind(s.source),
-    workspaceLabel: multiWorkspace ? skillDirectoryName(s.workspaceDir) : undefined,
+    workspaceLabel: skillDirectoryName(s.workspaceDir),
     acceptsInput: true,
   }));
   return [...builtins, ...pluginItems, ...skillItems];
 }
+
+export { sortSkillsForMenu } from '@moonshot-ai/kimi-code-product/skill-menu';
 
 interface DescPinyin {
   full: string;

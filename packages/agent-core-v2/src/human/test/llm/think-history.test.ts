@@ -1,23 +1,21 @@
 import { describe, expect, it } from 'bun:test';
 
-import { encodeOpenAIThinkHistoryKwargs } from '#/llm/requester/bases/openai/format';
+import { reasoningEffortForModel } from '@moonshot-ai/core/llm/modelFamily';
 
-describe('encodeOpenAIThinkHistoryKwargs', () => {
+function historyEffort(model: string): string {
+  return reasoningEffortForModel(model)?.historyDefault ?? 'medium';
+}
+
+describe('openai think history effort defaults', () => {
   it('uses the deepseek family history default', () => {
-    expect(encodeOpenAIThinkHistoryKwargs('deepseek-v4-pro')).toEqual({
-      reasoning_effort: 'high',
-    });
-    expect(encodeOpenAIThinkHistoryKwargs('deepseek-v3')).toEqual({ reasoning_effort: 'high' });
-    expect(encodeOpenAIThinkHistoryKwargs('workbuddy/deepseek-v4.1-flash')).toEqual({
-      reasoning_effort: 'high',
-    });
+    expect(historyEffort('deepseek-v4-pro')).toBe('high');
+    expect(historyEffort('deepseek-v3')).toBe('high');
+    expect(historyEffort('workbuddy/deepseek-v4.1-flash')).toBe('high');
   });
 
   it('keeps the generic default outside a registered family', () => {
-    expect(encodeOpenAIThinkHistoryKwargs('gpt-4o')).toEqual({ reasoning_effort: 'high' });
-    expect(encodeOpenAIThinkHistoryKwargs('my-deepseek-clone')).toEqual({
-      reasoning_effort: 'high',
-    });
-    expect(encodeOpenAIThinkHistoryKwargs('')).toEqual({ reasoning_effort: 'high' });
+    expect(historyEffort('gpt-4o')).toBe('medium');
+    expect(historyEffort('my-deepseek-clone')).toBe('medium');
+    expect(historyEffort('')).toBe('medium');
   });
 });

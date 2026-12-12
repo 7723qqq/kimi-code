@@ -12,12 +12,14 @@ import type { IConfigService } from '#/app/config/config';
 import { IEventService } from '#/app/event/event';
 import { ISessionManager, type UnguardedSessionLifecycle } from '#/app/sessionManager/sessionManager';
 import { SessionManager } from '#/app/sessionManager/sessionManagerService';
+import { noopTelemetryService } from '#/app/telemetry/telemetry';
 import { EnvironmentDeclarationService } from '#/app/environmentDeclaration/environmentDeclarationService';
 import {
   ISessionIndex,
   ISessionIndexMirror,
   type SessionSummary,
 } from '#/app/sessionIndex/sessionIndex';
+import { IProjectService } from '#/app/project/project';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { InMemorySessionLockService } from '#/persistence/backends/memory/sessionLockService';
@@ -99,6 +101,7 @@ function coldPathAccessor(options: ColdPathOptions): ServicesAccessor {
       { record: (recorded: SessionSummary) => options.onMirrorRecord?.(recorded) },
     ],
     [IEventService, { publish: () => {} }],
+    [IProjectService, { get: async () => undefined }],
     [ISessionLockService, new InMemorySessionLockService()],
   ]);
 }
@@ -268,6 +271,7 @@ function sessionManagerResuming(sessionId: string): SessionManager {
     undefined as never,
     undefined as never,
     undefined as never,
+    noopTelemetryService,
   );
 }
 

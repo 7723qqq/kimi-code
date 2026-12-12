@@ -254,6 +254,58 @@ describe('githubRequest', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
+  it('never retries a 502 or 503 on non-idempotent POST requests', async () => {
+    const fetchImpl = mock().mockResolvedValue(jsonResponse({ message: 'bad gateway' }, 502));
+    const sleeps: number[] = [];
+
+    const res = await githubRequest(
+      'POST',
+      '/repos/o/r/issues',
+      { token: TOKEN, body: { title: 'x' } },
+      {
+        fetchImpl,
+        sleep: (delayMs) => {
+          sleeps.push(delayMs);
+          return Promise.resolve();
+        },
+      },
+    );
+
+    expect(res.ok).toBe(false);
+    expect(res.status).toBe(502);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(sleeps).toEqual([]);
+  });
+
+  it('captures rateReset ISO timestamp when quota is exhausted', async () => {
+    const fetchImpl = mock().mockResolvedValue(
+      jsonResponse({ message: 'API rate limit exceeded' }, 403, {
+        'x-ratelimit-remaining': '0',
+        'x-ratelimit-reset': '1700000000',
+      }),
+    );
+
+    const res = await githubRequest('GET', '/user', { token: TOKEN }, { fetchImpl });
+
+    expect(res.ok).toBe(false);
+    expect(res.rateRemaining).toBe(0);
+    expect(res.rateReset).toBe('2023-11-14T22:13:20.000Z');
+  });
+
+  it('parses unquoted rel=next link headers without matching rel=next-page', async () => {
+    const unquoted = mock().mockResolvedValue(
+      jsonResponse([], 200, { link: '<https://ghe.example.com/api/v3/user?page=2>; rel=next' }),
+    );
+    const nextRes = await githubRequest('GET', '/user?a=1', { token: TOKEN }, { fetchImpl: unquoted });
+    expect(nextRes.nextPage).toBe(true);
+
+    const otherRel = mock().mockResolvedValue(
+      jsonResponse([], 200, { link: '<https://ghe.example.com/api/v3/user?page=2>; rel="next-page"' }),
+    );
+    const otherRes = await githubRequest('GET', '/user?a=2', { token: TOKEN }, { fetchImpl: otherRel });
+    expect(otherRes.nextPage).toBeUndefined();
+  });
+
   it('revalidates a cached GET with its etag and reuses the body on 304', async () => {
     const fetchImpl = mock()
       .mockResolvedValueOnce(jsonResponse({ id: 1 }, 200, { etag: 'W/"abc"' }))

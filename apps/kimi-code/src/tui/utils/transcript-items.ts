@@ -41,6 +41,7 @@ export type SummaryEvent =
   | { readonly kind: 'search'; readonly outcome: OutcomeCounts }
   | { readonly kind: 'fetch'; readonly outcome: OutcomeCounts }
   | { readonly kind: 'webSearch'; readonly outcome: OutcomeCounts }
+  | { readonly kind: 'github'; readonly outcome: OutcomeCounts }
   | { readonly kind: 'skill'; readonly outcome: OutcomeCounts }
   | { readonly kind: 'query'; readonly outcome: OutcomeCounts }
   | { readonly kind: 'todo'; readonly outcome: OutcomeCounts }
@@ -138,6 +139,8 @@ const TOOL_BOUNDARY_ROLES: Readonly<Record<string, BoundaryRole>> = {
   NotifyUser: 'pinned',
   AskUserQuestion: 'pinned',
   ExitPlanMode: 'pinned',
+  ExitSpecMode: 'pinned',
+  SpecSubmitForReview: 'pinned',
 };
 
 export function isPinnedToolCallComponent(component: Component): boolean {
@@ -146,6 +149,47 @@ export function isPinnedToolCallComponent(component: Component): boolean {
     TOOL_BOUNDARY_ROLES[component.toolCallView.name] === 'pinned'
   );
 }
+
+// Mirror of the readonly GitHub tools (agent-core-v2 github-tools, mutating !== true).
+// registry.ts keeps the same list to dispatch their result renderers.
+const GITHUB_READONLY_TOOL_NAMES: readonly string[] = [
+  'GitHubGetRepo',
+  'GitHubListBranches',
+  'GitHubListCommits',
+  'GitHubGetCommit',
+  'GitHubGetFileContents',
+  'GitHubGetRef',
+  'GitHubListIssues',
+  'GitHubGetIssue',
+  'GitHubListIssueComments',
+  'GitHubListPRs',
+  'GitHubGetPR',
+  'GitHubGetPRDiff',
+  'GitHubGetPRFiles',
+  'GitHubListPRReviewComments',
+  'GitHubSearchCode',
+  'GitHubSearchRepos',
+  'GitHubSearchIssues',
+  'GitHubListWorkflowRuns',
+  'GitHubGetRepoTree',
+  'GitHubListPRCommits',
+  'GitHubGetCheckRuns',
+  'GitHubListWorkflowRunJobs',
+  'GitHubGetWorkflowRun',
+  'GitHubListReleases',
+  'GitHubGetLatestRelease',
+  'GitHubGetMe',
+];
+
+function githubReadonlyProfiles(): Readonly<Record<string, ToolProfile>> {
+  const profiles: Record<string, ToolProfile> = {};
+  for (const name of GITHUB_READONLY_TOOL_NAMES) {
+    profiles[name] = { foldClass: 'explore', event: 'github' };
+  }
+  return profiles;
+}
+
+const GITHUB_READONLY_PROFILES = githubReadonlyProfiles();
 
 const TOOL_PROFILES: Readonly<Record<string, ToolProfile>> = {
   Think: { foldClass: 'thinking', event: 'thought' },
@@ -162,6 +206,8 @@ const TOOL_PROFILES: Readonly<Record<string, ToolProfile>> = {
   TodoList: { foldClass: 'explore', event: 'todo' },
   select_tools: { foldClass: 'explore', event: 'silent' },
   Bash: { foldClass: 'explore', event: 'command' },
+  PowerShell: { foldClass: 'explore', event: 'command' },
+  ...GITHUB_READONLY_PROFILES,
   Edit: { foldClass: 'all', event: 'edit' },
   Write: { foldClass: 'all', event: 'edit' },
   WaitFor: { foldClass: 'all', event: 'taskCheck' },
@@ -428,6 +474,7 @@ export class TranscriptItemInspector {
       case 'search': return { kind: 'search', outcome };
       case 'fetch': return { kind: 'fetch', outcome };
       case 'webSearch': return { kind: 'webSearch', outcome };
+      case 'github': return { kind: 'github', outcome };
       case 'skill': return { kind: 'skill', outcome };
       case 'query': return { kind: 'query', outcome };
       case 'todo': return { kind: 'todo', outcome };
@@ -526,6 +573,16 @@ function toolLabel(component: ToolCallComponent): ItemLabel {
   const labels = 'tui.messages.transcriptGroups.labels';
   const label = (verb: string, subject?: string): ItemLabel => ({ verb, rowVerb: verb, subject });
   const taskId = argument('task_id');
+  if (name.startsWith('GitHub')) {
+    const subject =
+      argument('repo') ??
+      argument('path') ??
+      argument('query') ??
+      argument('branch') ??
+      argument('ref') ??
+      argument('owner');
+    return label(t(`${labels}.github`), subject);
+  }
   switch (name) {
     case 'Read': return label(t(`${labels}.read`), path);
     case 'ReadMediaFile': return label(t(`${labels}.view`), path);

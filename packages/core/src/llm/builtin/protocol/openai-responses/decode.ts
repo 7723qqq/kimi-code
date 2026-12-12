@@ -7,7 +7,7 @@ import {
 } from '@moonshot-ai/core/llm/response';
 import type { StreamedMessagePart } from '@moonshot-ai/core/llm/message';
 import type { DecodeSink, Decoder } from '#/llm/protocol/protocol';
-import { toLlmStreamErrorMessage } from '#/llm/protocol/rules/status';
+import { isTransientHttpStatus, toLlmStreamErrorMessage } from '#/llm/protocol/rules/status';
 
 import {
   isContextOverflowErrorCode,
@@ -32,6 +32,8 @@ type ResponseOutputItemView =
   | {
       type: 'message';
       content: RawObject[];
+      itemId?: string;
+      phase?: string;
     }
   | {
       type: 'function_call';
@@ -39,9 +41,11 @@ type ResponseOutputItemView =
       callId?: string;
       name?: string;
       arguments?: string | null;
+      status?: string;
     }
   | {
       type: 'reasoning';
+      itemId?: string;
       encryptedContent?: string;
       summary: RawObject[];
     }
@@ -121,6 +125,8 @@ function readResponseOutputItem(value: unknown, context: string): ResponseOutput
     return {
       type,
       content: readObjectArrayField(item, 'content') ?? [],
+      itemId: readStringField(item, 'id'),
+      phase: readStringField(item, 'phase'),
     };
   }
 
@@ -131,12 +137,14 @@ function readResponseOutputItem(value: unknown, context: string): ResponseOutput
       callId: readStringField(item, 'call_id'),
       name: readStringField(item, 'name'),
       arguments: readNullableStringField(item, 'arguments'),
+      status: readStringField(item, 'status'),
     };
   }
 
   if (type === 'reasoning') {
     return {
       type,
+      itemId: readStringField(item, 'id'),
       encryptedContent: readStringField(item, 'encrypted_content'),
       summary: readObjectArrayField(item, 'summary') ?? [],
     };
@@ -167,6 +175,13 @@ function functionCallId(callId: string | undefined): string {
   return callId === undefined || callId.length === 0 ? randomUUID() : callId;
 }
 
+const EMBEDDED_STATUS_CODE_RE = /\bstatus_code\s*[:=]\s*(\d{3})\b/;
+
+function readEmbeddedStatusCode(message: string): number | undefined {
+  const match = EMBEDDED_STATUS_CODE_RE.exec(message);
+  return match === null ? undefined : Number(match[1]);
+}
+
 function errorFromOpenAIResponsesEvent(
   code: string | null,
   message: string,
@@ -182,11 +197,31 @@ function errorFromOpenAIResponsesEvent(
   if (isOpenAIInsufficientQuotaCode(code)) {
     return { kind: 'quota_exhausted', message, retryable: false, ...statusInfo };
   }
-  if (isOpenAIRateLimitErrorCode(code)) {
-    return { kind: 'rate_limit', message, retryable: true, ...statusInfo };
-  }
   if (isOpenAIOverloadedErrorCode(code)) {
     return { kind: 'overloaded', message, retryable: true, ...statusInfo };
+  }
+  const embeddedStatus = readEmbeddedStatusCode(message);
+  if (isOpenAIRateLimitErrorCode(code) || (code !== null && embeddedStatus === 429)) {
+    return { kind: 'rate_limit', message, retryable: true, ...statusInfo };
+  }
+  if (code !== null && embeddedStatus !== undefined) {
+    return toLlmStreamErrorMessage({
+      businessCode: embeddedStatus,
+      message,
+      retryable: isTransientHttpStatus(embeddedStatus),
+      ...statusInfo,
+    });
+  }
+  if (code === 'invalid_api_key' || code === 'unauthorized' || code === 'authentication_error') {
+    return { kind: 'auth', message, retryable: false, ...statusInfo };
+  }
+  if (
+    code !== null &&
+    (code.startsWith('invalid_request') ||
+      code === 'invalid_prompt' ||
+      code === 'content_policy_violation')
+  ) {
+    return { kind: 'provider', message, retryable: false };
   }
   return toLlmStreamErrorMessage({ message, retryable: true, ...statusInfo });
 }
@@ -267,7 +302,7 @@ function normalizeResponsesFinish(
   return NO_FINISH;
 }
 
-function parseUsage(usage: RawObject | null | undefined): Partial<TokenUsage> | undefined {
+export function parseUsage(usage: RawObject | null | undefined): Partial<TokenUsage> | undefined {
   if (usage === null || usage === undefined) {
     return undefined;
   }
@@ -296,12 +331,22 @@ function replayOutputItem(value: RawObject, outputIndex: number): RawChunk[] {
   const item = readResponseOutputItem(value, `response.output[${outputIndex}]`);
   switch (item.type) {
     case 'message':
-      return item.content.flatMap((content) => {
-        const text = readStringField(content, 'text');
-        return readStringField(content, 'type') === 'output_text' && text !== undefined
-          ? [{ type: 'response.output_text.delta', delta: text }]
-          : [];
-      });
+      return [
+        { type: 'response.output_item.added', output_index: outputIndex, item: value },
+        ...item.content.flatMap((content) => {
+          const text = readStringField(content, 'text');
+          return readStringField(content, 'type') === 'output_text' && text !== undefined
+            ? [
+                {
+                  type: 'response.output_text.delta',
+                  delta: text,
+                  output_index: outputIndex,
+                  ...(item.itemId === undefined ? {} : { item_id: item.itemId }),
+                },
+              ]
+            : [];
+        }),
+      ];
     case 'function_call':
       return [
         { type: 'response.output_item.added', output_index: outputIndex, item: value },
@@ -309,9 +354,19 @@ function replayOutputItem(value: RawObject, outputIndex: number): RawChunk[] {
       ];
     case 'reasoning':
       return [
-        ...item.summary.flatMap((summary) => {
+        ...item.summary.flatMap((summary, summaryIndex) => {
           const text = readStringField(summary, 'text');
-          return text === undefined ? [] : [{ type: 'response.reasoning_summary_text.delta', delta: text }];
+          return text === undefined
+            ? []
+            : [
+                {
+                  type: 'response.reasoning_summary_text.delta',
+                  delta: text,
+                  output_index: outputIndex,
+                  summary_index: summaryIndex,
+                  ...(item.itemId === undefined ? {} : { item_id: item.itemId }),
+                },
+              ];
         }),
         { type: 'response.output_item.done', output_index: outputIndex, item: value },
       ];
@@ -337,7 +392,50 @@ export function replay(response: RawResponse): RawChunk[] {
 
 export function createDecoder(sink: DecodeSink): Decoder<RawChunk> {
   const functionCallArgumentsByIndex = new Map<number | string, string>();
+  const messageMetaByIndex = new Map<number | string, { itemId?: string; phase?: string }>();
+  const textByChannel = new Map<string, string>();
+  const channelAlias = new Map<string, string>();
   let unindexedFunctionCallArguments: string | undefined;
+  const pendingFunctionParts = new Map<number | string, string[]>();
+  const pendingFunctionFinals = new Map<number | string, string>();
+  let pendingUnindexedParts: string[] = [];
+  let pendingUnindexedFinal: string | undefined;
+
+  const channelKey = (
+    itemId: string | undefined,
+    outputIndex: number | undefined,
+    channel: string,
+  ): string => {
+    const keys: string[] = [];
+    if (itemId !== undefined) keys.push(`${itemId}:${channel}`);
+    if (outputIndex !== undefined) keys.push(`idx:${outputIndex}:${channel}`);
+    if (itemId !== undefined && outputIndex === undefined) {
+      for (const [index, meta] of messageMetaByIndex) {
+        if (meta.itemId === itemId) keys.push(`idx:${index}:${channel}`);
+      }
+    }
+    if (outputIndex !== undefined && itemId === undefined) {
+      const meta = messageMetaByIndex.get(outputIndex);
+      if (meta?.itemId !== undefined) keys.push(`${meta.itemId}:${channel}`);
+    }
+    if (keys.length === 0) keys.push(`__default__:${channel}`);
+    const firstKey = keys[0] ?? `__default__:${channel}`;
+    const existing = keys
+      .map((key) => channelAlias.get(key) ?? key)
+      .find((key) => textByChannel.has(key));
+    const canonical = existing ?? channelAlias.get(firstKey) ?? firstKey;
+    for (const key of keys) channelAlias.set(key, canonical);
+    return canonical;
+  };
+  const appendChannelText = (key: string, delta: string): void => {
+    textByChannel.set(key, (textByChannel.get(key) ?? '') + delta);
+  };
+  const finalChannelSuffix = (key: string, finalText: string): string => {
+    const accumulated = textByChannel.get(key) ?? '';
+    if (!finalText.startsWith(accumulated)) return '';
+    textByChannel.set(key, finalText);
+    return finalText.slice(accumulated.length);
+  };
 
   const hasFunctionCallArguments = (streamIndex: number | string | undefined): boolean =>
     streamIndex === undefined
@@ -408,7 +506,61 @@ export function createDecoder(sink: DecodeSink): Decoder<RawChunk> {
     return [{ type: 'tool_call_part', argumentsPart: suffix, index: streamIndex }];
   };
 
-  const push = (chunk: RawChunk): void => {
+  const hasPendingFunctionArguments = (streamIndex: number | string | undefined): boolean =>
+    streamIndex === undefined
+      ? pendingUnindexedParts.length > 0 || pendingUnindexedFinal !== undefined
+      : (pendingFunctionParts.get(streamIndex)?.length ?? 0) > 0 ||
+        pendingFunctionFinals.has(streamIndex);
+
+  const bufferFunctionArgumentsPart = (
+    streamIndex: number | string | undefined,
+    part: string,
+  ): void => {
+    if (streamIndex === undefined) {
+      pendingUnindexedParts.push(part);
+      return;
+    }
+    const parts = pendingFunctionParts.get(streamIndex) ?? [];
+    parts.push(part);
+    pendingFunctionParts.set(streamIndex, parts);
+  };
+
+  const bufferFinalFunctionArguments = (
+    streamIndex: number | string | undefined,
+    finalArguments: string,
+  ): void => {
+    if (streamIndex === undefined) {
+      pendingUnindexedFinal = finalArguments;
+      return;
+    }
+    pendingFunctionFinals.set(streamIndex, finalArguments);
+  };
+
+  const flushPendingFunctionArguments = (streamIndex: number | string | undefined): void => {
+    if (!hasPendingFunctionArguments(streamIndex)) return;
+    const parts =
+      streamIndex === undefined ? pendingUnindexedParts : pendingFunctionParts.get(streamIndex) ?? [];
+    const final =
+      streamIndex === undefined ? pendingUnindexedFinal : pendingFunctionFinals.get(streamIndex);
+    if (streamIndex === undefined) {
+      pendingUnindexedParts = [];
+      pendingUnindexedFinal = undefined;
+    } else {
+      pendingFunctionParts.delete(streamIndex);
+      pendingFunctionFinals.delete(streamIndex);
+    }
+    for (const part of parts) {
+      appendFunctionCallArguments(streamIndex, part, 'response.function_call_arguments.delta');
+      sink.onDelta({ type: 'tool_call_part', argumentsPart: part, index: streamIndex });
+    }
+    if (final !== undefined) {
+      for (const part of finalArgumentsSuffix(streamIndex, final, 'response.function_call_arguments.done')) {
+        sink.onDelta(part);
+      }
+    }
+  };
+
+  const pushEvent = (chunk: RawChunk): void => {
     const event = asRawObject(chunk);
     if (event === null) {
       return;
@@ -441,12 +593,61 @@ export function createDecoder(sink: DecodeSink): Decoder<RawChunk> {
     }
 
     switch (type) {
-      case 'response.output_text.delta':
-        sink.onDelta({ type: 'text', text: requireStringField(event, 'delta', type) });
+      case 'response.output_text.delta': {
+        const meta = { itemId: readStringField(event, 'item_id'), phase: undefined as string | undefined };
+        const outputIndex = readNumberField(event, 'output_index');
+        const indexed = outputIndex === undefined ? undefined : messageMetaByIndex.get(outputIndex);
+        meta.itemId ??= indexed?.itemId;
+        meta.phase = indexed?.phase;
+        const deltaText = requireStringField(event, 'delta', type);
+        appendChannelText(
+          channelKey(readStringField(event, 'item_id'), outputIndex, 'text'),
+          deltaText,
+        );
+        sink.onDelta({
+          type: 'text',
+          text: deltaText,
+          ...(meta.itemId === undefined && meta.phase === undefined
+            ? {}
+            : { meta: { itemId: meta.itemId, phase: meta.phase } }),
+        });
         return;
+      }
+      case 'response.output_text.done': {
+        const finalText = readStringField(event, 'text');
+        if (finalText !== undefined) {
+          const doneIndex = readNumberField(event, 'output_index');
+          const suffix = finalChannelSuffix(
+            channelKey(readStringField(event, 'item_id'), doneIndex, 'text'),
+            finalText,
+          );
+          if (suffix.length > 0) {
+            const indexed = doneIndex === undefined ? undefined : messageMetaByIndex.get(doneIndex);
+            const itemId = readStringField(event, 'item_id') ?? indexed?.itemId;
+            const phase = indexed?.phase;
+            sink.onDelta({
+              type: 'text',
+              text: suffix,
+              ...(itemId === undefined && phase === undefined
+                ? {}
+                : { meta: { itemId, phase } }),
+            });
+          }
+        }
+        return;
+      }
       case 'response.output_item.added': {
         const item = readResponseOutputItem(event['item'], `${type}.item`);
         const outputIndex = readNumberField(event, 'output_index');
+        if (item.type === 'message') {
+          if (outputIndex !== undefined) {
+            messageMetaByIndex.set(outputIndex, { itemId: item.itemId, phase: item.phase });
+          }
+          return;
+        }
+        if (item.type === 'reasoning' && outputIndex !== undefined) {
+          messageMetaByIndex.set(outputIndex, { itemId: item.itemId });
+        }
         if (item.type !== 'function_call') {
           return;
         }
@@ -458,18 +659,79 @@ export function createDecoder(sink: DecodeSink): Decoder<RawChunk> {
           name: requireFunctionCallName(item),
           arguments: item.arguments ?? null,
           _streamIndex: streamIndex,
+          ...(item.itemId === undefined && item.status === undefined
+            ? {}
+            : { extras: { itemId: item.itemId, status: item.status } }),
         });
+        flushPendingFunctionArguments(streamIndex);
         return;
       }
       case 'response.output_item.done': {
         const item = readResponseOutputItem(event['item'], `${type}.item`);
         const outputIndex = readNumberField(event, 'output_index');
         if (item.type === 'reasoning') {
-          sink.onDelta({ type: 'think', think: '', encrypted: item.encryptedContent });
+          for (const [summaryIndex, summaryPart] of item.summary.entries()) {
+            const summaryText = readStringField(summaryPart, 'text');
+            if (summaryText === undefined) continue;
+            const suffix = finalChannelSuffix(
+              channelKey(item.itemId, outputIndex, `summary:${summaryIndex}`),
+              summaryText,
+            );
+            if (suffix.length > 0) {
+              sink.onDelta({
+                type: 'think',
+                think: suffix,
+                ...(item.itemId === undefined ? {} : { meta: { itemId: item.itemId } }),
+              });
+            }
+          }
+          sink.onDelta({
+            type: 'think',
+            think: '',
+            encrypted: item.encryptedContent,
+            ...(item.itemId === undefined ? {} : { meta: { itemId: item.itemId } }),
+          });
+          return;
+        }
+        if (item.type === 'message') {
+          const finalText = item.content
+            .map((part) => readStringField(part, 'text') ?? '')
+            .join('');
+          const suffix = finalChannelSuffix(
+            channelKey(item.itemId, outputIndex, 'text'),
+            finalText,
+          );
+          if (suffix.length > 0) {
+            const indexed =
+              outputIndex === undefined ? undefined : messageMetaByIndex.get(outputIndex);
+            const itemId = item.itemId ?? indexed?.itemId;
+            const phase = item.phase ?? indexed?.phase;
+            sink.onDelta({
+              type: 'text',
+              text: suffix,
+              ...(itemId === undefined && phase === undefined
+                ? {}
+                : { meta: { itemId, phase } }),
+            });
+          }
           return;
         }
         if (item.type === 'function_call') {
           const streamIndex = responseStreamIndex(item.itemId, outputIndex);
+          if (!hasFunctionCallArguments(streamIndex)) {
+            setFunctionCallArguments(streamIndex, '');
+            sink.onDelta({
+              type: 'function',
+              id: functionCallId(item.callId),
+              name: requireFunctionCallName(item),
+              arguments: '',
+              _streamIndex: streamIndex,
+              ...(item.itemId === undefined && item.status === undefined
+                ? {}
+                : { extras: { itemId: item.itemId, status: item.status } }),
+            });
+          }
+          flushPendingFunctionArguments(streamIndex);
           if (typeof item.arguments === 'string') {
             for (const part of finalArgumentsSuffix(streamIndex, item.arguments, type)) {
               sink.onDelta(part);
@@ -485,6 +747,10 @@ export function createDecoder(sink: DecodeSink): Decoder<RawChunk> {
           readNumberField(event, 'output_index'),
         );
         const argumentsPart = requireStringField(event, 'delta', type);
+        if (!hasFunctionCallArguments(streamIndex)) {
+          bufferFunctionArgumentsPart(streamIndex, argumentsPart);
+          return;
+        }
         appendFunctionCallArguments(streamIndex, argumentsPart, type);
         sink.onDelta({ type: 'tool_call_part', argumentsPart, index: streamIndex });
         return;
@@ -495,17 +761,107 @@ export function createDecoder(sink: DecodeSink): Decoder<RawChunk> {
           readStringField(event, 'item_id'),
           readNumberField(event, 'output_index'),
         );
+        if (!hasFunctionCallArguments(streamIndex)) {
+          bufferFinalFunctionArguments(streamIndex, functionArguments);
+          return;
+        }
         for (const part of finalArgumentsSuffix(streamIndex, functionArguments, type)) {
           sink.onDelta(part);
         }
         return;
       }
-      case 'response.reasoning_summary_part.added':
-        sink.onDelta({ type: 'think', think: '' });
+      case 'response.reasoning_summary_part.added': {
+        const outputIndex = readNumberField(event, 'output_index');
+        const indexed =
+          outputIndex === undefined ? undefined : messageMetaByIndex.get(outputIndex);
+        const itemId = readStringField(event, 'item_id') ?? indexed?.itemId;
+        sink.onDelta({
+          type: 'think',
+          think: '',
+          ...(itemId === undefined ? {} : { meta: { itemId } }),
+        });
         return;
-      case 'response.reasoning_summary_text.delta':
-        sink.onDelta({ type: 'think', think: requireStringField(event, 'delta', type) });
+      }
+      case 'response.reasoning_summary_text.delta': {
+        const deltaText = requireStringField(event, 'delta', type);
+        appendChannelText(
+          channelKey(
+            readStringField(event, 'item_id'),
+            readNumberField(event, 'output_index'),
+            `summary:${readNumberField(event, 'summary_index') ?? 0}`,
+          ),
+          deltaText,
+        );
+        const summaryItemId = readStringField(event, 'item_id');
+        sink.onDelta({
+          type: 'think',
+          think: deltaText,
+          ...(summaryItemId === undefined ? {} : { meta: { itemId: summaryItemId } }),
+        });
         return;
+      }
+      case 'response.reasoning_summary_text.done': {
+        const finalText = readStringField(event, 'text');
+        if (finalText !== undefined) {
+          const suffix = finalChannelSuffix(
+            channelKey(
+              readStringField(event, 'item_id'),
+              readNumberField(event, 'output_index'),
+              `summary:${readNumberField(event, 'summary_index') ?? 0}`,
+            ),
+            finalText,
+          );
+          if (suffix.length > 0) {
+            const doneItemId = readStringField(event, 'item_id');
+            sink.onDelta({
+              type: 'think',
+              think: suffix,
+              ...(doneItemId === undefined ? {} : { meta: { itemId: doneItemId } }),
+            });
+          }
+        }
+        return;
+      }
+      case 'response.reasoning_text.delta': {
+        const deltaText = requireStringField(event, 'delta', type);
+        appendChannelText(
+          channelKey(
+            readStringField(event, 'item_id'),
+            readNumberField(event, 'output_index'),
+            'reasoning-text',
+          ),
+          deltaText,
+        );
+        const reasoningItemId = readStringField(event, 'item_id');
+        sink.onDelta({
+          type: 'think',
+          think: deltaText,
+          ...(reasoningItemId === undefined ? {} : { meta: { itemId: reasoningItemId } }),
+        });
+        return;
+      }
+      case 'response.reasoning_text.done': {
+        const finalText = readStringField(event, 'text');
+        if (finalText !== undefined) {
+          const suffix = finalChannelSuffix(
+            channelKey(
+              readStringField(event, 'item_id'),
+              readNumberField(event, 'output_index'),
+              'reasoning-text',
+            ),
+            finalText,
+          );
+          if (suffix.length > 0) {
+            const doneItemId = readStringField(event, 'item_id');
+            sink.onDelta({
+              type: 'think',
+              think: suffix,
+              ...(doneItemId === undefined ? {} : { meta: { itemId: doneItemId } }),
+            });
+          }
+        }
+        return;
+      }
       case 'response.completed':
       case 'response.incomplete': {
         const status = eventResponse === undefined ? undefined : readStringField(eventResponse, 'status');
@@ -534,5 +890,37 @@ export function createDecoder(sink: DecodeSink): Decoder<RawChunk> {
         return;
     }
   };
-  return { push, end: () => {} };
+
+  const push = (chunk: RawChunk): void => {
+    try {
+      pushEvent(chunk);
+    } catch (error) {
+      sink.onError({
+        kind: 'provider',
+        message: error instanceof Error ? error.message : String(error),
+        retryable: false,
+      });
+    }
+  };
+
+  return {
+    push,
+    end: () => {
+      const pendingIndex =
+        pendingUnindexedParts.length > 0 || pendingUnindexedFinal !== undefined
+          ? undefined
+          : (pendingFunctionParts.keys().next().value ?? pendingFunctionFinals.keys().next().value);
+      if (
+        pendingUnindexedParts.length > 0 ||
+        pendingUnindexedFinal !== undefined ||
+        pendingFunctionParts.size > 0 ||
+        pendingFunctionFinals.size > 0
+      ) {
+        failResponsesDecode(
+          'stream end',
+          `received function-call arguments for unknown stream index ${formatResponseStreamIndex(pendingIndex)}.`,
+        );
+      }
+    },
+  };
 }

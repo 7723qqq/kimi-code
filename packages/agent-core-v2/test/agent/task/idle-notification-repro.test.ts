@@ -19,7 +19,7 @@ import { waitForAssertion } from '#test/helpers/waitFor';
 
 import {
   taskServices,
-  createTestAgent,
+  openTestAgent,
   homeDirServices,
   type TestAgentContext,
 } from '../../harness';
@@ -44,8 +44,8 @@ describe('task notification → main agent (real Agent instance)', () => {
     let loop: IAgentLoopService;
     let profile: IAgentProfileService;
 
-    beforeEach(() => {
-      ctx = createTestAgent();
+    beforeEach(async () => {
+      ctx = await openTestAgent();
       background = ctx.get(IAgentTaskService);
       loop = ctx.get(IAgentLoopService);
       profile = ctx.get(IAgentProfileService);
@@ -270,8 +270,8 @@ describe('task notification → main agent (real Agent instance)', () => {
         },
       };
 
-      const main = createTestAgent(taskServices());
-      const child = createTestAgent({ generate: slowToCancelGenerate });
+      const main = await openTestAgent(taskServices());
+      const child = await openTestAgent({ generate: slowToCancelGenerate });
       try {
         const childHandle = agentScopeHandle(child, 'agent-child');
         const childLoop = child.get(IAgentLoopService);
@@ -355,7 +355,7 @@ describe('task notification → main agent (real Agent instance)', () => {
         status: 'running',
       });
 
-      ctx = createTestAgent(homeDirServices(sessionDir), taskServices());
+      ctx = await openTestAgent(homeDirServices(sessionDir), taskServices());
       background = ctx.get(IAgentTaskService) as TaskServiceTestManager;
       loop = ctx.get(IAgentLoopService);
       const profile = ctx.get(IAgentProfileService);

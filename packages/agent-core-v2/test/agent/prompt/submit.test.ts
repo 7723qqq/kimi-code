@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { IEventService } from '#/app/event/event';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 
-import { createTestAgent, type TestAgentContext } from '../../harness';
+import { openTestAgent, type TestAgentContext } from '../../harness';
 
 describe('prompt submit', () => {
   let ctx: TestAgentContext;
@@ -17,7 +17,7 @@ describe('prompt submit', () => {
   });
 
   it('submits a prompt and returns the turn id', async () => {
-    ctx = createTestAgent();
+    ctx = await openTestAgent();
     ctx.mockNextResponse({ type: 'text', text: 'hi' });
 
     const launched = await ctx.rpc.prompt({ input: [{ type: 'text', text: 'hello' }] });
@@ -26,7 +26,7 @@ describe('prompt submit', () => {
   });
 
   it('derives the session title and lastPrompt from the first prompt', async () => {
-    ctx = createTestAgent();
+    ctx = await openTestAgent();
     ctx.mockNextResponse({ type: 'text', text: 'hi' });
 
     const events: { type: string; payload?: unknown }[] = [];
@@ -52,7 +52,7 @@ describe('prompt submit', () => {
   });
 
   it('keeps a custom title and only refreshes lastPrompt on a later prompt', async () => {
-    ctx = createTestAgent();
+    ctx = await openTestAgent();
     ctx.mockNextResponse({ type: 'text', text: 'hi' });
 
     await ctx.get(ISessionMetadata).setTitle('keep-me');

@@ -1,7 +1,7 @@
 import { v4 as randomUUID } from 'uuid';
 import { produce } from 'immer';
 import type { StatusUpdate, ContentPart, QuestionRequest, ToolResult } from 'shared/legacy-sdk';
-import type { UIStreamEvent } from 'shared/types';
+import type { GoalJudgeView, UIStreamEvent } from 'shared/types';
 import { create } from 'zustand';
 
 import { toast } from '@/components/ui/sonner';
@@ -104,6 +104,7 @@ export interface ChatState {
   queue: QueuedItem[];
   pendingQuestion: QuestionRequest | null;
   planMode: boolean;
+  goalJudge: GoalJudgeView | null;
 
   sendMessage: (text: string) => void;
   retryLastMessage: () => void;
@@ -236,6 +237,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   queue: [],
   pendingQuestion: null,
   planMode: false,
+  goalJudge: null,
 
   sendMessage: (text) => {
     const { draftMedia, isStreaming } = get();
@@ -360,6 +362,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       queue: [],
       pendingQuestion: null,
       planMode: false,
+      goalJudge: null,
     });
     useApprovalStore.getState().clearRequests();
 
@@ -415,6 +418,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       queue: [],
       pendingQuestion: null,
       planMode: false,
+      goalJudge: null,
     });
     useApprovalStore.getState().clearRequests();
   },

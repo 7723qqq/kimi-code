@@ -71,7 +71,7 @@ function FileItem({ file, onRevert, onKeep, onViewDiff, disabled, isStreaming }:
               <IconGitCompare className="size-3" />
             </Button>
           </TooltipTrigger>
-          <TooltipContent>View Changes</TooltipContent>
+          <TooltipContent>{t('fileChanges.viewChanges')}</TooltipContent>
         </Tooltip>
         {!isStreaming && (
           <>
@@ -87,7 +87,7 @@ function FileItem({ file, onRevert, onKeep, onViewDiff, disabled, isStreaming }:
                   <IconArrowBackUp className="size-3" />
                 </Button>
               </TooltipTrigger>
-              <TooltipContent>Undo Changes</TooltipContent>
+              <TooltipContent>{t('fileChanges.undoChanges')}</TooltipContent>
             </Tooltip>
             <Tooltip>
               <TooltipTrigger asChild>
@@ -101,7 +101,7 @@ function FileItem({ file, onRevert, onKeep, onViewDiff, disabled, isStreaming }:
                   <IconCheck className="size-3" />
                 </Button>
               </TooltipTrigger>
-              <TooltipContent>Keep Changes</TooltipContent>
+              <TooltipContent>{t('fileChanges.keepChanges')}</TooltipContent>
             </Tooltip>
           </>
         )}
@@ -130,7 +130,9 @@ export function FileChangesPanel({ changes }: FileChangesPanelProps) {
       await bridge.revertFiles(filePath);
     } catch (error) {
       toast.error(
-        `Unable to undo changes: ${error instanceof Error ? error.message : String(error)}`,
+        t('fileChanges.unableToUndo', {
+          detail: error instanceof Error ? error.message : String(error),
+        }),
       );
     } finally {
       setLoading(false);
@@ -143,7 +145,9 @@ export function FileChangesPanel({ changes }: FileChangesPanelProps) {
       await bridge.keepChanges(filePath);
     } catch (error) {
       toast.error(
-        `Unable to keep changes: ${error instanceof Error ? error.message : String(error)}`,
+        t('fileChanges.unableToKeep', {
+          detail: error instanceof Error ? error.message : String(error),
+        }),
       );
     } finally {
       setLoading(false);
@@ -185,7 +189,7 @@ export function FileChangesPanel({ changes }: FileChangesPanelProps) {
 
   if (changes.length === 0) {
     return (
-      <div className="px-2.5 py-3 text-xs text-muted-foreground text-center">No file changes</div>
+      <div className="px-2.5 py-3 text-xs text-muted-foreground text-center">{t('fileChanges.noFileChanges')}</div>
     );
   }
 
@@ -194,7 +198,9 @@ export function FileChangesPanel({ changes }: FileChangesPanelProps) {
       <div className="flex items-center justify-between px-2.5 py-1.5 text-xs bg-muted/30">
         <div className="flex items-center gap-2">
           <span className="text-muted-foreground">
-            {changes.length} file{changes.length !== 1 ? 's' : ''}
+            {t(changes.length === 1 ? 'fileChanges.fileCount' : 'fileChanges.filesCount', {
+              count: changes.length,
+            })}
           </span>
           <div className="flex items-center gap-1 text-[10px] tabular-nums">
             <span className="text-green-600 dark:text-green-400">+{stats.additions}</span>
@@ -241,7 +247,7 @@ export function FileChangesPanel({ changes }: FileChangesPanelProps) {
                   }}
                   disabled={loading}
                 >
-                  Keep All
+                  {t('fileChanges.keepAll')}
                 </Button>
                 <Button
                   variant="secondary"
@@ -261,7 +267,7 @@ export function FileChangesPanel({ changes }: FileChangesPanelProps) {
                   onClick={() => setConfirmingUndoAll(true)}
                   disabled={loading}
                 >
-                  Undo All
+                  {t('fileChanges.undoAll')}
                 </Button>
               </>
             )}

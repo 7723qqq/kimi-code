@@ -61,7 +61,7 @@ onMounted(() => {
       <div v-if="session" class="usage-dialog__card">
         <h4>{{ t('settings.toolsDialogs.usageSessionContext') }}</h4>
         <div class="usage-dialog__kv">
-          <span>Context</span>
+          <span>{{ t('settings.toolsDialogs.usageContext') }}</span>
           <strong>
             {{ formatTokens(session.usage.contextTokens) }}
             <template v-if="session.usage.contextLimit > 0">
@@ -70,11 +70,11 @@ onMounted(() => {
           </strong>
         </div>
         <div class="usage-dialog__kv">
-          <span>Input / Output</span>
+          <span>{{ t('settings.toolsDialogs.usageInputOutput') }}</span>
           <strong>{{ formatTokens(session.usage.inputTokens) }} / {{ formatTokens(session.usage.outputTokens) }}</strong>
         </div>
         <div class="usage-dialog__kv">
-          <span>Turns</span>
+          <span>{{ t('settings.toolsDialogs.usageTurns') }}</span>
           <strong>{{ session.usage.turnCount }}</strong>
         </div>
       </div>
@@ -102,7 +102,7 @@ onMounted(() => {
           </div>
           <div v-if="quota.quota.usages.monthTotal" class="usage-dialog__bar-row">
             <div class="usage-dialog__kv">
-              <span>Monthly</span>
+              <span>{{ t('settings.toolsDialogs.usageMonthly') }}</span>
               <strong>{{ pct(quota.quota.usages.monthTotal.usedRatio) }}%</strong>
             </div>
             <ProgressBar :value="pct(quota.quota.usages.monthTotal.usedRatio)" />

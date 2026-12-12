@@ -1,5 +1,6 @@
 import { detectFileType, sniffImageDimensions } from '#/agent/media/file-type';
 import {
+  IMAGE_BYTE_BUDGET,
   MAX_IMAGE_DECODE_BYTES,
   compressImageForModel,
   cropImageForModel,
@@ -286,22 +287,22 @@ export async function executeMediaRead(
       };
     }
 
-    if (
-      fileType.kind === 'image' &&
-      args.region === undefined &&
-      args.full_resolution === true &&
-      stat.size > inlineImageByteBudget
-    ) {
-      return {
-        isError: true,
-        output: buildFullResolutionLimitError(args.path, stat.size, inlineImageByteBudget),
-      };
-    }
-
     const imageDeliveryLimits = {
       readByteBudget: resolveReadImageByteBudget(),
       maxEdge: resolveMaxImageEdgePx(),
     };
+    const fullResolutionByteLimit = Math.max(IMAGE_BYTE_BUDGET, imageDeliveryLimits.readByteBudget);
+    if (
+      fileType.kind === 'image' &&
+      args.region === undefined &&
+      args.full_resolution === true &&
+      stat.size > fullResolutionByteLimit
+    ) {
+      return {
+        isError: true,
+        output: buildFullResolutionLimitError(args.path, stat.size, fullResolutionByteLimit),
+      };
+    }
     if (
       fileType.kind === 'image' &&
       args.region === undefined &&
@@ -356,10 +357,10 @@ export async function executeMediaRead(
         };
         dimensions = { width: outcome.originalWidth, height: outcome.originalHeight };
       } else if (args.full_resolution === true) {
-        if (data.length > inlineImageByteBudget) {
+        if (data.length > fullResolutionByteLimit) {
           return {
             isError: true,
-            output: buildFullResolutionLimitError(args.path, data.length, inlineImageByteBudget),
+            output: buildFullResolutionLimitError(args.path, data.length, fullResolutionByteLimit),
           };
         }
         const base64 = data.toString('base64');

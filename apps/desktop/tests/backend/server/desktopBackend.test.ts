@@ -3,7 +3,11 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { startDesktopBackend, type DesktopBackend } from '../../../src/backend/desktopBackend';
+import {
+  resolveDesktopPluginNodeRunner,
+  startDesktopBackend,
+  type DesktopBackend,
+} from '../../../src/backend/desktopBackend';
 
 describe('desktop Bun backend', () => {
   let home: string;
@@ -34,4 +38,45 @@ describe('desktop Bun backend', () => {
     expect(body.code).toBe(0);
     expect(body.data).toBeDefined();
   }, 30_000);
+
+  it('resolves the plugin node fallback runner for dev entry, compiled binary, and Electron', () => {
+    expect(
+      resolveDesktopPluginNodeRunner({
+        execPath: 'bun.exe',
+        argv: ['bun.exe', 'D:/kimi/kimi-code/apps/desktop/src/backend/entry.ts'],
+        execArgv: ['--smol'],
+      }),
+    ).toEqual({
+      command: 'bun.exe',
+      args: ['--smol', 'D:/kimi/kimi-code/apps/desktop/src/backend/entry.ts', '__plugin_run_node'],
+    });
+
+    expect(
+      resolveDesktopPluginNodeRunner({
+        execPath: 'C:/Program Files/Kimi/kimi-desktop-backend.exe',
+        argv: ['kimi-desktop-backend.exe', 'B:/~BUN/root/entry.js'],
+      }),
+    ).toEqual({
+      command: 'C:/Program Files/Kimi/kimi-desktop-backend.exe',
+      args: ['__plugin_run_node'],
+    });
+
+    expect(
+      resolveDesktopPluginNodeRunner({
+        execPath: '/usr/local/bin/kimi-desktop-backend',
+        argv: ['kimi-desktop-backend', '/$bunfs/root/entry.js'],
+      }),
+    ).toEqual({
+      command: '/usr/local/bin/kimi-desktop-backend',
+      args: ['__plugin_run_node'],
+    });
+
+    expect(
+      resolveDesktopPluginNodeRunner({
+        execPath: '/Applications/Kimi.app/Contents/MacOS/Kimi',
+        argv: ['Kimi', 'main.js'],
+        electronVersion: '35.0.0',
+      }),
+    ).toBeUndefined();
+  });
 });

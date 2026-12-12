@@ -36,7 +36,7 @@ import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryServi
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IEventBus } from '#/app/event/eventBus';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import { IHostProcessService } from '#/os/interface/hostProcess';
+import type { IHostProcessService } from '#/os/interface/hostProcess';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import {
   type ExecutableTool,
@@ -52,7 +52,8 @@ import { registerLogServices } from '../../_base/log/stubs';
 import { stubBootstrap } from '../../app/bootstrap/stubs';
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
 import {
-  createTestAgent,
+  openTestAgent,
+  type TestAgentContext,
   execEnvServices,
   permissionRulesServices,
   telemetryServices,
@@ -1227,7 +1228,7 @@ describe('AgentToolDedupeService', () => {
       };
     }
 
-    async function launchedTurn(ctx: ReturnType<typeof createTestAgent>): Promise<Turn> {
+    async function launchedTurn(ctx: TestAgentContext): Promise<Turn> {
   const loop = ctx.get(IAgentLoopService);
   const promptId = loop.snapshot().activePromptId;
   if (promptId === undefined) throw new Error('no active prompt');
@@ -1236,21 +1237,21 @@ describe('AgentToolDedupeService', () => {
   return turn;
 }
 
-function rejectedBashAgent(
+async function rejectedBashAgent(
       records: TelemetryRecord[],
       maxStepsPerTurn?: number,
-    ): {
-      readonly ctx: ReturnType<typeof createTestAgent>;
+    ): Promise<{
+      readonly ctx: TestAgentContext;
       readonly exec: ReturnType<typeof mock>;
-    } {
+    }> {
       const exec = mock<IHostProcessService['spawn']>().mockRejectedValue(
         new Error('Bash should not execute'),
       );
       const previousRepeatBreaker = process.env[REPEAT_BREAKER_ENV];
       process.env[REPEAT_BREAKER_ENV] = '1';
-      let ctx: ReturnType<typeof createTestAgent>;
+      let ctx: TestAgentContext;
       try {
-        ctx = createTestAgent(
+        ctx = await openTestAgent(
           telemetryServices(recordingTelemetry(records)),
           permissionRulesServices([{ decision: 'deny', scope: 'user', pattern: 'Bash' }]),
           execEnvServices({
@@ -1271,7 +1272,7 @@ function rejectedBashAgent(
 
     it('force-stops a turn that keeps re-issuing the same validation-rejected call', async () => {
       const records: TelemetryRecord[] = [];
-      const { ctx, exec } = rejectedBashAgent(records);
+      const { ctx, exec } = await rejectedBashAgent(records);
 
       for (let i = 0; i < 12; i += 1) {
         ctx.mockNextResponse(rejectedBashCallWithId(`call_bad_${String(i)}`));
@@ -1315,7 +1316,7 @@ function rejectedBashAgent(
 
     it('vetoes a tool call issued during the handoff step and still ends the turn', async () => {
       const records: TelemetryRecord[] = [];
-      const { ctx, exec } = rejectedBashAgent(records);
+      const { ctx, exec } = await rejectedBashAgent(records);
 
       for (let i = 0; i < 13; i += 1) {
         ctx.mockNextResponse(rejectedBashCallWithId(`call_bad_${String(i)}`));
@@ -1345,7 +1346,7 @@ function rejectedBashAgent(
 
     it('runs the handoff step even when the force stop lands on the step cap', async () => {
       const records: TelemetryRecord[] = [];
-      const { ctx, exec } = rejectedBashAgent(records, 12);
+      const { ctx, exec } = await rejectedBashAgent(records, 12);
 
       for (let i = 0; i < 12; i += 1) {
         ctx.mockNextResponse(rejectedBashCallWithId(`call_bad_${String(i)}`));
@@ -1367,7 +1368,7 @@ function rejectedBashAgent(
 
     it('still enforces the step cap for ordinary steps', async () => {
       const records: TelemetryRecord[] = [];
-      const { ctx, exec } = rejectedBashAgent(records, 12);
+      const { ctx, exec } = await rejectedBashAgent(records, 12);
 
       for (let i = 0; i < 12; i += 1) {
         ctx.mockNextResponse(varyingBashCallWithId(`call_mal_${String(i)}`, i));
@@ -1385,7 +1386,7 @@ function rejectedBashAgent(
 
     it('does not force-stop when the rejected argument text keeps changing', async () => {
       const records: TelemetryRecord[] = [];
-      const { ctx, exec } = rejectedBashAgent(records);
+      const { ctx, exec } = await rejectedBashAgent(records);
 
       for (let i = 0; i < 12; i += 1) {
         ctx.mockNextResponse(varyingBashCallWithId(`call_mal_${String(i)}`, i));

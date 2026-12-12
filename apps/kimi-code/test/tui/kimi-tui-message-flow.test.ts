@@ -14001,7 +14001,7 @@ capabilities = ["image_in", "video_in"]
     expect(session.setThinking).not.toHaveBeenCalled();
   });
 
-  it('does not write config when re-confirming the current effort in the picker', async () => {
+  it('does not write config when re-confirming the effort the config already holds', async () => {
     const session = makeSession({
       getStatus: mock(async () => ({
         model: 'k2',
@@ -14028,7 +14028,7 @@ capabilities = ["image_in", "video_in"]
           },
         },
         defaultModel: 'k2',
-        thinking: { enabled: true },
+        thinking: { enabled: true, effort: 'high' },
       })),
       setConfig,
     });
@@ -14047,7 +14047,7 @@ capabilities = ["image_in", "video_in"]
     expect(session.setThinking).not.toHaveBeenCalled();
   });
 
-  it('persists only the model when a switch keeps the same effort', async () => {
+  it('persists the effort together with the model when a switch keeps the same effort', async () => {
     let switched = false;
     const session = makeSession({
       getStatus: mock(async () => ({
@@ -14102,9 +14102,158 @@ capabilities = ["image_in", "video_in"]
     await waitForAssertion(() => {
       expect(setConfig).toHaveBeenCalledWith({
         defaultModel: 'turbo',
-        thinking: { enabled: true },
+        thinking: { enabled: true, effort: 'high' },
       });
     });
+  });
+
+  it('persists max when the model default effort is max', async () => {
+    let switched = false;
+    const session = makeSession({
+      getStatus: jest.fn(async () => ({
+        model: 'k2',
+        thinkingEffort: switched ? 'max' : 'high',
+        permission: 'manual',
+        planMode: false,
+        contextTokens: 0,
+        maxContextTokens: 100,
+        contextUsage: 0,
+      })),
+      setThinking: jest.fn(async () => {
+        switched = true;
+      }),
+    });
+    const setConfig = jest.fn(async () => ({ providers: {} }));
+    const { driver } = await makeDriver(session, {
+      getConfig: jest.fn(async () => ({
+        models: {
+          k2: {
+            provider: 'managed:kimi-code',
+            model: 'kimi-k2',
+            maxContextSize: 100,
+            displayName: 'Kimi K2',
+            capabilities: ['thinking'],
+            supportEfforts: ['low', 'high', 'max'],
+            defaultEffort: 'max',
+          },
+        },
+        defaultModel: 'k2',
+        thinking: { enabled: true, effort: 'high' },
+      })),
+      setConfig,
+    });
+
+    driver.handleUserInput('/effort max');
+
+    await waitForAssertion(() => {
+      expect(session.setThinking).toHaveBeenCalledWith('max');
+    });
+    await waitForAssertion(() => {
+      expect(setConfig).toHaveBeenCalledWith({
+        defaultModel: 'k2',
+        thinking: { enabled: true, effort: 'max' },
+      });
+    });
+    expect(driver.state.appState.thinkingEffort).toBe('max');
+  });
+
+  it('persists the model default for a pick above it on a Kimi subscription model while the session keeps the pick', async () => {
+    let switched = false;
+    const session = makeSession({
+      getStatus: jest.fn(async () => ({
+        model: 'k2',
+        thinkingEffort: switched ? 'max' : 'low',
+        permission: 'manual',
+        planMode: false,
+        contextTokens: 0,
+        maxContextTokens: 100,
+        contextUsage: 0,
+      })),
+      setThinking: jest.fn(async () => {
+        switched = true;
+      }),
+    });
+    const setConfig = jest.fn(async () => ({ providers: {} }));
+    const { driver } = await makeDriver(session, {
+      getConfig: jest.fn(async () => ({
+        models: {
+          k2: {
+            provider: 'managed:kimi-code',
+            model: 'kimi-k2',
+            maxContextSize: 100,
+            displayName: 'Kimi K2',
+            capabilities: ['thinking'],
+            supportEfforts: ['low', 'high', 'max'],
+            defaultEffort: 'high',
+          },
+        },
+        defaultModel: 'k2',
+        thinking: { enabled: true, effort: 'low' },
+      })),
+      setConfig,
+    });
+
+    driver.handleUserInput('/effort max');
+
+    await waitForAssertion(() => {
+      expect(session.setThinking).toHaveBeenCalledWith('max');
+    });
+    await waitForAssertion(() => {
+      expect(setConfig).toHaveBeenCalledWith({
+        defaultModel: 'k2',
+        thinking: { enabled: true, effort: 'high' },
+      });
+    });
+    expect(driver.state.appState.thinkingEffort).toBe('max');
+  });
+
+  it('persists an xhigh pick as picked for a Claude model via the profile inference', async () => {
+    let switched = false;
+    const session = makeSession({
+      getStatus: jest.fn(async () => ({
+        model: 'opus',
+        thinkingEffort: switched ? 'xhigh' : 'high',
+        permission: 'manual',
+        planMode: false,
+        contextTokens: 0,
+        maxContextTokens: 100,
+        contextUsage: 0,
+      })),
+      setThinking: jest.fn(async () => {
+        switched = true;
+      }),
+    });
+    const setConfig = jest.fn(async () => ({ providers: {} }));
+    const { driver } = await makeDriver(session, {
+      getConfig: jest.fn(async () => ({
+        providers: {
+          compatible: { type: 'anthropic', apiKey: 'test-key' },
+        },
+        models: {
+          opus: {
+            provider: 'compatible',
+            model: 'claude-opus-4-7',
+            maxContextSize: 100,
+          },
+        },
+        defaultModel: 'opus',
+        thinking: { enabled: true, effort: 'high' },
+      })),
+      setConfig,
+    });
+
+    driver.handleUserInput('/effort xhigh');
+
+    await waitForAssertion(() => {
+      expect(session.setThinking).toHaveBeenCalledWith('xhigh');
+    });
+    await waitForAssertion(() => {
+      expect(setConfig).toHaveBeenCalledWith({
+        defaultModel: 'opus',
+        thinking: { enabled: true, effort: 'xhigh' },
+      });
+    });
+    expect(driver.state.appState.thinkingEffort).toBe('xhigh');
   });
 
   it('refreshes only OAuth provider models before opening /model picker', async () => {
@@ -15451,6 +15600,9 @@ describe('footer ctrl+o hint', () => {
     driver.toggleToolOutputExpansion();
     expect(renderFooterLine1(driver)).not.toContain('ctrl+o');
   });
+
+
+
 });
 
 describe('KimiTUI session rating survey', () => {
@@ -16435,6 +16587,52 @@ describe('activity bar turn time', () => {
       driver.state.transcriptContainer.clear();
     }
   });
+
+  it.each(['fullscreen', 'regular'] as const)(
+    'shows the finished turn summary again after /sessions closes, even if the session was named while it was open (%s)',
+    async (tuiMode) => {
+      const clock = installGlobalClock();
+      const { driver } = await makeActivityDriver(tuiMode);
+      try {
+        driver.handleUserInput('hello');
+        driver.sessionEventHandler.handleEvent(
+          { type: 'turn.started', agentId: 'main', turnId: 1, origin: { kind: 'user' } } as Event,
+          () => {},
+        );
+        await advanceClockAsync(clock, 3_000);
+        driver.sessionEventHandler.handleEvent(
+          { type: 'assistant.delta', agentId: 'main', turnId: 1, delta: 'Done.' } as Event,
+          () => {},
+        );
+        driver.sessionEventHandler.handleEvent(
+          { type: 'turn.ended', agentId: 'main', turnId: 1, reason: 'completed' } as Event,
+          () => {},
+        );
+        const doneAt = new Date(clock.now()).toLocaleTimeString('en-US', {
+          hour: 'numeric',
+          minute: '2-digit',
+          hour12: true,
+        });
+        expect(activityRows(driver)).toEqual(['', `Worked for 3s · done ${doneAt}`]);
+
+        await (driver as unknown as { showSessionPicker(): Promise<void> }).showSessionPicker();
+        driver.sessionEventHandler.handleEvent(
+          { type: 'session.meta.updated', agentId: 'main', title: 'Parser walkthrough' } as Event,
+          () => {},
+        );
+        const picker = (driver.state.editorContainer.children[0] ??
+          (driver as unknown as { dialogController: { sessionPickerComponent?: { handleInput(data: string): void } } })
+            .dialogController.sessionPickerComponent) as { handleInput(data: string): void };
+        picker.handleInput('\u001B');
+
+        expect(driver.state.activeDialog).toBeNull();
+        expect(activityRows(driver)).toEqual(['', `Worked for 3s · done ${doneAt}`]);
+      } finally {
+        restoreGlobalClock();
+        driver.state.transcriptContainer.clear();
+      }
+    },
+  );
 
   it.each(['cancelled', 'failed', 'blocked'] as const)(
     'sums up no turn that ended %s',

@@ -5,6 +5,7 @@ import type { IProviderCatalogService } from '#/provider-catalog/providerCatalog
 export interface ThinkingConfig {
   enabled?: boolean;
   effort?: string;
+  persistent?: boolean;
   forcedEffort?: string;
   keep?: string;
 }

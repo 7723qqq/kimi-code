@@ -89,13 +89,13 @@ describe('AgentModeMutexService', () => {
     planEnter = mock(async () => {
       state.set(planKey, { active: true, id: 'plan_1' });
     });
-    planExit = mock(() => {
+    planExit = mock(async () => {
       state.set(planKey, { active: false });
     });
     specEnter = mock(async () => {
       state.set(specKey, { active: true, id: 'spec_1' });
     });
-    specExit = mock(() => {
+    specExit = mock(async () => {
       state.set(specKey, { active: false });
     });
     swarmEnter = mock(() => {
@@ -114,14 +114,14 @@ describe('AgentModeMutexService', () => {
       towerActive = true;
       return { entered: true } as const;
     });
-    towerExit = mock(async () => {
+    towerExit = mock(() => {
       towerActive = false;
     });
     superAgentEnter = mock(async () => {
       superAgentActive = true;
       return { entered: true } as const;
     });
-    superAgentExit = mock(async () => {
+    superAgentExit = mock(() => {
       superAgentActive = false;
     });
 
@@ -494,6 +494,20 @@ describe('AgentModeMutexService', () => {
     goalStatus = 'paused';
     publish(new TowerModeEnter({ agentId: 'test-agent' }));
     expect(goalPause).not.toHaveBeenCalled();
+  });
+
+  it('restore path: beforeTowerEnter pauses the goal and evicts conflicting modes when tower is active', async () => {
+    towerActive = true;
+    swarmActive = true;
+    goalStatus = 'active';
+    state.set(planKey, { active: true, id: 'plan_1' });
+
+    await mutex.beforeTowerEnter();
+
+    expect(planExit).toHaveBeenCalledTimes(1);
+    expect(swarmExit).toHaveBeenCalledTimes(1);
+    expect(goalPause).toHaveBeenCalledTimes(1);
+    expect(towerExit).not.toHaveBeenCalled();
   });
 
   it('goal activation exits an active tower mode with the mode-mutex reason', () => {

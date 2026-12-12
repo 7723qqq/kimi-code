@@ -8,6 +8,7 @@ import { encodeWorkDirKey } from '@moonshot-ai/agent-core-v2/_base/utils/workdir
 
 import { type RunningServer, startServer } from '../src/start';
 import { authHeaders } from './helpers/auth';
+import { settleSessionIndexReadModel } from './helpers/readModel';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 import { setEnv, restoreEnvs } from './helpers/stubs';
 import { waitForAssertion, waitUntil } from './helpers/waitFor';
@@ -62,11 +63,12 @@ describe('server-v2 /api/v1/workspaces', () => {
 
   afterAll(async () => {
     if (server !== undefined) {
+      await settleSessionIndexReadModel(server);
       await server.close();
       server = undefined;
     }
     if (home !== undefined) {
-      await rm(home, { recursive: true, force: true });
+      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
       home = undefined;
     }
   });

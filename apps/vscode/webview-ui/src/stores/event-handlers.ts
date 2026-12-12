@@ -11,7 +11,7 @@ import type {
   RunResult,
   QuestionRequest,
 } from 'shared/legacy-sdk';
-import type { UIStreamEvent, StreamError } from 'shared/types';
+import type { GoalJudgeView, UIStreamEvent, StreamError } from 'shared/types';
 
 import { toast } from '@/components/ui/sonner';
 import { t } from '@/i18n';
@@ -618,6 +618,17 @@ const eventHandlers: Record<string, EventHandler> = {
     if (last) {
       last.status = draft.lastStatus;
     }
+  },
+
+  GoalJudge: (draft, payload: GoalJudgeView) => {
+    if (payload.phase === 'started') {
+      draft.goalJudge = payload;
+      return;
+    }
+    draft.goalJudge =
+      payload.mode === 'checkin' && payload.ok === false && payload.impossible !== true
+        ? payload
+        : null;
   },
 
   SteerInput: (draft, payload: { user_input: string | ContentPart[] }) => {

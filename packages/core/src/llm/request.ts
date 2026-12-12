@@ -11,6 +11,7 @@ export interface ModelCapability {
   readonly audio_in?: boolean;
   readonly thinking?: boolean;
   readonly tool_use?: boolean;
+  readonly pdf_in?: boolean;
   readonly dynamically_loaded_tools?: boolean;
 }
 
@@ -135,6 +136,11 @@ export interface LlmEndpoint {
 
 export function modelKey(model: LlmModelSpec, endpoint: LlmEndpoint | undefined): string {
   return endpoint?.baseUrl === undefined ? model.name : `${endpoint.baseUrl}#${model.name}`;
+}
+
+export function passthroughKey(model: LlmModelSpec, endpoint: LlmEndpoint | undefined): string {
+  const baseUrl = (endpoint?.baseUrl ?? endpoint?.defaultBaseUrl)?.replace(/\/+$/, '');
+  return baseUrl === undefined || baseUrl === '' ? model.name : `${baseUrl}#${model.name}`;
 }
 
 export interface LlmProtocolBinding<TOptions = any> {

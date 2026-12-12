@@ -147,6 +147,21 @@ describe('projector tool-exchange normalization', () => {
     ]);
   });
 
+  it('propagates a failed tool result as attributes.isError on the wire message', () => {
+    const failed = project([
+      user('go'),
+      assistant('', ['c1']),
+      { ...toolResult('c1', 'boom'), isError: true },
+    ]);
+    const failedTool = failed.at(-1);
+    expect(failedTool).toMatchObject({ role: 'tool', attributes: { isError: true } });
+
+    const succeeded = project([user('go'), assistant('', ['c1']), toolResult('c1', 'one')]);
+    const okTool = succeeded.at(-1);
+    expect(okTool?.role).toBe('tool');
+    expect((okTool as { attributes?: unknown } | undefined)?.attributes).toBeUndefined();
+  });
+
   it('synthesizes a result for a trailing unanswered call', () => {
     const projected = project([user('go'), assistant('', ['c1', 'c2']), toolResult('c1', 'one')]);
     expect(shape([user('go'), assistant('', ['c1', 'c2']), toolResult('c1', 'one')])).toEqual([

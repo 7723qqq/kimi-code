@@ -15,7 +15,7 @@ import { convertToolResultToPlainText } from '../tool-result-text';
 import type { ResponsesInputContentItem, ResponsesInputItem } from './contract';
 import { asRawObject } from './decode';
 import { openAIResponsesModelLegality } from './legalize';
-import type { OpenAIResponsesOptions } from './index';
+import { applyOpenAIResponsesBetaParams, type OpenAIResponsesBetaOptions } from './beta';
 
 export type NativePart = ResponsesInputContentItem;
 
@@ -67,7 +67,7 @@ function mapAudioUrlToInputItem(url: string): NativePart | null {
 
 function contentPartsToInputItems(
   parts: readonly ContentPart[],
-  detail: 'auto' | undefined,
+  detail?: 'auto',
 ): NativePart[] {
   const items: NativePart[] = [];
   for (const part of parts) {
@@ -109,32 +109,76 @@ function contentPartsToOutputItems(parts: readonly ContentPart[]): NativePart[] 
   return items;
 }
 
-const OPENAI_RESPONSES_DEVELOPER_ROLE_MODELS = new Set([
+import type { OpenAIResponsesOptions } from './index';
+
+const OPENAI_RESPONSES_DEVELOPER_ROLE_FAMILIES = [
   'gpt-4.1',
-  'gpt-4.1-mini',
-  'gpt-4.1-nano',
-  'gpt-5-codex',
+  'gpt-5',
+  'gpt-6',
   'o1',
-  'o1-mini',
-  'o1-pro',
   'o3',
-  'o3-mini',
-  'o3-pro',
   'o4-mini',
-]);
+] as const;
 
 function usesOpenAIResponsesDeveloperRole(modelName: string): boolean {
-  const normalized = modelName.toLowerCase();
-  if (OPENAI_RESPONSES_DEVELOPER_ROLE_MODELS.has(normalized)) return true;
-  for (const cataloguedModel of OPENAI_RESPONSES_DEVELOPER_ROLE_MODELS) {
-    if (normalized.startsWith(cataloguedModel + '-')) return true;
-  }
-  return false;
+  const normalized = modelName.toLowerCase().split('/').at(-1) ?? modelName.toLowerCase();
+  return OPENAI_RESPONSES_DEVELOPER_ROLE_FAMILIES.some(
+    (family) =>
+      normalized === family ||
+      normalized.startsWith(`${family}-`) ||
+      normalized.startsWith(`${family}.`),
+  );
 }
 
 type OpenAIResponsesModule = LlmModule<OpenAIResponsesOptions>;
 
-function lowerMessage(message: Message, module: OpenAIResponsesModule): NativeMessage[] {
+function partMetaString(part: ContentPart, key: string): string | undefined {
+  const value = (part as { readonly meta?: Record<string, unknown> }).meta?.[key];
+  return typeof value === 'string' && value.length > 0 ? value : undefined;
+}
+
+function rejectsPendingCommentary(module: OpenAIResponsesModule): boolean {
+  return (
+    module.model.spec.provider === 'meta' || /(?:^|\/)muse-/i.test(module.model.spec.name)
+  );
+}
+
+interface AssistantPartGroup {
+  readonly itemId?: string;
+  readonly phase?: string;
+  readonly parts: ContentPart[];
+}
+
+function groupAssistantParts(
+  parts: readonly ContentPart[],
+  module: OpenAIResponsesModule,
+  minToolBlock: number | undefined,
+): AssistantPartGroup[] {
+  const groups: AssistantPartGroup[] = [];
+  const stripPhase = rejectsPendingCommentary(module);
+  for (const part of parts) {
+    let phase = partMetaString(part, 'phase');
+    if (
+      stripPhase &&
+      phase === 'commentary' &&
+      part.blockIndex !== undefined &&
+      minToolBlock !== undefined &&
+      part.blockIndex > minToolBlock
+    ) {
+      phase = undefined;
+    }
+    const itemId = partMetaString(part, 'itemId');
+    const last = groups.at(-1);
+    if (last !== undefined && last.itemId === itemId && last.phase === phase) {
+      last.parts.push(part);
+    } else {
+      groups.push({ itemId, phase, parts: [part] });
+    }
+  }
+  return groups;
+}
+
+export function lowerMessage(message: Message, module: OpenAIResponsesModule): NativeMessage[] {
   if (message.role === 'tool') {
     return [
       {
@@ -142,7 +186,7 @@ function lowerMessage(message: Message, module: OpenAIResponsesModule): NativeMe
         output:
           module.options?.toolMessageConversion === 'extract_text'
             ? convertToolResultToPlainText(message)
-            : contentPartsToInputItems(message.content, undefined),
+            : contentPartsToInputItems(message.content),
         type: 'function_call_output',
       },
     ];
@@ -156,15 +200,28 @@ function lowerMessage(message: Message, module: OpenAIResponsesModule): NativeMe
 
   if (message.content.length > 0) {
     const pendingParts: ContentPart[] = [];
+    let minToolBlock: number | undefined;
+    if (message.role === 'assistant') {
+      for (const toolCall of message.toolCalls) {
+        if (toolCall.blockIndex === undefined) continue;
+        minToolBlock =
+          minToolBlock === undefined ? toolCall.blockIndex : Math.min(minToolBlock, toolCall.blockIndex);
+      }
+    }
 
     const flushPendingParts = (): void => {
       if (pendingParts.length === 0) return;
       if (role === 'assistant') {
-        result.push({
-          content: contentPartsToOutputItems(pendingParts),
-          role,
-          type: 'message',
-        });
+        for (const group of groupAssistantParts(pendingParts, module, minToolBlock)) {
+          result.push({
+            content: contentPartsToOutputItems(group.parts),
+            role,
+            type: 'message',
+            status: 'completed',
+            ...(group.itemId === undefined ? {} : { id: group.itemId }),
+            ...(group.phase === undefined ? {} : { phase: group.phase }),
+          });
+        }
       } else {
         result.push({
           content: contentPartsToInputItems(pendingParts, 'auto'),
@@ -182,23 +239,43 @@ function lowerMessage(message: Message, module: OpenAIResponsesModule): NativeMe
       if (part === undefined) break;
       if (part.type === 'think') {
         flushPendingParts();
-        const encryptedValue = part.encrypted;
-        const summaries: { type: 'summary_text'; text: string }[] = [
-          { type: 'summary_text', text: part.think },
-        ];
+        const groupItemId = partMetaString(part, 'itemId');
+        let encryptedValue = part.encrypted;
+        const summaries: { type: 'summary_text'; text: string }[] = [];
+        if (part.think.length > 0) summaries.push({ type: 'summary_text', text: part.think });
         i += 1;
         while (i < n) {
           const nextPart = message.content[i];
           if (nextPart === undefined) break;
           if (nextPart.type !== 'think') break;
-          if (nextPart.encrypted !== encryptedValue) break;
-          summaries.push({ type: 'summary_text', text: nextPart.think });
+          const nextItemId = partMetaString(nextPart, 'itemId');
+          if (
+            nextItemId === undefined &&
+            nextPart.think.length === 0 &&
+            nextPart.encrypted === undefined
+          ) {
+            i += 1;
+            continue;
+          }
+          const sameGroup =
+            groupItemId !== undefined
+              ? nextItemId === groupItemId
+              : nextItemId === undefined && nextPart.encrypted === encryptedValue;
+          if (!sameGroup) break;
+          if (encryptedValue === undefined && nextPart.encrypted !== undefined) {
+            encryptedValue = nextPart.encrypted;
+          }
+          if (nextPart.think.length > 0) {
+            summaries.push({ type: 'summary_text', text: nextPart.think });
+          }
           i += 1;
         }
+        if (summaries.length === 0 && encryptedValue === undefined) continue;
         result.push({
           summary: summaries,
           type: 'reasoning',
           encrypted_content: encryptedValue,
+          ...(groupItemId === undefined ? {} : { id: groupItemId }),
         });
       } else {
         pendingParts.push(part);
@@ -211,11 +288,15 @@ function lowerMessage(message: Message, module: OpenAIResponsesModule): NativeMe
 
   if (message.role === 'assistant') {
     for (const toolCall of message.toolCalls) {
+      const itemId =
+        typeof toolCall.extras?.['itemId'] === 'string' ? toolCall.extras['itemId'] : undefined;
       result.push({
         arguments: toolCall.arguments ?? '{}',
         call_id: toolCall.id,
         name: toolCall.name,
         type: 'function_call',
+        status: 'completed',
+        ...(itemId === undefined ? {} : { id: itemId }),
       });
     }
   }
@@ -266,21 +347,43 @@ function defaultTool(tool: ToolDescription): Record<string, unknown> {
   };
 }
 
+function dedupeItemIds(items: readonly NativeMessage[]): NativeMessage[] {
+  const seen = new Set<string>();
+  return items.map((item) => {
+    const id = (item as unknown as { readonly id?: unknown }).id;
+    if (typeof id !== 'string' || id.length === 0) return item;
+    if (!seen.has(id)) {
+      seen.add(id);
+      return item;
+    }
+    const copy: Record<string, unknown> = {
+      ...(item as unknown as Record<string, unknown>),
+    };
+    delete copy['id'];
+    return copy as unknown as NativeMessage;
+  });
+}
+
 function flatten(
   native: NativeModule<NativeMessage, NativeTool, OpenAIResponsesParams>,
   module: OpenAIResponsesModule,
 ): Request {
-  const params = withExtras(
+  const baseParams = withExtras(
     {
       model: module.model.spec.name,
       instructions: native.system ? native.system : undefined,
-      input: native.messages,
+      input: dedupeItemIds(native.messages),
       tools: native.tools.length === 0 ? undefined : native.tools,
       store: false,
       ...native.params,
     },
     module.options?.extras,
   );
+  const beta: OpenAIResponsesBetaOptions | undefined = module.options?.beta;
+  const params =
+    beta?.enabled === true
+      ? applyOpenAIResponsesBetaParams(baseParams as Record<string, unknown>, native.tools, beta)
+      : baseParams;
   return { params: params as unknown as Request['params'] };
 }
 

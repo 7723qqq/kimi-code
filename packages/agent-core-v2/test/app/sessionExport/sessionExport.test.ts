@@ -1,5 +1,5 @@
 /* oxlint-disable jest/no-conditional-in-test, typescript/no-confusing-void-expression -- ported upstream suite; the fork's frozen test rules differ. */
-import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, jest, spyOn } from 'bun:test';
 import {
   appendFile,
   type FileHandle,
@@ -170,23 +170,28 @@ describe('sessionExport', () => {
     await writeFile(join(sessionDir, 'state.json'), '{}\n', 'utf-8');
     const summary = { id: 'ses_repeated_export', sessionDir };
 
-    const first = await exportSessionDirectory({
-      request: { sessionId: 'ses_repeated_export', version: '1.0.0-test' },
-      summary,
-    });
-    await new Promise((resolvePromise) => setTimeout(resolvePromise, 1100 - (Date.now() % 1000)));
-    const second = await exportSessionDirectory({
-      request: { sessionId: 'ses_repeated_export', version: '1.0.0-test' },
-      summary,
-    });
-
+    jest.useFakeTimers({ toFake: ['Date'] } as never);
+    jest.setSystemTime(new Date('2026-01-02T03:04:05.000Z'));
+    let first: Awaited<ReturnType<typeof exportSessionDirectory>> | undefined;
+    let second: Awaited<ReturnType<typeof exportSessionDirectory>> | undefined;
     try {
+      first = await exportSessionDirectory({
+        request: { sessionId: 'ses_repeated_export', version: '1.0.0-test' },
+        summary,
+      });
+      jest.setSystemTime(new Date('2026-01-02T03:04:06.000Z'));
+      second = await exportSessionDirectory({
+        request: { sessionId: 'ses_repeated_export', version: '1.0.0-test' },
+        summary,
+      });
+
       expect(second.zipPath).not.toBe(first.zipPath);
       await expect(stat(first.zipPath)).resolves.toMatchObject({ size: expect.any(Number) });
       await expect(stat(second.zipPath)).resolves.toMatchObject({ size: expect.any(Number) });
     } finally {
-      await rm(first.zipPath, { force: true });
-      await rm(second.zipPath, { force: true });
+      jest.useRealTimers();
+      if (first !== undefined) await rm(first.zipPath, { force: true });
+      if (second !== undefined) await rm(second.zipPath, { force: true });
     }
   });
 
@@ -1295,6 +1300,9 @@ function registerSessionExportServices(
     create: async () => {
       throw new Error('create should not be called by session export');
     },
+    move: () => {
+      throw new Error('move should not be called by session export');
+    },
     moveToWorkDir: () => {
       throw new Error('move should not be called by session export');
     },
@@ -1308,7 +1316,7 @@ function registerSessionExportServices(
     ): Promise<T> => work({ archive: async () => {}, restore: async () => undefined }),
     list: () => (options.lifecycleHandle === undefined ? [] : [options.lifecycleHandle]),
     close: async () => {},
-    move: async () => { throw new Error('move should not be called by session export'); },
+    moveToProject: async () => { throw new Error('move should not be called by session export'); },
     closeIfIdle: async () => false,
     archive: async () => {},
     restore: async () => options.lifecycleHandle,
@@ -1438,7 +1446,6 @@ function stubAgentLifecycle(agents: readonly IAgentScopeHandle[]): IAgentLifecyc
       agents.some((agent) => agent.id === agentId) ? stubAgentContext(agentId, 1) : undefined,
     list: () => agents.map((agent) => stubAgentContext(agent.id, 1)),
     remove: async () => {},
-    broadcastPermissionMode: () => {},
     handleOf: (agentId: string) => agents.find((agent) => agent.id === agentId),
     adopt: (handle: IAgentScopeHandle) => stubAgentContext(handle.id, 1),
   };

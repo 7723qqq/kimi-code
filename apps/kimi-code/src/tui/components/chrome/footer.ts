@@ -19,6 +19,7 @@ import { truncateToWidth, visibleWidth } from '@moonshot-ai/pi-tui';
 import chalk from 'chalk';
 
 import { t } from '#/i18n';
+import { effortLabel, proEffortOf, supportsProEffort } from '#/tui/utils/thinking-label';
 import { getAllTips, getTranscriptGroupingTip } from '#/tui/constant/tips';
 import { transcriptGroupingActive } from '#/tui/config';
 import {
@@ -128,6 +129,7 @@ function formatGoalBadge(
   goal: AppState['goal'],
   colors: ColorPalette,
   wallClockMs?: number,
+  judge?: AppState['goalJudge'],
 ): string | null {
   if (goal === null || goal === undefined) return null;
   // Show the badge for every persisted, resumable status. `complete` clears the
@@ -153,7 +155,8 @@ function formatGoalBadge(
       : goal.status === 'blocked'
         ? t('tui.chrome.footer.statusBlocked')
         : t('tui.chrome.footer.statusPaused');
-  const label = `${statusLabel} · ${formatBadgeElapsed(wallClockMs ?? goal.wallClockMs)} · ${turns}`;
+  const verifying = judge?.phase === 'started' ? ` · ${t('tui.chrome.footer.statusVerifying')}` : '';
+  const label = `${statusLabel}${verifying} · ${formatBadgeElapsed(wallClockMs ?? goal.wallClockMs)} · ${turns}`;
   return (
     chalk.hex(colors.textMuted)('[goal ') +
     chalk.hex(dotColor)('●') +
@@ -191,8 +194,12 @@ function thinkingSuffixLabel(state: AppState): string {
   // Only effort-capable models (those declaring support_efforts) show the
   // concrete effort; legacy boolean models keep the plain "thinking" suffix.
   const hasEfforts = (currentModel?.supportEfforts?.length ?? 0) > 0;
+  const label =
+    state.persistent === true && supportsProEffort(effort)
+      ? effortLabel(proEffortOf(effort))
+      : effort;
   return hasEfforts && effort !== 'on'
-    ? t('tui.chrome.footer.thinkingEffort', { effort })
+    ? t('tui.chrome.footer.thinkingEffort', { effort: label })
     : t('tui.chrome.footer.thinking');
 }
 
@@ -700,7 +707,7 @@ export class FooterComponent implements Component {
     if (state.specMode) {
       const goal = state.specGoal;
       if (goal !== undefined) {
-        const round = goal.phase === 'verifying' ? ` ${String(goal.round)}` : '';
+        const round = goal.round > 0 ? ` ${String(goal.round)}` : '';
         modes.push(
           chalk.hex(colors.accent).bold(`spec-goal:${goal.phase}${round}`),
         );
@@ -711,7 +718,7 @@ export class FooterComponent implements Component {
     }
     if (modes.length > 0) slots['mode'] = [modes.join(' ')];
 
-    const goalBadge = formatGoalBadge(state.goal, colors, this.goalWallClockMs(state.goal));
+    const goalBadge = formatGoalBadge(state.goal, colors, this.goalWallClockMs(state.goal), state.goalJudge);
     if (goalBadge !== null) slots['goal'] = [goalBadge];
 
     const model = modelDisplayName(state);

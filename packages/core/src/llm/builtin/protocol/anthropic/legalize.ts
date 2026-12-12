@@ -97,7 +97,7 @@ const FAMILY_FIRST_RE =
 const VERSION_FIRST_RE = /(\d{1,2})[-._](\d{1,2})[-._](opus|sonnet|haiku)/;
 const BARE_FAMILY_RE = /(\d{1,2})[-._](opus|sonnet|haiku)/;
 
-function parseAnthropicModelVersion(
+export function parseAnthropicModelVersion(
   model: string,
   requireClaudeMarker = false,
 ): AnthropicModelVersion | null {

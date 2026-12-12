@@ -307,4 +307,22 @@ describe('session deep links', () => {
     expect(show).not.toHaveBeenCalled();
     expect(openSession).not.toHaveBeenCalled();
   });
+
+  it('routes kimi-code://plugins and kimi-code://settings/<tab> to openSettings', () => {
+    const show = vi.fn();
+    const openSettings = vi.fn();
+
+    expect(isKnownDeepLink('kimi-code://plugins')).toBe(true);
+    expect(isKnownDeepLink('kimi-code://plugins/')).toBe(true);
+    expect(isKnownDeepLink('kimi-code://settings/plugins')).toBe(true);
+    expect(isKnownDeepLink('kimi-code://settings/mcp')).toBe(true);
+    expect(isKnownDeepLink('kimi-code://settings/bogus')).toBe(false);
+    expect(isKnownDeepLink('kimi-code://settings/plugins?foo=1')).toBe(false);
+
+    handleDeepLink('kimi-code://plugins', show, vi.fn(), vi.fn(), vi.fn(), openSettings);
+    expect(openSettings).toHaveBeenLastCalledWith('plugins');
+
+    handleDeepLink('kimi-code://settings/mcp', show, vi.fn(), vi.fn(), vi.fn(), openSettings);
+    expect(openSettings).toHaveBeenLastCalledWith('mcp');
+  });
 });

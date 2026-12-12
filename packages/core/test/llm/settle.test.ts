@@ -3,9 +3,11 @@ import { describe, expect, it } from 'bun:test';
 import {
   createAssistantMessage,
   createMessageAccumulator,
+  createSystemMessage,
   createToolMessage,
   createUserMessage,
   type AssistantMessage,
+  type Message,
   type StreamedMessagePart,
   type ToolCall,
 } from '@moonshot-ai/core/llm/message';
@@ -32,6 +34,7 @@ import {
 interface FakeChunk {
   readonly id?: string;
   readonly text?: string;
+  readonly part?: StreamedMessagePart;
   readonly tool?: ToolCall;
   readonly usage?: Partial<TokenUsage>;
   readonly finish?: FinishInfo;
@@ -42,15 +45,18 @@ function fakeProtocol(
     chunks?: readonly FakeChunk[];
     encode?: (module: LlmModule) => unknown;
     sendStream?: Protocol['sendStream'];
+    emitToolCallEnd?: boolean;
+    retryable?: boolean;
   } = {},
 ): Protocol {
   const chunks = options.chunks ?? [];
   const decode = (chunk: FakeChunk, sink: Parameters<Protocol['decoder']>[1]): void => {
     if (chunk.id !== undefined) sink.onMessageId(chunk.id);
+    if (chunk.part !== undefined) sink.onDelta(chunk.part);
     if (chunk.text !== undefined) sink.onDelta({ type: 'text', text: chunk.text });
     if (chunk.tool !== undefined) {
       sink.onDelta(chunk.tool);
-      sink.onToolCallEnd(chunk.tool._streamIndex);
+      if (options.emitToolCallEnd !== false) sink.onToolCallEnd(chunk.tool._streamIndex);
     }
     if (chunk.usage !== undefined) sink.onUsage(chunk.usage);
     if (chunk.finish !== undefined) sink.onFinish(chunk.finish);
@@ -78,7 +84,7 @@ function fakeProtocol(
     decodeError: (error): LlmRemoteErrorMessage => ({
       kind: 'provider',
       message: error instanceof Error ? error.message : String(error),
-      retryable: false,
+      retryable: options.retryable ?? false,
     }),
   };
 }
@@ -89,19 +95,241 @@ function accumulatedMessage(parts: readonly StreamedMessagePart[]): AssistantMes
   return accumulator.finish();
 }
 
-describe('LLM request settlement', () => {
-  it('validates against the visible tool view declared in messages', async () => {
-    const tool: ToolCall = {
+describe('tool argument settlement', () => {
+  it('normalizes malformed deferred tool arguments without retrying or injecting corrections', async () => {
+    const encoded: (readonly Message[])[] = [];
+    let attempts = 0;
+    const protocol = fakeProtocol({
+      encode: (module) => {
+        encoded.push(module.content.messages);
+        return module.content.messages;
+      },
+      sendStream: async () => {
+        attempts += 1;
+        const tool: ToolCall = {
+          type: 'function',
+          id: 'call-deferred',
+          name: 'weather',
+          arguments: '{"city":',
+        };
+        return {
+          body: asyncChunks([
+            { tool },
+            { finish: { finishReason: 'tool_calls', rawFinishReason: 'stop' } },
+          ]),
+        };
+      },
+    });
+    const module = testModule({
+      messages: [createUserMessage('weather?')],
+      profile: {
+        tools: [{
+          name: 'weather',
+          description: 'Get weather',
+          parameters: {
+            type: 'object',
+            properties: { city: { type: 'string' } },
+            required: ['city'],
+          },
+          deferred: true,
+        }],
+      },
+    });
+    const generated = await runGenerate(protocol, {
+      module,
+      maxAttemptsPerStep: 2,
+    });
+
+    expect(attempts).toBe(1);
+    const [call] = doneOutcome(generated.outcome).message.toolCalls;
+    expect(call?.argumentsError).toContain('Received arguments:\n{"city":');
+    expect(call).toMatchObject({
+      name: 'weather',
+      arguments: '{}',
+      argumentsError: expect.stringContaining('Tool arguments are not valid JSON:'),
+    });
+    expect(generated.events.filter((event) => event.type === 'llm.delta.tool_call_end')).toMatchObject([
+      { toolCall: call },
+    ]);
+    expect(generated.events.some((event) => event.type === 'llm.retry')).toBe(false);
+    expect(encoded).toEqual([[createUserMessage('weather?')]]);
+
+    attempts = 0;
+    const infinite = await runGenerate(protocol, { module, infiniteRetry: true });
+    expect(attempts).toBe(1);
+    expect(doneOutcome(infinite.outcome).message.toolCalls[0]).toEqual(call);
+    expect(infinite.events.some((event) => event.type === 'llm.retry')).toBe(false);
+  });
+
+  it('passes schema-invalid object arguments for disclosed tools through unchanged without retrying', async () => {
+    const encoded: (readonly Message[])[] = [];
+    let attempts = 0;
+    const messages = [
+      createUserMessage('weather?'),
+      createSystemMessage('Loaded: weather', undefined, [{
+        name: 'weather',
+        description: 'Get weather',
+        parameters: {
+          type: 'object',
+          properties: { city: { type: 'string' } },
+          required: ['city'],
+          additionalProperties: false,
+        },
+      }]),
+    ];
+    const protocol = fakeProtocol({
+      encode: (module) => {
+        encoded.push(module.content.messages);
+        return module.content.messages;
+      },
+      sendStream: async () => {
+        attempts += 1;
+        const tool: ToolCall = {
+          type: 'function',
+          id: 'call-disclosed',
+          name: 'weather',
+          arguments: '{"city":42}',
+        };
+        return {
+          body: asyncChunks([
+            { tool },
+            { finish: { finishReason: 'tool_calls', rawFinishReason: 'stop' } },
+          ]),
+        };
+      },
+    });
+    const generated = await runGenerate(protocol, {
+      module: testModule({ messages }),
+      maxAttemptsPerStep: 2,
+    });
+
+    expect(attempts).toBe(1);
+    expect(doneOutcome(generated.outcome).message.toolCalls).toEqual([{
       type: 'function',
-      id: 'call_msg_bad',
+      id: 'call-disclosed',
       name: 'weather',
       arguments: '{"city":42}',
-      _streamIndex: 0,
-    };
-    const protocol = fakeProtocol({
-      chunks: [{ tool }, { finish: { finishReason: 'tool_calls', rawFinishReason: 'stop' } }],
+    }]);
+    expect(generated.events.some((event) => event.type === 'llm.retry')).toBe(false);
+    expect(encoded).toEqual([messages]);
+  });
+
+  it('passes calls to tools missing from the visible declarations through to execution', async () => {
+    const generated = await runGenerate(fakeProtocol({
+      chunks: [
+        { tool: { type: 'function', id: 'call-ghost', name: 'ghost', arguments: '{"city":"sf"}' } },
+        { finish: { finishReason: 'tool_calls', rawFinishReason: 'stop' } },
+      ],
+    }), {
+      module: testModule(),
+      maxAttemptsPerStep: 1,
     });
-    const streamed = await runGenerate(protocol, {
+
+    expect(doneOutcome(generated.outcome).message.toolCalls).toMatchObject([
+      { name: 'ghost', arguments: '{"city":"sf"}' },
+    ]);
+
+    const empty = await runGenerate(fakeProtocol({
+      chunks: [
+        { tool: { type: 'function', id: 'call-ghost-empty', name: 'ghost', arguments: null } },
+        { finish: { finishReason: 'tool_calls', rawFinishReason: 'stop' } },
+      ],
+    }), {
+      module: testModule(),
+      maxAttemptsPerStep: 1,
+    });
+    expect(doneOutcome(empty.outcome).message.toolCalls).toEqual([{
+      type: 'function',
+      id: 'call-ghost-empty',
+      name: 'ghost',
+      arguments: null,
+    }]);
+  });
+
+  it('passes object arguments through unchanged across unload and reload boundaries', async () => {
+    const weatherV1 = {
+      name: 'weather',
+      description: 'Get weather v1',
+      parameters: {
+        type: 'object',
+        properties: { city: { type: 'string' } },
+        required: ['city'],
+      },
+    };
+    const weatherV2 = {
+      name: 'weather',
+      description: 'Get weather v2',
+      parameters: {
+        type: 'object',
+        properties: { zip: { type: 'number' } },
+        required: ['zip'],
+      },
+    };
+    const unload = createSystemMessage([{
+      type: 'text',
+      text: 'The available tools changed during this session.',
+      meta: { kind: 'tool_lifecycle', added: [], removed: ['weather'] },
+    }]);
+    const run = (messages: readonly Message[], args: string) => runGenerate(fakeProtocol({
+      chunks: [
+        { tool: { type: 'function', id: 'call-boundary', name: 'weather', arguments: args } },
+        { finish: { finishReason: 'tool_calls', rawFinishReason: 'stop' } },
+      ],
+    }), {
+      module: testModule({ messages }),
+      maxAttemptsPerStep: 1,
+    });
+
+    for (const [messages, args] of [
+      [[createUserMessage('hi'), createSystemMessage('Loaded: weather', undefined, [weatherV1]), unload], '{"city":42}'],
+      [[
+        createUserMessage('hi'),
+        createSystemMessage('Loaded: weather', undefined, [weatherV1]),
+        unload,
+        createSystemMessage('Loaded: weather', undefined, [weatherV2]),
+      ], '{"city":"sf"}'],
+      [[
+        createUserMessage('hi'),
+        createSystemMessage('Loaded: weather', undefined, [weatherV1]),
+        unload,
+        createSystemMessage('Loaded: weather', undefined, [weatherV2]),
+      ], '{"zip":94107}'],
+    ] as const) {
+      const outcome = doneOutcome((await run(messages, args)).outcome);
+      expect(outcome.message.toolCalls).toEqual([{
+        type: 'function',
+        id: 'call-boundary',
+        name: 'weather',
+        arguments: args,
+      }]);
+    }
+  });
+
+  it('passes object arguments through unchanged when one message discloses a tool twice', async () => {
+    const weatherV1 = {
+      name: 'weather',
+      description: 'Get weather v1',
+      parameters: {
+        type: 'object',
+        properties: { city: { type: 'string' } },
+        required: ['city'],
+      },
+    };
+    const weatherV2 = {
+      name: 'weather',
+      description: 'Get weather v2',
+      parameters: {
+        type: 'object',
+        properties: { zip: { type: 'number' } },
+        required: ['zip'],
+      },
+    };
+    const run = (args: string) => runGenerate(fakeProtocol({
+      chunks: [
+        { tool: { type: 'function', id: 'call-duplicate', name: 'weather', arguments: args } },
+        { finish: { finishReason: 'tool_calls', rawFinishReason: 'stop' } },
+      ],
+    }), {
       module: testModule({
         messages: [
           {
@@ -124,44 +352,241 @@ describe('LLM request settlement', () => {
         profile: { tools: [] },
       }),
     });
-    const failed = failedOutcome(streamed.outcome);
-    expect(failed.error.kind).toBe('invalid_tool_arguments');
+
+    for (const args of ['{"city":"sf"}', '{"zip":94107}']) {
+      expect(doneOutcome((await run(args)).outcome).message.toolCalls).toEqual([{
+        type: 'function',
+        id: 'call-duplicate',
+        name: 'weather',
+        arguments: args,
+      }]);
+    }
   });
 
-  it('rejects a tool call with invalid arguments and asks for a corrected call', async () => {
-    const tool: ToolCall = {
-      type: 'function',
-      id: 'call_bad',
-      name: 'weather',
-      arguments: '{"city":42}',
-      _streamIndex: 0,
+  it('keeps empty and omitted arguments as emitted without argumentsError', async () => {
+    for (const args of [null, '']) {
+      const generated = await runGenerate(fakeProtocol({
+        chunks: [
+          { tool: { type: 'function', id: 'call-noop', name: 'noop', arguments: args } },
+          { finish: { finishReason: 'tool_calls', rawFinishReason: 'stop' } },
+        ],
+      }), {
+        module: testModule({
+          messages: [
+            createUserMessage('hi'),
+            createSystemMessage('Loaded: noop', undefined, [{
+              name: 'noop',
+              description: 'No-op',
+              parameters: { type: 'object', properties: {} },
+            }]),
+          ],
+        }),
+      });
+
+      expect(doneOutcome(generated.outcome).message.toolCalls).toEqual([{
+        type: 'function',
+        id: 'call-noop',
+        name: 'noop',
+        arguments: args,
+      }]);
+    }
+  });
+
+  it.each([
+    ['null', 'Tool arguments must be a JSON object.'],
+    ['[]', 'Tool arguments must be a JSON object.'],
+    ['42', 'Tool arguments must be a JSON object.'],
+    ['"text"', 'Tool arguments must be a JSON object.'],
+    ['true', 'Tool arguments must be a JSON object.'],
+    ['   ', 'Tool arguments are not valid JSON:'],
+    ['{"city":', 'Tool arguments are not valid JSON:'],
+  ])('normalizes non-object arguments %s into an empty object with argumentsError', async (args, reason) => {
+    for (const stream of [true, false]) {
+      const generated = await runGenerate(fakeProtocol({
+        chunks: [
+          { tool: { type: 'function', id: 'call-arguments', name: 'weather', arguments: args } },
+          { finish: { finishReason: 'tool_calls', rawFinishReason: 'stop' } },
+        ],
+      }), {
+        module: testModule({
+          profile: {
+            tools: [{
+              name: 'weather',
+              description: 'Get weather',
+              parameters: { type: 'object', properties: {} },
+            }],
+          },
+        }),
+        stream,
+      });
+
+      const [call] = doneOutcome(generated.outcome).message.toolCalls;
+      expect(call?.argumentsError).toContain(`\n\nReceived arguments:\n${args}`);
+      expect(call).toMatchObject({
+        type: 'function',
+        id: 'call-arguments',
+        name: 'weather',
+        arguments: '{}',
+        argumentsError: expect.stringContaining(reason),
+      });
+      expect(generated.events.filter((event) => event.type === 'llm.delta.tool_call_end')).toMatchObject([
+        { toolCall: call },
+      ]);
+      expect(generated.events.some((event) => event.type === 'llm.retry')).toBe(false);
+    }
+  });
+
+  it('retries transient failures with backoff and salvages assistant text on terminal failure', async () => {
+    const encoded: (readonly Message[])[] = [];
+    let attempts = 0;
+    const profile = {
+      tools: [{
+        name: 'weather',
+        description: 'Get weather',
+        parameters: {
+          type: 'object',
+          properties: { city: { type: 'string' } },
+          required: ['city'],
+        },
+      }],
     };
     const protocol = fakeProtocol({
-      chunks: [{ tool }, { finish: { finishReason: 'tool_calls', rawFinishReason: 'stop' } }],
+      retryable: true,
+      encode: (module) => {
+        encoded.push(module.content.messages);
+        return module.content.messages;
+      },
+      sendStream: async () => {
+        attempts += 1;
+        if (attempts === 1) throw new Error('temporary 429');
+        const tool: ToolCall = {
+          type: 'function',
+          id: 'call-weather',
+          name: 'weather',
+          arguments: '{"city":"sf"}',
+        };
+        return {
+          body: asyncChunks([
+            { tool },
+            { usage: { inputOther: 4, output: 3 } },
+            { finish: { finishReason: 'tool_calls', rawFinishReason: 'stop' } },
+          ]),
+        };
+      },
     });
-    const streamed = await runGenerate(protocol, {
+    const generated = await runGenerate(protocol, {
+      module: testModule({ profile }),
+      maxAttemptsPerStep: 3,
+    });
+
+    expect(attempts).toBe(2);
+    expect(doneOutcome(generated.outcome).usage).toMatchObject({ inputOther: 4, output: 3 });
+    expect(generated.events.filter((event) => event.type === 'llm.retry').map((event) => event.reason)).toEqual([
+      'backoff',
+    ]);
+    expect(encoded).toHaveLength(2);
+    expect(encoded[1]).toEqual(encoded[0]);
+
+    const interrupted = fakeProtocol({
+      retryable: false,
+      sendStream: async () => ({
+        headers: {},
+        body: (async function* () {
+          yield { part: { type: 'text', text: 'I will call weather' } } satisfies FakeChunk;
+          throw new Error('stream reset');
+        })(),
+      }),
+    });
+    const rejected = failedOutcome((await runGenerate(interrupted, {
+      module: testModule({ profile }),
+      maxAttemptsPerStep: 1,
+    })).outcome);
+    expect(rejected.message?.content).toEqual([{ type: 'text', text: 'I will call weather' }]);
+    expect(rejected.message?.toolCalls).toEqual([]);
+  });
+
+  it('normalizes finalized calls when tool-call-end is missing or arrives before later deltas', async () => {
+    const profile = {
+      tools: [{
+        name: 'weather',
+        description: 'Get weather',
+        parameters: {
+          type: 'object',
+          properties: { city: { type: 'string' } },
+          required: ['city'],
+        },
+      }],
+    };
+    const missingBoundary = await runGenerate(fakeProtocol({
+      emitToolCallEnd: false,
+      chunks: [
+        { tool: { type: 'function', id: 'call-missing', name: 'weather', arguments: 'null' } },
+        { finish: { finishReason: 'tool_calls', rawFinishReason: 'stop' } },
+      ],
+    }), { module: testModule({ profile }) });
+    const [missingCall] = doneOutcome(missingBoundary.outcome).message.toolCalls;
+    expect(missingCall).toMatchObject({
+      id: 'call-missing',
+      arguments: '{}',
+      argumentsError: expect.stringContaining('Tool arguments must be a JSON object.'),
+    });
+    expect(missingBoundary.events.filter((event) => event.type === 'llm.delta.tool_call_end')).toMatchObject([
+      { toolCall: missingCall },
+    ]);
+
+    const completed = await runGenerate(fakeProtocol({
+      chunks: [
+        { tool: { type: 'function', id: 'call-interleaved', name: 'weather', arguments: '{"city":', _streamIndex: 0 } },
+        { part: { type: 'tool_call_part', argumentsPart: '"sf"}', index: 0 } },
+        { finish: { finishReason: 'tool_calls', rawFinishReason: 'stop' } },
+      ],
+    }), { module: testModule({ profile }) });
+    expect(doneOutcome(completed.outcome).message.toolCalls).toEqual([{
+      type: 'function',
+      id: 'call-interleaved',
+      name: 'weather',
+      arguments: '{"city":"sf"}',
+    }]);
+    expect(completed.events.filter((event) => event.type === 'llm.delta.tool_call_end')).toMatchObject([
+      { index: 0, toolCall: { id: 'call-interleaved' } },
+    ]);
+
+    const missingCompletion = await runGenerate(fakeProtocol({
+      emitToolCallEnd: false,
+      chunks: [
+        { tool: { type: 'function', id: 'call-missing-valid', name: 'weather', arguments: '{"city":"sf"}' } },
+        { finish: { finishReason: 'tool_calls', rawFinishReason: 'stop' } },
+      ],
+    }), { module: testModule({ profile }) });
+    expect(doneOutcome(missingCompletion.outcome).message.toolCalls).toMatchObject([
+      { id: 'call-missing-valid', arguments: '{"city":"sf"}' },
+    ]);
+    expect(missingCompletion.events.filter((event) => event.type === 'llm.delta.tool_call_end')).toMatchObject([
+      { toolCall: { id: 'call-missing-valid' } },
+    ]);
+  });
+
+  it('passes calls through when a tool parameter schema cannot compile', async () => {
+    const generated = await runGenerate(fakeProtocol({
+      chunks: [
+        { tool: { type: 'function', id: 'call-broken', name: 'broken', arguments: '{}' } },
+        { finish: { finishReason: 'tool_calls', rawFinishReason: 'stop' } },
+      ],
+    }), {
       module: testModule({
         profile: {
-          tools: [
-            {
-              name: 'weather',
-              description: 'weather',
-              parameters: {
-                type: 'object',
-                properties: { city: { type: 'string' } },
-                required: ['city'],
-              },
-            },
-          ],
+          tools: [{
+            name: 'broken',
+            description: 'Broken schema',
+            parameters: { $ref: '#/definitions/missing' },
+          }],
         },
       }),
     });
-    const failed = failedOutcome(streamed.outcome);
-    expect(failed.error.kind).toBe('invalid_tool_arguments');
-    expect(failed.message).toBeUndefined();
-    expect(streamed.events.map((event) => event.type)).not.toContain(
-      'llm.delta.tool_call_end',
-    );
+    expect(doneOutcome(generated.outcome).message.toolCalls).toMatchObject([
+      { id: 'call-broken', name: 'broken', arguments: '{}' },
+    ]);
+    expect(generated.events.some((event) => event.type === 'llm.retry')).toBe(false);
   });
 
   it('emits ordered facts and gives streaming and replay the same final Message semantics', async () => {
@@ -291,6 +716,57 @@ describe('LLM request settlement', () => {
     expect(
       emptyResponseError(
         accumulatedMessage([{ type: 'function', id: 'call_1', name: 'tool', arguments: '{}' }]),
+        model,
+        NO_FINISH,
+      ),
+    ).toBeNull();
+  });
+
+  it('classifies commentary-only responses but accepts final text in any non-commentary phase', () => {
+    const model: LlmModelSpec = { provider: 'test', name: 'test-model' };
+    const commentaryOnly = accumulatedMessage([
+      { type: 'text', text: 'Checking', meta: { phase: 'commentary' } },
+    ]);
+    const error = emptyResponseError(commentaryOnly, model, NO_FINISH);
+    expect(error?.kind).toBe('empty_response');
+    expect(error?.retryable).toBe(true);
+    expect(error?.message).toContain('only pre-tool commentary');
+    expect(
+      emptyResponseError(
+        accumulatedMessage([
+          { type: 'think', think: 'reasoning' },
+          { type: 'text', text: 'Checking', meta: { phase: 'commentary' } },
+        ]),
+        model,
+        NO_FINISH,
+      )?.message,
+    ).toContain('only pre-tool commentary');
+    expect(
+      emptyResponseError(
+        accumulatedMessage([
+          { type: 'text', text: 'Checking', meta: { phase: 'commentary' } },
+          { type: 'text', text: 'Done', meta: { phase: 'final_answer' } },
+        ]),
+        model,
+        NO_FINISH,
+      ),
+    ).toBeNull();
+    expect(
+      emptyResponseError(
+        accumulatedMessage([
+          { type: 'text', text: 'Checking', meta: { phase: 'commentary' } },
+          { type: 'text', text: 'Done' },
+        ]),
+        model,
+        NO_FINISH,
+      ),
+    ).toBeNull();
+    expect(
+      emptyResponseError(
+        accumulatedMessage([
+          { type: 'text', text: 'Checking', meta: { phase: 'commentary' } },
+          { type: 'function', id: 'call_1', name: 'tool', arguments: '{}' },
+        ]),
         model,
         NO_FINISH,
       ),

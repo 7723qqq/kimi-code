@@ -85,19 +85,20 @@ export const specKey = defineState('spec', (): SpecState => ({ active: false }))
   .replayable({ schema: z.custom<SpecState>() })
   .undoable()
   .on(SpecModeEnter, (s, e, ctx) => {
-    if (!(s.active && s.id === e.id)) {
-      s.active = true;
-      s.id = e.id;
-    }
+    if (s.active) return;
+    s.active = true;
+    s.id = e.id;
+    delete s.lastTransition;
     ctx.emit(new AgentStatusUpdated({ agentId: e.agentId, specMode: true }));
   })
   .on(SpecModeCancel, (s, e, ctx) => {
-    deactivate(s, e.agentId, 'cancel', ctx);
+    deactivate(s, e.agentId, 'cancel', ctx, e.id);
   })
   .on(SpecModeExit, (s, e, ctx) => {
-    deactivate(s, e.agentId, 'exit', ctx);
+    deactivate(s, e.agentId, 'exit', ctx, e.id);
   })
   .on(SpecRevision, (s, e) => {
+    if (e.version <= (s.revisionCount?.[e.id] ?? 0)) return;
     s.revisionCount = { ...s.revisionCount, [e.id]: e.version };
   });
 
@@ -110,11 +111,12 @@ function deactivate(
   agentId: string,
   transition: 'cancel' | 'exit',
   ctx: { emit(event: AgentStatusUpdated): void },
+  eventId?: string,
 ): void {
-  if (s.active) {
-    s.active = false;
-    delete s.id;
-    s.lastTransition = transition;
-  }
+  if (!s.active) return;
+  if (eventId !== undefined && s.id !== eventId) return;
+  s.active = false;
+  delete s.id;
+  s.lastTransition = transition;
   ctx.emit(new AgentStatusUpdated({ agentId, specMode: false }));
 }

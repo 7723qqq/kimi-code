@@ -67,6 +67,14 @@ export declare const en: {
     readonly paginationMutuallyExclusive: 'before_id and after_id are mutually exclusive';
     readonly indexHtmlNotAFile: 'index.html is not a file';
   };
+  readonly gitMemory: {
+    readonly unavailable: {
+      readonly notARepo: 'Git Memory is unavailable because {{cwd}} is not inside a git repository. Start Kimi Code from a repository directory to enable it.';
+      readonly spawnFailed: 'Git Memory is unavailable for {{cwd}} because the Git executable is unavailable. Install Git or fix PATH, then retry.';
+      readonly permission: 'Git Memory cannot access {{cwd}} because Git denied permission. Check the repository permissions; for dubious ownership, run git config --global --add safe.directory <path>.';
+      readonly timeout: 'Git Memory is temporarily unavailable for {{cwd}}. Kimi Code will retry automatically.';
+    };
+  };
   readonly plugin: {
     readonly manifestNotFound: 'No manifest at {{path}}';
     readonly manifestParseFailed: 'Failed to parse {{name}}: {{error}}';
@@ -122,7 +130,7 @@ export declare const en: {
   readonly v2Errors: {
     readonly internal: 'Internal error';
     readonly notImplemented: 'Not implemented';
-    readonly shellNotFoundAction: 'No usable shell was found. Install MSYS2 (winget install MSYS2.MSYS2) or Git for Windows, or set KIMI_SHELL_PATH to a shell executable.';
+    readonly shellNotFoundAction: 'No usable shell was found. Run `kimi shells provision --bash` to install the bundled bash payload, install MSYS2 (winget install MSYS2.MSYS2) or Git for Windows, or set KIMI_SHELL_PATH to a shell executable.';
     readonly loopMaxStepsExceeded: 'Loop max steps exceeded';
     readonly loopMaxStepsAction: 'Raise loop_control.max_steps_per_turn in config.toml, or run "/update-config" then "/reload".';
     readonly loopMaxStepsMessage: 'Turn exceeded maxSteps={{maxSteps}}. If max_steps_per_turn is too small, raise it in config.toml (loop_control.max_steps_per_turn), or run "/update-config" to update it, then "/reload".';
@@ -236,8 +244,8 @@ export declare const en: {
     readonly permissionPatternEmpty: 'permission pattern: empty string';
     readonly permissionPatternMissingParen: 'permission pattern: missing closing paren in "{{pattern}}"';
     readonly permissionPatternEmptyTool: 'permission pattern: empty tool name in "{{pattern}}"';
-    readonly unknownSession: "unknown session '{{sessionId}}'";
-    readonly unknownAgent: "unknown agent '{{agentId}}'";
+    readonly unknownSession: 'unknown session \'{{sessionId}}\'';
+    readonly unknownAgent: 'unknown agent \'{{agentId}}\'';
     readonly agentDoesNotExist: 'Agent "{{agentId}}" does not exist';
     readonly agentTurnCouldNotStart: 'Agent turn could not be started';
     readonly oauthTokenProviderNotConfigured: 'OAuth token provider is not configured.';
@@ -269,8 +277,6 @@ export declare const en: {
   readonly v2Goal: {
     readonly cancelledReminder: 'The user cancelled the current goal. Ignore earlier active-goal reminders for that goal. Handle the next user request normally unless the user starts or resumes a goal.';
     readonly forkClearedReminder: 'This fork does not have a current goal. Ignore earlier active-goal reminders from the source session. Handle requests normally unless the user starts a new goal.';
-    readonly completionCriterionEmpty: 'A goal needs a completion criterion — a concrete, verifiable condition for "done".';
-    readonly completionCriterionTooShort: 'The completion criterion is too short (minimum {{min}} characters). Describe a concrete, checkable condition for "done".';
     readonly pausedRateLimit: 'Paused after provider rate limit';
     readonly pausedConnectionError: 'Paused after provider connection error';
     readonly pausedAuthError: 'Paused after provider authentication error';
@@ -281,7 +287,7 @@ export declare const en: {
     readonly pausedProviderFiltered: 'Paused after provider safety policy block';
     readonly budgetLimited: 'Budget limited after goal budget reached';
     readonly llmNotSet: 'LLM not set, send "/login" to login';
-    readonly budgetStopReminder: "The goal's hard budget was reached. Stop immediately. Do not call any more tools. Write a brief final status message.";
+    readonly budgetStopReminder: 'The goal\'s hard budget was reached. Stop immediately. Do not call any more tools. Write a brief final status message.';
     readonly budgetToolsRejected: 'Goal budget exhausted; tool calls are rejected. Write your final message.';
     readonly staleToolResult: 'Goal changed since this turn started; ignored stale goal tool call.';
     readonly continuationPromptFallback: 'Continue working toward the active goal. Keep the self-audit brief.';
@@ -353,6 +359,13 @@ export declare const en: {
     readonly fileNotFound: 'file not found: {{fileId}}';
     readonly fileTooLarge: 'upload size {{seen}} bytes exceeds limit {{limit}} bytes';
   };
+  readonly remoteControl: {
+    readonly disconnected: 'Remote Control disconnected: {{error}}';
+    readonly connectionSilent: 'Remote Control {{label}} connection silent for {{seconds}}s; reconnecting…';
+    readonly messageError: 'Remote Control message error: {{error}}';
+    readonly httpMessageError: 'Remote Control HTTP message error: {{error}}';
+    readonly httpForwardingFailed: 'Remote Control HTTP forwarding failed: {{error}}';
+  };
   readonly svc: {
     readonly common: {
       readonly description: 'Kimi Code local server (managed by `kimi server install`)';
@@ -416,7 +429,7 @@ export declare const en: {
     readonly writing: 'Writing {{path}}';
     readonly editing: 'Editing {{path}}';
     readonly searching: 'Searching {{pattern}}';
-    readonly searchingFor: "Searching for '{{pattern}}' in {{path}}";
+    readonly searchingFor: 'Searching for \'{{pattern}}\' in {{path}}';
     readonly globAborted: 'Glob aborted';
     readonly grepAborted: 'Grep aborted';
     readonly noMatches: 'No matches found';
@@ -483,6 +496,7 @@ export declare const en: {
       readonly written: 'Memory written to {{path}}\ntitle: {{title}}\ntype: {{type}}';
       readonly notFound: 'Memory file not found: {{path}}';
       readonly deleted: 'Deleted: {{path}}';
+      readonly deletedNotCommitted: 'Deleted: {{path}} (not committed to the memory repo)';
       readonly noFilesFound: 'No memory files found.';
       readonly listHeader: 'Memory files ({{count}}):\n';
       readonly writtenCommitted: 'Memory written to {{path}}\ntitle: {{title}}\ntype: {{type}}\ncommit: {{sha}}';
@@ -492,6 +506,40 @@ export declare const en: {
       readonly reverted: 'Reverted {{sha}}';
       readonly revertFailed: 'Revert failed for {{sha}}';
       readonly writeNeedsReference: 'Memory content must reference an existing git commit sha.\npath: {{path}}';
+    };
+    readonly memoryGraph: {
+      readonly action: 'Memory graph: {{action}}';
+      readonly unknownAction: 'Unknown memory graph action: {{action}}';
+      readonly writeRequired: 'Write requires `text`.';
+      readonly scopeAllNotWritable: 'Writes cannot target `scope: "all"`; use `project` or `global`. `all` is a read selector.';
+      readonly queryRequired: 'Recall requires a `query` parameter.';
+      readonly idRequired: 'This action requires an `id` parameter.';
+      readonly wrote: 'Recorded {{count}} memories.';
+      readonly alreadyRecorded: 'That note is already recorded; nothing changed.';
+      readonly blockedByCode: 'Blocked by the memory code.';
+      readonly noResults: 'No related memories.';
+      readonly pinned: 'Pinned.';
+      readonly forgot: 'Forgot.';
+      readonly noMemories: 'No memories yet.';
+      readonly listAtomsHeader: 'Atoms ({{count}}):';
+      readonly listConceptsHeader: 'Concepts ({{count}}):';
+      readonly listProceduresHeader: 'Procedures ({{count}}):';
+      readonly exported: 'Exported {{atoms}} atoms, {{concepts}} concepts, {{notes}} notes to {{path}}.';
+      readonly replayed: 'Replayed {{count}} memories.';
+      readonly ruleRequired: 'Propose requires a JSON `rule` object.';
+      readonly invalidRule: 'The proposed rule is not valid JSON.';
+      readonly proposed: 'Proposal recorded. Ask the user to approve it.';
+      readonly indexRequired: 'Approve requires an `index`.';
+      readonly approved: 'Rule approved and added to the memory code.';
+      readonly approveFailed: 'Could not approve that proposal.';
+      readonly labelRequired: 'Label requires both `id` and `label`.';
+      readonly labeled: 'Label updated.';
+      readonly reconsolidateTextRequired: 'Reconsolidate requires `text`.';
+      readonly reconsolidated: 'Recorded {{count}} atoms; superseded: {{superseded}}.';
+      readonly noAuditEntries: 'No audit entries yet.';
+      readonly statsLine: 'atoms {{atoms}}  concepts {{concepts}}  procedures {{procedures}}  edges {{edges}}  notes {{notes}}  pinned {{pinned}}  suppressed {{suppressed}}';
+      readonly noTrace: 'No recall trace.';
+      readonly rebuilt: 'Memory rebuilt from notes.';
     };
     readonly bash: {
       readonly startingBackground: 'Starting background: {{preview}}';
@@ -549,7 +597,7 @@ export declare const en: {
       readonly selectedApproach: 'Selected approach: {{label}}\nExecute ONLY the selected approach. Do not pick-and-choose individual tasks from other approaches.';
       readonly planSaved: 'Plan saved to: {{path}}\n\n';
       readonly planApproved: 'Plan mode deactivated. All tools are now available.\n{{savedTo}}## Approved Plan:\n{{plan}}';
-      readonly planAutoApproved: "Plan mode deactivated. All tools are now available.\nNote: this plan was auto-approved without user review — the user has NOT explicitly approved it. Follow the user's original instructions on whether to proceed with execution; if they asked you to stop, wait, or only summarize after planning, do not start executing.\n{{savedTo}}## Plan (auto-approved, not user-reviewed):\n";
+      readonly planAutoApproved: 'Plan mode deactivated. All tools are now available.\nNote: this plan was auto-approved without user review — the user has NOT explicitly approved it. Follow the user\'s original instructions on whether to proceed with execution; if they asked you to stop, wait, or only summarize after planning, do not start executing.\n{{savedTo}}## Plan (auto-approved, not user-reviewed):\n';
       readonly exitedPlanMode: 'Exited plan mode. {{prefix}}{{plan}}';
       readonly approvalDismissed: 'Plan approval dismissed. Plan mode remains active.';
       readonly rejected: 'Plan rejected by user. Plan mode deactivated.';
@@ -650,5 +698,3 @@ export declare const en: {
     };
   };
 };
-export default en;
-

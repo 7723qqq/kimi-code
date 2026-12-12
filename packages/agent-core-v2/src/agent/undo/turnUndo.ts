@@ -1,14 +1,63 @@
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
-import type { PromptOrigin } from '#/agent/contextMemory/types';
 import type { TurnTrigger } from '@moonshot-ai/core/loop/contract/inbox';
+import {
+  ContextAppendLoopEvent,
+  ContextApplyCompaction,
+  ContextClear,
+  ContextUndo,
+} from '#/agent/contextMemory/contextEvents';
+import type { PromptOrigin } from '#/agent/contextMemory/types';
+import { TurnEnded, TurnPrompt, TurnSteer } from '#/agent/loop/turnOps';
+import type { ReplayableStateMeta } from '#/state/state';
 import type { WireRecord } from '#/wire/record';
 import type { WireLine } from '#/wire/tree/tree';
+
+import { isUndoAnchorOrigin } from '#/agent/contextMemory/conversationTime';
 
 export interface TurnPromptAnchorInput {
   readonly origin?: PromptOrigin;
   readonly trigger?: TurnTrigger;
   readonly input?: readonly ContentPart[];
   readonly promptId?: string;
+}
+
+export const UNDO_PROTOCOL_EVENTS = [
+  ContextAppendLoopEvent,
+  TurnPrompt,
+  TurnSteer,
+  TurnEnded,
+  ContextApplyCompaction,
+  ContextClear,
+  ContextUndo,
+] as const;
+
+export function withLegacyUndoCheckpoints<S>(
+  undoable: boolean,
+  folds: ReplayableStateMeta<S>['folds'],
+): ReplayableStateMeta<S>['folds'] {
+  if (!undoable) return folds;
+  const expanded = new Map(folds);
+  const domainPrompt = expanded.get(TurnPrompt);
+  expanded.set(TurnPrompt, (state, event: TurnPrompt, ctx) => {
+    if (ctx.silent && isUndoAnchorTurnPrompt(event)) {
+      ctx.checkpoint();
+    }
+    return domainPrompt?.(state, event, ctx);
+  });
+  for (const cls of [ContextApplyCompaction, ContextClear]) {
+    const domain = expanded.get(cls);
+    expanded.set(cls, (state, event: ContextApplyCompaction | ContextClear, ctx) => {
+      ctx.clearCheckpoints();
+      return domain?.(state, event, ctx);
+    });
+  }
+  if (!expanded.has(ContextUndo)) {
+    expanded.set(ContextUndo, (state, event: ContextUndo, ctx) => {
+      if (!isValidUndoCount(event.count)) return;
+      ctx.undoToCheckpoint(event.count);
+    });
+  }
+  return expanded;
 }
 
 export interface TurnUndoAnchor {
@@ -36,15 +85,6 @@ export interface TurnUndoCutResult extends TurnUndoProjection {
 
 export function isValidUndoCount(count: number): boolean {
   return Number.isSafeInteger(count) && count > 0;
-}
-
-export function isUndoAnchorOrigin(origin: PromptOrigin | undefined): boolean {
-  if (origin !== undefined && 'inTurn' in origin && origin.inTurn === true) return false;
-  if (origin === undefined || origin.kind === 'user') return true;
-  return (
-    (origin.kind === 'skill_activation' || origin.kind === 'plugin_command') &&
-    origin.trigger === 'user-slash'
-  );
 }
 
 export function isUndoAnchorTurnPrompt(prompt: TurnPromptAnchorInput): boolean {

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { SyncDescriptor } from '#/_base/di/descriptors';
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { TestInstantiationService } from '#/_base/di/test';
-import { IAgentBlobService } from '#/agent/blob/agentBlobService';
+import { IAgentBlobService, type DehydratedParts, type PendingBlob } from '#/agent/blob/agentBlobService';
 import { buildCompactionContinuationText } from '#/agent/contextMemory/compactionHandoff';
 import {
   ContextAppendLoopEvent,
@@ -60,6 +60,16 @@ class StubBlobService implements IAgentBlobService {
 
   isBlobRef(url: string): boolean {
     return url.startsWith(BLOBREF);
+  }
+
+  dehydrateParts(parts: readonly ContentPart[]): DehydratedParts {
+    return { parts: parts.map((part) => this.offloadPart(part)), blobs: [] };
+  }
+
+  async writeBlobs(blobs: readonly PendingBlob[]): Promise<void> {
+    for (const blob of blobs) {
+      this.store.set(blob.hash, new TextDecoder().decode(blob.data));
+    }
   }
 
   async offloadParts(parts: readonly ContentPart[]): Promise<readonly ContentPart[]> {

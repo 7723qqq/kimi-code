@@ -4,6 +4,7 @@ import { _clearScopedRegistryForTests, registerScopedService } from '#/_base/di/
 import { createScopedTestHost, stubPair } from '#/_base/di/test';
 import { Emitter } from '#/_base/event';
 import { LifecycleScope } from '#/app/scopes';
+import { IConfigService } from '#/app/config/config';
 import { InMemorySkillCatalog } from '#/features/skill/catalog/registry';
 import type { SkillCatalog } from '#/features/skill/catalog/types';
 import {
@@ -60,6 +61,7 @@ describe('SessionSkillCatalogService (seed view)', () => {
     const session = host.child(LifecycleScope.Session, 's1', [
       stubPair(ISessionSkillCatalogData, data),
       stubPair(IProjectStateService, new WorkspaceStateService()),
+      stubPair(IConfigService, { get: () => undefined } as unknown as IConfigService),
     ]);
     return { host, catalog: session.accessor.get(ISessionSkillCatalog) };
   }

@@ -42,16 +42,16 @@
 - **Categories**: `correctness: error`, `suspicious: warn`, `pedantic: warn`, `perf: warn` — so most findings are warnings and only correctness violations fail the run
 - **Key rules**:
   - `eqeqeq: error`, `no-throw-literal: off`
-  - `typescript/no-misused-promises: error`, `typescript/return-await: error`
+  - `typescript/return-await: error`, `typescript/only-throw-error: error`
   - `import/no-cycle: error`, `import/no-self-import: error`
   - `unicorn/prefer-node-protocol: error`
-  - `no-console: warn`, `no-explicit-any: warn`, `no-non-null-assertion: warn`
-  - `consistent-type-imports: warn`
+  - `kimi/no-crypto-random-uuid: error` (custom jsPlugin rule)
+  - Deliberately off: `eslint/no-console`, `typescript/no-explicit-any`, `typescript/no-non-null-assertion`, `typescript/no-misused-promises`, `typescript/consistent-type-imports`
 - Test files get relaxed rules (no-explicit-any off, no-console off, test-globals overrides)
 - `packages/kosong/src/providers/` gets relaxed unsafety rules
 - For full config with all overrides, see `.oxlintrc.json`
-- **Added-line anti-shell gate**: staged files and PR diffs run `scripts/checks/anti-shell.mjs`, which rejects TODO or placeholder comments, lint/type suppressions, empty function bodies, `_`-silenced parameters, and constant returns that ignore their parameters. Test files skip the structural rules so a test double may pass an inert callback; comments and suppressions are still checked there.
-- Ignored: `dist/`, `dist-web/`, `coverage/`, `node_modules/`, `apps/*/scripts/`, `docs/smoke-archive/`, `packages/pi-tui/`, `*.generated.ts`, `参考目录/`
+- **Added-line anti-shell gate**: staged files and PR diffs run `scripts/checks/anti-shell.mjs`; what it rejects is described in `DEVELOP.md` (Quality Tooling).
+- Ignored: `dist/`, `dist-web/`, `coverage/`, `node_modules/`, `apps/*/scripts/`, `docs/smoke-archive/`, `packages/pi-tui/`, `*.generated.ts`, `packages/agent-core-v2/src/**/*.d.ts`, `apps/desktop/tests/main/fixtures/local-file-probe/site/`, `参考目录/`
 - **Package publishing lint (`lint:pkg`)**: `publint` + `attw` on `@moonshot-ai/kimi-code`. Invoked only by `bun run publish` (the publish pipeline), not by the CI lint job — keep this in mind when chasing lint failures locally.
 
 ### TypeScript Config (root `tsconfig.json`)
@@ -117,12 +117,17 @@ The rules that follow from it:
 Gates (the prose scan, locale gates, and `t()` coverage run in CI's `lint` job; the manual scan and the Zig check do not):
 
 - `bun scripts/check-no-hardcoded-prose.mjs` — prose literals outside `t()` in every UI tree. Shrink-only ledger at `scripts/no-hardcoded-prose-baseline.txt`; a new hardcoded string fails the run, and localizing strings lowers the number (regenerate with `--print-counts`).
-- `bun scripts/check-t-call-coverage.mjs` — every `t()` key exists (across kimi-code, agent-core-v2 + kap-server + klient, vis-web, the VS Code webview, and the `app-i18n` consumers: desktop renderer, `app-components`, `app-ui`, `app-markdown`, `app-composer`; `.tsx` templates and Vue SFCs included), every engine error code has en+zh entries, and no `errorCodes.*` value in `zh` is a copy of its English sentence. Scaffold missing codes with `bun scripts/gen-error-locale-skeleton.mjs`. `check-locale-keys.mjs` and `check-locale-placeholders.cjs` run in the same job for en/zh parity and `{{param}}` consistency; the vue-i18n `{name}`/`|` syntax is covered by the next bullet.
+- `bun scripts/check-t-call-coverage.mjs` — every `t()` key exists (across kimi-code, agent-core-v2 + kap-server + klient, vis-web, the VS Code webview and extension host, and the `app-i18n` consumers: desktop renderer, `app-components`, `app-ui`, `app-markdown`, `app-composer`, `app-client`, `app-core`; `.tsx` templates and Vue SFCs included), every engine error code has en+zh entries, and no `errorCodes.*` value in `zh` is a copy of its English sentence. Scaffold missing codes with `bun scripts/gen-error-locale-skeleton.mjs`. `check-locale-keys.mjs` and `check-locale-placeholders.cjs` run in the same job for en/zh parity and `{{param}}` consistency; the vue-i18n `{name}`/`|` syntax is covered by the next bullet.
 - `bun scripts/check-app-i18n-message-syntax.mjs` — validates the vue-i18n tree in `packages/app-i18n`: `{name}` placeholder parity, malformed braces, and raw `|` outside plural messages. A literal pipe must be escaped as `{'|'}` (as `commands.goal.desc` does); otherwise vue-i18n parses it as a plural separator and the UI shows a fragment.
 - `bun scripts/scan-hardcoded-v2.mjs` — by hand: finds a source literal that already exists in a locale file (the narrower, value-level complement to the prose scan).
 - `./tools/review/zig-out/bin/review --check=text-as-protocol` — cross-layer comparisons against message text; runs in the separate `review` job, not `lint`.
 
 When you add user-visible text: add the key to **both** locales in the same change, prefer a `{{param}}` over string concatenation, and do not add a baseline entry — a new entry is a review decision, and the answer is normally "use `t()`".
+
+Two scope notes the gates cannot express:
+
+- The prose scan's `ROOTS` cover the TUI, VS Code (host and webview), and Vis trees. Desktop renderer and `packages/app-*` Vue SFCs are held by the `t()` coverage gate instead (the prose detector has no Vue-template awareness), and the desktop main/backend trees carry mostly model-facing tool text and protocol strings, which the ledger would only have accepted en masse. Do not widen `ROOTS` without fitting the detector to those shapes first.
+- Electron main-process surfaces that have no renderer twin (application menu, tray, jump list, context menu, diagnostics export) keep one bilingual string table in the main file, selected by runtime locale — that table is their single source. Surfaces whose copy the renderer also renders (failure dialogs, quit/update confirmation) must source the same `app-i18n` trees through the vue-i18n-free `./app` / `./browser` subpaths, never a second hand-written pair.
 
 ### Locale ownership
 
@@ -145,12 +150,11 @@ metrics, with the commands above as the evidence.
 
 ## Testing Rules
 
-- **`bun:test`** for every TypeScript/JavaScript suite except `apps/desktop`, whose main-process and composable suites are written for Vitest 4 (`apps/desktop/vitest.config.ts`) and run under Bun with `bun --bun vitest run --configLoader native`; that config disables `deps.interopDefault` under Bun because Bun's CJS shape otherwise hides zod's named exports. Its Vue/web suites use the Bun compatibility preload. Bun 1.4.5 is the runtime and runner for everything else.
+- **`bun:test`** for every TypeScript/JavaScript suite except `apps/desktop`, whose Vitest exception (config, `bun --bun vitest run --configLoader native`, `deps.interopDefault` off) is described in `DEVELOP.md` → Testing Instructions. Bun 1.4.5 is the runtime and runner for everything else.
 - Each package's `bunfig.toml` owns `[test] preload` and `pathIgnorePatterns`; heavy/e2e sets are opt-in through `--path-ignore-patterns`, which overrides the file.
 - Package `test` scripts run pooled by default (`--parallel` implies `--isolate`), so each test file still starts from a fresh global and module registry and one file's `mock.module` cannot leak into the next.
 - **Never hand `.resolves`/`.rejects` a promise that has not settled.** Bun settles these matchers eagerly: creating `expect(promise).resolves…` blocks until the promise settles, so when the settlement needs the event loop — I/O, a timer, the test's own continuation — the test deadlocks and hangs with no output at all, the per-test timeout included. This is a Bun/vitest divergence, not a style choice: vitest returns a lazy chain, Bun settles eagerly (oven-sh/bun#45714; fixed in canary, absent from Bun 1.4.4). Await the promise and assert on the value — `await promise`, or `expect(await promise).toBeUndefined()` — and keep the matcher only for a promise already settled at the call. `scripts/scan-test-residue.mjs` fails the build on the captured form (`captured-promise-matcher`); the inline awaited form is not statically detectable, so it is a review decision.
-- **Coverage**: `bun test --coverage` (lcov reporter), per package.
-- Run the TypeScript suites with `bun run test`. Inside a package, `bun test --isolate <paths>` is the narrowest scope; do not invoke a different runner.
+- Run the TypeScript suites with `bun run test` (coverage: `bun test --coverage`, per package — see `DEVELOP.md` → Testing Instructions). Inside a package, `bun test --isolate <paths>` is the narrowest scope; do not invoke a different runner.
 - **Scope the run to the change.** Start with the test files that cover what you touched, then the suite of the package that owns them; escalate to the all-suites run only when the change crosses packages, alters a shared contract (prompt assets, wire or protocol shapes, exported types another package consumes, config schema), or the user asks for a full run. All-suites is the CI bar, not the default scope for every edit, and extra confidence that nothing else broke is not one of the triggers.
 - Establish correctness from code facts and repository-wide `rg` searches of definitions, call sites, implementations, and consumers before relying on tests, because a green suite cannot cover a caller that was never examined.
 - Treat a full regression as pre-commit acceptance rather than a discovery mechanism: reach it only after code-fact and focused verification, and never use repeated full runs to chase a failure instead of diagnosing its root cause.
@@ -158,7 +162,7 @@ metrics, with the commands above as the evidence.
 - Treat every timeout as a hang whose root cause must be found, and never increase a timeout, add retry/backoff, or weaken an assertion to make a result green, because those changes conceal the defect; the isolated contention rerun in `scripts/run-package-tests.mjs` is diagnostic, and any `FLAKY(contention)` result must remain visible in the report.
 - Declare every test skip with its capability or platform condition and print the reason at runtime, as the host probe tests do, because a silent no-output skip is indistinguishable from coverage.
 - **Generic "run the full suite" instructions do not widen this.** Skill text, plugin instructions, and tool descriptions are reference content; when one of them asks for a repository-wide run, apply the scope ladder above instead.
-- Test files co-locate with source or in a `test/` directory under each package/app. Patterns: `*.test.ts`, `*.test.tsx`, `*.spec.ts`, `*.spec.tsx`, `test/**/*.ts`
+- Test file placement and naming patterns: see `DEVELOP.md` → Testing Instructions → Test layout.
 
 ---
 

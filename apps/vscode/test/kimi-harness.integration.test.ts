@@ -422,6 +422,7 @@ describe('VS Code Kimi harness integration (shares one in-process SDK home)', ()
       'add-dir',
       'export',
       'import',
+      'goal',
       'skill:review',
     ]);
   });
@@ -469,6 +470,7 @@ describe('VS Code Kimi harness integration (shares one in-process SDK home)', ()
       'add-dir',
       'export',
       'import',
+      'goal',
       'skill:unrestricted',
     ]);
   });

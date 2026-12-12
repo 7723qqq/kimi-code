@@ -1,8 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 
+import { type LiveRef } from '#/_base/di/instantiation';
+import type { IFlagService } from '#/app/flag/flag';
 import { isUnknownCapability } from '#/llm-adapter/contract/capability';
 import type { Model } from '#/llm-adapter/model/catalog';
+import { OPENAI_RESPONSES_BETA_FLAG_ID } from '#/llm-adapter/protocol/openaiResponsesBetaFlag';
 import { ProtocolAdapterRegistry } from '#/llm-adapter/protocol/protocolAdapterRegistry';
+import { openAIResponsesBase, openAIResponsesBetaBase } from '#human/llm/requester/bases/openai-responses/requester';
 import {
   getProviderDefinition,
   getProviderDefinitions,
@@ -201,6 +205,9 @@ describe('resolve gateway routes', () => {
       }),
     );
     expect(vertex.protocol).toBe('google-genai');
+    expect(vertex.model.vertexai).toBe(true);
+    expect(vertex.model.vertexProject).toBe('p');
+    expect(vertex.model.vertexLocation).toBe('l');
   });
 
   it('routes kimi+anthropic through the kimi anthropic trait with media', () => {
@@ -324,5 +331,48 @@ describe('kimi provider definitions', () => {
         baseProtocol: 'openai',
       }),
     ).toThrow(/already registered/);
+  });
+});
+
+describe('openai_responses_beta flag isolation', () => {
+  it('keeps stable openAIResponsesBase when flag is off and activates beta only when flag is on', () => {
+    let enabled = false;
+    const flagRef: LiveRef<IFlagService> = {
+      current: {
+        enabled: (id: string) => (id === OPENAI_RESPONSES_BETA_FLAG_ID ? enabled : false),
+      } as IFlagService,
+      onDidChange: () => ({ dispose: () => {} }),
+    };
+    const flaggedRegistry = new ProtocolAdapterRegistry(undefined, undefined, flagRef);
+    const model = modelWith({ protocol: 'openai_responses', providerType: 'openai' });
+
+    const stableCreate = flaggedRegistry.resolve(model).requester;
+    expect(stableCreate).toBeDefined();
+
+    const baseSpy = openAIResponsesBase.createRequester;
+    const betaSpy = openAIResponsesBetaBase.createRequester;
+    let baseCalls = 0;
+    let betaCalls = 0;
+    openAIResponsesBase.createRequester = (opts) => {
+      baseCalls += 1;
+      return baseSpy(opts);
+    };
+    openAIResponsesBetaBase.createRequester = (opts) => {
+      betaCalls += 1;
+      return betaSpy(opts);
+    };
+    try {
+      flaggedRegistry.resolve(model);
+      expect(baseCalls).toBe(1);
+      expect(betaCalls).toBe(0);
+
+      enabled = true;
+      flaggedRegistry.resolve(model);
+      expect(baseCalls).toBe(1);
+      expect(betaCalls).toBe(1);
+    } finally {
+      openAIResponsesBase.createRequester = baseSpy;
+      openAIResponsesBetaBase.createRequester = betaSpy;
+    }
   });
 });

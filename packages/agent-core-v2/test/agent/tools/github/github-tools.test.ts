@@ -5,7 +5,7 @@ import {
 import { afterEach, describe, expect, it, mock } from 'bun:test';
 
 import { getAgentToolContributions } from '#/agent/toolRegistry/toolContribution';
-import { GITHUB_SECTION } from '#/agent/tools/github/configSection';
+import { GITHUB_PROXY_SECTION, GITHUB_SECTION } from '#/agent/tools/github/configSection';
 import {
   GITHUB_BASE_URL_ENV_VAR,
   GITHUB_TOKEN_ENV_VARS,
@@ -33,10 +33,17 @@ function ctx(): ExecutableToolContext {
   return { turnId: 0, toolCallId: 'call_github', signal: new AbortController().signal };
 }
 
-function configStub(section: Record<string, unknown> | undefined): IConfigService {
+function configStub(
+  section: Record<string, unknown> | undefined,
+  proxySection?: Record<string, unknown>,
+): IConfigService {
   return {
     _serviceBrand: undefined,
-    get: (domain: string) => (domain === GITHUB_SECTION ? section : undefined),
+    get: (domain: string) => {
+      if (domain === GITHUB_SECTION) return section;
+      if (domain === GITHUB_PROXY_SECTION) return proxySection;
+      return undefined;
+    },
   } as unknown as IConfigService;
 }
 
@@ -45,6 +52,7 @@ function makeTool(
   deps?: {
     token?: string;
     baseUrl?: string;
+    proxy?: Record<string, unknown>;
   },
 ): GitHubToolBase {
   const spec = GITHUB_SPECS.find((entry) => entry.name === name);
@@ -52,7 +60,7 @@ function makeTool(
   const section: Record<string, unknown> = {};
   if (deps?.token !== undefined) section['token'] = deps.token;
   if (deps?.baseUrl !== undefined) section['baseUrl'] = deps.baseUrl;
-  const config = configStub(Object.keys(section).length > 0 ? section : undefined);
+  const config = configStub(Object.keys(section).length > 0 ? section : undefined, deps?.proxy);
   return new (makeGitHubToolCtor(spec))(config);
 }
 
@@ -593,6 +601,282 @@ describe('GitHub response shaping', () => {
     expect(result.isError).not.toBe(true);
     expect(result.output).toContain('[...truncated');
     expect(result.output.length).toBeLessThan(250_000);
+  });
+
+  it('shapes wrapped workflow runs and preserves has_more on paginated lists', async () => {
+    mockFetch(
+      jsonResponse(
+        {
+          total_count: 15,
+          workflow_runs: [
+            {
+              id: 77,
+              name: 'CI',
+              status: 'completed',
+              conclusion: 'success',
+              head_branch: 'main',
+              run_number: 12,
+              created_at: '2026-01-01T00:00:00Z',
+              html_url: 'https://github.com/octo/hello/actions/runs/77',
+              repository: { huge: 'noise' },
+            },
+          ],
+        },
+        200,
+        { link: '<https://api.github.com/repos/octo/hello/actions/runs?page=2>; rel="next"' },
+      ),
+    );
+    const runs = await run('GitHubListWorkflowRuns', {});
+    expect(runs.output.split('\n')[0]).toBe('{"items":1,"total":15,"has_more":true}');
+    expect(runs.output).toContain('"name":"CI"');
+    expect(runs.output).not.toContain('huge');
+
+    mockFetch(
+      jsonResponse(
+        [{ name: 'main', commit: { sha: 'abc' }, protected: true, _links: { self: 'x' } }],
+        200,
+        { link: '<https://api.github.com/repos/octo/hello/branches?page=2>; rel="next"' },
+      ),
+    );
+    const branches = await run('GitHubListBranches', {});
+    expect(branches.output.split('\n')[0]).toBe('{"items":1,"has_more":true}');
+    expect(branches.output).not.toContain('_links');
+
+    mockFetch(
+      jsonResponse(
+        [
+          {
+            sha: 'def',
+            commit: { message: 'init', author: { name: 'A', date: '2026-01-01T00:00:00Z' } },
+            html_url: 'https://github.com/octo/hello/commit/def',
+          },
+        ],
+        200,
+        { link: '<https://api.github.com/repos/octo/hello/commits?page=2>; rel="next"' },
+      ),
+    );
+    const commits = await run('GitHubListCommits', {});
+    expect(commits.output.split('\n')[0]).toBe('{"items":1,"has_more":true}');
+  });
+
+  it('sends text-match accept header for GitHubSearchCode and projects fragments', async () => {
+    const fetchImpl = mockFetch(
+      jsonResponse({
+        total_count: 1,
+        items: [
+          {
+            path: 'src/app.ts',
+            repository: { full_name: 'octo/hello' },
+            html_url: 'https://github.com/octo/hello/blob/main/src/app.ts',
+            text_matches: [{ fragment: 'export function main()' }],
+          },
+        ],
+      }),
+    );
+
+    const tool = makeTool('GitHubSearchCode', { token: 'ghp_t' });
+    const execution = tool.resolveExecution({ q: 'repo:octo/hello main' });
+    if (execution.isError === true) throw new Error('unexpected args error');
+    const result = await execution.execute(ctx());
+
+    const [, init] = fetchImpl.mock.calls[0] as [string, RequestInit];
+    expect(init.headers).toMatchObject({ Accept: 'application/vnd.github.text-match+json' });
+    expect(result.output).toContain('"fragment":"export function main()"');
+  });
+
+  it('compacts repository and user metadata while preserving key fields', async () => {
+    mockFetch(
+      jsonResponse({
+        full_name: 'octo/hello',
+        description: 'Sample repo',
+        default_branch: 'main',
+        stargazers_count: 42,
+        license: { spdx_id: 'MIT' },
+        forks_url: 'https://api.github.com/repos/octo/hello/forks',
+        keys_url: 'https://api.github.com/repos/octo/hello/keys',
+      }),
+    );
+    const repoResult = await run('GitHubGetRepo', {});
+    expect(repoResult.output).toContain('"full_name":"octo/hello"');
+    expect(repoResult.output).toContain('"license":"MIT"');
+    expect(repoResult.output).not.toContain('forks_url');
+
+    mockFetch(
+      jsonResponse({
+        login: 'octocat',
+        name: 'The Octocat',
+        public_repos: 8,
+        followers_url: 'https://api.github.com/users/octocat/followers',
+      }),
+    );
+    const meTool = makeTool('GitHubGetMe', { token: 'ghp_t' });
+    const meExec = meTool.resolveExecution({});
+    if (meExec.isError === true) throw new Error('unexpected args error');
+    const meResult = await meExec.execute(ctx());
+    expect(meResult.output).toContain('"login":"octocat"');
+    expect(meResult.output).not.toContain('followers_url');
+  });
+
+  it('URL-encodes owner, repo, ref, and path segments while documenting decoded file content', async () => {
+    const fileTool = makeTool('GitHubGetFileContents', { token: 'ghp_t' });
+    expect(fileTool.description).not.toContain('base64-encoded');
+
+    const fetchImpl = mockFetch(jsonResponse({ path: 'docs/my file#1.md', type: 'file' }));
+    const fileExec = fileTool.resolveExecution({
+      owner: 'octo org',
+      repo: 'hello world',
+      path: '/docs/my file#1.md',
+    });
+    if (fileExec.isError === true) throw new Error('unexpected args error');
+    await fileExec.execute(ctx());
+    expect((fetchImpl.mock.calls[0] as [string])[0]).toBe(
+      'https://api.github.com/repos/octo%20org/hello%20world/contents/docs/my%20file%231.md',
+    );
+
+    const checkRunsFetch = mockFetch(jsonResponse({ total_count: 0, check_runs: [] }));
+    const checkTool = makeTool('GitHubGetCheckRuns', { token: 'ghp_t' });
+    const checkExec = checkTool.resolveExecution({
+      owner: 'octo',
+      repo: 'hello',
+      ref: 'feat/a b',
+    });
+    if (checkExec.isError === true) throw new Error('unexpected args error');
+    await checkExec.execute(ctx());
+    expect((checkRunsFetch.mock.calls[0] as [string])[0]).toBe(
+      'https://api.github.com/repos/octo/hello/commits/feat%2Fa%20b/check-runs',
+    );
+  });
+
+  it('routes built GitHub tools through [github_proxy] when configured', async () => {
+    const seen: string[] = [];
+    const proxy = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      fetch: (request) => {
+        seen.push(`${request.method} ${new URL(request.url).href}`);
+        return jsonResponse({ full_name: 'octo/proxied', forks_url: 'ignored' });
+      },
+    });
+    const port = proxy.port;
+    if (port === undefined) throw new Error('proxy failed to bind');
+
+    try {
+      const tool = makeTool('GitHubGetRepo', {
+        token: 'ghp_t',
+        baseUrl: 'http://gh-proxy-test.invalid/api/v3',
+        proxy: {
+          proxy: `http://127.0.0.1:${String(port)}`,
+          domains: ['gh-proxy-test.invalid'],
+          fallback: false,
+        },
+      });
+      const execution = tool.resolveExecution({ owner: 'octo', repo: 'proxied' });
+      if (execution.isError === true) throw new Error('unexpected args error');
+      const result = await execution.execute(ctx());
+
+      expect(result.isError).not.toBe(true);
+      expect(result.output).toContain('"full_name":"octo/proxied"');
+      expect(seen.some((entry) => entry.includes('gh-proxy-test.invalid/api/v3/repos/octo/proxied'))).toBe(
+        true,
+      );
+    } finally {
+      await proxy.stop(true);
+    }
+  });
+
+  it('includes the rate-limit reset time when an API error exhausts the quota', async () => {
+    mockFetch(
+      jsonResponse({ message: 'API rate limit exceeded' }, 403, {
+        'x-ratelimit-remaining': '0',
+        'x-ratelimit-reset': '1700000000',
+      }),
+    );
+
+    const result = await run('GitHubGetRepo', {});
+
+    expect(result.isError).toBe(true);
+    expect(result.output).toContain('rate limit resets at 2023-11-14T22:13:20.000Z');
+  });
+
+  it('supports root directory listing and ref/branch prefix normalization', async () => {
+    const rootFetch = mockFetch(
+      jsonResponse([{ name: 'README.md', path: 'README.md', type: 'file', size: 10, sha: 's1' }]),
+    );
+    const fileTool = makeTool('GitHubGetFileContents', { token: 'ghp_t' });
+    const rootExec = fileTool.resolveExecution({ owner: 'octo', repo: 'hello' });
+    if (rootExec.isError === true) throw new Error('unexpected args error');
+    const rootRes = await rootExec.execute(ctx());
+    expect(rootRes.output).toContain('"name":"README.md"');
+    expect((rootFetch.mock.calls[0] as [string])[0]).toBe(
+      'https://api.github.com/repos/octo/hello/contents',
+    );
+
+    const slashExec = fileTool.resolveExecution({ owner: 'octo', repo: 'hello', path: '/' });
+    if (slashExec.isError === true) throw new Error('unexpected args error');
+    await slashExec.execute(ctx());
+    expect((rootFetch.mock.calls[1] as [string])[0]).toBe(
+      'https://api.github.com/repos/octo/hello/contents',
+    );
+
+    const refFetch = mockFetch(jsonResponse({ ref: 'refs/heads/main', object: { sha: 'abc' } }));
+    const getRef = makeTool('GitHubGetRef', { token: 'ghp_t' });
+    const refExec = getRef.resolveExecution({
+      owner: 'octo',
+      repo: 'hello',
+      ref: 'refs/heads/main',
+    });
+    if (refExec.isError === true) throw new Error('unexpected args error');
+    await refExec.execute(ctx());
+    expect((refFetch.mock.calls[0] as [string])[0]).toBe(
+      'https://api.github.com/repos/octo/hello/git/ref/heads/main',
+    );
+
+    const branchFetch = mockFetch(jsonResponse({ ref: 'refs/heads/feat' }));
+    const createBranch = makeTool('GitHubCreateBranch', { token: 'ghp_t' });
+    const branchExec = createBranch.resolveExecution({
+      owner: 'octo',
+      repo: 'hello',
+      branch: 'refs/heads/feat',
+      sha: 'abc',
+    });
+    if (branchExec.isError === true) throw new Error('unexpected args error');
+    await branchExec.execute(ctx());
+    const [, branchInit] = branchFetch.mock.calls[0] as [string, RequestInit];
+    expect(JSON.parse(branchInit.body as string)).toEqual({
+      ref: 'refs/heads/feat',
+      sha: 'abc',
+    });
+  });
+
+  it('normalizes GHE repository_url and surfaces incomplete search results', async () => {
+    mockFetch(
+      jsonResponse({
+        total_count: 100,
+        incomplete_results: true,
+        items: [
+          {
+            number: 5,
+            title: 'GHE issue',
+            state: 'open',
+            repository_url: 'https://ghe.example.com/api/v3/repos/octo/hello',
+            user: { login: 'octo' },
+            comments: 0,
+            updated_at: '2026-01-01T00:00:00Z',
+            html_url: 'https://ghe.example.com/octo/hello/issues/5',
+          },
+        ],
+      }),
+    );
+
+    const tool = makeTool('GitHubSearchIssues', { token: 'ghp_t' });
+    const exec = tool.resolveExecution({ q: 'repo:octo/hello' });
+    if (exec.isError === true) throw new Error('unexpected args error');
+    const res = await exec.execute(ctx());
+    const output = res.output;
+    if (typeof output !== 'string') throw new Error('unexpected structured output');
+
+    expect(output.split('\n')[0]).toBe('{"items":1,"total":100,"incomplete":true}');
+    expect(output).toContain('"repo":"octo/hello"');
   });
 });
 

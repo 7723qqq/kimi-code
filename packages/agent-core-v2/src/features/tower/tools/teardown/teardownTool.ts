@@ -1,7 +1,7 @@
 import { join } from 'pathe';
 
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
+import { IAgentTaskService } from '#/agent/task/task';
 import { ISessionEventBus } from '#/app/event/eventBus';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { resolveTowerRepoRoot, TowerProtocolError } from '#/features/tower/protocol/index';
@@ -30,7 +30,7 @@ export class TowerTeardownTool implements ITowerTeardownTool {
     @ISessionContext private readonly sessionContext: ISessionContext,
     @ISessionManager private readonly sessions: ISessionManager,
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
-    @IAgentToolExecutorService private readonly tasks: IAgentToolExecutorService,
+    @IAgentTaskService private readonly tasks: IAgentTaskService,
     @ISessionEventBus private readonly sessionBus?: ISessionEventBus,
   ) {}
 
@@ -61,12 +61,11 @@ export class TowerTeardownTool implements ITowerTeardownTool {
             );
           }
           const liveAgentIds = new Set(
-            this.tasks.handlers()
-              .map((handler) => {
-                const task = handler.snapshot().fields.task;
-                return task?.kind === 'agent' ? task.agentId : undefined;
-              })
-              .filter((agentId): agentId is string => agentId !== undefined),
+            this.tasks
+              .list(true)
+              .flatMap((task) =>
+                task.kind === 'agent' && task.agentId !== undefined ? [task.agentId] : [],
+              ),
           );
           const report = await store.teardown({
             force: args.force,

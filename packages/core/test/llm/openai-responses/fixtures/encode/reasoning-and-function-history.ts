@@ -31,6 +31,7 @@ export default {
         {
           type: 'message',
           role: 'assistant',
+          status: 'completed',
           content: [{ type: 'output_text', text: 'Checking', annotations: [] }],
         },
         {
@@ -43,6 +44,7 @@ export default {
           call_id: 'call_1',
           name: 'weather',
           arguments: '{"city":"sf"}',
+          status: 'completed',
         },
         {
           type: 'function_call_output',

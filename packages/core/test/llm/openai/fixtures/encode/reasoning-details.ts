@@ -23,10 +23,6 @@ export default {
         content: 'Answer',
         tool_calls: undefined,
         reasoning_content: 'summary',
-        reasoning_details: [
-          { type: 'summary', summary: 'summary' },
-          { type: 'encrypted', encrypted: 'encrypted-1' },
-        ],
       }],
     },
   },

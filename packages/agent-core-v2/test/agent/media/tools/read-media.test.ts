@@ -588,7 +588,31 @@ describe('Read tool media reads', () => {
     expect(noteText(result)).toMatch(/native resolution/);
   });
 
-  it('returns the existing full_resolution limit error before loading an over-budget image', async () => {
+  it('serves full_resolution above the read byte budget without compressing it', async () => {
+    const data = Buffer.concat([pngBuffer(), Buffer.alloc(1024 * 1024, 1)]);
+    const fs = createTestFs({ '/workspace/screenshot.png': { data } });
+    const tool = makeReadTool(fs, mediaContext(capabilities()));
+    const result = await execute(tool, { path: '/workspace/screenshot.png', full_resolution: true });
+
+    const parts = outputParts(result);
+    const url = (parts[1] as { imageUrl: { url: string } }).imageUrl.url;
+    expect(Buffer.from(url.slice('data:image/png;base64,'.length), 'base64').equals(data)).toBe(true);
+    expect(noteText(result)).toMatch(/native resolution/);
+  });
+
+  it('serves full_resolution up to a read byte budget configured above the per-image limit', async () => {
+    setConfiguredReadImageByteBudget(8 * 1024 * 1024);
+    const data = Buffer.concat([pngBuffer(), Buffer.alloc(4 * 1024 * 1024, 1)]);
+    const fs = createTestFs({ '/workspace/huge.png': { data } });
+    const tool = makeReadTool(fs, mediaContext(capabilities()));
+    const result = await execute(tool, { path: '/workspace/huge.png', full_resolution: true });
+
+    const parts = outputParts(result);
+    const url = (parts[1] as { imageUrl: { url: string } }).imageUrl.url;
+    expect(Buffer.from(url.slice('data:image/png;base64,'.length), 'base64').equals(data)).toBe(true);
+  });
+
+  it('returns the per-image full_resolution limit error before loading an over-budget image', async () => {
     const data = Buffer.concat([pngBuffer(), Buffer.alloc(4 * 1024 * 1024, 1)]);
     const fs = createTestFs({ '/workspace/huge.png': { data } });
     const tool = makeReadTool(fs, mediaContext(capabilities()));

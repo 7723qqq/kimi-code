@@ -14,11 +14,14 @@ import type { UpdateSessionProfileRequest } from '@moonshot-ai/agent-core-v2/app
 import { workspaceRootOf } from '../services/workspaceVisibility';
 import type { SessionWireFields } from './sessions';
 
+import { SESSION_WORKTREE_METADATA_KEY } from '../services/worktrees/sessionWorktreeState';
+
 const RESERVED_METADATA_KEYS: ReadonlySet<string> = new Set([
   'cwd',
   'goal',
   PARENT_SESSION_ID_KEY,
   CHILD_SESSION_KIND_KEY,
+  SESSION_WORKTREE_METADATA_KEY,
 ]);
 
 export function customSessionMetadata(
@@ -55,7 +58,7 @@ export async function updateSessionProfile(
     const workspace = await core.accessor.get(IProjectService).resolveImplicit(requestedCwd);
     session = await core.accessor
       .get(ISessionManager)
-      .move(sessionId, { workspaceId: workspace.id, root: workspace.root });
+      .moveToProject(sessionId, { workspaceId: workspace.id, root: workspace.root });
   }
   if (session === undefined) {
     throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${sessionId} does not exist`);

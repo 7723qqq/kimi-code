@@ -28,6 +28,7 @@ import '#/agent/tools/select-tools/selectToolsTool';
 
 import {
   createTestAgent,
+  openTestAgent,
   InMemoryWireRecordPersistence,
   mcpServices,
   sessionService,
@@ -122,6 +123,7 @@ describe('progressive tool disclosure end-to-end', () => {
         isBaselineServer: () => true,
       }),
     );
+    await ctx.open();
     ctx.get(IAgentToolSelectService);
     ctx.get(IAgentToolSelectAnnouncementsService);
     ctx.get(IAgentToolSelectSchemasService);
@@ -537,8 +539,8 @@ function collectToolSchemas(
   return schemas;
 }
 
-function createCappedAgent(ready: Promise<void>, onWait: () => void): TestAgentContext {
-  const agent = createTestAgent(
+async function createCappedAgent(ready: Promise<void>, onWait: () => void): Promise<TestAgentContext> {
+  const agent = await openTestAgent(
     sessionService(ISessionMcpHandle, {
       _serviceBrand: undefined,
       get ready() {
@@ -561,7 +563,7 @@ describe('MCP startup wait cap', () => {
   it('caps the startup MCP wait at 2s without cancelling, then announces and loads late deferred tools', async () => {
     const ready = createControlledPromise<void>();
     const waiting = createControlledPromise<void>();
-    const agent = createCappedAgent(ready, waiting.resolve);
+    const agent = await createCappedAgent(ready, waiting.resolve);
     const alpha = new StubMcpTool(MCP_ALPHA);
     let registration: { dispose(): void } | undefined;
     try {
@@ -626,7 +628,7 @@ describe('MCP startup wait cap', () => {
   it('keeps a late-connected deferred MCP tool out of top-level tools when dynamic loading is unsupported', async () => {
     const ready = createControlledPromise<void>();
     const waiting = createControlledPromise<void>();
-    const agent = createCappedAgent(ready, waiting.resolve);
+    const agent = await createCappedAgent(ready, waiting.resolve);
     const alpha = new StubMcpTool(MCP_ALPHA);
     let registration: { dispose(): void } | undefined;
     try {
@@ -681,7 +683,7 @@ describe('MCP startup wait cap', () => {
     setEnv('KIMI_MCP_STARTUP_WAIT_MS', '0');
     const ready = createControlledPromise<void>();
     let waits = 0;
-    const agent = createCappedAgent(ready, () => {
+    const agent = await createCappedAgent(ready, () => {
       waits += 1;
     });
     try {
@@ -695,6 +697,62 @@ describe('MCP startup wait cap', () => {
       ready.resolve();
     } finally {
       restoreEnvs();
+      await agent.dispose();
+    }
+  });
+});
+
+describe('deferred tool argument validation', () => {
+  it('returns schema-invalid deferred tool arguments as a tool result without executing', async () => {
+    const agent = await openTestAgent(
+      sessionService(ISessionMcpHandle, {
+        _serviceBrand: undefined,
+        get ready() {
+          return Promise.resolve();
+        },
+        connectionManager: new McpConnectionManager(),
+        isBaselineServer: () => true,
+      }),
+    );
+    agent.get(IAgentToolSelectService);
+    agent.get(IAgentToolSelectAnnouncementsService);
+    agent.get(IAgentToolSelectSchemasService);
+    agent.get(IAgentToolExecutorService);
+    agent.configure({ modelCapabilities: DISCLOSURE_CAPABILITIES });
+    const weather = new StubMcpTool('deferred_weather');
+    const registration = agent.get(IAgentToolRegistryService).register(weather, {
+      source: 'mcp',
+      disclosure: 'deferred',
+    });
+    try {
+      await agent.restorePersisted();
+      await agent.rpc.setPermission({ mode: 'yolo' });
+      agent.mockNextResponse(selectToolsCall('select-weather', ['deferred_weather']));
+      agent.mockNextResponse({
+        type: 'function',
+        id: 'rejected-deferred',
+        name: 'deferred_weather',
+        arguments: '{"query":42}',
+      });
+      agent.mockNextResponse({
+        type: 'function',
+        id: 'valid-deferred',
+        name: 'deferred_weather',
+        arguments: JSON.stringify({ query: 'sf' }),
+      });
+      agent.mockNextResponse({ type: 'text', text: 'done' });
+
+      await agent.rpc.prompt({ input: [{ type: 'text', text: 'load and call the deferred weather tool' }] });
+      await agent.untilTurnEnd();
+
+      expect(agent.llmCalls).toHaveLength(4);
+      const followUpHistory = historyText(agent.llmCalls[2]!.history);
+      expect(followUpHistory).not.toContain('was not executed because its arguments were invalid');
+      expect(followUpHistory).toContain('Invalid args for tool');
+      expect(JSON.stringify(agent.llmCalls[2]!.history)).toContain('rejected-deferred');
+      expect(weather.calls).toBe(1);
+    } finally {
+      registration.dispose();
       await agent.dispose();
     }
   });
@@ -736,7 +794,7 @@ describe('MCP startup reconciliation on session restore', () => {
     deferred: boolean,
   ): Promise<InMemoryWireRecordPersistence> {
     const manager = new McpConnectionManager();
-    const ctx = createTestAgent(mcpServices({ manager }));
+    const ctx = await openTestAgent(mcpServices({ manager }));
     try {
       ctx.get(IAgentToolSelectService);
       ctx.get(IAgentToolSelectAnnouncementsService);
@@ -765,7 +823,7 @@ describe('MCP startup reconciliation on session restore', () => {
         controlled.holdNextInitialize();
         const nextManager = new McpConnectionManager();
         manager = nextManager;
-        resumed = createTestAgent(
+        resumed = await openTestAgent(
           wireRecordPersistenceServices(persistence),
           sessionService(ISessionMcpHandle, {
             _serviceBrand: undefined,
@@ -822,7 +880,7 @@ describe('MCP startup reconciliation on session restore', () => {
         controlled.holdNextInitialize();
         const nextManager = new McpConnectionManager();
         manager = nextManager;
-        resumed = createTestAgent(
+        resumed = await openTestAgent(
           wireRecordPersistenceServices(persistence),
           sessionService(ISessionMcpHandle, {
             _serviceBrand: undefined,

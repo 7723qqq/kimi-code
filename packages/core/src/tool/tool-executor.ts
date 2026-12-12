@@ -6,7 +6,7 @@ import { abortedToolOutput, isUserCancellation } from '../utils/abort';
 import { clock } from '../utils/clock';
 import { log, type LogContext } from '../utils/log';
 import { now } from '../utils/now';
-import { parseToolCallArguments } from '../tool/args';
+import { formatToolArgumentsIssue, invalidToolArgsMessage, parseToolCallArguments } from '../tool/args';
 
 import { memoryOutputStore } from './output-store';
 import { ToolTimeoutError } from './types';
@@ -202,6 +202,7 @@ class CallControl<TContext> {
   private currentPhase: ToolPhase = 'resolve';
   private currentArgs: unknown;
   private outcome: ToolOutcome | undefined;
+  private settledResult: ToolResult | undefined;
   private structured: Record<string, unknown> = {};
   private stopping: ((reason: unknown) => void) | undefined;
   private responseSettled = false;
@@ -320,6 +321,7 @@ class CallControl<TContext> {
       result = this.errorResult(error, [{ type: 'text', text: error.reason }]);
     }
     this.change(() => {
+      this.settledResult = result;
       this.remember(result.outcome);
       this.total.end();
       this.execution?.end();
@@ -338,11 +340,22 @@ class CallControl<TContext> {
       }
       const tool = this.host.resolveTool(this.call.name);
       this.enter('parse');
-      const parsed = parseToolCallArguments(this.call.arguments);
-      if (parsed.parseFailed) {
+      if (this.call.argumentsError !== undefined) {
+        this.setArgs({});
         throw new ToolStop(rejected(
           'parse',
-          `Invalid args for tool "${this.call.name}": ${parsed.error ?? 'Malformed JSON'}`,
+          invalidToolArgsMessage(this.call.name, this.call.argumentsError),
+        ));
+      }
+      const parsed = parseToolCallArguments(this.call.arguments);
+      if (parsed.parseFailed) {
+        const issue = formatToolArgumentsIssue(
+          parsed.error ?? 'Malformed JSON',
+          this.call.arguments ?? '',
+        );
+        throw new ToolStop(rejected(
+          'parse',
+          invalidToolArgsMessage(this.call.name, issue),
           parsed.error,
         ));
       }
@@ -450,7 +463,7 @@ class CallControl<TContext> {
     return decision;
   }
 
-  private async prepare(tool: AnyTool<TContext>): Promise<ToolReturn | undefined> {
+  private validateArgs(tool: AnyTool<TContext>): void {
     this.enter('validate');
     const validation = toolArgsError(tool, this.args);
     if (validation !== null) {
@@ -458,9 +471,15 @@ class CallControl<TContext> {
       if (repaired.repaired && toolArgsError(tool, repaired.value) === null) {
         this.setArgs(repaired.value);
       } else {
-        throw new ToolStop(rejected('validate', `Invalid args for tool "${tool.name}": ${validation}`));
+        const received = JSON.stringify(this.args, null, 2) ?? String(this.args);
+        const issue = formatToolArgumentsIssue(validation, received);
+        throw new ToolStop(rejected('validate', invalidToolArgsMessage(tool.name, issue)));
       }
     }
+  }
+
+  private async prepare(tool: AnyTool<TContext>): Promise<ToolReturn | undefined> {
+    this.validateArgs(tool);
     this.enter('resolve');
     const preparation = await tool.prepare?.({
       call: this.call,
@@ -646,6 +665,7 @@ class CallControl<TContext> {
       detached: this.detachedAck !== undefined,
       fields: this.fields(),
       prepared: this.hasPrepared ? this.prepared : undefined,
+      ...(this.settledResult === undefined ? {} : { result: this.settledResult }),
       error,
       stopReason,
       outputError,

@@ -45,8 +45,8 @@ export interface MarketplacePluginInstall {
 
 export interface IPluginMarketplaceService {
   readonly _serviceBrand: undefined;
-  listMarketplace(): Promise<PluginMarketplace>;
-  isDefaultMarketplace(): Promise<boolean>;
+  listMarketplace(marketplaceSource?: string): Promise<PluginMarketplace>;
+  isDefaultMarketplace(marketplaceSource?: string): Promise<boolean>;
   resolveInstall(
     marketplaceId: string,
     expectedVersion?: string,
@@ -78,11 +78,12 @@ export class PluginMarketplaceService implements IPluginMarketplaceService {
     this.availability = availability ?? new PluginAvailabilityStore(bootstrap.homeDir);
   }
 
-  async listMarketplace(): Promise<PluginMarketplace> {
-    return (await this.load()).marketplace;
+  async listMarketplace(marketplaceSource?: string): Promise<PluginMarketplace> {
+    return (await this.load(marketplaceSource)).marketplace;
   }
 
-  async isDefaultMarketplace(): Promise<boolean> {
+  async isDefaultMarketplace(marketplaceSource?: string): Promise<boolean> {
+    if (marketplaceSource !== undefined) return false;
     const configured = this.bootstrap.getEnv(KIMI_CODE_PLUGIN_MARKETPLACE_URL_ENV);
     if (configured !== undefined) {
       return this.bootstrap.getEnv('KIMI_CODE_PLUGIN_MARKETPLACE_FROM_DEV_SERVER') === '1';
@@ -345,6 +346,6 @@ registerScopedService(
   LifecycleScope.App,
   IPluginMarketplaceService,
   PluginMarketplaceService,
-  ScopeActivation.OnDemand,
+  ScopeActivation.OnScopeCreated,
   'plugin',
 );

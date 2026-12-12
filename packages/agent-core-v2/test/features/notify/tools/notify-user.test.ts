@@ -37,6 +37,7 @@ describe('NotifyUserTool', () => {
   beforeEach(async () => {
     telemetry = [];
     ctx = createTestAgent({ telemetry: recordingTelemetry(telemetry) });
+    await ctx.open();
     ctx.get(IFlagService).setConfigOverrides({ notify_user: true });
     Object.assign(ctx.get(IBootstrapService).args, { uiCapabilities: [NOTIFY_USER_UI_CAPABILITY] });
     await ctx.restorePersisted();

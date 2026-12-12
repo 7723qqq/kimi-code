@@ -324,7 +324,7 @@ export function ActionMenu({ className, onAuthAction }: ActionMenuProps) {
         if (result.success) {
           setIsLoggedIn(true);
         } else {
-          toast.error(result.error ?? 'Sign-in failed. Check the logs for details.');
+          toast.error(result.error ?? t('actionMenu.signInFailed'));
         }
       }
     } finally {
@@ -340,7 +340,7 @@ export function ActionMenu({ className, onAuthAction }: ActionMenuProps) {
         <Button
           variant="ghost"
           size="icon-xs"
-          aria-label="Settings and account"
+          aria-label={t('actionMenu.settingsAndAccount')}
           className={cn("text-muted-foreground", className)}
         >
           <IconSettings className="size-3.5" />
@@ -364,7 +364,7 @@ export function ActionMenu({ className, onAuthAction }: ActionMenuProps) {
               <Button
                 variant="ghost"
                 size="icon-xs"
-                aria-label="Back to menu"
+                aria-label={t('actionMenu.backToMenu')}
                 onClick={() => {
                   setView("menu");
                   setSearchQuery("");
@@ -372,7 +372,7 @@ export function ActionMenu({ className, onAuthAction }: ActionMenuProps) {
               >
                 <IconArrowLeft className="size-3.5" />
               </Button>
-              <span className="text-xs font-medium text-foreground">Workspaces</span>
+              <span className="text-xs font-medium text-foreground">{t('actionMenu.workspaces')}</span>
             </div>
             <div className="px-2 pb-1.5">
               <Input
@@ -387,14 +387,14 @@ export function ActionMenu({ className, onAuthAction }: ActionMenuProps) {
             <div className="max-h-60 overflow-y-auto py-1">
               {filteredWorkspaces.length === 0 ? (
                 <div className="px-2.5 py-4 flex flex-col items-center gap-2 text-center">
-                  <span className="text-xs text-muted-foreground">No matching workspaces</span>
+                  <span className="text-xs text-muted-foreground">{t('actionMenu.noMatchingWorkspaces')}</span>
                   {searchQuery.trim().length > 0 && (
                     <Button
                       variant="outline"
                       size="xs"
                       onClick={() => { setSearchQuery(""); }}
                     >
-                      Clear search
+                      {t('actionMenu.clearSearch')}
                     </Button>
                   )}
                 </div>
@@ -407,12 +407,12 @@ export function ActionMenu({ className, onAuthAction }: ActionMenuProps) {
           <>
             {hasBusinessWorkspace && (
               <>
-                <MenuSection title="Workspace">
+                <MenuSection title={t('actionMenu.workspaceSection')}>
                   {renderWorkspaceItems(primaryWorkspaces)}
                   {workspaces.length > INLINE_WORKSPACE_THRESHOLD && (
                     <MenuItem onClick={() => { setView("workspaces"); }}>
                       <IconServer className="size-4 text-muted-foreground" />
-                      <span className="flex-1">View all workspaces</span>
+                      <span className="flex-1">{t('actionMenu.viewAllWorkspaces')}</span>
                       <span className="text-[10px] text-muted-foreground">
                         {workspaces.length}
                       </span>
@@ -424,18 +424,18 @@ export function ActionMenu({ className, onAuthAction }: ActionMenuProps) {
               </>
             )}
 
-            <MenuSection title="Settings">
+            <MenuSection title={t('actionMenu.settings')}>
               <MenuItem onClick={handleChangeWorkDir}>
                 <IconFolder className="size-4 text-muted-foreground" />
-                <span className="flex-1">Working Directory</span>
+                <span className="flex-1">{t('actionMenu.workingDirectory')}</span>
               </MenuItem>
               <MenuItem onClick={handleOpenMCPServers}>
                 <IconServer className="size-4 text-muted-foreground" />
-                <span className="flex-1">MCP Servers</span>
+                <span className="flex-1">{t('actionMenu.mcpServers')}</span>
               </MenuItem>
               <MenuItem onClick={handleOpenSettings}>
                 <IconSettings className="size-4 text-muted-foreground" />
-                <span className="flex-1">General Config</span>
+                <span className="flex-1">{t('actionMenu.generalConfig')}</span>
                 <span className="text-[10px] text-muted-foreground">↗</span>
               </MenuItem>
             </MenuSection>
@@ -443,25 +443,25 @@ export function ActionMenu({ className, onAuthAction }: ActionMenuProps) {
             <Separator className="my-px" />
 
             <MenuSection
-              title="Support"
+              title={t('actionMenu.support')}
               subtitle={extensionConfig.version ? `v${extensionConfig.version}` : undefined}
             >
               <MenuItem onClick={handleShowLogs}>
                 <IconFileText className="size-4 text-muted-foreground" />
-                <span className="flex-1">Show Logs</span>
+                <span className="flex-1">{t('actionMenu.showLogs')}</span>
               </MenuItem>
               <MenuItem onClick={handleReset}>
                 <IconRefresh className="size-4 text-muted-foreground" />
-                <span className="flex-1">Reset Kimi</span>
+                <span className="flex-1">{t('actionMenu.resetKimi')}</span>
               </MenuItem>
             </MenuSection>
 
             <Separator className="my-px" />
 
-            <MenuSection title="Account">
+            <MenuSection title={t('actionMenu.account')}>
               {isLoggedIn && !accountProfile && accountProfileError && (
                 <div className="px-2.5 py-1.5 flex items-center justify-between gap-2 text-xs text-muted-foreground">
-                  <span className="truncate">Failed to load workspaces</span>
+                  <span className="truncate">{t('actionMenu.failedToLoadWorkspaces')}</span>
                   <Button
                     variant="ghost"
                     size="xs"
@@ -469,7 +469,7 @@ export function ActionMenu({ className, onAuthAction }: ActionMenuProps) {
                       void loadAccountProfile();
                     }}
                   >
-                    Retry
+                    {t('actionMenu.retry')}
                   </Button>
                 </div>
               )}

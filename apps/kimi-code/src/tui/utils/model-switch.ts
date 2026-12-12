@@ -11,7 +11,18 @@ import type { SlashCommandHost } from '../commands/dispatch';
 import { defaultThinkingEffortFor, modelDisplayName } from '../components/dialogs/model-selector';
 import type { AppState, ModelSwitchPersistence } from '../types';
 import { formatErrorMessage } from './event-payload';
-import { thinkingEffortFromConfig, thinkingEffortToConfig } from './thinking-config';
+import {
+  baseEffortOf,
+  effortLabel,
+  isProEffort,
+  proEffortOf,
+  supportsProEffort,
+} from './thinking-label';
+import {
+  persistentFromConfig,
+  thinkingEffortFromConfig,
+  thinkingEffortToConfig,
+} from './thinking-config';
 
 /** True once the conversation has at least one user message: a switch from
  * then on resends the accumulated context, losing the cache. Shell-command
@@ -48,6 +59,7 @@ export function lazyModelSelection(
     patch.maxContextTokens = raw.maxContextSize;
   }
   const effort = thinkingEffortFromConfig(config.thinking);
+  patch.persistent = persistentFromConfig(config.thinking);
   if (effort !== undefined) {
     patch.thinkingEffort = effort;
   } else if (raw !== undefined) {
@@ -104,25 +116,34 @@ export async function performModelSwitch(
 
   const prevModel = host.state.appState.model;
   const prevEffort = host.state.appState.thinkingEffort;
+  const prevPersistent = host.state.appState.persistent ?? false;
+  const persistent = isProEffort(effort);
+  const baseEffort = baseEffortOf(effort) as ThinkingEffort;
   const modelChanged = alias !== prevModel;
-  const effortChanged = effort !== prevEffort;
-  const runtimeChanged = modelChanged || effortChanged;
+  const effortChanged = baseEffort !== prevEffort;
+  const persistentChanged = persistent !== prevPersistent;
+  const runtimeChanged = modelChanged || effortChanged || persistentChanged;
   let effectiveAlias = alias;
-  let effectiveEffort = effort;
+  let effectiveEffort = baseEffort;
+  let effectivePersistent = persistent;
 
   try {
     if (session === undefined && runtimeChanged) {
-      await host.authFlow.activateModelAfterLogin(alias, effort);
+      await host.authFlow.activateModelAfterLogin(alias, baseEffort, persistent);
     } else if (session !== undefined) {
       if (alias !== prevModel) {
         await session.setModel(alias);
       }
-      if (effort !== prevEffort) {
-        await session.setThinking(effort);
+      if (effortChanged) {
+        await session.setThinking(baseEffort);
+      }
+      if (persistentChanged) {
+        await session.setPersistent(persistent);
       }
       const status = await session.getStatus();
       effectiveAlias = status.model ?? alias;
       effectiveEffort = status.thinkingEffort;
+      effectivePersistent = status.persistent ?? persistent;
     }
   } catch (error) {
     const msg = formatErrorMessage(error);
@@ -133,14 +154,20 @@ export async function performModelSwitch(
   if (session === undefined) {
     effectiveAlias = host.state.appState.model;
     effectiveEffort = host.state.appState.thinkingEffort;
+    effectivePersistent = host.state.appState.persistent ?? false;
   }
   const effectiveModelChanged = effectiveAlias !== prevModel;
-  const effectiveEffortChanged = effectiveEffort !== prevEffort;
+  const effectiveEffortChanged =
+    effectiveEffort !== prevEffort || effectivePersistent !== prevPersistent;
   const displayName = modelDisplayName(
     effectiveAlias,
     host.state.appState.availableModels[effectiveAlias],
   );
-  host.setAppState({ model: effectiveAlias, thinkingEffort: effectiveEffort });
+  host.setAppState({
+    model: effectiveAlias,
+    thinkingEffort: effectiveEffort,
+    persistent: effectivePersistent,
+  });
   if (session === undefined && runtimeChanged) {
     if (effectiveModelChanged) {
       host.track('model_switch', { model: effectiveAlias });
@@ -162,7 +189,7 @@ export async function performModelSwitch(
         host,
         effectiveAlias,
         effectiveEffort,
-        effectiveEffortChanged || persist === 'model-and-effort',
+        effectivePersistent,
       );
     } catch (error) {
       const msg = formatErrorMessage(error);
@@ -171,27 +198,31 @@ export async function performModelSwitch(
     }
   }
 
+  const effortText =
+    effectivePersistent && supportsProEffort(effectiveEffort)
+      ? effortLabel(proEffortOf(effectiveEffort))
+      : effectiveEffort;
   let status: string;
   if (effectiveModelChanged) {
     status = saveDefault
-      ? t('tui.messages.configModelSwitched', { name: displayName, effort: effectiveEffort })
+      ? t('tui.messages.configModelSwitched', { name: displayName, effort: effortText })
       : t('tui.messages.configModelSwitchedSession', {
           name: displayName,
-          effort: effectiveEffort,
+          effort: effortText,
         });
   } else if (effectiveEffortChanged) {
     status = saveDefault
-      ? t('tui.messages.configThinkingSet', { effort: effectiveEffort })
-      : t('tui.messages.configThinkingSetSession', { effort: effectiveEffort });
+      ? t('tui.messages.configThinkingSet', { effort: effortText })
+      : t('tui.messages.configThinkingSetSession', { effort: effortText });
   } else if (saveDefault && persisted) {
     status = t('tui.messages.configModelSavedDefault', {
       name: displayName,
-      effort: effectiveEffort,
+      effort: effortText,
     });
   } else {
     status = t('tui.messages.configModelAlreadyUsing', {
       name: displayName,
-      effort: effectiveEffort,
+      effort: effortText,
     });
   }
   if (appliesNextTurn && (effectiveModelChanged || effectiveEffortChanged)) {
@@ -205,27 +236,29 @@ async function persistModelSelection(
   host: SlashCommandHost,
   alias: string,
   effort: ThinkingEffort,
-  persistEffort: boolean,
+  persistent: boolean,
 ): Promise<boolean> {
   const config = await host.harness.getConfig({ reload: true });
   const model = host.state.appState.availableModels[alias];
-  const full = thinkingEffortToConfig(
-    effort,
-    model === undefined ? undefined : effectiveModelForHost(host, model),
-  );
-  // Ordinary /model confirmation preserves the stored effort unless it changed;
-  // migration acceptance explicitly persists the target effort.
-  const patch = persistEffort ? full : { enabled: full.enabled };
+  const thinking = {
+    ...thinkingEffortToConfig(
+      effort,
+      model === undefined ? undefined : effectiveModelForHost(host, model),
+    ),
+    ...(persistent || config.thinking?.persistent === true ? { persistent } : {}),
+  };
+
   if (
     config.defaultModel === alias &&
-    config.thinking?.enabled === patch.enabled &&
-    (!persistEffort || config.thinking?.effort === patch.effort)
+    config.thinking?.enabled === thinking.enabled &&
+    (thinking.effort === undefined || config.thinking?.effort === thinking.effort) &&
+    (config.thinking?.persistent ?? false) === (thinking.persistent ?? false)
   ) {
     return false;
   }
   await host.harness.setConfig({
     defaultModel: alias,
-    thinking: patch,
+    thinking,
   });
   return true;
 }

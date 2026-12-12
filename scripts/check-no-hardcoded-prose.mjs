@@ -208,7 +208,52 @@ function inRanges(index, ranges) {
   return false;
 }
 
-function findLiterals(source) {
+/**
+ * Blank out string/template contents (comments already handled by
+ * `stripNonStrings`) so JSX text scanning sees only markup and code shapes,
+ * preserving offsets and newlines.
+ */
+function blankStringContents(source) {
+  return source
+    .replace(/(['"])((?:\\.|(?!\1)[^\\\n])*)\1/g, (match, quote, inner) =>
+      quote + inner.replace(/[^\n]/g, ' ') + quote,
+    )
+    .replace(/`(?:\\.|[^\\`])*`/g, (match) => match.replace(/[^\n]/g, ' '));
+}
+
+const JSX_CODE_CHARS_RE = /[;()=[\]|&+*]/;
+
+/**
+ * Raw JSX text (`>Some words<`) is invisible to the string-literal scan: it
+ * is not a literal at all, which is how whole screens of the VS Code webview
+ * shipped English-only while every gate stayed green. Scan for it in
+ * .tsx/.jsx files only, with the code-character and arrow-generic filters
+ * that keep comparisons and `Promise<T>` shapes out.
+ */
+function findJsxTextFindings(source, lineOf, lineText) {
+  const scrubbed = blankStringContents(stripNonStrings(source));
+  const findings = [];
+  const pattern = />([^<>{}]+)</g;
+  let match;
+  while ((match = pattern.exec(scrubbed)) !== null) {
+    if (scrubbed[match.index - 1] === '=') continue;
+    const text = match[1].replace(/\s+/g, ' ').trim();
+    if (!/[A-Za-z\u4e00-\u9fff]/.test(text)) continue;
+    if (JSX_CODE_CHARS_RE.test(text)) continue;
+    const words = text.split(/\s+/).filter(Boolean);
+    const looksLikeCopy =
+      words.length >= 2 ||
+      /^[A-Z][A-Za-z]+$/.test(words[0] ?? '') ||
+      /^[\u4e00-\u9fff]+$/.test(words[0] ?? '');
+    if (!looksLikeCopy) continue;
+    const line = lineOf(match.index);
+    if (NON_COPY_LINE_RE.test(lineText[line - 1] ?? '')) continue;
+    findings.push({ line, text });
+  }
+  return findings;
+}
+
+function findLiterals(source, { jsx = false } = {}) {
   const scrubbed = stripNonStrings(source);
   const skip = tCallRanges(scrubbed);
   const lineStarts = [0];
@@ -235,6 +280,7 @@ function findLiterals(source) {
     if (NON_COPY_LINE_RE.test(lineText[line - 1] ?? '')) continue;
     findings.push({ line, text: text.trim() });
   }
+  if (jsx) findings.push(...findJsxTextFindings(source, lineOf, lineText));
   return findings;
 }
 
@@ -267,6 +313,11 @@ function walk(target, out) {
  * - `git-status.ts` matches the porcelain/status output git itself produces
  *   (`No commits yet on <branch>`); translating these prefixes would stop the
  *   parser from recognising an unborn branch.
+ * - `protocol-anchors.ts` holds the English sentence prefixes the engine
+ *   tools embed in their output (`Spec approved`, `Goal completion
+ *   rejected`, …) that the TUI renderers match on to recognise a result.
+ *   They are wire text between engine and renderer, not display copy: the
+ *   renderers show their own localized titles instead.
  *
  * Developer diagnostics (`native/`, `feedback/`, `open-url`, `fd-detect`,
  * `debug-timing`) are *not* listed here: they are accepted debt, recorded in
@@ -277,6 +328,7 @@ const PROTOCOL_LITERAL_FILES = new Set([
   'apps/vscode/src/utils/notification-actions.ts',
   'apps/kimi-code/src/utils/git/git-status.ts',
   'apps/kimi-code/src/constant/app.ts',
+  'apps/kimi-code/src/tui/components/messages/tool-renderers/protocol-anchors.ts',
   'apps/kimi-inspect/src/channel/channels.ts',
 ]);
 
@@ -288,7 +340,7 @@ function collectCounts() {
       const rel = relative(ROOT, file).replaceAll('\\', '/');
       if (PROTOCOL_LITERAL_FILES.has(rel)) continue;
       const source = readFileSync(file, 'utf8');
-      const found = findLiterals(source);
+      const found = findLiterals(source, { jsx: /\.(tsx|jsx)$/.test(file) });
       if (found.length === 0) continue;
       counts.set(rel, { count: found.length, digest: digestOf(found) });
       details.set(rel, found);

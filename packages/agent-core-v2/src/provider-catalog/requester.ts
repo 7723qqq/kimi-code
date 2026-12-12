@@ -72,10 +72,12 @@ export function routeFor(model: Model, presets: ProviderRequesterPresets): Adapt
         providerId: 'anthropic',
       };
     case 'antigravity':
-      return {
-        requester: definition?.requester ?? presets.openAI,
-        providerId: 'antigravity',
-      };
+      if (definition?.requester !== undefined) {
+        return { requester: definition.requester, providerId: 'antigravity' };
+      }
+      throw new Error(
+        `Model '${model.id}' uses the antigravity protocol, which the core provider catalog cannot route; configure it through the v2 engine instead`,
+      );
     case 'google-genai':
       if (definition?.requester !== undefined) {
         return {

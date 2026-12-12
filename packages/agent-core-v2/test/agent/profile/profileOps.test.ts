@@ -7,7 +7,7 @@ import { Event } from '#/_base/event';
 import { IAgentAgentsMdReminderService } from '#/agent/agentsMdReminder/agentsMdReminder';
 import { IAgentProfileService } from '#/agent/profile/profile';
 import { profileActiveToolsKey, profileKey } from '#/agent/profile/profileOps';
-import { AgentProfileService } from '#/agent/profile/profileService';
+import { AgentProfileService, promptCacheKeyFor } from '#/agent/profile/profileService';
 import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStateService } from '#/agent/state/agentStateService';
@@ -332,6 +332,53 @@ describe('AgentProfileService (wire-backed config.update)', () => {
     expect(modelOf(agentState)).toBe(before);
   });
 
+  it('persists persistent mode as a config.update flag and exposes it on profile data', async () => {
+    svc.setPersistent(true);
+
+    expect(modelOf(agentState).persistent).toBe(true);
+    expect(svc.data().persistent).toBe(true);
+
+    const records = await readRecords();
+    expect(records).toEqual([
+      {
+        type: 'config.update',
+        agentId: 'test-agent',
+        persistent: true,
+        time: expect.any(Number),
+      },
+    ]);
+  });
+
+  it('does not emit a config.update when persistent mode is unchanged', () => {
+    const before = modelOf(agentState);
+    svc.setPersistent(false);
+    expect(modelOf(agentState)).toBe(before);
+  });
+
+  it('carries persistent mode through a binding snapshot', () => {
+    svc.applyBindingSnapshot({
+      profileName: 'restored',
+      thinkingLevel: 'max',
+      persistent: true,
+      systemPrompt: 'restored',
+    });
+
+    expect(modelOf(agentState).persistent).toBe(true);
+    expect(svc.data().persistent).toBe(true);
+  });
+
+  it('falls back to the configured thinking.persistent when a snapshot omits it', () => {
+    configValues['thinking'] = { persistent: true };
+
+    svc.applyBindingSnapshot({
+      profileName: 'restored',
+      thinkingLevel: 'max',
+      systemPrompt: 'restored',
+    });
+
+    expect(modelOf(agentState).persistent).toBe(true);
+  });
+
   it('persists and replays an allowlist reset to unrestricted', async () => {
     svc.applyBindingSnapshot({
       profileName: 'restricted',
@@ -592,7 +639,7 @@ describe('AgentProfileService (wire-backed config.update)', () => {
 
     expect(host.svc.resolveRequestParams()).toEqual({
       model: {
-        cacheKey: 'session-test',
+        cacheKey: expect.any(String),
         sampling: { temperature: 0.3 },
         thinking: { effort: 'high', keep: 'all' },
       },
@@ -670,7 +717,7 @@ describe('AgentProfileService (wire-backed config.update)', () => {
     host.svc.update({ modelAlias: 'kimi-code', thinkingLevel: 'high' });
 
     expect(host.svc.resolveRequestParams()).toEqual({
-      model: { cacheKey: 'session-test', thinking: { effort: 'high', keep: 'all' } },
+      model: { cacheKey: expect.any(String), thinking: { effort: 'high', keep: 'all' } },
     });
   });
 
@@ -688,7 +735,7 @@ describe('AgentProfileService (wire-backed config.update)', () => {
     expect(host.svc.resolveModelContext().thinkingLevel).toBe('max');
 
     expect(host.svc.resolveRequestParams()).toEqual({
-      model: { cacheKey: 'session-test', thinking: { effort: 'max', keep: 'all' } },
+      model: { cacheKey: expect.any(String), thinking: { effort: 'max', keep: 'all' } },
     });
   });
 
@@ -724,7 +771,7 @@ describe('AgentProfileService (wire-backed config.update)', () => {
 
     expect(host.svc.resolveRequestParams()).toEqual({
       model: {
-        cacheKey: 'session-test',
+        cacheKey: expect.any(String),
         sampling: { temperature: 0.3 },
         thinking: { effort: 'high', keep: 'all' },
       },
@@ -743,7 +790,7 @@ describe('AgentProfileService (wire-backed config.update)', () => {
 
     expect(host.svc.resolveModelContext().thinkingLevel).toBe('max');
     expect(host.svc.resolveRequestParams()).toEqual({
-      model: { cacheKey: 'session-test', thinking: { effort: 'max', keep: 'all' } },
+      model: { cacheKey: expect.any(String), thinking: { effort: 'max', keep: 'all' } },
     });
   });
 
@@ -757,7 +804,7 @@ describe('AgentProfileService (wire-backed config.update)', () => {
     host.svc.update({ modelAlias: 'kimi-code', thinkingLevel: 'high' });
 
     expect(host.svc.resolveRequestParams()).toEqual({
-      model: { cacheKey: 'session-test', thinking: { effort: 'high', keep: 'all' } },
+      model: { cacheKey: expect.any(String), thinking: { effort: 'high', keep: 'all' } },
     });
   });
 
@@ -772,7 +819,7 @@ describe('AgentProfileService (wire-backed config.update)', () => {
     host.svc.update({ modelAlias: 'kimi-code', thinkingLevel: 'high' });
 
     const params = host.svc.resolveRequestParams();
-    expect(params.model?.cacheKey).toBe('session-test');
+    expect(params.model?.cacheKey).toMatch(/^[0-9a-f]{32}$/);
     expect(params.model?.thinking?.effort).toBe('high');
     expect(params.model?.thinking?.keep).toBeUndefined();
   });
@@ -788,7 +835,7 @@ describe('AgentProfileService (wire-backed config.update)', () => {
     host.svc.update({ modelAlias: 'claude-code', thinkingLevel: 'high' });
 
     expect(host.svc.resolveRequestParams()).toEqual({
-      model: { cacheKey: 'session-test', thinking: { effort: 'high', keep: 'config-keep' } },
+      model: { cacheKey: expect.any(String), thinking: { effort: 'high', keep: 'config-keep' } },
     });
   });
 
@@ -806,7 +853,7 @@ describe('AgentProfileService (wire-backed config.update)', () => {
 
     expect(host.svc.resolveRequestParams()).toEqual({
       model: {
-        cacheKey: 'session-test',
+        cacheKey: expect.any(String),
         sampling: { temperature: 0.3 },
         thinking: { effort: 'off', keep: undefined },
       },
@@ -823,11 +870,11 @@ describe('AgentProfileService (wire-backed config.update)', () => {
     host.svc.update({ modelAlias: 'kimi-code', thinkingLevel: 'high' });
 
     expect(host.svc.resolveRequestParams()).toEqual({
-      model: { cacheKey: 'session-test', thinking: { effort: 'high', keep: 'all' } },
+      model: { cacheKey: expect.any(String), thinking: { effort: 'high', keep: 'all' } },
     });
   });
 
-  it('resolves the session cache-key intent for non-Kimi protocols too', () => {
+  it('resolves the prompt-derived cache-key intent for non-Kimi protocols too', () => {
     modelCatalog = createModelCatalogStub({
       'claude-sonnet': createTestModel({ id: 'claude-sonnet', protocol: 'anthropic' }),
     });
@@ -836,6 +883,12 @@ describe('AgentProfileService (wire-backed config.update)', () => {
 
     host.svc.update({ modelAlias: 'claude-sonnet', thinkingLevel: 'high' });
 
-    expect(host.svc.resolveRequestParams().model?.cacheKey).toBe('session-test');
+    const expected = promptCacheKeyFor(
+      host.svc.getSystemPrompt(),
+      'claude-sonnet',
+      host.svc.data().profileName ?? '',
+    );
+    expect(host.svc.resolveRequestParams().model?.cacheKey).toBe(expected);
+    expect(host.svc.resolveRequestParams().model?.cacheKey).toBe(expected);
   });
 });

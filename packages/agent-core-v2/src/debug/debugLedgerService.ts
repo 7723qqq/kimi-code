@@ -51,6 +51,6 @@ registerScopedService(
   LifecycleScope.App,
   IDebugLedgerService,
   DebugLedgerService,
-  ScopeActivation.OnDemand,
+  ScopeActivation.OnScopeCreated,
   'debug',
 );

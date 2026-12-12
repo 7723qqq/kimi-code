@@ -2,9 +2,10 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { request as httpRequest } from 'node:http';
 import { existsSync, realpathSync } from 'node:fs';
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { createServer, type Socket } from 'node:net';
-import { join, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
+import { basename, join, resolve } from 'node:path';
 import type { Readable } from 'node:stream';
 import { text } from 'node:stream/consumers';
 import { inflateSync } from 'node:zlib';
@@ -15,10 +16,10 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js';
 import { describe, expect, it } from 'bun:test';
 
-import { WaitTimeoutError } from '#/errors';
+import { TestkitError, WaitTimeoutError } from '#/errors';
 import { kimiConfigToml, mergeKimiConfig } from '#/fixtures/config';
 import { isolateProcessEnv, TEST_ENV_DEFAULTS, testEnv, UNIT_TEST_SWITCHES } from '#/fixtures/env';
-import { createTestHome } from '#/fixtures/home';
+import { createTestHome, shortPathOf, UNUSUAL_PATH_PART } from '#/fixtures/home';
 import { fakeMcpServer, readMcpCalls, readMcpStarts, writeMcpConfig, type McpServerEntry } from '#/fixtures/mcp';
 import { startFakeMcpHttpServer } from '#/fixtures/mcp-http';
 import { BROKEN_DATA_URLS, dataUrl, mp4Header, ONE_PIXEL_PNG_BASE64, solidPng } from '#/fixtures/media';
@@ -558,3 +559,19 @@ function get(url: string): Promise<string> {
     request.end();
   });
 }
+
+describe('shortPathOf', () => {
+  it.skipIf(process.platform !== 'win32')('spells a folder named with spaces, %TEMP% and non-ASCII characters in 8.3 form that opens the same folder', async () => {
+    const folder = await mkdtemp(join(tmpdir(), `long folder %TEMP%${UNUSUAL_PATH_PART}-`));
+    await writeFile(join(folder, 'probe.txt'), 'same folder');
+    const shortPath = shortPathOf(folder);
+    expect(basename(shortPath)).toMatch(/~\d/);
+    expect(shortPath.includes(UNUSUAL_PATH_PART)).toBe(false);
+    expect(realpathSync.native(shortPath)).toBe(realpathSync.native(folder));
+    expect(await readFile(join(shortPath, 'probe.txt'), 'utf8')).toBe('same folder');
+  });
+
+  it.skipIf(process.platform === 'win32')('refuses to give an 8.3 short name off Windows', () => {
+    expect(() => shortPathOf(tmpdir())).toThrow(TestkitError);
+  });
+});

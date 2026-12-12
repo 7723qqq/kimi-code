@@ -1,18 +1,26 @@
-import { createHash } from 'node:crypto';
-
 import { Service } from '#/_base/di/service';
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
+import {
+  IAgentFileCaptureService,
+  readCapturedFile,
+  sha256Hex,
+  warnMissingFileCaptureOnce,
+  type CapturedFileResult,
+} from '#/agent/fileCapture/fileCapture';
+import { TurnStarted } from '#/agent/loop/turnEvents';
+import { TurnEnded } from '#/agent/loop/turnOps';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import type { WillExecuteToolEvent } from '#/agent/toolExecutor/toolHooks';
 import { IEventBus } from '#/app/event/eventBus';
 import { IFlagService } from '#/app/flag/flag';
+import type { Environment, EnvironmentLease } from '#/environment/environment';
+import { EnvironmentError } from '#/environment/environmentRegistry';
 import { OPERATION_LOG_FLAG_ID } from '#/features/operationLog/flag';
 import { OperationSnapshotStore } from '#/features/operationLog/operationSnapshotStore';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
-import { isHostFsNotFound } from '#/os/interface/hostFsErrors';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { IBlobStore } from '#/persistence/interface/blobStore';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
@@ -25,8 +33,6 @@ import {
 } from '#/session/workspaceContext/workspacePaths';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
-import type { Environment, EnvironmentLease } from '#/environment/environment';
-import { EnvironmentError } from '#/environment/environmentRegistry';
 
 import {
   IAgentFileHistoryService,
@@ -46,8 +52,6 @@ import {
   fileHistoryKey,
 } from './fileHistoryOps';
 import { touchFileHistorySession } from './fileHistoryRetention';
-import { TurnStarted } from '#/agent/loop/turnEvents';
-import { TurnEnded } from '#/agent/loop/turnOps';
 
 export const FILE_HISTORY_MAX_FILE_BYTES = 4 * 1024 * 1024;
 
@@ -76,6 +80,7 @@ export class AgentFileHistoryService extends Service implements IAgentFileHistor
     @IHostFileSystem private readonly hostFs: IHostFileSystem,
     @IAgentLifecycleService private readonly agentLifecycle: IAgentLifecycleService,
     @IFlagService private readonly flags?: IFlagService,
+    @IAgentFileCaptureService private readonly fileCapture?: IAgentFileCaptureService,
   ) {
     super();
     this.agentState.contributeState(fileHistoryKey);
@@ -235,14 +240,14 @@ export class AgentFileHistoryService extends Service implements IAgentFileHistor
         }
       } else {
         const current = await this.readCurrent(path);
-        if (current === 'unreadable') {
+        if (current.kind === 'unreadable') {
           const status = beforeMissing ? 'added' : 'modified';
           changes.push({ path, status, additions: 0, deletions: 0, unreadable: true });
           continue;
         }
-        if (current instanceof Uint8Array) afterBytes = current;
-        else if (current === 'missing') liveMissing = true;
-        else liveOversize = { size: current.oversizeBytes, mtimeMs: current.mtimeMs };
+        if (current.kind === 'bytes') afterBytes = current.bytes;
+        else if (current.kind === 'missing') liveMissing = true;
+        else liveOversize = { size: current.size, mtimeMs: current.mtimeMs };
       }
       const afterMissing =
         end !== undefined
@@ -340,7 +345,7 @@ export class AgentFileHistoryService extends Service implements IAgentFileHistor
   private onWillExecuteTool(event: WillExecuteToolEvent): void {
     const path = editTargetPath(event.execution.display);
     if (path === undefined) return;
-    event.waitUntil(this.enqueue(() => this.capture(path, event.turnId)));
+    event.waitUntil(this.enqueue(() => this.capture(path, event.turnId, event.toolCall?.id)));
   }
 
   private onSubagentWillExecuteTool(event: WillExecuteToolEvent): void {
@@ -348,13 +353,15 @@ export class AgentFileHistoryService extends Service implements IAgentFileHistor
     if (path === undefined) return;
     const main = this.agentLifecycle.handleOf(MAIN_AGENT_ID);
     if (main === undefined) return;
-    event.waitUntil(main.accessor.get(IAgentFileHistoryService).captureForActiveTurn(path));
+    event.waitUntil(
+      main.accessor.get(IAgentFileHistoryService).captureForActiveTurn(path, event.toolCall?.id),
+    );
   }
 
-  captureForActiveTurn(path: string): Promise<void> {
+  captureForActiveTurn(path: string, callId?: string): Promise<void> {
     const turnId = this.activeTurnId;
     if (turnId === undefined) return Promise.resolve();
-    return this.enqueue(() => this.capture(path, turnId));
+    return this.enqueue(() => this.capture(path, turnId, callId));
   }
 
   private enqueue(op: () => Promise<void>): Promise<void> {
@@ -372,7 +379,7 @@ export class AgentFileHistoryService extends Service implements IAgentFileHistor
     return run;
   }
 
-  private async capture(path: string, turnId: number): Promise<void> {
+  private async capture(path: string, turnId: number, callId?: string): Promise<void> {
     const pathKey = this.pathKey(path);
     const state = this.history();
     const startCheckpoint = state.checkpoints.find(
@@ -380,33 +387,32 @@ export class AgentFileHistoryService extends Service implements IAgentFileHistor
     );
     if (startCheckpoint !== undefined && Object.hasOwn(startCheckpoint.entries, pathKey)) return;
 
-    const current = await this.readCurrent(pathKey);
-    if (current === 'unreadable') return;
+    const current = await this.readCurrent(pathKey, callId);
+    if (current.kind === 'unreadable') return;
     const latest = latestEntry(state.checkpoints, pathKey);
     const nextVersion = maxVersion(state.checkpoints, pathKey) + 1;
     let entry: FileBackupEntry;
-    if (current === 'missing') {
+    if (current.kind === 'missing') {
       entry =
         latest !== undefined && latest.key === null && latest.oversize !== true
           ? { ...latest }
           : { key: null, version: nextVersion };
-    } else if (current instanceof Uint8Array) {
-      const contentHash = sha256(current);
+    } else if (current.kind === 'bytes') {
       entry =
-        latest !== undefined && latest.contentHash === contentHash
+        latest !== undefined && latest.contentHash === current.sha256
           ? { ...latest }
-          : await this.backup(pathKey, nextVersion, current, contentHash);
+          : await this.backup(pathKey, nextVersion, current.bytes, current.sha256);
     } else {
       entry =
         latest?.oversize === true &&
-        latest.size === current.oversizeBytes &&
+        latest.size === current.size &&
         latest.mtimeMs === current.mtimeMs
           ? { ...latest }
           : {
               key: null,
               version: nextVersion,
               oversize: true,
-              size: current.oversizeBytes,
+              size: current.size,
               mtimeMs: current.mtimeMs,
             };
     }
@@ -440,35 +446,34 @@ export class AgentFileHistoryService extends Service implements IAgentFileHistor
     for (const [pathKey, before] of Object.entries(start.entries)) {
       const nextVersion = maxVersion(state.checkpoints, pathKey) + 1;
       const current = await this.readCurrent(pathKey);
-      if (current === 'unreadable') {
+      if (current.kind === 'unreadable') {
         entries[pathKey] = { key: null, version: nextVersion, unreadable: true };
         continue;
       }
-      if (current === 'missing') {
+      if (current.kind === 'missing') {
         if (before.key !== null || before.oversize === true) {
           entries[pathKey] = { key: null, version: nextVersion };
         }
         continue;
       }
-      if (!(current instanceof Uint8Array)) {
+      if (current.kind === 'oversize') {
         if (
           before.oversize !== true ||
-          before.size !== current.oversizeBytes ||
+          before.size !== current.size ||
           before.mtimeMs !== current.mtimeMs
         ) {
           entries[pathKey] = {
             key: null,
             version: nextVersion,
             oversize: true,
-            size: current.oversizeBytes,
+            size: current.size,
             mtimeMs: current.mtimeMs,
           };
         }
         continue;
       }
-      const contentHash = sha256(current);
-      if (before.contentHash === contentHash) continue;
-      entries[pathKey] = await this.backup(pathKey, nextVersion, current, contentHash);
+      if (before.contentHash === current.sha256) continue;
+      entries[pathKey] = await this.backup(pathKey, nextVersion, current.bytes, current.sha256);
     }
 
     const evictable = displacedCheckpoints(state.checkpoints, turnId);
@@ -492,7 +497,7 @@ export class AgentFileHistoryService extends Service implements IAgentFileHistor
     content: Uint8Array,
     contentHash?: string,
   ): Promise<FileBackupEntry> {
-    const hash = contentHash ?? sha256(content);
+    const hash = contentHash ?? sha256Hex(content);
     const key = blobKey(pathKey, version);
     await this.blobs.put(this.agentCtx.scope(), key, content);
     return { key, version, contentHash: hash, size: content.byteLength };
@@ -554,65 +559,48 @@ export class AgentFileHistoryService extends Service implements IAgentFileHistor
     return this.blobs.get(this.agentCtx.scope(), entry.key);
   }
 
-  private async readCurrent(
-    pathKey: string,
-  ): Promise<
-    Uint8Array | 'missing' | 'unreadable' | { oversizeBytes: number; mtimeMs?: number }
-  > {
-    let result = await this.readCurrentOnce(pathKey);
+  private async readCurrent(pathKey: string, callId?: string): Promise<CapturedFileResult> {
+    let result = await this.readCurrentOnce(pathKey, callId);
     for (
       let attempt = 1;
-      attempt < FILE_HISTORY_READ_ATTEMPTS && result === 'unreadable';
+      attempt < FILE_HISTORY_READ_ATTEMPTS && result.kind === 'unreadable';
       attempt += 1
     ) {
       await new Promise((resolve) => setTimeout(resolve, 10));
-      result = await this.readCurrentOnce(pathKey);
+      result = await this.readCurrentOnce(pathKey, callId);
     }
     return result;
   }
 
-  private async readCurrentOnce(
-    pathKey: string,
-  ): Promise<
-    Uint8Array | 'missing' | 'unreadable' | { oversizeBytes: number; mtimeMs?: number }
-  > {
+  private async readCurrentOnce(pathKey: string, callId?: string): Promise<CapturedFileResult> {
     let lease: EnvironmentLease;
     try {
       lease = this.environment.acquire(['fs']);
     } catch (error) {
-      if (error instanceof EnvironmentError) return 'unreadable';
+      if (error instanceof EnvironmentError) return { kind: 'unreadable' };
       throw error;
     }
     try {
       const fs = lease.environment.fs;
-      if (fs === undefined) return 'unreadable';
+      if (fs === undefined) return { kind: 'unreadable' };
       const path = lease.environment.path;
-      if (path === undefined) return 'unreadable';
+      if (path === undefined) return { kind: 'unreadable' };
       const absolute = resolveWorkspacePath(path, this.workspaceCtx.workDir, pathKey);
-      let info;
-      try {
-        info = await fs.stat(absolute);
-      } catch (error) {
-        return isHostFsNotFound(error) ? 'missing' : 'unreadable';
+      const read = (): Promise<CapturedFileResult> =>
+        readCapturedFile(fs, absolute, FILE_HISTORY_MAX_FILE_BYTES, {
+          verifyExactSize: true,
+          restatOnOversize: true,
+        });
+      if (callId !== undefined && this.fileCapture !== undefined) {
+        return await this.fileCapture.capturePreImage(
+          callId,
+          absolute,
+          FILE_HISTORY_MAX_FILE_BYTES,
+          read,
+        );
       }
-      if (!info.isFile) return 'unreadable';
-      if (info.size > FILE_HISTORY_MAX_FILE_BYTES) {
-        return { oversizeBytes: info.size, mtimeMs: info.mtimeMs };
-      }
-      try {
-        const bytes = await fs.readBytes(absolute, info.size + 1);
-        if (bytes.byteLength > FILE_HISTORY_MAX_FILE_BYTES) {
-          const grown = await fs.stat(absolute).catch(() => undefined);
-          return {
-            oversizeBytes: grown?.size ?? bytes.byteLength,
-            mtimeMs: grown?.mtimeMs,
-          };
-        }
-        if (bytes.byteLength !== info.size) return 'unreadable';
-        return bytes;
-      } catch {
-        return 'unreadable';
-      }
+      if (callId !== undefined) warnMissingFileCaptureOnce(this);
+      return await read();
     } finally {
       lease.dispose();
     }
@@ -697,12 +685,8 @@ function maxVersion(checkpoints: readonly FileHistoryCheckpointRecord[], path: s
 }
 
 function blobKey(pathKey: string, version: number): string {
-  const hash = createHash('sha256').update(pathKey, 'utf8').digest('hex');
+  const hash = sha256Hex(pathKey);
   return `${FILE_HISTORY_BLOB_PREFIX}/${hash}@v${String(version)}`;
-}
-
-function sha256(bytes: Uint8Array): string {
-  return createHash('sha256').update(bytes).digest('hex');
 }
 
 function decodeText(bytes: Uint8Array): string | undefined {

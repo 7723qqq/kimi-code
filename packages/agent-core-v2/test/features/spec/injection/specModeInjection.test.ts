@@ -8,7 +8,7 @@ import { ISpecVerifierService } from '#/features/spec/run/specVerifier';
 import { IAgentSpecService } from '#/features/spec/spec';
 
 import { runWillBeginStepHooks, type StubLoop } from '../../../agent/loop/stubs';
-import { createTestAgent, execEnvServices, type TestAgentContext } from '../../../harness';
+import { createTestAgent, openTestAgent, execEnvServices, type TestAgentContext } from '../../../harness';
 import { createFakeHostFs } from '../../../tools/fixtures/fake-exec';
 
 const SPEC_DIR_NAME = 'specs';
@@ -50,7 +50,7 @@ function appendAssistantTurn(
 
 describe('SpecModeInjection reminder variants', () => {
   it('resolves the spec-goal run and verifier services', async () => {
-    const resolved = createTestAgent(execEnvServices({ hostFs: createFakeHostFs() }));
+    const resolved = await openTestAgent(execEnvServices({ hostFs: createFakeHostFs() }));
     try {
       expect(resolved.get(IAgentSpecRunService)).toBeDefined();
       expect(resolved.get(ISpecVerifierService)).toBeDefined();
@@ -76,6 +76,7 @@ describe('SpecModeInjection reminder variants', () => {
         }),
       }),
     );
+    await ctx.open();
     context = ctx.get(IAgentContextMemoryService);
     await ctx.restorePersisted();
     ({ spec, dir: specDir } = await enterSpec(ctx));
@@ -133,6 +134,7 @@ describe('SpecModeInjection cadence', () => {
         }),
       }),
     );
+    await ctx.open();
     context = ctx.get(IAgentContextMemoryService);
     await ctx.restorePersisted();
     ({ dir: specDir } = await enterSpec(ctx));
@@ -217,7 +219,7 @@ describe('SpecModeInjection cadence', () => {
 
   it('injects the exit reminder once spec mode ends', async () => {
     await injectDynamic(ctx);
-    ctx.get(IAgentSpecService).exit();
+    await ctx.get(IAgentSpecService).exit();
     await injectDynamic(ctx);
 
     const text = lastSpecReminder(context);

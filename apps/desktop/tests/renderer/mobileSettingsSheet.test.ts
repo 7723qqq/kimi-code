@@ -33,6 +33,11 @@ const mockUpdateConfig = vi.fn().mockResolvedValue(undefined);
 const mockNotify = vi.fn();
 
 vi.mock('@moonshot-ai/app-client/client', () => ({
+  connectEventsIfNeeded: vi.fn(),
+  getKimiWebApi: () => ({
+    listMcpServers: vi.fn(async () => []),
+    inspectMcpServers: vi.fn(async () => []),
+  }),
   toast: (...args: unknown[]) => mockToast(...args),
   useKimiWebClient: () => ({
     config: mockConfig,
@@ -57,12 +62,21 @@ vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
   return {
     ...actual,
     useConfirmDialog: () => ({ confirm: vi.fn(), isConfirmOpen: ref(false) }),
+    usePlugins: () => ({
+      ...actual.usePlugins(),
+      probeSupport: vi.fn(async () => {}),
+      refresh: vi.fn(async () => {}),
+    }),
   };
 });
 
-vi.mock('@moonshot-ai/app-client/contracts', () => ({
-  track: vi.fn(),
-}));
+vi.mock('@moonshot-ai/app-client/contracts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/contracts')>();
+  return {
+    ...actual,
+    track: vi.fn(),
+  };
+});
 
 import MobileSettingsSheet from '../../src/renderer/components/mobile/MobileSettingsSheet.vue';
 
@@ -397,5 +411,39 @@ describe('MobileSettingsSheet enterprise workspace behavior', () => {
     const restoredSearch = el.querySelector<HTMLInputElement>('.mobile-ws-search');
     expect(restoredSearch?.value).toBe('');
     expect(el.querySelectorAll('.mobile-ws-row')).toHaveLength(4);
+  });
+
+  it('navigates into the Plugins subpage and back', async () => {
+    const { el } = mountMobileSettingsSheet('en', true);
+    await nextTick();
+
+    const pluginsButton = [...el.querySelectorAll<HTMLButtonElement>('.srow')].find(
+      (btn) => btn.textContent?.includes('Plugins'),
+    );
+    expect(pluginsButton).toBeDefined();
+    pluginsButton!.click();
+    await nextTick();
+
+    expect(el.querySelector('.plugins-page .plugins-panel')).not.toBeNull();
+    el.querySelector<HTMLButtonElement>('.back-row')!.click();
+    await nextTick();
+    expect(el.querySelector('.plugins-page')).toBeNull();
+  });
+
+  it('navigates into the MCP subpage and back', async () => {
+    const { el } = mountMobileSettingsSheet('en', true);
+    await nextTick();
+
+    const mcpButton = [...el.querySelectorAll<HTMLButtonElement>('.srow')].find(
+      (btn) => btn.textContent?.includes('MCP'),
+    );
+    expect(mcpButton).toBeDefined();
+    mcpButton!.click();
+    await nextTick();
+
+    expect(el.querySelector('.mcp-page .mcp-panel')).not.toBeNull();
+    el.querySelector<HTMLButtonElement>('.back-row')!.click();
+    await nextTick();
+    expect(el.querySelector('.mcp-page')).toBeNull();
   });
 });

@@ -1,42 +1,48 @@
-import { GoogleGenAI as GenAIClient, type GenerateContentParameters } from '@google/genai';
+import type { GoogleGenAI } from '@google/genai';
 import { assign, shake } from 'radashi';
 
-import type { LlmRemoteErrorMessage } from '#/llm/errors';
+import type { ToolDescription as CoreToolDescription } from '@moonshot-ai/core/llm/message';
+import {
+  googleGenAIProtocol,
+  type GoogleGenAINativeMessage,
+  type GoogleGenAIOptions,
+  type GoogleGenAIParams,
+  type GoogleGenAIRequest,
+} from '@moonshot-ai/core/llm/builtin/protocol/google-genai/index';
+import { toLlmSyntaxErrorMessage as coreToLlmSyntaxErrorMessage } from '@moonshot-ai/core/llm/protocol/errors';
+import type { LlmModule } from '@moonshot-ai/core/llm/protocol/protocol';
+import type { LlmModelSpec } from '@moonshot-ai/core/llm/request';
+
+import { isUnknownCapability } from '#/llm/capability';
+import { isAbortError, toLlmErrorMessage, type LlmRemoteErrorMessage } from '#/llm/errors';
 import type { LlmModel } from '#/llm/model';
+import type { StreamedMessagePart } from '#/llm/message';
 import type { ProtocolBase, ProtocolRequesterOptions, TraitContext } from '#/llm/protocol/base';
 import { resolveModelConnection } from '#/llm/protocol/connection';
 import { resolveMaxCompletionCap, type FormatRequestInput } from '#/llm/protocol/format';
 import { applyThinking } from '#/llm/protocol/thinking';
 import {
   mergeRequestHeaders,
-  type LlmClientContext,
   type LlmRequestConfig,
   type LlmRequestContent,
   type LlmRequestControl,
   type LlmRequester,
   type LlmRequesterOptions,
-  type LlmRequestEvent,
 } from '#/llm/requester/requester';
 import { createThinkingTagEventHandler } from '#/llm/requester/thinking-tags';
-import { toLlmSyntaxErrorMessage } from '#/llm/syntax-errors';
+import { SyntaxRequestFormatError, toLlmSyntaxErrorMessage } from '#/llm/syntax-errors';
+import { thinkingMetadataOf } from '#/llm/thinking';
 
 import { getGoogleGenAIModelCapability } from './capability';
-import {
-  applyGoogleGenAIResponseFormat,
-  assembleGoogleGenAIRequest,
-  convertGoogleGenAIError,
-  createGoogleGenAIFormat,
-  encodeGoogleGenAIMaxOutputTokens,
-  encodeGoogleGenAIRequest,
-  encodeGoogleGenAIThinking,
-  lowerGoogleGenAIMessages,
-  defaultGoogleGenAITool,
-  type GoogleGenAIRequestParams,
-} from './format';
 import type { GoogleGenAITrait } from './trait';
 
+export interface GoogleGenAIRequestParams {
+  readonly params: GoogleGenAIRequest['params'];
+}
+
 export interface GoogleGenAIRequesterOptions
-  extends ProtocolRequesterOptions<GoogleGenAITrait>, LlmRequesterOptions<GenAIClient> {
+  extends ProtocolRequesterOptions<GoogleGenAITrait>,
+    LlmRequesterOptions<GoogleGenAI> {
   readonly vertexai?: boolean;
 }
 
@@ -44,177 +50,149 @@ export interface GoogleGenAIRequestPreparationOptions {
   readonly trait?: GoogleGenAITrait;
 }
 
+interface GoogleBuildOptions {
+  readonly trait?: GoogleGenAITrait;
+  readonly vertexai?: boolean;
+}
+
+interface BuiltGoogleRequest {
+  readonly protocol: typeof googleGenAIProtocol;
+  readonly module: LlmModule<GoogleGenAIOptions>;
+  readonly params: Record<string, unknown>;
+}
+
+function coreCapabilityOf(model: LlmModel): LlmModelSpec['capability'] {
+  if (isUnknownCapability(model.capability)) return { thinking: undefined };
+  return {
+    image_in: model.capability.image_in,
+    video_in: model.capability.video_in,
+    audio_in: model.capability.audio_in,
+    thinking: model.capability.thinking,
+    tool_use: model.capability.tool_use,
+    pdf_in: model.capability.pdf_in,
+    dynamically_loaded_tools: model.capability.dynamically_loaded_tools,
+  };
+}
+
+function buildGoogleRequest(
+  input: FormatRequestInput,
+  options: GoogleBuildOptions,
+): BuiltGoogleRequest {
+  const trait = options.trait;
+  const model = input.model;
+  const ctx: TraitContext = { model };
+
+  const cap = resolveMaxCompletionCap(input);
+
+  const extras: Record<string, unknown> = { ...input.extraParams?.googleGenai };
+
+  const spec: LlmModelSpec = {
+    provider: model.provider,
+    name: model.model,
+    capability: coreCapabilityOf(model),
+    thinking: thinkingMetadataOf(model),
+    maxContextSize: model.maxContextSize,
+    maxInputSize: model.maxInputSize,
+  };
+  const vertexai = options.vertexai === true || model.vertexai === true;
+  const moduleOptions: GoogleGenAIOptions = {
+    vertexai: vertexai ? true : undefined,
+    project: model.vertexProject,
+    location: model.vertexLocation,
+  };
+  const module: LlmModule<GoogleGenAIOptions> = {
+    model: {
+      spec,
+      thinking: input.thinking,
+      responseFormat: input.responseFormat,
+      maxOutputTokens: cap,
+      sampling: undefined,
+    },
+    profile: {
+      systemPrompt: input.systemPrompt,
+      tools: input.tools,
+    },
+    content: {
+      messages: input.messages,
+      usedTokens: input.usedContextTokens,
+    },
+    options: moduleOptions,
+  };
+
+  const thinkingTrait = trait?.thinking;
+  const protocol = googleGenAIProtocol.with({
+    ...(thinkingTrait !== undefined
+      ? {
+          thinking: (thinking: FormatRequestInput['thinking']) => {
+            if (thinking === undefined) return;
+            const applied = applyThinking({}, thinking, thinkingTrait, ctx);
+            return applied.kwargs;
+          },
+        }
+      : {}),
+    ...(trait?.encodeMaxCompletionTokens !== undefined
+      ? {
+          maxOutputTokens: (value: number, modelSpec: LlmModelSpec) =>
+            (trait.encodeMaxCompletionTokens?.(value, ctx) ??
+              googleGenAIProtocol.maxOutputTokens(value, modelSpec)) as Partial<GoogleGenAIParams>,
+        }
+      : {}),
+    ...(trait?.convertTool !== undefined
+      ? {
+          tool: (tool: CoreToolDescription) =>
+            trait.convertTool?.(tool as never, ctx) ?? googleGenAIProtocol.tool(tool),
+        }
+      : {}),
+    ...(Object.keys(extras).length > 0 || trait?.buildParams !== undefined
+      ? {
+          finalize: (native: {
+            readonly system: string | undefined;
+            readonly messages: readonly GoogleGenAINativeMessage[];
+            readonly tools: readonly Record<string, unknown>[];
+            readonly params: GoogleGenAIParams;
+          }) => {
+            const merged = shake(
+              assign({ ...(native.params as Record<string, unknown>) }, extras),
+            );
+            const params = (trait?.buildParams?.(merged, ctx) ?? merged) as GoogleGenAIParams;
+            return { ...native, params };
+          },
+        }
+      : {}),
+  });
+
+  const encoded = protocol.encode(module);
+  const params = { ...(encoded.params as unknown as Record<string, unknown>) };
+  if (trait?.mergeHistory !== undefined) {
+    params['contents'] =
+      trait.mergeHistory(params['contents'] as never, ctx) ?? params['contents'];
+  }
+  return { protocol, module, params };
+}
+
+function syntaxErrorOf(error: unknown): ReturnType<typeof toLlmSyntaxErrorMessage> {
+  if (error instanceof SyntaxRequestFormatError) {
+    return toLlmSyntaxErrorMessage(error);
+  }
+  return coreToLlmSyntaxErrorMessage(error) as unknown as ReturnType<
+    typeof toLlmSyntaxErrorMessage
+  >;
+}
+
 export function prepareGoogleGenAIRequest(
   input: FormatRequestInput,
   options?: GoogleGenAIRequestPreparationOptions,
 ): GoogleGenAIRequestParams {
-  const trait = options?.trait;
-  const ctx: TraitContext = { model: input.model };
-  let kwargs: Record<string, unknown> = {};
-  if (input.thinking !== undefined) {
-    kwargs = applyThinking(kwargs, input.thinking, trait?.thinking, ctx, (t, c) => ({
-      thinkingConfig: encodeGoogleGenAIThinking(c.model.model, t.effort),
-    })).kwargs;
-  }
-  const cap = resolveMaxCompletionCap(input);
-  if (cap !== undefined) {
-    kwargs = {
-      ...kwargs,
-      ...(trait?.encodeMaxCompletionTokens?.(cap, ctx) ?? encodeGoogleGenAIMaxOutputTokens(cap)),
-    };
-  }
-  if (input.responseFormat !== undefined) {
-    kwargs = applyGoogleGenAIResponseFormat(kwargs, input.responseFormat);
-  }
-  kwargs = shake(assign(kwargs, input.extraParams?.googleGenai ?? {}));
-
-  const contents = lowerGoogleGenAIMessages(input.messages, input.model.model);
-  const merged = trait?.mergeHistory?.(contents, ctx) ?? contents;
-  const tools = input.tools.map(
-    (tool) => trait?.convertTool?.(tool, ctx) ?? defaultGoogleGenAITool(tool),
-  );
-  const params = assembleGoogleGenAIRequest(input, { contents: merged, tools, kwargs });
-  const finalParams = trait?.buildParams?.(params, ctx) ?? params;
-  return encodeGoogleGenAIRequest(finalParams);
-}
-
-const GEMINI_API_VERSION = 'v1beta';
-const VERTEX_API_VERSION = 'v1beta1';
-
-function sdkHttpBase(baseUrl: string, vertexai: boolean): string {
-  const version = vertexai ? VERTEX_API_VERSION : GEMINI_API_VERSION;
-  let url: URL;
-  try {
-    url = new URL(baseUrl);
-  } catch {
-    return baseUrl;
-  }
-  const segments = url.pathname.split('/').filter((segment) => segment.length > 0);
-  if (segments.at(-1) !== version) return baseUrl;
-  segments.pop();
-  url.pathname = segments.length > 0 ? `/${segments.join('/')}` : '/';
-  return url.toString();
-}
-
-function createClient(
-  model: LlmModel,
-  headers: Record<string, string> | undefined,
-  vertexai: boolean,
-): GenAIClient {
-  const httpOptions: { headers?: Record<string, string>; baseUrl?: string } = {};
-  if (headers !== undefined) {
-    httpOptions.headers = headers;
-  }
-  if (model.baseUrl !== undefined) {
-    httpOptions.baseUrl = sdkHttpBase(model.baseUrl, vertexai);
-  }
-  return new GenAIClient({
-    apiKey: model.apiKey,
-    vertexai: vertexai ? true : undefined,
-    httpOptions: Object.keys(httpOptions).length > 0 ? httpOptions : undefined,
-  });
-}
-
-function createAbortException(): DOMException {
-  return new DOMException('The operation was aborted.', 'AbortError');
-}
-
-async function abortPromise(signal: AbortSignal): Promise<never> {
-  if (signal.aborted) {
-    throw createAbortException();
-  }
-  return new Promise((_, reject) => {
-    signal.addEventListener(
-      'abort',
-      () => {
-        reject(createAbortException());
-      },
-      { once: true },
-    );
-  });
-}
-
-interface GoogleGenAITransport {
-  readonly connection: GoogleGenAIRequesterOptions['connection'];
-  readonly ctx: TraitContext;
-  readonly format: ReturnType<typeof createGoogleGenAIFormat>;
-  readonly resolveClient: (request: LlmClientContext) => GenAIClient;
-  readonly signal: AbortSignal;
-  readonly classifyError?: (error: unknown) => LlmRemoteErrorMessage | undefined;
-  readonly onEvent?: (event: LlmRequestEvent) => void;
-}
-
-async function executeGoogleGenAIRequest(
-  request: GoogleGenAIRequestParams,
-  transport: GoogleGenAITransport,
-): Promise<void> {
-  const { connection, ctx, format, resolveClient, signal, classifyError, onEvent } = transport;
-  const client = resolveClient({
-    model: ctx.model,
-    headers: mergeRequestHeaders(
-      mergeRequestHeaders(connection?.defaultHeaders?.(ctx), ctx.model.defaultHeaders),
-      request.headers,
-    ),
-  });
-  onEvent?.({ type: 'llm.sent' });
-  const models = client.models as unknown as {
-    generateContentStream(
-      params: GenerateContentParameters,
-    ): Promise<AsyncIterable<Record<string, unknown>>>;
-  };
-  const stream = await Promise.race([
-    models.generateContentStream({
-      ...request.params,
-      config: { ...request.params.config, abortSignal: signal },
-    }),
-    abortPromise(signal),
-  ]);
-  const parse = format.createStreamParser();
-  let messageId: string | undefined;
-  try {
-    for await (const chunk of stream) {
-      if (signal.aborted) {
-        throw createAbortException();
-      }
-      let failed = false;
-      parse(chunk, {
-        onDelta: (part) => onEvent?.({ type: 'llm.streaming.part', part }),
-        onFinish: (finish) => onEvent?.({ type: 'llm.streaming.finish', finish }),
-        onMessageId: (id) => {
-          if (id === messageId) return;
-          messageId = id;
-          onEvent?.({ type: 'llm.streaming.message_id', messageId: id });
-        },
-        onUsage: (usage) => onEvent?.({ type: 'llm.streaming.usage', usage }),
-        onError: (message) => {
-          failed = true;
-          onEvent?.({ type: 'llm.failed.remote', error: message });
-        },
-      });
-      if (failed) {
-        return;
-      }
-    }
-  } catch (error) {
-    onEvent?.({
-      type: 'llm.failed.remote',
-      error: convertGoogleGenAIError(error, (e) => classifyError?.(e), 'stream'),
-    });
-    return;
-  }
-  onEvent?.({ type: 'llm.done' });
+  const built = buildGoogleRequest(input, { trait: options?.trait });
+  return { params: built.params as unknown as GoogleGenAIRequestParams['params'] };
 }
 
 export function createGoogleGenAIRequester(options?: GoogleGenAIRequesterOptions): LlmRequester {
   const connection = options?.connection;
   const trait = options?.trait;
   const classifyError = options?.classifyError;
-  const format = createGoogleGenAIFormat();
+  const clientFactory = options?.clientFactory;
   const vertexai = options?.vertexai === true;
-  const resolveClient =
-    options?.clientFactory ??
-    ((request: LlmClientContext) =>
-      createClient(request.model, request.headers, vertexai || request.model.vertexai === true));
   return {
     async generate(
       config: LlmRequestConfig,
@@ -222,45 +200,137 @@ export function createGoogleGenAIRequester(options?: GoogleGenAIRequesterOptions
       control: LlmRequestControl,
     ): Promise<void> {
       const model = resolveModelConnection(config.model, connection);
-      const { tools = [] } = config;
-      const { messages } = content;
+      const tools = config.tools ?? [];
       const { signal } = control;
       const onEvent = createThinkingTagEventHandler(control, config.responseFormat);
       const ctx: TraitContext = { model };
-      let request: GoogleGenAIRequestParams;
+      let built: BuiltGoogleRequest;
       try {
-        request = prepareGoogleGenAIRequest(
+        built = buildGoogleRequest(
           {
             ...config,
             model,
-            messages,
+            messages: content.messages,
             tools,
             usedContextTokens: content.usedContextTokens,
           },
-          { trait },
+          { trait, vertexai },
         );
       } catch (error) {
-        onEvent?.({ type: 'llm.failed.syntax', error: toLlmSyntaxErrorMessage(error) });
+        onEvent?.({ type: 'llm.failed.syntax', error: syntaxErrorOf(error) });
         return;
       }
+
+      const headers = mergeRequestHeaders(
+        connection?.defaultHeaders?.(ctx),
+        model.defaultHeaders,
+      );
+      const client =
+        clientFactory !== undefined
+          ? clientFactory({ model, headers })
+          : built.protocol.client(
+              { baseUrl: model.baseUrl, apiKey: model.apiKey, headers },
+              built.module.options,
+            );
+      onEvent?.({ type: 'llm.sent' });
+
+      let failed = false;
+      let lastMessageId: string | undefined;
+      const sink = {
+        onDelta: (part: StreamedMessagePart) =>
+          onEvent?.({ type: 'llm.streaming.part', part: part as never }),
+        onFinish: (finish: never) => onEvent?.({ type: 'llm.streaming.finish', finish }),
+        onMessageId: (id: string) => {
+          if (id === lastMessageId) return;
+          lastMessageId = id;
+          onEvent?.({ type: 'llm.streaming.message_id', messageId: id });
+        },
+        onUsage: (usage: { readonly inputCacheRead?: number }) =>
+          onEvent?.({
+            type: 'llm.streaming.usage',
+            usage: { ...usage, inputCacheRead: usage.inputCacheRead ?? 0 } as never,
+          }),
+        onError: (message: LlmRemoteErrorMessage) => {
+          failed = true;
+          onEvent?.({ type: 'llm.failed.remote', error: message });
+        },
+        onToolCallEnd: () => {
+          return;
+        },
+      };
+
+      const streaming = config.stream !== false;
+      let streamStarted = false;
       try {
-        await executeGoogleGenAIRequest(request, {
-          connection,
-          ctx,
-          format,
-          resolveClient,
-          signal,
-          classifyError,
-          onEvent,
-        });
+        const decoder = built.protocol.decoder(built.module, sink);
+        if (streaming) {
+          const reply = await built.protocol.sendStream(
+            client,
+            { params: built.params as never },
+            signal,
+          );
+          if (reply.headers !== undefined) {
+            onEvent?.({ type: 'llm.streaming.headers', headers: reply.headers });
+          }
+          streamStarted = true;
+          for await (const chunk of reply.body) {
+            if (signal.aborted) {
+              throw new DOMException('The operation was aborted.', 'AbortError');
+            }
+            decoder.push(chunk);
+            if (failed) {
+              return;
+            }
+          }
+        } else {
+          const reply = await built.protocol.send(
+            client,
+            { params: built.params as never },
+            signal,
+          );
+          if (reply.headers !== undefined) {
+            onEvent?.({ type: 'llm.streaming.headers', headers: reply.headers });
+          }
+          if (signal.aborted) {
+            throw new DOMException('The operation was aborted.', 'AbortError');
+          }
+          for (const chunk of built.protocol.replay(reply.body)) {
+            decoder.push(chunk);
+            if (failed) {
+              return;
+            }
+          }
+        }
+        decoder.end();
       } catch (error) {
         onEvent?.({
           type: 'llm.failed.remote',
-          error: convertGoogleGenAIError(error, (e) => classifyError?.(e)),
+          error: remoteErrorOf(error, streamStarted, classifyError, built.protocol.decodeError),
         });
+        return;
       }
+      onEvent?.({ type: 'llm.done' });
     },
   };
+}
+
+function remoteErrorOf(
+  error: unknown,
+  streamStarted: boolean,
+  classifyError:
+    | ((error: unknown) => LlmRemoteErrorMessage | undefined)
+    | undefined,
+  decodeError: (error: unknown, source?: 'stream') => LlmRemoteErrorMessage,
+): LlmRemoteErrorMessage {
+  if (isAbortError(error)) {
+    return toLlmErrorMessage(error);
+  }
+  const classified = classifyError?.(error);
+  if (classified !== undefined) return classified;
+  return decodeError(
+    error,
+    streamStarted ? 'stream' : undefined,
+  ) as unknown as LlmRemoteErrorMessage;
 }
 
 export function createGoogleGenAIBase(

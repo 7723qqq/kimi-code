@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto';
 import {
   EnvironmentError,
   IEnvironmentService,
+  parseClientKind,
+  visibilityClientKind,
   ISessionIndex,
   ISessionIndexMirror,
   IProjectAliases,
@@ -11,9 +13,11 @@ import {
   setSessionArchivedBatch,
   type Scope,
   type SessionSummary,
+  type VisibilityClientKind,
 } from '@moonshot-ai/agent-core-v2';
 import { IGitService, type FsPullRequest } from '@moonshot-ai/agent-core-v2/app/git/git';
 import { GitService } from '@moonshot-ai/agent-core-v2/app/git/gitService';
+import type { SessionWorktreeService } from '../services/worktrees/sessionWorktreeService';
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
@@ -309,8 +313,10 @@ async function runBatchArchive(
 
 async function listSessionsHere(
   core: Scope,
+  worktrees: Pick<SessionWorktreeService, 'refreshFacts'>,
   gitResolver: GitDomainResolver,
   raw: Omit<SessionListQuery, 'hosts'>,
+  clientKind: VisibilityClientKind | undefined,
   options: { readonly remoteHosts?: boolean } = {},
 ): Promise<SessionsListOutcome> {
       const query: NormalizedQuery = {
@@ -367,8 +373,12 @@ async function listSessionsHere(
       }
       const index = core.accessor.get(ISessionIndex);
       const page = await index.listRecent({
-        workspaceIds,
+        workspaceIds:
+          workspaceIds === undefined
+            ? [...visibleWorkspaceIds]
+            : workspaceIds.filter((id) => visibleWorkspaceIds.has(id)),
         includeArchived: query.archived !== 'false',
+        visibility: clientKind,
       });
 
       const factsById = new Map<string, SessionFacts>();
@@ -379,7 +389,6 @@ async function listSessionsHere(
       };
 
       const candidates = page.items.filter((summary) => {
-        if (!visibleWorkspaceIds.has(summary.workspaceId)) return false;
         if (cwdOf(summary) === undefined) return false;
         if (!query.includeSuperAgent && isSuperAgentSession(summary)) return false;
         if (query.archived === 'true' && !summary.archived) return false;
@@ -431,6 +440,7 @@ async function listSessionsHere(
       const requiredCwdOf = (summary: SessionSummary): string => cwdOf(summary)!;
 
       const buildItems = async (summaries: readonly SessionSummary[]): Promise<Session[]> => {
+        await worktrees.refreshFacts(summaries);
         let gitBySession: ReadonlyMap<string, SessionGit> | undefined;
         if (query.includeGit) {
           gitBySession = await gitResolver.resolveAll(summaries, requiredCwdOf);
@@ -608,6 +618,7 @@ async function listSessionsHere(
 export function registerSessionListAndBatchRoutes(
   app: SessionListRouteHost,
   core: Scope,
+  worktrees: Pick<SessionWorktreeService, 'refreshFacts'>,
   hosts?: HostSources,
 ): void {
   const gitResolver = new GitDomainResolver(core);
@@ -629,11 +640,14 @@ export function registerSessionListAndBatchRoutes(
     async (req, reply) => {
       const raw = req.query;
       const { hosts: includeHosts, include_superagent: includeSuperAgent, ...query } = raw;
+      const view = visibilityClientKind(parseClientKind(req.headers['x-kimi-caller-client-kind']));
       const local = (next: Omit<ListSessionsQuery, 'hosts'>) =>
         listSessionsHere(
           core,
+          worktrees,
           gitResolver,
           { ...next, include_superagent: includeSuperAgent },
+          view,
           { remoteHosts: includeHosts === 'include' && hosts !== undefined },
         );
       const outcome = includeHosts === 'include' && hosts !== undefined

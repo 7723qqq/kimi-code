@@ -1,7 +1,10 @@
 // Historical coverage: PR #101 (stream timing), PR #1448 (request trace), PR #3624 (retry lifecycle), PR #4820 (DI-free LLM core).
+import { getEventListeners } from 'node:events';
+
 import { describe, expect, it } from 'bun:test';
 
 import { anthropicProtocol } from '#/llm/builtin/protocol/anthropic/index';
+import { googleGenAIProtocol } from '#/llm/builtin/protocol/google-genai/index';
 import { openAIProtocol } from '#/llm/builtin/protocol/openai/index';
 import { kimiOpenAIProtocol } from '#/llm/builtin/provider/kimi/protocol';
 import {
@@ -22,6 +25,30 @@ import {
   TEST_MODEL,
   testModule,
 } from '../harness';
+
+const GEMINI_REPLY = {
+  candidates: [{ content: { role: 'model', parts: [{ text: 'ok' }] }, finishReason: 'STOP' }],
+};
+
+const ANTHROPIC_STREAM = [
+  {
+    type: 'message_start',
+    message: {
+      id: 'msg-1',
+      type: 'message',
+      role: 'assistant',
+      model: 'test-model',
+      content: [],
+      stop_reason: null,
+      usage: { input_tokens: 1, output_tokens: 1 },
+    },
+  },
+  { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+  { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'ok' } },
+  { type: 'content_block_stop', index: 0 },
+  { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 1 } },
+  { type: 'message_stop' },
+];
 
 describe('resolved context budget', () => {
   const profile = {
@@ -296,6 +323,78 @@ describe('LLM run boundaries', () => {
     expect(result.outcome).toMatchObject({ type: 'aborted', message: null });
     expect(sends).toBe(0);
     expect(result.events.map((event) => event.type)).toEqual(['llm.started', 'llm.ended']);
+  });
+
+  it.each([
+    {
+      request: 'streamed Gemini',
+      outcome: 'done',
+      run: (signal: AbortSignal) => runGenerate({
+        ...googleGenAIProtocol,
+        sendStream: async () => ({ body: asyncChunks([GEMINI_REPLY]), headers: {} }),
+      }, {
+        module: testModule(),
+        signal,
+      }),
+    },
+    {
+      request: 'non-streaming Gemini',
+      outcome: 'done',
+      run: (signal: AbortSignal) => runGenerate({
+        ...googleGenAIProtocol,
+        send: async () => ({ body: GEMINI_REPLY, headers: {} }),
+      }, {
+        module: testModule(),
+        stream: false,
+        signal,
+      }),
+    },
+    {
+      request: 'rejected Gemini',
+      outcome: 'failed',
+      run: (signal: AbortSignal) => runGenerate({
+        ...googleGenAIProtocol,
+        sendStream: async () => {
+          throw Object.assign(new Error('bad request'), { status: 400, code: 'INVALID_ARGUMENT' });
+        },
+      }, {
+        module: testModule(),
+        signal,
+      }),
+    },
+    {
+      request: 'streamed OpenAI',
+      outcome: 'done',
+      run: (signal: AbortSignal) => runGenerate({
+        ...openAIProtocol,
+        sendStream: async () => ({
+          body: asyncChunks([openAIChunk({ content: 'ok' }, { finishReason: 'stop' })]),
+          headers: {},
+        }),
+      }, {
+        module: testModule(),
+        signal,
+      }),
+    },
+    {
+      request: 'streamed Anthropic',
+      outcome: 'done',
+      run: (signal: AbortSignal) => runGenerate({
+        ...anthropicProtocol,
+        sendStream: async () => ({ body: asyncChunks(ANTHROPIC_STREAM), headers: {} }),
+      } as typeof anthropicProtocol, {
+        module: testModule(),
+        signal,
+      }),
+    },
+  ])('as a long-running session, I want a finished $request request to leave no listener on my abort signal', async ({ outcome, run }) => {
+    const session = new AbortController();
+    const signal = AbortSignal.any([session.signal, new AbortController().signal]);
+
+    const result = await run(signal);
+
+    expect(result.outcome.type).toBe(outcome);
+    expect(getEventListeners(signal, 'abort')).toEqual([]);
   });
 
   it('as an event consumer, I want resolver rewrites to emit a notice before the requested summary', async () => {

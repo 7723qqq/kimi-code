@@ -27,6 +27,7 @@ import {
   createTestAgent,
   execEnvServices,
   homeDirServices,
+  openTestAgent,
   renderSnapshot,
   testAgent,
 } from '../harness';
@@ -235,7 +236,7 @@ describe('Agent resume', () => {
       expect(renderSnapshot(ctx.llmInputs())).toMatchInlineSnapshot(`
         "call 1:
           system: <system-prompt>
-          tools: Agent, AgentSwarm, AskUserQuestion, Bash, CreateGoal, CronCreate, CronDelete, CronList, Edit, EnterSpecMode, ExitPlanMode, ExitSpecMode, FetchURL, GetGoal, Glob, Grep, Knowledge, Memory, Read, run_code, session_query, SetGoalBudget, Skill, SnapshotList, TaskList, TaskOutput, TaskStop, TodoList, UpdateGoal, WaitFor, WebSearch, Workflow, Write
+          tools: Agent, AgentSwarm, AskUserQuestion, Bash, CreateGoal, CronCreate, CronDelete, CronList, Edit, EnterSpecMode, ExitPlanMode, ExitSpecMode, FetchURL, GetGoal, Glob, Grep, Knowledge, Memory, Read, run_code, session_query, SetGoalBudget, Skill, SnapshotList, SpecRequestInstall, SpecSubmitForReview, TaskList, TaskOutput, TaskStop, TodoList, UpdateGoal, WaitFor, WebSearch, Workflow, Write
           messages:
             user: text "Run lookup"
             assistant: []  calls call_open:Lookup { "query": "moon" }
@@ -440,6 +441,7 @@ describe('Agent resume', () => {
   it('offers the same tools on the first request after resume as before it', async () => {
     const persistence = new RecordingAgentPersistence([]);
     const live = testAgent({ persistence, autoConfigure: false });
+    await live.open();
     live.configure({
       modelCapabilities: {
         image_in: true,
@@ -610,7 +612,7 @@ describe('Agent resume', () => {
     expect(renderSnapshot(ctx.llmInputs())).toMatchInlineSnapshot(`
       "call 1:
         system: <system-prompt>
-        tools: Agent, AgentSwarm, AskUserQuestion, Bash, CreateGoal, CronCreate, CronDelete, CronList, Edit, EnterSpecMode, ExitPlanMode, ExitSpecMode, FetchURL, GetGoal, Glob, Grep, Knowledge, Memory, Read, run_code, session_query, SetGoalBudget, Skill, SnapshotList, TaskList, TaskOutput, TaskStop, TodoList, UpdateGoal, WaitFor, WebSearch, Workflow, Write
+        tools: Agent, AgentSwarm, AskUserQuestion, Bash, CreateGoal, CronCreate, CronDelete, CronList, Edit, EnterSpecMode, ExitPlanMode, ExitSpecMode, FetchURL, GetGoal, Glob, Grep, Knowledge, Memory, Read, run_code, session_query, SetGoalBudget, Skill, SnapshotList, SpecRequestInstall, SpecSubmitForReview, TaskList, TaskOutput, TaskStop, TodoList, UpdateGoal, WaitFor, WebSearch, Workflow, Write
         messages:
           user: text "Historical prompt before skill"
           assistant: []  calls call_resume_write:Write { "path": "result.txt" }, call_resume_skill:Skill { "skill": "review" }
@@ -706,6 +708,7 @@ describe('Agent resume', () => {
         status: 'completed',
       });
       await backgroundPersistence.appendTaskOutput('agent-seen0000', 'already delivered summary');
+      await ctx.open();
       const steer = jest.spyOn(ctx.get(IAgentLoopService), 'steer');
 
       await ctx.restorePersisted();
@@ -794,6 +797,7 @@ describe('Agent resume', () => {
         status: 'completed',
       });
       await backgroundPersistence.appendTaskOutput('agent-new00000', 'newly delivered summary');
+      await ctx.open();
       const steer = jest.spyOn(ctx.get(IAgentLoopService), 'steer');
 
       await ctx.restorePersisted();
@@ -1207,7 +1211,7 @@ describe('prompt cache probe after resume', () => {
     try {
       const persistence = new RecordingAgentPersistence([]);
       const liveTelemetry: TelemetryRecord[] = [];
-      const live = createTestAgent({
+      const live = await openTestAgent({
         model: { baseUrl: model.baseUrl, apiKey: 'test-key', model: 'testkit-model' },
         persistence,
         telemetry: recordingTelemetry(liveTelemetry),

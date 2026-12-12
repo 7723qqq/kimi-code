@@ -3207,6 +3207,72 @@ describe('ToolCallComponent', () => {
       expect(hasUnpairedSurrogate(cut ?? '')).toBe(false);
     });
 
+    it('omits the acceptance report from the SpecSubmitForReview header', () => {
+      expect(
+        extractKeyArgument('SpecSubmitForReview', {
+          acceptanceReport: 'Round 6 resubmission. Contract intact: requirements unchanged.',
+        }),
+      ).toBeNull();
+    });
+
+    it('omits the code from the run_code header', () => {
+      expect(extractKeyArgument('run_code', { code: 'const x = 1;\n'.repeat(40) })).toBeNull();
+    });
+
+    it('prefers the PowerShell description over its command in the header', () => {
+      expect(
+        extractKeyArgument('PowerShell', {
+          command: "Get-ChildItem -Recurse -File | Where-Object { $_.Length -gt 100000 }",
+          description: 'List large files',
+        }),
+      ).toBe('List large files');
+    });
+
+    it('shows the cron expression instead of the prompt in the CronCreate header', () => {
+      expect(
+        extractKeyArgument('CronCreate', {
+          prompt: 'a very long prompt that must not spill into the header line at all',
+          cron: '*/5 * * * *',
+        }),
+      ).toBe('*/5 * * * *');
+    });
+
+    it('shows the action instead of the body in the Memory header', () => {
+      expect(
+        extractKeyArgument('Memory', {
+          content: 'a long memory body that must not spill into the header line at all',
+          action: 'write',
+        }),
+      ).toBe('write');
+    });
+
+    it('shows the operation instead of the script in the Workflow header', () => {
+      expect(
+        extractKeyArgument('Workflow', {
+          script: 'const longRunningWorkflow = () => {\n  return 1;\n};\n'.repeat(10),
+          operation: 'run',
+        }),
+      ).toBe('run');
+    });
+
+    it('shows the operation instead of the query in the session_query header', () => {
+      expect(
+        extractKeyArgument('session_query', {
+          query: 'a long search phrase that must not spill into the header line',
+          operation: 'session_search',
+        }),
+      ).toBe('session_search');
+    });
+
+    it('shows the name instead of the prompt in the TowerSpawn header', () => {
+      expect(
+        extractKeyArgument('TowerSpawn', {
+          prompt: 'a long tower prompt that must not spill into the header line at all',
+          name: 'alpha',
+        }),
+      ).toBe('alpha');
+    });
+
     it('keeps a long CJK path tail whole, ending on the file name', () => {
       const cut = extractKeyArgument('Read', { path: `/tmp/${'漢'.repeat(60)}/file.ts` });
       expect(cut?.startsWith('…')).toBe(true);

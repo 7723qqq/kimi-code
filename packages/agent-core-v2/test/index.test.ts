@@ -14,13 +14,16 @@ import { TurnStepRetrying } from '#/agent/loop/turnEvents';
 import { TokenCountingMeasured } from '#/agent/tokenCounting/tokenCountingOps';
 import { type Event2Class } from '#/app/event/event2';
 import { ToolsUpdateStore } from '#/features/todo/todoOps';
+import { getAgentProfileContributions } from '#/app/agentProfileCatalog/contribution';
 import {
   WIRE_PROTOCOL_VERSION,
   WIRE_MIN_READER_VERSION,
   EVENT2_REGISTRY,
+  AgentGoalJudgeService,
   IAgentContextMemoryService,
   IAgentGoalJudgeService,
   IAgentGoalService,
+  IFlagService,
   IProgressTrackerService,
   type ContextMessage,
   type WireRecord,
@@ -326,9 +329,9 @@ describe('conversation-time checkpoint registration', () => {
   it('registers every context-reacting state as checkpointed or explicitly exempt', () => {
     const violations: string[] = [];
     let entries = 0;
-    const undoable = new Set(
-      BUILTIN_REPLAYABLE_STATE_KEYS.filter((key) => key.replayable.undoable !== undefined),
-    );
+    const undoable = new Set(BUILTIN_REPLAYABLE_STATE_KEYS.filter(
+      (key) => key.replayable.undoable,
+    ));
     for (const key of BUILTIN_REPLAYABLE_STATE_KEYS) {
       if (key.name === CONTEXT_OWNER_STATE) continue;
       if (!CONTEXT_EVENTS.some((cls) => key.replayable.folds.has(cls))) continue;
@@ -349,10 +352,11 @@ describe('AgentRecords persistence metadata', () => {
   let expectResumeMatches: boolean;
   let persistence: RecordingInMemoryWireRecordPersistence;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     expectResumeMatches = true;
     persistence = new RecordingInMemoryWireRecordPersistence();
     ctx = createTestAgent({ persistence, autoConfigure: false });
+    await ctx.open();
     context = ctx.get(IAgentContextMemoryService);
     tokenCounting = ctx.tokenCounting;
   });
@@ -543,7 +547,9 @@ describe('AgentRecords persistence metadata', () => {
   });
 
   it('wires the goal judge, whose registration only runs when index.ts imports it', () => {
-    expect(ctx.get(IAgentGoalJudgeService)).toBeDefined();
+    expect(ctx.get(IAgentGoalJudgeService)).toBeInstanceOf(AgentGoalJudgeService);
+    expect(getAgentProfileContributions().some((p) => p.name === 'goal-verifier')).toBe(true);
+    expect(ctx.get(IFlagService).enabled('goal_subagent_verifier')).toBe(true);
   });
 
   it('restores forked records as fork boundaries that clear copied goals', async () => {

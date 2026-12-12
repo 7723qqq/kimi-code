@@ -43,6 +43,7 @@ function mutex(): {
     _serviceBrand: undefined,
     activeMode: () => holder.active,
     activeModes: () => (holder.active === null ? [] : [holder.active]),
+    beforeTowerEnter: async () => {},
     switchTo: holder.switchTo as unknown as IAgentModeMutexService['switchTo'],
     leave: holder.leave as unknown as IAgentModeMutexService['leave'],
   };

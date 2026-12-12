@@ -15,12 +15,11 @@ import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle'
 import { ISessionRunGate } from '#/session/sessionActivity/sessionRunGate';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
-import { IAgentToolSelectService } from '#/agent/toolSelect/toolSelect';
+import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
 import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
 import { IAgentTaskService } from '#/agent/task/task';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
 import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
 import { IWireService } from '#/wire/wire';
 import { TOOLS_SECTION } from '#/agent/toolPolicy/configSection';
@@ -130,6 +129,7 @@ describe('core LoopService integration', () => {
 
   beforeEach(async () => {
     ctx = createTestAgent();
+    await ctx.open();
     await ctx.restorePersisted();
   });
 
@@ -143,7 +143,7 @@ describe('core LoopService integration', () => {
 
   it('runs text-only turns without rebinding initialized tools through the real RPC path', async () => {
     const loop = ctx.get(IAgentLoopService);
-    const baseline = ctx.get(IAgentToolSelectService).initialTools();
+    const baseline = ctx.get(IAgentToolActivationService).activeToolDescriptions();
     loop.update({ activeToolNames: [] });
     loop.update({ activeToolNames: ['Read'] });
     ctx.mockNextResponse({ type: 'think', think: 'reasoning' }, { type: 'text', text: 'answer' });
@@ -1059,32 +1059,6 @@ describe('loop lifecycle failure paths', () => {
     await expect(loop.settled()).resolves.toBeUndefined();
     reconcile.mockRestore();
   });
-
-  it('keeps the previous requester when a requester sync fails', async () => {
-    ctx = createTestAgent();
-    await ctx.restorePersisted();
-    const catalog = ctx.get(IProviderCatalogService);
-
-    ctx.mockNextResponse({ type: 'text', text: 'first' });
-    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'one' }] });
-    await ctx.untilTurnEnd();
-
-    const create = spyOn(catalog, 'createRequester').mockImplementation(() => {
-      throw new Error('provider catalog unavailable');
-    });
-    await ctx.get(IConfigService).set(LOOP_CONTROL_SECTION, { maxAttemptsPerStep: 3 });
-    create.mockRestore();
-
-    ctx.mockNextResponse({ type: 'text', text: 'second' });
-    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'two' }] });
-    await ctx.untilTurnEnd();
-
-    expect(ctx.llmCalls).toHaveLength(2);
-    const ended = ctx.allEvents.filter((entry) => entry.event === 'turn.ended');
-    expect(ended.at(-1)).toEqual(
-      expect.objectContaining({ args: expect.objectContaining({ reason: 'completed' }) }),
-    );
-  });
 });
 
 describe('loop settled baseline tools', () => {
@@ -1109,7 +1083,7 @@ describe('loop settled baseline tools', () => {
       agent.get(IAgentToolRegistryService).register(beta);
       await agent.restorePersisted();
       const loop = agent.get(IAgentLoopService);
-      await loop.start();
+      await loop.ready();
       const parentBaseline = structuredClone(loop.baselineTools());
 
       const childContext = await agent.get(IAgentLifecycleService).create({
@@ -1176,7 +1150,7 @@ describe('loop settled baseline tools', () => {
       agent.get(IAgentToolRegistryService).register(lookupV1);
       await agent.restorePersisted();
       const loop = agent.get(IAgentLoopService);
-      await loop.start();
+      await loop.ready();
       const baseline = structuredClone(loop.baselineTools());
 
       const beforeAnyTurn = await agent.persistedWireRecords();
@@ -1261,7 +1235,7 @@ describe('loop settled baseline tools', () => {
       agent.get(IAgentToolRegistryService).register(echo, { source: 'mcp' });
       await agent.restorePersisted();
       const loop = agent.get(IAgentLoopService);
-      await loop.start();
+      await loop.ready();
       const baseline = structuredClone(loop.baselineTools());
 
       agent.mockNextResponse({ type: 'text', text: 'seed' });

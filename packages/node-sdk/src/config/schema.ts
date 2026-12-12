@@ -156,6 +156,7 @@ export type SecondaryModelConfig = z.infer<typeof SecondaryModelConfigSchema>;
 export const ThinkingConfigSchema = z.object({
   enabled: z.boolean().optional(),
   effort: z.string().optional(),
+  persistent: z.boolean().optional(),
   // Moonshot Preserved Thinking passthrough (`thinking.keep`). The value is
   // forwarded verbatim to the wire; "all" enables it, an off-value
   // (false/0/no/off/none/null) disables it. Defaults to "all" when unset.

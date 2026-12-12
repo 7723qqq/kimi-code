@@ -223,9 +223,8 @@ kimi
 | `KIMI_CODE_EXPERIMENTAL_SUBAGENT_BACKENDS` | 实验性 `Agent` 工具的外部子 Agent 后端：`claude-code`、`codex` 与 `acp` 会启动外部 agent CLI，而不是进程内子 Agent。仅本进程生效；持久配置等价于 `[experimental] subagent_backends = true`；`KIMI_CODE_EXPERIMENTAL_FLAG=1` 也会启用 | 真值：`1`/`true`/`yes`/`on`；假值：`0`/`false`/`no`/`off` |
 | `KIMI_CODE_EXPERIMENTAL_WAIT_FOR` | 实验性 `WaitFor` 工具：让模型在当前轮次内等待后台任务，而不是结束轮次后再次被调用。默认开启，因此这个变量用来关闭它；持久配置等价于 `[experimental] wait_for = false` | 真值：`1`/`true`/`yes`/`on`；假值：`0`/`false`/`no`/`off` |
 | `KIMI_CODE_WATCH` | 是否挂文件系统 watch 以热更新配置和工作区文件，优先级高于 `[watch] enabled`（默认 `true`） | 真值：`1`/`true`/`yes`/`on`；假值：`0`/`false`/`no`/`off` |
-| `KIMI_CODE_GLOBAL_SEARCH` | 是否构建全局全文搜索索引并提供 `POST /api/v1/search`，优先级高于 `[database] global_search`（默认 `false`） | 真值：`1`/`true`/`yes`/`on`；假值：`0`/`false`/`no`/`off` |
-| `KIMI_CODE_SEARCH_WORKER` | 全局搜索开启时，在独立 worker 线程中运行索引，优先级高于 `[database] search`（默认 `true`） | 真值：`1`/`true`/`yes`/`on`；假值：`0`/`false`/`no`/`off` |
-| `KIMI_CODE_PERSISTENCE_MINIDB_READMODEL` | 会话索引使用基于 minidb 的读模型，优先级高于 `[database] base`（默认 `true`） | 真值：`1`/`true`/`yes`/`on`；假值：`0`/`false`/`no`/`off` |
+| `KIMI_CODE_PERSISTENCE_MINIDB_READMODEL` | 会话索引使用内置 `node:sqlite` 单后端读模型（minidb 已移除），优先级高于 `[database] base`（默认 `true`） | 真值：`1`/`true`/`yes`/`on`；假值：`0`/`false`/`no`/`off` |
+| `KIMI_CODE_SESSION_INDEX_WAL` | 是否为会话索引启用 SQLite WAL 模式；网络文件系统会自动关闭 WAL（默认 `true`） | 真值：`1`/`true`/`yes`/`on`；假值：`0`/`false`/`no`/`off` |
 | `KIMI_MCP_STARTUP_TIMEOUT_MS` | MCP server 全局默认连接超时（毫秒）；优先级高于配置文件，低于 `mcp.json` 的 `startupTimeoutMs` | `1` 到 `2147483647` 的整数；非法值被忽略 |
 | `KIMI_MCP_STARTUP_WAIT_MS` | 会话初始化时等待首轮 MCP 工具发现的时间上限（毫秒），超时放行但不终止仍在连接的 server；优先级高于 `[mcp] startup_wait_ms`（默认 `2000`，`0` 表示不等待） | `0` 到 `2147483647` 的整数；非法值被忽略 |
 | `KIMI_MCP_TOOL_TIMEOUT_MS` | MCP server 全局默认单次工具调用超时（毫秒）；优先级高于配置文件，低于 `mcp.json` 的 `toolTimeoutMs` | `1` 到 `2147483647` 的整数；非法值被忽略 |
@@ -264,8 +263,6 @@ kimi
 | `KIMI_CRON_CLOCK` | 替换调度器的墙钟；`system`（默认）用真实时钟，`file:<path>` 从文件首行读取 Unix 毫秒时间戳 | `system` 或 `file:<path>`；其他值回退系统时钟 |
 | `KIMI_CRON_POLL_INTERVAL_MS` | 调度器轮询间隔（毫秒，默认 `1000`）；`null` 或 `0` 关闭轮询 | 非负整数或 `null`；非法值被忽略 |
 | `KIMI_CODE_DANGEROUS_COMMAND_GUARD` | 开关内置危险命令策略，优先级高于 `config.toml` 的 `[permission] dangerous_command_guard`（默认 `true`） | `true` 或 `false`；其他值被忽略 |
-| `KIMI_CODE_SEARCH_SYNC_SESSION_CAP` | 单次同步写入搜索索引的会话数上限，优先级高于 `config.toml` 的 `[database] search_sync_session_cap`（默认 `500`） | 整数；非法值被忽略 |
-| `KIMI_CODE_SEARCH_SYNC_DEBOUNCE_MS` | 待处理的搜索索引同步开始前的防抖时间（毫秒），优先级高于 `config.toml` 的 `[database] search_sync_debounce_ms`（默认 `2000`） | 整数；非法值被忽略 |
 | `KIMI_LLM_REQUEST_BYTE_BUDGET` | 单次 LLM 请求体的字节预算，优先级高于 `config.toml` 的 `[llm_requester] request_byte_budget`（默认 `33554432`，即 32 MB） | 正整数；非法值被忽略 |
 | `KIMI_CODE_MODEL_CATALOG_REFRESH_INTERVAL_MS` | 供应商模型目录的刷新间隔（毫秒），优先级高于 `config.toml` 的 `[model_catalog] refresh_interval_ms`（默认 `21600000`，即 6 小时）；`0` 关闭定时刷新。由服务端进程（`kimi web`）读取 | 非负数字；非法值回退到配置或默认值 |
 | `KIMI_CODE_MODEL_CATALOG_REFRESH_ON_START` | 启动时是否刷新供应商模型目录，优先级高于 `[model_catalog] refresh_on_start`（默认开启）。由服务端进程（`kimi web`）读取 | `1`、`true` 或 `yes` 开启；其他值关闭 |

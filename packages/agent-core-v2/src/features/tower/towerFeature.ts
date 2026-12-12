@@ -89,7 +89,7 @@ export class TowerFeature extends Feature {
       assembledFlagServices.delete(flags);
     });
     this.contributeService(LifecycleScope.App, ITowerRateLimitService, TowerRateLimitService, {
-      activation: ScopeActivation.OnDemand,
+      activation: ScopeActivation.OnScopeCreated,
     });
     for (const tool of TOWER_TOOL_CONTRIBUTIONS) {
       if (tool.name === 'TowerComplete') {

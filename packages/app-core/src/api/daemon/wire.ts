@@ -83,6 +83,201 @@ export interface WireSession {
   host_id?: string;
   metadata?: Record<string, unknown>;
   git?: WireSessionGit;
+  worktree?: WireSessionWorktree;
+}
+
+export interface WireWorktreeBase {
+  ref: string;
+  remote: boolean;
+  commit?: string;
+}
+
+export interface WireWorktreeSetupRequest {
+  source_branch: string;
+  include_local_changes?: boolean;
+  use_remote?: boolean;
+}
+
+export type WireWorktreeSetupStepKind = 'fetch' | 'prune' | 'create' | 'changes' | 'include';
+
+export interface WireWorktreeSetupStep {
+  kind: WireWorktreeSetupStepKind;
+  state: 'pending' | 'running' | 'done' | 'failed' | 'stopped' | 'skipped';
+  ref?: string;
+  command?: string;
+  output?: string;
+  timed_out?: boolean;
+}
+
+export interface WireWorktreeSetupFailure {
+  kind:
+    | 'fetch_failed'
+    | 'fetch_timeout'
+    | 'conflict'
+    | 'disk_full'
+    | 'create_failed';
+  remote_ref?: string;
+  conflict_files?: string[];
+  timeout_seconds?: number;
+}
+
+export interface WireWorktreeSetup {
+  status: 'running' | 'ready' | 'failed' | 'stopped' | 'local';
+  purpose: 'create' | 'recreate';
+  request: WireWorktreeSetupRequest;
+  steps: WireWorktreeSetupStep[];
+  commands_ran: number;
+  started_at: string;
+  ended_at?: string;
+  stopped_step?: WireWorktreeSetupStepKind;
+  failure?: WireWorktreeSetupFailure;
+}
+
+export interface WireSessionWorktree {
+  path?: string;
+  branch?: string;
+  base?: WireWorktreeBase;
+  included_local_changes?: boolean;
+  missing?: boolean;
+  branch_missing?: boolean;
+  setup: WireWorktreeSetup;
+  held_prompt?: WireWorktreeHeldPrompt;
+}
+
+export interface WireWorktreeHeldPrompt {
+  prompt_id: string;
+  kind: 'prompt' | 'skill';
+  created_at: string;
+  content: WireMessageContent[];
+  skill?: WireSkillRef;
+  skills?: WireSkillRef[];
+  metadata?: Record<string, unknown>;
+  failure?: { code: number; msg: string };
+}
+
+export interface WireSkillRef {
+  name: string;
+  path?: string;
+  args?: string;
+}
+
+export interface WireWorktreeSessionRef {
+  id: string;
+  title: string;
+  archived: boolean;
+  busy: boolean;
+}
+
+export interface WireWorktree {
+  path: string;
+  name: string;
+  repo_root: string;
+  workspace_id?: string;
+  workspace_name?: string;
+  branch?: string;
+  origin: 'product' | 'external';
+  size_bytes?: number;
+  sessions: WireWorktreeSessionRef[];
+}
+
+export interface WireWorktreeRisk {
+  path: string;
+  branch?: string;
+  uncommitted_files: number;
+  unpushed_commits: number;
+  sessions: WireWorktreeSessionRef[];
+}
+
+export interface WireGitBranch {
+  name: string;
+  committed_at: string;
+  remote_ref?: string;
+  remote?: string;
+  remote_source?: 'upstream' | 'same_name';
+}
+
+export interface WireWorkspaceGitBranches {
+  is_repo: boolean;
+  head_branch?: string;
+  dirty: boolean;
+  remotes: string[];
+  branches: WireGitBranch[];
+}
+
+export interface WireListWorktreesResponse {
+  items: WireWorktree[];
+  total_size_bytes?: number;
+}
+
+export interface WireInspectWorktreesResponse {
+  items: WireWorktreeRisk[];
+  errors: Record<string, { code: number; msg: string }>;
+}
+
+export interface WireRemoveWorktreeResponse {
+  removed: true;
+  branch_deleted: boolean;
+}
+
+export interface WireLookupWorktreeResponse {
+  worktree: {
+    repo_root: string;
+    branch?: string;
+    workspace?: WireWorkspace;
+    session_count: number;
+  } | null;
+  enclosing_repo_root: string | null;
+}
+
+export interface WireDeleteSessionResponse {
+  deleted: true;
+  worktree?: {
+    outcome: 'removed' | 'kept_in_use' | 'missing' | 'failed';
+    branch_deleted?: boolean;
+    other_sessions?: number;
+    reason?: 'in_use' | 'session_busy' | 'unknown';
+    output?: string;
+  };
+}
+
+export interface WirePullRequest {
+  number: number;
+  state: string;
+  url: string;
+}
+
+export type WirePullRequestStatus = 'found' | 'none' | 'unavailable' | 'failed';
+
+export interface WireGitStatusResult {
+  branch: string;
+  ahead: number;
+  behind: number;
+  entries: Record<string, string>;
+  additions: number;
+  deletions: number;
+  pullRequest?: WirePullRequest | null;
+  upstream?: string;
+  head?: string;
+  detached?: boolean;
+  stats_error?: string;
+  pull_request_status?: WirePullRequestStatus;
+  pull_request_error?: string;
+}
+
+export interface WireGitStatusBatchResult {
+  results: Record<string, WireGitStatusResult>;
+  errors: Record<string, { code: number; msg: string }>;
+}
+
+export interface WirePullRequestLookupStatus {
+  pull_request_status: WirePullRequestStatus;
+  pull_request_error?: string;
+}
+
+export interface WirePullRequestBatchResult {
+  results: Record<string, WirePullRequest | null>;
+  errors: Record<string, { code: number; msg: string }>;
+  statuses?: Record<string, WirePullRequestLookupStatus>;
 }
 
 export interface WireSessionRatingResult {
@@ -137,7 +332,7 @@ export interface WireWorkspace {
   host_id?: string;
 }
 
-export interface WireWorktree {
+export interface WireWorktreeManaged {
   path: string;
   name: string;
   head?: string;
@@ -152,11 +347,11 @@ export interface WireWorktreeListing {
   bare: boolean;
   repo_branch?: string;
   repo_head?: string;
-  worktrees: WireWorktree[];
+  worktrees: WireWorktreeManaged[];
 }
 
 export interface WireCreatedWorktree {
-  worktree: WireWorktree;
+  worktree: WireWorktreeManaged;
   repo_root: string;
   source_root: string;
   cwd: string;
@@ -225,6 +420,7 @@ export interface WirePromptSubmission {
   swarm_mode?: boolean;
   tower_mode?: boolean;
   goal_objective?: string;
+  goal_completion_criterion?: string;
   goal_control?: 'pause' | 'resume' | 'cancel' | 'edit';
   skills?: { name: string; args?: string }[];
 }
@@ -390,9 +586,20 @@ export interface WireGoalState {
   wall_clock_ms: number;
 }
 
+export interface WireGoalJudgeState {
+  phase: 'started' | 'completed';
+  mode: 'checkin' | 'completion';
+  path?: 'subagent' | 'transcript';
+  ok?: boolean;
+  impossible?: boolean;
+  reason?: string;
+  agent_id?: string;
+}
+
 export interface WireGoalFrame extends WireAgentFrameBase {
   type: 'goal';
   goal?: WireGoalState;
+  judge?: WireGoalJudgeState;
 }
 
 export interface WireUpcomingGoal {
@@ -740,13 +947,13 @@ export interface WireCapabilityInstallProgress {
   percent?: number;
   error?: string;
   note?: string;
-  confirmation_required?: 'stop-processes';
+  confirmationRequired?: 'stop-processes';
 }
 
 export interface WireCapabilityStatus {
   id: string;
-  plugin_id?: string;
-  display_name: string;
+  pluginId?: string;
+  displayName: string;
   description: string;
   supported: boolean;
   state: 'not_installed' | 'partial' | 'ready' | 'unsupported';
@@ -755,89 +962,130 @@ export interface WireCapabilityStatus {
   install: WireCapabilityInstallProgress;
 }
 
+export interface WirePluginGithubMetadata {
+  owner: string;
+  repo: string;
+  ref: { kind: 'branch' | 'tag' | 'sha'; value: string };
+  installedSha?: string;
+}
+
 export interface WirePluginSummary {
   id: string;
-  display_name: string;
+  displayName: string;
   description?: string;
-  short_description?: string;
-  long_description?: string;
+  shortDescription?: string;
+  longDescription?: string;
   version?: string;
   enabled: boolean;
   state: 'ok' | 'error';
-  skill_count: number;
-  mcp_server_count: number;
-  enabled_mcp_server_count: number;
-  hook_count: number;
-  command_count: number;
-  has_errors: boolean;
+  skillCount: number;
+  mcpServerCount: number;
+  enabledMcpServerCount: number;
+  hookCount: number;
+  commandCount: number;
+  hasErrors: boolean;
   managed?: boolean;
   source: 'local-path' | 'zip-url' | 'github';
-  original_source?: string;
+  originalSource?: string;
   origin: 'marketplace' | 'custom' | 'unknown';
-  installed_at: string;
-  catalog_id?: string;
+  installedAt: string;
+  catalogId?: string;
+  github?: WirePluginGithubMetadata;
 }
 
 export interface WirePluginSkillInfo {
   name: string;
-  display_name?: string;
+  displayName?: string;
   description?: string;
 }
 
 export interface WirePluginMcpServerInfo {
   name: string;
-  display_name?: string;
+  displayName?: string;
   description?: string;
-  icon_url?: string;
-  runtime_name: string;
+  iconUrl?: string;
+  runtimeName: string;
   enabled: boolean;
   transport: 'stdio' | 'http' | 'sse';
   command?: string;
   args?: string[];
   cwd?: string;
   url?: string;
-  env_keys?: string[];
-  header_keys?: string[];
+  envKeys?: string[];
+  headerKeys?: string[];
 }
 
 export interface WirePluginCapabilities {
   skills: WirePluginSkillInfo[];
-  mcp_servers: WirePluginMcpServerInfo[];
+  mcpServers: WirePluginMcpServerInfo[];
+}
+
+export interface WirePluginInfo extends WirePluginSummary, WirePluginCapabilities {
+  root: string;
+  updatedAt?: string;
+  manifestKind?: 'kimi-plugin-root' | 'kimi-plugin-dir';
+  manifestPath?: string;
+  shadowedManifestPath?: string;
+  diagnostics: Array<{ severity: 'error' | 'warn' | 'info'; message: string }>;
+  hooks?: Array<{ event: string; matcher?: string; command: string }>;
+  agents?: string[];
+  author?: { name?: string; email?: string };
+  license?: string;
+  homepage?: string;
+}
+
+export interface WirePluginReloadSummary {
+  added: string[];
+  removed: string[];
+  errors: Array<{ id: string; message: string }>;
+}
+
+export interface WirePluginUpdateStatus {
+  id: string;
+  source: 'local-path' | 'zip-url' | 'github';
+  current?: { kind: 'branch' | 'tag' | 'sha'; value: string };
+  latest: { kind: 'branch' | 'tag' | 'sha'; value: string };
+  displayVersion: string;
+  updateAvailable: boolean;
+  checkFailed?: boolean;
+  errorMessage?: string;
 }
 
 export interface WirePluginMarketplaceEntry {
   id: string;
+  classification?: 'official' | 'third_party';
   tier: 'official' | 'curated' | 'third-party';
-  display_name: string;
+  displayName: string;
   description?: string;
-  short_description?: string;
-  long_description?: string;
-  cli_description?: string;
+  shortDescription?: string;
+  longDescription?: string;
+  cliDescription?: string;
   homepage?: string;
   keywords?: string[];
   version?: string;
   sha256sum?: string;
+  filename?: string;
   source: string;
-  capability_id?: string;
+  capabilityId?: string;
   installed?: { version?: string; enabled: boolean };
-  update_available?: boolean;
-  icon_url?: string;
-  default_locale?: string;
+  updateAvailable?: boolean;
+  iconUrl?: string;
+  defaultLocale?: string;
   locale?: Record<string, unknown>;
   platforms?: string[];
   distribution?: {
     category?: string;
     region?: string;
-    default_install?: boolean;
+    defaultInstall?: boolean;
     weight?: number;
-    user_level?: unknown;
+    userLevel?: unknown;
   };
   billing?: string;
 }
 
 export interface WireMcpAuthStatus {
   name: string;
-  auth_status:
+  authStatus:
     | 'not-applicable'
     | 'bearer-token'
     | 'oauth-required'
@@ -848,10 +1096,10 @@ export interface WireMcpAuthStatus {
 
 export type WireMcpServerLocator =
   | { source: 'global'; name: string }
-  | { source: 'plugin'; plugin_id: string; server_name: string };
+  | { source: 'plugin'; pluginId: string; serverName: string };
 
 export type WireMcpAuthBeginResult =
-  | { status: 'authorization-required'; flow_id: string; authorization_url: string }
+  | { status: 'authorization-required'; flowId: string; authorizationUrl: string }
   | { status: 'already-authorized' };
 
 export interface WireSessionCancelResult {

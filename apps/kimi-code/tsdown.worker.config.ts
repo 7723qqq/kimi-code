@@ -2,9 +2,7 @@
 // self-contained ESM files so they ship as embedded assets and can be
 // spawned from disk at runtime:
 //   - text-build-worker.mjs: the minidb text-build worker
-//     (packages/minidb/src/worker/text-build-worker.ts);
-//   - search-worker.mjs: the kap-server global-search worker
-//     (packages/kap-server/src/search/worker/entry.ts).
+//     (packages/minidb/src/worker/text-build-worker.ts).
 // Without them the bundled binary lacks the worker entry files on disk and
 // heavy index work degrades to the inline main-thread cores, stalling the
 // event loop on large corpora. Runs after the main bundle with clean:false
@@ -46,5 +44,4 @@ function workerConfig(name: string, entry: string) {
 
 export default [
   workerConfig('text-build-worker', '../../packages/minidb/src/worker/text-build-worker.ts'),
-  workerConfig('search-worker', '../../packages/kap-server/src/search/worker/entry.ts'),
 ];

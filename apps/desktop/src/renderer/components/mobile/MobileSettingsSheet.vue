@@ -7,7 +7,7 @@ import { showWorkspaceSwitchFailureToast } from '../../lib/workspaceSwitchToast'
 import type { ColorScheme, FontScale } from '@moonshot-ai/app-client/client';
 import { toast, useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { effortSwitchStore } from '@moonshot-ai/app-client/stores';
-import { useActivityRunFolding, useConfirmDialog, useExternalSessionSync, useInlineSlashTrigger, usePasteImageAutoMention, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '@moonshot-ai/app-client/composables';
+import { useActivityRunFolding, useConfirmDialog, useExternalSessionSync, useInlineSlashTrigger, usePasteImageAutoMention, usePlugins, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '@moonshot-ai/app-client/composables';
 import { track } from '../../lib/track';
 import {
   commitLevel,
@@ -18,7 +18,7 @@ import {
   modelThinkingAvailability,
   segmentsFor,
 } from '@moonshot-ai/app-core/lib';
-import { BottomSheet, BrowserTabTitleSetting, FontSettingsPage, FontSettingsRow, ProvidersPanel, useSettingsSubpage } from '@moonshot-ai/app-components';
+import { BottomSheet, BrowserTabTitleSetting, FontSettingsPage, FontSettingsRow, McpPanel, PluginsPanel, ProvidersPanel, useSettingsSubpage } from '@moonshot-ai/app-components';
 import type { FontTarget } from '@moonshot-ai/app-core';
 import LanguageSwitcher from '../settings/LanguageSwitcher.vue';
 import PlanUsageCard from '../settings/PlanUsageCard.vue';
@@ -45,7 +45,7 @@ const client = useKimiWebClient();
 const props = withDefaults(
   defineProps<{
     modelValue: boolean;
-    initialTab?: 'providers';
+    initialTab?: 'providers' | 'plugins' | 'mcp';
     highlightKey?: SettingsHighlightKey;
     status: ConversationStatus;
     thinking?: ThinkingLevel;
@@ -80,7 +80,9 @@ const props = withDefaults(
   },
 );
 
-const view = ref<'main' | 'providers'>('main');
+const view = ref<'main' | 'providers' | 'plugins' | 'mcp'>('main');
+const { state: pluginsState, installedRows: installedPluginRows, probeSupport: probePluginSupport } = usePlugins();
+const pluginUpdateCount = computed(() => installedPluginRows.value.filter((row) => row.updateAvailable).length);
 const fontPage = useSettingsSubpage<FontTarget>();
 const fontPageTarget = fontPage.page;
 const runningSendRowRef = ref<HTMLElement | null>(null);
@@ -105,8 +107,12 @@ function prefersReducedMotion(): boolean {
 watch(
   [() => props.modelValue, () => props.initialTab],
   ([open]) => {
-    view.value = open && props.initialTab === 'providers' ? 'providers' : 'main';
+    view.value =
+      open && (props.initialTab === 'providers' || props.initialTab === 'plugins' || props.initialTab === 'mcp')
+        ? props.initialTab
+        : 'main';
     fontPage.reset();
+    if (open) void probePluginSupport();
   },
   { immediate: true },
 );
@@ -115,7 +121,13 @@ watch(
   [() => props.modelValue, () => props.highlightKey],
   ([open, key]) => {
     clearHighlightTimer();
-    if (!open || !key || props.initialTab === 'providers') {
+    if (
+      !open ||
+      !key ||
+      props.initialTab === 'providers' ||
+      props.initialTab === 'plugins' ||
+      props.initialTab === 'mcp'
+    ) {
       highlightedSetting.value = null;
       return;
     }
@@ -333,7 +345,15 @@ function toggleAutoSessionTitle(): void {
 <template>
   <BottomSheet
     :model-value="modelValue"
-    :title="view === 'providers' ? t('settings.tabs.providers') : t('mobile.settingsTitle')"
+    :title="
+      view === 'providers'
+        ? t('settings.tabs.providers')
+        : view === 'plugins'
+          ? t('settings.tabs.plugins')
+          : view === 'mcp'
+            ? t('settings.tabs.mcp')
+            : t('mobile.settingsTitle')
+    "
     :close-on-esc="!isConfirmOpen && fontPageTarget === null"
     @update:model-value="emit('update:modelValue', $event)"
   >
@@ -346,6 +366,28 @@ function toggleAutoSessionTitle(): void {
       </button>
       <div class="providers-page">
         <ProvidersPanel @login="emit('login')" />
+      </div>
+    </template>
+    <template v-else-if="view === 'plugins'">
+      <button type="button" class="srow back-row" @click="view = 'main'">
+        <Icon name="chevron-left" size="sm" aria-hidden="true" />
+        <span class="srow-main">
+          <span class="srow-label">{{ t('mobile.settingsTitle') }}</span>
+        </span>
+      </button>
+      <div class="plugins-page">
+        <PluginsPanel />
+      </div>
+    </template>
+    <template v-else-if="view === 'mcp'">
+      <button type="button" class="srow back-row" @click="view = 'main'">
+        <Icon name="chevron-left" size="sm" aria-hidden="true" />
+        <span class="srow-main">
+          <span class="srow-label">{{ t('mobile.settingsTitle') }}</span>
+        </span>
+      </button>
+      <div class="mcp-page">
+        <McpPanel :cwd="status.cwd" />
       </div>
     </template>
     <div v-else-if="fontPageTarget" class="font-page">
@@ -553,6 +595,20 @@ function toggleAutoSessionTitle(): void {
           <span class="srow-sub">{{ t('settings.autoSessionTitleHint') }}</span>
         </span>
         <span class="toggle" :class="{ on: client.config.value?.autoSessionTitle !== false }" aria-hidden="true" />
+      </button>
+
+      <button v-if="!pluginsState.unsupported" type="button" class="srow" @click="view = 'plugins'">
+        <span class="srow-main">
+          <span class="srow-label">{{ t('settings.tabs.plugins') }}</span>
+        </span>
+        <Badge v-if="pluginUpdateCount > 0" size="sm" variant="info">{{ pluginUpdateCount }}</Badge>
+        <span class="chev">›</span>
+      </button>
+      <button type="button" class="srow" @click="view = 'mcp'">
+        <span class="srow-main">
+          <span class="srow-label">{{ t('settings.tabs.mcp') }}</span>
+        </span>
+        <span class="chev">›</span>
       </button>
 
       <div v-if="serverVersion" class="srow read-only">
@@ -780,6 +836,14 @@ function toggleAutoSessionTitle(): void {
   margin: 0 max(var(--space-4), var(--safe-right)) 0 max(var(--space-4), var(--safe-left));
 }
 .providers-page :deep(.pp-title) {
+  display: none;
+}
+.plugins-page,
+.mcp-page {
+  margin: 0 max(var(--space-4), var(--safe-right)) var(--space-4) max(var(--space-4), var(--safe-left));
+}
+.plugins-page :deep(.pp-panel-title),
+.mcp-page :deep(.mcp-panel__title) {
   display: none;
 }
 .srow-val {

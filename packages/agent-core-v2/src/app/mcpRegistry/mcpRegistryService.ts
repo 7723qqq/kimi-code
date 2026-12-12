@@ -132,6 +132,6 @@ registerScopedService(
   LifecycleScope.App,
   IMcpRegistryService,
   McpRegistryService,
-  ScopeActivation.OnDemand,
+  ScopeActivation.OnScopeCreated,
   'mcpRegistry',
 );

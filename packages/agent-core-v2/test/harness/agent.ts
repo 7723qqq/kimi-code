@@ -5,8 +5,10 @@ import { isAbsolute, relative, resolve } from 'node:path';
 import { Readable, type Writable } from 'node:stream';
 
 import { createControlledPromise } from '@antfu/utils';
+import type { Message } from '@moonshot-ai/core/llm/message';
 
 import { IInstantiationService } from '#/_base/di/instantiation';
+import type { InstantiationService } from '#/_base/di/instantiationService';
 import { toDisposable } from '#/_base/di/lifecycle';
 import type { IAgentScopeHandle } from '#/_base/di/scope';
 import { drainSessionMetadataWrites } from '#/session/sessionMetadata/sessionMetadataService';
@@ -20,7 +22,7 @@ import type { AgentCommandInfo } from '#/agent/command/agentCommand';
 import { IAgentCommandService } from '#/agent/command/agentCommand';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import type { AgentContextData } from '#/agent/contextMemory/types';
-import type { PromptLaunchResult, PromptPayload, SteerPayload, SteerResult } from '#/agent/loop/loop';
+import type { LoopNotifyMessage, PromptLaunchResult, PromptPayload, SteerPayload, SteerResult } from '#/agent/loop/loop';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import type { AgentLLMRequestSource } from '#/agent/usage/usage';
 import { IEventService } from '#/app/event/event';
@@ -855,6 +857,12 @@ export function createTestAgent(...inputs: readonly TestAgentInput[]): AgentTest
   return new AgentTestContext(overrides, options);
 }
 
+export async function openTestAgent(...inputs: readonly TestAgentInput[]): Promise<AgentTestContext> {
+  const agent = createTestAgent(...inputs);
+  await agent.open();
+  return agent;
+}
+
 function normalizeTestAgentInputs(inputs: readonly TestAgentInput[]): {
   readonly options: TestAgentOptions;
   readonly overrides: readonly TestAgentServiceOverride[];
@@ -997,8 +1005,10 @@ function reassertServiceOverrides(
 class PersistenceAppendLogStore implements IAppendLogStore {
   declare readonly _serviceBrand: undefined;
   readonly onDidWrite: IAppendLogStore['onDidWrite'] = Event.None as IAppendLogStore['onDidWrite'];
+  private divertedTo: WireRecord[] | undefined;
   private readonly history: WireRecord[] = [];
   private historySeeded = false;
+  private readonly extraLogs = new Map<string, InMemoryWireRecordPersistence>();
 
   constructor(
     private readonly persistence: WireRecordPersistence,
@@ -1012,24 +1022,39 @@ class PersistenceAppendLogStore implements IAppendLogStore {
     this.historySeeded = true;
   }
 
-  append<R>(_scope: string, _key: string, record: R): void {
+  private logFor(scope: string, key: string): WireRecordPersistence {
+    if (scope === '' || scope.endsWith('/agents/main')) return this.persistence;
+    const id = `${scope}\0${key}`;
+    let extra = this.extraLogs.get(id);
+    if (extra === undefined) {
+      extra = new InMemoryWireRecordPersistence();
+      this.extraLogs.set(id, extra);
+    }
+    return extra;
+  }
+
+  append<R>(scope: string, key: string, record: R): void {
     this.seedHistory();
     const event = record as WireRecord;
     this.onAppend(event);
-    this.persistence.append(event);
+    if (this.divertedTo === undefined) this.logFor(scope, key).append(event);
+    else this.divertedTo.push(cloneRecord(event));
     this.history.push(cloneRecord(event));
   }
 
-  async *read<R>(_scope: string, _key: string): AsyncIterable<R> {
-    this.seedHistory();
-    for await (const event of this.persistence.read()) {
+  divert(records: WireRecord[] | undefined): void {
+    this.divertedTo = records;
+  }
+
+  async *read<R>(scope: string, key: string): AsyncIterable<R> {
+    for await (const event of this.logFor(scope, key).read()) {
       this.onRead(event);
       yield event as R;
     }
   }
 
-  rewrite<R>(_scope: string, _key: string, records: readonly R[]): Promise<void> {
-    this.persistence.rewrite(records as readonly WireRecord[]);
+  rewrite<R>(scope: string, key: string, records: readonly R[]): Promise<void> {
+    this.logFor(scope, key).rewrite(records as readonly WireRecord[]);
     return Promise.resolve();
   }
 
@@ -1059,6 +1084,9 @@ class PersistenceAppendLogStore implements IAppendLogStore {
 
   bindWriteGuard(): IDisposable {
     return toDisposable(() => undefined);
+  }
+  hasRecords(scope: string, key: string): boolean {
+    return this.logFor(scope, key).records.length > 0;
   }
   snapshot(): WireRecord[] {
     return this.persistence.records.map(cloneRecord);
@@ -1203,6 +1231,13 @@ export class AgentTestContext {
   private readonly root: Scope;
   private readonly session: Scope;
   private readonly agent: Scope;
+  private agentContainer: InstantiationService | undefined;
+  private agentServicesActivated = false;
+  private readonly deferAgentActivation: boolean;
+  private wireOpenWrapped: IWireService | undefined;
+  private agentConfigured = false;
+  private pendingConfigure: ConfigureOptions | undefined;
+  private adoptAgent: (() => void) | undefined;
   private agentLifecycleScope: Scope | undefined;
   private readonly disposables: IDisposable[] = [];
   private suppressWireSnapshot = false;
@@ -1468,14 +1503,21 @@ export class AgentTestContext {
     });
     this.session.accessor.get(ISessionEventBus).activateAgent(agentScopeContext.agentContext);
 
-    let adoptAgent: (() => void) | undefined;
+    const appendLog = this.root.accessor.get(IAppendLogStore);
+    const deferAgentActivation = appendLog instanceof PersistenceAppendLogStore
+      ? appendLog.hasRecords(agentScopeContext.scope(), AGENT_WIRE_RECORD_KEY)
+      : persistence.records.length > 0;
+    this.deferAgentActivation = deferAgentActivation;
+
     this.agent = this.session.createChild(LifecycleScope.Agent, agentId, {
       configureContainer: (container) => {
+        container.cascade.suspendActivation();
+        this.agentContainer = container;
         const scopeContext = container.invokeFunction((accessor) =>
           accessor.get(IAgentScopeContext),
         );
         this.session.accessor.get(ISessionEventBus).activateAgent(scopeContext.agentContext);
-        adoptAgent = () => {
+        this.adoptAgent = () => {
           this.session.accessor.get(IAgentLifecycleService).adopt({
             id: agentId,
             kind: LifecycleScope.Agent,
@@ -1572,11 +1614,8 @@ export class AgentTestContext {
     this.agentLifecycleScope = this.agent;
     const harnessAgentContext = this.agent.accessor.get(IAgentScopeContext).agentContext;
     this.session.accessor.get(ISessionEventBus).activateAgent(harnessAgentContext);
-    adoptAgent!();
     this.installInteractionBridge();
     reassertServiceOverrides(this.serviceOverrides, 'agent', this.agent.instantiation);
-
-    this.initializeRestorableServices();
 
     const eventBus = this.get(IEventBus);
     this.disposables.push(
@@ -1587,19 +1626,58 @@ export class AgentTestContext {
     );
 
     this.rpc = this.createPromiseAgentApi();
+  }
 
-    if (this.testkitModel) {
+  private activateAgentServices(): void {
+    if (this.agentServicesActivated) return;
+    this.agentServicesActivated = true;
+    this.agentContainer?.cascade.resumeActivation();
+    this.adoptAgent?.();
+    if (this.options['autoStart'] !== false) {
+      const loop = this.get(IAgentLoopService);
+      const restoreAfterWrites = () => {
+        if (this.closed) return;
+        return this.restorePersisted();
+      };
+      const submit = loop.submit.bind(loop);
+      loop.submit = ((input: Parameters<IAgentLoopService['submit']>[0]) => {
+        const result = submit(input);
+        void Promise.resolve().then(restoreAfterWrites).catch(() => undefined);
+        return result;
+      }) as IAgentLoopService['submit'];
+      const notify = loop.notify.bind(loop);
+      loop.notify = ((input: LoopNotifyMessage) => {
+        const result = notify(input);
+        void Promise.resolve().then(restoreAfterWrites).catch(() => undefined);
+        return result;
+      }) as IAgentLoopService['notify'];
+      const sendNow = loop.sendNow.bind(loop);
+      loop.sendNow = ((input: LoopNotifyMessage | readonly string[]) => {
+        const result = sendNow(input as LoopNotifyMessage);
+        void Promise.resolve().then(restoreAfterWrites).catch(() => undefined);
+        return result;
+      }) as IAgentLoopService['sendNow'];
+      const remind = loop.remind.bind(loop);
+      loop.remind = (...entries: readonly Message[]) => {
+        remind(...entries);
+        void Promise.resolve().then(restoreAfterWrites).catch(() => undefined);
+      };
+    }
+    this.initializeRestorableServices();
+    if (!this.agentConfigured && this.testkitModel) {
       this.configure({
         provider: {
           type: 'openai',
-          apiKey: options.model?.apiKey ?? 'test-key',
-          baseUrl: options.model!.baseUrl,
-          model: options.model?.model ?? 'testkit-model',
+          apiKey: this.options.model?.apiKey ?? 'test-key',
+          baseUrl: this.options.model!.baseUrl,
+          model: this.options.model?.model ?? 'testkit-model',
         },
-        preserveProfile: options.autoConfigure === false,
+        preserveProfile: this.options.autoConfigure === false,
       });
-    } else if (options.autoConfigure !== false) {
-      this.configure();
+    } else if (!this.agentConfigured && this.options.autoConfigure !== false) {
+      this.configure({
+        preserveProfile: this.deferAgentActivation && (this.options.persistence?.records.length ?? 0) > 0,
+      });
     }
   }
 
@@ -1665,7 +1743,16 @@ export class AgentTestContext {
   }
 
   get wire(): IWireService {
-    return this.get(IWireService);
+    const wire = this.get(IWireService);
+    if (this.wireOpenWrapped !== wire) {
+      this.wireOpenWrapped = wire;
+      const open = wire.open.bind(wire);
+      wire.open = async () => {
+        await open();
+        if (!this.agentServicesActivated) this.activateAgentServices();
+      };
+    }
+    return wire;
   }
 
   get dispatcher(): IEventDispatcher {
@@ -1679,9 +1766,23 @@ export class AgentTestContext {
   private persistedRestored: Promise<void> | undefined;
 
   async restorePersisted(startLoop = true): Promise<void> {
-    this.persistedRestored ??= this.dispatcher.restore();
+    this.persistedRestored ??= (async () => {
+      await this.open();
+      if (this.pendingConfigure !== undefined) {
+        const pending = this.pendingConfigure;
+        this.pendingConfigure = undefined;
+        this.applyProfileConfigure(pending);
+      }
+      await this.dispatcher.restore();
+    })();
     await this.persistedRestored;
-    if (startLoop) await this.get(IAgentLoopService).start();
+    if (startLoop) await this.get(IAgentLoopService).ready();
+  }
+
+  async open(): Promise<void> {
+    await this.wire.seal();
+    await this.wire.open();
+    this.activateAgentServices();
   }
 
   private async restoreRecordsOnly(records: readonly WireRecord[]): Promise<void> {
@@ -1689,7 +1790,16 @@ export class AgentTestContext {
     const log = this.get(IAppendLogStore);
     if (log instanceof PersistenceAppendLogStore) log.recordRestore(records);
     await log.rewrite(scopeContext.scope(), AGENT_WIRE_RECORD_KEY, records);
-    this.persistedRestored = this.dispatcher.restore();
+    await this.wire.open();
+    const loop = this.get(IAgentLoopService) as IAgentLoopService & { resetLoop(): Promise<void> };
+    const configured = loop.data();
+    this.persistedRestored = this.dispatcher.restore().then(async () => {
+      if (configured.modelAlias !== undefined && loop.data().modelAlias === undefined) {
+        await loop.applyBindingSnapshot(configured);
+      }
+      await loop.resetLoop();
+      return undefined;
+    });
     await this.persistedRestored;
   }
 
@@ -1839,7 +1949,21 @@ export class AgentTestContext {
     modelCapabilities,
     preserveProfile = false,
   }: ConfigureOptions = {}): void {
-    this.configureRuntimeModel(provider, modelCapabilities, preserveProfile);
+    this.agentConfigured = true;
+    this.kimiConfig = configWithProvider(this.kimiConfig, provider, modelCapabilities);
+    (this.get(IModelCatalog) as ModelCatalog).notifyConfigChanged();
+    if (!this.agentServicesActivated) {
+      this.pendingConfigure = { tools, provider, preserveProfile };
+      return;
+    }
+    this.applyProfileConfigure({ tools, provider, preserveProfile });
+  }
+
+  private applyProfileConfigure({
+    tools = [],
+    provider = MOCK_PROVIDER,
+    preserveProfile = false,
+  }: ConfigureOptions = {}): void {
     if (preserveProfile) {
       this.snapshots.drain();
       return;
@@ -1864,9 +1988,14 @@ export class AgentTestContext {
     modelCapabilities?: ModelCapability | undefined,
     preserveProfile = false,
   ): void {
+    this.agentConfigured = true;
     this.kimiConfig = configWithProvider(this.kimiConfig, provider, modelCapabilities);
     (this.get(IModelCatalog) as ModelCatalog).notifyConfigChanged();
     if (preserveProfile) return;
+    if (this.deferAgentActivation && !this.agentServicesActivated) {
+      this.pendingConfigure = { provider, preserveProfile };
+      return;
+    }
     const profile = this.get(IAgentProfileService);
     profile.update({ modelAlias: provider.model });
   }
@@ -2522,6 +2651,7 @@ function createPermissionModeService(initialMode: PermissionMode): IAgentPermiss
     get mode() {
       return mode;
     },
+    applyStartupDefault: () => {},
     setMode: (nextMode) => {
       mode = nextMode;
     },
@@ -2569,7 +2699,7 @@ function resumeStateSnapshot(ctx: AgentTestContext): ResumeStateSnapshot {
       ctx
         .get(IAgentStateService)
         .replayableKeys()
-        .filter((key) => key.replayable.undoable !== undefined)
+        .filter((key) => key.replayable.undoable)
         .map((key) => [key.name, ctx.get(IAgentStateService).get(key)]),
     ),
     todos: ctx.get(IAgentTodoService).get(),

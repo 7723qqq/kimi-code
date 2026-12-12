@@ -99,7 +99,6 @@ interface BrowserTestHarness {
 
 async function startBrowserTestServer(prefix: string, control: Control, subagentControl?: Control): Promise<BrowserTestHarness> {
   vi.stubEnv('KIMI_CODE_PERSISTENCE_MINIDB_READMODEL', 'false');
-  vi.stubEnv('KIMI_CODE_SEARCH_WORKER', 'false');
   const home = await mkdtemp(join(tmpdir(), prefix));
   const access = createDesktopBrowserHost(bridge, control, subagentControl);
   const server = await startServer({

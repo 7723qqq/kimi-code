@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 /* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
 import { randomUUID } from 'node:crypto';
 
@@ -7,6 +6,13 @@ import { Disposable } from '#/_base/di/lifecycle';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import { IAgentConversationUndoParticipantRegistry } from '#/agent/contextMemory/conversationUndoParticipants';
+import {
+  IAgentFileCaptureService,
+  readCapturedFile,
+  sha256Hex,
+  warnMissingFileCaptureOnce,
+  type CapturedFileResult,
+} from '#/agent/fileCapture/fileCapture';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import type { ToolDidExecuteContext } from '#/agent/toolExecutor/toolHooks';
@@ -16,7 +22,6 @@ import { IFlagService } from '#/app/flag/flag';
 import { LifecycleScope } from '#/app/scopes';
 import { OPERATION_LOG_FLAG_ID } from '#/features/operationLog/flag';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
-import { HostFsError, OsFsErrors } from '#/os/interface/hostFsErrors';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 
 export const CHECKPOINT_MAX_FILE_BYTES = 32 * 1024 * 1024;
@@ -55,10 +60,6 @@ interface CheckpointGroup {
   gaps: Set<string>;
 }
 
-function sha256Bytes(bytes: Uint8Array): string {
-  return createHash('sha256').update(bytes).digest('hex');
-}
-
 export class AgentCheckpointService extends Disposable implements IAgentCheckpointService {
   declare readonly _serviceBrand: undefined;
 
@@ -75,6 +76,7 @@ export class AgentCheckpointService extends Disposable implements IAgentCheckpoi
     @IHostFileSystem private readonly fs: IHostFileSystem,
     @IEventBus private readonly eventBus: IEventBus,
     @IFlagService private readonly flags: IFlagService,
+    @IAgentFileCaptureService private readonly fileCapture?: IAgentFileCaptureService,
   ) {
     super();
     this.storageScope = agent.scope('checkpoints');
@@ -83,7 +85,7 @@ export class AgentCheckpointService extends Disposable implements IAgentCheckpoi
       toolExecutor.onWillExecuteTool((event) => {
         const writePaths = collectWritePaths(event.execution.accesses);
         if (writePaths.length === 0) return;
-        event.waitUntil(this.capturePaths(event.turnId, writePaths));
+        event.waitUntil(this.capturePaths(event.turnId, event.toolCall?.id, writePaths));
       }),
     );
     this._register(
@@ -120,11 +122,15 @@ export class AgentCheckpointService extends Disposable implements IAgentCheckpoi
     return group;
   }
 
-  private async capturePaths(turnId: number, paths: readonly string[]): Promise<void> {
+  private async capturePaths(
+    turnId: number,
+    callId: string | undefined,
+    paths: readonly string[],
+  ): Promise<void> {
     const group = this.ensureGroup(turnId);
     for (const path of paths) {
       if (group.files.has(path)) continue;
-      const snapshot = await this.captureFile(path);
+      const snapshot = await this.captureFile(path, callId);
       if (snapshot === null) {
         group.gaps.add('unreadable');
         continue;
@@ -133,28 +139,30 @@ export class AgentCheckpointService extends Disposable implements IAgentCheckpoi
     }
   }
 
-  private async captureFile(path: string): Promise<FileSnapshot | null> {
-    let existed: boolean | null = true;
-    let bytes: Uint8Array | undefined;
-    try {
-      const stat = await this.fs.stat(path);
-      if (stat.size > CHECKPOINT_MAX_FILE_BYTES) {
-        return null;
-      }
-      bytes = await this.fs.readBytes(path, CHECKPOINT_MAX_FILE_BYTES + 1);
-      if (bytes.length > CHECKPOINT_MAX_FILE_BYTES) return null;
-    } catch (error) {
-      existed = isNotFound(error) ? false : null;
-      bytes = undefined;
+  private async captureFile(
+    path: string,
+    callId: string | undefined,
+  ): Promise<FileSnapshot | null> {
+    const read = (): Promise<CapturedFileResult> =>
+      readCapturedFile(this.fs, path, CHECKPOINT_MAX_FILE_BYTES);
+    let result: CapturedFileResult;
+    if (this.fileCapture !== undefined) {
+      result = await this.fileCapture.capturePreImage(callId, path, CHECKPOINT_MAX_FILE_BYTES, read);
+    } else {
+      warnMissingFileCaptureOnce(this);
+      result = await read();
     }
-    const key = `${sha256Bytes(new TextEncoder().encode(path)).slice(0, 16)}-${randomUUID()}.bin`;
-    if (bytes !== undefined && bytes.length > 0) {
-      await this.storage.write(this.storageScope, key, bytes, { atomic: true });
+    if (result.kind === 'oversize') return null;
+
+    const existed = result.kind === 'bytes' ? true : result.kind === 'missing' ? false : null;
+    const key = `${sha256Hex(path).slice(0, 16)}-${randomUUID()}.bin`;
+    if (result.kind === 'bytes' && result.bytes.length > 0) {
+      await this.storage.write(this.storageScope, key, result.bytes, { atomic: true });
     }
     return {
       path,
       existed,
-      preimageSha: bytes === undefined ? '' : sha256Bytes(bytes),
+      preimageSha: result.kind === 'bytes' ? result.sha256 : '',
       blobKey: key,
       afterSha: undefined,
     };
@@ -166,15 +174,20 @@ export class AgentCheckpointService extends Disposable implements IAgentCheckpoi
     if (writePaths.length === 0) return;
     const group = this.checkpoints.get(ctx.turnId);
     if (group === undefined) return;
+    const callId = ctx.toolCall?.id;
     for (const path of writePaths) {
       const snapshot = group.files.get(path);
       if (snapshot === undefined) continue;
-      try {
-        const bytes = await this.fs.readBytes(path, CHECKPOINT_MAX_FILE_BYTES + 1);
-        if (bytes.length <= CHECKPOINT_MAX_FILE_BYTES) snapshot.afterSha = sha256Bytes(bytes);
-      } catch {
-        snapshot.afterSha = undefined;
+      const read = (): Promise<CapturedFileResult> =>
+        readCapturedFile(this.fs, path, CHECKPOINT_MAX_FILE_BYTES);
+      let after: CapturedFileResult;
+      if (this.fileCapture !== undefined) {
+        after = await this.fileCapture.capturePostImage(callId, path, CHECKPOINT_MAX_FILE_BYTES, read);
+      } else {
+        warnMissingFileCaptureOnce(this);
+        after = await read();
       }
+      snapshot.afterSha = after.kind === 'bytes' ? after.sha256 : undefined;
     }
   }
 
@@ -211,7 +224,7 @@ export class AgentCheckpointService extends Disposable implements IAgentCheckpoi
   ): Promise<string> {
     try {
       const current = await this.fs.readBytes(path, CHECKPOINT_MAX_FILE_BYTES + 1);
-      if (guarded && snapshot.afterSha !== undefined && sha256Bytes(current) !== snapshot.afterSha) {
+      if (guarded && snapshot.afterSha !== undefined && sha256Hex(current) !== snapshot.afterSha) {
         return 'manual_edit';
       }
     } catch {
@@ -247,11 +260,6 @@ export class AgentCheckpointService extends Disposable implements IAgentCheckpoi
     super.dispose();
     return this.clearScope();
   }
-}
-
-function isNotFound(error: unknown): boolean {
-  if (error instanceof HostFsError) return error.code === OsFsErrors.codes.OS_FS_NOT_FOUND;
-  return (error as NodeJS.ErrnoException).code === 'ENOENT';
 }
 
 function collectWritePaths(

@@ -1,5 +1,7 @@
+import { type LiveRef, ref } from '#/_base/di/instantiation';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { ILogService, type ILogger } from '#/_base/log/log';
+import { IFlagService } from '#/app/flag/flag';
 import { LifecycleScope } from '#/app/scopes';
 import { KimiFiles, kimiFilesBaseUrl, type KimiFilesFetch } from '#human/llm-kimi/files';
 import type { ProviderMediaContribution } from '#human/llm/media/upload';
@@ -13,7 +15,10 @@ import {
   createGoogleGenAIBase,
   googleGenAIBase,
 } from '#human/llm/requester/bases/google-genai/requester';
-import { openAIResponsesBase } from '#human/llm/requester/bases/openai-responses/requester';
+import {
+  openAIResponsesBase,
+  openAIResponsesBetaBase,
+} from '#human/llm/requester/bases/openai-responses/requester';
 import { openAIBase } from '#human/llm/requester/bases/openai/requester';
 import type { OpenAITrait } from '#human/llm/requester/bases/openai/trait';
 import type { LlmErrorClassifier } from '#human/llm/requester/requester';
@@ -30,6 +35,7 @@ import {
   resolveProviderDefinition,
   vertexConnection,
 } from '../provider/provider-definition';
+import { OPENAI_RESPONSES_BETA_FLAG_ID } from './openaiResponsesBetaFlag';
 import { IProtocolAdapterRegistry, type Protocol } from './protocol';
 import { getProtocolBase, listProtocolBases, type ProtocolBaseId } from './protocol-base';
 
@@ -77,7 +83,11 @@ function openAIReasoningTraitFor(model: Model): OpenAITrait | undefined {
   return { reasoningKey, toolMessageConversion };
 }
 
-function routeFor(model: Model, mediaFetch: KimiFilesFetch | undefined): AdapterRoute {
+function routeFor(
+  model: Model,
+  mediaFetch: KimiFilesFetch | undefined,
+  responsesBetaEnabled: boolean,
+): AdapterRoute {
   const definition = resolveProviderDefinition(
     model.providerType,
     model.providerName,
@@ -115,9 +125,12 @@ function routeFor(model: Model, mediaFetch: KimiFilesFetch | undefined): Adapter
         toolMessageConversion === undefined
           ? custom?.trait
           : { ...custom?.trait, toolMessageConversion };
+      const defaultResponsesBase = responsesBetaEnabled
+        ? openAIResponsesBetaBase
+        : openAIResponsesBase;
       return custom !== undefined
         ? {
-            base: custom.base ?? openAIResponsesBase,
+            base: custom.base ?? defaultResponsesBase,
             trait,
             connection: custom.connection,
             classifyError: custom.classifyError,
@@ -125,7 +138,7 @@ function routeFor(model: Model, mediaFetch: KimiFilesFetch | undefined): Adapter
             media: routeMedia,
           }
         : {
-            base: openAIResponsesBase,
+            base: defaultResponsesBase,
             trait,
             connection: openAIConnection,
             providerId: 'openai-responses',
@@ -169,6 +182,7 @@ export class ProtocolAdapterRegistry implements IProtocolAdapterRegistry {
   constructor(
     @ILogService private readonly log?: ILogger,
     private readonly mediaFetch?: KimiFilesFetch,
+    @ref(IFlagService) private readonly flags?: LiveRef<IFlagService>,
   ) {}
 
   supportedProtocols(): readonly Protocol[] {
@@ -208,7 +222,8 @@ export class ProtocolAdapterRegistry implements IProtocolAdapterRegistry {
   }
 
   resolve(model: Model): ResolvedLlmModel {
-    const route = routeFor(model, this.mediaFetch);
+    const responsesBetaEnabled = this.flags?.current?.enabled(OPENAI_RESPONSES_BETA_FLAG_ID) === true;
+    const route = routeFor(model, this.mediaFetch, responsesBetaEnabled);
     const requester = route.base.createRequester({
       connection: route.connection,
       trait: route.trait,
@@ -228,6 +243,9 @@ export class ProtocolAdapterRegistry implements IProtocolAdapterRegistry {
       offEffort: model.providerOptions?.offEffort,
       alwaysThinking: model.alwaysThinking,
       adaptiveThinking: model.providerOptions?.adaptiveThinking,
+      vertexai: model.providerOptions?.vertexai,
+      vertexProject: model.providerOptions?.project,
+      vertexLocation: model.providerOptions?.location,
     };
     return { requester, protocol: model.protocol, model: llmModel, media: route.media };
   }

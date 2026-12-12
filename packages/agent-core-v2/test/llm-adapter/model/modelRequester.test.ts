@@ -849,4 +849,42 @@ describe('buildStreamTiming', () => {
       clientBlockedMs: 80,
     });
   });
+
+  it('forwards caller extraParams.responses alongside sampling options', async () => {
+    const fake = new FakeLlmRequester();
+    fake.handler = (_idx, emit) => textStream(emit, 'ok');
+    const requester = new ModelRequesterImpl(
+      { ...modelWith(undefined), protocol: 'openai_responses' },
+      {
+        resolve: () => ({
+          requester: fake,
+          protocol: 'openai_responses',
+          model: { ...BASE_LLM_MODEL, provider: 'openai-responses' },
+        }),
+      },
+    );
+
+    await collect(
+      requester.request(
+        { systemPrompt: 'sys', tools: [], messages: [] },
+        undefined,
+        {
+          sampling: { temperature: 0.2 },
+          extraParams: {
+            responses: {
+              background: true,
+              reasoning: { experimental: { persistent: { deadline: '24h' } } },
+            },
+          },
+        },
+      ),
+    );
+
+    expect(fake.calls).toHaveLength(1);
+    expect(fake.calls[0]?.config.extraParams?.responses).toEqual({
+      temperature: 0.2,
+      background: true,
+      reasoning: { experimental: { persistent: { deadline: '24h' } } },
+    });
+  });
 });

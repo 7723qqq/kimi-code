@@ -15,9 +15,11 @@ import { shellExecutionResultRenderer } from '../shell-execution';
 import { goalSummary } from './goal';
 import { parseReadMediaOutput, readMediaSummary } from './media';
 import { preflightResultRenderer } from './preflight';
+import { specSubmitResultRenderer } from './spec-submit';
 import {
   fetchSummary,
   fileChangeSummary,
+  githubSummary,
   globSummary,
   grepSummary,
   readSummary,
@@ -37,6 +39,37 @@ import { waitForSummary } from './wait-for';
 export function isGenericToolResult(toolName: string): boolean {
   return pickResultRenderer(toolName) === renderTruncated;
 }
+
+// Mirror of the readonly GitHub tools (agent-core-v2 github-tools, mutating !== true).
+// transcript-items.ts keeps the same list for folding profiles.
+const GITHUB_READONLY_TOOLS: ReadonlySet<string> = new Set([
+  'GitHubGetRepo',
+  'GitHubListBranches',
+  'GitHubListCommits',
+  'GitHubGetCommit',
+  'GitHubGetFileContents',
+  'GitHubGetRef',
+  'GitHubListIssues',
+  'GitHubGetIssue',
+  'GitHubListIssueComments',
+  'GitHubListPRs',
+  'GitHubGetPR',
+  'GitHubGetPRDiff',
+  'GitHubGetPRFiles',
+  'GitHubListPRReviewComments',
+  'GitHubSearchCode',
+  'GitHubSearchRepos',
+  'GitHubSearchIssues',
+  'GitHubListWorkflowRuns',
+  'GitHubGetRepoTree',
+  'GitHubListPRCommits',
+  'GitHubGetCheckRuns',
+  'GitHubListWorkflowRunJobs',
+  'GitHubGetWorkflowRun',
+  'GitHubListReleases',
+  'GitHubGetLatestRelease',
+  'GitHubGetMe',
+]);
 
 const readResultRenderer: ResultRenderer = (toolCall, result, ctx) =>
   result.is_error !== true && parseReadMediaOutput(result.output) !== null
@@ -58,6 +91,7 @@ export function pickResultRenderer(toolName: string): ResultRenderer {
     case 'WebSearch':
       return webSearchSummary;
     case 'Bash':
+    case 'PowerShell':
       return shellExecutionResultRenderer;
     case 'Think':
       return thinkSummary;
@@ -75,8 +109,10 @@ export function pickResultRenderer(toolName: string): ResultRenderer {
     case 'ExitSpecMode':
     case 'ExitPlanMode':
       return preflightResultRenderer;
+    case 'SpecSubmitForReview':
+      return specSubmitResultRenderer;
     default:
-      return renderTruncated;
+      return GITHUB_READONLY_TOOLS.has(toolName) ? githubSummary : renderTruncated;
   }
 }
 

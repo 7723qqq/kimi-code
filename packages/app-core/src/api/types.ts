@@ -111,11 +111,211 @@ export interface AppSession {
   pullRequest?: { number: number; state: 'open' | 'closed' | 'merged'; url: string } | null;
   hostId?: string;
   externalOwner?: ExternalSessionOwner;
+  worktree?: AppSessionWorktree;
+}
+
+export interface AppWorktreeBase {
+  ref: string;
+  remote: boolean;
+  commit?: string;
+}
+
+export interface AppWorktreeSetupRequest {
+  sourceBranch: string;
+  includeLocalChanges?: boolean;
+  useRemote?: boolean;
+}
+
+export type AppWorktreeSetupStepKind = 'fetch' | 'prune' | 'create' | 'changes' | 'include';
+
+export type AppWorktreeSetupStepState = 'pending' | 'running' | 'done' | 'failed' | 'stopped' | 'skipped';
+
+export interface AppWorktreeSetupStep {
+  kind: AppWorktreeSetupStepKind;
+  state: AppWorktreeSetupStepState;
+  ref?: string;
+  command?: string;
+  output?: string;
+  timedOut?: boolean;
+}
+
+export type AppWorktreeSetupFailureKind =
+  | 'fetch_failed'
+  | 'fetch_timeout'
+  | 'conflict'
+  | 'disk_full'
+  | 'create_failed';
+
+export interface AppWorktreeSetupFailure {
+  kind: AppWorktreeSetupFailureKind;
+  remoteRef?: string;
+  conflictFiles?: string[];
+  timeoutSeconds?: number;
+}
+
+export type AppWorktreeSetupStatus =
+  | 'running'
+  | 'ready'
+  | 'failed'
+  | 'stopped'
+  | 'local';
+
+export interface AppWorktreeSetup {
+  status: AppWorktreeSetupStatus;
+  purpose: 'create' | 'recreate';
+  request: AppWorktreeSetupRequest;
+  steps: AppWorktreeSetupStep[];
+  commandsRan: number;
+  startedAt: string;
+  endedAt?: string;
+  stoppedStep?: AppWorktreeSetupStepKind;
+  failure?: AppWorktreeSetupFailure;
+}
+
+export interface AppSessionWorktree {
+  path?: string;
+  branch?: string;
+  base?: AppWorktreeBase;
+  includedLocalChanges?: boolean;
+  missing?: boolean;
+  branchMissing?: boolean;
+  setup: AppWorktreeSetup;
+  heldPrompt?: AppWorktreeHeldPrompt;
+}
+
+export interface AppWorktreeHeldPrompt {
+  promptId: string;
+  kind: 'prompt' | 'skill';
+  createdAt: string;
+  content: AppMessageContent[];
+  skill?: AppSkillRef;
+  skills?: AppSkillRef[];
+  metadata?: Record<string, unknown>;
+  failure?: { code: number; msg: string };
+}
+
+export interface AppSkillRef {
+  name: string;
+  path?: string;
+  args?: string;
+}
+
+export interface AppWorktreeSessionRef {
+  id: string;
+  title: string;
+  archived: boolean;
+  busy: boolean;
+}
+
+export interface AppWorktree {
+  path: string;
+  name: string;
+  repoRoot: string;
+  workspaceId?: string;
+  workspaceName?: string;
+  branch?: string;
+  origin: 'product' | 'external';
+  sizeBytes?: number;
+  sessions: AppWorktreeSessionRef[];
+}
+
+export interface AppWorktreeRisk {
+  path: string;
+  branch?: string;
+  uncommittedFiles: number;
+  unpushedCommits: number;
+  sessions: AppWorktreeSessionRef[];
+}
+
+export type AppGitBranchRemoteSource = 'upstream' | 'same_name';
+
+export interface AppGitBranch {
+  name: string;
+  committedAt: string;
+  remoteRef?: string;
+  remote?: string;
+  remoteSource?: AppGitBranchRemoteSource;
+}
+
+export interface WorkspaceGitBranches {
+  isRepo: boolean;
+  headBranch?: string;
+  dirty: boolean;
+  remotes: string[];
+  branches: AppGitBranch[];
+}
+
+export interface WorktreeList {
+  items: AppWorktree[];
+  totalSizeBytes?: number;
+}
+
+export interface WorktreeInspection {
+  items: AppWorktreeRisk[];
+  errors: Record<string, GitBatchError>;
+}
+
+export interface RemoveWorktreeInput {
+  path: string;
+  deleteBranch?: boolean;
+  batchCount?: number;
+}
+
+export interface RemoveWorktreeResult {
+  removed: true;
+  branchDeleted: boolean;
+}
+
+export type WorktreeRemoveFailureReason = 'in_use' | 'session_busy' | 'unknown';
+
+export interface WorktreeRemoveFailure {
+  reason: WorktreeRemoveFailureReason;
+  output: string;
+}
+
+export interface WorktreeLookup {
+  repoRoot: string;
+  branch?: string;
+  workspace?: AppWorkspace;
+  sessionCount: number;
+}
+
+export type SessionWorktreeAction =
+  | 'retry'
+  | 'cancel'
+  | 'useLocal'
+  | 'recreate';
+
+export interface SessionWorktreeRetryInput {
+  includeLocalChanges?: boolean;
+  useRemote?: boolean;
+}
+
+export interface DeleteSessionInput {
+  removeWorktree?: boolean;
+  deleteBranch?: boolean;
+}
+
+export type DeleteSessionWorktreeOutcomeKind = 'removed' | 'kept_in_use' | 'missing' | 'failed';
+
+export interface DeleteSessionWorktreeOutcome {
+  outcome: DeleteSessionWorktreeOutcomeKind;
+  branchDeleted?: boolean;
+  otherSessions?: number;
+  reason?: WorktreeRemoveFailureReason;
+  output?: string;
+}
+
+export interface DeleteSessionResult {
+  deleted: true;
+  worktree?: DeleteSessionWorktreeOutcome;
 }
 
 export type SessionActivity = 'idle' | 'turn' | 'background';
 
 export type SessionsSort = 'updated_at_desc' | 'updated_at_asc' | 'created_at_desc';
+
+export type PullRequestStatus = 'found' | 'none' | 'unavailable' | 'failed';
 
 export interface GitStatusEntry {
   branch: string;
@@ -125,12 +325,25 @@ export interface GitStatusEntry {
   additions: number;
   deletions: number;
   pullRequest: { number: number; state: string; url: string } | null;
+  upstream?: string;
+  head?: string;
+  detached?: boolean;
+  statsError?: string;
+  pullRequestStatus?: PullRequestStatus;
+  pullRequestError?: string;
+}
+
+export interface PullRequestResult {
+  pullRequest: GitStatusEntry['pullRequest'];
+  status?: PullRequestStatus;
+  error?: string;
 }
 
 export interface GitStatusQuery {
   root?: string;
   paths?: string[];
   includePullRequest?: boolean;
+  includeUntracked?: boolean;
 }
 
 export interface GitBatchError {
@@ -145,6 +358,7 @@ export interface GitStatusBatchResult {
 
 export interface PullRequestBatchResult {
   results: Record<string, GitStatusEntry['pullRequest']>;
+  statuses: Record<string, { status?: PullRequestStatus; error?: string }>;
   errors: Record<string, GitBatchError>;
 }
 
@@ -250,7 +464,7 @@ export interface AppWorkspace {
   sessionCount: number;
 }
 
-export interface AppWorktree {
+export interface AppWorktreeManaged {
   path: string;
   name: string;
   head?: string;
@@ -265,11 +479,11 @@ export interface AppWorktreeListing {
   bare: boolean;
   repoBranch?: string;
   repoHead?: string;
-  worktrees: AppWorktree[];
+  worktrees: AppWorktreeManaged[];
 }
 
 export interface AppCreatedWorktree {
-  worktree: AppWorktree;
+  worktree: AppWorktreeManaged;
   repoRoot: string;
   sourceRoot: string;
   cwd: string;
@@ -377,8 +591,9 @@ export interface PromptSubmission {
   planMode?: boolean;
   swarmMode?: boolean;
   goalObjective?: string;
+  goalCompletionCriterion?: string;
   goalControl?: 'pause' | 'resume' | 'cancel' | 'edit';
-  skills?: { name: string; path?: string; args?: string }[];
+  skills?: AppSkillRef[];
 }
 
 export interface PromptSubmitResult {
@@ -560,8 +775,19 @@ export type AppGoalQueueMoveDirection = 'up' | 'down';
 export interface AppUpcomingGoal {
   id: string;
   objective: string;
+  completionCriterion?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface AppGoalJudge {
+  phase: 'started' | 'completed';
+  mode: 'checkin' | 'completion';
+  path?: 'subagent' | 'transcript';
+  ok?: boolean;
+  impossible?: boolean;
+  reason?: string;
+  agentId?: string;
 }
 
 export interface AppGoal {
@@ -683,7 +909,7 @@ export interface KimiEventHandlers {
   onTask?(sessionId: string, agentId: string, task: SessionTask): void;
   onAgentState?(sessionId: string, agentId: string, state: AppAgentState): void;
   onAgentUsage?(sessionId: string, agentId: string, usage: AppAgentUsage): void;
-  onAgentGoal?(sessionId: string, agentId: string, goal: AppGoal | null): void;
+  onAgentGoal?(sessionId: string, agentId: string, goal: AppGoal | null, judge?: AppGoalJudge): void;
   onAgentTodos?(sessionId: string, agentId: string, todos: readonly AppTodoItem[]): void;
   onTaskOutput?(sessionId: string, agentId: string, taskId: string, offset: number, text: string): void;
   onTaskOutputFailed?(sessionId: string, agentId: string, taskId: string): void;
@@ -1012,6 +1238,18 @@ export type AppPluginSource = 'local-path' | 'zip-url' | 'github';
 
 export type AppPluginOrigin = 'marketplace' | 'custom' | 'unknown';
 
+export interface AppPluginGithubMetadata {
+  owner: string;
+  repo: string;
+  ref: { kind: 'branch' | 'tag' | 'sha'; value: string };
+  installedSha?: string;
+}
+
+export interface AppPluginDiagnostic {
+  severity: 'error' | 'warn' | 'info';
+  message: string;
+}
+
 export interface AppPluginSummary {
   id: string;
   displayName: string;
@@ -1033,6 +1271,7 @@ export interface AppPluginSummary {
   origin: AppPluginOrigin;
   installedAt: string;
   catalogId?: string;
+  github?: AppPluginGithubMetadata;
 }
 
 export interface AppPluginSkillInfo {
@@ -1060,6 +1299,48 @@ export interface AppPluginMcpServerInfo {
 export interface AppPluginCapabilities {
   skills: AppPluginSkillInfo[];
   mcpServers: AppPluginMcpServerInfo[];
+}
+
+export interface AppPluginHookSummary {
+  event: string;
+  matcher?: string;
+  command: string;
+}
+
+export interface AppPluginAuthor {
+  name?: string;
+  email?: string;
+}
+
+export interface AppPluginInfo extends AppPluginSummary, AppPluginCapabilities {
+  root: string;
+  updatedAt?: string;
+  manifestKind?: 'kimi-plugin-root' | 'kimi-plugin-dir';
+  manifestPath?: string;
+  shadowedManifestPath?: string;
+  diagnostics: AppPluginDiagnostic[];
+  hooks?: AppPluginHookSummary[];
+  agents?: string[];
+  author?: AppPluginAuthor;
+  license?: string;
+  homepage?: string;
+}
+
+export interface AppPluginReloadSummary {
+  added: string[];
+  removed: string[];
+  errors: Array<{ id: string; message: string }>;
+}
+
+export interface AppPluginUpdateStatus {
+  id: string;
+  source: AppPluginSource;
+  current?: { kind: 'branch' | 'tag' | 'sha'; value: string };
+  latest: { kind: 'branch' | 'tag' | 'sha'; value: string };
+  displayVersion: string;
+  updateAvailable: boolean;
+  checkFailed?: boolean;
+  errorMessage?: string;
 }
 
 export type AppMcpAuthState =
@@ -1232,9 +1513,9 @@ export interface KimiWebApi {
   listSessions(input?: ListSessionsInput, options?: ReadRequestOptions): Promise<SessionsPage>;
   listSessionIds(input?: ListSessionIdsInput): Promise<SessionIdsPage>;
   listSessionGroups(input?: ListSessionGroupsInput, options?: ReadRequestOptions): Promise<SessionGroupsPage>;
-  createSession(input: { title?: string; cwd?: string; model?: string; workspaceId?: string; planMode?: boolean }): Promise<AppSession>;
+  createSession(input: { title?: string; cwd?: string; model?: string; workspaceId?: string; planMode?: boolean; worktree?: AppWorktreeSetupRequest }): Promise<AppSession>;
   getSession(sessionId: string, options?: ReadRequestOptions): Promise<AppSession>;
-  updateSession(sessionId: string, input: { title?: string; cwd?: string; model?: string; permissionMode?: string; planMode?: boolean; specMode?: boolean; swarmMode?: boolean; helloWorldMode?: boolean | { enabled: boolean; trigger?: 'manual' | 'task'; task?: string }; towerMode?: boolean; towerBase?: string; goalObjective?: string; goalControl?: 'pause' | 'resume' | 'cancel' | 'edit'; thinking?: string }): Promise<AppSession>;
+  updateSession(sessionId: string, input: { title?: string; cwd?: string; model?: string; permissionMode?: string; planMode?: boolean; specMode?: boolean; swarmMode?: boolean; helloWorldMode?: boolean | { enabled: boolean; trigger?: 'manual' | 'task'; task?: string }; towerMode?: boolean; towerBase?: string; goalObjective?: string; goalCompletionCriterion?: string; goalControl?: 'pause' | 'resume' | 'cancel' | 'edit'; thinking?: string }): Promise<AppSession>;
   evaluateSessionRating(sessionId: string, turnId: string): Promise<AppSessionRatingOffer | null>;
   reportSessionRating(sessionId: string, report: AppSessionRatingReport): Promise<void>;
   createFeedback(input: CreateFeedbackInput): Promise<{ feedback_id: number }>;
@@ -1257,7 +1538,8 @@ export interface KimiWebApi {
   restoreSession(sessionId: string): Promise<AppSession>;
   reloadSession(sessionId: string): Promise<AppSession>;
   takeoverSessionLock(sessionId: string): Promise<void>;
-  deleteSession(sessionId: string): Promise<{ deleted: true }>;
+  deleteSession(sessionId: string, input?: DeleteSessionInput): Promise<DeleteSessionResult>;
+  sessionWorktreeAction(sessionId: string, action: SessionWorktreeAction, input?: SessionWorktreeRetryInput): Promise<AppSession>;
   archiveSessions(ids: string[]): Promise<BatchSessionResponse>;
   restoreSessions(ids: string[]): Promise<BatchSessionResponse>;
   getAgentTurns(
@@ -1310,12 +1592,15 @@ export interface KimiWebApi {
   installCapability(capabilityId: string, options?: AppCapabilityInstallOptions): Promise<AppCapabilityStatus>;
   requestCapabilityPermissions(capabilityId: string): Promise<AppCapabilityStatus>;
   listPlugins(): Promise<AppPluginSummary[]>;
-  getPluginInfo(pluginId: string, locale?: string): Promise<AppPluginCapabilities>;
-  previewPlugin(input: { marketplaceId: string; expectedVersion?: string; expectedSha256?: string; locale?: string }): Promise<AppPluginCapabilities>;
-  listPluginMarketplace(): Promise<AppPluginMarketplaceEntry[]>;
-  installPlugin(input: string | { marketplaceId: string; expectedVersion?: string; expectedSha256?: string }): Promise<AppPluginSummary>;
+  getPluginInfo(pluginId: string, locale?: string): Promise<AppPluginInfo>;
+  previewPlugin(input: { marketplaceId: string; expectedVersion?: string; expectedSha256?: string; marketplaceSource?: string; locale?: string }): Promise<AppPluginCapabilities>;
+  listPluginMarketplace(source?: string): Promise<AppPluginMarketplaceEntry[]>;
+  installPlugin(input: string | { marketplaceId: string; expectedVersion?: string; expectedSha256?: string; marketplaceSource?: string }): Promise<AppPluginSummary>;
   setPluginEnabled(pluginId: string, enabled: boolean): Promise<{ ok: true }>;
+  setPluginMcpServerEnabled(pluginId: string, serverName: string, enabled: boolean): Promise<{ ok: true }>;
   removePlugin(pluginId: string): Promise<{ ok: true }>;
+  reloadPlugins(): Promise<AppPluginReloadSummary>;
+  checkPluginUpdates(): Promise<AppPluginUpdateStatus[]>;
   getMcpAuthStatuses(options?: { cwd?: string }): Promise<AppMcpAuthStatus[]>;
   inspectMcpAuthStatuses(locators: AppMcpServerLocator[], options?: { cwd?: string }): Promise<AppMcpAuthStatus[]>;
   beginMcpAuth(locator: AppMcpServerLocator, options?: { cwd?: string }): Promise<AppMcpAuthBeginResult>;
@@ -1330,8 +1615,8 @@ export interface KimiWebApi {
   suggestFilesAtRoots(roots: readonly string[], input: { query: string; limit?: number; showHidden?: boolean }, opts?: { signal?: AbortSignal }): Promise<{ items: Array<{ path: string; name: string; kind: FsKind; score: number; matchPositions: number[] }>; truncated: boolean }>;
   grepFiles(sessionId: string, input: { pattern: string; regex?: boolean; caseSensitive?: boolean }): Promise<{ files: Array<{ path: string; matches: Array<{ line: number; col: number; text: string; before: string[]; after: string[] }> }>; filesScanned: number; truncated: boolean; elapsedMs: number }>;
   getGitStatus(sessionId: string, input?: GitStatusQuery, options?: ReadRequestOptions): Promise<GitStatusEntry>;
-  getPullRequest(sessionId: string, input?: { root?: string }, options?: ReadRequestOptions): Promise<GitStatusEntry['pullRequest']>;
-  getGitStatusBatch(sessionId: string, input: { roots: string[]; includePullRequest?: boolean }, options?: ReadRequestOptions): Promise<GitStatusBatchResult>;
+  getPullRequest(sessionId: string, input?: { root?: string }, options?: ReadRequestOptions): Promise<PullRequestResult>;
+  getGitStatusBatch(sessionId: string, input: { roots: string[]; includePullRequest?: boolean; includeUntracked?: boolean }, options?: ReadRequestOptions): Promise<GitStatusBatchResult>;
   getPullRequestBatch(sessionId: string, input: { roots: string[] }, options?: ReadRequestOptions): Promise<PullRequestBatchResult>;
   getFileDiff(sessionId: string, path: string, input?: { root?: string }, options?: ReadRequestOptions): Promise<{ path: string; diff: string; truncated: boolean }>;
   getFileDownloadUrl(sessionId: string, path: string, opts?: { allowExternalSymlinks?: boolean }): string;
@@ -1349,16 +1634,10 @@ export interface KimiWebApi {
   deleteWorkspace(id: string): Promise<void>;
   getWorkspaceTrust(workspaceId: string, options?: ReadRequestOptions): Promise<{ trusted: boolean }>;
   trustWorkspace(workspaceId: string): Promise<{ trusted: boolean }>;
-  listWorktrees(workspaceId: string): Promise<AppWorktreeListing>;
-  createWorktree(
-    workspaceId: string,
-    input: { name?: string; base?: string; branch?: string },
-  ): Promise<AppCreatedWorktree>;
-  inspectWorktreeRemoval(
-    workspaceId: string,
-    input: { path: string; deleteBranch?: boolean; excludeSessionId?: string },
-  ): Promise<AppWorktreeRemovalCheck>;
-  removeWorktree(
+  getWorkspaceGitBranches(workspaceId: string, options?: ReadRequestOptions): Promise<WorkspaceGitBranches>;
+  listWorktrees(input?: { refreshSizes?: boolean }, options?: ReadRequestOptions): Promise<WorktreeList>;
+  listWorkspaceWorktrees(workspaceId: string): Promise<AppWorktreeListing>;
+  removeWorkspaceWorktree(
     workspaceId: string,
     input: {
       path: string;
@@ -1368,6 +1647,18 @@ export interface KimiWebApi {
       force?: boolean;
     },
   ): Promise<{ deleted: true }>;
+  createWorktree(
+    workspaceId: string,
+    input: { name?: string; base?: string; branch?: string },
+  ): Promise<AppCreatedWorktree>;
+  inspectWorktrees(paths: string[]): Promise<WorktreeInspection>;
+  inspectWorktreeRemoval(
+    workspaceId: string,
+    input: { path: string; deleteBranch?: boolean; excludeSessionId?: string },
+  ): Promise<AppWorktreeRemovalCheck>;
+  removeWorktree(input: RemoveWorktreeInput): Promise<RemoveWorktreeResult>;
+  lookupWorktree(path: string): Promise<WorktreeLookup | null>;
+  enclosingRepoRoot(path: string): Promise<string | null>;
   moveSession(sessionId: string, workDir: string): Promise<AppSession>;
   browseFs(path: string | undefined, signal?: AbortSignal): Promise<FsBrowseResult>;
   listHosts(): Promise<AppHost[]>;
@@ -1442,11 +1733,16 @@ export interface KimiWebApi {
   resumeSessionSpec(sessionId: string): Promise<AppSpecStatus>;
   getSessionTowerStatus(sessionId: string): Promise<AppTowerStatus>;
   getSessionGoalQueue(sessionId: string): Promise<AppUpcomingGoal[]>;
-  appendSessionGoalQueueItem(sessionId: string, objective: string): Promise<AppUpcomingGoal[]>;
+  appendSessionGoalQueueItem(
+    sessionId: string,
+    objective: string,
+    completionCriterion?: string,
+  ): Promise<AppUpcomingGoal[]>;
   updateSessionGoalQueueItem(
     sessionId: string,
     goalId: string,
     objective: string,
+    completionCriterion?: string,
   ): Promise<AppUpcomingGoal[]>;
   removeSessionGoalQueueItem(sessionId: string, goalId: string): Promise<AppUpcomingGoal[]>;
   moveSessionGoalQueueItem(

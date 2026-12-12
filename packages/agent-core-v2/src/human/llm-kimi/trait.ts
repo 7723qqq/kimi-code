@@ -4,13 +4,13 @@ import { providerImagePolicy } from '#/llm/media/image-formats';
 import type { ContentPart, ToolDescription } from '#/llm/message';
 import type { LlmModel } from '#/llm/model';
 import type { ProtocolEndpoint, ProviderConnection } from '#/llm/protocol/connection';
-import { CONTEXT_MANAGEMENT_BETA } from '#/llm/requester/bases/anthropic/contract';
+import { CONTEXT_MANAGEMENT_BETA } from '@moonshot-ai/core/llm/builtin/protocol/anthropic/index';
 import type { AnthropicTrait } from '#/llm/requester/bases/anthropic/trait';
 import type { OpenAIResponsesTrait } from '#/llm/requester/bases/openai-responses/trait';
 import type {
   OpenAIWireMessage,
   OpenAIWireToolCall,
-} from '#/llm/requester/bases/openai/contract';
+} from '@moonshot-ai/core/llm/builtin/protocol/openai/contract';
 import type { OpenAITrait } from '#/llm/requester/bases/openai/trait';
 
 import { normalizeKimiToolSchema } from './schema';

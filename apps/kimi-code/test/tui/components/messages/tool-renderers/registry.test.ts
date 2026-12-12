@@ -6,6 +6,7 @@ import {
   isGenericToolResult,
   pickResultRenderer,
 } from '#/tui/components/messages/tool-renderers/registry';
+import { shellExecutionResultRenderer } from '#/tui/components/messages/shell-execution';
 import {
   isSpilledToolOutput,
   stripSpillPointer,
@@ -596,6 +597,166 @@ describe('preflight failures', () => {
     expect(out).toContain('Spec approved.');
   });
 
+  it('renders a spec approval as a success card with dir and hint instead of raw text', () => {
+    const renderer = pickResultRenderer('ExitSpecMode');
+    const out = strip(
+      joinRender(
+        renderer(
+          call('ExitSpecMode'),
+          result(
+            'Spec approved. The spec-goal run started at D:/kimi/kimi-code/specs/demo and continues automatically until independent verification passes.',
+          ),
+          ctx,
+        ),
+      ),
+    );
+
+    expect(out).toContain('Spec approved');
+    expect(out).toContain('D:/kimi/kimi-code/specs/demo');
+    expect(out).toContain('continues automatically until independent verification passes');
+    expect(out).not.toContain('The spec-goal run started at');
+  });
+
+  it('distinguishes an auto-approved spec in the success title', () => {
+    const renderer = pickResultRenderer('ExitSpecMode');
+    const out = strip(
+      joinRender(
+        renderer(
+          call('ExitSpecMode'),
+          result(
+            'Spec approved without user review. The spec-goal run started at D:/kimi/kimi-code/specs/demo and continues automatically until independent verification passes.\nNote: the user has NOT explicitly approved this spec.',
+          ),
+          ctx,
+        ),
+      ),
+    );
+
+    expect(out).toContain('without user review');
+    expect(out).toContain('D:/kimi/kimi-code/specs/demo');
+  });
+
+  it('extracts the dir past the selected-approach prefix of an interactive approval', () => {
+    const renderer = pickResultRenderer('ExitSpecMode');
+    const out = strip(
+      joinRender(
+        renderer(
+          call('ExitSpecMode'),
+          result(
+            'Spec approved. Selected approach: Minimal\nExecute ONLY the selected approach. Do not execute any unselected alternatives.\n\nThe spec-goal run started at D:/kimi/kimi-code/specs/demo and continues automatically until independent verification passes.',
+          ),
+          ctx,
+        ),
+      ),
+    );
+
+    expect(out).toContain('D:/kimi/kimi-code/specs/demo');
+    expect(out).not.toContain('Execute ONLY');
+    expect(out).not.toContain('Selected approach');
+  });
+
+  it('shows the full spec approval output when expanded', () => {
+    const renderer = pickResultRenderer('ExitSpecMode');
+    const out = strip(
+      joinRender(
+        renderer(
+          call('ExitSpecMode'),
+          result(
+            'Spec approved. The spec-goal run started at D:/kimi/kimi-code/specs/demo and continues automatically until independent verification passes.',
+          ),
+          expandedCtx,
+        ),
+      ),
+    );
+
+    expect(out).toContain('The spec-goal run started at D:/kimi/kimi-code/specs/demo');
+  });
+
+  it('keeps a rejected spec exit on the generic renderer', () => {
+    const renderer = pickResultRenderer('ExitSpecMode');
+    const out = strip(
+      joinRender(
+        renderer(
+          call('ExitSpecMode'),
+          result('Spec rejected by user. Spec mode deactivated.', true),
+          ctx,
+        ),
+      ),
+    );
+
+    expect(out).toContain('Spec rejected by user.');
+  });
+
+  it('summarizes a failed spec verification instead of dumping the full reason', () => {
+    const renderer = pickResultRenderer('SpecSubmitForReview');
+    const output = [
+      'Spec verification failed (round 2): 0/2 items passed, 1 unverifiable — two checks missing',
+      '- T1: counts mismatch',
+      '- unverifiable: no requirement ids detected',
+      '- T9: extra',
+      '- T10: extra',
+      '- T11: extra',
+      '- T12: sixth item hidden when collapsed',
+    ].join('\n');
+    const out = strip(joinRender(renderer(call('SpecSubmitForReview'), result(output, true), ctx)));
+
+    expect(out).toContain('Spec verification failed (round 2): 0/2 items passed');
+    expect(out).toContain('- T1: counts mismatch');
+    expect(out).toContain('- unverifiable: no requirement ids detected');
+    expect(out).not.toContain('sixth item hidden');
+  });
+
+  it('shows the full spec verification output when expanded', () => {
+    const renderer = pickResultRenderer('SpecSubmitForReview');
+    const output = [
+      'Spec verification failed: two checks missing',
+      '- T12: sixth item hidden when collapsed',
+    ].join('\n');
+    const out = strip(
+      joinRender(renderer(call('SpecSubmitForReview'), result(output, true), expandedCtx)),
+    );
+
+    expect(out).toContain('sixth item hidden');
+  });
+
+  it('renders a passed spec verification as one line without the follow-up instruction', () => {
+    const renderer = pickResultRenderer('SpecSubmitForReview');
+    const out = strip(
+      joinRender(
+        renderer(
+          call('SpecSubmitForReview'),
+          result('Spec verification passed (round 1). Write a concise final summary for the user.'),
+          ctx,
+        ),
+      ),
+    );
+
+    expect(out).toContain('Spec verification passed');
+    expect(out).not.toContain('concise final summary');
+  });
+
+  it('routes PowerShell results through the shell execution renderer', () => {
+    expect(pickResultRenderer('PowerShell')).toBe(shellExecutionResultRenderer);
+    expect(isGenericToolResult('PowerShell')).toBe(false);
+  });
+
+  it('shows the judge rejection reason for a rejected goal completion', () => {
+    const renderer = pickResultRenderer('UpdateGoal');
+    const out = strip(
+      joinRender(
+        renderer(
+          call('UpdateGoal', { status: 'complete' }),
+          result(
+            'Goal completion rejected by the independent judge (turn 3): criterion X unmet\nGoal condition: X\nContinue working toward the condition.',
+          ),
+          ctx,
+        ),
+      ),
+    );
+
+    expect(out).toContain('Goal completion rejected');
+    expect(out).toContain('criterion X unmet');
+  });
+
   it('keeps an unknown finding area as the raw identifier', () => {
     const output = [
       'Spec preflight review did not pass. Fix the findings and call ExitSpecMode again.',
@@ -882,5 +1043,129 @@ describe('goal and WaitFor summaries with wide characters', () => {
     // 35 two-cell characters (70 cells) plus the ellipsis fit in the 72-cell cap.
     expect(out).toContain(`✓ bash-a1 completed · ${'运行'.repeat(17)}运…`);
     expect(LONE_SURROGATE.test(out)).toBe(false);
+  });
+});
+
+describe('github read summaries', () => {
+  function renderGitHub(
+    name: string,
+    output: string,
+    renderCtx: typeof ctx = ctx,
+    isError = false,
+  ): string {
+    const renderer = pickResultRenderer(name);
+    return strip(joinRender(renderer(call(name), result(output, isError), renderCtx)));
+  }
+
+  it('dispatches readonly GitHub tools to the summary renderer, mutating ones stay generic', () => {
+    expect(isGenericToolResult('GitHubGetIssue')).toBe(false);
+    expect(isGenericToolResult('GitHubListIssues')).toBe(false);
+    expect(isGenericToolResult('GitHubMergePR')).toBe(true);
+    expect(isGenericToolResult('GitHubCreateIssue')).toBe(true);
+  });
+
+  it('summarizes a list family output from header total and item samples', () => {
+    const output = [
+      '{"items":2,"total":5}',
+      '{"number":12,"title":"Crash on launch","state":"open"}',
+      '{"number":9,"title":"Docs typo"}',
+      '',
+      '(GitHub rate limit remaining: 42)',
+    ].join('\n');
+    const out = renderGitHub('GitHubListIssues', output);
+
+    expect(out).toContain('#12 Crash on launch');
+    expect(out).toContain('#9 Docs typo');
+    expect(out).toContain('+3 more');
+    expect(out).not.toContain('"items"');
+  });
+
+  it('samples a release by its projected tag field', () => {
+    const output = ['{"items":1}', '{"tag":"v1.2.0","name":"Release 1.2"}'].join('\n');
+    const out = renderGitHub('GitHubListReleases', output);
+
+    expect(out).toContain('v1.2.0');
+  });
+
+  it('samples code search by repo and path', () => {
+    const output = ['{"items":1,"total":1}', '{"path":"src/a.ts","repo":"o/r"}'].join('\n');
+    const out = renderGitHub('GitHubSearchCode', output);
+
+    expect(out).toContain('o/r:src/a.ts');
+  });
+
+  it('samples repo search and issue search by their projected fields', () => {
+    const repos = ['{"items":1,"total":1}', '{"full_name":"o/r","stars":3}'].join('\n');
+    expect(renderGitHub('GitHubSearchRepos', repos)).toContain('o/r');
+
+    const issues = ['{"items":1,"total":1}', '{"number":4,"title":"Bug","repo":"o/r"}'].join('\n');
+    expect(renderGitHub('GitHubSearchIssues', issues)).toContain('o/r #4 Bug');
+  });
+
+  it('reads the tree listing entries header and path samples', () => {
+    const output = [
+      '{"entries":3,"shown":3}',
+      '{"path":"src","type":"tree"}',
+      '{"path":"src/a.ts","type":"blob","size":10}',
+    ].join('\n');
+    const out = renderGitHub('GitHubGetRepoTree', output);
+
+    expect(out).toContain('src');
+    expect(out).toContain('src/a.ts');
+    expect(out).toContain('+1 more');
+  });
+
+  it('summarizes a single projected object', () => {
+    const out = renderGitHub('GitHubGetIssue', '{"number":7,"title":"Bug"}');
+
+    expect(out).toContain('#7 Bug');
+  });
+
+  it('summarizes a raw unshaped object from its identity fields', () => {
+    expect(renderGitHub('GitHubGetRepo', '{"full_name":"o/r","description":"x"}')).toContain('o/r');
+    expect(renderGitHub('GitHubGetRef', '{"ref":"refs/heads/main"}')).toContain('refs/heads/main');
+    expect(renderGitHub('GitHubGetMe', '{"login":"octocat"}')).toContain('octocat');
+  });
+
+  it('summarizes file contents directory, binary, and text forms', () => {
+    const dir = ['{"items":1}', '{"type":"file","name":"a.ts","size":3}'].join('\n');
+    expect(renderGitHub('GitHubGetFileContents', dir)).toContain('a.ts');
+
+    const binary = '{"path":"a.png","binary":true,"bytes":99}';
+    expect(renderGitHub('GitHubGetFileContents', binary)).toContain('a.png (binary)');
+
+    const textFile = ['{"path":"README.md","size":10}', '---', '# Hello'].join('\n');
+    expect(renderGitHub('GitHubGetFileContents', textFile)).toContain('README.md');
+  });
+
+  it('summarizes a plain diff by changed file paths', () => {
+    const output = [
+      'diff --git a/src/a.ts b/src/a.ts',
+      '@@ -1 +1 @@',
+      '-old',
+      '+new',
+      'diff --git a/src/b.ts b/src/b.ts',
+      '@@ -1 +1 @@',
+    ].join('\n');
+    const out = renderGitHub('GitHubGetPRDiff', output);
+
+    expect(out).toContain('src/a.ts');
+    expect(out).toContain('src/b.ts');
+  });
+
+  it('falls back to the truncated renderer for errors and unparseable output', () => {
+    const errorOut = renderGitHub('GitHubGetIssue', 'GitHub request failed (status 404)', ctx, true);
+    expect(errorOut).toContain('GitHub request failed (status 404)');
+
+    const plainOut = renderGitHub('GitHubGetIssue', 'plain text output');
+    expect(plainOut).toContain('plain text output');
+  });
+
+  it('shows the raw output under the glance when expanded', () => {
+    const output = ['{"items":1}', '{"number":7,"title":"Bug"}'].join('\n');
+    const out = renderGitHub('GitHubListIssues', output, expandedCtx);
+
+    expect(out).toContain('#7 Bug');
+    expect(out).toContain('{"number":7,"title":"Bug"}');
   });
 });

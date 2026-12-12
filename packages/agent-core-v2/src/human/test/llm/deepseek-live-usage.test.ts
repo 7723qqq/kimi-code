@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 
-import { parseOpenAIUsage } from '#/llm/requester/bases/openai/format';
+import { parseOpenAIUsage } from '@moonshot-ai/core/llm/builtin/protocol/openai/usage';
 
 describe('deepseek-v4.1-flash payloads captured from the live endpoint', () => {
   it('prices a real cache-hit response through the deepseek fields', () => {
@@ -86,7 +86,7 @@ describe('deepseek-v4.1-flash payloads captured from the live endpoint', () => {
         prompt_cache_hit_tokens: 5000,
         prompt_cache_miss_tokens: 0,
       },
-      { warn: (message, payload) => warnings.push({ message, payload }) },
+      { warn: (payload, message) => warnings.push({ message: message as string, payload }) },
     );
     expect(usage).toMatchObject({ inputCacheRead: 0, inputOther: 100 });
     expect(warnings).toHaveLength(1);
@@ -100,7 +100,7 @@ describe('deepseek-v4.1-flash payloads captured from the live endpoint', () => {
 
   it('stays silent when the split is accepted and when no logger is given', () => {
     const warnings: string[] = [];
-    const log = { warn: (message: string) => warnings.push(message) };
+    const log = { warn: (_payload: unknown, message: string) => warnings.push(message) };
     parseOpenAIUsage(
       {
         prompt_tokens: 2011,

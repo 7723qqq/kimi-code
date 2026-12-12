@@ -5,6 +5,13 @@ import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { IKosongConfigService } from '#/app/kosongConfig/kosongConfig';
 import { stubManagedPolicyService } from '../../app/managedPolicy/stubs';
 
+import {
+  ToolSelectInitialized,
+  ToolSelectToolsChanged,
+  toolSelectKey,
+  type ToolSelectTool,
+} from '#/agent/toolSelect/toolSelectOps';
+
 async function viWaitFor(fn: () => void | Promise<void>, opts?: { timeout?: number }): Promise<void> {
   const deadline = Date.now() + (opts?.timeout ?? 1000);
   for (;;) {
@@ -18,18 +25,23 @@ async function viWaitFor(fn: () => void | Promise<void>, opts?: { timeout?: numb
   }
 }
 
+function ensureToolSelectKey(handle: IAgentScopeHandle): void {
+  const states = handle.accessor.get(IAgentStateService);
+  if (!states.has(toolSelectKey)) states.contributeState(toolSelectKey);
+}
+
 import { SyncDescriptor } from '#/_base/di/descriptors';
-import { Disposable, DisposableStore } from '#/_base/di/lifecycle';
+import { Disposable, DisposableStore, toDisposable } from '#/_base/di/lifecycle';
 import { IInstantiationService } from '#/_base/di/instantiation';
 import { InstantiationService } from '#/_base/di/instantiationService';
 import { LifecycleScope } from '#/app/scopes';
-import { type ISessionScopeHandle } from '#/_base/di/scope';
+import { type IAgentScopeHandle, type ISessionScopeHandle } from '#/_base/di/scope';
 import { TestInstantiationService } from '#/_base/di/test';
 import { Event } from '#/_base/event';
 import { IAgentProfileService } from '#/agent/profile/profile';
 import '#/agent/profile/profileService';
-import { ProfileBind } from '#/agent/profile/profileOps';
-import { TOWER_WORKER_PROFILE } from '#/features/tower/tower';
+import { ISessionPermissionModeCoordinator } from '#/session/permissionMode/sessionPermissionModeCoordinator';
+import { SessionPermissionModeCoordinator } from '#/session/permissionMode/sessionPermissionModeCoordinatorService';
 import { IAgentAgentsMdReminderService } from '#/agent/agentsMdReminder/agentsMdReminder';
 import { IAgentMcpService } from '#/agent/mcp/mcp';
 import { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
@@ -97,7 +109,6 @@ import { ICronDeleteTool } from '#/features/cron/tools/cron-delete/cron-delete';
 import { ICronListTool } from '#/features/cron/tools/cron-list/cron-list';
 import { CRON_SECTION } from '#/features/cron/configSection';
 import { Ledger } from '#/_base/lifecycle/ledger';
-import { BugIndicatingError } from '#/_base/errors/errors';
 import { AgentTodoService, IAgentTodoService } from '#/features/todo/todoService';
 import '#/agent/toolDedupe/toolDedupeService';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
@@ -106,7 +117,6 @@ import { IFlagService } from '#/app/flag/flag';
 import { ISessionNotify } from '#/features/notify/sessionNotify';
 import { ISessionEventBus } from '#/app/event/eventBus';
 import { EventBusService } from '#/app/event/eventBusService';
-import '#/app/event/eventBusService';
 import { TurnStarted } from '#/agent/loop/turnEvents';
 import { IAgentPluginService } from '#/agent/plugin/agentPlugin';
 import { ILogService } from '#/_base/log/log';
@@ -233,16 +243,11 @@ function recordingAppendLog(initial: readonly WireRecord[] = []): {
   };
 }
 
-function restorePhaseOf(svc: IAgentLifecycleService, agentId: string) {
-  return svc.handleOf(agentId)?.accessor.get(IEventDispatcher).restorePhase;
-}
-
 describe('AgentLifecycleService', () => {
   let disposables: DisposableStore;
   let ix: TestInstantiationService;
   let registerAgent: ReturnType<typeof jest.fn<ISessionMetadata['registerAgent']>>;
   let atomicDocs: Map<string, unknown>;
-  let permissionModeSetMode: ReturnType<typeof jest.fn>;
   let stopAllOnExit: ReturnType<typeof jest.fn>;
   let suppressAllTerminalNotifications: ReturnType<typeof jest.fn>;
   let loopActiveTurnId: number | undefined;
@@ -250,7 +255,7 @@ describe('AgentLifecycleService', () => {
   let loopCancel: ReturnType<typeof jest.fn<IAgentLoopService['cancel']>>;
   let loopSettled: ReturnType<typeof jest.fn<IAgentLoopService['settled']>>;
   let loopInitializeHistory: ReturnType<typeof jest.fn>;
-  let loopStart: ReturnType<typeof jest.fn>;
+  let loopReady: ReturnType<typeof jest.fn>;
   let loopHasPersistedState: boolean;
   let beforeExecuteListeners: number;
   let didExecuteHookIds: string[];
@@ -261,6 +266,7 @@ describe('AgentLifecycleService', () => {
     ix = disposables.add(new TestInstantiationService());
     ix.stub(IManagedPolicyService, stubManagedPolicyService());
     ix.set(ISessionStateService, new SessionStateService());
+    ix.set(ISessionPermissionModeCoordinator, disposables.add(new SessionPermissionModeCoordinator()));
     ix.set(IAgentStateService, new AgentStateService());
     ix.stub(IAgentEnvironmentOverlay, {
       _serviceBrand: undefined,
@@ -423,7 +429,7 @@ describe('AgentLifecycleService', () => {
       }
     });
     loopInitializeHistory = jest.fn(async () => {});
-    loopStart = jest.fn(async () => {});
+    loopReady = jest.fn(async () => {});
     loopHasPersistedState = false;
     ix.stub(IAgentLoopService, {
       _serviceBrand: undefined,
@@ -456,8 +462,8 @@ describe('AgentLifecycleService', () => {
       setModel: async () => {},
       setThinking: () => {},
       tryAcquireQuiescence: jest.fn(() => ({ dispose: jest.fn() })),
-      start: loopStart,
-      started: false,
+      ready: loopReady,
+      beforeStart: () => toDisposable(() => {}),
       get hasPersistedState() { return loopHasPersistedState; },
       close: jest.fn(async () => {}),
       resetLoop: async () => {},
@@ -524,11 +530,11 @@ describe('AgentLifecycleService', () => {
       disabledTools: [],
       onDidChange: Event.None as Event<void>,
     } satisfies ISessionToolPolicyGate);
-    permissionModeSetMode = jest.fn();
     ix.stub(IAgentPermissionModeService, {
       _serviceBrand: undefined,
       mode: 'manual',
-      setMode: permissionModeSetMode,
+      applyStartupDefault: () => {},
+      setMode: () => {},
       onDidChangeMode: Event.None,
     } as unknown as IAgentPermissionModeService);
     ix.stub(ISessionInstructionsProvider, {
@@ -616,7 +622,7 @@ describe('AgentLifecycleService', () => {
     expect(main.agentId).toBe('main');
     expect(svc.get('main')).toBe(main);
     expect(svc.handleOf('main')).toBeDefined();
-    expect(loopStart).not.toHaveBeenCalled();
+    expect(loopReady).not.toHaveBeenCalled();
     expect(svc.list()).toEqual([main]);
     await svc.remove(main);
     expect(svc.get('main')).toBeUndefined();
@@ -626,21 +632,21 @@ describe('AgentLifecycleService', () => {
   it('starts the loop at create only for persisted state, an initial profile, or initial tools', async () => {
     const svc = ix.get(IAgentLifecycleService);
     await svc.create({ agentId: 'fresh' });
-    expect(loopStart).not.toHaveBeenCalled();
+    expect(loopReady).not.toHaveBeenCalled();
 
-    loopStart.mockClear();
+    loopReady.mockClear();
     loopHasPersistedState = true;
     await svc.create({ agentId: 'restored' });
-    expect(loopStart).toHaveBeenCalledTimes(1);
+    expect(loopReady).toHaveBeenCalledTimes(1);
 
-    loopStart.mockClear();
+    loopReady.mockClear();
     loopHasPersistedState = false;
     await svc.create({ agentId: 'with-profile', initialProfile: { thinkingLevel: 'off', systemPrompt: '' } });
-    expect(loopStart).toHaveBeenCalledTimes(1);
+    expect(loopReady).toHaveBeenCalledTimes(1);
 
-    loopStart.mockClear();
+    loopReady.mockClear();
     await svc.create({ agentId: 'with-tools', initialTools: [] });
-    expect(loopStart).toHaveBeenCalledTimes(1);
+    expect(loopReady).toHaveBeenCalledTimes(1);
   });
 
   it('waits for the kosong config bridge before restoring an agent', async () => {
@@ -652,16 +658,20 @@ describe('AgentLifecycleService', () => {
 
     const svc = ix.get(IAgentLifecycleService);
     const creating = svc.create({ agentId: 'main' });
-    await Promise.resolve();
-    await Promise.resolve();
+    try {
+      await viWaitFor(() => {
+        expect(svc.handleOf('main')?.accessor.get(IEventDispatcher).restorePhase).toBe('new');
+      });
+      expect(loopReady).not.toHaveBeenCalled();
 
-    expect(restorePhaseOf(svc, 'main')).toBe('new');
-    expect(loopStart).not.toHaveBeenCalled();
-
-    release();
-    const main = await creating;
-    expect(main.agentId).toBe('main');
-    expect(restorePhaseOf(svc, 'main')).toBe('ready');
+      release();
+      const main = await creating;
+      expect(main.agentId).toBe('main');
+      expect(svc.handleOf('main')?.accessor.get(IEventDispatcher).restorePhase).toBe('ready');
+    } finally {
+      release();
+      await creating.catch(() => {});
+    }
   });
 
   it('remove flushes the agent wire journal before disposal', async () => {
@@ -1096,7 +1106,7 @@ describe('AgentLifecycleService', () => {
     const svc = ix.get(IAgentLifecycleService);
 
     await svc.create({ agentId: 'child' });
-    expect(permissionModeSetMode).not.toHaveBeenCalled();
+    expect(svc.handleOf('child')!.accessor.get(IAgentPermissionModeService).mode).toBe('manual');
   });
 
   it('applies the configured permission mode when the Agent has no persisted mode', async () => {
@@ -1144,9 +1154,10 @@ describe('AgentLifecycleService', () => {
       onDidSectionChange: (() => ({ dispose: () => {} })) as IConfigService['onDidSectionChange'],
     } as unknown as IConfigService);
 
-    await ix.get(IAgentLifecycleService).create({ agentId: 'main' });
+    const svc = ix.get(IAgentLifecycleService);
+    await svc.create({ agentId: 'main' });
 
-    expect(permissionModeSetMode).not.toHaveBeenCalled();
+    expect(svc.handleOf('main')!.accessor.get(IAgentPermissionModeService).mode).toBe('manual');
   });
 
   it('restores the environment binding without persisting a generation', async () => {
@@ -1357,48 +1368,6 @@ describe('AgentLifecycleService', () => {
     expect(svc.handleOf('main')!.accessor.get(IAgentCronService).isDisabled()).toBe(false);
   });
 
-  it('broadcastPermissionMode sets the mode on every live agent', async () => {
-    const svc = ix.get(IAgentLifecycleService);
-    await svc.create({ agentId: 'main' });
-    await svc.create({ agentId: 'child' });
-
-    svc.broadcastPermissionMode('yolo');
-
-    expect(svc.handleOf('main')!.accessor.get(IAgentStateService).get(permissionModeKey)).toBe('yolo');
-    expect(svc.handleOf('child')!.accessor.get(IAgentStateService).get(permissionModeKey)).toBe('yolo');
-  });
-
-  it('broadcastPermissionMode skips agents that have been removed', async () => {
-    const svc = ix.get(IAgentLifecycleService);
-    await svc.create({ agentId: 'main' });
-    const child = await svc.create({ agentId: 'child' });
-    await svc.remove(child);
-
-    svc.broadcastPermissionMode('auto');
-
-    expect(svc.handleOf('main')!.accessor.get(IAgentStateService).get(permissionModeKey)).toBe('auto');
-  });
-
-  it('broadcastPermissionMode leaves tower-worker agents pinned to their spawned mode', async () => {
-    const svc = ix.get(IAgentLifecycleService);
-    await svc.create({ agentId: 'main' });
-    await svc.create({ agentId: 'worker-1' });
-    void svc.handleOf('worker-1')!.accessor.get(IEventDispatcher).dispatch(
-      new ProfileBind({
-        agentId: 'worker-1',
-        profileName: TOWER_WORKER_PROFILE,
-        thinkingEffort: 'off',
-        systemPrompt: '',
-        disallowedTools: [],
-      }),
-    );
-
-    svc.broadcastPermissionMode('yolo');
-
-    expect(svc.handleOf('main')!.accessor.get(IAgentStateService).get(permissionModeKey)).toBe('yolo');
-    expect(svc.handleOf('worker-1')!.accessor.get(IAgentStateService).get(permissionModeKey)).toBe('manual');
-  });
-
   it('wires MCP OAuth credentials through the session atomic document store', async () => {
     const svc = ix.get(IAgentLifecycleService);
     await svc.create({ agentId: 'main' });
@@ -1459,11 +1428,10 @@ describe('AgentLifecycleService', () => {
     const svc = ix.get(IAgentLifecycleService);
     const create = svc.create({ agentId: 'main' });
 
-    const early = svc.handleOf('main');
-    expect(early).toBeDefined();
-
     const joined = svc.create({ agentId: 'main' });
     await registerCalled;
+    const early = svc.handleOf('main');
+    expect(early).toBeDefined();
     releaseRegister();
     const handle = await joined;
     const created = await create;
@@ -1733,6 +1701,50 @@ describe('AgentLifecycleService', () => {
     ).toEqual([]);
   });
 
+  it('fork copies toolSelect initial and runtime changes when inheriting the parent profile', async () => {
+    const svc = ix.get(IAgentLifecycleService);
+    const sub = svc.onDidCreateScope(({ handle }) => {
+      ensureToolSelectKey(handle);
+    });
+    try {
+      const source = await svc.create({ agentId: 'main' });
+      const sourceHandle = svc.handleOf('main')!;
+      const initialTool: ToolSelectTool = {
+        name: 'Read',
+        description: 'Read a file',
+        parameters: { type: 'object', properties: {} },
+        source: 'builtin',
+        disclosure: 'inline',
+        origin: 'initial',
+      };
+      const runtimeTool: ToolSelectTool = {
+        name: 'mcp__srv__late',
+        description: 'Late MCP tool',
+        parameters: { type: 'object', properties: {} },
+        source: 'mcp',
+        disclosure: 'deferred',
+        origin: 'runtime',
+      };
+      const dispatcher = sourceHandle.accessor.get(IEventDispatcher);
+      await dispatcher.dispatch(new ToolSelectInitialized({ agentId: 'main', tools: [initialTool] }));
+      await dispatcher.dispatch(
+        new ToolSelectToolsChanged({ agentId: 'main', added: [runtimeTool], removed: [] }),
+      );
+
+      const child = await svc.fork(source, { agentId: 'forked-tool-select' });
+      const childToolSelect = svc
+        .handleOf(child.agentId)!
+        .accessor.get(IAgentStateService)
+        .get(toolSelectKey);
+
+      expect(childToolSelect.initial).toEqual([initialTool]);
+      expect(childToolSelect.changes).toEqual([{ added: [runtimeTool], removed: [] }]);
+      expect(childToolSelect.current.map((tool) => tool.name)).toEqual(['mcp__srv__late', 'Read']);
+    } finally {
+      sub.dispose();
+    }
+  });
+
   it('fork passes labels through to the registered agent metadata', async () => {
     const svc = ix.get(IAgentLifecycleService);
     const source = await svc.create({ agentId: 'main' });
@@ -1885,21 +1897,21 @@ describe('AgentLifecycleService', () => {
     expect(svc.handleOf('main')).toBeUndefined();
   });
 
-  it('rejects a durable participant attached after restore started', async () => {
+  it('accepts a durable participant attached after restore completed', async () => {
     const svc = ix.get(IAgentLifecycleService);
     await svc.create({ agentId: 'main' });
     const dispatcher = svc.handleOf('main')!.accessor.get(IEventDispatcher);
 
-    expect(() =>
-      dispatcher.attach({
-        id: 'late-environment',
-        events: [],
-        undoable: false,
-        transition: () => undefined,
-        getState: () => ({}),
-        commit: () => {},
-      }),
-    ).toThrow(BugIndicatingError);
+    const attachment = dispatcher.attach({
+      id: 'late-environment',
+      events: [],
+      undoable: false,
+      transition: () => undefined,
+      getState: () => ({}),
+      commit: () => {},
+    });
+    expect(attachment).toBeDefined();
+    attachment.dispose();
   });
 
   it('de-dupes concurrent create calls for the same agent id', async () => {

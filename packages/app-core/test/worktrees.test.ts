@@ -39,15 +39,6 @@ const wireWorktree = {
   managed: true,
 };
 
-const wireListing = {
-  repo_root: '/repo',
-  current_checkout_root: '/repo',
-  bare: false,
-  repo_branch: 'main',
-  repo_head: 'def',
-  worktrees: [wireWorktree],
-};
-
 const wireCheck = {
   path: '/repo/wt',
   missing: false,
@@ -76,22 +67,6 @@ const wireSession = {
 describe('DaemonKimiWebApi worktrees', () => {
   afterEach(() => {
     globalThis.fetch = originalFetch;
-  });
-
-  it('lists worktrees and maps snake_case fields', async () => {
-    const fetchMock = installFetch(wireListing);
-
-    const listing = await makeApi().listWorktrees('ws_1');
-
-    const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toBe('http://test.local/api/v1/workspaces/ws_1/worktrees');
-    expect(init?.method).toBe('GET');
-    expect(listing).toMatchObject({
-      repoRoot: '/repo',
-      currentCheckoutRoot: '/repo',
-      repoBranch: 'main',
-      worktrees: [{ path: '/repo/wt', name: 'wt', branch: 'feat', managed: true }],
-    });
   });
 
   it('creates a worktree with the optional name/base/branch body', async () => {
@@ -144,26 +119,6 @@ describe('DaemonKimiWebApi worktrees', () => {
       hasSubmodules: true,
       locked: false,
     });
-  });
-
-  it('removes a worktree with a count discard and force', async () => {
-    const fetchMock = installFetch({ deleted: true });
-
-    const result = await makeApi().removeWorktree('ws_1', {
-      path: '/repo/wt',
-      discard: { uncommittedFiles: 2, uniqueCommits: 1 },
-      force: true,
-    });
-
-    const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toBe('http://test.local/api/v1/workspaces/ws_1/worktrees:remove');
-    expect(init?.method).toBe('POST');
-    expect(JSON.parse(init?.body as string)).toEqual({
-      path: '/repo/wt',
-      discard: { uncommitted_files: 2, unique_commits: 1 },
-      force: true,
-    });
-    expect(result).toEqual({ deleted: true });
   });
 
   it('moves a session with the work_dir body', async () => {

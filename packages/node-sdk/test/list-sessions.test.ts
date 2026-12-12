@@ -487,7 +487,7 @@ describe('SDKRpcClientV2 search-index separation', () => {
       expect(resumed.id).toBe(created.id);
 
       expect(existsSync(join(homeDir, 'search-index'))).toBe(false);
-      expect(existsSync(join(homeDir, 'cache', 'query-store'))).toBe(false);
+      expect(existsSync(join(homeDir, 'cache', 'session-index-v1.sqlite'))).toBe(false);
     } finally {
       await client.close();
       restoreEnvs();
@@ -514,7 +514,7 @@ describe('SDKRpcClientV2 search-index separation', () => {
 
       const status = await client.engineAccessor.get(ISessionIndex).prepare();
       expect(status.state).toBe('ready');
-      expect(existsSync(join(homeDir, 'cache', 'query-store'))).toBe(true);
+      expect(existsSync(join(homeDir, 'cache', 'session-index-v1.sqlite'))).toBe(true);
       expect(existsSync(join(homeDir, 'search-index'))).toBe(false);
     } finally {
       await client.close();

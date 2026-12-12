@@ -118,7 +118,7 @@ describe('Agent loop — tool-call behaviour', () => {
     expect(expectTextOutput(results[0]?.['output']).toLowerCase()).toContain('not found');
   });
 
-  it('retries via turn.step.retrying without executing the tool when args fail schema validation', async () => {
+  it('returns a failed tool result without executing the tool when args fail schema validation', async () => {
     let executed = false;
     const strict = makeTool('strict', {
       parameters: {
@@ -148,10 +148,11 @@ describe('Agent loop — tool-call behaviour', () => {
     await expect(turn.result).resolves.toMatchObject({ type: 'completed' });
 
     expect(executed).toBe(false);
-    expect(rpcEvents(ctx, 'tool.result')).toHaveLength(0);
-    const retries = rpcEvents(ctx, 'turn.step.retrying');
-    expect(retries).toHaveLength(1);
-    expect(String(retries[0]?.['errorMessage']).toLowerCase()).toContain('arguments were invalid');
+    const results = rpcEvents(ctx, 'tool.result');
+    expect(results).toHaveLength(1);
+    expect(results[0]).toMatchObject({ isError: true });
+    expect(expectTextOutput(results[0]?.['output'])).toContain('Invalid args for tool "strict"');
+    expect(rpcEvents(ctx, 'turn.step.retrying')).toHaveLength(0);
   });
 
   it('captures tool execution failures as error results', async () => {

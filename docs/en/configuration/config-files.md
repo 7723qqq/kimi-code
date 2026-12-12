@@ -119,9 +119,10 @@ Fields in the config file fall into two categories: **top-level scalars** that d
 | [`swarm`](#swarm) | `table` | — | `AgentSwarm` subagent runtime parameters |
 | [`mcp`](#mcp) | `table` | — | Global MCP connection and tool-call timeouts |
 | [`tools`](#tools) | `table` | — | Global tool switch |
+| [`skills`](#skills) | `table` | — | Disable Skills by name or path |
 | [`image`](#image) | `table` | — | Image compression parameters |
 | [`read`](#read) | `table` | — | `Read` tool character budgets |
-| [`database`](#database) | `table` | — | Embedded storage engines behind session indexing and search |
+| [`database`](#database) | `table` | — | Embedded storage engine behind session indexing |
 | [`watch`](#watch) | `table` | — | Filesystem watchers for config and workspace files |
 | [`llm_requester`](#llm-requester) | `table` | — | Byte budget for a single LLM request body |
 | [`model_catalog`](#model-catalog) | `table` | — | Provider-model catalog refresh schedule |
@@ -351,6 +352,7 @@ Configuration errors fail loudly instead of falling back silently. Session creat
 | --- | --- | --- | --- |
 | `enabled` | `boolean` | `true` | Whether Thinking is enabled by default for new sessions; set to `false` to force Thinking off |
 | `effort` | `string` | — | Thinking effort: `low` / `medium` / `high` / `xhigh` / `max`; falls back to the model default when not in its supported list |
+| `persistent` | `boolean` | `false` | Persistent mode default for new sessions. The main agent is told to keep working inside the turn instead of ending it to hand control back: it reports milestones with `NotifyUser`, waits for background work with `WaitFor`, and receives a 24-hour deadline that is extended every 12 hours while the turn keeps going. Subagents are unaffected. In the TUI, selecting the `Max Pro` or `XHigh Pro` effort turns it on for the session |
 | `forced_effort` | `string` | — | Force a thinking effort for this session, overriding `effort` and bypassing the model's declared `support_efforts`; `kimi` provider only. Overridden by `KIMI_MODEL_THINKING_EFFORT` |
 | `keep` | `string` | `"all"` | Preserved Thinking passthrough: `kimi` sends it as `thinking.keep`, `anthropic` as a `clear_thinking_20251015` edit (routes to the beta Messages API). An off-value disables it; overridden by `KIMI_MODEL_THINKING_KEEP`; injected only while Thinking is on |
 
@@ -467,6 +469,28 @@ Selecting a backend that has no `command` configured is an error. A subagent dis
 
 `reconnect_initial_delay_ms` and `reconnect_max_delay_ms` can likewise be overridden by the `KIMI_MCP_RECONNECT_INITIAL_DELAY_MS` and `KIMI_MCP_RECONNECT_MAX_DELAY_MS` environment variables. Automatic reconnect applies to HTTP/SSE startup failures and to unexpected drops of established connections; stdio servers that fail their initial startup stay `failed` until manually reconnected. See [MCP](../customization/mcp.md).
 
+## `skills`
+
+Use `skills` to disable discovered Skills without editing or deleting their `SKILL.md` files. Declare one rule per `[[skills.config]]` entry:
+
+```toml
+[[skills.config]]
+name = "review-pr"
+enabled = false
+
+[[skills.config]]
+path = "/Users/me/.agents/skills/deploy/SKILL.md"
+enabled = false
+```
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | `string` | Either `name` or `path` | Matches by Skill name (case-insensitive) and disables every Skill with that name; plugin Skills can be written as `plugin:skill` |
+| `path` | `string` | Either `name` or `path` | Matches a single Skill file by the absolute path to its `SKILL.md` (or flat `.md` file) |
+| `enabled` | `boolean` | Yes | Set to `false` to disable; when multiple rules match the same Skill, the last matching rule wins |
+
+Disabled Skills are omitted from the model context, slash-command completion, and client Skill lists, and cannot be invoked via `/skill:<name>` or the API. Changes take effect in the current session immediately; content already loaded into the conversation history is not removed. To only block automatic model invocation while keeping manual invocation, set `disableModelInvocation: true` in the `SKILL.md` frontmatter instead — see [Agent Skills](../customization/skills.md#disabling-a-skill).
+
 ## `identity`
 
 Customizes how the agent identifies itself. Leave it unset and nothing changes.
@@ -569,17 +593,15 @@ extensionToLanguage = { ts = "typescript", tsx = "typescriptreact" }
 
 ## `database`
 
-`database` controls the embedded storage engines behind session indexing and global search. Session indexing is on by default; the global full-text search index is off by default and, once enabled, scans past sessions in the background and serves `POST /api/v1/search`.
+`database` controls the embedded storage engine behind session indexing. Session indexing uses a single SQLite backend built on Node.js `node:sqlite` (stored at `cache/session-index-v1.sqlite`) and is on by default; the legacy minidb store has been removed. If the index is unavailable, Kimi Code automatically falls back to reading session files directly.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `base` | `boolean` | `true` | Use the minidb-backed read model for session indexing; `false` falls back to reading session metadata directly |
-| `global_search` | `boolean` | `false` | Build the global full-text search index and serve `POST /api/v1/search`; when off, no sessions are scanned, no search worker starts, and the search endpoint reports the index as unavailable |
-| `search` | `boolean` | `true` | With global search enabled, run the index in a dedicated worker thread; `false` runs it in the server process |
-| `search_sync_session_cap` | `integer` | `500` | Maximum number of sessions synced into the search index in one pass; the rest are picked up by a later pass |
-| `search_sync_debounce_ms` | `integer` | `2000` | Debounce (milliseconds) before a pending search-index sync runs |
+| `base` | `boolean` | `true` | Use the built-in `node:sqlite` derived read model for session indexing; `false` reads session metadata files directly |
 
-`base` can be overridden by the `KIMI_CODE_PERSISTENCE_MINIDB_READMODEL` environment variable, `global_search` by `KIMI_CODE_GLOBAL_SEARCH`, `search` by `KIMI_CODE_SEARCH_WORKER`, `search_sync_session_cap` by `KIMI_CODE_SEARCH_SYNC_SESSION_CAP`, and `search_sync_debounce_ms` by `KIMI_CODE_SEARCH_SYNC_DEBOUNCE_MS`; all take higher priority than `config.toml`.
+`base` can be overridden by the `KIMI_CODE_PERSISTENCE_MINIDB_READMODEL` environment variable, which takes higher priority than `config.toml`. Set `KIMI_CODE_SESSION_INDEX_WAL=0` to disable SQLite WAL mode (for example on network filesystems) and use rollback-journal mode with full synchronization instead.
+
+The removed global-search keys `global_search`, `search`, `search_sync_session_cap`, and `search_sync_debounce_ms` are ignored with a warning. The same applies to `KIMI_CODE_GLOBAL_SEARCH`, `KIMI_CODE_SEARCH_WORKER`, `KIMI_CODE_SEARCH_SYNC_SESSION_CAP`, and `KIMI_CODE_SEARCH_SYNC_DEBOUNCE_MS` in the environment.
 
 ## `watch`
 

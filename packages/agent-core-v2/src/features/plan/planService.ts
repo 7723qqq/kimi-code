@@ -48,10 +48,19 @@ import { ExitPlanModeReview } from './exitPlanModeReview';
 import { PlanModeCancel, PlanModeEnter, PlanModeExit, planKey, PlanRevision } from './planOps';
 import { tryConvertPlanToTodos } from './planToTodoConverter';
 
+const PLAN_READ_ONLY_PROFILES: ReadonlySet<string> = new Set([
+  'explore',
+  'plan',
+  'spec-verifier',
+  'draft-reviewer',
+]);
+
 export class AgentPlanService extends Service implements IAgentPlanService {
   declare readonly _serviceBrand: undefined;
 
   private readonly review: ExitPlanModeReview;
+  private enterChain: Promise<void> = Promise.resolve();
+  private revisionChain: Promise<void> = Promise.resolve();
 
   constructor(
     @IAgentContextMemoryService private readonly context: IAgentContextMemoryService,
@@ -76,9 +85,8 @@ export class AgentPlanService extends Service implements IAgentPlanService {
     this.review = new ExitPlanModeReview(this, this.toolApproval, telemetry);
 
     this._register(
-      this.dispatcher.hooks.onDidRestore.register('plan', async (_ctx, next) => {
+      this.dispatcher.afterRestore('plan', () => {
         this.restoreTelemetryMode();
-        await next();
       }),
     );
     this._register(
@@ -106,7 +114,19 @@ export class AgentPlanService extends Service implements IAgentPlanService {
     context: LegacyDecisionContext,
   ): Promise<ToolStartingDecision | void> {
     const toolName = context.call.name;
-    const plan = await this.status();
+    let plan: PlanData;
+    try {
+      plan = await this.status();
+    } catch (error) {
+      onUnexpectedError(error);
+      return legacyStartingDecision(context, {
+        veto: denyToolExecution(
+          this.toolApproval.formatDenyMessage(
+            'Plan mode status could not be read; tool execution denied.',
+          ),
+        ),
+      });
+    }
 
     if (toolName === 'ExitPlanMode') {
       if (plan === null) return undefined;
@@ -123,6 +143,16 @@ export class AgentPlanService extends Service implements IAgentPlanService {
 
     if (plan === null) return undefined;
 
+    if (toolName === 'Agent' || toolName === 'AgentSwarm') {
+      const denial = delegatedProfileDenial(context.args, PLAN_READ_ONLY_PROFILES);
+      if (denial !== undefined) {
+        return legacyStartingDecision(context, {
+          veto: denyToolExecution(this.toolApproval.formatDenyMessage(denial)),
+        });
+      }
+      return undefined;
+    }
+
     if (toolName === 'Write' || toolName === 'Edit') {
       const target = this.planFileTarget(plan.id);
       if (target !== undefined && (await this.writesOnlyPlanFile(context, target))) {
@@ -131,16 +161,6 @@ export class AgentPlanService extends Service implements IAgentPlanService {
       return legacyStartingDecision(context, {
         veto: denyToolExecution(
           this.toolApproval.formatDenyMessage(planModeWriteDeniedMessage(plan.path)),
-        ),
-      });
-    }
-
-    if (toolName === 'TaskStop') {
-      return legacyStartingDecision(context, {
-        veto: denyToolExecution(
-          this.toolApproval.formatDenyMessage(
-            'TaskStop is not available in plan mode. Call ExitPlanMode to exit plan mode before stopping a background task.',
-          ),
         ),
       });
     }
@@ -170,7 +190,13 @@ export class AgentPlanService extends Service implements IAgentPlanService {
     return generateHeroSlug(randomUUID(), new Set());
   }
 
-  async enter(id = this.createPlanId(), createFile = false): Promise<void> {
+  enter(id = this.createPlanId(), createFile = false): Promise<void> {
+    const run = this.enterChain.then(() => this.enterOnce(id, createFile));
+    this.enterChain = run.catch(onUnexpectedError);
+    return run;
+  }
+
+  private async enterOnce(id = this.createPlanId(), createFile = false): Promise<void> {
     if (this.agentCtx.agentId !== MAIN_AGENT_ID) {
       throw new Error2(
         ErrorCodes.SESSION_PLAN_MODE_INVALID,
@@ -225,17 +251,24 @@ export class AgentPlanService extends Service implements IAgentPlanService {
     await this.writeEmptyPlanFile(target);
   }
 
-  exit(id?: string): void {
-    void this.maybeSeedTodoFromPlan().catch(onUnexpectedError);
-    void this.dispatcher
-      .dispatch(new PlanModeExit({ agentId: this.agentCtx.agentId, id }))
-      .catch(onUnexpectedError);
-    this.telemetry.setContext({ mode: 'agent' });
+  async exit(id?: string, approved = false): Promise<void> {
+    try {
+      if (approved) {
+        const snapshot = await this.status().catch((error: unknown) => {
+          onUnexpectedError(error);
+          return null;
+        });
+        if (snapshot !== null) {
+          await this.seedTodos(snapshot).catch(onUnexpectedError);
+        }
+      }
+      await this.dispatcher.dispatch(new PlanModeExit({ agentId: this.agentCtx.agentId, id }));
+    } finally {
+      this.telemetry.setContext({ mode: 'agent' });
+    }
   }
 
-  private async maybeSeedTodoFromPlan(): Promise<void> {
-    const planData = await this.status();
-    if (planData === null) return;
+  private async seedTodos(planData: PlanData): Promise<void> {
     const outcome = await tryConvertPlanToTodos(planData, this.todo, this.agentCtx.agentContext);
     if (outcome.kind === 'converted') {
       this.telemetry.track2('plan_to_todo_converted', {
@@ -244,7 +277,13 @@ export class AgentPlanService extends Service implements IAgentPlanService {
     }
   }
 
-  async recordRevision(): Promise<void> {
+  recordRevision(): Promise<void> {
+    const run = this.revisionChain.then(() => this.recordRevisionOnce());
+    this.revisionChain = run.catch(onUnexpectedError);
+    return run;
+  }
+
+  private async recordRevisionOnce(): Promise<void> {
     const state = this.agentState.get(planKey);
     if (!state.active || state.id === undefined) return;
     const id = state.id;
@@ -353,6 +392,21 @@ export class AgentPlanService extends Service implements IAgentPlanService {
   private async ensurePlanDirectory(target: PlanFileTarget): Promise<void> {
     await target.fs.mkdir(target.environmentPath.dirname(target.path), { recursive: true });
   }
+}
+
+function delegatedProfileDenial(args: unknown, allowed: ReadonlySet<string>): string | undefined {
+  if (typeof args !== 'object' || args === null) {
+    return 'Delegation in plan mode requires a read-only subagent profile (explore or plan).';
+  }
+  const record = args as Record<string, unknown>;
+  if (record['resume'] !== undefined) {
+    return 'Resuming a subagent is not available in plan mode because its profile may write files. Start a read-only explore or plan subagent instead.';
+  }
+  const profile = record['subagent_type'];
+  if (typeof profile !== 'string' || !allowed.has(profile)) {
+    return 'Delegation in plan mode is limited to read-only profiles (explore, plan). Use Agent with subagent_type "explore" or "plan".';
+  }
+  return undefined;
 }
 
 async function canonicalizeExistingPrefix(target: PlanFileTarget, path: string): Promise<string> {

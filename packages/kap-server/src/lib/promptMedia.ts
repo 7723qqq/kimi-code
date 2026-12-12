@@ -539,7 +539,7 @@ export async function resolvePromptMediaFiles(
           });
         }
         const saved = await store.save(
-          Readable.from(compressed.changed ? Buffer.from(compressed.data) : data),
+          Readable.from([compressed.changed ? Buffer.from(compressed.data) : data]),
           compressed.changed ? compressedUploadName(name, compressed.mimeType) : name,
           { mimeType: compressed.changed ? compressed.mimeType : mediaType },
         );
@@ -642,7 +642,7 @@ export async function resolvePromptMediaFiles(
         let finalFile = file;
         if (compressed.changed) {
           const saved = await store.save(
-            Readable.from(Buffer.from(compressed.data)),
+            Readable.from([Buffer.from(compressed.data)]),
             compressedUploadName(file.meta.name, compressed.mimeType),
             { mimeType: compressed.mimeType },
           );

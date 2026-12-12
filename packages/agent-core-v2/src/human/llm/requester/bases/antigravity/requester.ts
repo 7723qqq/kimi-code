@@ -1,4 +1,5 @@
 import { isAbortError, toLlmErrorMessage, toLlmTransportErrorMessage } from '#/llm/errors';
+import { SyntaxRequestFormatError, toLlmSyntaxErrorMessage } from '#/llm/syntax-errors';
 import type { ProtocolBase } from '#/llm/protocol/base';
 import {
   type LlmRequestConfig,
@@ -67,6 +68,11 @@ export function createAntigravityRequester(): LlmRequester {
           thinkingMetadataOf(config.model)?.adaptiveThinking === true ? 'high' : undefined,
       });
       try {
+        if (config.stream === false) {
+          throw new SyntaxRequestFormatError(
+            'antigravity does not support non-streaming requests (stream: false)',
+          );
+        }
         const streamed = await provider.generate(
           config.systemPrompt ?? '',
           [...(config.tools ?? [])],
@@ -92,6 +98,10 @@ export function createAntigravityRequester(): LlmRequester {
         });
       } catch (error) {
         remembered = undefined;
+        if (error instanceof SyntaxRequestFormatError) {
+          onEvent?.({ type: 'llm.failed.syntax', error: toLlmSyntaxErrorMessage(error) });
+          return;
+        }
         onEvent?.({
           type: 'llm.failed.remote',
           error: isAbortError(error)

@@ -393,6 +393,7 @@ function createInitialAppState(input: KimiTUIStartupInput): AppState {
     helloWorldMode: false,
     towerMode: false,
     thinkingEffort: 'off',
+    persistent: false,
     contextUsage: 0,
     contextTokens: 0,
     maxContextTokens: 0,
@@ -1427,6 +1428,12 @@ export class KimiTUI {
       this.modelMigration.request();
     });
     if (this.options.startup.worktree !== undefined) {
+      this.track('worktree_entry_selected', {
+        source: 'cli_flag',
+        available:
+          this.state.appState.isGitRepo === true &&
+          this.environmentIdOf(this.state.appState.environment) === 'local',
+      });
       void this.worktreeCreation.run(this.options.startup.worktree, {
         enter: (location) => this.startSessionAt(location),
       });
@@ -4137,6 +4144,9 @@ export class KimiTUI {
         this.showError(t('tui.statusMessages.failedToStartSession', { message: msg }));
         return undefined;
       }
+      if (this.state.appState.lazySessionPersistent !== undefined) {
+        await this.syncPersistentSelection(session);
+      }
       this.resetSessionRuntime();
       await this.setSession(session, 0);
       this.setAppState({ sessionId: session.id });
@@ -4161,6 +4171,9 @@ export class KimiTUI {
       // runtime status now owns the displayed effort.
       if (this.state.appState.lazySessionThinking !== undefined) {
         this.setAppState({ lazySessionThinking: undefined });
+      }
+      if (this.state.appState.lazySessionPersistent !== undefined) {
+        this.setAppState({ lazySessionPersistent: undefined });
       }
       return session;
     } finally {
@@ -4198,6 +4211,7 @@ export class KimiTUI {
       sessionId: session.id,
       model: status.model ?? '',
       thinkingEffort: status.thinkingEffort,
+      persistent: status.persistent ?? false,
       permissionMode: status.permission,
       planMode: status.planMode,
       swarmMode: status.swarmMode ?? false,
@@ -4213,6 +4227,14 @@ export class KimiTUI {
     });
     this.syncAdditionalDirs(session);
     await this.refreshEnvironmentSlot(session);
+  }
+
+  private async syncPersistentSelection(session: Session): Promise<void> {
+    const desired = this.state.appState.persistent ?? false;
+    const status = await session.getStatus();
+    if ((status.persistent ?? false) !== desired) {
+      await session.setPersistent(desired);
+    }
   }
 
   async refreshEnvironmentSlot(session: Session | undefined = this.session): Promise<void> {
@@ -4823,6 +4845,7 @@ export class KimiTUI {
     }
 
     this.resetSessionRuntime();
+    await this.syncPersistentSelection(session);
     await this.setSession(session, 0);
     this.setAppState({ sessionId: session.id });
     try {
@@ -5963,9 +5986,14 @@ export class KimiTUI {
 
   async showWorktreePanel(): Promise<void> {
     if (this.environmentIdOf(this.state.appState.environment) !== 'local') {
+      this.track('worktree_entry_selected', { source: 'slash_command', available: false });
       this.showStatus(t('tui.worktree.status.notAvailableRemote'), 'warning');
       return;
     }
+    this.track('worktree_entry_selected', {
+      source: 'slash_command',
+      available: this.state.appState.isGitRepo ?? false,
+    });
     await this.worktreePanel.open();
   }
 

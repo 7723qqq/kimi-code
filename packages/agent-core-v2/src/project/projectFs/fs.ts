@@ -12,6 +12,7 @@ import {
   type FsGitStatusRequest,
   type FsGitStatusResponse,
   type FsPullRequest,
+  type FsPullRequestLookup,
   type FsPullRequestBatchRequest,
   type FsPullRequestBatchResponse,
   type FsPullRequestRequest,
@@ -38,6 +39,7 @@ export type {
   FsGitStatusRequest,
   FsGitStatusResponse,
   FsPullRequest,
+  FsPullRequestLookup,
   FsPullRequestBatchRequest,
   FsPullRequestBatchResponse,
   FsPullRequestRequest,
@@ -294,6 +296,7 @@ export interface IProjectFsService {
   gitStatus(req: FsGitStatusRequest): Promise<FsGitStatusResponse>;
   gitStatusBatch(req: FsGitStatusBatchRequest): Promise<FsGitStatusBatchResponse>;
   pullRequest(req: FsPullRequestRequest): Promise<FsPullRequest | null>;
+  pullRequestLookup(req: FsPullRequestRequest): Promise<FsPullRequestLookup>;
   pullRequestBatch(req: FsPullRequestBatchRequest): Promise<FsPullRequestBatchResponse>;
   diff(req: FsDiffRequest): Promise<FsDiffResponse>;
   resolvePath(relPath: string): Promise<FsPathResolved>;

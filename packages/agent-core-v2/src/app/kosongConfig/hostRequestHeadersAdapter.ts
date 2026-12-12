@@ -28,6 +28,6 @@ registerScopedService(
   LifecycleScope.App,
   IHostRequestHeaders,
   HostRequestHeadersAdapter,
-  ScopeActivation.OnDemand,
+  ScopeActivation.OnScopeCreated,
   'kosongConfig',
 );

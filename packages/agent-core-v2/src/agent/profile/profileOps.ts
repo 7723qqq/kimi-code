@@ -14,6 +14,7 @@ const profileBindSchema = z.object({
   modelAlias: z.string().optional(),
   profileName: z.string().optional(),
   thinkingEffort: z.custom<ThinkingEffort>(),
+  persistent: z.boolean().optional(),
   systemPrompt: z.string(),
   environmentDisclosure: z.custom<EnvironmentDisclosureSnapshot>().optional(),
   renderGeneration: z.number().optional(),
@@ -33,6 +34,7 @@ export interface ProfileBind {
   readonly modelAlias?: string;
   readonly profileName?: string;
   readonly thinkingEffort: ThinkingEffort;
+  readonly persistent?: boolean;
   readonly systemPrompt: string;
   readonly environmentDisclosure?: EnvironmentDisclosureSnapshot;
   readonly renderGeneration?: number;
@@ -48,6 +50,7 @@ const configUpdateSchema = z.object({
   profileName: z.string().optional(),
   thinkingEffort: z.custom<ThinkingEffort>().optional(),
   thinkingLevel: z.custom<ThinkingEffort>().optional(),
+  persistent: z.boolean().optional(),
   systemPrompt: z.string().optional(),
   environmentDisclosure: z.custom<EnvironmentDisclosureSnapshot>().optional(),
   renderGeneration: z.number().optional(),
@@ -68,6 +71,7 @@ export interface ConfigUpdate {
   readonly profileName?: string;
   readonly thinkingEffort?: ThinkingEffort;
   readonly thinkingLevel?: ThinkingEffort;
+  readonly persistent?: boolean;
   readonly systemPrompt?: string;
   readonly environmentDisclosure?: EnvironmentDisclosureSnapshot;
   readonly renderGeneration?: number;
@@ -139,6 +143,7 @@ export function reduceLoopProfileBind(
     modelAlias: event.modelAlias ?? current?.modelAlias,
     profileName: event.profileName ?? current?.profileName,
     thinkingLevel: event.thinkingEffort,
+    persistent: event.persistent ?? current?.persistent,
     systemPrompt: event.systemPrompt,
     environmentDisclosure: event.environmentDisclosure,
     renderGeneration: event.renderGeneration ?? (current?.renderGeneration ?? 0) + 1,
@@ -165,6 +170,9 @@ export function reduceLoopConfigUpdate(
   const thinkingLevel = configUpdateThinkingLevel(event);
   if (thinkingLevel !== undefined && thinkingLevel !== current.thinkingLevel) {
     update().thinkingLevel = thinkingLevel;
+  }
+  if (event.persistent !== undefined && event.persistent !== current.persistent) {
+    update().persistent = event.persistent;
   }
   if (
     event.systemPrompt !== undefined &&
@@ -232,6 +240,7 @@ export interface ProfileModelState {
   readonly modelAlias?: string;
   readonly profileName?: string;
   readonly thinkingLevel: string;
+  readonly persistent: boolean;
   readonly systemPrompt: string;
   readonly environmentDisclosure?: EnvironmentDisclosureSnapshot;
   readonly renderGeneration: number;
@@ -242,6 +251,7 @@ export interface ProfileModelState {
 
 export const profileKey = defineState('profile', (): ProfileModelState => ({
   thinkingLevel: 'off',
+  persistent: false,
   systemPrompt: '',
   renderGeneration: 0,
 }))
@@ -250,6 +260,7 @@ export const profileKey = defineState('profile', (): ProfileModelState => ({
     modelAlias: e.modelAlias ?? s.modelAlias,
     profileName: e.profileName ?? s.profileName,
     thinkingLevel: e.thinkingEffort,
+    persistent: e.persistent ?? s.persistent,
     systemPrompt: e.systemPrompt,
     environmentDisclosure: e.environmentDisclosure,
     renderGeneration: e.renderGeneration ?? s.renderGeneration + 1,
@@ -267,6 +278,9 @@ export const profileKey = defineState('profile', (): ProfileModelState => ({
     const thinkingLevel = configUpdateThinkingLevel(e);
     if (thinkingLevel !== undefined && thinkingLevel !== s.thinkingLevel) {
       s.thinkingLevel = thinkingLevel;
+    }
+    if (e.persistent !== undefined && e.persistent !== s.persistent) {
+      s.persistent = e.persistent;
     }
     if (
       e.systemPrompt !== undefined &&

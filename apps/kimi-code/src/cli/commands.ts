@@ -168,7 +168,7 @@ export function createProgram(
   program
     .command('__update_download', { hidden: true })
     .argument('<version>')
-    .option('--manual', 'the stage answers an explicit user-initiated upgrade')
+    .option('--manual', t('cli.optionDescriptions.updateDownloadManual'))
     .option('--switch-channel', t('cli.optionDescriptions.updateDownloadSwitchChannel'))
     .option('--channel <channel>', t('cli.optionDescriptions.updateDownloadChannel'))
     .action((targetVersion: string, options: { manual?: boolean; switchChannel?: boolean; channel?: UpdateChannel }) => {

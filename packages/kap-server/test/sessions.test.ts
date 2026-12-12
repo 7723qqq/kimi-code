@@ -35,8 +35,6 @@ import {
   IEventBus,
   IEventDispatcher,
   IEventService,
-  HostFileSystem,
-  HostProcessService,
   IModelCatalog,
   IModelService,
   ISessionActivityView,
@@ -75,7 +73,7 @@ import { mcpResultToExecutableOutput } from '@moonshot-ai/agent-core-v2/agent/mc
 import { sessionWarningsResponseSchema } from '@moonshot-ai/agent-core-v2/app/sessionLegacy/sessionProtocol';
 import { FakeEnvironment } from '@moonshot-ai/agent-core-v2/environment/fakeEnvironment';
 import { kapFixtures, kapTest } from '@moonshot-ai/testkit/bun';
-import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
+import { createGitWorktree, slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { KapEnvelopeError } from '@moonshot-ai/testkit/kap';
 import { fakeModelConfig, say } from '@moonshot-ai/testkit/model';
 import type { AgentTranscriptSnapshot } from '@moonshot-ai/transcript';
@@ -84,6 +82,7 @@ import type { ConversationTurnsPage } from '../src/protocol/conversation';
 import { ErrorCode } from '../src/protocol/error-codes';
 import { ConversationFeed } from '../src/services/conversation/conversationFeed';
 import { type RunningServer, startServer } from '../src/start';
+import { settleSessionIndexReadModel } from './helpers/readModel';
 import { ensureMainAgent } from '../src/transport/mainAgent';
 import { readAgentState, readUsageState } from '../src/transport/ws/v1/agentState';
 import { authHeaders } from './helpers/auth';
@@ -113,8 +112,6 @@ interface SessionWire {
   workspace_id: string;
   workspace_root?: string;
   cwd: string;
-  environment_id: string;
-  environment_cwd?: string;
   title: string;
   created_at: string;
   updated_at: string;
@@ -513,7 +510,7 @@ describe('server-v2 /api/v1/sessions', () => {
     expect(body.data.metadata.cwd).toBe(slashPathOf(cwd));
     expect(body.data.cwd).toBe(slashPathOf(cwd));
     expect(body.data.workspace_root).toBe(slashPathOf(cwd));
-    expect(body.data.environment_id).toBe('local');
+    expect(body.data).not.toHaveProperty('environment_id');
     expect(body.data).not.toHaveProperty('environment_cwd');
     expect(body.data.busy).toBe(false);
     expect(body.data.main_turn_active).toBe(false);
@@ -533,8 +530,8 @@ describe('server-v2 /api/v1/sessions', () => {
       workspace_id: legacy.body.data.workspace_id,
       workspace_root: slashPathOf(cwd),
       cwd: slashPathOf(cwd),
-      environment_id: 'local',
     });
+    expect(body.data).not.toHaveProperty('environment_id');
     expect(body.data).not.toHaveProperty('environment_cwd');
   });
 
@@ -550,57 +547,19 @@ describe('server-v2 /api/v1/sessions', () => {
     });
   });
 
-  it('reports the environment_cwd of a local session in the create response', async () => {
+  it('reports the subdirectory cwd of a local session in the create response', async () => {
     const cwd = home as string;
     const nested = join(cwd, 'nested');
     await mkdir(nested, { recursive: true });
     const created = await postJson<SessionWire>('/api/v1/sessions', {
-      metadata: { cwd },
-      environment_id: 'local',
-      environment_cwd: nested,
+      workspace_root: nested,
     });
     expect(created.body.code).toBe(0);
 
     const got = await getJson<SessionWire>(`/api/v1/sessions/${created.body.data.id}`);
     expect(got.body.data.cwd).toBe(slashPathOf(nested));
     expect(created.body.data.cwd).toBe(slashPathOf(nested));
-  });
-
-  it('reports the requested cwd of a remote session in the create response', async () => {
-    const cwd = home as string;
-    const remote = await realpath(await mkdtemp(join(tmpdir(), 'kimi-server-v2-sessions-remote-')));
-    const environment = Object.assign(
-      new FakeEnvironment(
-        { environmentId: 'remote-create', generation: 'remote-create-generation' },
-        { capabilities: ['fs', 'process'] },
-      ),
-      { fs: new HostFileSystem(), process: new HostProcessService() },
-    );
-    const registration = (server as RunningServer).core.accessor.get(IEnvironmentService).register(environment);
-    try {
-      const local = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd } });
-      const created = await postJson<SessionWire>('/api/v1/sessions', {
-        metadata: { cwd: `${cwd}/` },
-        environment_id: 'remote-create',
-        environment_cwd: remote,
-      });
-      expect(created.body.code).toBe(0);
-      expect(created.body.data.workspace_id).toBe(local.body.data.workspace_id);
-
-      const got = await getJson<SessionWire>(`/api/v1/sessions/${created.body.data.id}`);
-      expect(created.body.data.cwd).toBe(got.body.data.cwd);
-      const location = {
-        workspace_root: slashPathOf(cwd),
-        cwd: `${cwd}/`,
-        environment_id: 'remote-create',
-        environment_cwd: remote,
-      };
-      expect(created.body.data).toMatchObject(location);
-      expect(got.body.data).toMatchObject(location);
-    } finally {
-      await registration.remove();
-      await rm(remote, { recursive: true, force: true });
-    }
+    expect(created.body.data).not.toHaveProperty('environment_cwd');
   });
 
   it('rejects create without workspace_root or workspace_id (40001)', async () => {
@@ -1857,6 +1816,7 @@ describe('server-v2 /api/v1/sessions', () => {
 
     const resumed = await resumeSessionById((server as RunningServer).core.accessor, id);
     expect(resumed?.id).toBe(id);
+    await settleSessionIndexReadModel(server as RunningServer);
 
     const archived = await postJson<{ archived: boolean }>(`/api/v1/sessions/${id}:archive`);
     expect(archived.body.code).toBe(0);
@@ -3859,6 +3819,23 @@ describe('server-v2 /api/v1/sessions', () => {
     expect(again.body.code).toBe(0);
   });
 
+  it('rejects a lone goal_completion_criterion without an objective (40001)', async () => {
+    const cwd = home as string;
+    const created = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd } });
+    const id = created.body.data.id;
+
+    const lone = await postJson<null>(`/api/v1/sessions/${id}/profile`, {
+      agent_config: { goal_completion_criterion: 'the test suite passes' },
+    });
+    expect(lone.body.code).toBe(40001);
+
+    const loneCreate = await postJson<null>('/api/v1/sessions', {
+      metadata: { cwd },
+      agent_config: { goal_completion_criterion: 'the test suite passes' },
+    });
+    expect(loneCreate.body.code).toBe(40001);
+  });
+
   it('maps goal already_exists from agent_config.goal_objective (40913)', async () => {
     const cwd = home as string;
     const created = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd } });
@@ -4083,6 +4060,30 @@ describe('server-v2 /api/v1/sessions status context window', () => {
     expect(usage?.max_context_tokens).toBe(131072);
     expect(usage?.context_tokens).toBe(0);
   });
+
+  it('falls back to the default model context window for a subagent whose model was removed', async () => {
+    const cwd = home as string;
+    const created = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd } });
+    const session = getLiveSessionById(
+      (server as RunningServer).core.accessor,
+      created.body.data.id,
+    )!;
+    const lifecycle = session.accessor.get(IAgentLifecycleService);
+    await lifecycle.create({ agentId: 'agent-removed-model' });
+    const handle = lifecycle.handleOf('agent-removed-model')!;
+    const profile = handle.accessor.get(IAgentProfileService);
+    spyOn(profile, 'getModel').mockReturnValue('legacy-provider/retired-model');
+    spyOn(profile, 'getModelCapabilities').mockReturnValue({
+      image_in: false,
+      video_in: false,
+      audio_in: false,
+      thinking: false,
+      tool_use: false,
+      pdf_in: false,
+      max_context_tokens: 0,
+    });
+    expect(readUsageState(handle)).toEqual({ context_tokens: 0, max_context_tokens: 131072 });
+  });
 });
 
 describe('server-v2 /api/v1/sessions (minidb read model)', () => {
@@ -4215,8 +4216,10 @@ describe('server-v2 /api/v1/sessions (minidb read model)', () => {
     server = undefined;
     await drainSessionIndexMirror();
     await drainQueryStoreDisposals();
-    await rm(join(home as string, 'cache', 'query-store'), { recursive: true, force: true });
-    await writeFile(join(home as string, 'cache', 'query-store'), 'sabotage', 'utf8');
+    await rm(join(home as string, 'cache', 'session-index-v1.sqlite'), { recursive: true, force: true });
+    await rm(join(home as string, 'cache', 'session-index-v1.sqlite-wal'), { force: true });
+    await rm(join(home as string, 'cache', 'session-index-v1.sqlite-shm'), { force: true });
+    await mkdir(join(home as string, 'cache', 'session-index-v1.sqlite'), { recursive: true });
 
     server = await startServer({
       hostIdentity: TEST_HOST_IDENTITY,
@@ -4406,18 +4409,21 @@ kapTest(
   kapFixtures({ startServer, env: { KIMI_CODE_WATCH: '0' } }),
   30_000,
 )('reports the project root and where the agent works on every view of a session', async ({ kap }) => {
-  const root = kap.home.workspace;
+  const root = join(kap.home.workspace, 'repo');
   const packageDir = join(root, 'packages', 'app');
-  await mkdir(packageDir, { recursive: true });
+  await createGitWorktree(
+    { main: root, worktree: join(kap.home.workspace, 'repo-wt') },
+    { files: { 'packages/app/index.ts': 'export {};\n' } },
+  );
   const socket = await kap.connect();
   const created = await kap.rest.post<SessionWire>('/api/v1/sessions', {
-    workspace_root: root,
-    environment_id: 'local',
-    environment_cwd: packageDir,
+    workspace_root: packageDir,
   });
-  const location = { workspace_root: slashPathOf(root), cwd: slashPathOf(packageDir), environment_id: 'local', environment_cwd: slashPathOf(packageDir) };
+  const location = { workspace_root: slashPathOf(root), cwd: slashPathOf(packageDir) };
 
   expect(created).toMatchObject(location);
+  expect(created).not.toHaveProperty('environment_id');
+  expect(created).not.toHaveProperty('environment_cwd');
   expect(await kap.rest.get<SessionWire>(`/api/v1/sessions/${created.id}`)).toMatchObject(location);
   const page = await kap.rest.get<PageWire>('/api/v1/sessions');
   expect(page.items.find((item) => item.id === created.id)).toMatchObject(location);
@@ -4425,7 +4431,7 @@ kapTest(
   const profile = await kap.rest.post<SessionWire>(`/api/v1/sessions/${created.id}/profile`, { title: 'renamed' });
   expect(profile).toMatchObject(location);
   const forked = await kap.rest.post<SessionWire>(`/api/v1/sessions/${created.id}:fork`, {});
-  expect(forked).toMatchObject({ workspace_root: slashPathOf(root), environment_id: 'local', environment_cwd: slashPathOf(packageDir) });
+  expect(forked).toMatchObject({ workspace_root: slashPathOf(root), cwd: slashPathOf(packageDir) });
   await kap.rest.post(`/api/v1/sessions/${created.id}:archive`, {});
   expect(await kap.rest.post<SessionWire>(`/api/v1/sessions/${created.id}:restore`, {})).toMatchObject(location);
   expect(await kap.rest.post<SessionWire>(`/api/v1/sessions/${created.id}:reload`, {})).toMatchObject(location);

@@ -262,6 +262,7 @@ export const specRunKey = defineState(
   })
   .on(SpecRunSubmitted, (s, e, ctx) => {
     s.phase = 'verifying';
+    s.round = e.round;
     ctx.emit(
       new AgentStatusUpdated({
         agentId: e.agentId,

@@ -55,4 +55,17 @@ describe('spec acceptance lint ledger-v1', () => {
     const issues = validateSpecAcceptance(`### T1\n${FIELDS}\n`, requirements);
     expect(issues.some((issue) => issue.message.includes('requirement R2 is not covered'))).toBe(true);
   });
+
+  it('recognizes ## level requirement headings', () => {
+    const requirements = '## R1\nOne\n';
+    expect(validateSpecAcceptance(`### T1\n${FIELDS}\n`, requirements)).toEqual([]);
+  });
+
+  it('reports requirements without any requirement heading', () => {
+    const requirements = '# Spec\n\nSome prose about the goal.\n';
+    const issues = validateSpecAcceptance(`### T1\n${FIELDS}\n`, requirements);
+    expect(
+      issues.some((issue) => issue.message.includes('must contain at least one requirement heading')),
+    ).toBe(true);
+  });
 });

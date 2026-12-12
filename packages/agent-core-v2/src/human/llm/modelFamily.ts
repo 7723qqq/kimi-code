@@ -75,6 +75,12 @@ const MODEL_FAMILIES: readonly ModelFamilyProfile[] = Object.freeze([
     thinkingHistory: DEEPSEEK_THINKING_HISTORY,
     maxOutputDefaults: DEEPSEEK_MAX_OUTPUT_DEFAULTS,
   }),
+  Object.freeze({
+    id: 'minimax',
+    prefixes: Object.freeze([Object.freeze({ value: 'minimax' })]),
+    adaptationPrefixes: Object.freeze(['minimax']),
+    curatedAdaptation: true,
+  }),
 ]);
 
 const CLONE_SUFFIX = '-clone';

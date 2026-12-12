@@ -145,7 +145,7 @@ function runtimeNotesFor(jsRuntimes: ReadonlyArray<JsRuntimeInfo> | undefined): 
 export const DEFAULT_PRODUCT_NAME = 'Kimi Code CLI';
 
 export const DEFAULT_REPLY_STYLE_GUIDE =
-  "Your text replies render as Markdown in the user's terminal. Keep structure light and shallow — deep nesting, large tables, and heavy headings read poorly there. Cite code locations as `path/to/file.ts:42` so the user can navigate to them. Do not use emoji unless the user does first or asks for it.";
+  "Your text replies render as Markdown in the user's terminal. Keep structure light and shallow — deep nesting, large tables, and heavy headings read poorly there. Skip flattery. Do not use emoji unless the user does first or asks for it.";
 
 export const NOTIFY_USER_GUIDANCE =
   'When `NotifyUser` is available, use it proactively to keep the end user informed while you work: for a multi-step task, send an early update describing your approach, then report meaningful findings, phase conclusions, long waits, and blockers.';
@@ -267,7 +267,8 @@ export function promptVariableNames(template: string): ReadonlySet<string> {
 
 const COMPOSED_VAR_SOURCES: Readonly<Record<string, readonly string[]>> = {
   additional_dirs_section: ['additional_dirs_info'],
-  agents_section: ['agents_md'],
+  agents_section: ['agents_md', 'repo_memory'],
+  delivering_work_section: ['todo_list_guidance'],
   skills_section: ['skills'],
   memory_code_section: ['memory_code'],
 };
@@ -277,11 +278,7 @@ function droppedVariables(
   vars: Record<string, string>,
 ): readonly string[] | undefined {
   const referenced = promptVariableNames(template);
-  const carried = new Set<string>();
-  for (const [block, sources] of Object.entries(COMPOSED_VAR_SOURCES)) {
-    if (!referenced.has(block)) continue;
-    for (const source of sources) carried.add(source);
-  }
+  const carried = carriedVariableNames(referenced, vars);
   const dropped = Object.keys(vars).filter(
     (name) =>
       !referenced.has(name) && !carried.has(name) && vars[name] !== undefined && vars[name] !== '',
@@ -289,10 +286,14 @@ function droppedVariables(
   return dropped.length === 0 ? undefined : dropped;
 }
 
-function carriedVariableNames(referenced: ReadonlySet<string>): ReadonlySet<string> {
+function carriedVariableNames(
+  referenced: ReadonlySet<string>,
+  vars: Record<string, string>,
+): ReadonlySet<string> {
   const carried = new Set<string>();
   for (const [block, sources] of Object.entries(COMPOSED_VAR_SOURCES)) {
     if (!referenced.has(block)) continue;
+    if ((vars[block] ?? '').length === 0) continue;
     for (const source of sources) carried.add(source);
   }
   return carried;
@@ -304,7 +305,7 @@ function valueDeliveryFor(
   vars: Record<string, string>,
 ): readonly PromptValueDelivery[] {
   const referenced = promptVariableNames(template);
-  const carried = carriedVariableNames(referenced);
+  const carried = carriedVariableNames(referenced, vars);
   const out: PromptValueDelivery[] = [];
   for (const [name, value] of Object.entries(vars)) {
     if (value.length === 0) continue;

@@ -1,5 +1,3 @@
-import { v4 as randomUUID } from 'uuid';
-
 import type { StreamedMessagePart, ToolCall } from '@moonshot-ai/core/llm/message';
 import type {
   FinishInfo,
@@ -7,9 +5,17 @@ import type {
   LlmRemoteErrorMessage,
   TokenUsage,
 } from '@moonshot-ai/core/llm/response';
-import type { GoogleAIPlanStreamEvent } from './contract';
-import { isTransientHttpStatus, toLlmStatusErrorMessage, toLlmStreamErrorMessage } from '#/llm/protocol/rules/status';
+import { v4 as randomUUID } from 'uuid';
+
 import type { DecodeSink, Decoder } from '#/llm/protocol/protocol';
+import {
+  isTransientHttpStatus,
+  sanitizeTransportErrorMessage,
+  toLlmStatusErrorMessage,
+  toLlmStreamErrorMessage,
+} from '#/llm/protocol/rules/status';
+
+import type { GoogleAIPlanStreamEvent } from './contract';
 
 interface StepState {
   readonly type: string;
@@ -47,7 +53,8 @@ function usageOf(raw: Record<string, unknown> | undefined): Partial<TokenUsage> 
   const input = numberField(raw, 'total_input_tokens') ?? numberField(raw, 'raw_prompt_token') ?? 0;
   const cached = numberField(raw, 'total_cached_tokens') ?? 0;
   const output =
-    (numberField(raw, 'total_output_tokens') ?? 0) + (numberField(raw, 'total_thought_tokens') ?? 0);
+    (numberField(raw, 'total_output_tokens') ?? 0) +
+    (numberField(raw, 'total_thought_tokens') ?? 0);
   return {
     inputOther: Math.max(input - cached, 0),
     output,
@@ -93,9 +100,7 @@ function toolCallOf(index: number, step: StepState): ToolCall {
     ...(rawId === undefined ? {} : { rawId }),
     name: step.name,
     arguments: step.arguments.length > 0 ? step.arguments : '{}',
-    ...(step.signature === undefined
-      ? {}
-      : { extras: { thought_signature_b64: step.signature } }),
+    ...(step.signature === undefined ? {} : { extras: { thought_signature_b64: step.signature } }),
     _streamIndex: index,
   };
 }
@@ -126,7 +131,12 @@ export function createDecoder(sink: DecodeSink, modelName: string): Decoder {
         if (text.length > 0) emit({ type: 'think', think: text });
       }
       const signature = typeof step['signature'] === 'string' ? step['signature'] : undefined;
-      steps.set(index, { type, name: '', arguments: '', ...(signature === undefined ? {} : { signature }) });
+      steps.set(index, {
+        type,
+        name: '',
+        arguments: '',
+        ...(signature === undefined ? {} : { signature }),
+      });
       return;
     }
     if (type === 'function_call') {
@@ -230,7 +240,8 @@ export function createDecoder(sink: DecodeSink, modelName: string): Decoder {
       }
       const usage = usageOf(recordOf(interaction['usage']));
       if (usage !== undefined) sink.onUsage(usage);
-      const status = typeof interaction['status'] === 'string' ? interaction['status'] : 'completed';
+      const status =
+        typeof interaction['status'] === 'string' ? interaction['status'] : 'completed';
       if (status === 'requires_continuation') return;
       if (status === 'failed' || status === 'cancelled') {
         const errors = Array.isArray(interaction['errors']) ? interaction['errors'] : [];
@@ -283,9 +294,7 @@ export function replay(response: unknown): GoogleAIPlanStreamEvent[] {
 export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMessage {
   if (error instanceof GoogleAIPlanHttpError) {
     const requestId =
-      error.headers?.['x-request-id'] ??
-      error.headers?.['x-cloudaicompanion-trace-id'] ??
-      null;
+      error.headers?.['x-request-id'] ?? error.headers?.['x-cloudaicompanion-trace-id'] ?? null;
     if (error.status === 401) {
       return {
         kind: 'auth',
@@ -364,11 +373,13 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
     });
   }
   if (error instanceof Error) {
-    const message = error.message;
+    const message = sanitizeTransportErrorMessage(error.message);
     if (/timed?\s*out|timeout|deadline/i.test(message)) {
       return { kind: 'timeout', message, retryable: true };
     }
-    if (/network|connection|connect|disconnect|fetch failed/i.test(message)) {
+    if (
+      /network|connection|connect|disconnect|fetch failed|socket|econnreset|epipe/i.test(message)
+    ) {
       return { kind: 'connection', message, retryable: true };
     }
     const status = (error as { status?: unknown }).status;

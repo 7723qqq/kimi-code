@@ -1,20 +1,20 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 import {
-  closeSessionById,
   getLiveSessionById,
   IAgentFullCompactionService,
   IAgentLifecycleService,
-  ISessionIndex,
-  IProjectInstanceManager,
+  IEnvironmentService,
+  ISessionManager,
   MAIN_AGENT_ID,
 } from '@moonshot-ai/agent-core-v2';
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 
 import { type RunningServer, startServer } from '../src/start';
+import { waitForAssertion } from './helpers/waitFor';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 import { authHeaders } from './helpers/auth';
 
@@ -27,24 +27,6 @@ interface Envelope<T> {
   request_id: string;
 }
 
-interface EnvironmentBindingWire {
-  workspace_id: string;
-  environment_id: string;
-  environment_cwd?: string;
-  cwd?: string;
-}
-
-interface EnvironmentEntryWire {
-  environment_id: string;
-  type: 'local' | 'ssh' | 'docker' | 'command';
-  status: string;
-  connect_error?: string;
-}
-
-interface EnvironmentsWire {
-  environments: EnvironmentEntryWire[];
-}
-
 interface RuntimeBindingWire {
   workspace_id: string;
   runtime_id: string;
@@ -54,8 +36,6 @@ interface SessionWire {
   id: string;
   workspace_id: string;
   workspace_root?: string;
-  environment_id: string;
-  environment_cwd?: string;
 }
 
 function resolveExecServerFixture(): string {
@@ -139,80 +119,6 @@ describe('server-v2 /api/v1 environment routes', () => {
       return created.body.data.id;
     }
 
-    it('serves the local binding surface by default', async () => {
-      const id = await createSession();
-
-      const binding = await call<EnvironmentBindingWire>('GET', `/api/v1/sessions/${id}/environment`);
-      expect(binding.body.code).toBe(0);
-      expect(binding.body.data.environment_id).toBe('local');
-      expect(binding.body.data.environment_cwd).toBeUndefined();
-      expect(binding.body.data.cwd).toBeUndefined();
-
-      const summary = await server!.core.accessor.get(ISessionIndex).get(id);
-      await closeSessionById(server!.core.accessor, id);
-      const wirePath = join(home as string, 'sessions', summary!.workspaceId, id, 'agents', 'main', 'wire.jsonl');
-      const sourceWire = await readFile(wirePath, 'utf-8');
-      expect(sourceWire).toContain('"min_protocol_version":"1.5"');
-      await writeFile(
-        wirePath,
-        sourceWire
-          .replace('"protocol_version":"1.5"', '"protocol_version":"9.9"')
-          .replace('"min_protocol_version":"1.5"', '"min_protocol_version":"9.9"'),
-        'utf-8',
-      );
-      const incompatible = await call<null>('GET', `/api/v1/sessions/${id}/environment`);
-      expect(incompatible.body.code).toBe(40940);
-      expect(incompatible.body.msg).toContain('Upgrade Kimi Code');
-      const incompatibleList = await call<null>('GET', `/api/v1/sessions/${id}/environments`);
-      expect(incompatibleList.body.code).toBe(40940);
-      expect(incompatibleList.body.msg).toContain('Upgrade Kimi Code');
-    });
-
-    it('creates a session bound to a declared environment via POST /sessions', async () => {
-      const created = await call<SessionWire>('POST', '/api/v1/sessions', {
-        metadata: { cwd: home as string },
-        environment_id: 'loop',
-      });
-      expect(created.body.code).toBe(0);
-      expect(created.body.data).toMatchObject({
-        workspace_root: home,
-        environment_id: 'loop',
-        environment_cwd: home,
-      });
-      const id = created.body.data.id;
-
-      const binding = await call<EnvironmentBindingWire>('GET', `/api/v1/sessions/${id}/environment`);
-      expect(binding.body.code).toBe(0);
-      expect(binding.body.data).toMatchObject({ environment_id: 'loop', environment_cwd: home, cwd: home });
-
-      const withCwd = await call<SessionWire>('POST', '/api/v1/sessions', {
-        metadata: { cwd: home as string },
-        environment_id: 'loop',
-        environment_cwd: home,
-      });
-      expect(withCwd.body.code).toBe(0);
-      const withCwdBinding = await call<EnvironmentBindingWire>(
-        'GET',
-        `/api/v1/sessions/${withCwd.body.data.id}/environment`,
-      );
-      expect(withCwdBinding.body.data).toMatchObject({ environment_id: 'loop', environment_cwd: home, cwd: home });
-    }, 90_000);
-
-    it('rejects session creation with an undeclared environment or a lone environment_cwd', async () => {      const ghost = await call<null>('POST', '/api/v1/sessions', {
-        metadata: { cwd: home as string },
-        environment_id: 'ghost',
-      });
-      expect(ghost.body.code).toBe(40001);
-      expect(ghost.body.msg).toContain('ghost');
-
-      const cwdOnly = await call<null>('POST', '/api/v1/sessions', {
-        metadata: { cwd: home as string },
-        environment_cwd: home,
-      });
-      expect(cwdOnly.body.code).toBe(40001);
-      expect(cwdOnly.body.msg).toContain('environment_cwd');
-    });
-
     it('reads and switches the main agent runtime binding', async () => {
       const id = await createSession();
 
@@ -220,6 +126,18 @@ describe('server-v2 /api/v1 environment routes', () => {
       expect(initial.body.code).toBe(0);
       expect(initial.body.data.runtime_id).toBe('local');
       expect(initial.body.data.workspace_id.length).toBeGreaterThan(0);
+
+      await server!.core.accessor.get(ISessionManager).create({
+        workDir: home as string,
+        environmentId: 'loop',
+        environmentCwd: home,
+        ensureMainAgent: true,
+      });
+      await waitForAssertion(() => {
+        const loop = server!.core.accessor.get(IEnvironmentService).snapshot().environments
+          .find((environment) => environment.environmentId === 'loop');
+        expect(loop?.status).toBe('ready');
+      }, { timeout: 30_000 });
 
       const switched = await call<RuntimeBindingWire>('POST', `/api/v1/sessions/${id}/runtime`, {
         runtime_id: 'loop',
@@ -230,9 +148,6 @@ describe('server-v2 /api/v1 environment routes', () => {
 
       const after = await call<RuntimeBindingWire>('GET', `/api/v1/sessions/${id}/runtime`);
       expect(after.body.data.runtime_id).toBe('loop');
-
-      const binding = await call<EnvironmentBindingWire>('GET', `/api/v1/sessions/${id}/environment`);
-      expect(binding.body.data.environment_id).toBe('loop');
     }, 90_000);
 
     it('reports an unknown runtime id and an unknown session', async () => {

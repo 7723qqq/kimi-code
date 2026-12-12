@@ -9,6 +9,5 @@ Each call runs in a fresh shell: variables and `cd` do not persist, so pass `cwd
 ${BACKGROUND_GUIDANCE}
 
 - Use `&&` for commands that depend on each other. Issue independent read-only commands (separate `git show`, `ls`, or status checks) as parallel Bash calls in one response instead of chaining them or stitching their output with `echo` separators.
-- Avoid `..` paths outside the working directory, and do not modify files outside it unless explicitly instructed.
 - Do not use superuser privileges unless explicitly instructed. Run git-mutating commands such as `git commit`, `git push`, `git reset`, and `git rebase` only when the user asks for them.
 - Command availability depends on the host; run `which <command>` before relying on an uncommon one. For GitHub work (PRs, issues, CI runs, API queries), prefer the `gh` CLI when installed.

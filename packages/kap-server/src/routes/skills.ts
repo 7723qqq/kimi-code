@@ -13,6 +13,7 @@ import {
   IConfigService,
   IFileService,
   IFlagService,
+  IHostFileSystem,
   IPluginService,
   ISessionContext,
   ISessionIndex,
@@ -28,8 +29,11 @@ import {
   resumeSessionById,
   MERGE_ALL_AVAILABLE_SKILLS_SECTION,
   SKILL_SOURCE_PRIORITY,
+  SKILLS_SECTION,
+  SkillDisablePolicy,
   configuredRoots,
   projectRootsForDirs,
+  realpathOrSelf,
   sessionMediaOriginalsDir,
   userRoots,
   type ContentPart,
@@ -39,6 +43,7 @@ import {
   type ExtraSkillDirsConfig,
   type MergeAllAvailableSkillsConfig,
   IAgentProfileService,
+  type SkillsConfig,
 } from '@moonshot-ai/agent-core-v2';
 import { z } from 'zod';
 
@@ -61,17 +66,20 @@ import {
   activateSkillRequestSchema,
   activateSkillResultSchema,
   listSkillsResponseSchema,
+  type ActivateSkillRequest,
 } from '../protocol/rest-skill';
 import { workspaceIdParamSchema } from '../protocol/rest-workspace';
 import type { SkillDescriptor } from '../protocol/skill';
 import { ensureMainAgent as ensureMainAgentHandle } from '../transport/mainAgent';
 import { parseActionSuffix } from './action-suffix';
-import { sendEnvironmentError } from './environment';
+import { sendEnvironmentError } from '../lib/environmentError';
 import { reservePromptId, type PromptIdReservation } from './prompts';
 import {
   sendMappedError as sendSessionMappedError,
   sessionConflictErrors,
 } from './sessionErrors';
+import { holdSkillActivationForWorktree } from './worktreeHold';
+import { skillsForCheckout } from './checkoutSkillPaths';
 
 interface SkillsRouteHost {
   get(
@@ -207,6 +215,7 @@ export function registerSkillsRoutes(app: SkillsRouteHost, core: Scope): void {
         [ErrorCode.PROMPT_ID_CONFLICT]: {},
         [ErrorCode.ENVIRONMENT_NOT_FOUND]: {},
         [ErrorCode.ENVIRONMENT_UNAVAILABLE]: {},
+        [ErrorCode.WORKTREE_STATE_INVALID]: {},
         ...sessionConflictErrors,
       },
       description: 'Activate a skill in a session (REST analogue of the /<skill> slash command)',
@@ -237,103 +246,36 @@ export function registerSkillsRoutes(app: SkillsRouteHost, core: Scope): void {
         return;
       }
 
-      const activateOnce = async (): Promise<void> => {
-        const resolved = await resolveActivatedSession(core, session_id, req.id);
-        if ('envelope' in resolved) {
-          reply.send(resolved.envelope);
+      try {
+        const held = await holdSkillActivationForWorktree(
+          core,
+          session_id,
+          reservation.id,
+          parsed.id,
+          req.body,
+        );
+        if (held !== undefined) {
+          reservation.submit();
+          reply.send(okEnvelope(held, req.id));
           return;
         }
-
-        let preparedMedia: PromptMediaPreparation | undefined;
-        try {
-          const attachments = req.body.attachments ?? [];
-          const attachmentParts: ContentPart[] = [];
-          if (attachments.length > 0) {
-            if (contentHasPathRefs(attachments)) {
-              const mainAgent = await ensureMainAgentHandle(resolved.handle);
-              if (mainAgent.accessor.get(IAgentEnvironmentBindingService).current.environmentId !== 'local') {
-                throw new Error2(
-                  ErrorCodes.REQUEST_INVALID,
-                  'file attachments by server-local path require the local environment',
-                );
-              }
-            }
-            const catalog = resolved.handle.accessor.get(ISessionSkillCatalog);
-            await catalog.ready;
-            const skill = catalog.catalog.getSkill(parsed.id, req.body.path);
-            if (skill === undefined) {
-              throw new Error2(ErrorCodes.SKILL_NOT_FOUND, `Skill "${parsed.id}" was not found`);
-            }
-            if (!isUserActivatableSkillType(skill.metadata.type)) {
-              throw new Error2(
-                ErrorCodes.SKILL_TYPE_UNSUPPORTED,
-                `Skill "${skill.name}" cannot be activated by the user`,
-              );
-            }
-            await assertPromptFileRefs(attachments, core.accessor.get(IFileService));
-            await assertPromptPathRefs(attachments);
-            const resolvedSessionMedia = await resolvePromptSessionMediaRefs(
-              attachments,
-              resolved.handle.accessor.get(ISessionMediaStore),
-              core.accessor.get(IFileService),
-            );
-            const telemetry = core.accessor.get(ITelemetryService).withContext({ session_id });
-            const sessionDir = resolved.handle.accessor.get(ISessionContext).sessionDir;
-            const mainAgent = await ensureMainAgentHandle(resolved.handle);
-            const environmentMedia = environmentMediaTargets(
-              mainAgent.accessor.get(IAgentEnvironmentBindingService).current,
-              mainAgent.accessor.get(IAgentEnvironmentService),
-            );
-            try {
-              preparedMedia = await resolvePromptMediaFiles(
-                resolvedSessionMedia,
-                core.accessor.get(IFileService),
-                core.accessor.get(IBootstrapService).cacheDir,
-                {
-                  telemetry,
-                  providerType: mainAgent.accessor
-                    .get(IAgentProfileService)
-                    .getModelProviderType(),
-                  resolveOriginalsTarget: environmentMedia.resolveOriginalsTarget ?? (async () => ({
-                    dir: sessionMediaOriginalsDir(sessionDir),
-                  })),
-                  resolveAttachmentsTarget: environmentMedia.resolveAttachmentsTarget ?? (async () => ({
-                    dir: join(sessionDir, 'attachments'),
-                  })),
-                },
-              );
-            } finally {
-              environmentMedia.dispose();
-            }
-            attachmentParts.push(...contentToCoreParts(preparedMedia.content));
-          }
-          const mainAgent = await ensureMainAgentHandle(resolved.handle);
-          const promptAttachments =
-            preparedMedia !== undefined && preparedMedia.attachments.length > 0
-              ? preparedMedia.attachments
-              : undefined;
-          await mainAgent.accessor.get(IAgentSkillService).activate({
-            name: parsed.id,
-            path: req.body.path,
-            args: req.body.args,
-            promptId: reservation.id,
-            clientMetadata:
-              req.body.metadata === undefined ? undefined : [structuredClone(req.body.metadata)],
-            content: attachmentParts,
-            attachments: promptAttachments,
-          });
-          reservation.submit();
-          await preparedMedia?.discard();
-          preparedMedia = undefined;
-          requestLog(req)?.info({ session_id, skill_name: parsed.id }, 'skill activated');
-          reply.send(okEnvelope({ activated: true, skill_name: parsed.id }, req.id));
-        } catch (error) {
-          await preparedMedia?.discardStaged();
-          throw error;
-        }
-      };
-      try {
-        await reloadOnStale(core.accessor, session_id, activateOnce);
+        const response = await runSkillActivation(
+          core,
+          session_id,
+          parsed.id,
+          req.body,
+          reservation.id,
+          {
+            requestId: req.id,
+            onEnqueued: () => {
+              reservation?.submit();
+            },
+            onActivated: () => {
+              requestLog(req)?.info({ session_id, skill_name: parsed.id }, 'skill activated');
+            },
+          },
+        );
+        reply.send(okEnvelope(response, req.id));
       } catch (error) {
         sendMappedError(reply, req, error);
       } finally {
@@ -347,6 +289,122 @@ export function registerSkillsRoutes(app: SkillsRouteHost, core: Scope): void {
     activateSkillRoute.handler as Parameters<SkillsRouteHost['post']>[2],
   );
 }
+
+
+
+export async function runSkillActivation(
+  core: Scope,
+  session_id: string,
+  skillId: string,
+  request: ActivateSkillRequest,
+  promptId: string,
+  context: {
+    readonly requestId: string;
+    readonly onEnqueued?: () => void;
+    readonly onActivated?: () => void;
+  },
+): Promise<unknown> {
+  const [skill] = (await skillsForCheckout(core, session_id, [{ name: skillId, path: request.path }])) ?? [];
+  const body: ActivateSkillRequest =
+    skill?.path === request.path ? request : { ...request, path: skill?.path };
+  const activateOnce = async (): Promise<unknown> => {
+    const resolved = await resolveActivatedSession(core, session_id, context.requestId);
+    if ('envelope' in resolved) throw new Error2(ErrorCodes.SESSION_NOT_FOUND, resolved.envelope.msg);
+
+    let preparedMedia: PromptMediaPreparation | undefined;
+    try {
+      const attachments = body.attachments ?? [];
+      const attachmentParts: ContentPart[] = [];
+      if (attachments.length > 0) {
+        if (contentHasPathRefs(attachments)) {
+          const mainAgent = await ensureMainAgentHandle(resolved.handle);
+          if (mainAgent.accessor.get(IAgentEnvironmentBindingService).current.environmentId !== 'local') {
+            throw new Error2(
+              ErrorCodes.REQUEST_INVALID,
+              'file attachments by server-local path require the local environment',
+            );
+          }
+        }
+        const catalog = resolved.handle.accessor.get(ISessionSkillCatalog);
+        await catalog.ready;
+        const skill = catalog.catalog.getSkill(skillId, body.path);
+        if (skill === undefined) {
+          if (catalog.catalog.isDisabled(skillId, body.path)) {
+            throw new Error2(ErrorCodes.SKILL_NOT_FOUND, `Skill "${skillId}" is disabled`);
+          }
+          throw new Error2(ErrorCodes.SKILL_NOT_FOUND, `Skill "${skillId}" was not found`);
+        }
+        if (!isUserActivatableSkillType(skill.metadata.type)) {
+          throw new Error2(
+            ErrorCodes.SKILL_TYPE_UNSUPPORTED,
+            `Skill "${skill.name}" cannot be activated by the user`,
+          );
+        }
+        await assertPromptFileRefs(attachments, core.accessor.get(IFileService));
+        await assertPromptPathRefs(attachments);
+        const resolvedSessionMedia = await resolvePromptSessionMediaRefs(
+          attachments,
+          resolved.handle.accessor.get(ISessionMediaStore),
+          core.accessor.get(IFileService),
+        );
+        const telemetry = core.accessor.get(ITelemetryService).withContext({ session_id });
+        const sessionDir = resolved.handle.accessor.get(ISessionContext).sessionDir;
+        const mainAgent = await ensureMainAgentHandle(resolved.handle);
+        const environmentMedia = environmentMediaTargets(
+          mainAgent.accessor.get(IAgentEnvironmentBindingService).current,
+          mainAgent.accessor.get(IAgentEnvironmentService),
+        );
+        try {
+          preparedMedia = await resolvePromptMediaFiles(
+            resolvedSessionMedia,
+            core.accessor.get(IFileService),
+            core.accessor.get(IBootstrapService).cacheDir,
+            {
+              telemetry,
+              providerType: mainAgent.accessor
+                .get(IAgentProfileService)
+                .getModelProviderType(),
+              resolveOriginalsTarget: environmentMedia.resolveOriginalsTarget ?? (async () => ({
+                dir: sessionMediaOriginalsDir(sessionDir),
+              })),
+              resolveAttachmentsTarget: environmentMedia.resolveAttachmentsTarget ?? (async () => ({
+                dir: join(sessionDir, 'attachments'),
+              })),
+            },
+          );
+        } finally {
+          environmentMedia.dispose();
+        }
+        attachmentParts.push(...contentToCoreParts(preparedMedia.content));
+      }
+      const mainAgent = await ensureMainAgentHandle(resolved.handle);
+      const promptAttachments =
+        preparedMedia !== undefined && preparedMedia.attachments.length > 0
+          ? preparedMedia.attachments
+          : undefined;
+      await mainAgent.accessor.get(IAgentSkillService).activate({
+        name: skillId,
+        path: body.path,
+        args: body.args,
+        promptId: promptId,
+        clientMetadata:
+          body.metadata === undefined ? undefined : [structuredClone(body.metadata)],
+        content: attachmentParts,
+        attachments: promptAttachments,
+      });
+      context.onEnqueued?.();
+      await preparedMedia?.discard();
+      preparedMedia = undefined;
+      context.onActivated?.();
+      return { activated: true, skill_name: skillId };
+    } catch (error) {
+      await preparedMedia?.discardStaged();
+      throw error;
+    }
+  };
+  return reloadOnStale(core.accessor, session_id, activateOnce);
+}
+
 
 async function listWorkspaceSkillsForRoots(
   core: Scope,
@@ -388,7 +446,6 @@ async function listWorkspaceSkillsForRoots(
     discovery.discover(pluginRootList),
   ]);
 
-  const catalog = new InMemorySkillCatalog();
   const builtinSkills = visibleBuiltinSkills(builtinProductSkillsEnabled(config), flags);
   const ordered = [
     {
@@ -402,10 +459,19 @@ async function listWorkspaceSkillsForRoots(
     { skills: explicit.skills, variants: explicit.variants, priority: SKILL_SOURCE_PRIORITY.user },
     { skills: project.skills, variants: project.variants, priority: SKILL_SOURCE_PRIORITY.workspace },
   ].toSorted((a, b) => a.priority - b.priority);
-  for (const { skills, variants } of ordered) {
-    for (const skill of skills) catalog.register(skill, { replace: true });
-    catalog.registerVariants(variants, { replace: true });
-  }
+  const knownPaths = ordered.flatMap((group) => [
+    ...group.skills.map((skill) => skill.path),
+    ...(group.variants ?? []).map((skill) => skill.path),
+  ]);
+  const hostFs = core.accessor.get(IHostFileSystem);
+  const catalog = new InMemorySkillCatalog(
+    await SkillDisablePolicy.create(
+      config.get<SkillsConfig>(SKILLS_SECTION),
+      (path) => realpathOrSelf(hostFs, path),
+      knownPaths,
+    ),
+  );
+  for (const group of ordered) catalog.applyContribution(group);
   return catalog.listSkills();
 }
 

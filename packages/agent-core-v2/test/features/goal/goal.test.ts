@@ -35,7 +35,7 @@ import { ErrorCodes, Error2, errorInfo, toKimiErrorPayload } from '#/errors';
 import { GoalErrors } from '#/features/goal/errors';
 import { IGoalDeadlineScheduler } from '#/features/goal/goalDeadlineScheduler';
 import { GoalUpdate, GoalUpdated } from '#/features/goal/goalOps';
-import { AgentGoalService, IAgentGoalService } from '#/features/goal/goalService';
+import { AgentGoalService, buildContinuationPrompt, IAgentGoalService } from '#/features/goal/goalService';
 import { IAgentGoalJudgeService, type JudgeVerdict } from '#/agent/goal/judge/goalJudgeService';
 import { UpdateGoalToolInputSchema } from '#/features/goal/tools/update-goal/update-goal';
 import { IAgentSwarmService } from '#/features/swarm/agent/swarm';
@@ -76,7 +76,7 @@ import {
   type TestAgentServiceOverride,
   wireRecordPersistenceServices,
 } from '../../harness';
-import { stubAgentSwarm, stubGoalJudgeDynamic } from './stubs';
+import { stubAgentSwarm, stubGoalJudge, stubGoalJudgeDynamic } from './stubs';
 
 const judgeVerdicts: JudgeVerdict[] = [];
 
@@ -320,7 +320,7 @@ describe('AgentGoalService', () => {
   let events: GoalUpdated[];
   let telemetry: TelemetryRecord[];
 
-  beforeEach(() => {
+  beforeEach(async () => {
     judgeVerdicts.length = 0;
     const persistence = new InMemoryWireRecordPersistence();
     telemetry = [];
@@ -329,6 +329,7 @@ describe('AgentGoalService', () => {
       wireRecordPersistenceServices(persistence),
       telemetryServices(recordingTelemetry(telemetry)),
     );
+    await ctx.open();
     context = ctx.get(IAgentContextMemoryService);
     goals = ctx.get(IAgentGoalService);
     records = persistence.records;
@@ -993,6 +994,7 @@ describe('AgentGoalService core workflow hooks', () => {
       agentService(IAgentLoopService, loopService),
       permissionModeServices('auto'),
     );
+    await ctx.open();
     context = ctx.get(IAgentContextMemoryService);
     goals = ctx.get(IAgentGoalService);
     toolExecutor = ctx.get(IAgentToolExecutorService);
@@ -1635,7 +1637,7 @@ describe('AgentGoalService core workflow hooks', () => {
       status: 'active',
       turnsUsed: 1,
     });
-    expect(loopService.launches).toHaveLength(1);
+    await waitForAssertion(() => expect(loopService.launches).toHaveLength(1));
     expect(loopService.drainNextBatch(context)).toBeDefined();
     expect(context.get().at(-1)?.origin).toEqual({
       kind: 'system_trigger',
@@ -1991,7 +1993,7 @@ describe('AgentGoalService core workflow hooks', () => {
     endTurn(eventBus, turn, { reason: 'failed', error: createMaxStepsExceededError(1) });
 
     expect(goals.getGoal().goal).toMatchObject({ status: 'active', turnsUsed: 1 });
-    expect(loopService.launches).toHaveLength(1);
+    await waitForAssertion(() => expect(loopService.launches).toHaveLength(1));
     expect(loopService.drainNextBatch(context)).toBeDefined();
     expect(context.get().at(-1)?.origin).toEqual({
       kind: 'system_trigger',
@@ -2092,6 +2094,7 @@ describe('AgentGoalService API boundary', () => {
       'pauseGoal',
       'pauseOnInterrupt',
       'recordTokenUsage',
+      'reportJudgePhase',
       'resumeGoal',
       'setBudgetLimits',
     ]);
@@ -2101,7 +2104,7 @@ describe('AgentGoalService API boundary', () => {
 describe('AgentGoalService agent eligibility', () => {
   let ctx: TestAgentContext;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     ctx = createTestAgent(
       agentService(IAgentScopeContext, {
         _serviceBrand: undefined,
@@ -2111,6 +2114,7 @@ describe('AgentGoalService agent eligibility', () => {
           subKey === undefined ? 'test/agents/sub-1' : `test/agents/sub-1/${subKey}`,
       }),
     );
+    await ctx.open();
   });
 
   afterEach(async () => {
@@ -2695,7 +2699,12 @@ describe('AgentGoalService mid-turn budget stop', () => {
 
 describe('AgentGoalService goal outcome tool result flow', () => {
   it('lets an automatic continuation explain the blocker after UpdateGoal blocks the goal', async () => {
-    const ctx = createTestAgent();
+    const ctx = createTestAgent(
+      agentService(
+        IAgentGoalJudgeService,
+        stubGoalJudge({ ok: false, impossible: true, reason: 'credentials unavailable' }),
+      ),
+    );
     try {
       ctx.configure({ tools: ['UpdateGoal'] });
       await ctx.restorePersisted();
@@ -3260,5 +3269,73 @@ describe('AgentGoalService WaitFor flag', () => {
     } finally {
       await ctx.dispose();
     }
+  });
+
+  it('injects a strategy-shift directive after consecutive identical judge rejections', async () => {
+    judgeVerdicts.length = 0;
+    judgeVerdicts.push(
+      { ok: false, reason: 'auth test still fails on missing token' },
+      { ok: false, reason: 'auth test still fails on missing token' },
+      { ok: true, reason: 'all tests pass' },
+    );
+    const ctx = createTestAgent();
+    try {
+      ctx.configure();
+      await ctx.restorePersisted();
+      await ctx.rpc.createGoal({
+        objective: 'fix auth',
+        completionCriterion: 'auth test passes',
+      });
+
+      ctx.mockNextResponse({ type: 'text', text: 'first attempt' });
+      ctx.mockNextResponse({ type: 'text', text: 'second attempt' });
+      ctx.mockNextResponse({ type: 'text', text: 'third attempt' });
+
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'start' }] });
+      await waitForAssertion(() => expect(ctx.llmCalls).toHaveLength(3));
+      await waitForAssertion(async () => {
+        expect((await ctx.rpc.getGoal({})).goal).toBeNull();
+      });
+
+      const secondHistory = JSON.stringify(ctx.llmCalls[1]?.history);
+      const thirdHistory = JSON.stringify(ctx.llmCalls[2]?.history);
+      expect(secondHistory).not.toContain('Repeated check failure');
+      expect(thirdHistory).toContain('Repeated check failure (2 consecutive turns for the same reason)');
+      expect(thirdHistory).toContain('materially different fix or verification strategy');
+    } finally {
+      judgeVerdicts.length = 0;
+      await ctx.dispose();
+    }
+  });
+
+  it('builds strategy-shift and step-cap directives in buildContinuationPrompt', () => {
+    const state = {
+      goalId: 'g1',
+      objective: 'fix auth',
+      completionCriterion: 'auth tests pass',
+      status: 'active' as const,
+      turnsUsed: 3,
+      tokensUsed: 1000,
+      inputTokensUsed: 500,
+      outputTokensUsed: 500,
+      wallClockMs: 1000,
+      budgetLimits: {},
+      createdAt: 0,
+      updatedAt: 0,
+    };
+
+    const repeated = buildContinuationPrompt(state, false, 'test failed', {
+      consecutiveJudgeRejections: 2,
+      consecutiveStepCaps: 0,
+    });
+    expect(repeated).toContain('Repeated check failure (2 consecutive turns for the same reason)');
+    expect(repeated).toContain('diagnose the root cause and revise your hypothesis');
+
+    const capped = buildContinuationPrompt(state, true, undefined, {
+      consecutiveJudgeRejections: 0,
+      consecutiveStepCaps: 3,
+    });
+    expect(capped).toContain('Multiple consecutive turns hit the per-turn step limit (3 in a row)');
+    expect(capped).toContain('narrow the current slice to one verifiable milestone');
   });
 });

@@ -36,6 +36,7 @@ export interface CompactionApplyInput {
   readonly attemptSummaryOutputTokens?: number;
   readonly attemptUsage: TokenUsage | null;
   readonly originalHistory: readonly ContextMessage[];
+  readonly safeHistory?: readonly ContextMessage[];
   readonly nonHistoryStateBefore: string;
   readonly tokensBefore: number;
   readonly droppedCount: number;
@@ -59,7 +60,7 @@ export async function applyCompactionRound(
   signal: AbortSignal,
   cancel: () => never,
 ): Promise<CompactionApplyResult> {
-  if (!historySafeToCompact(deps.context.get(), input.originalHistory)) cancel();
+  if (!historySafeToCompact(deps.context.get(), input.safeHistory ?? input.originalHistory)) cancel();
   if (nonHistoryStateFingerprint(deps) !== input.nonHistoryStateBefore) cancel();
   const boundedSummary = boundCompactionSummary(
     input.attemptSummary,

@@ -9,7 +9,7 @@ import {
 describe('spec format', () => {
   it('reads the top-level format and defaults to legacy', () => {
     expect(specFormatFromRequirements('Spec-Format: ledger-v1\n\n# Spec')).toBe('ledger-v1');
-    expect(specFormatFromRequirements('# Spec\n\nSpec-Format: ledger-v1')).toBe('legacy');
+    expect(specFormatFromRequirements('# Spec\n\nSpec-Format: ledger-v1')).toBe('ledger-v1');
     expect(specFormatFromRequirements('# Spec')).toBe('legacy');
   });
 

@@ -32,6 +32,8 @@ export interface SpecVerifierCommandDecision {
   readonly reason?: string;
 }
 
+const SHELL_METACHARACTERS = /[;|&$`()<>\n\r]/;
+
 export function isSpecVerifierCommandAllowed(
   command: string,
   workspace: string,
@@ -41,14 +43,23 @@ export function isSpecVerifierCommandAllowed(
   for (const pattern of REJECTED) {
     if (pattern.test(trimmed)) return { allowed: false, reason: 'command contains a forbidden operation' };
   }
+  if (/(^|\s)--output(?=^|\s|=)/.test(trimmed)) {
+    return { allowed: false, reason: 'command contains a forbidden operation' };
+  }
   const cd = /^cd\s+(\S+)\s*&&\s*(.+)$/.exec(trimmed);
   if (cd !== null) {
     const target = cd[1] ?? '';
     const rest = cd[2] ?? '';
+    if (SHELL_METACHARACTERS.test(target)) {
+      return { allowed: false, reason: 'command contains shell metacharacters' };
+    }
     if (isAbsoluteOutside(target, workspace)) {
       return { allowed: false, reason: 'cd target is outside the workspace' };
     }
     return isSpecVerifierCommandAllowed(rest, workspace);
+  }
+  if (SHELL_METACHARACTERS.test(trimmed)) {
+    return { allowed: false, reason: 'command contains shell metacharacters' };
   }
   if (!ALLOWED_PREFIXES.some((prefix) => trimmed === prefix || trimmed.startsWith(`${prefix} `))) {
     return { allowed: false, reason: 'command is not on the verifier allowlist' };

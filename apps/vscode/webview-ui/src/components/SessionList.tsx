@@ -31,10 +31,10 @@ function formatRelativeDate(timestamp: number): string {
   const m = Math.floor(diff / 60000);
   const h = Math.floor(diff / 3600000);
   const d = Math.floor(diff / 86400000);
-  if (m < 1) return 'Just now';
-  if (m < 60) return `${m}m ago`;
-  if (h < 24) return `${h}h ago`;
-  if (d < 7) return `${d}d ago`;
+  if (m < 1) return t('sessionList.justNow');
+  if (m < 60) return t('sessionList.minutesAgo', { count: m });
+  if (h < 24) return t('sessionList.hoursAgo', { count: h });
+  if (d < 7) return t('sessionList.daysAgo', { count: d });
   return new Date(timestamp).toLocaleDateString();
 }
 
@@ -99,7 +99,7 @@ function SessionItem({ session, isSelected, onSelect, onDelete, dirLabel }: Sess
                 }}
               >
                 <IconTrash className="size-3.5 mr-2" />
-                Delete
+                {t('common.delete')}
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -172,7 +172,9 @@ export function SessionList({ onClose }: SessionListProps) {
     } catch (error) {
       console.error('[SessionList] Failed to load session:', error);
       toast.error(
-        `Unable to open the conversation: ${error instanceof Error ? error.message : String(error)}`,
+        t('sessionList.unableToOpen', {
+          detail: error instanceof Error ? error.message : String(error),
+        }),
       );
     }
   };
@@ -201,7 +203,9 @@ export function SessionList({ onClose }: SessionListProps) {
     } catch (error) {
       console.error('[SessionList] Failed to delete session:', error);
       toast.error(
-        `Unable to delete the conversation: ${error instanceof Error ? error.message : String(error)}`,
+        t('sessionList.unableToDelete', {
+          detail: error instanceof Error ? error.message : String(error),
+        }),
       );
     } finally {
       setIsDeleting(false);
@@ -216,7 +220,7 @@ export function SessionList({ onClose }: SessionListProps) {
           <div className="relative">
             <IconSearch className="absolute left-2.5 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground" />
             <Input
-              placeholder="Search conversations…"
+              placeholder={t('sessionList.searchPlaceholder')}
               value={searchQuery}
               onChange={(e) => {
                 setSearchQuery(e.target.value);
@@ -228,10 +232,10 @@ export function SessionList({ onClose }: SessionListProps) {
         <div className="overflow-y-auto flex-1 min-h-0">
           <div className="p-1.5 space-y-1">
             {loading ? (
-              <div className="px-3 py-8 text-center text-xs text-muted-foreground">Loading…</div>
+              <div className="px-3 py-8 text-center text-xs text-muted-foreground">{t('common.loading')}</div>
             ) : filteredSessions.length === 0 ? (
               <div className="px-3 py-8 text-center text-xs text-muted-foreground">
-                {searchQuery ? 'No conversations found' : 'No conversations yet'}
+                {searchQuery ? t('sessionList.noConversationsFound') : t('sessionList.noConversationsYet')}
               </div>
             ) : (
               filteredSessions.map((session) => (
@@ -257,8 +261,8 @@ export function SessionList({ onClose }: SessionListProps) {
         open={deleteTarget !== null}
         onOpenChange={(open) => !open && setDeleteTarget(null)}
         title={t('sessionList.deleteConversation')}
-        description="This will permanently delete this conversation. This action cannot be undone."
-        confirmLabel="Delete"
+        description={t('sessionList.deleteBody')}
+        confirmLabel={t('common.delete')}
         onConfirm={() => {
           void handleDelete();
         }}
@@ -271,8 +275,8 @@ export function SessionList({ onClose }: SessionListProps) {
         open={pendingSession !== null}
         onOpenChange={(open) => !open && setPendingSession(null)}
         title={t('sessionList.switchConversation')}
-        description="The current conversation is still generating a response. Switching will truncate the output. Are you sure you want to continue?"
-        confirmLabel="Switch"
+        description={t('sessionList.switchBody')}
+        confirmLabel={t('sessionList.switchAction')}
         onConfirm={() => {
           void handleConfirmSwitch();
         }}

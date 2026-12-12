@@ -64,8 +64,13 @@ export type ParsedGoalCommand =
       readonly kind: 'create';
       readonly objective: string;
       readonly replace: boolean;
+      readonly completionCriterion?: string;
     }
-  | { readonly kind: 'next-add'; readonly objective: string }
+  | {
+      readonly kind: 'next-add';
+      readonly objective: string;
+      readonly completionCriterion?: string;
+    }
   | { readonly kind: 'next-manage' }
   | {
       readonly kind: 'error';
@@ -83,17 +88,21 @@ const CONTROL_SUBCOMMANDS = new Set(['pause', 'resume', 'cancel']);
  * token; use `/goal -- <objective>` to start a goal whose text begins with one
  * of those words. (`cancel` is the single discard action — it removes the
  * current goal.) Stop conditions are expressed in the objective in natural
- * language (e.g. "…or stop after 20 turns"); the model honors them when it
- * self-audits each turn and reports `complete`/`blocked` via UpdateGoal.
+ * language (e.g. "…or stop after 20 turns"); a trailing `--done <criterion>`
+ * clause supplies the completion criterion explicitly. The independent judge
+ * evaluates the criterion (or the objective when none was supplied) after
+ * every goal turn and gates `complete`/`blocked` submissions.
  */
 export function parseGoalCommand(rawArgs: string): ParsedGoalCommand {
-  const args = rawArgs.trim();
+  const split = splitCompletionCriterionClause(rawArgs.trim());
+  if ('kind' in split) return split;
+  const args = split.objectiveArgs;
   if (args.length === 0 || args === 'status') return { kind: 'status' };
 
   const tokens = args.split(/\s+/);
   const first = tokens[0];
   if (first === 'next') {
-    return parseNextGoalCommand(tokens);
+    return parseNextGoalCommand(tokens, split.completionCriterion);
   }
   if (first !== undefined && CONTROL_SUBCOMMANDS.has(first) && tokens.length === 1) {
     return { kind: first as 'pause' | 'resume' | 'cancel' };
@@ -128,7 +137,52 @@ export function parseGoalCommand(rawArgs: string): ParsedGoalCommand {
       message: t('tui.statusMessages.objectiveTooLong', { max: MAX_GOAL_OBJECTIVE_LENGTH }),
     };
   }
-  return { kind: 'create', objective, replace };
+  return {
+    kind: 'create',
+    objective,
+    replace,
+    ...(split.completionCriterion !== undefined
+      ? { completionCriterion: split.completionCriterion }
+      : {}),
+  };
+}
+
+const COMPLETION_CRITERION_CLAUSE = ' --done ';
+
+function splitCompletionCriterionClause(
+  args: string,
+):
+  | ParsedGoalCommand
+  | { readonly objectiveArgs: string; readonly completionCriterion?: string } {
+  const at = args.indexOf(COMPLETION_CRITERION_CLAUSE);
+  if (at >= 0) {
+    const completionCriterion = args.slice(at + COMPLETION_CRITERION_CLAUSE.length).trim();
+    if (completionCriterion.length === 0) {
+      return {
+        kind: 'error',
+        severity: 'hint',
+        message: t('tui.statusMessages.completionCriterionEmpty'),
+      };
+    }
+    if (completionCriterion.length > MAX_GOAL_OBJECTIVE_LENGTH) {
+      return {
+        kind: 'error',
+        restoreInput: true,
+        message: t('tui.statusMessages.completionCriterionTooLong', {
+          max: MAX_GOAL_OBJECTIVE_LENGTH,
+        }),
+      };
+    }
+    return { objectiveArgs: args.slice(0, at).trim(), completionCriterion };
+  }
+  if (args.endsWith(' --done')) {
+    return {
+      kind: 'error',
+      severity: 'hint',
+      message: t('tui.statusMessages.completionCriterionEmpty'),
+    };
+  }
+  return { objectiveArgs: args };
 }
 
 export async function handleGoalCommand(host: SlashCommandHost, args: string): Promise<void> {
@@ -170,7 +224,10 @@ export async function handleGoalCommand(host: SlashCommandHost, args: string): P
   }
 }
 
-function parseNextGoalCommand(tokens: readonly string[]): ParsedGoalCommand {
+function parseNextGoalCommand(
+  tokens: readonly string[],
+  completionCriterion?: string,
+): ParsedGoalCommand {
   if (tokens.length === 2 && tokens[1] === 'manage') return { kind: 'next-manage' };
   let index = 1;
   if (tokens[index] === '--') index += 1;
@@ -189,7 +246,11 @@ function parseNextGoalCommand(tokens: readonly string[]): ParsedGoalCommand {
       message: t('tui.statusMessages.objectiveTooLong', { max: MAX_GOAL_OBJECTIVE_LENGTH }),
     };
   }
-  return { kind: 'next-add', objective };
+  return {
+    kind: 'next-add',
+    objective,
+    ...(completionCriterion !== undefined ? { completionCriterion } : {}),
+  };
 }
 
 async function queueNextGoal(
@@ -212,14 +273,26 @@ async function queueNextGoal(
     host.showStatus(t('tui.statusMessages.startingNow'));
     await createGoal(
       host,
-      { kind: 'create', objective: parsed.objective, replace: false },
+      {
+        kind: 'create',
+        objective: parsed.objective,
+        replace: false,
+        ...(parsed.completionCriterion !== undefined
+          ? { completionCriterion: parsed.completionCriterion }
+          : {}),
+      },
       `next ${parsed.objective}`,
     );
     return;
   }
 
   try {
-    await appendGoalQueueItem(session, { objective: parsed.objective });
+    await appendGoalQueueItem(session, {
+      objective: parsed.objective,
+      ...(parsed.completionCriterion !== undefined
+        ? { completionCriterion: parsed.completionCriterion }
+        : {}),
+    });
   } catch (error) {
     host.showError(formatErrorMessage(error));
     return;
@@ -347,6 +420,9 @@ async function handleGoalQueueEditResult(
   await updateGoalQueueItem(host.requireSession(), {
     goalId: result.goalId,
     objective: result.objective,
+    ...(result.completionCriterion !== undefined
+      ? { completionCriterion: result.completionCriterion }
+      : {}),
   });
   host.track('goal_queue_update');
   await showGoalQueueManager(host, result.goalId);
@@ -456,6 +532,9 @@ async function startGoal(
     await host.requireSession().createGoal({
       objective: parsed.objective,
       replace: parsed.replace,
+      ...(parsed.completionCriterion !== undefined
+        ? { completionCriterion: parsed.completionCriterion }
+        : {}),
     });
   } catch (error) {
     if (
@@ -606,7 +685,15 @@ export function goalObjectiveLengthWarning(text: string): string | undefined {
  * command that carries no objective.
  */
 function extractGoalObjective(rawArgs: string): string | undefined {
-  const args = rawArgs.trim();
+  const trimmed = rawArgs.trim();
+  const doneAt = trimmed.indexOf(COMPLETION_CRITERION_CLAUSE);
+  const args = (
+    doneAt >= 0
+      ? trimmed.slice(0, doneAt)
+      : trimmed.endsWith(' --done')
+        ? trimmed.slice(0, -' --done'.length)
+        : trimmed
+  ).trim();
   if (args.length === 0 || args === 'status') return undefined;
   const tokens = args.split(/\s+/);
   const first = tokens[0];

@@ -6,4 +6,3 @@ Call this once for the candidate you were given, with the `evaluationId` from th
 - `attach` sends the message to the existing ticket named in `ticketId`. Use it only when the message points at that ticket explicitly; the ticket must be listed in the candidate.
 - `ignore` declines the candidate. `unavailable` means the candidate could not be read; use it instead of guessing.
 
-You only classify. Do not plan the implementation, do not name files, and do not decide how the work is done; those decisions belong to the worker that receives the ticket. Do not wait for a person and do not ask questions: answer the candidate, then end the turn.

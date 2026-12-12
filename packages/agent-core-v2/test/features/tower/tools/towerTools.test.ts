@@ -97,6 +97,7 @@ let currentAgentId: string;
 let currentSessionId: string;
 let liveSessionIds: string[];
 let liveAgentTaskIds: string[];
+let executorHandlersEnabled: boolean;
 let towerBudget: number;
 let currentPermissionMode: PermissionMode;
 let nonInteractive: boolean;
@@ -115,6 +116,7 @@ beforeEach(async () => {
   currentAgentId = 'main';
   liveSessionIds = [];
   liveAgentTaskIds = [];
+  executorHandlersEnabled = true;
   towerBudget = 2;
   currentPermissionMode = 'manual';
   nonInteractive = false;
@@ -196,9 +198,11 @@ beforeEach(async () => {
       });
       reg.defineInstance(IAgentToolExecutorService, {
         handlers: () =>
-          liveAgentTaskIds.map((agentId) => ({
-            snapshot: () => ({ fields: { task: { kind: 'agent', agentId } } }),
-          })),
+          executorHandlersEnabled
+            ? liveAgentTaskIds.map((agentId) => ({
+                snapshot: () => ({ fields: { task: { kind: 'agent', agentId } } }),
+              }))
+            : [],
       } as unknown as IAgentToolExecutorService);
       reg.definePartialInstance(IAgentLifecycleService, {
         handleOf: ((agentId: string) => {
@@ -624,6 +628,37 @@ describe('TowerTeardownTool', () => {
     expect(result.isError).toBeFalsy();
     expect(result.output).toContain(`kept .tower/worktrees/${mission.worktree} (excluded)`);
     expect((await stat(join(repo, '.tower/worktrees', mission.worktree))).isDirectory()).toBe(true);
+
+    const backslashResult = await run(ix.get(ITowerTeardownTool), {
+      exclude: [`.tower\\worktrees\\${mission.worktree}\\`],
+    });
+    expect(backslashResult.isError).toBeFalsy();
+    expect(backslashResult.output).toContain(`kept .tower/worktrees/${mission.worktree} (excluded)`);
+  });
+
+  it('keeps worktrees for detached tasks in IAgentTaskService even when IAgentToolExecutorService handlers are empty', async () => {
+    await initViaTool();
+    await run(ix.get(ITowerPlanTool), {
+      missions: [{ title: 'Build engine', scope: ['src/engine/**'] }],
+    });
+    const store = new TowerStore(repo);
+    const state = await store.load();
+    const mission = state.missions[0]!;
+    await store.addWorktree(mission.worktree, mission.branch, state.base);
+    await store.registerAgent({
+      name: 'w1',
+      kind: 'worker',
+      agentId: 'agent-w1',
+      worktree: mission.worktree,
+      spawnedAt: new Date().toISOString(),
+    });
+    liveAgentTaskIds.push('agent-w1');
+    executorHandlersEnabled = false;
+
+    const result = await run(ix.get(ITowerTeardownTool), { force: true });
+
+    expect(result.isError).toBeFalsy();
+    expect(result.output).toContain(`kept .tower/worktrees/${mission.worktree} (live agent: w1)`);
   });
 });
 
@@ -1935,6 +1970,24 @@ describe('TowerMergeTool', () => {
       'Continue with the remaining missions in Dependency Flow order',
     );
     expect(result.output).not.toContain('ready for TowerTeardown');
+  });
+
+  it('blocks merge for detached tasks in IAgentTaskService even when IAgentToolExecutorService handlers are empty', async () => {
+    const store = await setupMergeableBranch();
+    await store.registerAgent({
+      name: 'w1',
+      kind: 'worker',
+      agentId: 'agent-w1',
+      missionId: 'M1',
+      spawnedAt: new Date().toISOString(),
+    });
+    liveAgentTaskIds.push('agent-w1');
+    executorHandlersEnabled = false;
+
+    const result = await run(ix.get(ITowerMergeTool), { branch: 'feat/build-engine' });
+
+    expect(result.isError).toBe(true);
+    expect(result.output).toContain('mid-turn');
   });
 
   it('waits for artifact acceptance and reacceptance before reporting a real merge', async () => {

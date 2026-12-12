@@ -62,4 +62,14 @@ describe('tower bash guard', () => {
   it('does not veto an unrecognized option without a later -c', () => {
     expect(analyze('bash --version && rm -rf build')).toBeUndefined();
   });
+
+  it('vetoes attached git -C and --work-tree / --git-dir bypasses targeting the main checkout', () => {
+    const worktree = '/repo/.tower/worktrees/m1';
+    expect(analyze('git -C/repo reset --hard', worktree)).toBeDefined();
+    expect(analyze('git -C../.. clean -fdx', worktree)).toBeDefined();
+    expect(analyze('git --work-tree /repo reset --hard', worktree)).toBeDefined();
+    expect(analyze('git --work-tree=/repo clean -fdx', worktree)).toBeDefined();
+    expect(analyze('git --git-dir /repo/.git reset --hard', worktree)).toBeDefined();
+    expect(analyze('git --git-dir=/repo/.git/worktrees/m1 reset --hard', worktree)).toBeUndefined();
+  });
 });

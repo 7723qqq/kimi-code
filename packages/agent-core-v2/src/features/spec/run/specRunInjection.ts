@@ -28,6 +28,7 @@ export class SpecRunInjection extends Service {
         const data = await this.spec.status();
         if (data === null) return;
         const variant = runReminderVariant(injectedAt, this.context.get());
+        if (variant === null) return;
         const body = variant === 'full' ? RUN_FULL_REMINDER : RUN_SPARSE_REMINDER;
         return `${body}\n\nSpec directory: ${data.dir}`;
       }),
@@ -38,7 +39,7 @@ export class SpecRunInjection extends Service {
 function runReminderVariant(
   injectedAt: number | null,
   history: readonly ContextMessage[],
-): 'full' | 'sparse' {
+): 'full' | 'sparse' | null {
   if (injectedAt === null) return 'full';
   let assistantTurnsSince = 0;
   for (let i = injectedAt + 1; i < history.length; i++) {
@@ -52,5 +53,5 @@ function runReminderVariant(
   }
   if (assistantTurnsSince >= RUN_FULL_REFRESH_TURNS) return 'full';
   if (assistantTurnsSince >= RUN_DEDUP_MIN_TURNS) return 'sparse';
-  return 'sparse';
+  return null;
 }

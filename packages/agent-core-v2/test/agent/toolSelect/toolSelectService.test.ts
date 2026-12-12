@@ -46,6 +46,8 @@ import {
   LOADABLE_TOOLS_VARIANT,
   RETRIEVED_TOOLS_VARIANT,
 } from '#/agent/toolSelect/dynamicTools';
+import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
+import { toActiveToolDescriptions } from '#/agent/toolActivation/toolActivationService';
 import { IAgentToolSelectService, SELECT_TOOLS_TOOL_NAME } from '#/agent/toolSelect/toolSelect';
 import {
   ToolSelectInitialized,
@@ -252,8 +254,8 @@ class FakeLoopService {
   readonly _serviceBrand = undefined;
 
   get requester(): never { return undefined as never; }
-  async start(_t?: readonly unknown[]): Promise<void> {}
-  readonly started = false;
+  async ready(): Promise<void> {}
+  beforeStart(): IDisposable { return toDisposable(() => {}); }
   readonly hasPersistedState = false;
   baselineTools(): never[] { return []; }
   update(_c: unknown): void {}
@@ -446,7 +448,6 @@ function registerSharedServices(
   reg.defineInstance(IWireService, stubWire());
   reg.defineInstance(IEventDispatcher, {
     _serviceBrand: undefined,
-    hooks: { onDidRestore: new OrderedHookSlot() },
     dispatch: async (event: Event2) => {
       eventBus.publish(event);
       if (!(event instanceof ToolSelectInitialized) && !(event instanceof ToolSelectToolsChanged)) {
@@ -491,6 +492,15 @@ function createHarness(): Harness {
     strict: true,
   });
   mountAnnouncements(ix);
+  ix.stub(IAgentToolActivationService, {
+    _serviceBrand: undefined,
+    activate: async () => {},
+    activeToolDescriptions: () =>
+      toActiveToolDescriptions(
+        ix.get(IAgentStateService).get(toolSelectKey).initial ?? ix.get(IAgentToolRegistryService).list(),
+        ix.get(IAgentToolPolicyService),
+      ),
+  });
   return {
     ix,
     sut: ix.get(IAgentToolSelectService),
@@ -1165,7 +1175,7 @@ describe('AgentToolSelectService view shaping (gate open)', () => {
     const encodeHistory = async (harness: Harness) => {
       const resolved = await resolveWith(harness, {
         messages: harness.contextMemory.get(),
-        tools: harness.sut.initialTools(),
+        tools: harness.ix.get(IAgentToolActivationService).activeToolDescriptions(),
         capabilities,
       });
       return kimiOpenAIProtocol.encode({
@@ -2427,7 +2437,7 @@ describe('AgentToolSelectService loadable-tools announcements', () => {
     });
   });
 
-  it('keeps only the latest retrieved-tools block in request history', () => {
+  it('preserves earlier retrieved-tools blocks in request history to keep the prompt cache prefix append-only', () => {
     const h = createHarness();
     const retrieved = (text: string): ContextMessage => ({
       role: 'system',
@@ -2443,8 +2453,11 @@ describe('AgentToolSelectService loadable-tools announcements', () => {
         entry.origin?.kind === 'injection' && entry.origin.variant === RETRIEVED_TOOLS_VARIANT,
     );
 
-    expect(blocks).toHaveLength(1);
-    expect(blocks[0]?.content[0]).toEqual({ type: 'text', text: 'latest' });
+    expect(blocks).toHaveLength(2);
+    expect(blocks.map((entry) => entry.content[0])).toEqual([
+      { type: 'text', text: 'old' },
+      { type: 'text', text: 'latest' },
+    ]);
   });
 
   it('announces an initially empty set once, including across turns', async () => {

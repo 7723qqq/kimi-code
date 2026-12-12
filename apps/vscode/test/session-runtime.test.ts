@@ -6,6 +6,9 @@
  */
 
 import { describe, expect, it, mock } from 'bun:test';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import type {
   ApprovalHandler,
@@ -21,7 +24,14 @@ import type {
 } from '@moonshot-ai/kimi-code-sdk';
 
 import { Events } from '../shared/bridge';
-import { runHostSlashCommand } from '../src/handlers/slash-command';
+import {
+  parseGoalControlCommand,
+  parseGoalCreateCommand,
+  parseGoalNextCommand,
+  parseHostSlashCommand,
+  runHostSlashCommand,
+} from '../src/handlers/slash-command';
+import { appendGoalQueueItem, readGoalQueue } from '../src/runtime/goal-queue';
 import type { HandlerContext } from '../src/handlers/types';
 import type { LegacyApprovalFlags } from '../src/runtime/legacy-approval';
 import { SessionRuntime } from '../src/runtime/session-runtime';
@@ -42,6 +52,9 @@ interface FakeSessionBoundary {
   readonly session: Session;
   readonly promptInputs: Array<string | PromptInput>;
   readonly steerInputs: Array<string | PromptInput>;
+  readonly goalCreations: Array<Record<string, unknown>>;
+  readonly goalControls: string[];
+  setGoal(goal: unknown): void;
   readonly handlerInstallations: { approval: number; question: number };
   readonly metadataUpdates: JsonObject[];
   readonly setPermissions: PermissionMode[];
@@ -58,7 +71,7 @@ interface FakeSessionBoundary {
 
 const DEFAULT_LEGACY_APPROVAL: LegacyApprovalFlags = { yolo: false, afk: false };
 
-function createFakeSession(): FakeSessionBoundary {
+function createFakeSession(sessionDir = '/home/sessions/session-1'): FakeSessionBoundary {
   const listeners = new Set<(event: Event) => void>();
   const promptInputs: Array<string | PromptInput> = [];
   const steerInputs: Array<string | PromptInput> = [];
@@ -75,10 +88,14 @@ function createFakeSession(): FakeSessionBoundary {
   let closes = 0;
   let permission: PermissionMode = 'manual';
 
+  const goalCreations: Array<Record<string, unknown>> = [];
+  const goalControls: string[] = [];
+  let goalValue: unknown = null;
+
   const summary: SessionSummary = {
     id: 'session-1',
     workDir: '/workspace',
-    sessionDir: '/home/sessions/session-1',
+    sessionDir,
     createdAt: 1,
     updatedAt: 2,
     metadata: { source: 'vscode-test' },
@@ -143,12 +160,63 @@ function createFakeSession(): FakeSessionBoundary {
     async close() {
       closes += 1;
     },
+    async getGoal() {
+      return { goal: goalValue };
+    },
+    async createGoal(input: Record<string, unknown>) {
+      goalCreations.push(input);
+      goalValue = {
+        goalId: 'goal-1',
+        objective: input['objective'],
+        ...(input['completionCriterion'] !== undefined
+          ? { completionCriterion: input['completionCriterion'] }
+          : {}),
+        status: 'active',
+        turnsUsed: 0,
+        tokensUsed: 0,
+        wallClockMs: 0,
+        budget: {
+          tokenBudget: null,
+          turnBudget: null,
+          wallClockBudgetMs: null,
+          remainingTokens: null,
+          remainingTurns: null,
+          remainingWallClockMs: null,
+          tokenBudgetReached: false,
+          turnBudgetReached: false,
+          wallClockBudgetReached: false,
+          overBudget: false,
+          inputTokensUsed: 0,
+          outputTokensUsed: 0,
+        },
+        createdAt: 1,
+        updatedAt: 2,
+      };
+      return { goalId: 'goal-1' };
+    },
+    async pauseGoal() {
+      goalControls.push('pause');
+      return {};
+    },
+    async resumeGoal() {
+      goalControls.push('resume');
+      return {};
+    },
+    async cancelGoal() {
+      goalControls.push('cancel');
+      return {};
+    },
   } as unknown as Session;
 
   return {
     session,
     promptInputs,
     steerInputs,
+    goalCreations,
+    goalControls,
+    setGoal(goal: unknown) {
+      goalValue = goal;
+    },
     handlerInstallations,
     metadataUpdates,
     setPermissions,
@@ -176,8 +244,8 @@ function createFakeSession(): FakeSessionBoundary {
   };
 }
 
-function createRuntime(legacyApproval = DEFAULT_LEGACY_APPROVAL) {
-  const sdk = createFakeSession();
+function createRuntime(legacyApproval = DEFAULT_LEGACY_APPROVAL, sessionDir?: string) {
+  const sdk = createFakeSession(sessionDir);
   const broadcasts: BroadcastRecord[] = [];
   const baselines: BaselineRecord[] = [];
   const runtime = new SessionRuntime({
@@ -824,5 +892,301 @@ describe('session runtime (adapts one SDK session for subscribed Webviews)', () 
     expect(activateSkill).toHaveBeenCalledWith('review', undefined, {
       path: '/work/B/review/SKILL.md',
     });
+  });
+
+  it('strips the --done clause from the goal objective and passes the criterion to createGoal', async () => {
+    expect(parseGoalCreateCommand('ship it --done tests pass')).toEqual({
+      objective: 'ship it',
+      replace: false,
+      completionCriterion: 'tests pass',
+    });
+    expect(parseHostSlashCommand('/goal ship it --done tests pass')).toEqual({
+      name: 'goal',
+      args: 'ship it --done tests pass',
+      raw: '/goal ship it --done tests pass',
+    });
+
+    const createGoal = mock(async (_input: unknown) => ({}));
+    const prompt = mock(async (_input: string) => {});
+    const runtime = {
+      session: { createGoal, prompt },
+      runTurnAction: mock(async (_raw: string, action: () => Promise<void>) => {
+        await action();
+        return { status: 'finished' };
+      }),
+    } as unknown as SessionRuntime;
+
+    const done = await runHostSlashCommand(
+      runtime,
+      { name: 'goal', args: 'ship it --done tests pass', raw: '/goal ship it --done tests pass' },
+      {} as HandlerContext,
+    );
+
+    expect(done).toBe(true);
+    expect(createGoal).toHaveBeenCalledWith({
+      objective: 'ship it',
+      replace: false,
+      completionCriterion: 'tests pass',
+    });
+    expect(prompt).toHaveBeenCalledWith('ship it');
+  });
+
+  it('creates a goal without a completionCriterion key when no --done clause is present', async () => {
+    const createGoal = mock(async (_input: unknown) => ({}));
+    const prompt = mock(async (_input: string) => {});
+    const runtime = {
+      session: { createGoal, prompt },
+      runTurnAction: mock(async (_raw: string, action: () => Promise<void>) => {
+        await action();
+        return { status: 'finished' };
+      }),
+    } as unknown as SessionRuntime;
+
+    await runHostSlashCommand(
+      runtime,
+      { name: 'goal', args: 'ship it', raw: '/goal ship it' },
+      {} as HandlerContext,
+    );
+
+    expect(createGoal).toHaveBeenCalledWith({ objective: 'ship it', replace: false });
+    expect(prompt).toHaveBeenCalledWith('ship it');
+  });
+
+  it('passes replace through for /goal replace with a --done clause', async () => {
+    const createGoal = mock(async (_input: unknown) => ({}));
+    const prompt = mock(async (_input: string) => {});
+    const runtime = {
+      session: { createGoal, prompt },
+      runTurnAction: mock(async (_raw: string, action: () => Promise<void>) => {
+        await action();
+        return { status: 'finished' };
+      }),
+    } as unknown as SessionRuntime;
+
+    await runHostSlashCommand(
+      runtime,
+      {
+        name: 'goal',
+        args: 'replace ship it --done tests pass',
+        raw: '/goal replace ship it --done tests pass',
+      },
+      {} as HandlerContext,
+    );
+
+    expect(createGoal).toHaveBeenCalledWith({
+      objective: 'ship it',
+      replace: true,
+      completionCriterion: 'tests pass',
+    });
+    expect(prompt).toHaveBeenCalledWith('ship it');
+  });
+
+  it('intercepts goal control and next forms but not empty goals', () => {
+    expect(parseHostSlashCommand('/goal')).toBeUndefined();
+    expect(parseHostSlashCommand('/goal pause')).toMatchObject({ name: 'goal', args: 'pause' });
+    expect(parseHostSlashCommand('/goal resume')).toMatchObject({ name: 'goal', args: 'resume' });
+    expect(parseHostSlashCommand('/goal cancel')).toMatchObject({ name: 'goal', args: 'cancel' });
+    expect(parseHostSlashCommand('/goal status')).toMatchObject({ name: 'goal', args: 'status' });
+    expect(parseHostSlashCommand('/goal next ship it --done tests pass')).toMatchObject({
+      name: 'goal',
+      args: 'next ship it --done tests pass',
+    });
+    expect(parseHostSlashCommand('/goal replace')).toBeUndefined();
+    expect(parseGoalControlCommand('pause')).toBe('pause');
+    expect(parseGoalControlCommand('pause --done tests pass')).toBeUndefined();
+    expect(parseGoalNextCommand('next ship it --done tests pass')).toEqual({
+      objective: 'ship it',
+      completionCriterion: 'tests pass',
+    });
+    expect(parseGoalNextCommand('next manage')).toBeUndefined();
+    expect(parseHostSlashCommand('/goal next manage')).toMatchObject({ name: 'goal' });
+    expect(parseGoalCreateCommand('pause the rollout')).toEqual({
+      objective: 'pause the rollout',
+      replace: false,
+    });
+  });
+
+  it('dispatches /goal pause to pauseGoal without prompting', async () => {
+    const pauseGoal = mock(async () => ({}));
+    const prompt = mock(async (_input: string) => {});
+    const runtime = {
+      session: { pauseGoal, prompt },
+      runTurnAction: mock(async (_raw: string, action: () => Promise<void>) => {
+        await action();
+        return { status: 'finished' };
+      }),
+    } as unknown as SessionRuntime;
+
+    const done = await runHostSlashCommand(
+      runtime,
+      { name: 'goal', args: 'pause', raw: '/goal pause' },
+      {} as HandlerContext,
+    );
+
+    expect(done).toBe(true);
+    expect(pauseGoal).toHaveBeenCalledTimes(1);
+    expect(prompt).not.toHaveBeenCalled();
+  });
+
+  it('queues /goal next while a goal is active', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'vscode-goal-next-'));
+    try {
+      const createGoal = mock(async (_input: unknown) => ({}));
+      const prompt = mock(async (_input: string) => {});
+      const runtime = {
+        session: {
+          summary: { sessionDir: dir },
+          getGoal: mock(async () => ({ goal: { status: 'active' } })),
+          createGoal,
+          prompt,
+        },
+        isBusy: false,
+        runTurnAction: mock(async (_raw: string, action: () => Promise<void>) => {
+          await action();
+          return { status: 'finished' };
+        }),
+      } as unknown as SessionRuntime;
+
+      const done = await runHostSlashCommand(
+        runtime,
+        { name: 'goal', args: 'next ship it --done tests pass', raw: '/goal next ship it --done tests pass' },
+        {} as HandlerContext,
+      );
+
+      expect(done).toBe(true);
+      expect(createGoal).not.toHaveBeenCalled();
+      const raw = JSON.parse(await readFile(join(dir, 'upcoming-goals.json'), 'utf-8')) as {
+        goals: Array<Record<string, unknown>>;
+      };
+      expect(raw.goals).toMatchObject([
+        { objective: 'ship it', completionCriterion: 'tests pass' },
+      ]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('starts /goal next immediately when no goal is active', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'vscode-goal-next-immediate-'));
+    try {
+      const createGoal = mock(async (_input: unknown) => ({}));
+      const prompt = mock(async (_input: string) => {});
+      const runtime = {
+        session: {
+          summary: { sessionDir: dir },
+          getGoal: mock(async () => ({ goal: null })),
+          createGoal,
+          prompt,
+        },
+        isBusy: false,
+        runTurnAction: mock(async (_raw: string, action: () => Promise<void>) => {
+          await action();
+          return { status: 'finished' };
+        }),
+      } as unknown as SessionRuntime;
+
+      const done = await runHostSlashCommand(
+        runtime,
+        { name: 'goal', args: 'next ship it --done tests pass', raw: '/goal next ship it --done tests pass' },
+        {} as HandlerContext,
+      );
+
+      expect(done).toBe(true);
+      expect(createGoal).toHaveBeenCalledWith({
+        objective: 'ship it',
+        completionCriterion: 'tests pass',
+      });
+      expect(prompt).toHaveBeenCalledWith('ship it');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('lists the queued goals for /goal next manage', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'vscode-goal-manage-'));
+    try {
+      await appendGoalQueueItem(dir, {
+        objective: 'queued ship',
+        completionCriterion: 'tests pass',
+      });
+      const emitted: string[] = [];
+      const runtime = {
+        session: { summary: { sessionDir: dir } },
+        beginHostAction: mock(() => 7),
+        emitHostText: mock((text: string) => {
+          emitted.push(text);
+        }),
+        completeHostAction: mock(() => undefined),
+        failHostAction: mock(() => undefined),
+        releaseHostAction: mock(() => undefined),
+        wasHostActionCancelled: mock(() => false),
+      } as unknown as SessionRuntime;
+
+      const done = await runHostSlashCommand(
+        runtime,
+        { name: 'goal', args: 'next manage', raw: '/goal next manage' },
+        {} as HandlerContext,
+      );
+
+      expect(done).toBe(true);
+      expect(emitted.join('\n')).toContain('1. queued ship — tests pass');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('promotes the queued goal when the current goal completes', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'vscode-goal-promote-'));
+    const { runtime, sdk } = createRuntime(DEFAULT_LEGACY_APPROVAL, dir);
+    try {
+      await appendGoalQueueItem(dir, {
+        objective: 'queued ship',
+        completionCriterion: 'tests pass',
+      });
+
+      sdk.emit({
+        type: 'goal.updated',
+        sessionId: 'session-1',
+        agentId: 'main',
+        snapshot: null,
+        change: { kind: 'completion', status: 'complete', reason: 'done' },
+      } as unknown as Event);
+
+      for (let attempt = 0; attempt < 100 && sdk.goalCreations.length === 0; attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+
+      expect(sdk.goalCreations).toEqual([
+        { objective: 'queued ship', completionCriterion: 'tests pass' },
+      ]);
+      expect(sdk.promptInputs).toEqual(['queued ship']);
+      expect(await readGoalQueue(dir)).toEqual([]);
+    } finally {
+      await runtime.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('does not prompt when createGoal rejects', async () => {
+    const createGoal = mock(async (_input: unknown) => {
+      throw new Error('goal.already_exists');
+    });
+    const prompt = mock(async (_input: string) => {});
+    const runtime = {
+      session: { createGoal, prompt },
+      runTurnAction: mock(async (_raw: string, action: () => Promise<void>) => {
+        await action();
+        return { status: 'finished' };
+      }),
+    } as unknown as SessionRuntime;
+
+    await expect(
+      runHostSlashCommand(
+        runtime,
+        { name: 'goal', args: 'ship it', raw: '/goal ship it' },
+        {} as HandlerContext,
+      ),
+    ).rejects.toThrow('goal.already_exists');
+    expect(prompt).not.toHaveBeenCalled();
   });
 });

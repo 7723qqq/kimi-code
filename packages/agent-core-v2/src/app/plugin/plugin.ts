@@ -40,6 +40,7 @@ export interface PreviewPluginInput {
   readonly marketplaceId: string;
   readonly expectedVersion?: string;
   readonly expectedSha256?: string;
+  readonly marketplaceSource?: string;
   readonly locale?: string;
 }
 

@@ -8,6 +8,7 @@ import {
 import { z } from 'zod';
 
 import { workspaceIdSchema } from './workspace';
+import { sessionWorktreeSchema, worktreeSetupRequestSchema } from './worktree';
 
 export const sessionUsageSchema = z.object({
   input_tokens: z.number().int().nonnegative(),
@@ -58,9 +59,7 @@ export const sessionSchema = z.object({
   id: z.string().min(1),
   workspace_id: workspaceIdSchema,
   workspace_root: z.string().optional(),
-  cwd: z.string().meta({ deprecated: true }),
-  environment_id: z.string().optional(),
-  environment_cwd: z.string().optional(),
+  cwd: z.string(),
   host_id: z.string().optional(),
   title: z.string(),
   created_at: isoDateTimeSchema,
@@ -76,6 +75,7 @@ export const sessionSchema = z.object({
   current_prompt_id: z.string().min(1).optional(),
   last_prompt: z.string().optional(),
   git: sessionGitSchema.optional(),
+  worktree: sessionWorktreeSchema.optional(),
   metadata: sessionMetadataSchema,
   agent_config: sessionAgentConfigSchema,
   usage: sessionUsageSchema,
@@ -98,17 +98,9 @@ export const sessionCreateSchema = z
       .optional(),
     workspace_id: workspaceIdSchema.optional(),
     workspace_root: z.string().min(1).optional(),
-    environment_id: z.string().min(1).optional(),
-    environment_cwd: z.string().min(1).optional(),
+    worktree: worktreeSetupRequestSchema.optional(),
   })
   .superRefine((value, ctx) => {
-    if (value.environment_cwd !== undefined && value.environment_id === undefined) {
-      ctx.addIssue({
-        code: 'custom',
-        message: 'environment_cwd requires environment_id',
-        path: ['environment_cwd'],
-      });
-    }
     if (value.agent_config?.tower_mode === true) {
       ctx.addIssue({
         code: 'custom',

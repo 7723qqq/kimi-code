@@ -74,6 +74,7 @@ function toResponse(snapshot: GoalQueueSnapshot): GoalQueueResponse {
     goals: snapshot.goals.map((goal) => ({
       id: goal.id,
       objective: goal.objective,
+      completion_criterion: goal.completionCriterion,
       created_at: goal.createdAt,
       updated_at: goal.updatedAt,
     })),
@@ -145,6 +146,7 @@ export function registerGoalQueueRoutes(app: GoalQueueRouteHost, core: Scope): v
         }
         const snapshot = await appendGoalQueueItem(sessionDir, {
           objective: req.body.objective,
+          completionCriterion: req.body.completion_criterion,
         });
         reply.send(okEnvelope(toResponse(snapshot), req.id));
       } catch (error) {
@@ -183,6 +185,7 @@ export function registerGoalQueueRoutes(app: GoalQueueRouteHost, core: Scope): v
         const snapshot = await updateGoalQueueItem(sessionDir, {
           goalId: goal_id,
           objective: req.body.objective,
+          completionCriterion: req.body.completion_criterion,
         });
         reply.send(okEnvelope(toResponse(snapshot), req.id));
       } catch (error) {
@@ -304,6 +307,7 @@ export function registerGoalQueueRoutes(app: GoalQueueRouteHost, core: Scope): v
         const snapshot = await restoreGoalQueueItem(sessionDir, {
           id: req.body.id,
           objective: req.body.objective,
+          completionCriterion: req.body.completion_criterion,
           createdAt: req.body.created_at,
           updatedAt: req.body.updated_at,
         });

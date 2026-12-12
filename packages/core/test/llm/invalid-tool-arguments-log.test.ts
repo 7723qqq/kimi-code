@@ -7,7 +7,7 @@ import type { LlmRemoteErrorMessage } from '@moonshot-ai/core/llm/response';
 import type { FinishInfo } from '@moonshot-ai/core/llm/message';
 import { setLog, type LogArgs, type LogImpl } from '#/utils/log';
 
-import { asyncChunks, failedOutcome, runGenerate, testModule } from './harness';
+import { asyncChunks, doneOutcome, runGenerate, testModule } from './harness';
 
 const SECRET = 'RAW-ARGUMENT-SECRET';
 
@@ -81,9 +81,8 @@ describe('invalid tool argument logging', () => {
       module: testModule({ messages: [createUserMessage('hi')] }),
     });
 
-    const failed = failedOutcome(outcome);
-    expect(failed.error.kind).toBe('invalid_tool_arguments');
-    expect(failed.error.message).toContain(SECRET);
+    const done = doneOutcome(outcome);
+    expect(done.message.toolCalls[0]?.argumentsError).toContain(SECRET);
 
     const visible = entries.filter((entry) => entry.level !== 'debug');
     expect(visible.length).toBeGreaterThan(0);
@@ -91,7 +90,6 @@ describe('invalid tool argument logging', () => {
       expect(JSON.stringify(entry.args)).not.toContain(SECRET);
     }
     const sanitized = visible.some((entry) =>
-      JSON.stringify(entry.args).includes('invalid_json') &&
       JSON.stringify(entry.args).includes('argumentsLength'),
     );
     expect(sanitized).toBe(true);

@@ -1,3 +1,4 @@
+import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { PlanReviewDecision, reviewDecisionFromLabel } from '#/agent/interaction/reviewDecisions';
 import type { ApprovalResponse, PermissionPolicyResolution } from '#/agent/permissionPolicy/types';
 import type { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
@@ -21,6 +22,9 @@ function planPreflightResult(
     for (const finding of preflight.findings) {
       if (finding.severity !== 'blocking') continue;
       lines.push(`- [${finding.area}] ${finding.finding}`);
+      if (finding.requiredFix !== undefined) {
+        lines.push(`  Required fix: ${finding.requiredFix}`);
+      }
     }
     if (lines.length === 1) lines.push(`- ${preflight.summary}`);
   }
@@ -56,14 +60,17 @@ export class ExitPlanModeReview {
         reason: {
           has_options: display.options !== undefined,
         },
-        resolveApproval: (result) => this.approvalResult(result),
+        resolveApproval: (result) => this.approvalResult(result, display.draftSha256),
         resolveNonInteractive: () => ({ kind: 'deny', message: PLAN_REVIEW_NON_INTERACTIVE_MESSAGE }),
       },
       'exit-plan-mode-review-ask',
     );
   }
 
-  private approvalResult(result: ApprovalResponse): PermissionPolicyResolution | undefined {
+  private approvalResult(
+    result: ApprovalResponse,
+    planSha256?: string,
+  ): PermissionPolicyResolution | undefined {
     if (result.decision !== 'approved') {
       return this.rejectedApprovalResult(result);
     }
@@ -80,7 +87,7 @@ export class ExitPlanModeReview {
     return {
       kind: 'approve',
       executionMetadata: {
-        planReview: { selectedLabel: result.selectedLabel },
+        planReview: { selectedLabel: result.selectedLabel, planSha256 },
       },
     };
   }
@@ -100,7 +107,7 @@ export class ExitPlanModeReview {
 
     const decision = reviewDecisionFromLabel(result.selectedLabel);
     if (decision === PlanReviewDecision.REJECT_AND_EXIT) {
-      this.plan.exit();
+      void this.plan.exit().catch(onUnexpectedError);
       return {
         kind: 'result',
         result: {

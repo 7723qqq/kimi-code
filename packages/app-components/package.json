@@ -9,7 +9,9 @@
   },
   "exports": {
     ".": "./src/index.ts",
-    "./support": "./src/support.ts"
+    "./support": "./src/support.ts",
+    "./dock-card.css": "./src/lib/dock-card.css",
+    "./chip-trigger.css": "./src/lib/chip-trigger.css"
   },
   "dependencies": {
     "@chenglou/pretext": "0.0.8",
@@ -65,7 +67,13 @@
       "test/sessionRatingRow.test.ts",
       "test/transcriptList.test.ts",
       "test/tableSelectionContextMenu.test.ts",
-      "test/thinkingBlock.test.ts"
+      "test/thinkingBlock.test.ts",
+      "test/sessionHoverCard.test.ts",
+      "test/sessionRowEnvironment.test.ts",
+      "test/worktreeCreateBlockAndCards.test.ts",
+      "test/worktreeCreatePickers.test.ts",
+      "test/worktreeManageDialogs.test.ts",
+      "test/worktreesPanel.test.ts"
     ]
   }
 }

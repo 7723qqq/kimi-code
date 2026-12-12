@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
 
-import { IntervalTimer, type IntervalScheduler } from '#/_base/utils/timer';
+import { IntervalTimer, TimeoutTimer, type IntervalScheduler } from '#/_base/utils/timer';
 
 interface FakeIntervalScheduler extends IntervalScheduler {
   advance(byMs: number): void;
@@ -46,7 +46,6 @@ function createFakeIntervalScheduler(): FakeIntervalScheduler {
     },
   };
 }
-
 describe('IntervalTimer', () => {
   it('fires the runner repeatedly on the interval', () => {
     const scheduler = createFakeIntervalScheduler();
@@ -145,6 +144,34 @@ describe('IntervalTimer', () => {
     const scheduler = createFakeIntervalScheduler();
     const timer = new IntervalTimer({ scheduler });
     expect(() => timer.cancel()).not.toThrow();
+    expect(timer.isSet()).toBe(false);
+  });
+});
+
+describe('TimeoutTimer', () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('reports a pending timeout until it fires or is cancelled', () => {
+    const timer = new TimeoutTimer();
+    expect(timer.isSet()).toBe(false);
+
+    let setInsideRunner: boolean | undefined;
+    timer.cancelAndSet(() => {
+      setInsideRunner = timer.isSet();
+    }, 100);
+    expect(timer.isSet()).toBe(true);
+    jest.advanceTimersByTime(100);
+    expect(setInsideRunner).toBe(false);
+    expect(timer.isSet()).toBe(false);
+
+    timer.cancelAndSet(() => {}, 100);
+    timer.cancel();
     expect(timer.isSet()).toBe(false);
   });
 });

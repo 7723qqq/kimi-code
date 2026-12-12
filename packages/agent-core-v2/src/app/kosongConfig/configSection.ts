@@ -357,6 +357,7 @@ export const THINKING_SECTION = 'thinking';
 export const ThinkingConfigSchema = z.object({
   enabled: z.boolean().optional(),
   effort: z.string().optional(),
+  persistent: z.boolean().optional(),
   forcedEffort: z.string().optional(),
   keep: z.string().optional(),
 });

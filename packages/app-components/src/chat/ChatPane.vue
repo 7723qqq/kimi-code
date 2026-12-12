@@ -7,7 +7,7 @@ import { canUndoTurn, undoChoicePayloadOf, undoTurnSnapshotOf } from '@moonshot-
 import { computed, inject, nextTick, onMounted, onUnmounted, provide, reactive, ref, watch, watchSyncEffect, type Component } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { ChatTurn, ApprovalBlock, OpenMediaRequest, ToolMedia, QueuedPromptView, TurnAttachment, UIQuestion } from '@moonshot-ai/app-core/client/types';
-import type { AppSessionRatingResponse } from '@moonshot-ai/app-core/api';
+import type { AppSessionRatingResponse, AppSessionWorktree } from '@moonshot-ai/app-core/api';
 import { collectTurnImages, formatProviderErrorMessage, turnAttachmentToMedia } from '@moonshot-ai/app-core/client';
 import ToolCall from './ToolCall.vue';
 import { BrowserToolContextKey } from './tool-calls/browserToolContext';
@@ -18,6 +18,7 @@ import TranscriptList from './TranscriptList.vue';
 import { settledSteerTurnIdsFor, syncSettledSteerTurnIds } from './steerContinuationState';
 import { TranscriptScrollKey } from '@moonshot-ai/app-core/contracts';
 import ActivityRun from './ActivityRun.vue';
+import CreateProgressBlock from '../worktree/CreateProgressBlock.vue';
 import TurnFold from './TurnFold.vue';
 import RequestDebugRow from './RequestDebugRow.vue';
 import TurnFilesSummary from './TurnFilesSummary.vue';
@@ -46,7 +47,7 @@ import TableSelectionContextMenu from './TableSelectionContextMenu.vue';
 import { Icon, Spinner, Button, Tooltip } from '@moonshot-ai/app-ui';
 import { useActivityRunFolding, useConfirmDialog, useIsMobile, useTurnFolding } from '@moonshot-ai/app-client/composables';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
-import { copyTextToClipboard, formatMessageTime } from '@moonshot-ai/app-core/lib';
+import { copyTextToClipboard, formatMessageTime, sessionWorktreeHoldsPrompts } from '@moonshot-ai/app-core/lib';
 import { editRefillAttachments } from '@moonshot-ai/app-client/lib';
 import { SELECTION_QUOTE_ENABLED, isContextClick, selectionHitByPointer, selectionOwnedByRoot, selectionQuoteAnchor, type SelectionActionPayload, type SelectionQuoteAnchor } from '@moonshot-ai/app-client/lib';
 import { parseAttachmentLinks, serializeMention, stripAttachmentLinks } from '@moonshot-ai/app-composer/model';
@@ -57,11 +58,13 @@ import {
   activityRunTailIndex as getActivityRunTailIndex,
   formatTokens,
   canCopyUserTurn,
+  continuationChains,
   estimateUserTurnHeight,
   isoMs,
   flattenAssistantFold,
   latestNotifyToolCallId,
   latestSettledDaemonTurnIds,
+  mergeChainFileChanges,
   renderBlockKey,
   splitAssistantFold,
   streamingTailIndex as getStreamingTailIndex,
@@ -108,6 +111,14 @@ onUnmounted(() => {
   }
 });
 
+const worktreeAnchorTurnId = computed<string | null>(() => {
+  if (props.worktree === null || props.hasMoreMessages) return null;
+  return props.turns.find((turn) => turn.role === 'user')?.id ?? null;
+});
+const worktreeHoldsPrompts = computed(() =>
+  sessionWorktreeHoldsPrompts({ worktree: props.worktree ?? undefined }),
+);
+
 defineSlots<{
   'assistant-reply-actions'?: (props: { turn: ChatTurn | undefined }) => unknown;
   'assistant-reply-status'?: (props: { turn: ChatTurn | undefined }) => unknown;
@@ -120,6 +131,7 @@ const props = withDefaults(
     forkEnabled?: boolean;
     forkPending?: boolean;
     cwd?: string;
+    worktree?: AppSessionWorktree | null;
     turnFilesInteractive?: boolean;
     approvals?: { approvalId: string; block: ApprovalBlock; agentName?: string; toolCallId?: string }[];
     questions?: UIQuestion[];
@@ -147,6 +159,7 @@ const props = withDefaults(
   {
     approvals: () => [],
     questions: () => [],
+    worktree: null,
     turnFilesInteractive: true,
     turnActive: false,
     working: false,
@@ -263,8 +276,17 @@ function groupSettled(group: readonly ChatTurn[]): boolean {
   return lastAssistantGroup.value !== group;
 }
 
+const assistantTurnChains = computed(() => continuationChains(assistantTurnGroups.value.values()));
+
+function chainSettled(chain: readonly ChatTurn[][]): boolean {
+  const tail = chain.at(-1);
+  if (tail === undefined || tail.at(-1)?.daemonTurnContinuation === 'turn') return false;
+  return groupSettled(tail);
+}
+
 function forkEntryAvailable(turn: ChatTurn): boolean {
   if (!props.forkEnabled || props.readOnly || props.inspector || turn.daemonTurnId === undefined || turn.forkTurnIndex === undefined) return false;
+  if (turn.daemonTurnContinuation === 'turn') return false;
   const group = assistantTurnGroups.value.get(`d${turn.daemonTurnId}`);
   return group?.at(-1)?.id === turn.id && groupSettled(group);
 }
@@ -292,28 +314,28 @@ watchSyncEffect(() => {
 const turnFileChangesById = computed(() => {
   const map = new Map<string, { changes: TurnFileChange[]; daemonTurnId: number; expected?: number }>();
   if (props.inspector) return map;
-  for (const group of assistantTurnGroups.value.values()) {
-    const turnId = group[0]!.daemonTurnId;
-    if (turnId === undefined || !groupSettled(group)) continue;
-    const fetched = fetchedFileStats.value.get(turnId);
-    if (fetched === 'pending') {
-      if (!liveTurnKeys.has(liveTurnKey(turnId))) continue;
-      const expected = editedFileCount(group, props.cwd);
-      if (expected > 0) map.set(group[group.length - 1]!.id, { changes: [], daemonTurnId: turnId, expected });
+  for (const chain of assistantTurnChains.value) {
+    if (!chainSettled(chain)) continue;
+    const segmentIds = chain.flatMap((group) => {
+      const turnId = group[0]!.daemonTurnId;
+      return turnId === undefined ? [] : [turnId];
+    });
+    const daemonTurnId = segmentIds.at(-1);
+    if (daemonTurnId === undefined) continue;
+    const anchorId = chain.at(-1)!.at(-1)!.id;
+    const fetchedSegments = segmentIds.map((turnId) => fetchedFileStats.value.get(turnId));
+    if (fetchedSegments.some((fetched) => fetched === 'pending')) {
+      if (!segmentIds.some((turnId) => liveTurnKeys.has(liveTurnKey(turnId)))) continue;
+      const expected = editedFileCount(chain.flat(), props.cwd);
+      if (expected > 0) map.set(anchorId, { changes: [], daemonTurnId, expected });
       continue;
     }
-    if (!Array.isArray(fetched) || fetched.length === 0) continue;
-    map.set(group[group.length - 1]!.id, {
-      changes: fetched.map((change) => ({
-        path: change.path,
-        added: change.additions,
-        removed: change.deletions,
-        binary: change.binary,
-        oversize: change.oversize,
-        status: change.status,
-      })),
-      daemonTurnId: turnId,
-    });
+    const changes = mergeChainFileChanges(segmentIds.flatMap((turnId, index) => {
+      const fetched = fetchedSegments[index];
+      return Array.isArray(fetched) ? [{ turnId, changes: fetched }] : [];
+    }));
+    if (changes.length === 0) continue;
+    map.set(anchorId, { changes, daemonTurnId });
   }
   return map;
 });
@@ -355,7 +377,7 @@ const ratingStandalone = computed(() => {
 });
 const TURN_FILE_STATS_LIMIT = 3;
 const fetchedFileStats = useTurnFileStats(
-  () => latestSettledDaemonTurnIds([...assistantTurnGroups.value.values()], groupSettled, TURN_FILE_STATS_LIMIT),
+  () => latestSettledDaemonTurnIds(assistantTurnChains.value, groupSettled, TURN_FILE_STATS_LIMIT),
   () => !props.inspector,
   fetchTurnFileChanges,
 );
@@ -1540,6 +1562,11 @@ function streamingTailIndex(turn: ChatTurn): number | null {
             </div>
             <MessageTime v-if="turn.createdAt" :time="turn.createdAt" />
           </div>
+          <CreateProgressBlock
+            v-if="worktree && turn.id === worktreeAnchorTurnId"
+            :worktree="worktree"
+            :session-id="sessionId"
+          />
         </div>
       </template>
 
@@ -1641,7 +1668,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
           <template v-if="blk.kind === 'thinking' || blk.kind === 'text' || blk.kind === 'tool'"><RequestDebugRow v-for="(debug, di) in blk.debug ?? []" :key="di" :debug="debug" /></template>
         </template></BlockList>
         <BrowserSources
-          v-if="!inspector && turn.id !== streamingTurnId && isAssistantRunEnd(ti)"
+          v-if="!inspector && turn.id !== streamingTurnId && isAssistantRunEnd(ti) && turn.daemonTurnContinuation !== 'turn'"
           :turns="stableAssistantRun(ti)"
         />
         <!-- Per-turn file-change summary — suppressed in inspector mode: the
@@ -1657,7 +1684,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
           :cwd="props.cwd"
           :interactive="turnFilesInteractive"
         />
-        <div v-if="!inspector && turn.id !== streamingTurnId && isAssistantRunEnd(ti) && (props.turns[ti + 1]?.steered !== true || forkEntryAvailable(turn)) && (assistantRunHasOutput(ti) || forkEntryAvailable(turn)) && (assistantRunFinalText(ti).trim().length > 0 || turnTimeLabel(turn) || forkEntryAvailable(turn))" class="a-msg-ft" data-block-key="footer">
+        <div v-if="!inspector && turn.id !== streamingTurnId && isAssistantRunEnd(ti) && turn.daemonTurnContinuation !== 'turn' && (props.turns[ti + 1]?.steered !== true || forkEntryAvailable(turn)) && (assistantRunHasOutput(ti) || forkEntryAvailable(turn)) && (assistantRunFinalText(ti).trim().length > 0 || turnTimeLabel(turn) || forkEntryAvailable(turn))" class="a-msg-ft" data-block-key="footer">
           <div class="a-msg-meta">
             <Tooltip :text="t('filePreview.copy')">
             <button
@@ -1785,7 +1812,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
         @dragover="onQueueDragOver(qi, $event)"
         @drop="onQueueDrop(qi, $event)"
       >
-        <Tooltip v-if="qi === 0 && item.kind !== 'compact'" :text="queueSteerLabel">
+        <Tooltip v-if="qi === 0 && item.kind !== 'compact' && !worktreeHoldsPrompts" :text="queueSteerLabel">
           <button
             type="button"
             class="q-send"

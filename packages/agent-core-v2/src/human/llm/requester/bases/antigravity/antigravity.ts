@@ -1,10 +1,11 @@
 import { closeSync, existsSync, openSync, readSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { Readable } from 'node:stream';
 
 import type { ModelCapability } from '#/llm/capability';
+import { SyntaxRequestFormatError } from '#/llm/syntax-errors';
 import type { FinishReason } from '#/llm/finish-reason';
 import type { ThinkingEffort } from '#/llm/thinking';
 import type { TokenUsage } from '#/llm/usage';
@@ -38,6 +39,10 @@ export interface AntigravityOptions {
 }
 
 export function detectAntigravityBinary(): string | undefined {
+  const fromEnv = process.env['AGY_PATH'];
+  if (fromEnv !== undefined && fromEnv.length > 0) {
+    return fromEnv;
+  }
   const candidates = [
     `${process.env['HOME']}/.local/bin/agy`,
     '/usr/local/bin/agy',
@@ -46,6 +51,16 @@ export function detectAntigravityBinary(): string | undefined {
   for (const candidate of candidates) {
     if (candidate && existsSync(candidate)) {
       return candidate;
+    }
+  }
+  const extensions = process.platform === 'win32' ? ['.exe', '.cmd', '.bat', ''] : [''];
+  for (const dir of (process.env['PATH'] ?? '').split(delimiter)) {
+    if (dir.length === 0) continue;
+    for (const extension of extensions) {
+      const candidate = join(dir, `agy${extension}`);
+      if (existsSync(candidate)) {
+        return candidate;
+      }
     }
   }
   return undefined;
@@ -187,6 +202,8 @@ export interface AntigravityPromptPlan {
 export function buildAntigravityPrompt(
   history: Message[],
   lastConversationId: string | undefined,
+  systemPrompt?: string,
+  toolNames?: readonly string[],
 ): AntigravityPromptPlan {
   const extractText = (msg: Message): string => {
     if (typeof msg.content === 'string') return msg.content;
@@ -196,6 +213,11 @@ export function buildAntigravityPrompt(
           if (!part || typeof part !== 'object') return '';
           if (part.type === 'text' && typeof part.text === 'string') return part.text;
           if (part.type === 'think' && typeof part.think === 'string') return '';
+          if (part.type === 'image_url') return '[image omitted: antigravity does not support images]';
+          if (part.type === 'video_url') return '[video omitted: antigravity does not support video]';
+          if (part.type === 'audio_url') return '[audio omitted: antigravity does not support audio]';
+          if (part.type === 'document_url')
+            return '[document omitted: antigravity does not support documents]';
           return '';
         })
         .filter(Boolean)
@@ -203,6 +225,17 @@ export function buildAntigravityPrompt(
     }
     return '';
   };
+
+  const systemSections: string[] = [];
+  if (systemPrompt !== undefined && systemPrompt.trim().length > 0) {
+    systemSections.push(`[System]:\n${systemPrompt}`);
+  }
+  if (toolNames !== undefined && toolNames.length > 0) {
+    systemSections.push(
+      `[System]:\nHost tools are not available through this bridge and cannot be called: ${toolNames.join(', ')}`,
+    );
+  }
+  const systemPrefix = systemSections.length > 0 ? `${systemSections.join('\n\n')}\n\n` : '';
 
   let promptText = '';
   let useConversationId: string | undefined;
@@ -213,13 +246,15 @@ export function buildAntigravityPrompt(
     useConversationId = lastConversationId;
   } else if (history.length <= 1) {
     const lastMsg = history.at(-1);
-    promptText = lastMsg ? extractText(lastMsg) : '';
+    promptText = systemPrefix + (lastMsg ? extractText(lastMsg) : '');
   } else {
     const parts: string[] = [];
     for (const msg of history) {
       const text = extractText(msg);
       if (!text.trim()) continue;
-      if (msg.role === 'user') {
+      if (msg.role === 'system') {
+        parts.push(`[System]:\n${text}`);
+      } else if (msg.role === 'user') {
         parts.push(`[User]:\n${text}`);
       } else if (msg.role === 'assistant') {
         parts.push(`[Assistant]:\n${text}`);
@@ -227,11 +262,7 @@ export function buildAntigravityPrompt(
         parts.push(`[Tool Result]:\n${text}`);
       }
     }
-    promptText = parts.join('\n\n');
-  }
-
-  if (promptText.trim().length === 0) {
-    promptText = 'hi';
+    promptText = systemPrefix + parts.join('\n\n');
   }
 
   return { promptText, useConversationId };
@@ -252,8 +283,8 @@ export class AntigravityChatProvider {
   }
 
   async generate(
-    _systemPrompt: string,
-    _tools: Tool[],
+    systemPrompt: string,
+    tools: Tool[],
     history: Message[],
     options?: AntigravityGenerateOptions,
   ): Promise<StreamedMessage> {
@@ -261,7 +292,14 @@ export class AntigravityChatProvider {
     const { promptText, useConversationId } = buildAntigravityPrompt(
       history,
       options?.conversationId ?? this._lastConversationId,
+      systemPrompt,
+      tools.map((tool) => tool.name),
     );
+    if (promptText.trim().length === 0) {
+      throw new SyntaxRequestFormatError(
+        'Antigravity prompt is empty: no text content could be extracted from the conversation history',
+      );
+    }
 
     const args = [
       ...(useConversationId ? ['--conversation', useConversationId] : []),
@@ -579,9 +617,6 @@ export class AntigravityChatProvider {
             if (!yieldedAnyText && finalResponseText.length > 0) {
               yieldedAnyText = true;
               yield { type: 'text', text: finalResponseText };
-            }
-            if (!yieldedAnyText) {
-              yield { type: 'text', text: finalResponseText || ' ' };
             }
             break;
           }

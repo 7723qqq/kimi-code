@@ -199,7 +199,8 @@ export type WindowsMenuId = 'file' | 'edit' | 'view' | 'help';
 export type LaunchActionPayload =
   | { action: 'new-chat' }
   | { action: 'open-workspace'; root: string; newChat?: boolean }
-  | { action: 'open-session'; sessionId: string };
+  | { action: 'open-session'; sessionId: string }
+  | { action: 'open-settings'; tab: string };
 
 export type RendererEventChannel =
   | typeof IPC.failureToast

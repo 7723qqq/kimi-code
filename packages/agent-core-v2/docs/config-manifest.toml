@@ -138,18 +138,10 @@ manual_tick = false
 #   hooks: stripEnv
 #   env:
 #     base <- KIMI_CODE_PERSISTENCE_MINIDB_READMODEL (custom parse)
-#     global_search <- KIMI_CODE_GLOBAL_SEARCH (custom parse)
-#     search <- KIMI_CODE_SEARCH_WORKER (custom parse)
-#     search_sync_session_cap <- KIMI_CODE_SEARCH_SYNC_SESSION_CAP (custom parse)
-#     search_sync_debounce_ms <- KIMI_CODE_SEARCH_SYNC_DEBOUNCE_MS (custom parse)
 # ##########################################################################
 
 [database]
 # base: boolean
-# global_search: boolean
-# search: boolean
-# search_sync_session_cap: integer
-# search_sync_debounce_ms: integer
 
 # ##########################################################################
 # defaultPermissionMode (config.toml: default_permission_mode)
@@ -590,6 +582,10 @@ mode = "off"
 [skills]
 # hidden_from_model: string[]
 # sub_skills: string[]
+# config: object[] — one entry per item:
+  # name: string
+  # path: string
+  # enabled: boolean
 
 # ##########################################################################
 # spec.run
@@ -598,7 +594,7 @@ mode = "off"
 # ##########################################################################
 
 [spec.run]
-max_turns = 0
+max_turns = 100
 max_verification_rounds = 12
 verifier_timeout_ms = 1800000
 max_consecutive_verifier_errors = 3
@@ -753,6 +749,7 @@ timeout_ms = 7200000
 [thinking]
 # enabled: boolean
 # effort: string
+# persistent: boolean
 # forced_effort: string
 # keep: string
 

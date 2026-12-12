@@ -1,4 +1,5 @@
 import '#/app/managedPolicy/managedPolicyService';
+import '#/app/sessionAdmission/sessionAdmissionService';
 import '#/features/draftReview/draftReviewFeature';
 export * from '#/_base/di/descriptors';
 export * from '#/_base/di/errors';
@@ -247,6 +248,7 @@ export * from '#/app/config/configEvents';
 export type { ConfigChangedEvent } from '#/app/config/configEvents';
 export * from '#/app/config/configService';
 export * from '#/app/config/configSectionContributions';
+export * from '#/app/clientKind/clientKind';
 import '#/app/kosongConfig/configSection';
 export * from '#/llm-adapter/provider/provider';
 export * from '#/llm-adapter/provider/provider-service';
@@ -352,6 +354,7 @@ export * from '#/features/skill/skillService';
 import '#/features/skill/skillFeature';
 export * from '#/features/skill/catalog/types';
 export * from '#/features/skill/catalog/configSection';
+export * from '#/features/skill/catalog/skillDisablePolicy';
 export * from '#/features/skill/catalog/parser';
 export * from '#/features/skill/catalog/registry';
 export * from '#/features/skill/catalog/errors';
@@ -395,6 +398,8 @@ import '#/app/flag/flag';
 import '#/app/flag/flagRegistry';
 import '#/app/flag/flagRegistryService';
 import '#/app/flag/flagService';
+import '#/llm-adapter/protocol/openaiResponsesBetaFlag';
+export * from '#/llm-adapter/protocol/openaiResponsesBetaFlag';
 export * from '#/app/flag/flagRegistry';
 export * from '#/app/flag/flagRegistryService';
 export * from '#/app/flag/flag';
@@ -431,6 +436,9 @@ export * from '#/features/plan/plan';
 export * from '#/features/plan/planOps';
 export * from '#/features/plan/planService';
 import '#/features/dateChange/dateChangeFeature';
+export * from '#/features/persistent/persistent';
+export * from '#/features/persistent/persistentService';
+import '#/features/persistent/persistentFeature';
 import '#/agent/knowledge/knowledgeService';
 export * from '#/agent/knowledge/knowledge';
 export { knowledgeClose } from '#/agent/knowledge/sqliteKnowledge';
@@ -598,6 +606,8 @@ export * from '#/session/agentLifecycle/agentLifecycleService';
 export * from '#/session/agentLifecycle/getOrRestoreAgent';
 export * from '#/session/agentLifecycle/forked';
 export * from '#/session/agentLifecycle/mainAgent';
+export * from '#/session/permissionMode/sessionPermissionModeCoordinator';
+export * from '#/session/permissionMode/sessionPermissionModeCoordinatorService';
 export * from '#/session/mcp/sessionMcpHandle';
 export * from '#/session/mcp/mcpSource';
 export * from '#/session/mcp/sessionMcpService';
@@ -642,7 +652,9 @@ export * from '#/project/sessionLifecycle/sessionLifecycle';
 export * from '#/project/sessionLifecycle/sessionLifecycleEvents';
 export * from '#/project/sessionLifecycle/sessionLifecycleService';
 export * from '#/project/sessionLifecycle/coldSessionArchive';
-export { sliceMainRecordsAtTurn } from '#/project/sessionLifecycle/internal/forkTurnSlice';
+export * from '#/project/sessionLifecycle/sessionMetadataPatch';
+export * from '#/app/sessionAdmission/sessionAdmission';
+export { sliceMainRecordsAtTurn } from '#/wire/forkTurnSlice';
 export * from '#/project/sessionLifecycle/internal/addressing';
 import '#/app/workflow/tools/workflow';
 import '#/app/sessionExport/errors';
@@ -687,6 +699,13 @@ export * from '#/app/projectSessions/projectSessions';
 import '#/app/projectSessions/projectSessionsService';
 import '#/app/git/gitService';
 export * from '#/app/worktree/worktree';
+export {
+  sessionWorktreeProperties,
+  unpushedCommitsBucket,
+  worktreeOriginOf,
+  type UnpushedCommitsBucket,
+  type WorktreeOrigin,
+} from '#/app/worktree/worktreeTelemetry';
 import '#/app/worktree/worktreeService';
 export * from '#/app/sessionPresence/sessionPresence';
 import '#/app/sessionPresence/sessionPresenceService';
@@ -727,7 +746,7 @@ export * from '#/persistence/configSection';
 import '#/persistence/configSection';
 export * from '#/app/watch/configSection';
 import '#/app/watch/configSection';
-export * from '#/persistence/backends/minidb/miniDbQueryStore';
+export * from '#/persistence/backends/sqlite/sqliteQueryStore';
 export * from '#/persistence/backends/memory/inMemoryStorageService';
 export * from '#/persistence/backends/memory/sessionLockService';
 export * from '#/agent/tools/web-search/web-search';
@@ -838,6 +857,13 @@ export * from '#/agent/fullCompaction/types';
 export * from '#/agent/microCompaction/microCompaction';
 export * from '#/agent/microCompaction/microCompactionOps';
 export * from '#/agent/microCompaction/microCompactionService';
+export {
+  IAgentFileCaptureService,
+  readCapturedFile,
+  type CapturedFileResult,
+  type ReadCapturedFileOptions,
+} from '#/agent/fileCapture/fileCapture';
+export * from '#/agent/fileCapture/fileCaptureService';
 export * from '#/agent/checkpoint/checkpointService';
 export * from '#/agent/progressTrack/progressTrackerService';
 export * from '#/agent/goal/judge/goalJudgeService';

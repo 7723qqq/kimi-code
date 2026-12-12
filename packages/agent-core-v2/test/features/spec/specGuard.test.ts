@@ -125,6 +125,7 @@ function makeEnterSpecModeTool(ix: TestInstantiationService): EnterSpecModeTool 
     _serviceBrand: undefined,
     activeMode: () => null,
     activeModes: () => [],
+    beforeTowerEnter: async () => {},
     switchTo: async (target) => {
       if (target === 'spec') await ix.get(IAgentSpecService).enter(SPEC_ID);
     },
@@ -412,7 +413,21 @@ describe('AgentSpecService write guard', () => {
     await enterSpec();
     const decision = await run(hookContext('AgentSwarm', { accesses: ToolAccesses.all() }));
     expect(decision?.veto?.isError).toBe(true);
-    expect(decision?.veto?.output).toContain('spec directory');
+    expect(decision?.veto?.output).toContain('Delegation');
+  });
+
+  it('rejects shell tools while spec mode is active', async () => {
+    await enterSpec();
+    const decision = await run(hookContext('Bash', { args: { command: 'git status' } }));
+    expect(decision?.veto?.isError).toBe(true);
+    expect(decision?.veto?.output).toContain('Shell tools are not available');
+  });
+
+  it('rejects delegation to a writer profile while spec mode is active', async () => {
+    await enterSpec();
+    const decision = await run(hookContext('Agent', { args: { subagent_type: 'coder' } }));
+    expect(decision?.veto?.isError).toBe(true);
+    expect(decision?.veto?.output).toContain('allowed profiles');
   });
 
   it('rejects TaskStop while spec mode is active', async () => {
@@ -423,7 +438,7 @@ describe('AgentSpecService write guard', () => {
 
   it('allows writes again once spec mode has exited', async () => {
     const svc = await enterSpec();
-    svc.exit();
+    await svc.exit();
     const decision = await run(
       hookContext('Write', { accesses: ToolAccesses.writeFile(`${WORK_DIR}/src/x.ts`) }),
     );

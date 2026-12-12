@@ -135,6 +135,12 @@ export class AgentModeMutexService extends Disposable implements IAgentModeMutex
     return active;
   }
 
+  beforeTowerEnter(): Promise<void> {
+    this.evictConflictsOf('tower');
+    this.pauseActiveGoal('Paused after tower mode entered');
+    return Promise.resolve();
+  }
+
   switchTo(target: ExclusiveReviewMode): Promise<void> {
     const run = this.transitionChain.then(() => this.runSwitchTo(target));
     this.transitionChain = run.catch(() => {});
@@ -177,10 +183,10 @@ export class AgentModeMutexService extends Disposable implements IAgentModeMutex
         if (this.helloWorld.isActive) this.helloWorld.exit();
         return;
       case 'plan':
-        if (this.agentState.get(planKey).active) this.plan.exit();
+        if (this.agentState.get(planKey).active) await this.plan.exit();
         return;
       case 'spec':
-        if (this.agentState.get(specKey).active) this.spec.exit();
+        if (this.agentState.get(specKey).active) await this.spec.exit();
         return;
       case 'swarm':
         if (this.swarm.isActive) this.swarm.exit();
@@ -228,10 +234,22 @@ export class AgentModeMutexService extends Disposable implements IAgentModeMutex
           if (this.helloWorld.isActive) this.helloWorld.exit();
           break;
         case 'plan':
-          if (this.agentState.get(planKey).active) this.plan.exit();
+          if (this.agentState.get(planKey).active) {
+            void this.plan
+              .exit()
+              .catch((error: unknown) => {
+                this.reportFailure('exit plan mode', error);
+              });
+          }
           break;
         case 'spec':
-          if (this.agentState.get(specKey).active) this.spec.exit();
+          if (this.agentState.get(specKey).active) {
+            void this.spec
+              .exit()
+              .catch((error: unknown) => {
+                this.reportFailure('exit spec mode', error);
+              });
+          }
           break;
         case 'swarm':
           if (this.swarm.isActive) this.swarm.exit();
@@ -240,14 +258,18 @@ export class AgentModeMutexService extends Disposable implements IAgentModeMutex
           if (this.tower.isActive) {
             void this.tower
               .exit('mode-mutex')
-              .catch((error: unknown) => this.reportFailure('exit tower mode', error));
+              .catch((error: unknown) => {
+                this.reportFailure('exit tower mode', error);
+              });
           }
           break;
         case 'superagent':
           if (this.superAgent.isActive) {
             void this.superAgent
               .exit()
-              .catch((error: unknown) => this.reportFailure('exit superagent mode', error));
+              .catch((error: unknown) => {
+                this.reportFailure('exit superagent mode', error);
+              });
           }
           break;
       }

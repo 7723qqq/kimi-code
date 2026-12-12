@@ -218,7 +218,7 @@ export class ProgramWorkdirs {
     const discovery = new EnvironmentSkillDiscovery(this.dependencies.log, input.hostFs);
     const extraSkills = own(new ExtraFileSkillSource(discovery, this.dependencies.config, input.context, this.dependencies.bootstrap, dirs, input.hostFs, this.dependencies.log));
     const workspaceSkills = own(new WorkspaceRootSkillSource(discovery, input.context, this.dependencies.config, this.dependencies.bootstrap, dirs, input.hostFs, input.watch));
-    const skills = own(new WorkspaceSkillCatalogService(this.dependencies.builtinSkills, this.dependencies.userSkills, input.explicitSkills, extraSkills, workspaceSkills, input.pluginSkills, state, this.dependencies.config, input.managedPluginSkills));
+    const skills = own(new WorkspaceSkillCatalogService(this.dependencies.builtinSkills, this.dependencies.userSkills, input.explicitSkills, extraSkills, workspaceSkills, input.pluginSkills, state, this.dependencies.config, input.hostFs, this.dependencies.log, input.managedPluginSkills));
     return { state, localConfig, dirs, git, fs, instructions, skills, agentProfiles };
   }
 }

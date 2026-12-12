@@ -25,6 +25,7 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
     useKimiWebClient: () => ({
       goal: state.goal!,
       goalModeAvailable: state.goalModeAvailable!,
+      activeSessionWorktree: vue.ref(null),
       status: vue.ref({ cwd: '/workspace' }),
       planMode: vue.ref(false),
       planArmed: vue.ref(false),

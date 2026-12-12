@@ -2249,6 +2249,70 @@
         ],
         "type": "object"
       },
+      "ErrorSuperagentSpaceNotFound": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              40426
+            ],
+            "type": "number"
+          },
+          "data": {
+            "enum": [
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "details": {},
+          "msg": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data",
+          "request_id"
+        ],
+        "type": "object"
+      },
+      "ErrorSuperagentSpaceRevision": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              40903
+            ],
+            "type": "number"
+          },
+          "data": {
+            "enum": [
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "details": {},
+          "msg": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data",
+          "request_id"
+        ],
+        "type": "object"
+      },
       "ErrorSuperagentTicketNotFound": {
         "additionalProperties": false,
         "properties": {
@@ -2645,6 +2709,102 @@
           "code": {
             "enum": [
               40410
+            ],
+            "type": "number"
+          },
+          "data": {
+            "enum": [
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "details": {},
+          "msg": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data",
+          "request_id"
+        ],
+        "type": "object"
+      },
+      "ErrorWorktreeNotFound": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              40428
+            ],
+            "type": "number"
+          },
+          "data": {
+            "enum": [
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "details": {},
+          "msg": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data",
+          "request_id"
+        ],
+        "type": "object"
+      },
+      "ErrorWorktreeStateInvalid": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              40939
+            ],
+            "type": "number"
+          },
+          "data": {
+            "enum": [
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "details": {},
+          "msg": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data",
+          "request_id"
+        ],
+        "type": "object"
+      },
+      "ErrorWorktreeUnsupported": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              40938
             ],
             "type": "number"
           },
@@ -3439,25 +3599,7 @@
             "type": "string"
           },
           "ref": {
-            "additionalProperties": false,
-            "properties": {
-              "kind": {
-                "enum": [
-                  "branch",
-                  "tag",
-                  "sha"
-                ],
-                "type": "string"
-              },
-              "value": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "kind",
-              "value"
-            ],
-            "type": "object"
+            "$ref": "#/components/schemas/GetPluginsUpdatesResponseOkUpdateCurrent"
           },
           "repo": {
             "type": "string"
@@ -3654,6 +3796,27 @@
           "source",
           "origin",
           "installedAt"
+        ],
+        "type": "object"
+      },
+      "GetPluginsUpdatesResponseOkUpdateCurrent": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "branch",
+              "tag",
+              "sha"
+            ],
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "value"
         ],
         "type": "object"
       },
@@ -4044,6 +4207,9 @@
                     "items": {
                       "additionalProperties": false,
                       "properties": {
+                        "completion_criterion": {
+                          "type": "string"
+                        },
                         "created_at": {
                           "type": "string"
                         },
@@ -4819,6 +4985,7 @@
                           "contract_tamper",
                           "spec_defect",
                           "impossible",
+                          "install_pending",
                           "other"
                         ],
                         "type": "string"
@@ -6145,6 +6312,45 @@
         },
         "type": "array"
       },
+      "GetSuperagentSpacesResponseOkSpaceSpace": {
+        "additionalProperties": false,
+        "properties": {
+          "context": {
+            "type": "string"
+          },
+          "context_revision": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "number"
+          },
+          "goal": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "projects": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "updated_at": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
       "GetSuperagentTicketsParamAction": {
         "enum": [
           "delivery",
@@ -6410,6 +6616,9 @@
           "scope": {
             "type": "string"
           },
+          "space_id": {
+            "type": "string"
+          },
           "stage": {
             "enum": [
               "ended",
@@ -6607,6 +6816,34 @@
           "managed"
         ],
         "type": "object"
+      },
+      "GetWorktreesResponseItemSessions": {
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "archived": {
+              "type": "boolean"
+            },
+            "busy": {
+              "type": "boolean"
+            },
+            "id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "title",
+            "archived",
+            "busy"
+          ],
+          "type": "object"
+        },
+        "type": "array"
       },
       "MessageContent": {
         "oneOf": [
@@ -7916,6 +8153,9 @@
             "adaptive_thinking": {
               "type": "boolean"
             },
+            "base_url": {
+              "type": "string"
+            },
             "capabilities": {
               "items": {
                 "type": "string"
@@ -8225,6 +8465,9 @@
             "$ref": "#/components/schemas/ErrorSessionStale"
           },
           {
+            "$ref": "#/components/schemas/ErrorWorktreeStateInvalid"
+          },
+          {
             "$ref": "#/components/schemas/ErrorWireVersionTooLow"
           },
           {
@@ -8259,6 +8502,9 @@
       "PostSessionsGoalQueueRequest": {
         "additionalProperties": false,
         "properties": {
+          "completion_criterion": {
+            "type": "string"
+          },
           "objective": {
             "minLength": 1,
             "type": "string"
@@ -8379,6 +8625,10 @@
             },
             "type": "array"
           },
+          "goal_completion_criterion": {
+            "deprecated": true,
+            "type": "string"
+          },
           "goal_control": {
             "deprecated": true,
             "enum": [
@@ -8461,73 +8711,33 @@
         ],
         "type": "object"
       },
-      "PostSessionsPromptsResponse": {
-        "oneOf": [
-          {
-            "additionalProperties": false,
-            "properties": {
-              "code": {
-                "enum": [
-                  0
-                ],
-                "type": "number"
-              },
-              "data": {
-                "$ref": "#/components/schemas/GetSessionsPromptsResponseOkQueuedItem"
-              },
-              "details": {},
-              "msg": {
-                "type": "string"
-              },
-              "request_id": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "code",
-              "msg",
-              "data",
-              "request_id"
+      "PostSessionsPromptsResponseOk": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              0
             ],
-            "type": "object"
+            "type": "number"
           },
-          {
-            "$ref": "#/components/schemas/ErrorValidationFailedWithDetails"
+          "data": {
+            "$ref": "#/components/schemas/GetSessionsPromptsResponseOkQueuedItem"
           },
-          {
-            "$ref": "#/components/schemas/ErrorAuthModelNotResolved"
+          "details": {},
+          "msg": {
+            "type": "string"
           },
-          {
-            "$ref": "#/components/schemas/ErrorSessionNotFound"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorFileNotFound"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorSkillNotFound"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorEnvironmentNotFound"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorSkillNotActivatable"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorEnvironmentUnavailable"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorPromptIdConflict"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorSessionOccupied"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorSessionStale"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorWireVersionTooLow"
+          "request_id": {
+            "type": "string"
           }
-        ]
+        },
+        "required": [
+          "code",
+          "msg",
+          "data",
+          "request_id"
+        ],
+        "type": "object"
       },
       "PostSessionsPromptsSteerResponseOk": {
         "additionalProperties": false,
@@ -9096,6 +9306,40 @@
         ],
         "type": "object"
       },
+      "PostSessionsWorktreeRetryResponse": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/PostSessionsResponseOk"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorValidationFailed"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorSessionNotFound"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorWorkspaceNotFound"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorSessionBusy"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorSessionOccupied"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorSessionStale"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorWorktreeUnsupported"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorWorktreeStateInvalid"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorWireVersionTooLow"
+          }
+        ]
+      },
       "PostSuperagentPauseResponse": {
         "oneOf": [
           {
@@ -9143,6 +9387,43 @@
           }
         ]
       },
+      "PostSuperagentSpacesResponseOk": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              0
+            ],
+            "type": "number"
+          },
+          "data": {
+            "additionalProperties": false,
+            "properties": {
+              "space": {
+                "$ref": "#/components/schemas/GetSuperagentSpacesResponseOkSpaceSpace"
+              }
+            },
+            "required": [
+              "space"
+            ],
+            "type": "object"
+          },
+          "details": {},
+          "msg": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data",
+          "request_id"
+        ],
+        "type": "object"
+      },
       "PostWorkspaceFsSearchResponseOk": {
         "additionalProperties": false,
         "properties": {
@@ -9181,6 +9462,19 @@
           "msg",
           "data",
           "request_id"
+        ],
+        "type": "object"
+      },
+      "PostWorkspacesPrimaryRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
         ],
         "type": "object"
       },
@@ -9263,6 +9557,12 @@
         ],
         "type": "object"
       },
+      "PostWorktreesInspectResponseOkErrors": {
+        "additionalProperties": {
+          "$ref": "#/components/schemas/SessionWorktreeHeldPromptFailure"
+        },
+        "type": "object"
+      },
       "PutMcpServersResponse": {
         "oneOf": [
           {
@@ -9290,6 +9590,9 @@
           "agent_config": {
             "additionalProperties": false,
             "properties": {
+              "goal_completion_criterion": {
+                "type": "string"
+              },
               "goal_control": {
                 "enum": [
                   "pause",
@@ -9380,13 +9683,6 @@
             "type": "string"
           },
           "cwd": {
-            "deprecated": true,
-            "type": "string"
-          },
-          "environment_cwd": {
-            "type": "string"
-          },
-          "environment_id": {
             "type": "string"
           },
           "git": {
@@ -9602,6 +9898,231 @@
           },
           "workspace_root": {
             "type": "string"
+          },
+          "worktree": {
+            "additionalProperties": false,
+            "properties": {
+              "base": {
+                "additionalProperties": false,
+                "properties": {
+                  "commit": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "ref": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "remote": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "ref",
+                  "remote"
+                ],
+                "type": "object"
+              },
+              "branch": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "branch_missing": {
+                "type": "boolean"
+              },
+              "held_prompt": {
+                "additionalProperties": false,
+                "properties": {
+                  "content": {
+                    "items": {
+                      "$ref": "#/components/schemas/MessageContent"
+                    },
+                    "type": "array"
+                  },
+                  "created_at": {},
+                  "failure": {
+                    "$ref": "#/components/schemas/SessionWorktreeHeldPromptFailure"
+                  },
+                  "kind": {
+                    "enum": [
+                      "prompt",
+                      "skill"
+                    ],
+                    "type": "string"
+                  },
+                  "metadata": {
+                    "additionalProperties": {},
+                    "type": "object"
+                  },
+                  "prompt_id": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "skill": {
+                    "$ref": "#/components/schemas/SessionWorktreeHeldPromptSkill"
+                  },
+                  "skills": {
+                    "items": {
+                      "$ref": "#/components/schemas/SessionWorktreeHeldPromptSkill"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "prompt_id",
+                  "kind",
+                  "created_at",
+                  "content"
+                ],
+                "type": "object"
+              },
+              "included_local_changes": {
+                "type": "boolean"
+              },
+              "missing": {
+                "type": "boolean"
+              },
+              "path": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "setup": {
+                "additionalProperties": false,
+                "properties": {
+                  "commands_ran": {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "ended_at": {},
+                  "failure": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "conflict_files": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "kind": {
+                        "enum": [
+                          "fetch_failed",
+                          "fetch_timeout",
+                          "conflict",
+                          "disk_full",
+                          "create_failed"
+                        ],
+                        "type": "string"
+                      },
+                      "remote_ref": {
+                        "type": "string"
+                      },
+                      "timeout_seconds": {
+                        "exclusiveMinimum": true,
+                        "maximum": 9007199254740991,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "kind"
+                    ],
+                    "type": "object"
+                  },
+                  "purpose": {
+                    "enum": [
+                      "create",
+                      "recreate"
+                    ],
+                    "type": "string"
+                  },
+                  "request": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "include_local_changes": {
+                        "type": "boolean"
+                      },
+                      "source_branch": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "use_remote": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "source_branch"
+                    ],
+                    "type": "object"
+                  },
+                  "started_at": {},
+                  "status": {
+                    "enum": [
+                      "running",
+                      "ready",
+                      "failed",
+                      "stopped",
+                      "local"
+                    ],
+                    "type": "string"
+                  },
+                  "steps": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "command": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "$ref": "#/components/schemas/SessionWorktreeSetupStepKind"
+                        },
+                        "output": {
+                          "type": "string"
+                        },
+                        "ref": {
+                          "type": "string"
+                        },
+                        "state": {
+                          "enum": [
+                            "pending",
+                            "running",
+                            "done",
+                            "failed",
+                            "stopped",
+                            "skipped"
+                          ],
+                          "type": "string"
+                        },
+                        "timed_out": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "state"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "stopped_step": {
+                    "$ref": "#/components/schemas/SessionWorktreeSetupStepKind"
+                  }
+                },
+                "required": [
+                  "status",
+                  "purpose",
+                  "request",
+                  "steps",
+                  "commands_ran",
+                  "started_at"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "setup"
+            ],
+            "type": "object"
           }
         },
         "required": [
@@ -9619,6 +10140,53 @@
           "message_count"
         ],
         "type": "object"
+      },
+      "SessionWorktreeHeldPromptFailure": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "msg": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg"
+        ],
+        "type": "object"
+      },
+      "SessionWorktreeHeldPromptSkill": {
+        "additionalProperties": false,
+        "properties": {
+          "args": {
+            "type": "string"
+          },
+          "name": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "SessionWorktreeSetupStepKind": {
+        "enum": [
+          "fetch",
+          "prune",
+          "create",
+          "changes",
+          "include"
+        ],
+        "type": "string"
       }
     }
   },
@@ -10094,6 +10662,7 @@
                   "disable_feedback_survey": {
                     "type": "boolean"
                   },
+                  "draft_review": {},
                   "experimental": {
                     "additionalProperties": false,
                     "properties": {
@@ -10191,6 +10760,7 @@
                   "secondary_model": {},
                   "services": {},
                   "skills": {},
+                  "spec.run": {},
                   "spill": {},
                   "subagent": {},
                   "subagent_backend": {},
@@ -11161,22 +11731,13 @@
     },
     "/api/v1/fs:content": {
       "get": {
-        "description": "Serve the raw content of any file on the host filesystem by absolute path. Supports ETag caching and single-range requests. `environment_id` selects the filesystem of a shared app-level environment; defaults to local.",
+        "description": "Serve the raw content of any file on the local host filesystem by absolute path. Supports ETag caching and single-range requests.",
         "operationId": "fsContent",
         "parameters": [
           {
             "in": "query",
             "name": "path",
             "required": true,
-            "schema": {
-              "minLength": 1,
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "environment_id",
-            "required": false,
             "schema": {
               "minLength": 1,
               "type": "string"
@@ -11279,15 +11840,6 @@
             "in": "query",
             "name": "path",
             "required": true,
-            "schema": {
-              "minLength": 1,
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "environment_id",
-            "required": false,
             "schema": {
               "minLength": 1,
               "type": "string"
@@ -11497,27 +12049,13 @@
     },
     "/api/v1/fs:mkdir": {
       "post": {
-        "description": "Create a directory on the host filesystem by absolute path (folder-picker \"new folder\" backend). Non-recursive: the parent directory must already exist. `environment_id` selects the filesystem of a shared app-level environment; defaults to local.",
+        "description": "Create a directory on the local host filesystem by absolute path (folder-picker \"new folder\" backend). Non-recursive: the parent directory must already exist.",
         "operationId": "fsMkdir",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "additionalProperties": false,
-                "properties": {
-                  "environment_id": {
-                    "minLength": 1,
-                    "type": "string"
-                  },
-                  "path": {
-                    "minLength": 1,
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "path"
-                ],
-                "type": "object"
+                "$ref": "#/components/schemas/PostWorkspacesPrimaryRequest"
               }
             }
           },
@@ -11576,13 +12114,7 @@
                       "$ref": "#/components/schemas/ErrorFsPermissionDenied"
                     },
                     {
-                      "$ref": "#/components/schemas/ErrorEnvironmentNotFound"
-                    },
-                    {
                       "$ref": "#/components/schemas/ErrorFsAlreadyExists"
-                    },
-                    {
-                      "$ref": "#/components/schemas/ErrorEnvironmentUnavailable"
                     }
                   ]
                 }
@@ -15455,6 +15987,10 @@
                       "marketplaceId": {
                         "minLength": 1,
                         "type": "string"
+                      },
+                      "marketplaceSource": {
+                        "minLength": 1,
+                        "type": "string"
                       }
                     },
                     "required": [
@@ -15605,6 +16141,17 @@
       "get": {
         "description": "List the plugin marketplace catalog merged with live install state",
         "operationId": "listPluginMarketplace",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -15842,6 +16389,10 @@
                   "marketplaceId": {
                     "minLength": 1,
                     "type": "string"
+                  },
+                  "marketplaceSource": {
+                    "minLength": 1,
+                    "type": "string"
                   }
                 },
                 "required": [
@@ -15921,6 +16472,164 @@
         ]
       }
     },
+    "/api/v1/plugins/updates": {
+      "get": {
+        "description": "Check for updates across installed GitHub plugins",
+        "operationId": "checkPluginUpdates",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "updates": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "checkFailed": {
+                                    "type": "boolean"
+                                  },
+                                  "current": {
+                                    "$ref": "#/components/schemas/GetPluginsUpdatesResponseOkUpdateCurrent"
+                                  },
+                                  "displayVersion": {
+                                    "type": "string"
+                                  },
+                                  "errorMessage": {
+                                    "type": "string"
+                                  },
+                                  "id": {
+                                    "type": "string"
+                                  },
+                                  "latest": {
+                                    "$ref": "#/components/schemas/GetPluginsUpdatesResponseOkUpdateCurrent"
+                                  },
+                                  "source": {
+                                    "enum": [
+                                      "local-path",
+                                      "zip-url",
+                                      "github"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  "updateAvailable": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "source",
+                                  "latest",
+                                  "displayVersion",
+                                  "updateAvailable"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "updates"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/plugins/{plugin_id}/mcp-servers/{tail}": {
+      "post": {
+        "description": "Enable or disable an individual MCP server declared by a plugin",
+        "operationId": "pluginMcpServerAction",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plugin_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "tail",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/PostPluginsResponseOk"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorMcpServerNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorPluginNotFound"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
     "/api/v1/plugins/{tail}": {
       "get": {
         "description": "Get an installed plugin and its declared capabilities",
@@ -15963,6 +16672,24 @@
                         "data": {
                           "additionalProperties": false,
                           "properties": {
+                            "agents": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "author": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "email": {
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
                             "catalogId": {
                               "type": "string"
                             },
@@ -16011,13 +16738,41 @@
                             "hasErrors": {
                               "type": "boolean"
                             },
+                            "homepage": {
+                              "type": "string"
+                            },
                             "hookCount": {
                               "type": "number"
+                            },
+                            "hooks": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "command": {
+                                    "type": "string"
+                                  },
+                                  "event": {
+                                    "type": "string"
+                                  },
+                                  "matcher": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "event",
+                                  "command"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
                             },
                             "id": {
                               "type": "string"
                             },
                             "installedAt": {
+                              "type": "string"
+                            },
+                            "license": {
                               "type": "string"
                             },
                             "longDescription": {
@@ -16169,6 +16924,98 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorPluginNotFound"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/plugins:reload": {
+      "post": {
+        "description": "Reload installed plugins and manifests from disk",
+        "operationId": "reloadPlugins",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "added": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "errors": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "id": {
+                                    "type": "string"
+                                  },
+                                  "message": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "message"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "removed": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "added",
+                            "removed",
+                            "errors"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
                     }
                   ]
                 }
@@ -17271,253 +18118,6 @@
         ]
       }
     },
-    "/api/v1/search": {
-      "post": {
-        "description": "Global full-text search over user messages, assistant replies and session titles across all sessions",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "additionalProperties": false,
-                "properties": {
-                  "container": {
-                    "properties": {
-                      "agent_id": {
-                        "minLength": 1,
-                        "type": "string"
-                      },
-                      "session_id": {
-                        "minLength": 1,
-                        "type": "string"
-                      }
-                    },
-                    "type": "object"
-                  },
-                  "end_time": {
-                    "maximum": 9007199254740991,
-                    "minimum": 0,
-                    "type": "integer"
-                  },
-                  "mode": {
-                    "enum": [
-                      "terms",
-                      "literal"
-                    ],
-                    "type": "string"
-                  },
-                  "op": {
-                    "enum": [
-                      "AND",
-                      "OR"
-                    ],
-                    "type": "string"
-                  },
-                  "page_size": {
-                    "maximum": 50,
-                    "minimum": 1,
-                    "type": "integer"
-                  },
-                  "page_token": {
-                    "minLength": 1,
-                    "type": "string"
-                  },
-                  "query": {
-                    "minLength": 1,
-                    "type": "string"
-                  },
-                  "role": {
-                    "enum": [
-                      "user",
-                      "assistant",
-                      "title"
-                    ],
-                    "type": "string"
-                  },
-                  "sort": {
-                    "enum": [
-                      "score",
-                      "time_desc",
-                      "time_asc"
-                    ],
-                    "type": "string"
-                  },
-                  "start_time": {
-                    "maximum": 9007199254740991,
-                    "minimum": 0,
-                    "type": "integer"
-                  }
-                },
-                "required": [
-                  "query"
-                ],
-                "type": "object"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "oneOf": [
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "enum": [
-                            0
-                          ],
-                          "type": "number"
-                        },
-                        "data": {
-                          "additionalProperties": false,
-                          "properties": {
-                            "has_more": {
-                              "type": "boolean"
-                            },
-                            "incomplete": {
-                              "enum": [
-                                "candidate_cap",
-                                "postings_budget",
-                                "deadline"
-                              ],
-                              "type": "string"
-                            },
-                            "index_state": {
-                              "additionalProperties": false,
-                              "properties": {
-                                "degraded": {
-                                  "type": "string"
-                                },
-                                "documents": {
-                                  "type": "number"
-                                },
-                                "indexed_sessions": {
-                                  "type": "number"
-                                },
-                                "stale": {
-                                  "type": "boolean"
-                                },
-                                "state": {
-                                  "enum": [
-                                    "building",
-                                    "ready",
-                                    "readonly"
-                                  ],
-                                  "type": "string"
-                                },
-                                "total_sessions": {
-                                  "type": "number"
-                                }
-                              },
-                              "required": [
-                                "state",
-                                "indexed_sessions",
-                                "total_sessions",
-                                "documents"
-                              ],
-                              "type": "object"
-                            },
-                            "items": {
-                              "items": {
-                                "additionalProperties": false,
-                                "properties": {
-                                  "agent_id": {
-                                    "type": "string"
-                                  },
-                                  "role": {
-                                    "enum": [
-                                      "user",
-                                      "assistant",
-                                      "title"
-                                    ],
-                                    "type": "string"
-                                  },
-                                  "score": {
-                                    "type": "number"
-                                  },
-                                  "session_id": {
-                                    "type": "string"
-                                  },
-                                  "session_title": {
-                                    "type": "string"
-                                  },
-                                  "snippet": {
-                                    "type": "string"
-                                  },
-                                  "step_id": {
-                                    "type": "string"
-                                  },
-                                  "time": {
-                                    "type": "number"
-                                  },
-                                  "turn": {
-                                    "maximum": 9007199254740991,
-                                    "minimum": 0,
-                                    "type": "integer"
-                                  },
-                                  "workspace_id": {
-                                    "type": "string"
-                                  }
-                                },
-                                "required": [
-                                  "session_id",
-                                  "workspace_id",
-                                  "session_title",
-                                  "agent_id",
-                                  "role",
-                                  "snippet",
-                                  "time",
-                                  "score"
-                                ],
-                                "type": "object"
-                              },
-                              "type": "array"
-                            },
-                            "page_token": {
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "items",
-                            "has_more",
-                            "index_state"
-                          ],
-                          "type": "object"
-                        },
-                        "details": {},
-                        "msg": {
-                          "type": "string"
-                        },
-                        "request_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "msg",
-                        "data",
-                        "request_id"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "$ref": "#/components/schemas/ErrorValidationFailedWithDetails"
-                    }
-                  ]
-                }
-              }
-            },
-            "description": "Default Response"
-          }
-        },
-        "tags": [
-          "search"
-        ]
-      }
-    },
     "/api/v1/sessions": {
       "get": {
         "description": "List sessions with filtering, sorting, optional workspace grouping (view=by_workspace), optional git branch/PR metadata (include=git), or lightweight id projection (fields=id,archived; page_size ceiling relaxed to 10000). Paginate with page_token, 1-based page, or flat before_id/after_id cursors. SuperAgent router and worker sessions are hidden unless include_superagent=true. hosts=include merges sessions from the app-created projects on every SSH host.",
@@ -17911,7 +18511,7 @@
         ]
       },
       "post": {
-        "description": "Create a new session",
+        "description": "Create a new session. With worktree, the session is returned at once at the workspace root with worktree.setup.status \"running\"; the setup continues in the background and each change is published as a session \"updated\" event",
         "requestBody": {
           "content": {
             "application/json": {
@@ -17920,6 +18520,9 @@
                 "properties": {
                   "agent_config": {
                     "properties": {
+                      "goal_completion_criterion": {
+                        "type": "string"
+                      },
                       "goal_control": {
                         "enum": [
                           "pause",
@@ -17972,14 +18575,6 @@
                     },
                     "type": "object"
                   },
-                  "environment_cwd": {
-                    "minLength": 1,
-                    "type": "string"
-                  },
-                  "environment_id": {
-                    "minLength": 1,
-                    "type": "string"
-                  },
                   "metadata": {
                     "$ref": "#/components/schemas/PostSessionsRequestMetadata"
                   },
@@ -17994,6 +18589,24 @@
                   "workspace_root": {
                     "minLength": 1,
                     "type": "string"
+                  },
+                  "worktree": {
+                    "properties": {
+                      "include_local_changes": {
+                        "type": "boolean"
+                      },
+                      "source_branch": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "use_remote": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "source_branch"
+                    ],
+                    "type": "object"
                   }
                 },
                 "type": "object"
@@ -18024,9 +18637,6 @@
                       "$ref": "#/components/schemas/ErrorWorkspaceNotFound"
                     },
                     {
-                      "$ref": "#/components/schemas/ErrorEnvironmentNotFound"
-                    },
-                    {
                       "$ref": "#/components/schemas/ErrorGoalAlreadyExists"
                     },
                     {
@@ -18048,7 +18658,7 @@
                       "$ref": "#/components/schemas/ErrorGoalUnsupportedAgent"
                     },
                     {
-                      "$ref": "#/components/schemas/ErrorEnvironmentUnavailable"
+                      "$ref": "#/components/schemas/ErrorWorktreeUnsupported"
                     }
                   ]
                 }
@@ -20231,206 +20841,6 @@
         ]
       }
     },
-    "/api/v1/sessions/{session_id}/environment": {
-      "get": {
-        "description": "Get the main agent environment binding",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "session_id",
-            "required": true,
-            "schema": {
-              "minLength": 1,
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "oneOf": [
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "enum": [
-                            0
-                          ],
-                          "type": "number"
-                        },
-                        "data": {
-                          "additionalProperties": false,
-                          "properties": {
-                            "cwd": {
-                              "deprecated": true,
-                              "type": "string"
-                            },
-                            "environment_cwd": {
-                              "type": "string"
-                            },
-                            "environment_id": {
-                              "type": "string"
-                            },
-                            "workspace_id": {
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "workspace_id",
-                            "environment_id"
-                          ],
-                          "type": "object"
-                        },
-                        "details": {},
-                        "msg": {
-                          "type": "string"
-                        },
-                        "request_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "msg",
-                        "data",
-                        "request_id"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "$ref": "#/components/schemas/ErrorSessionNotFound"
-                    },
-                    {
-                      "$ref": "#/components/schemas/ErrorWireVersionTooLow"
-                    }
-                  ]
-                }
-              }
-            },
-            "description": "Default Response"
-          }
-        },
-        "tags": [
-          "sessions"
-        ]
-      }
-    },
-    "/api/v1/sessions/{session_id}/environments": {
-      "get": {
-        "description": "List the environments available to the session",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "session_id",
-            "required": true,
-            "schema": {
-              "minLength": 1,
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "oneOf": [
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "enum": [
-                            0
-                          ],
-                          "type": "number"
-                        },
-                        "data": {
-                          "additionalProperties": false,
-                          "properties": {
-                            "environments": {
-                              "items": {
-                                "additionalProperties": false,
-                                "properties": {
-                                  "connect_error": {
-                                    "type": "string"
-                                  },
-                                  "environment_id": {
-                                    "type": "string"
-                                  },
-                                  "status": {
-                                    "enum": [
-                                      "pending",
-                                      "connecting",
-                                      "ready",
-                                      "disconnected",
-                                      "disposed"
-                                    ],
-                                    "type": "string"
-                                  },
-                                  "type": {
-                                    "enum": [
-                                      "local",
-                                      "ssh",
-                                      "docker",
-                                      "command"
-                                    ],
-                                    "type": "string"
-                                  }
-                                },
-                                "required": [
-                                  "environment_id",
-                                  "type",
-                                  "status"
-                                ],
-                                "type": "object"
-                              },
-                              "type": "array"
-                            }
-                          },
-                          "required": [
-                            "environments"
-                          ],
-                          "type": "object"
-                        },
-                        "details": {},
-                        "msg": {
-                          "type": "string"
-                        },
-                        "request_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "msg",
-                        "data",
-                        "request_id"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "$ref": "#/components/schemas/ErrorSessionNotFound"
-                    },
-                    {
-                      "$ref": "#/components/schemas/ErrorWorkspaceNotFound"
-                    },
-                    {
-                      "$ref": "#/components/schemas/ErrorWireVersionTooLow"
-                    }
-                  ]
-                }
-              }
-            },
-            "description": "Default Response"
-          }
-        },
-        "tags": [
-          "sessions"
-        ]
-      }
-    },
     "/api/v1/sessions/{session_id}/export": {
       "post": {
         "description": "Export a session and diagnostic logs as a zip archive",
@@ -21541,6 +21951,9 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
+                  "completion_criterion": {
+                    "type": "string"
+                  },
                   "created_at": {
                     "minLength": 1,
                     "type": "string"
@@ -23042,6 +23455,9 @@
                 "properties": {
                   "agent_config": {
                     "properties": {
+                      "goal_completion_criterion": {
+                        "type": "string"
+                      },
                       "goal_control": {
                         "enum": [
                           "pause",
@@ -23373,7 +23789,50 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PostSessionsPromptsResponse"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/PostSessionsPromptsResponseOk"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailedWithDetails"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorAuthModelNotResolved"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorFileNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSkillNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorEnvironmentNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSkillNotActivatable"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorEnvironmentUnavailable"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorPromptIdConflict"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionOccupied"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionStale"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWorktreeStateInvalid"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWireVersionTooLow"
+                    }
+                  ]
                 }
               }
             },
@@ -24020,6 +24479,12 @@
                               ],
                               "type": "boolean"
                             },
+                            "held": {
+                              "enum": [
+                                true
+                              ],
+                              "type": "boolean"
+                            },
                             "skill_name": {
                               "minLength": 1,
                               "type": "string"
@@ -24076,6 +24541,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorSessionStale"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWorktreeStateInvalid"
                     },
                     {
                       "$ref": "#/components/schemas/ErrorWireVersionTooLow"
@@ -24184,7 +24652,47 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PostSessionsPromptsResponse"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/PostSessionsPromptsResponseOk"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailedWithDetails"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorAuthModelNotResolved"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorFileNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSkillNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorEnvironmentNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSkillNotActivatable"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorEnvironmentUnavailable"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorPromptIdConflict"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionOccupied"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionStale"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWireVersionTooLow"
+                    }
+                  ]
                 }
               }
             },
@@ -25598,6 +26106,189 @@
         ]
       }
     },
+    "/api/v1/sessions/{session_id}/worktree:cancel": {
+      "post": {
+        "description": "Stop the running worktree setup and remove what it created. Returns the updated session",
+        "operationId": "runSessionWorktreeCancelAction",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {},
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostSessionsWorktreeRetryResponse"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "worktrees"
+        ]
+      }
+    },
+    "/api/v1/sessions/{session_id}/worktree:recreate": {
+      "post": {
+        "description": "Recreate a missing worktree directory from its recorded branch. Returns the updated session",
+        "operationId": "runSessionWorktreeRecreateAction",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {},
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostSessionsWorktreeRetryResponse"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "worktrees"
+        ]
+      }
+    },
+    "/api/v1/sessions/{session_id}/worktree:retry": {
+      "post": {
+        "description": "Start a fresh worktree setup after a failed or stopped one; the body may override use_remote and include_local_changes. Returns the updated session",
+        "operationId": "runSessionWorktreeRetryAction",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "include_local_changes": {
+                    "type": "boolean"
+                  },
+                  "use_remote": {
+                    "type": "boolean"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostSessionsWorktreeRetryResponse"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "worktrees"
+        ]
+      }
+    },
+    "/api/v1/sessions/{session_id}/worktree:use_local": {
+      "post": {
+        "description": "Give up the worktree and keep working in the workspace root. Returns the updated session",
+        "operationId": "runSessionWorktreeUseLocalAction",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {},
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostSessionsWorktreeRetryResponse"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "worktrees"
+        ]
+      }
+    },
     "/api/v1/sessions/{session_id}/{tail}": {
       "post": {
         "description": "Filesystem action dispatcher. Supported actions: list, read, list_many, stat, stat_many, mkdir, search, grep, git_status, diff, open, open-in, reveal. The request and response schemas depend on the `fs:<action>` path tail and are represented as OpenAPI `oneOf` unions.",
@@ -25898,6 +26589,9 @@
                       "include_pull_request": {
                         "type": "boolean"
                       },
+                      "include_untracked": {
+                        "type": "boolean"
+                      },
                       "paths": {
                         "items": {
                           "minLength": 1,
@@ -26117,25 +26811,7 @@
                           "nullable": true,
                           "properties": {
                             "partial_errors": {
-                              "additionalProperties": {
-                                "additionalProperties": false,
-                                "properties": {
-                                  "code": {
-                                    "maximum": 9007199254740991,
-                                    "minimum": -9007199254740991,
-                                    "type": "integer"
-                                  },
-                                  "msg": {
-                                    "type": "string"
-                                  }
-                                },
-                                "required": [
-                                  "code",
-                                  "msg"
-                                ],
-                                "type": "object"
-                              },
-                              "type": "object"
+                              "$ref": "#/components/schemas/PostWorktreesInspectResponseOkErrors"
                             },
                             "results": {
                               "$ref": "#/components/schemas/PostSessionsResponseChildrenByPath"
@@ -26397,11 +27073,17 @@
                               "minimum": 0,
                               "type": "integer"
                             },
+                            "detached": {
+                              "type": "boolean"
+                            },
                             "entries": {
                               "additionalProperties": {
                                 "$ref": "#/components/schemas/PostSessionsResponseEntriesValue2"
                               },
                               "type": "object"
+                            },
+                            "head": {
+                              "type": "string"
                             },
                             "pullRequest": {
                               "additionalProperties": false,
@@ -26432,6 +27114,24 @@
                                 "url"
                               ],
                               "type": "object"
+                            },
+                            "pull_request_error": {
+                              "type": "string"
+                            },
+                            "pull_request_status": {
+                              "enum": [
+                                "found",
+                                "none",
+                                "unavailable",
+                                "failed"
+                              ],
+                              "type": "string"
+                            },
+                            "stats_error": {
+                              "type": "string"
+                            },
+                            "upstream": {
+                              "type": "string"
                             }
                           },
                           "required": [
@@ -26650,6 +27350,9 @@
                       "$ref": "#/components/schemas/ErrorSessionStale"
                     },
                     {
+                      "$ref": "#/components/schemas/ErrorWorktreeStateInvalid"
+                    },
+                    {
                       "$ref": "#/components/schemas/ErrorWireVersionTooLow"
                     },
                     {
@@ -26763,6 +27466,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorSessionStale"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWorktreeStateInvalid"
                     },
                     {
                       "$ref": "#/components/schemas/ErrorWireVersionTooLow"
@@ -26909,6 +27615,9 @@
                       "$ref": "#/components/schemas/ErrorSessionStale"
                     },
                     {
+                      "$ref": "#/components/schemas/ErrorWorktreeStateInvalid"
+                    },
+                    {
                       "$ref": "#/components/schemas/ErrorWireVersionTooLow"
                     },
                     {
@@ -27034,6 +27743,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorSessionStale"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWorktreeStateInvalid"
                     },
                     {
                       "$ref": "#/components/schemas/ErrorWireVersionTooLow"
@@ -27169,6 +27881,9 @@
                       "$ref": "#/components/schemas/ErrorSessionStale"
                     },
                     {
+                      "$ref": "#/components/schemas/ErrorWorktreeStateInvalid"
+                    },
+                    {
                       "$ref": "#/components/schemas/ErrorWireVersionTooLow"
                     },
                     {
@@ -27296,6 +28011,9 @@
                       "$ref": "#/components/schemas/ErrorSessionStale"
                     },
                     {
+                      "$ref": "#/components/schemas/ErrorWorktreeStateInvalid"
+                    },
+                    {
                       "$ref": "#/components/schemas/ErrorWireVersionTooLow"
                     },
                     {
@@ -27359,7 +28077,81 @@
                 "schema": {
                   "oneOf": [
                     {
-                      "$ref": "#/components/schemas/DeleteWorkspacesResponseOk"
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "deleted": {
+                              "enum": [
+                                true
+                              ],
+                              "type": "boolean"
+                            },
+                            "worktree": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "branch_deleted": {
+                                  "type": "boolean"
+                                },
+                                "other_sessions": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "outcome": {
+                                  "enum": [
+                                    "removed",
+                                    "kept_in_use",
+                                    "missing",
+                                    "failed"
+                                  ],
+                                  "type": "string"
+                                },
+                                "output": {
+                                  "type": "string"
+                                },
+                                "reason": {
+                                  "enum": [
+                                    "in_use",
+                                    "session_busy",
+                                    "unknown"
+                                  ],
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "outcome"
+                              ],
+                              "type": "object"
+                            }
+                          },
+                          "required": [
+                            "deleted"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
                     },
                     {
                       "$ref": "#/components/schemas/ErrorValidationFailedWithDetails"
@@ -27384,6 +28176,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorSessionStale"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWorktreeStateInvalid"
                     },
                     {
                       "$ref": "#/components/schemas/ErrorWireVersionTooLow"
@@ -27569,6 +28364,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorSessionStale"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWorktreeStateInvalid"
                     },
                     {
                       "$ref": "#/components/schemas/ErrorWireVersionTooLow"
@@ -27814,6 +28612,9 @@
                       "$ref": "#/components/schemas/ErrorSessionStale"
                     },
                     {
+                      "$ref": "#/components/schemas/ErrorWorktreeStateInvalid"
+                    },
+                    {
                       "$ref": "#/components/schemas/ErrorWireVersionTooLow"
                     },
                     {
@@ -28032,6 +28833,9 @@
                       "$ref": "#/components/schemas/ErrorSessionStale"
                     },
                     {
+                      "$ref": "#/components/schemas/ErrorWorktreeStateInvalid"
+                    },
+                    {
                       "$ref": "#/components/schemas/ErrorWireVersionTooLow"
                     },
                     {
@@ -28180,6 +28984,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorSessionStale"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWorktreeStateInvalid"
                     },
                     {
                       "$ref": "#/components/schemas/ErrorWireVersionTooLow"
@@ -29359,6 +30166,370 @@
         ]
       }
     },
+    "/api/v1/superagent/spaces": {
+      "get": {
+        "description": "List superagent spaces with open and ended ticket counts",
+        "operationId": "listSuperAgentSpaces",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "spaces": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "counts": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "ended": {
+                                        "maximum": 9007199254740991,
+                                        "minimum": -9007199254740991,
+                                        "type": "integer"
+                                      },
+                                      "open": {
+                                        "maximum": 9007199254740991,
+                                        "minimum": -9007199254740991,
+                                        "type": "integer"
+                                      }
+                                    },
+                                    "required": [
+                                      "open",
+                                      "ended"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "space": {
+                                    "$ref": "#/components/schemas/GetSuperagentSpacesResponseOkSpaceSpace"
+                                  }
+                                },
+                                "required": [
+                                  "space",
+                                  "counts"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "spaces"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSuperagentUnavailable"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorInternalError"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "superagent"
+        ]
+      },
+      "post": {
+        "description": "Create a superagent space",
+        "operationId": "createSuperAgentSpace",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "context": {
+                    "maxLength": 4000,
+                    "type": "string"
+                  },
+                  "goal": {
+                    "maxLength": 500,
+                    "type": "string"
+                  },
+                  "name": {
+                    "maxLength": 80,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "projects": {
+                    "items": {
+                      "maxLength": 200,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "maxItems": 20,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/PostSuperagentSpacesResponseOk"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSuperagentUnavailable"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorInternalError"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "superagent"
+        ]
+      }
+    },
+    "/api/v1/superagent/spaces/{id}": {
+      "patch": {
+        "description": "Update a superagent space",
+        "operationId": "updateSuperAgentSpace",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "context": {
+                    "maxLength": 4000,
+                    "type": "string"
+                  },
+                  "goal": {
+                    "maxLength": 500,
+                    "type": "string"
+                  },
+                  "name": {
+                    "maxLength": 80,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "projects": {
+                    "items": {
+                      "maxLength": 200,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "maxItems": 20,
+                    "type": "array"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/PostSuperagentSpacesResponseOk"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSuperagentUnavailable"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSuperagentSpaceNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorInternalError"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "superagent"
+        ]
+      }
+    },
+    "/api/v1/superagent/spaces/{id}/context": {
+      "post": {
+        "description": "Write a superagent space context with its expected revision",
+        "operationId": "writeSuperAgentSpaceContext",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "context": {
+                    "maxLength": 4000,
+                    "type": "string"
+                  },
+                  "revision": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "context",
+                  "revision"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "context": {
+                              "type": "string"
+                            },
+                            "revision": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "revision"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSuperagentUnavailable"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSuperagentSpaceNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSuperagentSpaceRevision"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorInternalError"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "superagent"
+        ]
+      }
+    },
     "/api/v1/superagent/status": {
       "get": {
         "description": "Report the superagent runtime status and ticket counts",
@@ -29616,6 +30787,15 @@
             "required": true,
             "schema": {
               "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "space_id",
+            "required": false,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
             }
           },
           {
@@ -31270,6 +32450,128 @@
         ]
       }
     },
+    "/api/v1/workspaces/{workspace_id}/git/branches": {
+      "get": {
+        "description": "List the local branches of the workspace root, newest commit first, each with the remote branch a worktree would fetch. Never touches the network; is_repo is false when the root is not the root of a git repository",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "pattern": "^wd_[a-z0-9._-]+_[0-9a-f]{12}$|^wm_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "branches": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "committed_at": {},
+                                  "name": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "remote": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "remote_ref": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "remote_source": {
+                                    "enum": [
+                                      "upstream",
+                                      "same_name"
+                                    ],
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "name",
+                                  "committed_at"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "dirty": {
+                              "type": "boolean"
+                            },
+                            "head_branch": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "is_repo": {
+                              "type": "boolean"
+                            },
+                            "remotes": {
+                              "items": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "is_repo",
+                            "dirty",
+                            "remotes",
+                            "branches"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWorkspaceNotFound"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "worktrees"
+        ]
+      }
+    },
     "/api/v1/workspaces/{workspace_id}/primary": {
       "post": {
         "description": "Promote a source folder to the primary directory (atomic swap; id and bucket unchanged)",
@@ -31288,17 +32590,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "additionalProperties": false,
-                "properties": {
-                  "path": {
-                    "minLength": 1,
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "path"
-                ],
-                "type": "object"
+                "$ref": "#/components/schemas/PostWorkspacesPrimaryRequest"
               }
             }
           },
@@ -31937,6 +33229,506 @@
         ]
       }
     },
+    "/api/v1/worktrees": {
+      "get": {
+        "description": "List the linked git worktrees of every registered workspace: the ones created for sessions (origin \"product\") and any other (origin \"external\"), each with the sessions working in it. size_bytes is computed in the background and omitted until known; refresh=sizes recomputes every size before answering",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "refresh",
+            "required": false,
+            "schema": {
+              "enum": [
+                "sizes"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        0
+                      ],
+                      "type": "number"
+                    },
+                    "data": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "items": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "branch": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "name": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "origin": {
+                                "enum": [
+                                  "product",
+                                  "external"
+                                ],
+                                "type": "string"
+                              },
+                              "path": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "repo_root": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "sessions": {
+                                "$ref": "#/components/schemas/GetWorktreesResponseItemSessions"
+                              },
+                              "size_bytes": {
+                                "maximum": 9007199254740991,
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "workspace_id": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "workspace_name": {
+                                "minLength": 1,
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "path",
+                              "name",
+                              "repo_root",
+                              "origin",
+                              "sessions"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "total_size_bytes": {
+                          "maximum": 9007199254740991,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "items"
+                      ],
+                      "type": "object"
+                    },
+                    "details": {},
+                    "msg": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "msg",
+                    "data",
+                    "request_id"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "worktrees"
+        ]
+      }
+    },
+    "/api/v1/worktrees:inspect": {
+      "post": {
+        "description": "Report what removing each worktree would lose: uncommitted files and commits that are on no remote, plus the sessions working in it. Paths that are not known worktrees fold into errors",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "paths": {
+                    "items": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "maxItems": 256,
+                    "minItems": 1,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "paths"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "errors": {
+                              "$ref": "#/components/schemas/PostWorktreesInspectResponseOkErrors"
+                            },
+                            "items": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "branch": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "path": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "sessions": {
+                                    "$ref": "#/components/schemas/GetWorktreesResponseItemSessions"
+                                  },
+                                  "uncommitted_files": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "unpushed_commits": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  }
+                                },
+                                "required": [
+                                  "path",
+                                  "uncommitted_files",
+                                  "unpushed_commits",
+                                  "sessions"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "items",
+                            "errors"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "worktrees"
+        ]
+      }
+    },
+    "/api/v1/worktrees:lookup": {
+      "post": {
+        "description": "Tell whether a directory is a linked git worktree, and of which repository, branch and registered workspace. worktree is null for anything else. enclosing_repo_root is the top folder of the git repository the directory sits in when the directory is below that folder, and null otherwise",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PostWorkspacesPrimaryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "enclosing_repo_root": {
+                              "minLength": 1,
+                              "nullable": true,
+                              "type": "string"
+                            },
+                            "worktree": {
+                              "additionalProperties": false,
+                              "nullable": true,
+                              "properties": {
+                                "branch": {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "repo_root": {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "session_count": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "workspace": {
+                                  "$ref": "#/components/schemas/GetWorkspacesResponseItem"
+                                }
+                              },
+                              "required": [
+                                "repo_root",
+                                "session_count"
+                              ],
+                              "type": "object"
+                            }
+                          },
+                          "required": [
+                            "worktree",
+                            "enclosing_repo_root"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "worktrees"
+        ]
+      }
+    },
+    "/api/v1/worktrees:remove": {
+      "post": {
+        "description": "Remove a worktree directory and its git registration, even with uncommitted changes, and optionally its local branch. Refused while a session that uses it is running or still setting it up; sessions that used it then report worktree.missing",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "batch_count": {
+                    "maximum": 256,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "delete_branch": {
+                    "type": "boolean"
+                  },
+                  "path": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "branch_deleted": {
+                              "type": "boolean"
+                            },
+                            "removed": {
+                              "enum": [
+                                true
+                              ],
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "removed",
+                            "branch_deleted"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWorktreeNotFound"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            40937
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "enum": [
+                            null
+                          ],
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "details": {
+                          "additionalProperties": false,
+                          "nullable": true,
+                          "properties": {
+                            "output": {
+                              "type": "string"
+                            },
+                            "reason": {
+                              "enum": [
+                                "in_use",
+                                "session_busy",
+                                "unknown"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "reason",
+                            "output"
+                          ],
+                          "type": "object"
+                        },
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "worktrees"
+        ]
+      }
+    },
     "/asyncapi.json": {
       "get": {
         "responses": {
@@ -31982,12 +33774,12 @@
       "name": "workspaces"
     },
     {
-      "description": "Message history",
-      "name": "messages"
+      "description": "Git worktrees for sessions",
+      "name": "worktrees"
     },
     {
-      "description": "Global message search",
-      "name": "search"
+      "description": "Message history",
+      "name": "messages"
     },
     {
       "description": "Turn-granular session transcript",

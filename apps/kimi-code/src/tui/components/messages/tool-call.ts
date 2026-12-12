@@ -618,6 +618,15 @@ export function extractKeyArgumentDetail(
     // multi-line `prompt` into the TUI chrome.
     Agent: ['description', 'prompt'],
     NotifyUser: ['title', 'message'],
+    PowerShell: ['description', 'command'],
+    CronCreate: ['cron'],
+    Memory: ['action', 'query'],
+    Knowledge: ['action', 'query', 'title'],
+    MemoryGraph: ['action', 'query'],
+    Workflow: ['operation', 'name'],
+    session_query: ['operation'],
+    Skill: ['skill'],
+    TowerSpawn: ['name'],
   };
 
   // Glob: concatenate multiple args into a single summary so the header
@@ -635,6 +644,8 @@ export function extractKeyArgumentDetail(
     }
     return { text: summary, keep: 'head' };
   }
+
+  if (toolName === 'SpecSubmitForReview' || toolName === 'run_code') return null;
 
   const candidates = keyMap[toolName] ?? Object.keys(args);
   for (const key of candidates) {

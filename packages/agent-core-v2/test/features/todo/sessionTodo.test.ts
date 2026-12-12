@@ -6,16 +6,12 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 import { TurnStarted } from '#/agent/loop/turnEvents';
 import { TurnEnded } from '#/agent/loop/turnOps';
 import { IEventBus } from '#/app/event/eventBus';
-import { IFeatureManager } from '#/app/feature/featureManager';
-import { IAgentReminderService } from '#/features/reminder/reminderService';
-import { TodoFeature } from '#/features/todo/todoFeature';
 import type { TodoItem } from '#/features/todo/todoItem';
 import { TODO_LIST_REMINDER_VARIANT } from '#/features/todo/todoListReminder';
 import { TodoUpdated } from '#/features/todo/todoOps';
 import { IAgentTodoService } from '#/features/todo/todoService';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import type { WireRecord } from '#/wire/record';
-import { waitUntil } from '#test/helpers/waitFor';
 
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
 import {
@@ -37,7 +33,6 @@ function reminderCount(memory: IAgentContextMemoryService): number {
         message.origin.variant === TODO_LIST_REMINDER_VARIANT,
     ).length;
 }
-
 
 async function runReminderStep(loop: IAgentLoopService): Promise<void> {
   await loop.hooks.onWillBeginStep.run({
@@ -64,6 +59,7 @@ describe('AgentTodoService', () => {
 
   beforeEach(async () => {
     ctx = createTestAgent();
+    await ctx.open();
     await ctx.restorePersisted();
   });
 
@@ -255,26 +251,6 @@ describe('AgentTodoService', () => {
     }
   });
 
-  it('restores todos and resumes operations when the feature is re-provided after restore', async () => {
-    await ctx.get(IAgentTodoService).replace([todoItem('T1', 'kept', 'in_progress')]);
-
-    await ctx.get(IFeatureManager).unprovideUnit('todo');
-    expect(() => ctx.get(IAgentTodoService)).toThrow("unknown service 'agentTodoService'");
-
-    ctx.get(IFeatureManager).provideUnit(TodoFeature);
-
-    const revived = await waitUntil(() => {
-      const service = ctx.get(IAgentTodoService);
-      expect(service.get()).toEqual([todoItem('T1', 'kept', 'in_progress')]);
-      return service;
-    });
-    await revived.replace([todoItem('T1', 'kept', 'done'), todoItem('T2', 'added', 'pending')]);
-    expect(revived.get()).toEqual([
-      todoItem('T1', 'kept', 'done'),
-      todoItem('T2', 'added', 'pending'),
-    ]);
-  });
-
   it('filters malformed persisted values during replay', async () => {
     const persistence = new InMemoryWireRecordPersistence();
     const seeded = createTestAgent({ persistence, autoConfigure: false });
@@ -315,7 +291,10 @@ describe('AgentTodoService', () => {
     await runReminderStep(ctx.get(IAgentLoopService));
     expect(reminderCount(ctx.context)).toBe(1);
 
-    const sub = await lifecycle.create({ agentId: 'agent-1' });
+    const sub = await lifecycle.create({
+      agentId: 'agent-1',
+      initialProfile: ctx.get(IAgentLoopService).data(),
+    });
     const subTodo = lifecycle.handleOf(sub.agentId)!.accessor.get(IAgentTodoService);
     const subLoop = lifecycle.handleOf(sub.agentId)!.accessor.get(IAgentLoopService);
     const subMemory = lifecycle.handleOf(sub.agentId)!.accessor.get(IAgentContextMemoryService);
@@ -422,5 +401,54 @@ describe('KeyedResourceLeasePool', () => {
     lease.release();
     await withdrawal;
     expect(disposed).toBe(true);
+  });
+});
+
+describe('todo text-only turns are not auto-continued', () => {
+  function pushAssistantText(memory: IAgentContextMemoryService, text: string): void {
+    memory.append({ role: 'assistant', content: [{ type: 'text', text }], toolCalls: [] });
+  }
+
+  function hasTodoContinuation(memory: IAgentContextMemoryService): boolean {
+    return memory
+      .get()
+      .some(
+        (message) =>
+          message.origin?.kind === 'system_trigger' &&
+          message.origin.name === 'todo_continuation',
+      );
+  }
+
+  it('does not submit a continuation when a text-only turn ends with open todos', async () => {
+    const agent = createTestAgent();
+    try {
+      await agent.restorePersisted();
+      await agent.get(IAgentTodoService).replace([todoItem('T1', 'finish task', 'pending')]);
+      agent.mockNextResponse({ type: 'text', text: 'Continuing now.' });
+      pushAssistantText(agent.context, 'I will continue.');
+      agent
+        .get(IEventBus)
+        .publish(new TurnEnded({ agentId: 'main', turnId: 1, reason: 'completed' }));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(hasTodoContinuation(agent.context)).toBe(false);
+    } finally {
+      await agent.dispose();
+    }
+  });
+
+  it('does not submit a continuation when a text-only turn ends with a question', async () => {
+    const agent = createTestAgent();
+    try {
+      await agent.restorePersisted();
+      agent.mockNextResponse({ type: 'text', text: 'Proceeding.' });
+      pushAssistantText(agent.context, 'Should I proceed?');
+      agent
+        .get(IEventBus)
+        .publish(new TurnEnded({ agentId: 'main', turnId: 1, reason: 'completed' }));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(hasTodoContinuation(agent.context)).toBe(false);
+    } finally {
+      await agent.dispose();
+    }
   });
 });

@@ -32,6 +32,7 @@ export interface LlmModule<TOptions = unknown> {
   readonly profile: LlmRequestProfile;
   readonly content: LlmRequestContent;
   readonly options: TOptions | undefined;
+  readonly passthroughKey?: string;
 }
 
 export interface DecodeSink {

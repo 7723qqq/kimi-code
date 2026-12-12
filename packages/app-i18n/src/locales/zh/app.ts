@@ -16,6 +16,7 @@ export default {
   externalLinkOpenFailedMessage: '系统未能调起浏览器，请复制链接后手动打开',
   externalLinkOpenFailedCopy: '复制链接',
   externalLinkOpenFailedCopied: '已复制链接',
+  externalLinkOpenFailedOk: '确定',
   screenshotSaveFailedTitle: '无法保存截图',
   screenshotSaveFailedMessage: '请选择其他保存位置后重试',
   menuFile: '文件',

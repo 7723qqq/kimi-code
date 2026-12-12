@@ -5,7 +5,6 @@ Use this tool when you are in spec mode and have finished writing the spec docum
 - Every task must have `Covers:` and `Acceptance:` with `Verify:`, `Pass:`, `Evidence:` and `Report:` fields; otherwise the tool is rejected.
 - An independent draft reviewer preflights the spec before the user sees it. Blocking findings return to you; revise the spec and call this tool again.
 - After preflight passes, the user reviews the documents. In auto permission mode the spec is approved without the review dialog, but preflight still runs.
-- Approval freezes the three documents and starts a spec-goal run.
 
 ## When to Use
 Use it only when the spec is genuinely ready to be approved. It does not verify the quality of the implementation; that is the independent verifier's job after you submit the implementation.
