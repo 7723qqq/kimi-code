@@ -27,7 +27,7 @@
 // references become '(circular)', and class instances collapse to a '(ClassName)'
 // marker — the wire shape of an entry is the JSON projection of the type here.
 //
-// Index (App: 0 keys · Workspace: 2 keys · Session: 9 keys · Agent: 78 keys)
+// Index (App: 0 keys · Workspace: 2 keys · Session: 11 keys · Agent: 80 keys)
 //   App
 //   Workspace
 //     workspaceSkillCatalog.contributions  src/features/skill/project/projectSkillCatalogService.ts
@@ -39,6 +39,8 @@
 //     sessionMetadata.data               src/session/sessionMetadata/sessionMetadataService.ts
 //     sessionSkillCatalog.contributions  src/features/skill/session/skillCatalogService.ts
 //     sessionSkillCatalog.merged         src/features/skill/session/skillCatalogService.ts
+//     sessionSkillCatalog.usage          src/features/skill/session/skillCatalogService.ts
+//     sessionSkillCatalog.windowMs       src/features/skill/session/skillCatalogService.ts
 //     sessionToolPolicy.state            src/session/sessionToolPolicy/sessionToolPolicyService.ts
 //     workspaceContext.additionalDirs    src/session/workspaceContext/workspaceContextService.ts
 //     workspaceContext.workDir           src/session/workspaceContext/workspaceContextService.ts
@@ -93,6 +95,7 @@
 //     shellCommand.tasks                              src/agent/shellCommand/shellCommandService.ts
 //     spec                                            src/features/spec/specOps.ts
 //     spec.wasActive                                  src/features/spec/injection/specModeInjection.ts
+//     specRun                                         src/features/spec/run/specRunOps.ts
 //     superagentMode                                  src/features/superAgent/mode/superAgentModeOps.ts
 //     swarm                                           src/features/swarm/swarmOps.ts
 //     task                                            src/agent/task/taskOps.ts
@@ -101,6 +104,7 @@
 //     task.ghosts                                     src/agent/task/taskService.ts
 //     task.notificationDelivery                       src/agent/task/taskService.ts
 //     task.scheduledNotificationKeys                  src/agent/task/taskService.ts
+//     toolDedupe.ababState                            src/agent/toolDedupe/toolDedupeService.ts
 //     toolDedupe.activeStep                           src/agent/toolDedupe/toolDedupeService.ts
 //     toolDedupe.activeTurnId                         src/agent/toolDedupe/toolDedupeService.ts
 //     toolDedupe.callKeyByCallId                      src/agent/toolDedupe/toolDedupeService.ts
@@ -318,6 +322,7 @@ export interface WorkspaceStateSnapshot {
           readonly disableModelInvocation?: boolean;
           readonly isSubSkill?: boolean;
           readonly safe?: boolean;
+          readonly verify?: readonly string[];
           readonly arguments?: string | readonly unknown[];
           [key: string]: unknown;
         };
@@ -347,6 +352,7 @@ export interface WorkspaceStateSnapshot {
           readonly disableModelInvocation?: boolean;
           readonly isSubSkill?: boolean;
           readonly safe?: boolean;
+          readonly verify?: readonly string[];
           readonly arguments?: string | readonly unknown[];
           [key: string]: unknown;
         };
@@ -559,7 +565,16 @@ export interface WorkspaceStateSnapshot {
       readonly reason: string;
     }[];
     getKimiSkillsDescription: () => string;
-    getModelSkillListing: () => string;
+    getModelSkillListing: (options?: /* ModelSkillListingOptions — packages/agent-core-v2/src/features/skill/catalog/types.ts */ {
+      readonly contextWindowTokens?: number;
+      readonly usage?: ReadonlyMap<string, /* SkillCatalogUsage — packages/agent-core-v2/src/features/skill/catalog/types.ts */ {
+        readonly useCount: number;
+        readonly lastUsedAtMs?: number;
+        readonly firstSeenAtMs: number;
+      }>;
+      readonly nowMs?: number;
+      readonly maxBudgetTokens?: number;
+    }) => string;
   };
 }
 
@@ -755,6 +770,7 @@ export interface SessionStateSnapshot {
           readonly disableModelInvocation?: boolean;
           readonly isSubSkill?: boolean;
           readonly safe?: boolean;
+          readonly verify?: readonly string[];
           readonly arguments?: string | readonly unknown[];
           [key: string]: unknown;
         };
@@ -784,6 +800,7 @@ export interface SessionStateSnapshot {
           readonly disableModelInvocation?: boolean;
           readonly isSubSkill?: boolean;
           readonly safe?: boolean;
+          readonly verify?: readonly string[];
           readonly arguments?: string | readonly unknown[];
           [key: string]: unknown;
         };
@@ -996,8 +1013,23 @@ export interface SessionStateSnapshot {
       readonly reason: string;
     }[];
     getKimiSkillsDescription: () => string;
-    getModelSkillListing: () => string;
+    getModelSkillListing: (options?: /* ModelSkillListingOptions — packages/agent-core-v2/src/features/skill/catalog/types.ts */ {
+      readonly contextWindowTokens?: number;
+      readonly usage?: ReadonlyMap<string, /* SkillCatalogUsage — packages/agent-core-v2/src/features/skill/catalog/types.ts */ {
+        readonly useCount: number;
+        readonly lastUsedAtMs?: number;
+        readonly firstSeenAtMs: number;
+      }>;
+      readonly nowMs?: number;
+      readonly maxBudgetTokens?: number;
+    }) => string;
   };
+  'sessionSkillCatalog.usage': Map<string, /* SkillCatalogUsage — packages/agent-core-v2/src/features/skill/catalog/types.ts */ {
+    readonly useCount: number;
+    readonly lastUsedAtMs?: number;
+    readonly firstSeenAtMs: number;
+  }>;
+  'sessionSkillCatalog.windowMs': number | undefined;
   // src/session/sessionActivity/sessionActivityService.ts
   'sessionActivity.current': /* SessionActivityState — packages/agent-core-v2/src/session/sessionActivity/sessionActivity.ts */ {
     readonly busy: boolean;
@@ -1088,6 +1120,9 @@ export interface AgentStateSnapshot {
         [key: string]: unknown;
       };
       blockIndex?: number;
+      passthrough?: /* PassthroughFields — packages/agent-core-v2/src/human/llm/message.ts */ {
+        [key: string]: Record<string, unknown>;
+      };
     } | /* ThinkPart — packages/agent-core-v2/src/human/llm/message.ts */ {
       type: 'think';
       think: string;
@@ -1096,7 +1131,16 @@ export interface AgentStateSnapshot {
       detailsIndex?: number;
       hidden?: boolean;
       reasoningKey?: string;
+      meta?: /* TextPartMeta — packages/agent-core-v2/src/human/llm/message.ts */ {
+        source?: string;
+        contentType?: string;
+        activationId?: string;
+        [key: string]: unknown;
+      };
       blockIndex?: number;
+      passthrough?: /* PassthroughFields — packages/agent-core-v2/src/human/llm/message.ts */ {
+        [key: string]: Record<string, unknown>;
+      };
     } | /* ImageURLPart — packages/agent-core-v2/src/human/llm/message.ts */ {
       type: 'image_url';
       imageUrl: {
@@ -1143,6 +1187,10 @@ export interface AgentStateSnapshot {
       id: string;
       name: string;
       arguments: string | null;
+      argumentsError?: string;
+      passthrough?: /* PassthroughFields — packages/agent-core-v2/src/human/llm/message.ts */ {
+        [key: string]: Record<string, unknown>;
+      };
       extras?: Record<string, unknown>;
       rawId?: string;
       blockIndex?: number;
@@ -1198,7 +1246,7 @@ export interface AgentStateSnapshot {
       readonly activationId: string;
       readonly skillName: string;
       readonly skillArgs?: string;
-      readonly trigger: 'user-slash' | 'model-tool' | 'nested-skill';
+      readonly trigger: 'user-slash' | 'model-tool';
       readonly skillType?: string;
       readonly skillPath?: string;
       readonly skillSource?: 'project' | 'user' | 'extra' | 'builtin';
@@ -1317,6 +1365,17 @@ export interface AgentStateSnapshot {
       kind: 'plan_review';
       plan: string;
       path?: string;
+      draftSha256?: string;
+      preflight?: {
+        readonly ok: boolean;
+        readonly summary: string;
+        readonly findings: readonly {
+          readonly severity: 'blocking' | 'suggestion';
+          readonly area: string;
+          readonly finding: string;
+          readonly requiredFix?: string;
+        }[];
+      };
       options?: readonly {
         label: string;
         description: string;
@@ -1324,10 +1383,20 @@ export interface AgentStateSnapshot {
     } | {
       kind: 'spec_review';
       dir: string;
+      draftSha256?: string;
       documents: readonly {
         readonly name: string;
         readonly content: string;
       }[];
+      preflight?: {
+        readonly ok: boolean;
+        readonly summary: string;
+        readonly findings: readonly {
+          readonly severity: 'blocking' | 'suggestion';
+          readonly area: string;
+          readonly finding: string;
+        }[];
+      };
       options?: readonly {
         label: string;
         description: string;
@@ -1467,6 +1536,9 @@ export interface AgentStateSnapshot {
       [key: string]: unknown;
     };
     blockIndex?: number;
+    passthrough?: /* PassthroughFields — packages/core/src/llm/message.ts */ {
+      [key: string]: Record<string, unknown>;
+    };
   } | /* ThinkPart — packages/core/src/llm/message.ts */ {
     type: 'think';
     think: string;
@@ -1481,6 +1553,9 @@ export interface AgentStateSnapshot {
       [key: string]: unknown;
     };
     blockIndex?: number;
+    passthrough?: /* PassthroughFields — packages/core/src/llm/message.ts */ {
+      [key: string]: Record<string, unknown>;
+    };
   } | /* ImageURLPart — packages/core/src/llm/message.ts */ {
     type: 'image_url';
     imageUrl: {
@@ -1699,6 +1774,11 @@ export interface AgentStateSnapshot {
   'task.notificationDelivery': readonly string[];
   'task.scheduledNotificationKeys': Set<string>;
   // src/agent/toolDedupe/toolDedupeService.ts
+  'toolDedupe.ababState': /* AbabOscillationState — packages/agent-core-v2/src/agent/toolDedupe/runawayPattern.ts */ {
+    readonly recentBatches: readonly string[];
+    readonly activeAbabKey: string | null;
+    readonly ababCycleCount: number;
+  };
   'toolDedupe.activeStep': number;
   'toolDedupe.activeTurnId': number | undefined;
   'toolDedupe.callKeyByCallId': Map<string, string>;
@@ -1823,6 +1903,31 @@ export interface AgentStateSnapshot {
   };
   // src/features/spec/injection/specModeInjection.ts
   'spec.wasActive': boolean;
+  // src/features/spec/run/specRunOps.ts
+  // replayable · durable — folds: SpecPreflightReviewed, SpecRunStarted, SpecRunTurnStarted, SpecRunSubmitted, SpecRunVerified, SpecRunRecovered, SpecRunVerificationErrored, SpecRunCompleted, SpecRunBlocked, SpecRunResumed, SpecRunCancelled
+  'specRun': /* SpecRunState — packages/agent-core-v2/src/features/spec/run/specRun.ts */ {
+    readonly phase: /* SpecRunPhase — packages/agent-core-v2/src/features/spec/run/specRun.ts */ 'cancelled' | 'blocked' | 'idle' | 'implementing' | 'verifying' | 'complete';
+    readonly specId?: string;
+    readonly revisionKey?: string;
+    readonly revisionSha256?: string;
+    readonly round: number;
+    readonly turns: number;
+    readonly lastVerdict?: /* SpecVerdictSummary — packages/agent-core-v2/src/features/spec/run/specRun.ts */ {
+      readonly ok: boolean;
+      readonly reason: string;
+      readonly missing: readonly string[];
+    };
+    readonly blockedKind?: 'budget' | 'verifier_error' | 'contract_tamper' | 'spec_defect' | 'impossible' | 'install_pending' | 'other';
+    readonly blockedReason?: string;
+    readonly verifierErrors: number;
+    readonly preflight?: /* SpecPreflightRecord — packages/agent-core-v2/src/features/spec/run/specRun.ts */ {
+      readonly draftSha256: string;
+      readonly ok: boolean;
+      readonly at: number;
+      readonly reviewerAgentId?: string;
+      readonly summary?: string;
+    };
+  };
   // src/features/spec/specOps.ts
   // replayable · durable · undoable — folds: SpecModeEnter, SpecModeCancel, SpecModeExit, SpecRevision
   'spec': /* SpecState — packages/agent-core-v2/src/features/spec/specOps.ts */ {
