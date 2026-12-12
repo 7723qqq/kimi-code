@@ -40,6 +40,7 @@ import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { isUntitled } from '#/session/sessionMetadata/promptMetadata';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 import { SubagentStarted } from '#/session/subagent/mirrorAgentRun';
+import { ISessionPermissionModeCoordinator } from '#/session/permissionMode/sessionPermissionModeCoordinator';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { isWithinDirectory } from '#/tool/path-access';
@@ -69,6 +70,7 @@ import {
 } from './protocol/index';
 import { newTowerStore } from './tools/support';
 import {
+  hasPinnedPermissionMode,
   IAgentTowerService,
   TOWER_FLAG_ID,
   TOWER_TOOL_NAMES,
@@ -137,10 +139,17 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     @IAgentToolRegistryService private readonly toolRegistry: IAgentToolRegistryService,
     @IAgentToolSelectService private readonly toolSelect: IAgentToolSelectService | undefined,
     @ref(IAgentModeMutexService) private readonly modeMutex: LiveRef<IAgentModeMutexService>,
+    @ISessionPermissionModeCoordinator
+    permissionModeCoordinator: ISessionPermissionModeCoordinator | undefined,
   ) {
     super();
     this.agentState.contributeState(towerKey);
     this.agentState.contributeState(towerOwnerKey);
+    if (permissionModeCoordinator !== undefined) {
+      this._register(
+        permissionModeCoordinator.pin((member) => hasPinnedPermissionMode(member.profileName)),
+      );
+    }
     this._register(
       this.dispatcher.afterRestore('tower', async () => {
         await this.reconcileForeignTower();

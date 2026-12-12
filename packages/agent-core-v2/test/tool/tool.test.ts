@@ -526,7 +526,6 @@ function createAgentLifecycleStub(options: AgentLifecycleStubOptions = {}): Agen
       handles.set(adoptedHandle.id, adoptedHandle);
       return agentContextOf(adoptedHandle);
     }),
-    broadcastPermissionMode: mock(),
     remove: mock(async (agent) => {
       handles.delete(agent.agentId);
     }),

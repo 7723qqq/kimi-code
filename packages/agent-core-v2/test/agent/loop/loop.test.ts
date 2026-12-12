@@ -2632,7 +2632,6 @@ function parkedLifecycleStub(): IAgentLifecycleService {
     fork: () => Promise.reject(new Error('parked lifecycle stub')),
     get: () => undefined,
     list: () => [],
-    broadcastPermissionMode: () => {},
     remove: () => Promise.resolve(),
     handleOf: () => undefined,
     adopt: (handle) => agentContextOf(handle),
