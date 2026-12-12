@@ -426,3 +426,7 @@ packages/agent-core-v2/src/features/debug/debugFeature.ts
 packages/agent-core-v2/src/features/providerCatalog/providerCatalogFeature.ts
 packages/agent-core-v2/src/features/sessionTitle/sessionTitleFeature.ts
 packages/agent-core-v2/src/features/worktree/worktreeFeature.ts
+
+# Upstream #6183 sessionExport test lives under features/; the fork suite
+# is at test/app/sessionExport/.
+packages/agent-core-v2/test/features/sessionExport/sessionExport.test.ts
