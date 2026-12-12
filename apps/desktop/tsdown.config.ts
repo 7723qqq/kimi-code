@@ -8,7 +8,6 @@ const isDev = process.env.KIMI_DESKTOP_DEV === '1';
 const entries = {
   main: 'src/main/app/index.ts',
   preload: 'src/main/ipc/preload.ts',
-  'search-worker': '../../packages/kap-server/src/search/worker/entry.ts',
   'browser-receipt-worker': 'src/main/browser/browser-receipt-worker.ts',
   'browser-control-preload': 'src/main/browser/browser-control-preload.ts',
   'browser-overlay-preload': 'src/main/browser/browser-overlay-preload.ts',
@@ -18,7 +17,7 @@ const entries = {
 
 export default defineConfig(Object.entries(entries).map(([name, entry]): UserConfig => ({
   entry: { [name]: entry },
-  format: name === 'search-worker' ? ['esm'] : ['cjs'],
+  format: ['cjs'],
   platform: 'node',
   target: 'node20',
   outDir: 'out',

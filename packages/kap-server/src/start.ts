@@ -68,7 +68,6 @@ import {
   startSuperAgentInBackground,
 } from './routes/superagent';
 import { assertWebAssets, registerWebAssetRoutes } from './routes/webAssets';
-import { drainGlobalSearchDisposals } from './search/searchService';
 import { classify } from './security/bindClassify';
 import { createAuthTokenService, type IAuthTokenService } from './services/auth/authTokenService';
 import { createCredentialValidator } from './services/auth/credentials';
@@ -462,7 +461,6 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
       await core.instantiation.disposeAsync();
       await appendLogStore.drainRetirements();
       await drainSessionIndexMirror();
-      await drainGlobalSearchDisposals();
       await drainQueryStoreDisposals();
       await drainSessionMetadataWrites();
       await drainLogCloses();
@@ -577,7 +575,6 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
           { name: 'workspaces', description: 'Workspace registry + folder picker' },
           { name: 'worktrees', description: 'Git worktrees for sessions' },
           { name: 'messages', description: 'Message history' },
-          { name: 'search', description: 'Global message search' },
           { name: 'transcript', description: 'Turn-granular session transcript' },
           { name: 'prompts', description: 'Prompt submission & abort' },
           { name: 'interactions', description: 'Approval and question responses' },

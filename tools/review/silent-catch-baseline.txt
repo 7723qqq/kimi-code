@@ -137,9 +137,6 @@ packages/kap-server/src/instanceRegistry.ts  1
 packages/kap-server/src/routes/cron.ts  1
 packages/kap-server/src/routes/fs.ts  2
 packages/kap-server/src/routes/workspaceFs.ts  1
-packages/kap-server/src/search/indexCore.ts  2
-packages/kap-server/src/search/worker/entry.ts  1
-packages/kap-server/src/search/worker/host.ts  7
 packages/kap-server/src/services/auth/tokenStore.ts  1
 packages/kap-server/src/services/transcript/transcriptService.ts  2
 packages/kap-server/src/services/transcript/wireCache.ts  1

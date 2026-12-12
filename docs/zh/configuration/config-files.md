@@ -122,7 +122,7 @@ timeout = 5
 | [`skills`](#skills) | `table` | — | 按名称或路径禁用 Skill |
 | [`image`](#image) | `table` | — | 图片压缩参数 |
 | [`read`](#read) | `table` | — | `Read` 工具字符额度 |
-| [`database`](#database) | `table` | — | 会话索引与搜索背后的嵌入式存储引擎 |
+| [`database`](#database) | `table` | — | 会话索引背后的嵌入式存储引擎 |
 | [`watch`](#watch) | `table` | — | 配置与工作区文件的文件系统 watch |
 | [`llm_requester`](#llm-requester) | `table` | — | 单次 LLM 请求体的字节预算 |
 | [`model_catalog`](#model-catalog) | `table` | — | 供应商模型目录的刷新计划 |
@@ -592,17 +592,15 @@ extensionToLanguage = { ts = "typescript", tsx = "typescriptreact" }
 
 ## `database`
 
-`database` 控制会话索引和全局搜索背后的嵌入式存储引擎。会话索引默认开启；全局全文搜索索引默认关闭，开启后才会在后台扫描历史会话并提供 `POST /api/v1/search`。
+`database` 控制会话索引背后的嵌入式存储引擎。会话索引默认开启，使用基于 Node.js 内置 `node:sqlite` 的单一 SQLite 后端（存储于 `cache/session-index-v1.sqlite`），旧版 minidb 存储已移除。索引不可用时，Kimi Code 会自动回退为直接读取会话文件。
 
 | 字段 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `base` | `boolean` | `true` | 会话索引使用基于 minidb 的读模型；`false` 回退为直接读取会话元数据 |
-| `global_search` | `boolean` | `false` | 是否构建全局全文搜索索引并提供 `POST /api/v1/search`；关闭时不扫描会话、不启动搜索 worker，搜索接口返回索引不可用 |
-| `search` | `boolean` | `true` | 全局搜索开启时，在独立 worker 线程中运行索引；`false` 在服务器进程内运行 |
-| `search_sync_session_cap` | `integer` | `500` | 单次同步写入搜索索引的会话数上限，其余留给后续同步 |
-| `search_sync_debounce_ms` | `integer` | `2000` | 待处理的搜索索引同步开始前的防抖时间（毫秒） |
+| `base` | `boolean` | `true` | 会话索引使用内置 `node:sqlite` 派生读模型；`false` 直接读取会话元数据文件 |
 
-`base` 可被环境变量 `KIMI_CODE_PERSISTENCE_MINIDB_READMODEL` 覆盖，`global_search` 可被 `KIMI_CODE_GLOBAL_SEARCH` 覆盖，`search` 可被 `KIMI_CODE_SEARCH_WORKER` 覆盖，`search_sync_session_cap` 可被 `KIMI_CODE_SEARCH_SYNC_SESSION_CAP` 覆盖，`search_sync_debounce_ms` 可被 `KIMI_CODE_SEARCH_SYNC_DEBOUNCE_MS` 覆盖，优先级均高于配置文件。
+`base` 可被环境变量 `KIMI_CODE_PERSISTENCE_MINIDB_READMODEL` 覆盖，优先级高于配置文件。设置 `KIMI_CODE_SESSION_INDEX_WAL=0` 可关闭 SQLite WAL 模式（例如在网络文件系统上），改用回滚日志模式并开启完整同步。
+
+已移除的全局搜索配置键 `global_search`、`search`、`search_sync_session_cap` 和 `search_sync_debounce_ms` 会被忽略并产生警告。环境变量 `KIMI_CODE_GLOBAL_SEARCH`、`KIMI_CODE_SEARCH_WORKER`、`KIMI_CODE_SEARCH_SYNC_SESSION_CAP` 和 `KIMI_CODE_SEARCH_SYNC_DEBOUNCE_MS` 同样如此。
 
 ## `watch`
 

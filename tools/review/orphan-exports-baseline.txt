@@ -37,7 +37,6 @@ deleteImported  apps/vis/server/src/lib/import-store.ts
 dispatchTools  packages/agent-core-v2/src/human/agent/machine.ts
 editorBorderHighlighted  apps/kimi-code/src/tui/kimi-tui.ts
 extendWorkspaceWithSkillRoots  packages/agent-core-v2/src/tool/path-access.ts
-extractFromWireLine  packages/kap-server/src/search/wireExtract.ts
 findAltScreenSearchMatches  packages/pi-tui/src/alt-screen-search.ts
 flushTelemetrySync  packages/telemetry/src/index.ts
 foldWireRecordFacts  packages/transcript/src/history/foldFacts.ts
@@ -83,7 +82,6 @@ resetUnexpectedErrorHandler  packages/agent-core-v2/src/_base/errors/unexpectedE
 runCommandAsync  apps/kimi-code/src/utils/clipboard/clipboard-common.ts
 setModelsDevUpstreamForTest  packages/agent-core-v2/src/app/kosongConfig/modelsDevUpstream.ts
 setRenderCacheEnabled  apps/kimi-code/src/tui/utils/render-cache.ts
-setSearchStatOverride  packages/kap-server/src/search/indexCore.ts
 stagedExeFileName  apps/kimi-code/src/cli/update/native-stage.ts
 stubPair  packages/agent-core-v2/src/_base/di/test.ts
 verifyFileIntegritySync  packages/minidb/src/gen-codec.ts

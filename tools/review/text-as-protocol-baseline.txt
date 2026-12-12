@@ -22,7 +22,6 @@ packages/kosong/src/providers/google-genai.ts  2
 # minidb's own closed/open errors, matched by the search index that drives it.
 # These strings come from a different package's error text; the cleaner fix is
 # an exported error code, tracked separately.
-packages/kap-server/src/search/indexCore.ts  2
 
 # ripgrep / OS stderr text (`os error 11`, EAGAIN), not our copy.
 packages/agent-core-v2/src/os/backends/host/tools/runRg.ts  1

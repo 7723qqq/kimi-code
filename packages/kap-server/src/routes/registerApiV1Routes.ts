@@ -51,7 +51,6 @@ import { registerPluginsRoutes } from './plugins';
 import { registerPromptsRoutes } from './prompts';
 import { registerRemoteControlRoutes, type RemoteControlRouteOptions } from './remoteControl';
 import { registerSessionRuntimeRoutes } from './sessionRuntime';
-import { registerSearchRoutes } from './search';
 import { registerSessionExportRoute } from './sessionExport';
 import { registerSessionImportRoutes } from './sessionImport';
 import { registerSessionMediaRoutes } from './sessionMedia';
@@ -253,7 +252,6 @@ export async function registerApiV1Routes(
         core,
         opts.transcriptService.projections,
       );
-      registerSearchRoutes(apiV1 as unknown as Parameters<typeof registerSearchRoutes>[0], core);
       registerInteractionsRoutes(
         apiV1 as unknown as Parameters<typeof registerInteractionsRoutes>[0],
         core,

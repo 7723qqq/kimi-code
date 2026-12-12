@@ -3599,25 +3599,7 @@
             "type": "string"
           },
           "ref": {
-            "additionalProperties": false,
-            "properties": {
-              "kind": {
-                "enum": [
-                  "branch",
-                  "tag",
-                  "sha"
-                ],
-                "type": "string"
-              },
-              "value": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "kind",
-              "value"
-            ],
-            "type": "object"
+            "$ref": "#/components/schemas/GetPluginsUpdatesResponseOkUpdateCurrent"
           },
           "repo": {
             "type": "string"
@@ -3814,6 +3796,27 @@
           "source",
           "origin",
           "installedAt"
+        ],
+        "type": "object"
+      },
+      "GetPluginsUpdatesResponseOkUpdateCurrent": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "branch",
+              "tag",
+              "sha"
+            ],
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "value"
         ],
         "type": "object"
       },
@@ -4204,6 +4207,9 @@
                     "items": {
                       "additionalProperties": false,
                       "properties": {
+                        "completion_criterion": {
+                          "type": "string"
+                        },
                         "created_at": {
                           "type": "string"
                         },
@@ -8496,6 +8502,9 @@
       "PostSessionsGoalQueueRequest": {
         "additionalProperties": false,
         "properties": {
+          "completion_criterion": {
+            "type": "string"
+          },
           "objective": {
             "minLength": 1,
             "type": "string"
@@ -8615,6 +8624,10 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "goal_completion_criterion": {
+            "deprecated": true,
+            "type": "string"
           },
           "goal_control": {
             "deprecated": true,
@@ -9577,6 +9590,9 @@
           "agent_config": {
             "additionalProperties": false,
             "properties": {
+              "goal_completion_criterion": {
+                "type": "string"
+              },
               "goal_control": {
                 "enum": [
                   "pause",
@@ -15971,6 +15987,10 @@
                       "marketplaceId": {
                         "minLength": 1,
                         "type": "string"
+                      },
+                      "marketplaceSource": {
+                        "minLength": 1,
+                        "type": "string"
                       }
                     },
                     "required": [
@@ -16121,6 +16141,17 @@
       "get": {
         "description": "List the plugin marketplace catalog merged with live install state",
         "operationId": "listPluginMarketplace",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -16358,6 +16389,10 @@
                   "marketplaceId": {
                     "minLength": 1,
                     "type": "string"
+                  },
+                  "marketplaceSource": {
+                    "minLength": 1,
+                    "type": "string"
                   }
                 },
                 "required": [
@@ -16437,6 +16472,164 @@
         ]
       }
     },
+    "/api/v1/plugins/updates": {
+      "get": {
+        "description": "Check for updates across installed GitHub plugins",
+        "operationId": "checkPluginUpdates",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "updates": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "checkFailed": {
+                                    "type": "boolean"
+                                  },
+                                  "current": {
+                                    "$ref": "#/components/schemas/GetPluginsUpdatesResponseOkUpdateCurrent"
+                                  },
+                                  "displayVersion": {
+                                    "type": "string"
+                                  },
+                                  "errorMessage": {
+                                    "type": "string"
+                                  },
+                                  "id": {
+                                    "type": "string"
+                                  },
+                                  "latest": {
+                                    "$ref": "#/components/schemas/GetPluginsUpdatesResponseOkUpdateCurrent"
+                                  },
+                                  "source": {
+                                    "enum": [
+                                      "local-path",
+                                      "zip-url",
+                                      "github"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  "updateAvailable": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "source",
+                                  "latest",
+                                  "displayVersion",
+                                  "updateAvailable"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "updates"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/plugins/{plugin_id}/mcp-servers/{tail}": {
+      "post": {
+        "description": "Enable or disable an individual MCP server declared by a plugin",
+        "operationId": "pluginMcpServerAction",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plugin_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "tail",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/PostPluginsResponseOk"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorMcpServerNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorPluginNotFound"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
     "/api/v1/plugins/{tail}": {
       "get": {
         "description": "Get an installed plugin and its declared capabilities",
@@ -16479,6 +16672,24 @@
                         "data": {
                           "additionalProperties": false,
                           "properties": {
+                            "agents": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "author": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "email": {
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
                             "catalogId": {
                               "type": "string"
                             },
@@ -16527,13 +16738,41 @@
                             "hasErrors": {
                               "type": "boolean"
                             },
+                            "homepage": {
+                              "type": "string"
+                            },
                             "hookCount": {
                               "type": "number"
+                            },
+                            "hooks": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "command": {
+                                    "type": "string"
+                                  },
+                                  "event": {
+                                    "type": "string"
+                                  },
+                                  "matcher": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "event",
+                                  "command"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
                             },
                             "id": {
                               "type": "string"
                             },
                             "installedAt": {
+                              "type": "string"
+                            },
+                            "license": {
                               "type": "string"
                             },
                             "longDescription": {
@@ -16685,6 +16924,98 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorPluginNotFound"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/plugins:reload": {
+      "post": {
+        "description": "Reload installed plugins and manifests from disk",
+        "operationId": "reloadPlugins",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "added": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "errors": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "id": {
+                                    "type": "string"
+                                  },
+                                  "message": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "message"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "removed": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "added",
+                            "removed",
+                            "errors"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
                     }
                   ]
                 }
@@ -17787,253 +18118,6 @@
         ]
       }
     },
-    "/api/v1/search": {
-      "post": {
-        "description": "Global full-text search over user messages, assistant replies and session titles across all sessions",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "additionalProperties": false,
-                "properties": {
-                  "container": {
-                    "properties": {
-                      "agent_id": {
-                        "minLength": 1,
-                        "type": "string"
-                      },
-                      "session_id": {
-                        "minLength": 1,
-                        "type": "string"
-                      }
-                    },
-                    "type": "object"
-                  },
-                  "end_time": {
-                    "maximum": 9007199254740991,
-                    "minimum": 0,
-                    "type": "integer"
-                  },
-                  "mode": {
-                    "enum": [
-                      "terms",
-                      "literal"
-                    ],
-                    "type": "string"
-                  },
-                  "op": {
-                    "enum": [
-                      "AND",
-                      "OR"
-                    ],
-                    "type": "string"
-                  },
-                  "page_size": {
-                    "maximum": 50,
-                    "minimum": 1,
-                    "type": "integer"
-                  },
-                  "page_token": {
-                    "minLength": 1,
-                    "type": "string"
-                  },
-                  "query": {
-                    "minLength": 1,
-                    "type": "string"
-                  },
-                  "role": {
-                    "enum": [
-                      "user",
-                      "assistant",
-                      "title"
-                    ],
-                    "type": "string"
-                  },
-                  "sort": {
-                    "enum": [
-                      "score",
-                      "time_desc",
-                      "time_asc"
-                    ],
-                    "type": "string"
-                  },
-                  "start_time": {
-                    "maximum": 9007199254740991,
-                    "minimum": 0,
-                    "type": "integer"
-                  }
-                },
-                "required": [
-                  "query"
-                ],
-                "type": "object"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "oneOf": [
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "enum": [
-                            0
-                          ],
-                          "type": "number"
-                        },
-                        "data": {
-                          "additionalProperties": false,
-                          "properties": {
-                            "has_more": {
-                              "type": "boolean"
-                            },
-                            "incomplete": {
-                              "enum": [
-                                "candidate_cap",
-                                "postings_budget",
-                                "deadline"
-                              ],
-                              "type": "string"
-                            },
-                            "index_state": {
-                              "additionalProperties": false,
-                              "properties": {
-                                "degraded": {
-                                  "type": "string"
-                                },
-                                "documents": {
-                                  "type": "number"
-                                },
-                                "indexed_sessions": {
-                                  "type": "number"
-                                },
-                                "stale": {
-                                  "type": "boolean"
-                                },
-                                "state": {
-                                  "enum": [
-                                    "building",
-                                    "ready",
-                                    "readonly"
-                                  ],
-                                  "type": "string"
-                                },
-                                "total_sessions": {
-                                  "type": "number"
-                                }
-                              },
-                              "required": [
-                                "state",
-                                "indexed_sessions",
-                                "total_sessions",
-                                "documents"
-                              ],
-                              "type": "object"
-                            },
-                            "items": {
-                              "items": {
-                                "additionalProperties": false,
-                                "properties": {
-                                  "agent_id": {
-                                    "type": "string"
-                                  },
-                                  "role": {
-                                    "enum": [
-                                      "user",
-                                      "assistant",
-                                      "title"
-                                    ],
-                                    "type": "string"
-                                  },
-                                  "score": {
-                                    "type": "number"
-                                  },
-                                  "session_id": {
-                                    "type": "string"
-                                  },
-                                  "session_title": {
-                                    "type": "string"
-                                  },
-                                  "snippet": {
-                                    "type": "string"
-                                  },
-                                  "step_id": {
-                                    "type": "string"
-                                  },
-                                  "time": {
-                                    "type": "number"
-                                  },
-                                  "turn": {
-                                    "maximum": 9007199254740991,
-                                    "minimum": 0,
-                                    "type": "integer"
-                                  },
-                                  "workspace_id": {
-                                    "type": "string"
-                                  }
-                                },
-                                "required": [
-                                  "session_id",
-                                  "workspace_id",
-                                  "session_title",
-                                  "agent_id",
-                                  "role",
-                                  "snippet",
-                                  "time",
-                                  "score"
-                                ],
-                                "type": "object"
-                              },
-                              "type": "array"
-                            },
-                            "page_token": {
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "items",
-                            "has_more",
-                            "index_state"
-                          ],
-                          "type": "object"
-                        },
-                        "details": {},
-                        "msg": {
-                          "type": "string"
-                        },
-                        "request_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "msg",
-                        "data",
-                        "request_id"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "$ref": "#/components/schemas/ErrorValidationFailedWithDetails"
-                    }
-                  ]
-                }
-              }
-            },
-            "description": "Default Response"
-          }
-        },
-        "tags": [
-          "search"
-        ]
-      }
-    },
     "/api/v1/sessions": {
       "get": {
         "description": "List sessions with filtering, sorting, optional workspace grouping (view=by_workspace), optional git branch/PR metadata (include=git), or lightweight id projection (fields=id,archived; page_size ceiling relaxed to 10000). Paginate with page_token, 1-based page, or flat before_id/after_id cursors. SuperAgent router and worker sessions are hidden unless include_superagent=true. hosts=include merges sessions from the app-created projects on every SSH host.",
@@ -18436,6 +18520,9 @@
                 "properties": {
                   "agent_config": {
                     "properties": {
+                      "goal_completion_criterion": {
+                        "type": "string"
+                      },
                       "goal_control": {
                         "enum": [
                           "pause",
@@ -21864,6 +21951,9 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
+                  "completion_criterion": {
+                    "type": "string"
+                  },
                   "created_at": {
                     "minLength": 1,
                     "type": "string"
@@ -23365,6 +23455,9 @@
                 "properties": {
                   "agent_config": {
                     "properties": {
+                      "goal_completion_criterion": {
+                        "type": "string"
+                      },
                       "goal_control": {
                         "enum": [
                           "pause",
@@ -33687,10 +33780,6 @@
     {
       "description": "Message history",
       "name": "messages"
-    },
-    {
-      "description": "Global message search",
-      "name": "search"
     },
     {
       "description": "Turn-granular session transcript",

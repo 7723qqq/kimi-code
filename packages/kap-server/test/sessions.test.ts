@@ -3819,6 +3819,23 @@ describe('server-v2 /api/v1/sessions', () => {
     expect(again.body.code).toBe(0);
   });
 
+  it('rejects a lone goal_completion_criterion without an objective (40001)', async () => {
+    const cwd = home as string;
+    const created = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd } });
+    const id = created.body.data.id;
+
+    const lone = await postJson<null>(`/api/v1/sessions/${id}/profile`, {
+      agent_config: { goal_completion_criterion: 'the test suite passes' },
+    });
+    expect(lone.body.code).toBe(40001);
+
+    const loneCreate = await postJson<null>('/api/v1/sessions', {
+      metadata: { cwd },
+      agent_config: { goal_completion_criterion: 'the test suite passes' },
+    });
+    expect(loneCreate.body.code).toBe(40001);
+  });
+
   it('maps goal already_exists from agent_config.goal_objective (40913)', async () => {
     const cwd = home as string;
     const created = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd } });
@@ -4199,8 +4216,10 @@ describe('server-v2 /api/v1/sessions (minidb read model)', () => {
     server = undefined;
     await drainSessionIndexMirror();
     await drainQueryStoreDisposals();
-    await rm(join(home as string, 'cache', 'query-store'), { recursive: true, force: true });
-    await writeFile(join(home as string, 'cache', 'query-store'), 'sabotage', 'utf8');
+    await rm(join(home as string, 'cache', 'session-index-v1.sqlite'), { recursive: true, force: true });
+    await rm(join(home as string, 'cache', 'session-index-v1.sqlite-wal'), { force: true });
+    await rm(join(home as string, 'cache', 'session-index-v1.sqlite-shm'), { force: true });
+    await mkdir(join(home as string, 'cache', 'session-index-v1.sqlite'), { recursive: true });
 
     server = await startServer({
       hostIdentity: TEST_HOST_IDENTITY,

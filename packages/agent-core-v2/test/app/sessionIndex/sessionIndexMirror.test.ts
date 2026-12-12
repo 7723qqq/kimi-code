@@ -20,17 +20,15 @@ import {
   SessionIndexMirror,
 } from '#/app/sessionIndex/sessionIndexMirrorService';
 import {
+  SESSION_COLLECTION,
   SESSION_INDEX_MANIFEST,
   SESSION_INDEX_SCHEMA_VERSION,
-  sessionCollection,
-  sessionCountersCollection,
-  type SessionProjectCounts,
 } from '#/app/sessionIndex/sessionIndexModel';
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 import {
   drainQueryStoreDisposals,
-  MiniDbQueryStore,
-} from '#/persistence/backends/minidb/miniDbQueryStore';
+  SqliteQueryStore,
+} from '#/persistence/backends/sqlite/sqliteQueryStore';
 import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';
 import { DATABASE_SECTION } from '#/persistence/configSection';
 import { IQueryStore } from '#/persistence/interface/queryStore';
@@ -85,7 +83,7 @@ describe('SessionIndexMirror', () => {
     registerScopedService(
       LifecycleScope.App,
       IQueryStore,
-      MiniDbQueryStore,
+      SqliteQueryStore,
       ScopeActivation.OnDemand,
       'storage',
     );
@@ -132,7 +130,7 @@ describe('SessionIndexMirror', () => {
     return mirror;
   }
 
-  it('coalesces updates per session and drains summaries with counters', async () => {
+  it('coalesces updates per session and drains summaries', async () => {
     build();
     await publishGeneration();
 
@@ -150,38 +148,27 @@ describe('SessionIndexMirror', () => {
     expect(mirror.pending()).toEqual([]);
 
     const stored = await queryStore.getMany<{ title?: string; archived: boolean }>(
-      sessionCollection(GENERATION),
+      SESSION_COLLECTION,
       ['a', 'b'],
     );
     expect(stored.get('a')).toMatchObject({ title: 'latest', archived: false });
     expect(stored.get('b')).toMatchObject({ archived: true });
 
-    const counters = await queryStore.getMany<SessionProjectCounts>(
-      sessionCountersCollection(GENERATION),
-      [WORKSPACE],
-    );
-    expect(counters.get(WORKSPACE)).toEqual({ active: 1, archived: 1 });
+    expect(await queryStore.count(SESSION_COLLECTION, { archived: false })).toBe(1);
+    expect(await queryStore.count(SESSION_COLLECTION, { archived: true })).toBe(1);
+    expect(await queryStore.count(SESSION_COLLECTION)).toBe(2);
   });
 
   it('tracks archive transitions against the stored summary', async () => {
     build();
     await publishGeneration();
-    await queryStore.put(sessionCollection(GENERATION), 'a', summary('a'), {
-      columns: { updatedAt: 2 },
-    });
-    await queryStore.put(sessionCountersCollection(GENERATION), WORKSPACE, {
-      active: 1,
-      archived: 0,
-    } satisfies SessionProjectCounts);
+    await queryStore.put(SESSION_COLLECTION, 'a', summary('a'));
 
     mirror.record(summary('a', { archived: true, updatedAt: 9 }));
     await mirror.drain();
 
-    const counters = await queryStore.getMany<SessionProjectCounts>(
-      sessionCountersCollection(GENERATION),
-      [WORKSPACE],
-    );
-    expect(counters.get(WORKSPACE)).toEqual({ active: 0, archived: 1 });
+    expect(await queryStore.count(SESSION_COLLECTION, { archived: false })).toBe(0);
+    expect(await queryStore.count(SESSION_COLLECTION, { archived: true })).toBe(1);
   });
 
   it('is a no-op when the read model is disabled', async () => {
@@ -246,7 +233,7 @@ describe('SessionIndexMirror', () => {
     });
     await mirror.drain();
     expect(mirror.pending().map((s) => s.id)).toEqual(['a']);
-    expect(await queryStore.get(sessionCollection(GENERATION), 'a')).toBeUndefined();
+    expect(await queryStore.get(SESSION_COLLECTION, 'a')).toBeUndefined();
   });
 
   it.each([
@@ -334,7 +321,7 @@ describe('SessionIndexMirror', () => {
 
     await mirror.drain();
     expect(mirror.pending()).toEqual([]);
-    expect(await queryStore.get(sessionCollection(GENERATION), 'a')).toMatchObject({
+    expect(await queryStore.get(SESSION_COLLECTION, 'a')).toMatchObject({
       id: 'a',
     });
   });
