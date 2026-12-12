@@ -170,9 +170,10 @@ export async function applyAgentConfigToSession(
     }
   }
   if (agentConfig.goal_objective !== undefined) {
-    await agent.accessor
-      .get(IAgentGoalService)
-      .createGoal({ objective: agentConfig.goal_objective });
+    await agent.accessor.get(IAgentGoalService).createGoal({
+      objective: agentConfig.goal_objective,
+      completionCriterion: agentConfig.goal_completion_criterion,
+    });
   }
   if (agentConfig.goal_control !== undefined) {
     const goal = agent.accessor.get(IAgentGoalService);

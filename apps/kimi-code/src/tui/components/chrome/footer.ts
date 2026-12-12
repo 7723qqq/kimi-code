@@ -128,6 +128,7 @@ function formatGoalBadge(
   goal: AppState['goal'],
   colors: ColorPalette,
   wallClockMs?: number,
+  judge?: AppState['goalJudge'],
 ): string | null {
   if (goal === null || goal === undefined) return null;
   // Show the badge for every persisted, resumable status. `complete` clears the
@@ -153,7 +154,8 @@ function formatGoalBadge(
       : goal.status === 'blocked'
         ? t('tui.chrome.footer.statusBlocked')
         : t('tui.chrome.footer.statusPaused');
-  const label = `${statusLabel} · ${formatBadgeElapsed(wallClockMs ?? goal.wallClockMs)} · ${turns}`;
+  const verifying = judge?.phase === 'started' ? ` · ${t('tui.chrome.footer.statusVerifying')}` : '';
+  const label = `${statusLabel}${verifying} · ${formatBadgeElapsed(wallClockMs ?? goal.wallClockMs)} · ${turns}`;
   return (
     chalk.hex(colors.textMuted)('[goal ') +
     chalk.hex(dotColor)('●') +
@@ -711,7 +713,7 @@ export class FooterComponent implements Component {
     }
     if (modes.length > 0) slots['mode'] = [modes.join(' ')];
 
-    const goalBadge = formatGoalBadge(state.goal, colors, this.goalWallClockMs(state.goal));
+    const goalBadge = formatGoalBadge(state.goal, colors, this.goalWallClockMs(state.goal), state.goalJudge);
     if (goalBadge !== null) slots['goal'] = [goalBadge];
 
     const model = modelDisplayName(state);

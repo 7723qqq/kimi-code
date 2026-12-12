@@ -55,6 +55,7 @@ const removeGoalQueueItemMock = removeGoalQueueItem as Mock<typeof removeGoalQue
 const updateGoalQueueItemMock = updateGoalQueueItem as Mock<typeof updateGoalQueueItem>;
 
 const ENTER = '\r';
+const TAB = '\t';
 const ESCAPE = '\u001B';
 const UP = '\u001B[A';
 const DOWN = '\u001B[B';
@@ -223,6 +224,37 @@ describe('parseGoalCommand', () => {
     });
   });
 
+  it('parses a trailing --done completion criterion clause', () => {
+    expect(parseGoalCommand('Ship feature X --done the test suite passes')).toEqual({
+      kind: 'create',
+      objective: 'Ship feature X',
+      replace: false,
+      completionCriterion: 'the test suite passes',
+    });
+    expect(parseGoalCommand('replace Ship feature Y --done the build is green')).toEqual({
+      kind: 'create',
+      objective: 'Ship feature Y',
+      replace: true,
+      completionCriterion: 'the build is green',
+    });
+    expect(parseGoalCommand('next Ship release notes --done the changelog is published')).toEqual({
+      kind: 'next-add',
+      objective: 'Ship release notes',
+      completionCriterion: 'the changelog is published',
+    });
+  });
+
+  it('rejects an empty or over-long --done completion criterion', () => {
+    expect(parseGoalCommand('Ship feature X --done')).toMatchObject({
+      kind: 'error',
+      severity: 'hint',
+    });
+    expect(parseGoalCommand(`Ship feature X --done ${'c'.repeat(4001)}`)).toMatchObject({
+      kind: 'error',
+      restoreInput: true,
+    });
+  });
+
   it('shows a hint for /goal next without an objective', () => {
     expect(parseGoalCommand('next')).toEqual({
       kind: 'error',
@@ -272,6 +304,18 @@ describe('handleGoalCommand', () => {
     );
     expect(host.sendNormalUserInput).toHaveBeenCalledWith('Ship feature X');
     expect(host.sendNormalUserInput).not.toHaveBeenCalledWith('/goal Ship feature X');
+  });
+
+  it('/goal <objective> --done <criterion> creates the goal with the criterion', async () => {
+    await handleGoalCommand(host, 'Ship feature X --done the test suite passes');
+    expect(session.createGoal).toHaveBeenCalledWith(
+      expect.objectContaining({
+        objective: 'Ship feature X',
+        replace: false,
+        completionCriterion: 'the test suite passes',
+      }),
+    );
+    expect(host.sendNormalUserInput).toHaveBeenCalledWith('Ship feature X');
   });
 
   it('/goal <objective> keeps the sendNormalUserInput host receiver', async () => {
@@ -656,6 +700,27 @@ describe('handleGoalCommand', () => {
       expect(updateGoalQueueItem).toHaveBeenCalledWith(session, {
         goalId: 'q1',
         objective: 'First queued goal updated',
+      });
+    });
+  });
+
+  it('/goal next manage edits the completion criterion through the queue store', async () => {
+    await handleGoalCommand(host, 'next manage');
+
+    mountedPicker(host).handleInput('e');
+    await waitForAssertion(() => {
+      expect(host.mountEditorReplacement).toHaveBeenCalledTimes(2);
+    });
+    const editDialog = latestMountedPicker(host);
+    editDialog.handleInput(TAB);
+    editDialog.handleInput('the test suite passes');
+    editDialog.handleInput(ENTER);
+
+    await waitForAssertion(() => {
+      expect(updateGoalQueueItem).toHaveBeenCalledWith(session, {
+        goalId: 'q1',
+        objective: 'First queued goal',
+        completionCriterion: 'the test suite passes',
       });
     });
   });

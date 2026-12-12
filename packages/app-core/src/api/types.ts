@@ -591,6 +591,7 @@ export interface PromptSubmission {
   planMode?: boolean;
   swarmMode?: boolean;
   goalObjective?: string;
+  goalCompletionCriterion?: string;
   goalControl?: 'pause' | 'resume' | 'cancel' | 'edit';
   skills?: AppSkillRef[];
 }
@@ -774,8 +775,19 @@ export type AppGoalQueueMoveDirection = 'up' | 'down';
 export interface AppUpcomingGoal {
   id: string;
   objective: string;
+  completionCriterion?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface AppGoalJudge {
+  phase: 'started' | 'completed';
+  mode: 'checkin' | 'completion';
+  path?: 'subagent' | 'transcript';
+  ok?: boolean;
+  impossible?: boolean;
+  reason?: string;
+  agentId?: string;
 }
 
 export interface AppGoal {
@@ -897,7 +909,7 @@ export interface KimiEventHandlers {
   onTask?(sessionId: string, agentId: string, task: SessionTask): void;
   onAgentState?(sessionId: string, agentId: string, state: AppAgentState): void;
   onAgentUsage?(sessionId: string, agentId: string, usage: AppAgentUsage): void;
-  onAgentGoal?(sessionId: string, agentId: string, goal: AppGoal | null): void;
+  onAgentGoal?(sessionId: string, agentId: string, goal: AppGoal | null, judge?: AppGoalJudge): void;
   onAgentTodos?(sessionId: string, agentId: string, todos: readonly AppTodoItem[]): void;
   onTaskOutput?(sessionId: string, agentId: string, taskId: string, offset: number, text: string): void;
   onTaskOutputFailed?(sessionId: string, agentId: string, taskId: string): void;
@@ -1226,6 +1238,18 @@ export type AppPluginSource = 'local-path' | 'zip-url' | 'github';
 
 export type AppPluginOrigin = 'marketplace' | 'custom' | 'unknown';
 
+export interface AppPluginGithubMetadata {
+  owner: string;
+  repo: string;
+  ref: { kind: 'branch' | 'tag' | 'sha'; value: string };
+  installedSha?: string;
+}
+
+export interface AppPluginDiagnostic {
+  severity: 'error' | 'warn' | 'info';
+  message: string;
+}
+
 export interface AppPluginSummary {
   id: string;
   displayName: string;
@@ -1247,6 +1271,7 @@ export interface AppPluginSummary {
   origin: AppPluginOrigin;
   installedAt: string;
   catalogId?: string;
+  github?: AppPluginGithubMetadata;
 }
 
 export interface AppPluginSkillInfo {
@@ -1274,6 +1299,48 @@ export interface AppPluginMcpServerInfo {
 export interface AppPluginCapabilities {
   skills: AppPluginSkillInfo[];
   mcpServers: AppPluginMcpServerInfo[];
+}
+
+export interface AppPluginHookSummary {
+  event: string;
+  matcher?: string;
+  command: string;
+}
+
+export interface AppPluginAuthor {
+  name?: string;
+  email?: string;
+}
+
+export interface AppPluginInfo extends AppPluginSummary, AppPluginCapabilities {
+  root: string;
+  updatedAt?: string;
+  manifestKind?: 'kimi-plugin-root' | 'kimi-plugin-dir';
+  manifestPath?: string;
+  shadowedManifestPath?: string;
+  diagnostics: AppPluginDiagnostic[];
+  hooks?: AppPluginHookSummary[];
+  agents?: string[];
+  author?: AppPluginAuthor;
+  license?: string;
+  homepage?: string;
+}
+
+export interface AppPluginReloadSummary {
+  added: string[];
+  removed: string[];
+  errors: Array<{ id: string; message: string }>;
+}
+
+export interface AppPluginUpdateStatus {
+  id: string;
+  source: AppPluginSource;
+  current?: { kind: 'branch' | 'tag' | 'sha'; value: string };
+  latest: { kind: 'branch' | 'tag' | 'sha'; value: string };
+  displayVersion: string;
+  updateAvailable: boolean;
+  checkFailed?: boolean;
+  errorMessage?: string;
 }
 
 export type AppMcpAuthState =
@@ -1448,7 +1515,7 @@ export interface KimiWebApi {
   listSessionGroups(input?: ListSessionGroupsInput, options?: ReadRequestOptions): Promise<SessionGroupsPage>;
   createSession(input: { title?: string; cwd?: string; model?: string; workspaceId?: string; planMode?: boolean; worktree?: AppWorktreeSetupRequest }): Promise<AppSession>;
   getSession(sessionId: string, options?: ReadRequestOptions): Promise<AppSession>;
-  updateSession(sessionId: string, input: { title?: string; cwd?: string; model?: string; permissionMode?: string; planMode?: boolean; specMode?: boolean; swarmMode?: boolean; helloWorldMode?: boolean | { enabled: boolean; trigger?: 'manual' | 'task'; task?: string }; towerMode?: boolean; towerBase?: string; goalObjective?: string; goalControl?: 'pause' | 'resume' | 'cancel' | 'edit'; thinking?: string }): Promise<AppSession>;
+  updateSession(sessionId: string, input: { title?: string; cwd?: string; model?: string; permissionMode?: string; planMode?: boolean; specMode?: boolean; swarmMode?: boolean; helloWorldMode?: boolean | { enabled: boolean; trigger?: 'manual' | 'task'; task?: string }; towerMode?: boolean; towerBase?: string; goalObjective?: string; goalCompletionCriterion?: string; goalControl?: 'pause' | 'resume' | 'cancel' | 'edit'; thinking?: string }): Promise<AppSession>;
   evaluateSessionRating(sessionId: string, turnId: string): Promise<AppSessionRatingOffer | null>;
   reportSessionRating(sessionId: string, report: AppSessionRatingReport): Promise<void>;
   createFeedback(input: CreateFeedbackInput): Promise<{ feedback_id: number }>;
@@ -1525,12 +1592,15 @@ export interface KimiWebApi {
   installCapability(capabilityId: string, options?: AppCapabilityInstallOptions): Promise<AppCapabilityStatus>;
   requestCapabilityPermissions(capabilityId: string): Promise<AppCapabilityStatus>;
   listPlugins(): Promise<AppPluginSummary[]>;
-  getPluginInfo(pluginId: string, locale?: string): Promise<AppPluginCapabilities>;
-  previewPlugin(input: { marketplaceId: string; expectedVersion?: string; expectedSha256?: string; locale?: string }): Promise<AppPluginCapabilities>;
-  listPluginMarketplace(): Promise<AppPluginMarketplaceEntry[]>;
-  installPlugin(input: string | { marketplaceId: string; expectedVersion?: string; expectedSha256?: string }): Promise<AppPluginSummary>;
+  getPluginInfo(pluginId: string, locale?: string): Promise<AppPluginInfo>;
+  previewPlugin(input: { marketplaceId: string; expectedVersion?: string; expectedSha256?: string; marketplaceSource?: string; locale?: string }): Promise<AppPluginCapabilities>;
+  listPluginMarketplace(source?: string): Promise<AppPluginMarketplaceEntry[]>;
+  installPlugin(input: string | { marketplaceId: string; expectedVersion?: string; expectedSha256?: string; marketplaceSource?: string }): Promise<AppPluginSummary>;
   setPluginEnabled(pluginId: string, enabled: boolean): Promise<{ ok: true }>;
+  setPluginMcpServerEnabled(pluginId: string, serverName: string, enabled: boolean): Promise<{ ok: true }>;
   removePlugin(pluginId: string): Promise<{ ok: true }>;
+  reloadPlugins(): Promise<AppPluginReloadSummary>;
+  checkPluginUpdates(): Promise<AppPluginUpdateStatus[]>;
   getMcpAuthStatuses(options?: { cwd?: string }): Promise<AppMcpAuthStatus[]>;
   inspectMcpAuthStatuses(locators: AppMcpServerLocator[], options?: { cwd?: string }): Promise<AppMcpAuthStatus[]>;
   beginMcpAuth(locator: AppMcpServerLocator, options?: { cwd?: string }): Promise<AppMcpAuthBeginResult>;
@@ -1663,11 +1733,16 @@ export interface KimiWebApi {
   resumeSessionSpec(sessionId: string): Promise<AppSpecStatus>;
   getSessionTowerStatus(sessionId: string): Promise<AppTowerStatus>;
   getSessionGoalQueue(sessionId: string): Promise<AppUpcomingGoal[]>;
-  appendSessionGoalQueueItem(sessionId: string, objective: string): Promise<AppUpcomingGoal[]>;
+  appendSessionGoalQueueItem(
+    sessionId: string,
+    objective: string,
+    completionCriterion?: string,
+  ): Promise<AppUpcomingGoal[]>;
   updateSessionGoalQueueItem(
     sessionId: string,
     goalId: string,
     objective: string,
+    completionCriterion?: string,
   ): Promise<AppUpcomingGoal[]>;
   removeSessionGoalQueueItem(sessionId: string, goalId: string): Promise<AppUpcomingGoal[]>;
   moveSessionGoalQueueItem(

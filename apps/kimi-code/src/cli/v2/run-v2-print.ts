@@ -801,6 +801,9 @@ async function ensureNativeGoal(
   await goalService.createGoal({
     objective: goal.objective,
     replace: goal.replace,
+    ...(goal.completionCriterion !== undefined
+      ? { completionCriterion: goal.completionCriterion }
+      : {}),
   });
 }
 

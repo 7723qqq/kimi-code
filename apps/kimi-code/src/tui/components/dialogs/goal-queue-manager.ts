@@ -58,7 +58,12 @@ export interface GoalQueueManagerOptions {
 }
 
 export type GoalQueueEditResult =
-  | { readonly kind: 'save'; readonly goalId: string; readonly objective: string }
+  | {
+      readonly kind: 'save';
+      readonly goalId: string;
+      readonly objective: string;
+      readonly completionCriterion?: string;
+    }
   | { readonly kind: 'cancel'; readonly goalId: string };
 
 export interface GoalQueueEditDialogOptions {
@@ -190,7 +195,7 @@ export class GoalQueueManagerComponent extends Container implements Focusable {
     const stateWidth = visibleWidth(stateLabel);
     const objectiveWidth = Math.max(1, width - 5 - labelWidth - stateWidth);
     const objective = truncateToWidth(
-      formatListObjective(goal.objective),
+      formatListObjective(goal.objective) + formatListCriterion(goal),
       objectiveWidth,
       ELLIPSIS,
     );
@@ -240,7 +245,9 @@ export class GoalQueueEditDialogComponent extends Container implements Focusable
   focused = false;
 
   private readonly input = new MultilineGoalInput();
+  private readonly criterionInput = new MultilineGoalInput();
   private readonly opts: GoalQueueEditDialogOptions;
+  private activeField: 0 | 1 = 0;
   private done = false;
   private error: string | undefined;
 
@@ -248,8 +255,12 @@ export class GoalQueueEditDialogComponent extends Container implements Focusable
     super();
     this.opts = opts;
     this.input.setValue(opts.goal.objective);
-    this.input.onSubmit = (value) => {
-      this.submit(value);
+    this.input.onSubmit = () => {
+      this.submit();
+    };
+    this.criterionInput.setValue(opts.goal.completionCriterion ?? '');
+    this.criterionInput.onSubmit = () => {
+      this.submit();
     };
   }
 
@@ -264,17 +275,27 @@ export class GoalQueueEditDialogComponent extends Container implements Focusable
       this.opts.onDone({ kind: 'cancel', goalId: this.opts.goal.id });
       return;
     }
+    if (matchesKey(data, Key.tab) || matchesKey(data, Key.shift('tab'))) {
+      this.activeField = this.activeField === 0 ? 1 : 0;
+      return;
+    }
     this.error = undefined;
-    this.input.handleInput(data);
+    this.activeInput().handleInput(data);
   }
 
   override invalidate(): void {
     super.invalidate();
     this.input.invalidate();
+    this.criterionInput.invalidate();
+  }
+
+  private activeInput(): MultilineGoalInput {
+    return this.activeField === 0 ? this.input : this.criterionInput;
   }
 
   override render(width: number): string[] {
-    this.input.focused = this.focused && !this.done;
+    this.input.focused = this.focused && !this.done && this.activeField === 0;
+    this.criterionInput.focused = this.focused && !this.done && this.activeField === 1;
 
     const safeWidth = Math.max(0, width);
     if (safeWidth <= 0) return [''];
@@ -295,12 +316,32 @@ export class GoalQueueEditDialogComponent extends Container implements Focusable
       ELLIPSIS,
     );
     const inputLines = this.input.render(innerWidth);
+    const criterionLabel = truncateToWidth(
+      currentTheme.fg(
+        this.activeField === 1 ? 'primary' : 'textDim',
+        t('tui.statusMessages.goalQueueCriterionLabel'),
+      ),
+      innerWidth,
+      ELLIPSIS,
+    );
+    const criterionLines = this.criterionInput.render(innerWidth);
     const footer = truncateToWidth(
       currentTheme.fg('textDim', t('tui.dialogs.goalQueueEdit.footer')),
       innerWidth,
       ELLIPSIS,
     );
-    const contentLines = [title, '', subtitle, '', ...inputLines, '', footer];
+    const contentLines = [
+      title,
+      '',
+      subtitle,
+      '',
+      ...inputLines,
+      '',
+      criterionLabel,
+      ...criterionLines,
+      '',
+      footer,
+    ];
     if (safeWidth < 4) {
       return ['', ...contentLines.map((line) => truncateToWidth(line, safeWidth, ELLIPSIS))];
     }
@@ -323,8 +364,8 @@ export class GoalQueueEditDialogComponent extends Container implements Focusable
     return lines.map((line) => truncateToWidth(line, safeWidth, ELLIPSIS));
   }
 
-  private submit(value: string): void {
-    const objective = value.trim();
+  private submit(): void {
+    const objective = this.input.getValue().trim();
     if (objective.length === 0) {
       this.error = t('tui.dialogs.goalQueueEdit.errorEmpty');
       return;
@@ -333,7 +374,22 @@ export class GoalQueueEditDialogComponent extends Container implements Focusable
       this.error = t('tui.dialogs.goalQueueEdit.errorTooLong', { max: MAX_GOAL_OBJECTIVE_LENGTH });
       return;
     }
-    this.opts.onDone({ kind: 'save', goalId: this.opts.goal.id, objective });
+    const completionCriterion = this.criterionInput.getValue().trim();
+    if (completionCriterion.length > MAX_GOAL_OBJECTIVE_LENGTH) {
+      this.error = t('tui.statusMessages.completionCriterionTooLong', {
+        max: MAX_GOAL_OBJECTIVE_LENGTH,
+      });
+      return;
+    }
+    const originalCriterion = this.opts.goal.completionCriterion?.trim() ?? '';
+    this.opts.onDone({
+      kind: 'save',
+      goalId: this.opts.goal.id,
+      objective,
+      ...(completionCriterion === originalCriterion
+        ? {}
+        : { completionCriterion }),
+    });
   }
 }
 
@@ -546,6 +602,11 @@ function normalizeNewlines(text: string): string {
 
 function formatListObjective(objective: string): string {
   return objective.replaceAll(/\s+/g, ' ').trim();
+}
+
+function formatListCriterion(goal: UpcomingGoal): string {
+  const criterion = goal.completionCriterion === undefined ? '' : formatListObjective(goal.completionCriterion);
+  return criterion.length === 0 ? '' : ` — ${criterion}`;
 }
 
 function sanitizePastedText(text: string): string {

@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentProfileService } from '#/agent/profile/profile';
+import { buildBudgetGuidance } from '#/features/goal/injection/goalInjection';
 import { IAgentGoalService } from '#/features/goal/goalService';
+import type { GoalSnapshot } from '#/features/goal/types';
 import { IAgentSwarmService } from '#/features/swarm/agent/swarm';
 import type { ToolCall } from '#human/llm/message';
 import { waitForAssertion } from '#test/helpers/waitFor';
@@ -196,6 +198,15 @@ describe('GoalInjection content', () => {
     }))!;
     expect(text).toContain('nearing a budget');
     expect(text).toContain('avoid starting new discretionary work');
+  });
+
+  it('adds wall-clock pacing guidance when wallClockBudgetMs is configured', async () => {
+    const withinText = (await readGoalReminder(async (goals) => {
+      await goals.createGoal({ objective: 'work' });
+      await goals.setBudgetLimits({ budgetLimits: { wallClockBudgetMs: 600_000 } }, 'model');
+    }))!;
+    expect(withinText).toContain('wall-clock budget');
+    expect(withinText).toContain('Pace deep investigation and verification');
   });
 
   it('shows a blocked note once a budget is reached', async () => {
@@ -495,5 +506,59 @@ describe('GoalInjection tail anchor', () => {
     await injectDynamic(ctx, true);
     expect(tailAnchorMessages()).toHaveLength(2);
     expect(tailAnchorMessages()[1]).toContain('Objective: second goal');
+  });
+});
+
+describe('buildBudgetGuidance', () => {
+  const baseGoal: GoalSnapshot = {
+    goalId: 'g1',
+    objective: 'ship feature',
+    status: 'active',
+    turnsUsed: 1,
+    tokensUsed: 100,
+    inputTokensUsed: 50,
+    outputTokensUsed: 50,
+    wallClockMs: 120_000,
+    budget: {
+      tokenBudget: null,
+      turnBudget: null,
+      wallClockBudgetMs: null,
+      remainingTokens: null,
+      remainingTurns: null,
+      remainingWallClockMs: null,
+      tokenBudgetReached: false,
+      turnBudgetReached: false,
+      wallClockBudgetReached: false,
+      overBudget: false,
+      inputTokensUsed: 50,
+      outputTokensUsed: 50,
+    },
+    createdAt: 0,
+    updatedAt: 0,
+  };
+
+  it('includes wall-clock pacing guidance within and nearing budget', () => {
+    const within = buildBudgetGuidance({
+      ...baseGoal,
+      budget: {
+        ...baseGoal.budget,
+        wallClockBudgetMs: 600_000,
+        remainingWallClockMs: 480_000,
+      },
+    });
+    expect(within).toContain('within budget');
+    expect(within).toContain('Pace deep investigation and verification within the remaining 8m00s wall-clock budget.');
+
+    const nearing = buildBudgetGuidance({
+      ...baseGoal,
+      wallClockMs: 510_000,
+      budget: {
+        ...baseGoal.budget,
+        wallClockBudgetMs: 600_000,
+        remainingWallClockMs: 90_000,
+      },
+    });
+    expect(nearing).toContain('nearing a budget');
+    expect(nearing).toContain('Prioritize verification and final checks within the remaining 1m30s wall-clock budget.');
   });
 });

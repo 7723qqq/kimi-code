@@ -48,6 +48,13 @@ export interface EnvironmentSlotState {
   readonly connectError?: string;
 }
 
+export interface GoalJudgeView {
+  readonly phase: 'started' | 'completed';
+  readonly mode: 'checkin' | 'completion';
+  readonly path?: 'subagent' | 'transcript';
+  readonly agentId?: string;
+}
+
 export interface ManagedWorkspaceSummary {
   readonly hasBusinessWorkspace: boolean;
   readonly workspaceName?: string;
@@ -162,6 +169,8 @@ export interface AppState {
   sessionTitle: string | null;
   /** Current goal snapshot for the footer badge; null/undefined when no active goal. */
   goal?: GoalSnapshot | null;
+  /** In-flight goal judge review, when one is running; null/undefined otherwise. */
+  goalJudge?: GoalJudgeView | null;
   mcpServersSummary: string | null;
   /** Optional banner shown below the welcome panel; null means no banner to render. */
   banner?: BannerState | null;

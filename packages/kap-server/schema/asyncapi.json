@@ -349,6 +349,48 @@
               ],
               "type": "object"
             },
+            "judge": {
+              "properties": {
+                "agent_id": {
+                  "type": "string"
+                },
+                "impossible": {
+                  "type": "boolean"
+                },
+                "mode": {
+                  "enum": [
+                    "checkin",
+                    "completion"
+                  ],
+                  "type": "string"
+                },
+                "ok": {
+                  "type": "boolean"
+                },
+                "path": {
+                  "enum": [
+                    "subagent",
+                    "transcript"
+                  ],
+                  "type": "string"
+                },
+                "phase": {
+                  "enum": [
+                    "started",
+                    "completed"
+                  ],
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "phase",
+                "mode"
+              ],
+              "type": "object"
+            },
             "session_id": {
               "minLength": 1,
               "type": "string"
@@ -858,6 +900,9 @@
                         },
                         "agent_config": {
                           "properties": {
+                            "goal_completion_criterion": {
+                              "type": "string"
+                            },
                             "goal_control": {
                               "enum": [
                                 "pause",

@@ -31,8 +31,11 @@ import type {
   AppMcpAuthStatus,
   AppMcpServerLocator,
   AppPluginCapabilities,
+  AppPluginInfo,
   AppPluginMarketplaceEntry,
+  AppPluginReloadSummary,
   AppPluginSummary,
+  AppPluginUpdateStatus,
   AppSession,
   AppSessionRatingReport,
   AppSessionRatingOffer,
@@ -206,11 +209,13 @@ import {
   toAppInteractionEvent,
   toAppFsEntry,
   toAppGoal,
+  toAppGoalJudge,
   toAppUpcomingGoals,
   toAppMcpAuthBeginResult,
   toAppMcpAuthStatus,
   toAppModel,
   toAppPluginCapabilities,
+  toAppPluginInfo,
   toAppPluginMarketplaceEntry,
   toAppPluginSummary,
   toAppProvider,
@@ -275,8 +280,11 @@ import type {
   WireWorkspaceSwitchResult,
   WirePage,
   WirePluginCapabilities,
+  WirePluginInfo,
   WirePluginMarketplaceEntry,
+  WirePluginReloadSummary,
   WirePluginSummary,
+  WirePluginUpdateStatus,
   WirePromptSubmitResult,
   WirePromptSteerResult,
   WireProvider,
@@ -732,6 +740,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
       towerMode?: boolean;
       towerBase?: string;
       goalObjective?: string;
+      goalCompletionCriterion?: string;
       goalControl?: 'pause' | 'resume' | 'cancel' | 'edit';
       thinking?: string;
     },
@@ -749,6 +758,8 @@ export class DaemonKimiWebApi implements KimiWebApi {
     if (input.towerMode !== undefined) agentConfig['tower_mode'] = input.towerMode;
     if (input.towerBase !== undefined) agentConfig['tower_base'] = input.towerBase;
     if (input.goalObjective !== undefined) agentConfig['goal_objective'] = input.goalObjective;
+    if (input.goalCompletionCriterion !== undefined)
+      agentConfig['goal_completion_criterion'] = input.goalCompletionCriterion;
     if (input.goalControl !== undefined) agentConfig['goal_control'] = input.goalControl;
     if (input.thinking !== undefined) agentConfig['thinking'] = input.thinking;
     if (Object.keys(agentConfig).length > 0) body['agent_config'] = agentConfig;
@@ -1270,7 +1281,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
   async installCapability(capabilityId: string, options: AppCapabilityInstallOptions = {}): Promise<AppCapabilityStatus> {
     const body: Record<string, unknown> = {};
     if (options.stopRunningProcesses !== undefined) {
-      body['stop_running_processes'] = options.stopRunningProcesses;
+      body['stopRunningProcesses'] = options.stopRunningProcesses;
     }
     const data = await this.http.post<WireCapabilityStatus>(
       `/capabilities/${encodeURIComponent(capabilityId)}:install`,
@@ -1293,40 +1304,53 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return (data.plugins ?? []).map(toAppPluginSummary);
   }
 
-  async getPluginInfo(pluginId: string, locale?: string): Promise<AppPluginCapabilities> {
-    const data = await this.http.get<WirePluginCapabilities>(`/plugins/${encodeURIComponent(pluginId)}`, { locale });
-    return toAppPluginCapabilities(data);
+  async getPluginInfo(pluginId: string, locale?: string): Promise<AppPluginInfo> {
+    const data = await this.http.get<WirePluginInfo>(`/plugins/${encodeURIComponent(pluginId)}`, { locale });
+    return toAppPluginInfo(data);
   }
 
   async previewPlugin(input: {
     marketplaceId: string;
     expectedVersion?: string;
     expectedSha256?: string;
+    marketplaceSource?: string;
     locale?: string;
   }): Promise<AppPluginCapabilities> {
-    const body: Record<string, unknown> = { marketplace_id: input.marketplaceId };
-    if (input.expectedVersion !== undefined) body['expected_version'] = input.expectedVersion;
-    if (input.expectedSha256 !== undefined) body['expected_sha256'] = input.expectedSha256;
+    const body: Record<string, unknown> = { marketplaceId: input.marketplaceId };
+    if (input.expectedVersion !== undefined) body['expectedVersion'] = input.expectedVersion;
+    if (input.expectedSha256 !== undefined) body['expectedSha256'] = input.expectedSha256;
+    if (input.marketplaceSource !== undefined) body['marketplaceSource'] = input.marketplaceSource;
     if (input.locale !== undefined) body['locale'] = input.locale;
     const data = await this.http.post<WirePluginCapabilities>('/plugins/preview', body, { timeoutMs: 180_000 });
     return toAppPluginCapabilities(data);
   }
 
-  async listPluginMarketplace(): Promise<AppPluginMarketplaceEntry[]> {
+  async listPluginMarketplace(source?: string): Promise<AppPluginMarketplaceEntry[]> {
     const data = await this.http.get<{ entries: WirePluginMarketplaceEntry[] }>(
       '/plugins/marketplace',
+      source !== undefined ? { source } : undefined,
     );
     return (data.entries ?? []).map(toAppPluginMarketplaceEntry);
   }
 
-  async installPlugin(input: string | { marketplaceId: string; expectedVersion?: string; expectedSha256?: string }): Promise<AppPluginSummary> {
+  async installPlugin(
+    input:
+      | string
+      | {
+          marketplaceId: string;
+          expectedVersion?: string;
+          expectedSha256?: string;
+          marketplaceSource?: string;
+        },
+  ): Promise<AppPluginSummary> {
     const body: Record<string, unknown> =
       typeof input === 'string'
         ? { source: input }
         : {
-            marketplace_id: input.marketplaceId,
-            ...(input.expectedVersion === undefined ? {} : { expected_version: input.expectedVersion }),
-            ...(input.expectedSha256 === undefined ? {} : { expected_sha256: input.expectedSha256 }),
+            marketplaceId: input.marketplaceId,
+            ...(input.expectedVersion === undefined ? {} : { expectedVersion: input.expectedVersion }),
+            ...(input.expectedSha256 === undefined ? {} : { expectedSha256: input.expectedSha256 }),
+            ...(input.marketplaceSource === undefined ? {} : { marketplaceSource: input.marketplaceSource }),
           };
     const data = await this.http.post<WirePluginSummary>(
       '/plugins',
@@ -1343,11 +1367,31 @@ export class DaemonKimiWebApi implements KimiWebApi {
     );
   }
 
+  async setPluginMcpServerEnabled(
+    pluginId: string,
+    serverName: string,
+    enabled: boolean,
+  ): Promise<{ ok: true }> {
+    return this.http.post<{ ok: true }>(
+      `/plugins/${encodeURIComponent(pluginId)}/mcp-servers/${encodeURIComponent(serverName)}:${enabled ? 'enable' : 'disable'}`,
+      {},
+    );
+  }
+
   async removePlugin(pluginId: string): Promise<{ ok: true }> {
     return this.http.post<{ ok: true }>(
       `/plugins/${encodeURIComponent(pluginId)}:remove`,
       {},
     );
+  }
+
+  async reloadPlugins(): Promise<AppPluginReloadSummary> {
+    return this.http.post<WirePluginReloadSummary>('/plugins:reload', {});
+  }
+
+  async checkPluginUpdates(): Promise<AppPluginUpdateStatus[]> {
+    const data = await this.http.get<{ updates: WirePluginUpdateStatus[] }>('/plugins/updates');
+    return data.updates ?? [];
   }
 
   async getMcpAuthStatuses(options?: { cwd?: string }): Promise<AppMcpAuthStatus[]> {
@@ -1391,13 +1435,13 @@ export class DaemonKimiWebApi implements KimiWebApi {
   }): Promise<null> {
     return this.http.post<null>(
       '/mcp/auth:complete',
-      { flow_id: input.flowId, timeout_ms: input.timeoutMs },
+      { flowId: input.flowId, timeoutMs: input.timeoutMs },
       { signal: input.signal, timeoutMs: input.timeoutMs },
     );
   }
 
   async cancelMcpAuth(flowId: string): Promise<null> {
-    return this.http.post<null>('/mcp/auth:cancel', { flow_id: flowId });
+    return this.http.post<null>('/mcp/auth:cancel', { flowId });
   }
 
   async resetMcpAuth(locator: AppMcpServerLocator, options?: { cwd?: string }): Promise<null> {
@@ -2304,10 +2348,11 @@ export class DaemonKimiWebApi implements KimiWebApi {
   async appendSessionGoalQueueItem(
     sessionId: string,
     objective: string,
+    completionCriterion?: string,
   ): Promise<AppUpcomingGoal[]> {
     const data = await this.http.post<WireGoalQueue>(
       `/sessions/${encodeURIComponent(sessionId)}/goal-queue`,
-      { objective },
+      completionCriterion === undefined ? { objective } : { objective, completion_criterion: completionCriterion },
     );
     return toAppUpcomingGoals(data);
   }
@@ -2316,10 +2361,11 @@ export class DaemonKimiWebApi implements KimiWebApi {
     sessionId: string,
     goalId: string,
     objective: string,
+    completionCriterion?: string,
   ): Promise<AppUpcomingGoal[]> {
     const data = await this.http.patch<WireGoalQueue>(
       `/sessions/${encodeURIComponent(sessionId)}/goal-queue/${encodeURIComponent(goalId)}`,
-      { objective },
+      completionCriterion === undefined ? { objective } : { objective, completion_criterion: completionCriterion },
     );
     return toAppUpcomingGoals(data);
   }
@@ -2355,6 +2401,9 @@ export class DaemonKimiWebApi implements KimiWebApi {
       {
         id: goal.id,
         objective: goal.objective,
+        ...(goal.completionCriterion === undefined
+          ? {}
+          : { completion_criterion: goal.completionCriterion }),
         created_at: goal.createdAt,
         updated_at: goal.updatedAt,
       },
@@ -3038,7 +3087,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
             });
             return;
           case 'goal':
-            handlers.onAgentGoal?.(sessionId, agentId, toAppGoal(frame.goal));
+            handlers.onAgentGoal?.(sessionId, agentId, toAppGoal(frame.goal), toAppGoalJudge(frame.judge));
             return;
           case 'todo':
             handlers.onAgentTodos?.(sessionId, agentId, frame.items);

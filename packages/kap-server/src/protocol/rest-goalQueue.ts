@@ -3,6 +3,7 @@ import { z } from 'zod';
 export const upcomingGoalSchema = z.object({
   id: z.string(),
   objective: z.string(),
+  completion_criterion: z.string().optional(),
   created_at: z.string(),
   updated_at: z.string(),
 });
@@ -15,11 +16,13 @@ export type GoalQueueResponse = z.infer<typeof goalQueueResponseSchema>;
 
 export const appendGoalQueueItemRequestSchema = z.strictObject({
   objective: z.string().min(1),
+  completion_criterion: z.string().optional(),
 });
 export type AppendGoalQueueItemRequest = z.infer<typeof appendGoalQueueItemRequestSchema>;
 
 export const updateGoalQueueItemRequestSchema = z.strictObject({
   objective: z.string().min(1),
+  completion_criterion: z.string().optional(),
 });
 export type UpdateGoalQueueItemRequest = z.infer<typeof updateGoalQueueItemRequestSchema>;
 
@@ -31,6 +34,7 @@ export type MoveGoalQueueItemRequest = z.infer<typeof moveGoalQueueItemRequestSc
 export const restoreGoalQueueItemRequestSchema = z.strictObject({
   id: z.string().min(1),
   objective: z.string().min(1),
+  completion_criterion: z.string().optional(),
   created_at: z.string().min(1),
   updated_at: z.string().min(1),
 });

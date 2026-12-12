@@ -170,6 +170,7 @@ import type {
   AppCatalogProvider,
   AppConfig,
   AppGoal,
+  AppGoalJudge,
   AppLocale,
   AppUpcomingGoal,
   AppMessage,
@@ -259,6 +260,9 @@ const rawState: ExtendedState = reactive({
   },
   get goalBySession() {
     return goalStore().goalBySession;
+  },
+  get goalJudgeBySession() {
+    return goalStore().goalJudgeBySession;
   },
   get goalVersionBySession() {
     return goalStore().goalVersionBySession;
@@ -1009,6 +1013,7 @@ function applyEvent(event: ReturnType<typeof toAppEvent>, sessionId: string): vo
     approvalsBySession: rawState.approvalsBySession,
     questionsBySession: rawState.questionsBySession,
     goalBySession: rawState.goalBySession,
+    goalJudgeBySession: rawState.goalJudgeBySession,
     goalVersionBySession: rawState.goalVersionBySession,
     config: rawState.config,
     warnings: rawState.warnings,
@@ -1562,9 +1567,9 @@ export function connectEventsIfNeeded(): void {
         agentStatesStore().setUsage(sessionId, agentId, usage);
         if (agentId === MAIN_AGENT_ID) applyMainAgentUsage(sessionId, usage);
       },
-      onAgentGoal: (sessionId, agentId, goal) => {
+      onAgentGoal: (sessionId, agentId, goal, judge) => {
         if (agentId !== MAIN_AGENT_ID) return;
-        goalStore().applyGoalFrame(sessionId, goal);
+        goalStore().applyGoalFrame(sessionId, goal, judge);
         goalQueueStore().noteGoalFrame(sessionId, goal);
       },
       onAgentTodos: (sessionId, agentId, todos) => {
@@ -2226,6 +2231,12 @@ const goal = computed<AppGoal | null>(() => {
   const sid = rawState.activeSessionId;
   if (!sid) return null;
   return rawState.goalBySession[sid] ?? null;
+});
+
+const goalJudge = computed<AppGoalJudge | null>(() => {
+  const sid = rawState.activeSessionId;
+  if (!sid) return null;
+  return rawState.goalJudgeBySession[sid] ?? null;
 });
 
 const todos = computed<TodoView[]>(() => {
@@ -3744,6 +3755,7 @@ export function useKimiWebClient() {
     getSessionMediaUrl,
     todos,
     goal,
+    goalJudge,
     sessionPlans,
     swarms,
     swarmMembersByToolCallId,

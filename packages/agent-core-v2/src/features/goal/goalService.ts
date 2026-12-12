@@ -4,6 +4,7 @@ import { assign, fromCallback, sendTo, setup, type Snapshot } from 'xstate';
 
 import { createDecorator, IInstantiationService } from '#/_base/di/instantiation';
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
+import { ILogService } from '#/_base/log/log';
 import { MutableDisposable, type IDisposable } from '#/_base/di/lifecycle';
 import { abortError } from '#/_base/utils/abort';
 import { isPlainRecord } from '#/_base/utils/canonical-args';
@@ -16,7 +17,11 @@ import type { AgentContext } from '#/agent/agentContext/agentContext';
 import { ContextAppendMessage } from '#/agent/contextMemory/contextEvents';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
-import { IAgentGoalJudgeService, type JudgeVerdict } from '#/agent/goal/judge/goalJudgeService';
+import {
+  IAgentGoalJudgeService,
+  type GoalJudgePhaseUpdate,
+  type JudgeVerdict,
+} from '#/agent/goal/judge/goalJudgeService';
 import { GoalPauseReason } from '#/agent/interaction/engineMessages';
 import { LOOP_CONTROL_SECTION, type LoopControl } from '#/agent/loop/configSection';
 import { LoopErrors } from '#/agent/loop/errors';
@@ -40,6 +45,7 @@ import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { WAIT_FOR_FLAG_ID } from '#/agent/tools/task/task-wait/flag';
 import { type UsageRecordedContext } from '#/agent/usage/usage';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
 import { registerEvent2Class } from '#/app/event/event2';
 import { IEventBus } from '#/app/event/eventBus';
@@ -47,7 +53,13 @@ import { IFlagService } from '#/app/flag/flag';
 import type { GoalBudgetProperties } from '#/app/telemetry/events';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { ErrorCodes, Error2, toKimiErrorPayload, type KimiErrorPayload } from '#/errors';
-import { GoalInjection, GOAL_WAIT_FOR_GUIDANCE } from '#/features/goal/injection/goalInjection';
+import {
+  GoalInjection,
+  GOAL_NOTIFY_USER_GUIDANCE,
+  GOAL_WAIT_FOR_GUIDANCE,
+} from '#/features/goal/injection/goalInjection';
+import { notifyUserAvailable } from '#/features/notify/notifyUserAvailability';
+import { NOTIFY_USER_TOOL_NAME } from '#/features/notify/tools/notify-user/notify-user';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { specRunKey } from '#/features/spec/run/specRunOps';
 import {
@@ -144,16 +156,20 @@ const GOAL_CONTINUATION_PROMPT = [
   'Do not stop when one part is finished and do not end the turn merely to report progress.',
   'Keep working until the completion condition is met and the independent judge accepts it, or a',
   'genuine impasse needs the user, or the goal is impossible, unsafe, or contradictory.',
+  'Verify assumptions against actual tool output and file contents; when an approach fails or errors,',
+  'diagnose the root cause and revise your hypothesis or switch strategy rather than repeating the',
+  'same failing action.',
   'The judge evaluates the completion condition after a turn and when you submit completion.',
   '`UpdateGoal complete` is a request, not a self-certification; if the judge rejects it, continue',
   'from the judge reason.',
   'Do not treat a runtime continuation as permission to stop early: when the turn ends with work',
-  'remaining, the runtime continues automatically. If you are waiting for background work, call',
-  'WaitFor inside the turn.',
+  'remaining, the runtime continues automatically. Treat waiting on long builds, tests, or',
+  'background work as valid continuation; call WaitFor inside the turn when waiting on background tasks.',
   'Do not submit completion after only a plan, a summary, a first pass, or a partial result. Do not',
   'use `blocked` because the work is large, hard, slow, uncertain, or needs more turns; use it',
   'only for a genuine impasse or a safety boundary, and do not leave the goal active while',
   'repeating the same blocker.',
+  'Keep persistence strictly within permission rules and safety boundaries.',
   'Report only when the goal is complete or genuinely blocked, or when the user must decide.',
 ].join(' ');
 
@@ -172,20 +188,58 @@ const GOAL_CHECKIN_LEAD = [
   'Do not ask the user whether to continue, and do not end the turn merely to report progress.',
 ].join(' ');
 
-function buildContinuationPrompt(
+const STAGNATION_JUDGE_REJECTION_THRESHOLD = 2;
+const STAGNATION_STEP_CAP_THRESHOLD = 3;
+
+interface ContinuationDiagnostics {
+  readonly consecutiveJudgeRejections: number;
+  readonly consecutiveStepCaps: number;
+}
+
+function normalizeJudgeReasonKey(reason: string): string {
+  return reason.trim().toLowerCase().replace(/\s+/g, ' ').slice(0, 160);
+}
+
+function buildStagnationDirective(diagnostics: ContinuationDiagnostics | undefined): string | undefined {
+  if (diagnostics === undefined) return undefined;
+  if (diagnostics.consecutiveJudgeRejections >= STAGNATION_JUDGE_REJECTION_THRESHOLD) {
+    return (
+      `Repeated check failure (${String(diagnostics.consecutiveJudgeRejections)} consecutive turns for the same reason): ` +
+      'stop repeating the previous approach. Re-inspect the actual files and command outputs from scratch, ' +
+      'try a materially different fix or verification strategy, or call UpdateGoal with `blocked` if a genuine external impasse prevents meeting the condition.'
+    );
+  }
+  if (diagnostics.consecutiveStepCaps >= STAGNATION_STEP_CAP_THRESHOLD) {
+    return (
+      `Multiple consecutive turns hit the per-turn step limit (${String(diagnostics.consecutiveStepCaps)} in a row): ` +
+      'narrow the current slice to one verifiable milestone, verify progress directly, and avoid sprawling tool loops.'
+    );
+  }
+  return undefined;
+}
+
+export function buildContinuationPrompt(
   state: GoalState,
   stepCapped: boolean,
   judgeReason: string | undefined,
+  diagnostics?: ContinuationDiagnostics,
 ): string {
   const base = stepCapped ? GOAL_STEP_CAP_CONTINUATION_PROMPT : GOAL_CONTINUATION_PROMPT;
-  if (judgeReason === undefined) return base;
-  const condition = state.completionCriterion?.trim() || state.objective;
-  return [
-    GOAL_CHECKIN_LEAD,
-    `<untrusted_goal_condition>\n${escapeGoalData(condition)}\n</untrusted_goal_condition>`,
-    `Judge reason: ${escapeGoalData(truncateGoalText(judgeReason, MAX_GOAL_JUDGE_REASON_LENGTH))}`,
-    base,
-  ].join('\n\n');
+  const stagnation = buildStagnationDirective(diagnostics);
+  const parts: string[] = [];
+  if (judgeReason !== undefined) {
+    const condition = state.completionCriterion?.trim() || state.objective;
+    parts.push(
+      GOAL_CHECKIN_LEAD,
+      `<untrusted_goal_condition>\n${escapeGoalData(condition)}\n</untrusted_goal_condition>`,
+      `Judge reason: ${escapeGoalData(truncateGoalText(judgeReason, MAX_GOAL_JUDGE_REASON_LENGTH))}`,
+    );
+  }
+  if (stagnation !== undefined) {
+    parts.push(stagnation);
+  }
+  parts.push(base);
+  return parts.join('\n\n');
 }
 
 function truncateGoalText(text: string, max: number): string {
@@ -235,6 +289,9 @@ interface GoalEffectState {
   readonly childAgentGoals: Map<string, string>;
   liveWallClockStartedAt?: number;
   resumeContinuation?: ResumeContinuation;
+  lastJudgeRejectionKey?: string;
+  consecutiveJudgeRejections: number;
+  consecutiveStepCaps: number;
 }
 
 interface GoalActorContext {
@@ -354,6 +411,7 @@ async function createGoal(
     )
     .catch(onUnexpectedError);
   context.effects.liveWallClockStartedAt = context.runtime.get(IGoalDeadlineScheduler).now();
+  resetContinuationDiagnostics(context);
   adoptStarterTurn(context, actor);
   const state = requireState(context);
   refreshWallClockDeadline(context, state);
@@ -397,6 +455,7 @@ async function editGoalObjective(
     .dispatch(new GoalUpdate({ agentId: context.runtime.agent.agentId, objective, actor }))
     .catch(onUnexpectedError);
   context.effects.objectiveRevision += 1;
+  resetContinuationDiagnostics(context);
   const snapshot = toSnapshot(context, requireState(context));
   emitGoalUpdated(context, snapshot);
   return snapshot;
@@ -811,39 +870,57 @@ async function handleTurnEnded(
   const state = context.runtime.getState().goal;
   if (state === null || state.status !== 'active' || state.goalId !== lifecycleGoalId) return;
   if (blockIfBudgetReached(context, state) !== null) return;
-  const verdict =
-    state.completionCriterion === undefined || state.completionCriterion.trim().length === 0
-      ? null
-      : await evaluateGoalCondition(context, state);
+  const verdict = await evaluateGoalCondition(context, state);
   if (verdict !== null) {
     if (verdict.impossible === true) {
+      resetContinuationDiagnostics(context);
       await markBlocked(context, { reason: verdict.reason }, 'runtime');
       return;
     }
     if (verdict.ok) {
+      resetContinuationDiagnostics(context);
       await markComplete(context, { reason: verdict.reason }, 'runtime');
       return;
     }
   }
-  launchContinuationTurn(context, lifecycleGoalId, stepCapped, verdict?.reason);
+  const diagnostics = updateContinuationDiagnostics(context, stepCapped, verdict);
+  launchContinuationTurn(context, lifecycleGoalId, stepCapped, verdict?.reason, diagnostics);
 }
 
 async function evaluateGoalCondition(
   context: GoalOperationContext,
   state: GoalState,
 ): Promise<JudgeVerdict | null> {
-  const condition = state.completionCriterion?.trim();
-  if (condition === undefined || condition.length === 0) return null;
   let judge: IAgentGoalJudgeService;
   try {
     judge = context.runtime.get(IAgentGoalJudgeService);
-  } catch {
+  } catch (error) {
+    warnJudgeUnavailable(context, state.goalId, error);
     return null;
   }
   try {
-    return await judge.evaluate(toSnapshot(context, state));
-  } catch {
+    return await judge.evaluate(toSnapshot(context, state), {
+      mode: 'checkin',
+      onPhase: (update) => emitGoalJudgeChange(context, state, update),
+    });
+  } catch (error) {
+    warnJudgeUnavailable(context, state.goalId, error);
     return null;
+  }
+}
+
+function warnJudgeUnavailable(
+  context: GoalOperationContext,
+  goalId: string,
+  error: unknown,
+): void {
+  try {
+    context.runtime.get(ILogService).warn('goal.judge.unavailable', {
+      goalId,
+      error: normalizeGoalErrorPayload(error).message,
+    });
+  } catch {
+    onUnexpectedError(error);
   }
 }
 
@@ -918,11 +995,58 @@ function isWaitForAvailable(context: GoalOperationContext): boolean {
   );
 }
 
+function isNotifyUserAvailable(context: GoalOperationContext): boolean {
+  try {
+    return (
+      notifyUserAvailable(
+        context.runtime.get(IFlagService),
+        context.runtime.get(IBootstrapService),
+      ) &&
+      context.runtime.get(IAgentToolRegistryService).resolve(NOTIFY_USER_TOOL_NAME) !==
+        undefined &&
+      context.runtime.get(IAgentToolPolicyService).isToolActive(NOTIFY_USER_TOOL_NAME)
+    );
+  } catch {
+    return false;
+  }
+}
+
+function resetContinuationDiagnostics(context: GoalOperationContext): void {
+  context.effects.lastJudgeRejectionKey = undefined;
+  context.effects.consecutiveJudgeRejections = 0;
+  context.effects.consecutiveStepCaps = 0;
+}
+
+function updateContinuationDiagnostics(
+  context: GoalOperationContext,
+  stepCapped: boolean,
+  verdict: JudgeVerdict | null,
+): ContinuationDiagnostics {
+  context.effects.consecutiveStepCaps = stepCapped ? context.effects.consecutiveStepCaps + 1 : 0;
+  if (verdict !== null && !verdict.ok && verdict.impossible !== true) {
+    const key = normalizeJudgeReasonKey(verdict.reason);
+    if (key.length > 0 && key === context.effects.lastJudgeRejectionKey) {
+      context.effects.consecutiveJudgeRejections += 1;
+    } else {
+      context.effects.lastJudgeRejectionKey = key;
+      context.effects.consecutiveJudgeRejections = 1;
+    }
+  } else {
+    context.effects.lastJudgeRejectionKey = undefined;
+    context.effects.consecutiveJudgeRejections = 0;
+  }
+  return {
+    consecutiveJudgeRejections: context.effects.consecutiveJudgeRejections,
+    consecutiveStepCaps: context.effects.consecutiveStepCaps,
+  };
+}
+
 function launchContinuationTurn(
   context: GoalOperationContext,
   goalId: string,
   stepCapped = false,
   judgeReason?: string,
+  diagnostics?: ContinuationDiagnostics,
 ): void {
   if (!isActiveGoal(context, goalId)) return;
   if (context.effects.pendingContinuation !== undefined) return;
@@ -932,13 +1056,19 @@ function launchContinuationTurn(
       ? stepCapped
         ? GOAL_STEP_CAP_CONTINUATION_PROMPT
         : GOAL_CONTINUATION_PROMPT
-      : buildContinuationPrompt(state, stepCapped, judgeReason);
+      : buildContinuationPrompt(state, stepCapped, judgeReason, diagnostics);
+  const promptWithWait = isWaitForAvailable(context)
+    ? `${prompt} ${GOAL_WAIT_FOR_GUIDANCE}`
+    : prompt;
+  const promptText = isNotifyUserAvailable(context)
+    ? `${promptWithWait} ${GOAL_NOTIFY_USER_GUIDANCE}`
+    : promptWithWait;
   const message: ContextMessage = {
     role: 'user',
     content: [
       {
         type: 'text',
-        text: isWaitForAvailable(context) ? `${prompt} ${GOAL_WAIT_FOR_GUIDANCE}` : prompt,
+        text: promptText,
       },
     ],
     toolCalls: [],
@@ -1059,6 +1189,7 @@ function clearInternal(
   context.runtime.send({ type: 'goal.deadline.clear' });
   context.effects.liveWallClockStartedAt = undefined;
   context.effects.turnObjectiveRevisions.clear();
+  resetContinuationDiagnostics(context);
   void context.runtime
     .dispatch(new GoalClear({ agentId: context.runtime.agent.agentId }))
     .catch(onUnexpectedError);
@@ -1082,7 +1213,9 @@ function applyLifecycle(
   const wallClockResumedAt = status === 'active' ? Date.now() : undefined;
   if (status === 'active') {
     context.effects.liveWallClockStartedAt = context.runtime.get(IGoalDeadlineScheduler).now();
+    resetContinuationDiagnostics(context);
   } else if (state.status === 'active') {
+    resetContinuationDiagnostics(context);
     context.effects.resumeContinuation = undefined;
     cancelPendingContinuation(
       context,
@@ -1133,6 +1266,23 @@ function requireState(context: GoalOperationContext): GoalState {
     throw new Error2(ErrorCodes.GOAL_NOT_FOUND, 'No current goal');
   }
   return state;
+}
+
+function emitGoalJudgeChange(
+  context: GoalOperationContext,
+  state: GoalState,
+  update: GoalJudgePhaseUpdate,
+): void {
+  emitGoalUpdated(context, toSnapshot(context, state), {
+    kind: 'judge',
+    judgePhase: update.phase,
+    judgeMode: update.mode,
+    judgePath: update.path,
+    judgeOk: update.ok,
+    judgeImpossible: update.impossible,
+    judgeAgentId: update.agentId,
+    reason: update.reason,
+  });
 }
 
 function emitGoalUpdated(
@@ -1388,6 +1538,7 @@ function createGoalEffectHandlers(runtime: AgentActorContext<GoalRuntimeState>) 
     injection: {
       getGoal: () => getGoal(context).goal,
       isWaitForEnabled: () => isWaitForAvailable(context),
+      isNotifyUserEnabled: () => isNotifyUserAvailable(context),
     },
     normalize: () => {
       normalizeAfterReplay(context);
@@ -1586,6 +1737,8 @@ const goalActorLogic = setup({
       objectiveRevision: 0,
       exhaustedTurnBudgetGoals: new Map(),
       childAgentGoals: new Map(),
+      consecutiveJudgeRejections: 0,
+      consecutiveStepCaps: 0,
     },
     runtime: input,
   }),
@@ -1633,6 +1786,7 @@ export interface IAgentGoalService {
   markBlocked(input?: GoalReasonInput, actor?: GoalActor): Promise<GoalSnapshot | null>;
   markComplete(input?: GoalReasonInput, actor?: GoalActor): Promise<GoalSnapshot | null>;
   pauseOnInterrupt(input?: GoalReasonInput): Promise<GoalSnapshot | null>;
+  reportJudgePhase(update: GoalJudgePhaseUpdate): void;
   recordTokenUsage(tokenDelta: number): Promise<GoalSnapshot | null>;
   incrementTurn(): Promise<GoalSnapshot | null>;
 }
@@ -1819,6 +1973,13 @@ export class AgentGoalService
 
   async pauseOnInterrupt(input: GoalReasonInput = {}): Promise<GoalSnapshot | null> {
     return pauseOnInterrupt(goalOperationContext(this.actor), input);
+  }
+
+  reportJudgePhase(update: GoalJudgePhaseUpdate): void {
+    const context = goalOperationContext(this.actor);
+    const state = context.runtime.getState().goal;
+    if (state === null) return;
+    emitGoalJudgeChange(context, state, update);
   }
 
   async recordTokenUsage(tokenDelta: number): Promise<GoalSnapshot | null> {

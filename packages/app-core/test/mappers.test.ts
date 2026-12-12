@@ -7,8 +7,10 @@ import {
   toAppGoal,
   toAppInteractionEvent,
   toAppFsEntry,
+  toAppUpcomingGoals,
   toAppWorkspace,
   toWireMessageContent,
+  toWirePromptSubmission,
 } from '../src/api/daemon/mappers';
 import type { WireInteraction } from '../src/api/daemon/wire';
 
@@ -491,5 +493,46 @@ describe('agent feed frames', () => {
 
   it('treats a goal frame without a goal as no goal', () => {
     expect(toAppGoal(undefined)).toBeNull();
+  });
+});
+
+describe('goal prompt and queue criterion mapping', () => {
+  it('maps goalCompletionCriterion onto the wire prompt submission', () => {
+    expect(
+      toWirePromptSubmission({
+        content: [],
+        goalObjective: 'ship it',
+        goalCompletionCriterion: 'the test suite passes',
+      }),
+    ).toMatchObject({
+      goal_objective: 'ship it',
+      goal_completion_criterion: 'the test suite passes',
+    });
+  });
+
+  it('maps completion_criterion on queued goals in both key styles', () => {
+    expect(
+      toAppUpcomingGoals({
+        goals: [
+          {
+            id: 'g1',
+            objective: 'ship it',
+            completion_criterion: 'the test suite passes',
+            created_at: '2026-01-01T00:00:00.000Z',
+            updated_at: '2026-01-01T00:00:00.000Z',
+          },
+          { id: 'g2', objective: 'later', createdAt: 'x', updatedAt: 'y' },
+        ],
+      }),
+    ).toEqual([
+      {
+        id: 'g1',
+        objective: 'ship it',
+        completionCriterion: 'the test suite passes',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      },
+      { id: 'g2', objective: 'later', completionCriterion: undefined, createdAt: 'x', updatedAt: 'y' },
+    ]);
   });
 });

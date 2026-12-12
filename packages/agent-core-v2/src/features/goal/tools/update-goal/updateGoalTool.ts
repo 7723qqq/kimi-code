@@ -48,7 +48,7 @@ export class UpdateGoalTool implements IUpdateGoalTool {
       description: `Setting goal status: ${status}`,
       stopBatchAfterThis: status !== 'active' && goalIsActive,
       approvalRule: this.name,
-      execute: async ({ turnId }) => {
+      execute: async ({ turnId, onUpdate }) => {
         const goalAtExecution = this.goal.getGoal().goal;
         if (goalAtExecution === null || (currentGoal === null && status === 'active')) {
           return { output: missingGoalOutput(status) };
@@ -67,7 +67,25 @@ export class UpdateGoalTool implements IUpdateGoalTool {
           return { output: GOAL_OBJECTIVE_EDITED_TOOL_RESULT };
         }
         if (status === 'complete') {
-          const verdict = await this.judge.evaluate(goalAtExecution);
+          const verdict = await this.judge.evaluate(goalAtExecution, {
+            mode: 'completion',
+            onPhase: (update) => {
+              this.goal.reportJudgePhase(update);
+              if (update.phase === 'started') {
+                onUpdate?.({
+                  kind: 'status',
+                  customKind: 'goal.judge',
+                  customData: {
+                    phase: update.phase,
+                    mode: update.mode,
+                    path: update.path,
+                    agentId: update.agentId,
+                  },
+                  replace: true,
+                });
+              }
+            },
+          });
           if (!verdict.ok) {
             if (verdict.impossible) {
               const blocked = await this.goal.markBlocked({ reason: verdict.reason }, 'model');
@@ -90,7 +108,41 @@ export class UpdateGoalTool implements IUpdateGoalTool {
           return { output: buildGoalCompletionSummaryPrompt(completed), stopTurn: true };
         }
         if (status === 'blocked') {
-          const blocked = await this.goal.markBlocked({}, 'model');
+          const verdict = await this.judge.evaluate(goalAtExecution, {
+            mode: 'completion',
+            onPhase: (update) => {
+              this.goal.reportJudgePhase(update);
+              if (update.phase === 'started') {
+                onUpdate?.({
+                  kind: 'status',
+                  customKind: 'goal.judge',
+                  customData: {
+                    phase: update.phase,
+                    mode: update.mode,
+                    path: update.path,
+                    agentId: update.agentId,
+                  },
+                  replace: true,
+                });
+              }
+            },
+          });
+          if (verdict.ok) {
+            const completed = await this.goal.markComplete({ reason: verdict.reason }, 'model');
+            if (completed === null) {
+              return { output: 'Goal not completed: no active goal.' };
+            }
+            return { output: buildGoalCompletionSummaryPrompt(completed), stopTurn: true };
+          }
+          if (!verdict.impossible) {
+            return {
+              output:
+                `Goal blocked rejected by the independent judge (turn ${String(goalAtExecution.turnsUsed)}): ${verdict.reason}\n` +
+                `Goal condition: ${goalAtExecution.completionCriterion?.trim() || goalAtExecution.objective}\n` +
+                'Keep working toward the condition, or gather evidence of a concrete external blocker and try again.',
+            };
+          }
+          const blocked = await this.goal.markBlocked({ reason: verdict.reason }, 'model');
           if (blocked === null) {
             return { output: 'Goal not blocked: no active goal.' };
           }

@@ -928,6 +928,18 @@ export class SessionEventHandler {
     if (this.host.streamingUI.markWaitForRunning(event.toolCallId)) {
       this.host.steerQueuedMessagesIntoRunningTurn();
     }
+    if (event.update.customKind === 'goal.judge') {
+      const tc = this.host.streamingUI.getToolComponent(event.toolCallId);
+      if (tc === undefined) return;
+      const data = event.update.customData as { readonly path?: unknown } | undefined;
+      tc.appendProgress(
+        data?.path === 'subagent'
+          ? t('tui.messages.goalJudgeVerifyingSubagent')
+          : t('tui.messages.goalJudgeVerifyingCompletion'),
+        { replace: true },
+      );
+      return;
+    }
     const text = event.update.text;
     if (text === undefined || text.length === 0) return;
     const tc = this.host.streamingUI.getToolComponent(event.toolCallId);
@@ -1092,6 +1104,31 @@ export class SessionEventHandler {
     );
   }
 
+  private handleGoalJudgeChange(change: GoalChange): void {
+    if (change.judgePhase === 'started') {
+      this.host.setAppState({
+        goalJudge: {
+          phase: 'started',
+          mode: change.judgeMode ?? 'checkin',
+          path: change.judgePath,
+          agentId: change.judgeAgentId,
+        },
+      });
+      return;
+    }
+    this.host.setAppState({ goalJudge: null });
+    const { state } = this.host;
+    if (buildGoalMarker(change, state.transcriptContainer.toolOutputExpanded) === null) return;
+    this.host.appendTranscriptEntry({
+      id: nextTranscriptId(),
+      kind: 'goal',
+      turnId: this.host.streamingUI.getTurnContext().turnId,
+      renderMode: 'plain',
+      content: '',
+      goalData: { kind: 'lifecycle', change },
+    });
+  }
+
   private handleGoalUpdated(event: GoalUpdatedEvent): void {
     this.host.setAppState({ goal: event.snapshot });
     if (event.snapshot === null && this.goalCompletionAwaitingClear) {
@@ -1101,10 +1138,16 @@ export class SessionEventHandler {
     }
     if (event.snapshot === null) {
       this.pendingModelBlockedFallback = undefined;
+      this.host.setAppState({ goalJudge: null });
     }
     const change = event.change;
     if (change === undefined) return;
     const { state } = this.host;
+
+    if (change.kind === 'judge') {
+      this.handleGoalJudgeChange(change);
+      return;
+    }
 
     // Completion -> the box disappears (snapshot cleared on the follow-up null
     // update) and a deterministic completion message lands in the transcript.
@@ -1252,7 +1295,14 @@ export class SessionEventHandler {
 
     const started = await startGoalCommand(
       host,
-      { kind: 'create', objective: next.objective, replace: false },
+      {
+        kind: 'create',
+        objective: next.objective,
+        replace: false,
+        ...(next.completionCriterion !== undefined
+          ? { completionCriterion: next.completionCriterion }
+          : {}),
+      },
       next.objective,
       {
         beforeSend: async () => {

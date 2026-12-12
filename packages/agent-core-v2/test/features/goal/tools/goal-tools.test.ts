@@ -57,6 +57,7 @@ describe('goal tools', () => {
       agentService(IAgentGoalJudgeService, judgeStub),
       permissionModeServices('auto'),
     );
+    await ctx.open();
     goals = ctx.get(IAgentGoalService);
     await ctx.restorePersisted();
     eventBus = ctx.get(IEventBus);
@@ -287,8 +288,54 @@ describe('goal tools', () => {
     expect(result.output).toContain('Write a concise final message for the user');
   });
 
+  it('UpdateGoal streams judge phase progress while verification runs', async () => {
+    await goals.createGoal({ objective: 'ship it' });
+    judgeStub.evaluate = async (_goal, options) => {
+      const opts =
+        options instanceof AbortSignal ? undefined : (options as { onPhase?: unknown } | undefined);
+      const onPhase = opts?.onPhase as
+        | ((update: {
+            phase: string;
+            mode: string;
+            path?: string;
+            ok?: boolean;
+            reason?: string;
+          }) => void)
+        | undefined;
+      onPhase?.({ phase: 'started', mode: 'completion', path: 'transcript' });
+      onPhase?.({
+        phase: 'completed',
+        mode: 'completion',
+        path: 'transcript',
+        ok: judgeVerdict.ok,
+        reason: judgeVerdict.reason,
+      });
+      return judgeVerdict;
+    };
+    const updates: unknown[] = [];
+    const execution = updateGoalTool.resolveExecution({ status: 'complete' });
+    if (execution.isError === true) throw new Error('execution should not be an error');
+    const result = await execution.execute({
+      turnId: 0,
+      toolCallId: 'call_c',
+      signal,
+      onUpdate: (update) => updates.push(update),
+    });
+
+    expect(result.stopTurn).toBe(true);
+    expect(updates).toEqual([
+      {
+        kind: 'status',
+        customKind: 'goal.judge',
+        customData: { phase: 'started', mode: 'completion', path: 'transcript', agentId: undefined },
+        replace: true,
+      },
+    ]);
+  });
+
   it('UpdateGoal blocked returns the blocked-reason prompt and stops the turn', async () => {
     await goals.createGoal({ objective: 'ship it' });
+    judgeVerdict = { ok: false, impossible: true, reason: 'missing credentials block the work' };
     const execution = updateGoalTool.resolveExecution({ status: 'blocked' });
     if (execution.isError === true) throw new Error('execution should not be an error');
     const result = await execution.execute({ turnId: 0, toolCallId: 'call_b', signal });
@@ -327,6 +374,33 @@ describe('goal tools', () => {
     expect(goals.getGoal().goal?.status).toBe('blocked');
   });
 
+  it('UpdateGoal keeps the goal active when the judge rejects blocked', async () => {
+    await goals.createGoal({ objective: 'ship it' });
+    judgeVerdict = { ok: false, reason: 'no evidence of a concrete external blocker' };
+    const execution = updateGoalTool.resolveExecution({ status: 'blocked' });
+    if (execution.isError === true) throw new Error('execution should not be an error');
+    const result = await execution.execute({ turnId: 0, toolCallId: 'call_b', signal });
+
+    expect(result.stopTurn).toBeUndefined();
+    expect(result.output).toContain(
+      'Goal blocked rejected by the independent judge (turn 0): no evidence of a concrete external blocker',
+    );
+    expect(result.output).toContain('Goal condition: ship it');
+    expect(goals.getGoal().goal?.status).toBe('active');
+  });
+
+  it('UpdateGoal blocked completes the goal when the judge accepts the condition', async () => {
+    await goals.createGoal({ objective: 'ship it' });
+    judgeVerdict = { ok: true, reason: 'the transcript shows the work finished' };
+    const execution = updateGoalTool.resolveExecution({ status: 'blocked' });
+    if (execution.isError === true) throw new Error('execution should not be an error');
+    const result = await execution.execute({ turnId: 0, toolCallId: 'call_b', signal });
+
+    expect(result.stopTurn).toBe(true);
+    expect(result.output).toContain('Goal completed successfully');
+    expect(goals.getGoal().goal).toBeNull();
+  });
+
   it('UpdateGoal does not apply a delayed outcome to a replacement goal', async () => {
     await goals.createGoal({ objective: 'old task' });
     const execution = updateGoalTool.resolveExecution({ status: 'complete' });
@@ -363,11 +437,17 @@ describe('goal tools', () => {
   });
 
   it.each([
-    ['complete', null, 'Goal completed successfully'],
-    ['blocked', 'blocked', 'Goal blocked.'],
+    ['complete', null, 'Goal completed successfully', { ok: true, reason: 'done' }],
+    [
+      'blocked',
+      'blocked',
+      'Goal blocked.',
+      { ok: false, impossible: true, reason: 'blocked by an external dependency' },
+    ],
   ] as const)(
     'UpdateGoal applies %s to a goal replaced earlier in the same batch',
-    async (updateStatus, expectedCurrentStatus, expectedOutput) => {
+    async (updateStatus, expectedCurrentStatus, expectedOutput, verdict) => {
+      judgeVerdict = verdict;
       await goals.createGoal({ objective: 'old task' });
       eventBus.publish(new TurnStarted({ agentId: 'main', turnId: 4, origin: USER_PROMPT_ORIGIN }));
 
@@ -387,11 +467,17 @@ describe('goal tools', () => {
   );
 
   it.each([
-    ['complete', null, 'Goal completed successfully'],
-    ['blocked', 'blocked', 'Goal blocked.'],
+    ['complete', null, 'Goal completed successfully', { ok: true, reason: 'done' }],
+    [
+      'blocked',
+      'blocked',
+      'Goal blocked.',
+      { ok: false, impossible: true, reason: 'blocked by an external dependency' },
+    ],
   ] as const)(
     'UpdateGoal applies %s when the goal was created earlier in the same batch',
-    async (updateStatus, expectedCurrentStatus, expectedOutput) => {
+    async (updateStatus, expectedCurrentStatus, expectedOutput, verdict) => {
+      judgeVerdict = verdict;
       eventBus.publish(new TurnStarted({ agentId: 'main', turnId: 5, origin: USER_PROMPT_ORIGIN }));
 
       const results = await executeGoalCalls(

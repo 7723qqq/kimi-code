@@ -67,7 +67,13 @@ export interface GoalChangeStats {
   readonly wallClockMs: number;
 }
 
-export type GoalChangeKind = 'lifecycle' | 'completion';
+export type GoalChangeKind = 'lifecycle' | 'completion' | 'judge';
+
+export type GoalJudgeMode = 'checkin' | 'completion';
+
+export type GoalJudgePhase = 'started' | 'completed';
+
+export type GoalJudgePath = 'subagent' | 'transcript';
 
 export interface GoalChange {
   readonly kind: GoalChangeKind;
@@ -75,6 +81,22 @@ export interface GoalChange {
   readonly reason?: string;
   readonly stats?: GoalChangeStats;
   readonly actor?: GoalActor;
+  readonly judgePhase?: GoalJudgePhase;
+  readonly judgeMode?: GoalJudgeMode;
+  readonly judgePath?: GoalJudgePath;
+  readonly judgeOk?: boolean;
+  readonly judgeImpossible?: boolean;
+  readonly judgeAgentId?: string;
+}
+
+export interface GoalJudgePhaseUpdate {
+  readonly phase: GoalJudgePhase;
+  readonly mode: GoalJudgeMode;
+  readonly path?: GoalJudgePath;
+  readonly ok?: boolean;
+  readonly impossible?: boolean;
+  readonly reason?: string;
+  readonly agentId?: string;
 }
 
 export interface CreateGoalInput {

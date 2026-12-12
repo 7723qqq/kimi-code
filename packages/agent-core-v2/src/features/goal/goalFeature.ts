@@ -1,4 +1,9 @@
 import { ScopeActivation } from '#/_base/di/instantiation';
+import {
+  AgentGoalJudgeService,
+  IAgentGoalJudgeService,
+} from '#/agent/goal/judge/goalJudgeService';
+import '#/agent/goal/judge/goalVerifierProfile';
 import { LifecycleScope } from '#/app/scopes';
 import { Feature } from '#/features/feature';
 import { registerFeature } from '#/features/featureRegistry';
@@ -21,6 +26,9 @@ export class GoalFeature extends Feature {
   constructor() {
     super();
     this.contributeAgentService(IAgentGoalService, AgentGoalService);
+    this.contributeAgentService(IAgentGoalJudgeService, AgentGoalJudgeService, {
+      activation: ScopeActivation.OnScopeCreated,
+    });
     this.contributeService(
       LifecycleScope.App,
       IGoalDeadlineScheduler,

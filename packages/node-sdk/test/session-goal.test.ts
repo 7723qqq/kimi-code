@@ -23,11 +23,13 @@ describe('Session goal methods', () => {
     const { session, rpc } = makeSession();
     await session.createGoal({
       objective: 'Ship feature X',
+      completionCriterion: 'the test suite reports 12 passing tests',
       replace: true,
     });
     expect(rpc.createGoal).toHaveBeenCalledWith({
       sessionId: 'ses_goal',
       objective: 'Ship feature X',
+      completionCriterion: 'the test suite reports 12 passing tests',
       replace: true,
     });
   });

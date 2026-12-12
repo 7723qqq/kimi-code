@@ -59,6 +59,24 @@ describe('goalStore applyGoalFrame', () => {
     expect(store.goalBySession.s1).toBeUndefined();
     expect(store.goalBySession.s2).toBeUndefined();
   });
+
+  it('records the judge phase from the frame and clears it with a null goal', () => {
+    const store = goalStore();
+    store.applyGoalFrame('s1', makeGoal('active'), {
+      phase: 'started',
+      mode: 'completion',
+      path: 'subagent',
+      agentId: 'verifier-1',
+    });
+    expect(store.goalJudgeBySession.s1?.phase).toBe('started');
+    expect(store.goalJudgeBySession.s1?.path).toBe('subagent');
+
+    store.applyGoalJudgeFrame('s1', { phase: 'completed', mode: 'completion', ok: false, reason: 'not yet' });
+    expect(store.goalJudgeBySession.s1?.ok).toBe(false);
+
+    store.applyGoalFrame('s1', null);
+    expect(store.goalJudgeBySession.s1).toBeUndefined();
+  });
 });
 
 describe('goalStore applyGoalDiff', () => {
@@ -89,6 +107,21 @@ describe('goalStore createGoalObjective', () => {
     });
     expect(modeStore().planModeBySession.s1).toBe(false);
     expect(modeStore().goalModeBySession.s1).toBe(false);
+  });
+
+  it('forwards a completion criterion when one is supplied', async () => {
+    const created = await goalStore().createGoalObjective(
+      's1',
+      'improve coverage',
+      'the coverage suite reports 90% line coverage',
+    );
+
+    expect(created).toBe(true);
+    expect(apiMock.updateSession).toHaveBeenCalledExactlyOnceWith('s1', {
+      goalObjective: 'improve coverage',
+      goalCompletionCriterion: 'the coverage suite reports 90% line coverage',
+      planMode: false,
+    });
   });
 
   it('keeps plan mode when goal mode is not staged', async () => {

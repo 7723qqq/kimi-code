@@ -74,6 +74,30 @@ describe('goal queue store', () => {
     }
   });
 
+  it('persists a completion criterion in camelCase alongside the objective', async () => {
+    const sessionDir = join(dir, 'criterion');
+    const snapshot = await appendGoalQueueItem(sessionDir, {
+      objective: 'ship it',
+      completionCriterion: '  the test suite reports 12 passing tests  ',
+    });
+    expect(snapshot.goals[0]!.completionCriterion).toBe('the test suite reports 12 passing tests');
+
+    const raw = JSON.parse(await readFile(goalQueuePath(sessionDir), 'utf-8')) as QueueFileShape;
+    expect(raw.goals[0]).toMatchObject({
+      objective: 'ship it',
+      completionCriterion: 'the test suite reports 12 passing tests',
+    });
+
+    expect(
+      await rejectionOf(
+        appendGoalQueueItem(sessionDir, {
+          objective: 'ok',
+          completionCriterion: 'x'.repeat(MAX_GOAL_QUEUE_OBJECTIVE_LENGTH + 1),
+        }),
+      ),
+    ).toMatchObject({ code: ErrorCodes.GOAL_OBJECTIVE_TOO_LONG });
+  });
+
   it('rejects an empty and an over-long objective with the goal error codes', async () => {
     const sessionDir = join(dir, 'limits');
     expect(await rejectionOf(appendGoalQueueItem(sessionDir, { objective: '   ' }))).toMatchObject({
@@ -276,6 +300,39 @@ describe('server-v2 /api/v1/sessions/{sid}/goal-queue', () => {
     ) as QueueFileShape;
     expect(onDisk.version).toBe(1);
     expect(onDisk.goals.map((goal) => goal.objective)).toEqual(['first edited']);
+  });
+
+  it('carries completion_criterion on append and preserves it across edits', async () => {
+    const sessionId = await createSession();
+    const root = `/api/v1/sessions/${sessionId}/goal-queue`;
+
+    const appended = await call<GoalQueueResponse>('POST', root, {
+      objective: 'ship it',
+      completion_criterion: 'the test suite passes',
+    });
+    expect(appended.body.code).toBe(0);
+    expect(appended.body.data.goals[0]!.completion_criterion).toBe('the test suite passes');
+    const goalId = appended.body.data.goals[0]!.id;
+
+    const edited = await call<GoalQueueResponse>('PATCH', `${root}/${goalId}`, {
+      objective: 'ship it renamed',
+    });
+    expect(edited.body.data.goals[0]!.completion_criterion).toBe('the test suite passes');
+
+    const updated = await call<GoalQueueResponse>('PATCH', `${root}/${goalId}`, {
+      objective: 'ship it renamed',
+      completion_criterion: 'the test suite reports 12 passing tests',
+    });
+    expect(updated.body.data.goals[0]!.completion_criterion).toBe(
+      'the test suite reports 12 passing tests',
+    );
+
+    const cleared = await call<GoalQueueResponse>('PATCH', `${root}/${goalId}`, {
+      objective: 'ship it renamed',
+      completion_criterion: '',
+    });
+    expect(cleared.body.code).toBe(0);
+    expect(cleared.body.data.goals[0]!.completion_criterion).toBeUndefined();
   });
 
   it('answers the goal error codes the clients localize', async () => {

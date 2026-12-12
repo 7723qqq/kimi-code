@@ -153,6 +153,10 @@ export const InsertPathMentionKey: InjectionKey<((path: string, kind: 'file' | '
 
 export const OpenWithDefaultAppKey: InjectionKey<RevealInFolder | undefined> = Symbol('openWithDefaultApp');
 
+export type PickPluginPath = (kind: 'directory' | 'file') => Promise<string | undefined>;
+
+export const PickPluginPathKey: InjectionKey<PickPluginPath | undefined> = Symbol('pickPluginPath');
+
 export type SessionCreatedSource =
   | 'sidebar'
   | 'shortcut'

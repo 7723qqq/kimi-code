@@ -6139,6 +6139,14 @@ ws server message goal.goal.tokens_used: integer minimum=0 maximum=9007199254740
 ws server message goal.goal.turns_used: integer minimum=0 maximum=9007199254740991
 ws server message goal.goal.wall_clock_ms: number minimum=0
 ws server message goal.goal: object optional
+ws server message goal.judge.agent_id: string optional
+ws server message goal.judge.impossible: boolean optional
+ws server message goal.judge.mode: enum "checkin"|"completion"
+ws server message goal.judge.ok: boolean optional
+ws server message goal.judge.path: enum "subagent"|"transcript" optional
+ws server message goal.judge.phase: enum "completed"|"started"
+ws server message goal.judge.reason: string optional
+ws server message goal.judge: object optional
 ws server message goal.session_id: string minLength=1
 ws server message goal.type: const "goal"
 ws server message goal: object

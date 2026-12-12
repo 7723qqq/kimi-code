@@ -308,6 +308,7 @@ export const goalChangeStatsSchema = z.object({
 export const goalChangeKindSchema = z.enum([
   'lifecycle',
   'completion',
+  'judge',
 ]) satisfies z.ZodType<GoalChangeKind>;
 
 export const goalChangeSchema = z.object({
@@ -316,6 +317,12 @@ export const goalChangeSchema = z.object({
   reason: z.string().optional(),
   stats: goalChangeStatsSchema.optional(),
   actor: goalActorSchema.optional(),
+  judgePhase: z.enum(['started', 'completed']).optional(),
+  judgeMode: z.enum(['checkin', 'completion']).optional(),
+  judgePath: z.enum(['subagent', 'transcript']).optional(),
+  judgeOk: z.boolean().optional(),
+  judgeImpossible: z.boolean().optional(),
+  judgeAgentId: z.string().optional(),
 }) satisfies z.ZodType<GoalChange>;
 
 export const kimiErrorCodeSchema = z.enum([

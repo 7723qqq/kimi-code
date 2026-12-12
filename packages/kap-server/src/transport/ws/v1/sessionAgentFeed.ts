@@ -9,10 +9,13 @@ import {
   type IDisposable,
 } from '@moonshot-ai/agent-core-v2';
 
+import type { GoalChange } from '@moonshot-ai/agent-core-v2/contract';
+
 import type {
   AgentEventMessage,
   AgentFeedMessage,
   GoalEventMessage,
+  GoalJudgeState,
   GoalState,
   TodoEventMessage,
   UsageEventMessage,
@@ -114,6 +117,7 @@ class AgentWatch implements IDisposable {
   private disposed = false;
   private lastAgent?: string;
   private lastGoal?: string;
+  private judge?: GoalJudgeState;
   private lastTodo?: string;
   private lastUsage?: string;
   private pendingUsage?: UsageState;
@@ -181,6 +185,20 @@ class AgentWatch implements IDisposable {
   private onEvent(event: Event2<unknown>): void {
     if (event.type === 'turn.started') this.running = true;
     else if (event.type === 'turn.ended') this.running = false;
+    else if (event.type === 'goal.updated') {
+      const change = (event as { readonly change?: GoalChange }).change;
+      if (change?.kind === 'judge' && change.judgePhase !== undefined && change.judgeMode !== undefined) {
+        this.judge = {
+          phase: change.judgePhase,
+          mode: change.judgeMode,
+          path: change.judgePath,
+          ok: change.judgeOk,
+          impossible: change.judgeImpossible,
+          reason: change.reason,
+          agent_id: change.judgeAgentId,
+        };
+      }
+    }
     this.schedule();
   }
 
@@ -281,7 +299,7 @@ class AgentWatch implements IDisposable {
   }
 
   private goalMessage(goal: GoalState | undefined): GoalEventMessage {
-    return { type: 'goal', ...this.frameFields(), goal };
+    return { type: 'goal', ...this.frameFields(), goal, judge: this.judge };
   }
 
   private todoMessage(): TodoEventMessage {
@@ -301,8 +319,9 @@ function agentKey(message: AgentEventMessage): string {
   return JSON.stringify({ ...message, event_created_at: undefined });
 }
 
-function goalKey(goal: GoalState | undefined): string {
-  return goal === undefined ? '' : JSON.stringify({ ...goal, wall_clock_ms: undefined });
+function goalKey(goal: GoalState | undefined, judge?: GoalJudgeState): string {
+  const base = goal === undefined ? '' : JSON.stringify({ ...goal, wall_clock_ms: undefined });
+  return judge === undefined ? base : `${base} ${JSON.stringify(judge)}`;
 }
 
 function todoKey(message: TodoEventMessage): string {

@@ -8,12 +8,14 @@ import type {
   AppHost,
   AppAgentState,
   AppGoal,
+  AppGoalJudge,
   AppUpcomingGoal,
   AppMcpAuthBeginResult,
   AppMcpAuthStatus,
   AppMcpServerLocator,
   AppModel,
   AppPluginCapabilities,
+  AppPluginInfo,
   AppPluginMarketplaceEntry,
   AppPluginMcpServerInfo,
   AppPluginSkillInfo,
@@ -68,6 +70,7 @@ import type {
   WireMcpAuthStatus,
   WireMcpServerLocator,
   WirePluginCapabilities,
+  WirePluginInfo,
   WirePluginMarketplaceEntry,
   WirePluginMcpServerInfo,
   WirePluginSkillInfo,
@@ -567,6 +570,7 @@ export function toWirePromptSubmission(input: PromptSubmission): WirePromptSubmi
     plan_mode: input.planMode,
     swarm_mode: input.swarmMode,
     goal_objective: input.goalObjective,
+    goal_completion_criterion: input.goalCompletionCriterion,
     goal_control: input.goalControl,
     skills: input.skills,
   };
@@ -790,6 +794,26 @@ export function toAppGoal(snapshot: unknown): AppGoal | null {
   };
 }
 
+export function toAppGoalJudge(judge: unknown): AppGoalJudge | undefined {
+  if (!judge || typeof judge !== 'object') return undefined;
+  const source = judge as Record<string, unknown>;
+  const phase = recordString(source, 'phase');
+  const mode = recordString(source, 'mode');
+  if ((phase !== 'started' && phase !== 'completed') || (mode !== 'checkin' && mode !== 'completion')) {
+    return undefined;
+  }
+  const path = recordString(source, 'path');
+  return {
+    phase,
+    mode,
+    path: path === 'subagent' || path === 'transcript' ? path : undefined,
+    ok: typeof source['ok'] === 'boolean' ? source['ok'] : undefined,
+    impossible: typeof source['impossible'] === 'boolean' ? source['impossible'] : undefined,
+    reason: recordString(source, 'reason'),
+    agentId: recordString(source, 'agent_id') ?? recordString(source, 'agentId'),
+  };
+}
+
 export function toAppUpcomingGoals(queue: unknown): AppUpcomingGoal[] {
   if (!queue || typeof queue !== 'object') return [];
   const goals = (queue as Record<string, unknown>)['goals'];
@@ -804,6 +828,8 @@ export function toAppUpcomingGoals(queue: unknown): AppUpcomingGoal[] {
     mapped.push({
       id,
       objective,
+      completionCriterion:
+        recordString(source, 'completionCriterion') ?? recordString(source, 'completion_criterion'),
       createdAt: recordString(source, 'createdAt') ?? recordString(source, 'created_at') ?? '',
       updatedAt: recordString(source, 'updatedAt') ?? recordString(source, 'updated_at') ?? '',
     });
@@ -820,15 +846,15 @@ export function toAppCapabilityInstallProgress(
     percent: wire.percent,
     error: wire.error,
     note: wire.note,
-    confirmationRequired: wire.confirmation_required,
+    confirmationRequired: wire.confirmationRequired,
   };
 }
 
 export function toAppCapabilityStatus(wire: WireCapabilityStatus): AppCapabilityStatus {
   return {
     id: wire.id,
-    pluginId: wire.plugin_id,
-    displayName: wire.display_name,
+    pluginId: wire.pluginId,
+    displayName: wire.displayName,
     description: wire.description,
     supported: wire.supported,
     state: wire.state,
@@ -841,32 +867,33 @@ export function toAppCapabilityStatus(wire: WireCapabilityStatus): AppCapability
 export function toAppPluginSummary(wire: WirePluginSummary): AppPluginSummary {
   return {
     id: wire.id,
-    displayName: wire.display_name,
+    displayName: wire.displayName,
     description: wire.description,
-    shortDescription: wire.short_description,
-    longDescription: wire.long_description,
+    shortDescription: wire.shortDescription,
+    longDescription: wire.longDescription,
     version: wire.version,
     enabled: wire.enabled,
     state: wire.state,
-    skillCount: wire.skill_count,
-    mcpServerCount: wire.mcp_server_count,
-    enabledMcpServerCount: wire.enabled_mcp_server_count,
-    hookCount: wire.hook_count,
-    commandCount: wire.command_count,
-    hasErrors: wire.has_errors,
+    skillCount: wire.skillCount,
+    mcpServerCount: wire.mcpServerCount,
+    enabledMcpServerCount: wire.enabledMcpServerCount,
+    hookCount: wire.hookCount,
+    commandCount: wire.commandCount,
+    hasErrors: wire.hasErrors,
     managed: wire.managed,
     source: wire.source,
-    originalSource: wire.original_source,
+    originalSource: wire.originalSource,
     origin: wire.origin,
-    installedAt: wire.installed_at,
-    catalogId: wire.catalog_id,
+    installedAt: wire.installedAt,
+    catalogId: wire.catalogId,
+    github: wire.github,
   };
 }
 
 function toAppPluginSkillInfo(wire: WirePluginSkillInfo): AppPluginSkillInfo {
   return {
     name: wire.name,
-    displayName: wire.display_name,
+    displayName: wire.displayName,
     description: wire.description,
   };
 }
@@ -874,25 +901,43 @@ function toAppPluginSkillInfo(wire: WirePluginSkillInfo): AppPluginSkillInfo {
 function toAppPluginMcpServerInfo(wire: WirePluginMcpServerInfo): AppPluginMcpServerInfo {
   return {
     name: wire.name,
-    displayName: wire.display_name,
+    displayName: wire.displayName,
     description: wire.description,
-    iconUrl: wire.icon_url,
-    runtimeName: wire.runtime_name,
+    iconUrl: wire.iconUrl,
+    runtimeName: wire.runtimeName,
     enabled: wire.enabled,
     transport: wire.transport,
     command: wire.command,
     args: wire.args,
     cwd: wire.cwd,
     url: wire.url,
-    envKeys: wire.env_keys,
-    headerKeys: wire.header_keys,
+    envKeys: wire.envKeys,
+    headerKeys: wire.headerKeys,
   };
 }
 
 export function toAppPluginCapabilities(wire: WirePluginCapabilities): AppPluginCapabilities {
   return {
     skills: wire.skills.map(toAppPluginSkillInfo),
-    mcpServers: wire.mcp_servers.map(toAppPluginMcpServerInfo),
+    mcpServers: wire.mcpServers.map(toAppPluginMcpServerInfo),
+  };
+}
+
+export function toAppPluginInfo(wire: WirePluginInfo): AppPluginInfo {
+  return {
+    ...toAppPluginSummary(wire),
+    ...toAppPluginCapabilities(wire),
+    root: wire.root,
+    updatedAt: wire.updatedAt,
+    manifestKind: wire.manifestKind,
+    manifestPath: wire.manifestPath,
+    shadowedManifestPath: wire.shadowedManifestPath,
+    diagnostics: wire.diagnostics,
+    hooks: wire.hooks,
+    agents: wire.agents,
+    author: wire.author,
+    license: wire.license,
+    homepage: wire.homepage,
   };
 }
 
@@ -909,10 +954,10 @@ function toAppPluginMarketplaceLocale(
     if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
       const block = value as Record<string, unknown>;
       out[key] = {
-        displayName: block['display_name'] ?? block['displayName'],
-        shortDescription: block['short_description'] ?? block['shortDescription'],
-        longDescription: block['long_description'] ?? block['longDescription'],
-        cliDescription: block['cli_description'] ?? block['cliDescription'],
+        displayName: block['displayName'] ?? block['display_name'],
+        shortDescription: block['shortDescription'] ?? block['short_description'],
+        longDescription: block['longDescription'] ?? block['long_description'],
+        cliDescription: block['cliDescription'] ?? block['cli_description'],
       };
       continue;
     }
@@ -927,21 +972,21 @@ export function toAppPluginMarketplaceEntry(
   return {
     id: wire.id,
     tier: wire.tier,
-    displayName: wire.display_name,
+    displayName: wire.displayName,
     description: wire.description,
-    shortDescription: wire.short_description,
-    longDescription: wire.long_description,
-    cliDescription: wire.cli_description,
+    shortDescription: wire.shortDescription,
+    longDescription: wire.longDescription,
+    cliDescription: wire.cliDescription,
     homepage: wire.homepage,
     keywords: wire.keywords,
     version: wire.version,
     sha256sum: wire.sha256sum,
     source: wire.source,
-    capabilityId: wire.capability_id,
+    capabilityId: wire.capabilityId,
     installed: wire.installed,
-    updateAvailable: wire.update_available,
-    iconUrl: wire.icon_url,
-    defaultLocale: wire.default_locale,
+    updateAvailable: wire.updateAvailable,
+    iconUrl: wire.iconUrl,
+    defaultLocale: wire.defaultLocale,
     locale: toAppPluginMarketplaceLocale(wire.locale),
     platforms: wire.platforms,
     distribution:
@@ -950,9 +995,9 @@ export function toAppPluginMarketplaceEntry(
         : {
             category: wire.distribution.category,
             region: wire.distribution.region,
-            defaultInstall: wire.distribution.default_install,
+            defaultInstall: wire.distribution.defaultInstall,
             weight: wire.distribution.weight,
-            userLevel: wire.distribution.user_level,
+            userLevel: wire.distribution.userLevel,
           },
     billing: wire.billing,
   };
@@ -961,21 +1006,21 @@ export function toAppPluginMarketplaceEntry(
 export function toAppMcpAuthStatus(wire: WireMcpAuthStatus): AppMcpAuthStatus {
   return {
     name: wire.name,
-    authStatus: wire.auth_status,
+    authStatus: wire.authStatus,
   };
 }
 
 export function toWireMcpServerLocator(locator: AppMcpServerLocator): WireMcpServerLocator {
   if (locator.source === 'global') return { source: 'global', name: locator.name };
-  return { source: 'plugin', plugin_id: locator.pluginId, server_name: locator.serverName };
+  return { source: 'plugin', pluginId: locator.pluginId, serverName: locator.serverName };
 }
 
 export function toAppMcpAuthBeginResult(wire: WireMcpAuthBeginResult): AppMcpAuthBeginResult {
   if (wire.status === 'already-authorized') return { status: 'already-authorized' };
   return {
     status: 'authorization-required',
-    flowId: wire.flow_id,
-    authorizationUrl: wire.authorization_url,
+    flowId: wire.flowId,
+    authorizationUrl: wire.authorizationUrl,
   };
 }
 
@@ -1190,7 +1235,7 @@ export function toAppEvent(wire: WireEvent): AppEvent {
         capabilityId,
         install: toAppCapabilityInstallProgress({
           ...install,
-          ...(confirmation === undefined ? {} : { confirmation_required: confirmation }),
+          ...(confirmation === undefined ? {} : { confirmationRequired: confirmation }),
         } as WireCapabilityInstallProgress),
       };
     }

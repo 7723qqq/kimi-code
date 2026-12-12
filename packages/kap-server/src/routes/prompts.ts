@@ -625,6 +625,7 @@ export async function runPromptSubmission(
       if (
         body.plan_mode !== undefined ||
         body.goal_objective !== undefined ||
+        body.goal_completion_criterion !== undefined ||
         body.goal_control !== undefined
       ) {
         if (body.agent_id !== undefined && body.agent_id !== MAIN_AGENT_ID) {
@@ -636,6 +637,7 @@ export async function runPromptSubmission(
         await applyAgentConfigToSession(session, {
           plan_mode: body.plan_mode,
           goal_objective: body.goal_objective,
+          goal_completion_criterion: body.goal_completion_criterion,
           goal_control: body.goal_control,
         });
       }

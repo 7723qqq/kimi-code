@@ -299,6 +299,7 @@ export interface UploadFileOptions {
 
 export interface CreateGoalInput {
   readonly objective: string;
+  readonly completionCriterion?: string;
   readonly replace?: boolean;
 }
 

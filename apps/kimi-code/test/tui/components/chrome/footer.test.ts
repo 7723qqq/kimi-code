@@ -366,6 +366,44 @@ describe('FooterComponent', () => {
     const authoring = new FooterComponent({ ...appState, specMode: true, specStage: 'tasks' });
     expect(stripAnsi(lineAt(authoring.render(160), 0))).toContain('spec:tasks');
   });
+
+  it('shows the verifying segment in the goal badge while a judge review runs', () => {
+    const goal: AppState['goal'] = {
+      goalId: 'g1',
+      objective: 'Ship feature X',
+      status: 'active',
+      createdAt: 0,
+      updatedAt: 0,
+      turnsUsed: 2,
+      tokensUsed: 1234,
+      inputTokensUsed: 0,
+      outputTokensUsed: 0,
+      wallClockMs: 61000,
+      budget: {
+        tokenBudget: null,
+        turnBudget: null,
+        wallClockBudgetMs: null,
+        remainingTokens: null,
+        remainingTurns: null,
+        remainingWallClockMs: null,
+        tokenBudgetReached: false,
+        turnBudgetReached: false,
+        wallClockBudgetReached: false,
+        overBudget: false,
+        inputTokensUsed: 0,
+        outputTokensUsed: 0,
+      },
+    };
+    const verifying = new FooterComponent({
+      ...appState,
+      goal,
+      goalJudge: { phase: 'started', mode: 'checkin', path: 'transcript' },
+    });
+    expect(stripAnsi(lineAt(verifying.render(160), 0))).toContain('verifying');
+
+    const idle = new FooterComponent({ ...appState, goal });
+    expect(stripAnsi(lineAt(idle.render(160), 0))).not.toContain('verifying');
+  });
 });
 
 describe('FooterComponent overrides', () => {

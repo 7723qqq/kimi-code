@@ -420,6 +420,7 @@ export interface WirePromptSubmission {
   swarm_mode?: boolean;
   tower_mode?: boolean;
   goal_objective?: string;
+  goal_completion_criterion?: string;
   goal_control?: 'pause' | 'resume' | 'cancel' | 'edit';
   skills?: { name: string; args?: string }[];
 }
@@ -585,9 +586,20 @@ export interface WireGoalState {
   wall_clock_ms: number;
 }
 
+export interface WireGoalJudgeState {
+  phase: 'started' | 'completed';
+  mode: 'checkin' | 'completion';
+  path?: 'subagent' | 'transcript';
+  ok?: boolean;
+  impossible?: boolean;
+  reason?: string;
+  agent_id?: string;
+}
+
 export interface WireGoalFrame extends WireAgentFrameBase {
   type: 'goal';
   goal?: WireGoalState;
+  judge?: WireGoalJudgeState;
 }
 
 export interface WireUpcomingGoal {
@@ -935,13 +947,13 @@ export interface WireCapabilityInstallProgress {
   percent?: number;
   error?: string;
   note?: string;
-  confirmation_required?: 'stop-processes';
+  confirmationRequired?: 'stop-processes';
 }
 
 export interface WireCapabilityStatus {
   id: string;
-  plugin_id?: string;
-  display_name: string;
+  pluginId?: string;
+  displayName: string;
   description: string;
   supported: boolean;
   state: 'not_installed' | 'partial' | 'ready' | 'unsupported';
@@ -950,89 +962,130 @@ export interface WireCapabilityStatus {
   install: WireCapabilityInstallProgress;
 }
 
+export interface WirePluginGithubMetadata {
+  owner: string;
+  repo: string;
+  ref: { kind: 'branch' | 'tag' | 'sha'; value: string };
+  installedSha?: string;
+}
+
 export interface WirePluginSummary {
   id: string;
-  display_name: string;
+  displayName: string;
   description?: string;
-  short_description?: string;
-  long_description?: string;
+  shortDescription?: string;
+  longDescription?: string;
   version?: string;
   enabled: boolean;
   state: 'ok' | 'error';
-  skill_count: number;
-  mcp_server_count: number;
-  enabled_mcp_server_count: number;
-  hook_count: number;
-  command_count: number;
-  has_errors: boolean;
+  skillCount: number;
+  mcpServerCount: number;
+  enabledMcpServerCount: number;
+  hookCount: number;
+  commandCount: number;
+  hasErrors: boolean;
   managed?: boolean;
   source: 'local-path' | 'zip-url' | 'github';
-  original_source?: string;
+  originalSource?: string;
   origin: 'marketplace' | 'custom' | 'unknown';
-  installed_at: string;
-  catalog_id?: string;
+  installedAt: string;
+  catalogId?: string;
+  github?: WirePluginGithubMetadata;
 }
 
 export interface WirePluginSkillInfo {
   name: string;
-  display_name?: string;
+  displayName?: string;
   description?: string;
 }
 
 export interface WirePluginMcpServerInfo {
   name: string;
-  display_name?: string;
+  displayName?: string;
   description?: string;
-  icon_url?: string;
-  runtime_name: string;
+  iconUrl?: string;
+  runtimeName: string;
   enabled: boolean;
   transport: 'stdio' | 'http' | 'sse';
   command?: string;
   args?: string[];
   cwd?: string;
   url?: string;
-  env_keys?: string[];
-  header_keys?: string[];
+  envKeys?: string[];
+  headerKeys?: string[];
 }
 
 export interface WirePluginCapabilities {
   skills: WirePluginSkillInfo[];
-  mcp_servers: WirePluginMcpServerInfo[];
+  mcpServers: WirePluginMcpServerInfo[];
+}
+
+export interface WirePluginInfo extends WirePluginSummary, WirePluginCapabilities {
+  root: string;
+  updatedAt?: string;
+  manifestKind?: 'kimi-plugin-root' | 'kimi-plugin-dir';
+  manifestPath?: string;
+  shadowedManifestPath?: string;
+  diagnostics: Array<{ severity: 'error' | 'warn' | 'info'; message: string }>;
+  hooks?: Array<{ event: string; matcher?: string; command: string }>;
+  agents?: string[];
+  author?: { name?: string; email?: string };
+  license?: string;
+  homepage?: string;
+}
+
+export interface WirePluginReloadSummary {
+  added: string[];
+  removed: string[];
+  errors: Array<{ id: string; message: string }>;
+}
+
+export interface WirePluginUpdateStatus {
+  id: string;
+  source: 'local-path' | 'zip-url' | 'github';
+  current?: { kind: 'branch' | 'tag' | 'sha'; value: string };
+  latest: { kind: 'branch' | 'tag' | 'sha'; value: string };
+  displayVersion: string;
+  updateAvailable: boolean;
+  checkFailed?: boolean;
+  errorMessage?: string;
 }
 
 export interface WirePluginMarketplaceEntry {
   id: string;
+  classification?: 'official' | 'third_party';
   tier: 'official' | 'curated' | 'third-party';
-  display_name: string;
+  displayName: string;
   description?: string;
-  short_description?: string;
-  long_description?: string;
-  cli_description?: string;
+  shortDescription?: string;
+  longDescription?: string;
+  cliDescription?: string;
   homepage?: string;
   keywords?: string[];
   version?: string;
   sha256sum?: string;
+  filename?: string;
   source: string;
-  capability_id?: string;
+  capabilityId?: string;
   installed?: { version?: string; enabled: boolean };
-  update_available?: boolean;
-  icon_url?: string;
-  default_locale?: string;
+  updateAvailable?: boolean;
+  iconUrl?: string;
+  defaultLocale?: string;
   locale?: Record<string, unknown>;
   platforms?: string[];
   distribution?: {
     category?: string;
     region?: string;
-    default_install?: boolean;
+    defaultInstall?: boolean;
     weight?: number;
-    user_level?: unknown;
+    userLevel?: unknown;
   };
   billing?: string;
 }
 
 export interface WireMcpAuthStatus {
   name: string;
-  auth_status:
+  authStatus:
     | 'not-applicable'
     | 'bearer-token'
     | 'oauth-required'
@@ -1043,10 +1096,10 @@ export interface WireMcpAuthStatus {
 
 export type WireMcpServerLocator =
   | { source: 'global'; name: string }
-  | { source: 'plugin'; plugin_id: string; server_name: string };
+  | { source: 'plugin'; pluginId: string; serverName: string };
 
 export type WireMcpAuthBeginResult =
-  | { status: 'authorization-required'; flow_id: string; authorization_url: string }
+  | { status: 'authorization-required'; flowId: string; authorizationUrl: string }
   | { status: 'already-authorized' };
 
 export interface WireSessionCancelResult {

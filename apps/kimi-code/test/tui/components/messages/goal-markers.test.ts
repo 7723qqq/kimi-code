@@ -91,6 +91,33 @@ describe('buildGoalMarker', () => {
       buildGoalMarker({ kind: 'completion', status: 'complete' } as GoalChange, false),
     ).toBeNull();
   });
+
+  it('builds a marker for a rejected checkin verdict and stays silent otherwise', () => {
+    const rejected = buildGoalMarker(
+      {
+        kind: 'judge',
+        judgePhase: 'completed',
+        judgeMode: 'checkin',
+        judgeOk: false,
+        reason: 'the tests were never run',
+      } as GoalChange,
+      false,
+    );
+    expect(rejected).not.toBeNull();
+    expect(strip(rejected!.render(80))).toContain('not met yet');
+    rejected!.setExpanded(true);
+    expect(strip(rejected!.render(80))).toContain('the tests were never run');
+
+    expect(buildGoalMarker({
+      kind: 'judge', judgePhase: 'started', judgeMode: 'checkin',
+    } as GoalChange, false)).toBeNull();
+    expect(buildGoalMarker({
+      kind: 'judge', judgePhase: 'completed', judgeMode: 'completion', judgeOk: false,
+    } as GoalChange, false)).toBeNull();
+    expect(buildGoalMarker({
+      kind: 'judge', judgePhase: 'completed', judgeMode: 'checkin', judgeOk: false, judgeImpossible: true,
+    } as GoalChange, false)).toBeNull();
+  });
 });
 
 describe('GoalMarkerComponent', () => {
