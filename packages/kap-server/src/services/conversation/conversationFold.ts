@@ -1,15 +1,16 @@
 import {
   PROVIDER_FILTERED_ERROR_CODE,
   isUndoAnchor,
+  isValidUndoCount,
   type ContextMessage,
 } from '@moonshot-ai/agent-core-v2';
+import { LOOP_MAX_STEPS_EXCEEDED_ERROR_CODE } from '@moonshot-ai/agent-core-v2/human/agent/errors';
 import { isUserPromptSubmitHookPart } from '@moonshot-ai/agent-core-v2/agent/contextMemory/hookParts';
 import type { LoopRecordedEvent } from '@moonshot-ai/agent-core-v2/agent/contextMemory/loopEventFold';
-import { LOOP_MAX_STEPS_EXCEEDED_ERROR_CODE } from '@moonshot-ai/agent-core-v2/human/agent/errors';
-import { stripBundledSkillBlocks } from '@moonshot-ai/agent-core-v2/human/agent/origin';
-import type { ContentPart } from '@moonshot-ai/agent-core-v2/human/llm/message';
-import type { WireRecord } from '@moonshot-ai/agent-core-v2/wire/record';
 import { turnModelStepSchema, type TurnModelStep, type TurnReplyModel } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
+import { stripBundledSkillBlocks } from '@moonshot-ai/core/llm/origin';
+import type { ContentPart } from '@moonshot-ai/core/llm/message';
+import type { WireRecord } from '@moonshot-ai/agent-core-v2/wire/record';
 
 import {
   conversationContinuationSchema,
@@ -19,6 +20,7 @@ import {
   type ConversationTurn,
   type ErrorInfo,
   type NotificationItem,
+  type RetryState,
   type ToolCallItem,
   type TurnEndReason,
   type UserMessageItem,
@@ -315,7 +317,72 @@ export function applyConversationRecord(state: ConversationState, record: WireRe
       state.compaction = undefined;
       state.clock = time;
       return;
+    case 'context.undo': {
+      const count = record['count'];
+      if (typeof count === 'number' && isValidUndoCount(count)) undoConversationTurns(state, count);
+      return;
+    }
   }
+}
+
+export function withConversationRetry(
+  state: ConversationState,
+  turnNumber: number,
+  retry: RetryState,
+): ConversationState {
+  const index = state.turns.findLastIndex(
+    (candidate) => candidate.turn_number === turnNumber && candidate.status === 'running',
+  );
+  if (index === -1) return state;
+  const turn = state.turns[index];
+  if (turn === undefined || turn.retry !== undefined) return state;
+  const turns = [...state.turns];
+  turns[index] = { ...turn, retry };
+  return { ...state, turns };
+}
+
+export function clearConversationRetry(
+  state: ConversationState,
+  turnNumber: number,
+): ConversationState {
+  const index = state.turns.findLastIndex(
+    (candidate) => candidate.turn_number === turnNumber && candidate.status === 'running',
+  );
+  if (index === -1) return state;
+  const turn = state.turns[index];
+  if (turn === undefined || turn.retry === undefined) return state;
+  const turns = [...state.turns];
+  turns[index] = { ...turn, retry: undefined };
+  return { ...state, turns };
+}
+
+export function settleOrphanTurns(state: ConversationState, running: RunningWork = {}): ConversationState {
+  const orphaned = (turn: ConversationTurn): boolean =>
+    turn.status === 'running' && (turn.turn_number === undefined || turn.turn_number !== running.turnNumber);
+  const staleContinuation =
+    state.awaitingContinuationTurnNumber !== undefined &&
+    (running.turnNumber === undefined || state.awaitingContinuationTurnNumber !== running.turnNumber);
+  if (!state.turns.some(orphaned)) {
+    return staleContinuation ? { ...state, awaitingContinuationTurnNumber: undefined } : state;
+  }
+  const next: ConversationState = {
+    ...state,
+    turns: [...state.turns],
+    tools: { ...state.tools },
+    provisionalEnds: { ...state.provisionalEnds },
+    awaitingContinuationTurnNumber: staleContinuation ? undefined : state.awaitingContinuationTurnNumber,
+  };
+  next.turns.forEach((turn, index) => {
+    if (!orphaned(turn)) return;
+    const settled = structuredClone(turn);
+    for (const item of settled.items) {
+      const track = item.type === 'tool_call' ? next.tools[item.item_id] : undefined;
+      if (track !== undefined) next.tools[item.item_id] = structuredClone(track);
+    }
+    next.turns[index] = settled;
+    endTurn(next, settled, state.recordsTurnEnds ? { outcome: 'interrupted', reason: 'aborted' } : COMPLETED, state.clock);
+  });
+  return next;
 }
 
 export function undoConversationTurns(state: ConversationState, count: number): ConversationState {
@@ -373,44 +440,6 @@ export function undoConversationTurns(state: ConversationState, count: number): 
 
 export interface RunningWork {
   readonly turnNumber?: number;
-}
-
-export function settleOrphanTurns(
-  state: ConversationState,
-  running: RunningWork = {},
-): ConversationState {
-  const orphaned = (turn: ConversationTurn): boolean =>
-    turn.status === 'running' &&
-    (turn.turn_number === undefined || turn.turn_number !== running.turnNumber);
-  const staleContinuation =
-    state.awaitingContinuationTurnNumber !== undefined &&
-    (running.turnNumber === undefined || state.awaitingContinuationTurnNumber !== running.turnNumber);
-  if (!state.turns.some(orphaned)) {
-    return staleContinuation ? { ...state, awaitingContinuationTurnNumber: undefined } : state;
-  }
-  const next: ConversationState = {
-    ...state,
-    turns: [...state.turns],
-    tools: { ...state.tools },
-    provisionalEnds: { ...state.provisionalEnds },
-    awaitingContinuationTurnNumber: staleContinuation ? undefined : state.awaitingContinuationTurnNumber,
-  };
-  next.turns.forEach((turn, index) => {
-    if (!orphaned(turn)) return;
-    const settled = structuredClone(turn);
-    for (const item of settled.items) {
-      const track = item.type === 'tool_call' ? next.tools[item.item_id] : undefined;
-      if (track !== undefined) next.tools[item.item_id] = structuredClone(track);
-    }
-    next.turns[index] = settled;
-    endTurn(
-      next,
-      settled,
-      state.recordsTurnEnds ? { outcome: 'interrupted', reason: 'aborted' } : COMPLETED,
-      state.clock,
-    );
-  });
-  return next;
 }
 
 export function applyMessage(
@@ -1165,10 +1194,6 @@ export function openTurn(state: ConversationState): ConversationTurn | undefined
   return state.openTurnId === undefined ? undefined : findTurn(state, state.openTurnId);
 }
 
-function findTurn(state: ConversationState, turnId: string): ConversationTurn | undefined {
-  return state.turns.findLast((turn) => turn.turn_id === turnId);
-}
-
 export function findToolCall(
   state: ConversationState,
   toolCallId: string,
@@ -1184,6 +1209,11 @@ export function findToolCall(
   )
     return undefined;
   return { turn, item };
+}
+
+
+function findTurn(state: ConversationState, turnId: string): ConversationTurn | undefined {
+  return state.turns.findLast((turn) => turn.turn_id === turnId);
 }
 
 function upsertToolCall(

@@ -2,10 +2,10 @@ import { describe, expect, it } from 'bun:test';
 import { TestInstantiationService } from '#/_base/di/test';
 
 import {
-  dehydrateLoopJournalRecord,
   LoopJournal,
   restoreLoopJournal,
 } from '#/agent/loop/journal';
+import { dehydrateLoopJournalRecord } from '#/wire/dehydrate';
 import { createLoop } from '@moonshot-ai/core/loop/index';
 import { successfulExecutor } from './core/executor';
 import { usableOutputOf } from '@moonshot-ai/core/llm/policy/settle';
@@ -234,7 +234,7 @@ describe('loop journal restore', () => {
     expect(parts).toMatchObject([{ stepUuid: begins[1]!.uuid }]);
   });
 
-  it('round-trips public message media and rich metadata through persistent Wire encoding', async () => {
+  it('round-trips public message media and rich metadata through persistent Wire encoding', () => {
     const entry: UserMessage = {
       role: 'user',
       content: [
@@ -252,7 +252,7 @@ describe('loop journal restore', () => {
     const restored = fromPersistentWireRecord(persistent);
     expect(restored).toEqual(record);
 
-    const dehydrated = await dehydrateLoopJournalRecord(record, async () => [{ type: 'text', text: 'offloaded' }]);
+    const dehydrated = dehydrateLoopJournalRecord(record, () => [{ type: 'text', text: 'offloaded' }]);
     expect(dehydrated).toMatchObject({
       message: { content: [{ type: 'text', text: 'offloaded' }] },
     });

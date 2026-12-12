@@ -12,9 +12,9 @@ import {
 } from '#/agent/contextMemory/contextOps';
 import { isUndoAnchor, isValidUndoCount } from '#/agent/contextMemory/conversationTime';
 import { IAgentConversationUndoParticipantRegistry } from '#/agent/contextMemory/conversationUndoParticipants';
+import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
 import { isUserPromptSubmitHookPart } from '#/agent/contextMemory/hookParts';
 import type { UserPromptOrigin } from '#/agent/contextMemory/types';
-import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { loopUserAttributes } from '#/agent/loop/userEntry';
 import { turnKey } from '#/agent/loop/turnOps';

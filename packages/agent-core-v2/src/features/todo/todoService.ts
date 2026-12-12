@@ -168,6 +168,9 @@ export class AgentTodoService extends AgentActorService<TodoState> implements IA
           actor.send({ type: 'todo.commit', todos });
           if (!silent) this.publish(todos);
         },
+        onDidReplay: (todos, outcome) => {
+          if (outcome.ok) this.publish(todos);
+        },
       },
     });
     this.onDidChange = this.actor.onDidChange;

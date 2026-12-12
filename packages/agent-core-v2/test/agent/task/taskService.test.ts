@@ -74,7 +74,8 @@ type RestoreHook = IEventDispatcher['hooks']['onDidRestore'];
 
 const noopBlob: IAgentBlobService = {
   _serviceBrand: undefined,
-  offloadParts: async (parts) => parts,
+  dehydrateParts: (parts) => ({ parts, blobs: [] }),
+  writeBlobs: async () => {},
   loadParts: async (parts) => parts,
   isBlobRef: () => false,
 };

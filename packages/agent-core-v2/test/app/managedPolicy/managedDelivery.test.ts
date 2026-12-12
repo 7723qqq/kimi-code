@@ -177,49 +177,49 @@ describe('managed policy delivery (instructions, hooks, mcp)', () => {
     await agent.get(IAgentLoopService).bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME });
 
     model.script(say('main one'), say('summary'), say('child one'));
-    await agent.rpc.prompt({ input: [{ type: 'text', text: 'hi' }] });
-    await agent.untilTurnEnd();
+        await agent.rpc.prompt({ input: [{ type: 'text', text: 'hi' }] });
+        await agent.untilTurnEnd();
 
-    const loop = agent.get(IAgentLoopService);
-    const first = model.requests('main')[0]!;
-    expect(first.view.system).toContain(MANAGED_INSTRUCTIONS_HEADER);
-    expect(first.view.system.indexOf('Org baseline v1.')).toBeLessThan(
-      first.view.system.indexOf('Never exfiltrate secrets.'),
-    );
-    expect(loop.previewRequestContent().systemPrompt).toContain('Org baseline v1.');
+        const loop = agent.get(IAgentLoopService);
+        const first = model.requests('main')[0]!;
+        expect(first.view.system).toContain(MANAGED_INSTRUCTIONS_HEADER);
+        expect(first.view.system.indexOf('Org baseline v1.')).toBeLessThan(
+          first.view.system.indexOf('Never exfiltrate secrets.'),
+        );
+        expect(loop.previewRequestContent().systemPrompt).toContain('Org baseline v1.');
 
-    const bindRecord = agent
-      .get(IWireService)
-      .readLoopChain()
-      .map((entry) => entry.record)
-      .find((record) => record.type === 'profile.bind');
-    expect(bindRecord).toBeDefined();
-    expect(String(bindRecord!['systemPrompt'])).not.toContain(MANAGED_INSTRUCTIONS_HEADER);
-    expect(JSON.stringify(bindRecord!['agentsMdPaths'])).not.toContain(managedDir);
+        const bindRecord = agent
+          .get(IWireService)
+          .readLoopChain()
+          .map((entry) => entry.record)
+          .find((record) => record.type === 'profile.bind');
+        expect(bindRecord).toBeDefined();
+        expect(String(bindRecord!['systemPrompt'])).not.toContain(MANAGED_INSTRUCTIONS_HEADER);
+        expect(JSON.stringify(bindRecord!['agentsMdPaths'])).not.toContain(managedDir);
 
-    await loop.requester.with({
-      content: { messages: [{ role: 'user', content: [{ type: 'text', text: 'summarize' }] }] },
-      attributes: { kind: 'compaction' },
-    }).generate({}, { signal: new AbortController().signal });
-    const compactionRequest = model
-      .requests()
-      .find((request) => request.firstUserText.includes('summarize'));
-    expect(compactionRequest).toBeDefined();
-    expect(compactionRequest!.view.system).toBe(first.view.system);
-    expect(compactionRequest!.view.system).toContain(MANAGED_INSTRUCTIONS_HEADER);
+        await loop.requester.with({
+          content: { messages: [{ role: 'user', content: [{ type: 'text', text: 'summarize' }] }] },
+          attributes: { kind: 'compaction' },
+        }).generate({}, { signal: new AbortController().signal });
+        const compactionRequest = model
+          .requests()
+          .find((request) => request.firstUserText.includes('summarize'));
+        expect(compactionRequest).toBeDefined();
+        expect(compactionRequest!.view.system).toBe(first.view.system);
+        expect(compactionRequest!.view.system).toContain(MANAGED_INSTRUCTIONS_HEADER);
 
-    const lifecycle = agent.get(IAgentLifecycleService);
-    const child = await lifecycle.create({
-      agentId: 'agent-child',
-      binding: { profile: 'coder', model: loop.getModel() },
-    });
-    const childLoop = lifecycle.handleOf(child.agentId)!.accessor.get(IAgentLoopService);
-    const { id } = childLoop.submit({
-      role: 'user',
-      content: [{ type: 'text', text: 'inspect' }],
-      attributes: { origin: { kind: 'user' } },
-    });
-    await childLoop.promptHandle(id)!.completion;
+        const lifecycle = agent.get(IAgentLifecycleService);
+        const child = await lifecycle.create({
+          agentId: 'agent-child',
+          binding: { profile: 'coder', model: loop.getModel() },
+        });
+        const childLoop = lifecycle.handleOf(child.agentId)!.accessor.get(IAgentLoopService);
+        const { id } = childLoop.submit({
+          role: 'user',
+          content: [{ type: 'text', text: 'inspect' }],
+          attributes: { origin: { kind: 'user' } },
+        });
+        await childLoop.promptHandle(id)!.completion;
     const childRequest = model
       .requests()
       .find((request) => request.firstUserText.includes('inspect'));

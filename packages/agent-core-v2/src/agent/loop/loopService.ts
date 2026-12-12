@@ -763,7 +763,6 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     if (this.initialized) return;
     const lease = this.runGate.tryAcquire();
     try {
-      await this.wire.drainPersisted().catch(() => undefined);
       const snapshot = this.journal.snapshot();
       const seed = seededMessages ?? this.replacedHistory ?? this.pendingHistory;
       this.profileAdapter.restore(snapshot);
@@ -1034,18 +1033,16 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     await this.taskReconciliation;
     const lease = this.runGate.acquire();
     try {
-      await loop.reset(async () => {
-        this.drainPendingToLoop();
-        await this.wire.drainPersisted().catch(() => undefined);
+      await loop.reset(() => {
         const snapshot = this.journal.snapshot();
         this.profileAdapter.restore(snapshot);
-        return {
+        return Promise.resolve({
           ...snapshot.input,
           profile: { systemPrompt: this.getSystemPrompt(), tools: baselineTools },
           messages: seededMessages === undefined ? snapshot.input.messages : [...seededMessages],
           nextTurnId: Math.max(snapshot.input.nextTurnId ?? 0, minimumNextTurnId),
           historyRevision,
-        };
+        });
       });
       this.requesterExecution.recoveries.clear();
       this.syncRequester();
@@ -1083,7 +1080,11 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
           await this.wire.flush();
         }
       } finally {
-        this.maybeSettle();
+        this.loop?.flushReminders();
+        await this.loop?.close();
+        await this.turns.drain();
+        await this.journal.settled();
+        await this.wire.flush();
       }
     })();
     return this.closePromise;

@@ -1,11 +1,6 @@
 import {
   AssistantDelta,
-  TurnCancel,
   TurnStepStarted,
-  ContextAppendLoopEvent,
-  ContextAppendMessage,
-  ContextApplyCompaction,
-  ContextClear,
   CompactionCancelled,
   FullCompactionBegin,
   FullCompactionCancel,
@@ -28,9 +23,6 @@ import {
   ThinkingDelta,
   ToolCallDelta,
   ToolProgress,
-  TurnEnded,
-  TurnPrompt,
-  TurnSteer,
   TurnStepInterrupted,
   TurnStepRetrying,
   TurnStepStreamReset,
@@ -38,6 +30,14 @@ import {
   type IDisposable,
   type ToolUpdate,
 } from '@moonshot-ai/agent-core-v2';
+import {
+  ContextAppendLoopEvent,
+  ContextAppendMessage,
+  ContextApplyCompaction,
+  ContextClear,
+  ContextUndo,
+} from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextEvents';
+import { TurnCancel, TurnEnded, TurnPrompt, TurnSteer } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
 import { AgentErrorEvent } from '@moonshot-ai/agent-core-v2/agent/mcp/mcpEvents';
 import { WarningIssued } from '@moonshot-ai/agent-core-v2/agent/profile/profileOps';
 
@@ -56,7 +56,6 @@ import {
   createConversationState,
   findToolCall,
   settleOrphanTurns,
-  undoConversationTurns,
   type ConversationFork,
   type ConversationState,
   type FeedbackTurnAttribution,
@@ -110,6 +109,7 @@ const RECORD_EVENTS = [
   FullCompactionComplete,
   FullCompactionCancel,
   ContextClear,
+  ContextUndo,
 ];
 
 const BLOBREF_PREFIX = 'blobref:';
@@ -283,11 +283,9 @@ export class ConversationFeed implements IDisposable {
       id: 'kap.conversation',
       events: RECORD_EVENTS,
       undoable: true,
-      mutableReplay: true,
       transition: (draft, event) => {
         applyConversationRecord(draft, event.serialize());
       },
-      onUndo: (draft, count) => undoConversationTurns(draft, count),
       onWillReplay: () => {
         this.willReplay();
       },
@@ -299,12 +297,12 @@ export class ConversationFeed implements IDisposable {
         this.commit(next);
       },
     };
-    if (dispatcher.restorePhase === 'new') {
-      await new Promise<void>((resolve, reject) => {
-        this.firstReplay = (ok) => {
-          if (ok) resolve();
-          else reject(new Error(`agent ${this.handle.id} failed to restore its conversation`));
-        };
+    await new Promise<void>((resolve, reject) => {
+      this.firstReplay = (ok) => {
+        if (ok) resolve();
+        else reject(new Error(`agent ${this.handle.id} failed to restore its conversation`));
+      };
+      try {
         this.disposables.push(dispatcher.attach(participant), {
           dispose: () => {
             reject(
@@ -312,12 +310,11 @@ export class ConversationFeed implements IDisposable {
             );
           },
         });
-      });
-    } else {
-      const attached = await dispatcher.attachLate(participant);
-      if (this.disposed) attached.dispose();
-      else this.disposables.push(attached);
-    }
+      } catch (error) {
+        this.firstReplay = undefined;
+        reject(error instanceof Error ? error : new Error(String(error)));
+      }
+    });
     this.sent = this.state.turns;
     this.sentById.clear();
     for (const turn of this.sent) this.sentById.set(turn.turn_id, turn);

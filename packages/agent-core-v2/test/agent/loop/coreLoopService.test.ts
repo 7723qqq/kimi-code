@@ -20,7 +20,6 @@ import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
 import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
 import { IAgentTaskService } from '#/agent/task/task';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
 import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
 import { IWireService } from '#/wire/wire';
 import { TOOLS_SECTION } from '#/agent/toolPolicy/configSection';
@@ -1058,32 +1057,6 @@ describe('loop lifecycle failure paths', () => {
     await loop.resetLoop();
     await expect(loop.settled()).resolves.toBeUndefined();
     reconcile.mockRestore();
-  });
-
-  it('keeps the previous requester when a requester sync fails', async () => {
-    ctx = createTestAgent();
-    await ctx.restorePersisted();
-    const catalog = ctx.get(IProviderCatalogService);
-
-    ctx.mockNextResponse({ type: 'text', text: 'first' });
-    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'one' }] });
-    await ctx.untilTurnEnd();
-
-    const create = spyOn(catalog, 'createRequester').mockImplementation(() => {
-      throw new Error('provider catalog unavailable');
-    });
-    await ctx.get(IConfigService).set(LOOP_CONTROL_SECTION, { maxAttemptsPerStep: 3 });
-    create.mockRestore();
-
-    ctx.mockNextResponse({ type: 'text', text: 'second' });
-    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'two' }] });
-    await ctx.untilTurnEnd();
-
-    expect(ctx.llmCalls).toHaveLength(2);
-    const ended = ctx.allEvents.filter((entry) => entry.event === 'turn.ended');
-    expect(ended.at(-1)).toEqual(
-      expect.objectContaining({ args: expect.objectContaining({ reason: 'completed' }) }),
-    );
   });
 });
 

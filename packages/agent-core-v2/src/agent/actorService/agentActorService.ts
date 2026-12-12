@@ -6,7 +6,7 @@ import type { Event } from '#/_base/event';
 import type { AgentContext } from '#/agent/agentContext/agentContext';
 import type { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import type { Event2, Event2Class } from '#/app/event/event2';
-import type { IEventDispatcher, DurableAgentRuntimeParticipant } from '#/state/eventDispatcher';
+import type { IEventDispatcher, DurableAgentRuntimeParticipant, ReplayOutcome } from '#/state/eventDispatcher';
 import type { StateFold } from '#/state/state';
 import { createActor, type ActorLogic, type AnyActorRef, type Snapshot } from '#human/xstate2';
 
@@ -31,6 +31,7 @@ export interface AgentActorDurable<State> {
   readonly transition: StateFold<State>;
   read(snapshot: Snapshot<unknown>): State;
   commit(actor: AnyActorRef, state: State, silent: boolean): void;
+  onDidReplay?(state: State, outcome: ReplayOutcome): void;
 }
 
 export interface AgentActorOptions<State> {
@@ -102,7 +103,10 @@ export abstract class AgentActorService<State> extends Disposable {
             transition: durable.transition,
             getState: () => durable.read(actor.getSnapshot()),
             commit: (state, silent) => {
-              durable.commit(actor, state, silent);
+              durable.commit(actor, state, silent ?? false);
+            },
+            onDidReplay: (state, outcome) => {
+              durable.onDidReplay?.(state, outcome);
             },
           };
     let disposed = false;
@@ -123,7 +127,7 @@ export abstract class AgentActorService<State> extends Disposable {
         void (async () => {
           try {
             if (participant !== undefined) {
-              const late = await this.dispatcher.attachLate(participant);
+              const late = this.dispatcher.attach(participant);
               if (disposed) {
                 late.dispose();
                 return;

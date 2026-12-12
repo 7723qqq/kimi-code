@@ -313,7 +313,10 @@ describe('AgentTodoService', () => {
     await runReminderStep(ctx.get(IAgentLoopService));
     expect(reminderCount(ctx.context)).toBe(1);
 
-    const sub = await lifecycle.create({ agentId: 'agent-1' });
+    const sub = await lifecycle.create({
+      agentId: 'agent-1',
+      initialProfile: ctx.get(IAgentLoopService).data(),
+    });
     const subTodo = lifecycle.handleOf(sub.agentId)!.accessor.get(IAgentTodoService);
     const subLoop = lifecycle.handleOf(sub.agentId)!.accessor.get(IAgentLoopService);
     const subMemory = lifecycle.handleOf(sub.agentId)!.accessor.get(IAgentContextMemoryService);

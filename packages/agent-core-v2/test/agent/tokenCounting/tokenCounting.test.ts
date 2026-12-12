@@ -377,7 +377,7 @@ describe('Agent token counting', () => {
         tokens: reported,
       });
       expect(tokenCountingState(live).anchors).toEqual([
-        { length: 2, tokens: reported, measured: true },
+        { length: live.get(IAgentContextMemoryService).get().length, tokens: reported, measured: true },
       ]);
     } finally {
       await live.dispose();

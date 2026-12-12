@@ -21,11 +21,14 @@ export interface IWireService extends IAgentJournal {
   readonly _serviceBrand: undefined;
 
   seal(): Promise<void>;
+  open(): Promise<void>;
+  ensureOpened(): Promise<void>;
   appendRecord(record: WireRecord, dehydrate?: RecordDehydrator): void;
   onDidAppendRecord(listener: (record: WireRecord) => void): IDisposable;
   readJournal(): AsyncIterable<WireRecord>;
-  readRestorable(): AsyncIterable<WireRecord>;
-  readRestoreChains(): Promise<WireRestoreChains>;
+  readRestoreChains(): WireRestoreChains;
+  readRestorableChain(): readonly WireRecord[];
+  readJournalChain(): readonly WireRecord[];
   readTaskRestore(): Promise<WireTaskRestore>;
   readHumanChain(): readonly WireLine[];
   readLoopChain(): readonly WireLine[];

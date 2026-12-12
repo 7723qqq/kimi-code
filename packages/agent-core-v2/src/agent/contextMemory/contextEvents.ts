@@ -2,6 +2,7 @@
 import { z } from 'zod';
 
 import { AgentEvent2, registerEvent2Class } from '#/app/event/event2';
+import { dehydrateContextAppendLoopEvent, dehydrateLoopJournalRecord } from '#/wire/dehydrate';
 
 import type { LoopRecordedEvent } from './loopEventFold';
 import type { ContextMessage } from './types';
@@ -17,6 +18,7 @@ const contextAppendMessageSchema = z.object({
 export class ContextAppendMessage extends AgentEvent2<z.infer<typeof contextAppendMessageSchema>> {
   static override readonly type = 'context.append_message';
   static override readonly durable = true;
+  static override readonly dehydrate = dehydrateLoopJournalRecord;
   static override readonly schema = contextAppendMessageSchema;
 }
 export interface ContextAppendMessage {
@@ -36,12 +38,15 @@ export class ContextAppendLoopEvent extends AgentEvent2<
 > {
   static override readonly type = 'context.append_loop_event';
   static override readonly durable = true;
+  static override readonly dehydrate = dehydrateContextAppendLoopEvent;
   static override readonly schema = contextAppendLoopEventSchema;
 }
 export interface ContextAppendLoopEvent {
   readonly agentId: string;
   readonly event: LoopRecordedEvent;
 }
+
+registerEvent2Class(ContextAppendLoopEvent);
 
 const contextClearSchema = z.object({ agentId: z.string() });
 

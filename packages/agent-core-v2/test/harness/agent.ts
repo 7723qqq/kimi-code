@@ -5,6 +5,7 @@ import { isAbsolute, relative, resolve } from 'node:path';
 import { Readable, type Writable } from 'node:stream';
 
 import { createControlledPromise } from '@antfu/utils';
+import type { Message } from '@moonshot-ai/core/llm/message';
 
 import { IInstantiationService } from '#/_base/di/instantiation';
 import { toDisposable } from '#/_base/di/lifecycle';
@@ -20,7 +21,7 @@ import type { AgentCommandInfo } from '#/agent/command/agentCommand';
 import { IAgentCommandService } from '#/agent/command/agentCommand';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import type { AgentContextData } from '#/agent/contextMemory/types';
-import type { PromptLaunchResult, PromptPayload, SteerPayload, SteerResult } from '#/agent/loop/loop';
+import type { LoopNotifyMessage, PromptLaunchResult, PromptPayload, SteerPayload, SteerResult } from '#/agent/loop/loop';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import type { AgentLLMRequestSource } from '#/agent/usage/usage';
 import { IEventService } from '#/app/event/event';
@@ -997,8 +998,10 @@ function reassertServiceOverrides(
 class PersistenceAppendLogStore implements IAppendLogStore {
   declare readonly _serviceBrand: undefined;
   readonly onDidWrite: IAppendLogStore['onDidWrite'] = Event.None as IAppendLogStore['onDidWrite'];
+  private divertedTo: WireRecord[] | undefined;
   private readonly history: WireRecord[] = [];
   private historySeeded = false;
+  private readonly extraLogs = new Map<string, InMemoryWireRecordPersistence>();
 
   constructor(
     private readonly persistence: WireRecordPersistence,
@@ -1012,24 +1015,39 @@ class PersistenceAppendLogStore implements IAppendLogStore {
     this.historySeeded = true;
   }
 
-  append<R>(_scope: string, _key: string, record: R): void {
+  private logFor(scope: string, key: string): WireRecordPersistence {
+    if (scope === '' || scope.endsWith('/agents/main')) return this.persistence;
+    const id = `${scope}\0${key}`;
+    let extra = this.extraLogs.get(id);
+    if (extra === undefined) {
+      extra = new InMemoryWireRecordPersistence();
+      this.extraLogs.set(id, extra);
+    }
+    return extra;
+  }
+
+  append<R>(scope: string, key: string, record: R): void {
     this.seedHistory();
     const event = record as WireRecord;
     this.onAppend(event);
-    this.persistence.append(event);
+    if (this.divertedTo === undefined) this.logFor(scope, key).append(event);
+    else this.divertedTo.push(cloneRecord(event));
     this.history.push(cloneRecord(event));
   }
 
-  async *read<R>(_scope: string, _key: string): AsyncIterable<R> {
-    this.seedHistory();
-    for await (const event of this.persistence.read()) {
+  divert(records: WireRecord[] | undefined): void {
+    this.divertedTo = records;
+  }
+
+  async *read<R>(scope: string, key: string): AsyncIterable<R> {
+    for await (const event of this.logFor(scope, key).read()) {
       this.onRead(event);
       yield event as R;
     }
   }
 
-  rewrite<R>(_scope: string, _key: string, records: readonly R[]): Promise<void> {
-    this.persistence.rewrite(records as readonly WireRecord[]);
+  rewrite<R>(scope: string, key: string, records: readonly R[]): Promise<void> {
+    this.logFor(scope, key).rewrite(records as readonly WireRecord[]);
     return Promise.resolve();
   }
 
@@ -1588,6 +1606,36 @@ export class AgentTestContext {
 
     this.rpc = this.createPromiseAgentApi();
 
+    if (options['autoStart'] !== false && persistence.records.length === 0) {
+      const loop = this.get(IAgentLoopService);
+      const restoreAfterWrites = () => {
+        if (this.closed) return;
+        return this.restorePersisted();
+      };
+      const submit = loop.submit.bind(loop);
+      loop.submit = ((input: Parameters<IAgentLoopService['submit']>[0]) => {
+        const result = submit(input);
+        void Promise.resolve().then(restoreAfterWrites).catch(() => undefined);
+        return result;
+      }) as IAgentLoopService['submit'];
+      const notify = loop.notify.bind(loop);
+      loop.notify = ((input: LoopNotifyMessage) => {
+        const result = notify(input);
+        void Promise.resolve().then(restoreAfterWrites).catch(() => undefined);
+        return result;
+      }) as IAgentLoopService['notify'];
+      const sendNow = loop.sendNow.bind(loop);
+      loop.sendNow = ((input: LoopNotifyMessage | readonly string[]) => {
+        const result = sendNow(input as LoopNotifyMessage);
+        void Promise.resolve().then(restoreAfterWrites).catch(() => undefined);
+        return result;
+      }) as IAgentLoopService['sendNow'];
+      const remind = loop.remind.bind(loop);
+      loop.remind = (...entries: readonly Message[]) => {
+        remind(...entries);
+        void Promise.resolve().then(restoreAfterWrites).catch(() => undefined);
+      };
+    }
     if (this.testkitModel) {
       this.configure({
         provider: {
@@ -1599,7 +1647,7 @@ export class AgentTestContext {
         preserveProfile: options.autoConfigure === false,
       });
     } else if (options.autoConfigure !== false) {
-      this.configure();
+      this.configure({ preserveProfile: persistence.records.length > 0 });
     }
   }
 
@@ -1679,7 +1727,11 @@ export class AgentTestContext {
   private persistedRestored: Promise<void> | undefined;
 
   async restorePersisted(startLoop = true): Promise<void> {
-    this.persistedRestored ??= this.dispatcher.restore();
+    this.persistedRestored ??= (async () => {
+      await this.wire.seal();
+      await this.wire.open();
+      await this.dispatcher.restore();
+    })();
     await this.persistedRestored;
     if (startLoop) await this.get(IAgentLoopService).start();
   }
@@ -1689,7 +1741,16 @@ export class AgentTestContext {
     const log = this.get(IAppendLogStore);
     if (log instanceof PersistenceAppendLogStore) log.recordRestore(records);
     await log.rewrite(scopeContext.scope(), AGENT_WIRE_RECORD_KEY, records);
-    this.persistedRestored = this.dispatcher.restore();
+    await this.wire.open();
+    const loop = this.context as unknown as IAgentLoopService & { resetLoop(): Promise<void> };
+    const configured = loop.data();
+    this.persistedRestored = this.dispatcher.restore().then(async () => {
+      if (configured.modelAlias !== undefined && loop.data().modelAlias === undefined) {
+        await loop.applyBindingSnapshot(configured);
+      }
+      await loop.resetLoop();
+      return undefined;
+    });
     await this.persistedRestored;
   }
 
@@ -2569,7 +2630,7 @@ function resumeStateSnapshot(ctx: AgentTestContext): ResumeStateSnapshot {
       ctx
         .get(IAgentStateService)
         .replayableKeys()
-        .filter((key) => key.replayable.undoable !== undefined)
+        .filter((key) => key.replayable.undoable)
         .map((key) => [key.name, ctx.get(IAgentStateService).get(key)]),
     ),
     todos: ctx.get(IAgentTodoService).get(),

@@ -1,6 +1,75 @@
-import { join } from "pathe";
-import "#/agent/environmentBinding/environmentBindingService";
-import "#/agent/workdirMove/workdirMoveService";
+import { join } from 'pathe';
+
+import { IInstantiationService } from '#/_base/di/instantiation';
+import type { InstantiationService } from '#/_base/di/instantiationService';
+import { Disposable } from '#/_base/di/lifecycle';
+import { Emitter } from '#/_base/event';
+import { onUnexpectedError } from '#/_base/errors/unexpectedError';
+import { ILogService } from '#/_base/log/log';
+import { Error2, ErrorCodes } from '#/errors';
+import { LifecycleScope } from '#/app/scopes';
+import {
+  createScopedChildHandle,
+  type IAgentScopeHandle,
+  ScopeActivation,
+  registerScopedService,
+} from '#/_base/di/scope';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { IConfigService } from '#/app/config/config';
+import { ISessionEventBus } from '#/app/event/eventBus';
+import { DEFAULT_PERMISSION_MODE_SECTION } from '#/agent/permissionMode/configSection';
+import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
+import { IKosongConfigService } from '#/app/kosongConfig/kosongConfig';
+import { permissionModeConfiguredKey } from '#/agent/permissionMode/permissionModeOps';
+import type { PermissionMode } from '#/agent/permissionPolicy/types';
+import { hasPinnedPermissionMode } from '#/features/tower/tower';
+import { ISessionContext } from '#/session/sessionContext/sessionContext';
+import { ISessionWorkdir } from '#/session/workdir/workdir';
+import { ISessionMetadata, type AgentMeta } from '#/session/sessionMetadata/sessionMetadata';
+import { withSubagentProfile } from '#/session/agentLifecycle/subagentMetadata';
+import {
+  agentContextOf,
+  IAgentScopeContext,
+  makeAgentScopeContext,
+} from '#/agent/scopeContext/scopeContext';
+import { IEnvironmentService } from '#/app/environment/environment';
+import { IAgentLoopService } from '#/agent/loop/loop';
+import {
+  attachInteractionAgent,
+  cancelInteractionsForTurn,
+  detachInteractionAgent,
+} from '#/agent/interaction/interactionWiring';
+import { interactions } from '#/human/interaction/facade';
+import {
+  IAgentProfileService,
+  type ProfileBindingSnapshot,
+} from '#/agent/profile/profile';
+import { abortError, isAbortError } from '#/_base/utils/abort';
+import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
+
+import { historyFromContextPreservingToolNotes } from '#/agent/loop/history';
+import { closeTrailingOpenToolExchange } from '#/agent/contextMemory/openToolExchange';
+import { IAgentEnvironmentBindingSeed, IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
+import '#/agent/environmentBinding/environmentBindingService';
+import { EnvironmentSetBinding } from '#/agent/environmentBinding/environmentBindingOps';
+import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
+import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
+import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
+import { IWireService } from '#/wire/wire';
+import { WireService } from '#/wire/wireService';
+import { IAgentBlobService } from '#/agent/blob/agentBlobService';
+import { AgentBlobServiceImpl } from '#/agent/blob/agentBlobServiceImpl';
+import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
+import { ISessionLockService } from '#/persistence/interface/sessionLock';
+import { IBlobStore } from '#/persistence/interface/blobStore';
+import { IFileSystemStorageService } from '#/persistence/interface/storage';
+import { IAgentStateService } from '#/agent/state/agentState';
+import { IEventDispatcher } from '#/state/eventDispatcher';
+import { ITelemetryService } from '#/app/telemetry/telemetry';
+import { bindTelemetryScope } from '#/app/telemetry/telemetryService';
+import type { AgentContext } from '#/agent/agentContext/agentContext';
+
+import { ManagedAgent } from './managedAgent';
 import {
   type AgentListFilter,
   type AgentScopeCreatedEvent,
@@ -8,63 +77,10 @@ import {
   type ForkAgentOptions,
   IAgentLifecycleService,
 } from "./agentLifecycle";
-import { IInstantiationService } from "#/_base/di/instantiation";
-import type { InstantiationService } from "#/_base/di/instantiationService";
-import { Disposable } from "#/_base/di/lifecycle";
-import { Emitter } from "#/_base/event";
-import { onUnexpectedError } from "#/_base/errors/unexpectedError";
-import { ILogService } from "#/_base/log/log";
-import { Error2, ErrorCodes } from "#/errors";
-import { LifecycleScope } from "#/app/scopes";
-import { IBootstrapService } from "#/app/bootstrap/bootstrap";
-import { IConfigService } from "#/app/config/config";
-import { ISessionEventBus } from "#/app/event/eventBus";
-import { DEFAULT_PERMISSION_MODE_SECTION } from "#/agent/permissionMode/configSection";
-import { IManagedPolicyService } from "#/app/managedPolicy/managedPolicy";
-import { IKosongConfigService } from "#/app/kosongConfig/kosongConfig";
-import { permissionModeConfiguredKey } from "#/agent/permissionMode/permissionModeOps";
-import type { PermissionMode } from "#/agent/permissionPolicy/types";
-import { hasPinnedPermissionMode } from "#/features/tower/tower";
-import { ISessionContext } from "#/session/sessionContext/sessionContext";
-import { ISessionWorkdir } from "#/session/workdir/workdir";
-import { ISessionMetadata, type AgentMeta } from "#/session/sessionMetadata/sessionMetadata";
-import { withSubagentProfile } from "#/session/agentLifecycle/subagentMetadata";
-import { IEnvironmentService } from "#/app/environment/environment";
-import { IAgentLoopService } from "#/agent/loop/loop";
 import { TurnEnded } from "#/agent/loop/turnOps";
-import { interactions } from "#/human/interaction/facade";
 import { profileKey } from "#/agent/profile/profileOps";
-import { abortError, isAbortError } from "#/_base/utils/abort";
-import { IAgentPermissionModeService } from "#/agent/permissionMode/permissionMode";
-import { IAgentPermissionRulesService } from "#/agent/permissionRules/permissionRules";
-import { IAgentMcpService } from "#/agent/mcp/mcp";
 import { IAgentTaskService } from "#/agent/task/task";
 import { IAgentContextMemoryService } from "#/agent/contextMemory/contextMemory";
-import { historyFromContextPreservingToolNotes } from "#/agent/loop/history";
-import { closeTrailingOpenToolExchange } from "#/agent/contextMemory/openToolExchange";
-import { IAgentEnvironmentBindingSeed, IAgentEnvironmentBindingService } from "#/agent/environmentBinding/environmentBinding";
-import { EnvironmentSetBinding } from "#/agent/environmentBinding/environmentBindingOps";
-import { LOCAL_ENVIRONMENT_ID } from "#/environment/environment";
-import { IAgentFullCompactionService } from "#/agent/fullCompaction/fullCompaction";
-import { IAgentToolActivationService } from "#/agent/toolActivation/toolActivation";
-import { IWireService } from "#/wire/wire";
-import { WireService } from "#/wire/wireService";
-import { IAgentBlobService } from "#/agent/blob/agentBlobService";
-import { AgentBlobServiceImpl } from "#/agent/blob/agentBlobServiceImpl";
-import { IAppendLogStore } from "#/persistence/interface/appendLogStore";
-import { ISessionLockService } from "#/persistence/interface/sessionLock";
-import { IBlobStore } from "#/persistence/interface/blobStore";
-import { IFileSystemStorageService } from "#/persistence/interface/storage";
-import { IAgentStateService } from "#/agent/state/agentState";
-import { IEventDispatcher } from "#/state/eventDispatcher";
-import { ITelemetryService } from "#/app/telemetry/telemetry";
-import { bindTelemetryScope } from "#/app/telemetry/telemetryService";
-import type { AgentContext } from "#/agent/agentContext/agentContext";
-import { ManagedAgent } from "./managedAgent";
-import { createScopedChildHandle, type IAgentScopeHandle, ScopeActivation, registerScopedService } from "#/_base/di/scope";
-import { agentContextOf, IAgentScopeContext, makeAgentScopeContext } from "#/agent/scopeContext/scopeContext";
-import { attachInteractionAgent, cancelInteractionsForTurn, detachInteractionAgent } from "#/agent/interaction/interactionWiring";
-import { IAgentProfileService, type ProfileBindingSnapshot } from "#/agent/profile/profile";
 
 let nextAgentId = 0;
 
@@ -245,6 +261,7 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
         this.ctx,
       );
       wireView = wire;
+      stage = 'scope';
       const handle = createScopedChildHandle(
         this.instantiation,
         LifecycleScope.Agent,
@@ -299,6 +316,7 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
       managed = this.roster.get(agentId);
       stage = 'seal';
       await wire.seal();
+      await wire.open();
       if (this.cancelledAgentIds.has(agentId)) {
         throw abortError(`Agent "${agentId}" was closed while starting`);
       }
@@ -322,10 +340,6 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
         );
       }
       stage = 'restore';
-      handle.accessor.get(IAgentPermissionRulesService);
-      handle.accessor.get(IAgentProfileService);
-      handle.accessor.get(IAgentPermissionModeService);
-      handle.accessor.get(IAgentMcpService);
       await this.kosongConfig?.ready;
       await handle.accessor.get(IEventDispatcher).restore();
       const binding = handle.accessor.get(IAgentEnvironmentBindingService);
