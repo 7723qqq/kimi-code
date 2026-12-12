@@ -417,3 +417,12 @@ packages/agent-core-v2/test/integration/conversation/randomSequences/runner.ts
 # browser test harness at this path.
 apps/desktop/tests/main/browser/browser-agent-tool.test.ts
 apps/desktop/tests/main/browser/browser-dialog-reminder.test.ts
+
+# Upstream #6173 feature files whose tokens this fork registers directly
+# instead of via contributeService feature wrappers: debug ledger/graph
+# services, the host-request-headers adapter, the session title prompt
+# source, and the worktree service flipped at their fork registration points.
+packages/agent-core-v2/src/features/debug/debugFeature.ts
+packages/agent-core-v2/src/features/providerCatalog/providerCatalogFeature.ts
+packages/agent-core-v2/src/features/sessionTitle/sessionTitleFeature.ts
+packages/agent-core-v2/src/features/worktree/worktreeFeature.ts

@@ -154,6 +154,7 @@
 | 上游 #4995 文档说 Stop 在回合结束前触发 | fork 的 Stop 在回合完成后触发，并带 `response_text`、`transcript_path`、`stop_hook_active` | `docs/en|zh/customization/hooks.md` 的 Stop 行按 fork 语义写 |
 | 上游 #6034 的单 replica 重放（ReplayBatch + `withLegacyUndoCheckpoints`） | fork state key 在注册点组合 `expandedStateFolds(key)` 与 wrapper：append 锚点检查点与 TurnPrompt 检查点并存、custom `onUndo` 截断保留；`drainCounts` 每 cascade 清零（基线行为）；todo 靠 `onDidReplay` 单发 | `eventDispatcher.test` late-undoable 用例锁定三层同在；改 dispatcher 注册点时禁单独用任一层，禁丢 `drainCounts` 清零 |
 | 上游 #6085 的 ctor 一次构造 + `beforeStart` 屏障 + `seedProfile` | fork 无 core `acquireGate`，以 service 层 `released` 闸门 + pending 队列复刻屏障，`drainPendingToLoop` 在 quiescence 中早退保 mid-compaction 延迟提交；`seedProfile` 无 `actor.act`，以 open/idle 同步守卫等价；compaction 捕获过滤尾部空 loadable 快照注入（持久化保留、compaction 后 rearm）；`agentLifecycle` 在 `rosterAdopt` 后 seal+open 保 in-flight handle 同步可见性 | `loop.test`/`fullCompaction.test`/`forkParity.test` 锁定；改 submit/drain 或 latch 时序时禁绕过 quiescence 早退，禁摘除 loadable 注入持久化 |
+| 上游 #6173 的 afterRestore 无序屏障 + 急切构造 | fork 屏障插入点留在 `drainRestoredWaiters` + 首次 `drainQueue()` 之后、`notifyDidReplay` 之前（保 drainCounts 清零）；actor 迟到分支保留，fork 独有 profile/spec/spec-run/superagent-mode 与 mcp 注册在 ready 阶段走立即执行兜底；tower/modeMutex 采 (a)：`beforeTowerEnter` 复用 `evictConflictsOf`+`pauseActiveGoal` 的 fork void+catch 语义（不采上游 await pauseGoal 传播），`@ref` LiveRef 破环 | `eventDispatcher.test` afterRestore 六例 + lifecycle/loop/task/modeMutex 套件锁定；新增注册点禁假设晚构造时屏障未起 |
 
 ## 每条的落地顺序
 
