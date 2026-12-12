@@ -177,8 +177,8 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
   const stub = {
     _serviceBrand: undefined,
     requester: {} as never,
-    async start() {},
-    started: false,
+    ready: async () => {},
+    beforeStart: () => toDisposable(() => {}),
     hasPersistedState: false,
     baselineTools: () => [],
     update() {},

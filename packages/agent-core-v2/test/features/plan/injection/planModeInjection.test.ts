@@ -61,6 +61,7 @@ describe('PlanModeService dynamic injection content', () => {
         }),
       }),
     );
+    await ctx.open();
     context = ctx.get(IAgentContextMemoryService);
     plan = ctx.get(IAgentPlanService);
     await ctx.restorePersisted();
@@ -155,6 +156,7 @@ describe('PlanModeService dynamic injection cadence', () => {
         }),
       }),
     );
+    await ctx.open();
     context = ctx.get(IAgentContextMemoryService);
     plan = ctx.get(IAgentPlanService);
     await ctx.restorePersisted();

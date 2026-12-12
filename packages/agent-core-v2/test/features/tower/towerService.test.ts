@@ -2132,7 +2132,6 @@ describe('AgentTowerService', () => {
     ix2.stub(IAgentLoopService, {
       ...stubLoopWithHooks(),
       get: () => [],
-      started: true,
     } as unknown as IAgentLoopService);
     registerTowerToolServices(ix2);
     registerTestAgentWire(ix2, testWireScope('wire', 'tower-restore'), {
@@ -4585,6 +4584,7 @@ describe('TowerModeInjection', () => {
         stubFlag((id) => towerFlagOn && id === TOWER_FLAG_ID),
       ),
     );
+    await ctx.open();
     context = ctx.get(IAgentContextMemoryService);
     tower = ctx.get(IAgentTowerService);
     await tower.enter();

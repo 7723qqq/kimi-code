@@ -63,6 +63,7 @@ describe('AgentNotifyUserNudgeService', () => {
   async function start(uiCapabilities: readonly HostUiCapability[]): Promise<void> {
     telemetry = [];
     ctx = createTestAgent({ autoConfigure: false, telemetry: recordingTelemetry(telemetry) });
+    await ctx.open();
     Object.assign(ctx.get(IBootstrapService).args, { uiCapabilities });
     context = ctx.get(IAgentContextMemoryService);
     loop = ctx.get(IAgentLoopService);

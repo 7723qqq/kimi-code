@@ -48,7 +48,7 @@ import { waitForAssertion } from '#test/helpers/waitFor';
 import { stubFlag } from '../../../app/flag/stubs';
 import { recordingTelemetry, type TelemetryRecord } from '../../../app/telemetry/stubs';
 import { stubGoal } from '../../../features/goal/stubs';
-import { agentService, appService, createTestAgent, telemetryServices } from '../../../harness';
+import { agentService, appService, createTestAgent, openTestAgent, telemetryServices } from '../../../harness';
 import { executeTool } from '../../../tools/fixtures/execute-tool';
 import { stubLoopWithHooks } from '../../loop/stubs';
 
@@ -1499,7 +1499,7 @@ describe('WaitForTool (harness)', () => {
   );
 
   it('still cancels a wait when execution is aborted together with steering', async () => {
-    const ctx = createTestAgent();
+    const ctx = await openTestAgent();
     const slow = controllableProcess();
     try {
       const tasks = ctx.get(IAgentTaskService);
@@ -1524,7 +1524,7 @@ describe('WaitForTool (harness)', () => {
   it('waits for a real registered task end-to-end and suppresses its notification', async () => {
     const records: TelemetryRecord[] = [];
     const loop = stubLoopWithHooks();
-    const ctx = createTestAgent(
+    const ctx = await openTestAgent(
       telemetryServices(recordingTelemetry(records)),
       agentService(IAgentLoopService, loop),
     );
@@ -1564,7 +1564,7 @@ describe('WaitForTool (harness)', () => {
   });
 
   it('does not include tasks registered after the wait started', async () => {
-    const ctx = createTestAgent();
+    const ctx = await openTestAgent();
     try {
       const tasks = ctx.get(IAgentTaskService);
       const tool = ctx.get(IAgentToolRegistryService).resolve('WaitFor');
@@ -1607,7 +1607,7 @@ describe('WaitForTool (harness)', () => {
   });
 
   it('returns from a wait on a task that never settles once the timeout elapses', async () => {
-    const ctx = createTestAgent(appService(IHostTimers, fastTimers));
+    const ctx = await openTestAgent(appService(IHostTimers, fastTimers));
     try {
       const tasks = ctx.get(IAgentTaskService);
       const tool = ctx.get(IWaitForTool);

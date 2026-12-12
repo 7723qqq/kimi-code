@@ -349,10 +349,11 @@ describe('AgentRecords persistence metadata', () => {
   let expectResumeMatches: boolean;
   let persistence: RecordingInMemoryWireRecordPersistence;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     expectResumeMatches = true;
     persistence = new RecordingInMemoryWireRecordPersistence();
     ctx = createTestAgent({ persistence, autoConfigure: false });
+    await ctx.open();
     context = ctx.get(IAgentContextMemoryService);
     tokenCounting = ctx.tokenCounting;
   });

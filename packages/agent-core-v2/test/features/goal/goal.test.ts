@@ -320,7 +320,7 @@ describe('AgentGoalService', () => {
   let events: GoalUpdated[];
   let telemetry: TelemetryRecord[];
 
-  beforeEach(() => {
+  beforeEach(async () => {
     judgeVerdicts.length = 0;
     const persistence = new InMemoryWireRecordPersistence();
     telemetry = [];
@@ -329,6 +329,7 @@ describe('AgentGoalService', () => {
       wireRecordPersistenceServices(persistence),
       telemetryServices(recordingTelemetry(telemetry)),
     );
+    await ctx.open();
     context = ctx.get(IAgentContextMemoryService);
     goals = ctx.get(IAgentGoalService);
     records = persistence.records;
@@ -993,6 +994,7 @@ describe('AgentGoalService core workflow hooks', () => {
       agentService(IAgentLoopService, loopService),
       permissionModeServices('auto'),
     );
+    await ctx.open();
     context = ctx.get(IAgentContextMemoryService);
     goals = ctx.get(IAgentGoalService);
     toolExecutor = ctx.get(IAgentToolExecutorService);
@@ -2101,7 +2103,7 @@ describe('AgentGoalService API boundary', () => {
 describe('AgentGoalService agent eligibility', () => {
   let ctx: TestAgentContext;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     ctx = createTestAgent(
       agentService(IAgentScopeContext, {
         _serviceBrand: undefined,
@@ -2111,6 +2113,7 @@ describe('AgentGoalService agent eligibility', () => {
           subKey === undefined ? 'test/agents/sub-1' : `test/agents/sub-1/${subKey}`,
       }),
     );
+    await ctx.open();
   });
 
   afterEach(async () => {

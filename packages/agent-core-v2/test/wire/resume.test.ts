@@ -27,6 +27,7 @@ import {
   createTestAgent,
   execEnvServices,
   homeDirServices,
+  openTestAgent,
   renderSnapshot,
   testAgent,
 } from '../harness';
@@ -440,6 +441,7 @@ describe('Agent resume', () => {
   it('offers the same tools on the first request after resume as before it', async () => {
     const persistence = new RecordingAgentPersistence([]);
     const live = testAgent({ persistence, autoConfigure: false });
+    await live.open();
     live.configure({
       modelCapabilities: {
         image_in: true,
@@ -706,6 +708,7 @@ describe('Agent resume', () => {
         status: 'completed',
       });
       await backgroundPersistence.appendTaskOutput('agent-seen0000', 'already delivered summary');
+      await ctx.open();
       const steer = jest.spyOn(ctx.get(IAgentLoopService), 'steer');
 
       await ctx.restorePersisted();
@@ -794,6 +797,7 @@ describe('Agent resume', () => {
         status: 'completed',
       });
       await backgroundPersistence.appendTaskOutput('agent-new00000', 'newly delivered summary');
+      await ctx.open();
       const steer = jest.spyOn(ctx.get(IAgentLoopService), 'steer');
 
       await ctx.restorePersisted();
@@ -1207,7 +1211,7 @@ describe('prompt cache probe after resume', () => {
     try {
       const persistence = new RecordingAgentPersistence([]);
       const liveTelemetry: TelemetryRecord[] = [];
-      const live = createTestAgent({
+      const live = await openTestAgent({
         model: { baseUrl: model.baseUrl, apiKey: 'test-key', model: 'testkit-model' },
         persistence,
         telemetry: recordingTelemetry(liveTelemetry),

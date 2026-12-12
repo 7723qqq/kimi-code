@@ -19,7 +19,7 @@ import { waitForAssertion } from '#test/helpers/waitFor';
 
 import {
   taskServices,
-  createTestAgent,
+  openTestAgent,
   homeDirServices,
   type TestAgentContext,
 } from '../../harness';
@@ -32,9 +32,9 @@ interface TaskServiceFixture {
   readonly persistence: ReturnType<typeof createAgentTaskPersistence>;
 }
 
-function createTaskService(homedir: string): TaskServiceFixture {
+async function createTaskService(homedir: string): Promise<TaskServiceFixture> {
   const persistence = createAgentTaskPersistence(homedir);
-  const ctx = createTestAgent(homeDirServices(homedir), taskServices());
+  const ctx = await openTestAgent(homeDirServices(homedir), taskServices());
   const manager = ctx.get(IAgentTaskService) as TaskServiceTestManager;
   return {
     ctx,
@@ -134,9 +134,9 @@ describe('AgentTaskService — readOutput / getOutputSnapshot', () => {
   let manager: TaskServiceTestManager;
   let persistence: ReturnType<typeof createAgentTaskPersistence>;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     sessionDir = mkdtempSync(join(tmpdir(), 'bpm-output-'));
-    const fixture = createTaskService(sessionDir);
+    const fixture = await createTaskService(sessionDir);
     ctx = fixture.ctx;
     manager = fixture.manager;
     persistence = fixture.persistence;
@@ -266,7 +266,7 @@ describe('AgentTaskService — readOutput / getOutputSnapshot', () => {
     await waitForOutput(manager, taskId, 'persisted line');
     await manager.wait(taskId);
 
-    const freshFixture = createTaskService(sessionDir);
+    const freshFixture = await createTaskService(sessionDir);
     const fresh = freshFixture.manager;
     try {
       await fresh.loadFromDisk();
@@ -289,7 +289,7 @@ describe('AgentTaskService — readOutput / getOutputSnapshot', () => {
     await waitForOutput(manager, taskId, 'persisted output');
     await manager.wait(taskId);
 
-    const freshFixture = createTaskService(sessionDir);
+    const freshFixture = await createTaskService(sessionDir);
     const fresh = freshFixture.manager;
     try {
       await fresh.loadFromDisk();

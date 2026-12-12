@@ -4,6 +4,9 @@ import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { Service } from '#/_base/di/service';
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { abortable } from '#/_base/utils/abort';
+import { timeoutOutcome } from '#/_base/utils/promise';
+import { IConfigService } from '#/app/config/config';
+import { DEFAULT_MCP_STARTUP_WAIT_MS, MCP_SECTION, type McpSection } from '#/app/mcpConfig/configSection';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { createMcpAuthTool } from '#/agent/mcp/tools/auth';
 import { createMcpTool } from '#/agent/mcp/tools/mcp';
@@ -62,6 +65,7 @@ export class AgentMcpService extends Service implements IAgentMcpService {
     @ISessionMcpHandle private readonly mcpHandle: ISessionMcpHandle,
     @IAgentToolRegistryService private readonly registry: IAgentToolRegistryService,
     @IAgentLoopService loop: IAgentLoopService,
+    @IConfigService private readonly configService: IConfigService,
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
@@ -73,6 +77,19 @@ export class AgentMcpService extends Service implements IAgentMcpService {
     super();
     this.register();
     this.attachMcpTools();
+    this._register(
+      loop.beforeStart('mcp', async () => {
+        const waitMs =
+          this.configService.get<McpSection | undefined>(MCP_SECTION)?.startupWaitMs ?? DEFAULT_MCP_STARTUP_WAIT_MS;
+        if (waitMs <= 0) return;
+        const deadline = timeoutOutcome(waitMs, null);
+        try {
+          await Promise.race([this.mcpHandle.ready, deadline]);
+        } finally {
+          deadline.clear();
+        }
+      }),
+    );
     this._register(
       this.dispatcher.hooks.onDidRestore.register('mcp', async (_ctx, next) => {
         await this.flushPendingDiscoveries();

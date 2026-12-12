@@ -14,6 +14,7 @@ import {
   InMemoryWireRecordPersistence,
   agentService,
   createTestAgent,
+  openTestAgent,
   wireRecordPersistenceServices,
   type TestAgentContext,
 } from '../../../harness';
@@ -60,6 +61,7 @@ describe('GoalInjection content', () => {
 
   beforeEach(async () => {
     ctx = createTestAgent(agentService(IAgentSwarmService, stubAgentSwarm()));
+    await ctx.open();
     goals = ctx.get(IAgentGoalService);
     context = ctx.get(IAgentContextMemoryService);
     await ctx.restorePersisted();
@@ -86,7 +88,7 @@ describe('GoalInjection content', () => {
   });
 
   it('activates injection after restore and removes it on close', async () => {
-    const local = createTestAgent(agentService(IAgentSwarmService, stubAgentSwarm()));
+    const local = await openTestAgent(agentService(IAgentSwarmService, stubAgentSwarm()));
     await local.dispatcher.restore();
     const localGoals = local.get(IAgentGoalService);
     const localContext = local.get(IAgentContextMemoryService);
@@ -317,6 +319,7 @@ describe('GoalInjection integration', () => {
         wireRecordPersistenceServices(persistence),
         agentService(IAgentSwarmService, stubAgentSwarm()),
       );
+      await ctx.open();
       goals = ctx.get(IAgentGoalService);
       profile = ctx.get(IAgentProfileService);
       await ctx.restorePersisted();
@@ -418,6 +421,7 @@ describe('GoalInjection tail anchor', () => {
 
   beforeEach(async () => {
     ctx = createTestAgent(agentService(IAgentSwarmService, stubAgentSwarm()));
+    await ctx.open();
     goals = ctx.get(IAgentGoalService);
     context = ctx.get(IAgentContextMemoryService);
     await ctx.restorePersisted();

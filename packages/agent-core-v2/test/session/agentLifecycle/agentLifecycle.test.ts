@@ -5,6 +5,13 @@ import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { IKosongConfigService } from '#/app/kosongConfig/kosongConfig';
 import { stubManagedPolicyService } from '../../app/managedPolicy/stubs';
 
+import {
+  ToolSelectInitialized,
+  ToolSelectToolsChanged,
+  toolSelectKey,
+  type ToolSelectTool,
+} from '#/agent/toolSelect/toolSelectOps';
+
 async function viWaitFor(fn: () => void | Promise<void>, opts?: { timeout?: number }): Promise<void> {
   const deadline = Date.now() + (opts?.timeout ?? 1000);
   for (;;) {
@@ -18,12 +25,17 @@ async function viWaitFor(fn: () => void | Promise<void>, opts?: { timeout?: numb
   }
 }
 
+function ensureToolSelectKey(handle: IAgentScopeHandle): void {
+  const states = handle.accessor.get(IAgentStateService);
+  if (!states.has(toolSelectKey)) states.contributeState(toolSelectKey);
+}
+
 import { SyncDescriptor } from '#/_base/di/descriptors';
-import { Disposable, DisposableStore } from '#/_base/di/lifecycle';
+import { Disposable, DisposableStore, toDisposable } from '#/_base/di/lifecycle';
 import { IInstantiationService } from '#/_base/di/instantiation';
 import { InstantiationService } from '#/_base/di/instantiationService';
 import { LifecycleScope } from '#/app/scopes';
-import { type ISessionScopeHandle } from '#/_base/di/scope';
+import { type IAgentScopeHandle, type ISessionScopeHandle } from '#/_base/di/scope';
 import { TestInstantiationService } from '#/_base/di/test';
 import { Event } from '#/_base/event';
 import { IAgentProfileService } from '#/agent/profile/profile';
@@ -244,7 +256,7 @@ describe('AgentLifecycleService', () => {
   let loopCancel: ReturnType<typeof jest.fn<IAgentLoopService['cancel']>>;
   let loopSettled: ReturnType<typeof jest.fn<IAgentLoopService['settled']>>;
   let loopInitializeHistory: ReturnType<typeof jest.fn>;
-  let loopStart: ReturnType<typeof jest.fn>;
+  let loopReady: ReturnType<typeof jest.fn>;
   let loopHasPersistedState: boolean;
   let beforeExecuteListeners: number;
   let didExecuteHookIds: string[];
@@ -417,7 +429,7 @@ describe('AgentLifecycleService', () => {
       }
     });
     loopInitializeHistory = jest.fn(async () => {});
-    loopStart = jest.fn(async () => {});
+    loopReady = jest.fn(async () => {});
     loopHasPersistedState = false;
     ix.stub(IAgentLoopService, {
       _serviceBrand: undefined,
@@ -450,8 +462,8 @@ describe('AgentLifecycleService', () => {
       setModel: async () => {},
       setThinking: () => {},
       tryAcquireQuiescence: jest.fn(() => ({ dispose: jest.fn() })),
-      start: loopStart,
-      started: false,
+      ready: loopReady,
+      beforeStart: () => toDisposable(() => {}),
       get hasPersistedState() { return loopHasPersistedState; },
       close: jest.fn(async () => {}),
       resetLoop: async () => {},
@@ -610,7 +622,7 @@ describe('AgentLifecycleService', () => {
     expect(main.agentId).toBe('main');
     expect(svc.get('main')).toBe(main);
     expect(svc.handleOf('main')).toBeDefined();
-    expect(loopStart).not.toHaveBeenCalled();
+    expect(loopReady).not.toHaveBeenCalled();
     expect(svc.list()).toEqual([main]);
     await svc.remove(main);
     expect(svc.get('main')).toBeUndefined();
@@ -620,21 +632,21 @@ describe('AgentLifecycleService', () => {
   it('starts the loop at create only for persisted state, an initial profile, or initial tools', async () => {
     const svc = ix.get(IAgentLifecycleService);
     await svc.create({ agentId: 'fresh' });
-    expect(loopStart).not.toHaveBeenCalled();
+    expect(loopReady).not.toHaveBeenCalled();
 
-    loopStart.mockClear();
+    loopReady.mockClear();
     loopHasPersistedState = true;
     await svc.create({ agentId: 'restored' });
-    expect(loopStart).toHaveBeenCalledTimes(1);
+    expect(loopReady).toHaveBeenCalledTimes(1);
 
-    loopStart.mockClear();
+    loopReady.mockClear();
     loopHasPersistedState = false;
     await svc.create({ agentId: 'with-profile', initialProfile: { thinkingLevel: 'off', systemPrompt: '' } });
-    expect(loopStart).toHaveBeenCalledTimes(1);
+    expect(loopReady).toHaveBeenCalledTimes(1);
 
-    loopStart.mockClear();
+    loopReady.mockClear();
     await svc.create({ agentId: 'with-tools', initialTools: [] });
-    expect(loopStart).toHaveBeenCalledTimes(1);
+    expect(loopReady).toHaveBeenCalledTimes(1);
   });
 
   it('waits for the kosong config bridge before restoring an agent', async () => {
@@ -650,7 +662,7 @@ describe('AgentLifecycleService', () => {
       await viWaitFor(() => {
         expect(svc.handleOf('main')?.accessor.get(IEventDispatcher).restorePhase).toBe('new');
       });
-      expect(loopStart).not.toHaveBeenCalled();
+      expect(loopReady).not.toHaveBeenCalled();
 
       release();
       const main = await creating;
@@ -1457,11 +1469,10 @@ describe('AgentLifecycleService', () => {
     const svc = ix.get(IAgentLifecycleService);
     const create = svc.create({ agentId: 'main' });
 
-    const early = svc.handleOf('main');
-    expect(early).toBeDefined();
-
     const joined = svc.create({ agentId: 'main' });
     await registerCalled;
+    const early = svc.handleOf('main');
+    expect(early).toBeDefined();
     releaseRegister();
     const handle = await joined;
     const created = await create;
@@ -1729,6 +1740,50 @@ describe('AgentLifecycleService', () => {
     expect(
       svc.handleOf(child.agentId)!.accessor.get(IAgentContextMemoryService).get(),
     ).toEqual([]);
+  });
+
+  it('fork copies toolSelect initial and runtime changes when inheriting the parent profile', async () => {
+    const svc = ix.get(IAgentLifecycleService);
+    const sub = svc.onDidCreateScope(({ handle }) => {
+      ensureToolSelectKey(handle);
+    });
+    try {
+      const source = await svc.create({ agentId: 'main' });
+      const sourceHandle = svc.handleOf('main')!;
+      const initialTool: ToolSelectTool = {
+        name: 'Read',
+        description: 'Read a file',
+        parameters: { type: 'object', properties: {} },
+        source: 'builtin',
+        disclosure: 'inline',
+        origin: 'initial',
+      };
+      const runtimeTool: ToolSelectTool = {
+        name: 'mcp__srv__late',
+        description: 'Late MCP tool',
+        parameters: { type: 'object', properties: {} },
+        source: 'mcp',
+        disclosure: 'deferred',
+        origin: 'runtime',
+      };
+      const dispatcher = sourceHandle.accessor.get(IEventDispatcher);
+      await dispatcher.dispatch(new ToolSelectInitialized({ agentId: 'main', tools: [initialTool] }));
+      await dispatcher.dispatch(
+        new ToolSelectToolsChanged({ agentId: 'main', added: [runtimeTool], removed: [] }),
+      );
+
+      const child = await svc.fork(source, { agentId: 'forked-tool-select' });
+      const childToolSelect = svc
+        .handleOf(child.agentId)!
+        .accessor.get(IAgentStateService)
+        .get(toolSelectKey);
+
+      expect(childToolSelect.initial).toEqual([initialTool]);
+      expect(childToolSelect.changes).toEqual([{ added: [runtimeTool], removed: [] }]);
+      expect(childToolSelect.current.map((tool) => tool.name)).toEqual(['mcp__srv__late', 'Read']);
+    } finally {
+      sub.dispose();
+    }
   });
 
   it('fork passes labels through to the registered agent metadata', async () => {

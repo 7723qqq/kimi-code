@@ -130,7 +130,7 @@ import { WIRE_PROTOCOL_VERSION } from '#/wire/migration/migration';
 import type { ToolCall } from '#human/llm/message';
 
 import { stubLog } from '../../_base/log/stubs';
-import { createTestAgent, type TestAgentContext } from '../../harness';
+import { createTestAgent, openTestAgent, type TestAgentContext } from '../../harness';
 import { DEFAULT_TEST_SYSTEM_PROMPT, renderSnapshot } from '../../harness/snapshots';
 import { stubBootstrap } from '../bootstrap/stubs';
 
@@ -146,8 +146,8 @@ describe('Agent config', () => {
   let ctx: TestAgentContext;
   let profile: IAgentProfileService;
 
-  beforeEach(() => {
-    ctx = createTestAgent();
+  beforeEach(async () => {
+    ctx = await openTestAgent();
     profile = ctx.get(IAgentProfileService);
   });
 

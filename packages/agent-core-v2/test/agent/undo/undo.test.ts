@@ -51,6 +51,7 @@ import {
   agentService,
   appService,
   createTestAgent,
+  openTestAgent,
   execEnvServices,
   telemetryServices,
   InMemoryWireRecordPersistence,
@@ -85,6 +86,7 @@ describe('AgentConversationUndoService', () => {
       telemetryServices(recordingTelemetry(records)),
       execEnvServices({ hostFs: createFakeHostFs({ mkdir: async () => {} }) }),
     );
+    await ctx.open();
     ctx.get(IAgentContextMemoryService);
     await ctx.restorePersisted();
     return ctx;
@@ -386,7 +388,7 @@ describe('AgentConversationUndoService', () => {
       prompt('u3'),
       reply('a3'),
     ] as WireRecord[]);
-    ctx = createTestAgent(
+    ctx = await openTestAgent(
       { autoConfigure: false, persistence },
       telemetryServices(recordingTelemetry(records)),
       execEnvServices({ hostFs: createFakeHostFs({ mkdir: async () => {} }) }),
@@ -608,7 +610,7 @@ describe('AgentConversationUndoService', () => {
       persisted.filter((record) => record.type === 'turn.prompt').map((record) => record['turnId']),
     ).toEqual([0, 1, 2]);
 
-    const resumed = createTestAgent(
+    const resumed = await openTestAgent(
       { autoConfigure: false, persistence: new InMemoryWireRecordPersistence(persisted) },
       telemetryServices(recordingTelemetry(records)),
       execEnvServices({ hostFs: createFakeHostFs({ mkdir: async () => {} }) }),
@@ -1156,7 +1158,7 @@ describe('AgentConversationUndoService', () => {
   it('keeps terminal state equivalent across a legacy record-level downgrade round trip, and documents the orphan-edge crash window', async () => {
     records = [];
     const persistence = new InMemoryWireRecordPersistence();
-    ctx = createTestAgent(
+    ctx = await openTestAgent(
       { persistence },
       telemetryServices(recordingTelemetry(records)),
       execEnvServices({ hostFs: createFakeHostFs({ mkdir: async () => {} }) }),
@@ -1231,7 +1233,7 @@ describe('AgentConversationUndoService', () => {
     expect(legacyFinal.todo).toEqual(['kept']);
     expect(legacyFinal.skippedUnknownTypes).toEqual(['human.agent.turn.ended', 'agent.switched']);
 
-    const reopened = createTestAgent(
+    const reopened = await openTestAgent(
       { autoConfigure: false, persistence: new InMemoryWireRecordPersistence(finalRecords) },
       telemetryServices(recordingTelemetry([])),
       execEnvServices({ hostFs: createFakeHostFs({ mkdir: async () => {} }) }),
@@ -1302,7 +1304,7 @@ describe('AgentConversationUndoService', () => {
     expect(legacyOrphan.context).toEqual(['user:u1', 'assistant:a1', 'user:u2', 'assistant:a2']);
     expect(legacyOrphan.skippedUnknownTypes).toEqual(['agent.switched']);
 
-    ctx = createTestAgent(
+    ctx = await openTestAgent(
       { autoConfigure: false, persistence: new InMemoryWireRecordPersistence(orphanRecords) },
       telemetryServices(recordingTelemetry([])),
       execEnvServices({ hostFs: createFakeHostFs({ mkdir: async () => {} }) }),

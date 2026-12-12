@@ -35,6 +35,7 @@ describe('Agent context', () => {
 
   beforeEach(async () => {
     ctx = createTestAgent({ initialConfig: { experimental: { tool_select: false } } });
+    await ctx.open();
     ctx.get(IAgentToolSelectAnnouncementsService).dispose();
     context = ctx.get(IAgentContextMemoryService);
     tokenCounting = ctx.tokenCounting;

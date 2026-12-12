@@ -117,6 +117,7 @@ describe('Plan service', () => {
         reg.defineInstance(IDraftReviewService, draftReviewStub());
       }),
     );
+    await ctx.open();
     context = ctx.get(IAgentContextMemoryService);
     permissionRules = ctx.get(IAgentPermissionRulesService);
     plan = ctx.get(IAgentPlanService);

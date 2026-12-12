@@ -29,7 +29,7 @@ import type { LlmRequester } from '#human/llm/requester/requester';
 import { waitForAssertion } from '#test/helpers/waitFor';
 
 import {
-  createTestAgent,
+  openTestAgent,
   InMemoryWireRecordPersistence,
   skillServices,
   type TestAgentContext,
@@ -62,7 +62,7 @@ describe('AgentSkillService', () => {
   });
 
   it('activate prompts with the rendered skill for a known skill', async () => {
-    ctx = createTestAgent(skillServices(catalogWithCommit()));
+    ctx = await openTestAgent(skillServices(catalogWithCommit()));
     ctx.mockNextResponse({ type: 'text', text: 'done' });
 
     const launched = await ctx.get(IAgentSkillService).activate({ name: 'commit' });
@@ -78,7 +78,7 @@ describe('AgentSkillService', () => {
   });
 
   it('activate throws for an unknown skill', async () => {
-    ctx = createTestAgent(skillServices(catalogWithCommit()));
+    ctx = await openTestAgent(skillServices(catalogWithCommit()));
 
     await expect(ctx.get(IAgentSkillService).activate({ name: 'missing' })).rejects.toThrow(
       /not found/i,
@@ -90,7 +90,7 @@ describe('AgentSkillService', () => {
       new SkillDisablePolicy({ config: [{ name: 'commit', enabled: false }] }),
     );
     skills.register(COMMIT_SKILL);
-    ctx = createTestAgent(skillServices(skills));
+    ctx = await openTestAgent(skillServices(skills));
 
     await expect(ctx.get(IAgentSkillService).activate({ name: 'commit' })).rejects.toThrow(
       'Skill "commit" is disabled',
@@ -105,7 +105,7 @@ describe('AgentSkillService', () => {
       resolveReady = resolve;
     });
     const skills = catalogWithCommit();
-    ctx = createTestAgent(
+    ctx = await openTestAgent(
       skillServices({
         _serviceBrand: undefined,
         catalog: skills,
@@ -142,9 +142,9 @@ describe('SkillTool', () => {
   let ctx: TestAgentContext;
   let skills: InMemorySkillCatalog;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     skills = catalogWithCommit();
-    ctx = createTestAgent(skillServices(skills));
+    ctx = await openTestAgent(skillServices(skills));
   });
 
   afterEach(async () => {
@@ -214,7 +214,7 @@ describe('SkillTool', () => {
     );
     disabled.register(COMMIT_SKILL);
     await ctx.dispose();
-    ctx = createTestAgent(skillServices(disabled));
+    ctx = await openTestAgent(skillServices(disabled));
 
     const result = await executeTool(
       ctx.get(ISkillTool),
@@ -339,7 +339,7 @@ describe('AgentSkillService busy delivery (harness)', () => {
     };
 
     const persistence = new InMemoryWireRecordPersistence();
-    ctx = createTestAgent(skillServices(catalog), { generate, persistence });
+    ctx = await openTestAgent(skillServices(catalog), { generate, persistence });
 
     const promptPromise = ctx.rpc.prompt({ input: [{ type: 'text', text: 'start' }] });
     await waitForAssertion(() => {
@@ -394,7 +394,7 @@ describe('AgentSkillService busy delivery (harness)', () => {
         control.onEvent?.({ type: 'llm.done' });
       },
     };
-    ctx = createTestAgent(skillServices(catalog), { generate });
+    ctx = await openTestAgent(skillServices(catalog), { generate });
     const promptPromise = ctx.rpc.prompt({ input: [{ type: 'text', text: 'start' }] });
     await waitForAssertion(() => { expect(generateCalls).toBe(1); });
     const service = ctx.get(IAgentSkillService);

@@ -2,7 +2,7 @@ import { afterEach, expect, test } from 'bun:test';
 
 import { IAgentUserToolService } from '#/agent/userTool/userTool';
 
-import { createTestAgent, type TestAgentContext } from '../../harness';
+import { openTestAgent, type TestAgentContext } from '../../harness';
 
 interface ModelMessage {
   readonly role: string;
@@ -55,7 +55,7 @@ afterEach(async () => {
 async function testkitAgent(): Promise<{ agent: TestAgentContext; model: FakeModel }> {
   const model = await startFakeModel();
   models.push(model);
-  const agent = createTestAgent({
+  const agent = await openTestAgent({
     model: { baseUrl: model.baseUrl, apiKey: 'test-key', model: 'testkit-model' },
   });
   agents.push(agent);

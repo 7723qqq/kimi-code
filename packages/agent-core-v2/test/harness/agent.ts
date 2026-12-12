@@ -8,6 +8,7 @@ import { createControlledPromise } from '@antfu/utils';
 import type { Message } from '@moonshot-ai/core/llm/message';
 
 import { IInstantiationService } from '#/_base/di/instantiation';
+import type { InstantiationService } from '#/_base/di/instantiationService';
 import { toDisposable } from '#/_base/di/lifecycle';
 import type { IAgentScopeHandle } from '#/_base/di/scope';
 import { drainSessionMetadataWrites } from '#/session/sessionMetadata/sessionMetadataService';
@@ -856,6 +857,12 @@ export function createTestAgent(...inputs: readonly TestAgentInput[]): AgentTest
   return new AgentTestContext(overrides, options);
 }
 
+export async function openTestAgent(...inputs: readonly TestAgentInput[]): Promise<AgentTestContext> {
+  const agent = createTestAgent(...inputs);
+  await agent.open();
+  return agent;
+}
+
 function normalizeTestAgentInputs(inputs: readonly TestAgentInput[]): {
   readonly options: TestAgentOptions;
   readonly overrides: readonly TestAgentServiceOverride[];
@@ -1078,6 +1085,9 @@ class PersistenceAppendLogStore implements IAppendLogStore {
   bindWriteGuard(): IDisposable {
     return toDisposable(() => undefined);
   }
+  hasRecords(scope: string, key: string): boolean {
+    return this.logFor(scope, key).records.length > 0;
+  }
   snapshot(): WireRecord[] {
     return this.persistence.records.map(cloneRecord);
   }
@@ -1221,6 +1231,13 @@ export class AgentTestContext {
   private readonly root: Scope;
   private readonly session: Scope;
   private readonly agent: Scope;
+  private agentContainer: InstantiationService | undefined;
+  private agentServicesActivated = false;
+  private readonly deferAgentActivation: boolean;
+  private wireOpenWrapped: IWireService | undefined;
+  private agentConfigured = false;
+  private pendingConfigure: ConfigureOptions | undefined;
+  private adoptAgent: (() => void) | undefined;
   private agentLifecycleScope: Scope | undefined;
   private readonly disposables: IDisposable[] = [];
   private suppressWireSnapshot = false;
@@ -1486,14 +1503,21 @@ export class AgentTestContext {
     });
     this.session.accessor.get(ISessionEventBus).activateAgent(agentScopeContext.agentContext);
 
-    let adoptAgent: (() => void) | undefined;
+    const appendLog = this.root.accessor.get(IAppendLogStore);
+    const deferAgentActivation = appendLog instanceof PersistenceAppendLogStore
+      ? appendLog.hasRecords(agentScopeContext.scope(), AGENT_WIRE_RECORD_KEY)
+      : persistence.records.length > 0;
+    this.deferAgentActivation = deferAgentActivation;
+
     this.agent = this.session.createChild(LifecycleScope.Agent, agentId, {
       configureContainer: (container) => {
+        container.cascade.suspendActivation();
+        this.agentContainer = container;
         const scopeContext = container.invokeFunction((accessor) =>
           accessor.get(IAgentScopeContext),
         );
         this.session.accessor.get(ISessionEventBus).activateAgent(scopeContext.agentContext);
-        adoptAgent = () => {
+        this.adoptAgent = () => {
           this.session.accessor.get(IAgentLifecycleService).adopt({
             id: agentId,
             kind: LifecycleScope.Agent,
@@ -1590,11 +1614,8 @@ export class AgentTestContext {
     this.agentLifecycleScope = this.agent;
     const harnessAgentContext = this.agent.accessor.get(IAgentScopeContext).agentContext;
     this.session.accessor.get(ISessionEventBus).activateAgent(harnessAgentContext);
-    adoptAgent!();
     this.installInteractionBridge();
     reassertServiceOverrides(this.serviceOverrides, 'agent', this.agent.instantiation);
-
-    this.initializeRestorableServices();
 
     const eventBus = this.get(IEventBus);
     this.disposables.push(
@@ -1605,8 +1626,14 @@ export class AgentTestContext {
     );
 
     this.rpc = this.createPromiseAgentApi();
+  }
 
-    if (options['autoStart'] !== false && persistence.records.length === 0) {
+  private activateAgentServices(): void {
+    if (this.agentServicesActivated) return;
+    this.agentServicesActivated = true;
+    this.agentContainer?.cascade.resumeActivation();
+    this.adoptAgent?.();
+    if (this.options['autoStart'] !== false) {
       const loop = this.get(IAgentLoopService);
       const restoreAfterWrites = () => {
         if (this.closed) return;
@@ -1636,18 +1663,21 @@ export class AgentTestContext {
         void Promise.resolve().then(restoreAfterWrites).catch(() => undefined);
       };
     }
-    if (this.testkitModel) {
+    this.initializeRestorableServices();
+    if (!this.agentConfigured && this.testkitModel) {
       this.configure({
         provider: {
           type: 'openai',
-          apiKey: options.model?.apiKey ?? 'test-key',
-          baseUrl: options.model!.baseUrl,
-          model: options.model?.model ?? 'testkit-model',
+          apiKey: this.options.model?.apiKey ?? 'test-key',
+          baseUrl: this.options.model!.baseUrl,
+          model: this.options.model?.model ?? 'testkit-model',
         },
-        preserveProfile: options.autoConfigure === false,
+        preserveProfile: this.options.autoConfigure === false,
       });
-    } else if (options.autoConfigure !== false) {
-      this.configure({ preserveProfile: persistence.records.length > 0 });
+    } else if (!this.agentConfigured && this.options.autoConfigure !== false) {
+      this.configure({
+        preserveProfile: this.deferAgentActivation && (this.options.persistence?.records.length ?? 0) > 0,
+      });
     }
   }
 
@@ -1713,7 +1743,16 @@ export class AgentTestContext {
   }
 
   get wire(): IWireService {
-    return this.get(IWireService);
+    const wire = this.get(IWireService);
+    if (this.wireOpenWrapped !== wire) {
+      this.wireOpenWrapped = wire;
+      const open = wire.open.bind(wire);
+      wire.open = async () => {
+        await open();
+        if (!this.agentServicesActivated) this.activateAgentServices();
+      };
+    }
+    return wire;
   }
 
   get dispatcher(): IEventDispatcher {
@@ -1728,12 +1767,22 @@ export class AgentTestContext {
 
   async restorePersisted(startLoop = true): Promise<void> {
     this.persistedRestored ??= (async () => {
-      await this.wire.seal();
-      await this.wire.open();
+      await this.open();
+      if (this.pendingConfigure !== undefined) {
+        const pending = this.pendingConfigure;
+        this.pendingConfigure = undefined;
+        this.applyProfileConfigure(pending);
+      }
       await this.dispatcher.restore();
     })();
     await this.persistedRestored;
-    if (startLoop) await this.get(IAgentLoopService).start();
+    if (startLoop) await this.get(IAgentLoopService).ready();
+  }
+
+  async open(): Promise<void> {
+    await this.wire.seal();
+    await this.wire.open();
+    this.activateAgentServices();
   }
 
   private async restoreRecordsOnly(records: readonly WireRecord[]): Promise<void> {
@@ -1900,7 +1949,21 @@ export class AgentTestContext {
     modelCapabilities,
     preserveProfile = false,
   }: ConfigureOptions = {}): void {
-    this.configureRuntimeModel(provider, modelCapabilities, preserveProfile);
+    this.agentConfigured = true;
+    this.kimiConfig = configWithProvider(this.kimiConfig, provider, modelCapabilities);
+    (this.get(IModelCatalog) as ModelCatalog).notifyConfigChanged();
+    if (!this.agentServicesActivated) {
+      this.pendingConfigure = { tools, provider, preserveProfile };
+      return;
+    }
+    this.applyProfileConfigure({ tools, provider, preserveProfile });
+  }
+
+  private applyProfileConfigure({
+    tools = [],
+    provider = MOCK_PROVIDER,
+    preserveProfile = false,
+  }: ConfigureOptions = {}): void {
     if (preserveProfile) {
       this.snapshots.drain();
       return;
@@ -1925,9 +1988,14 @@ export class AgentTestContext {
     modelCapabilities?: ModelCapability | undefined,
     preserveProfile = false,
   ): void {
+    this.agentConfigured = true;
     this.kimiConfig = configWithProvider(this.kimiConfig, provider, modelCapabilities);
     (this.get(IModelCatalog) as ModelCatalog).notifyConfigChanged();
     if (preserveProfile) return;
+    if (this.deferAgentActivation && !this.agentServicesActivated) {
+      this.pendingConfigure = { provider, preserveProfile };
+      return;
+    }
     const profile = this.get(IAgentProfileService);
     profile.update({ modelAlias: provider.model });
   }

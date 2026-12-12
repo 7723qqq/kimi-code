@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { InMemorySkillCatalog } from '#/features/skill/catalog/registry';
 
-import { createTestAgent, skillServices, type TestAgentContext } from '../../harness';
+import { openTestAgent, skillServices, type TestAgentContext } from '../../harness';
 import { stubSkill } from './catalog/stubs';
 
 describe('activateSkill', () => {
@@ -17,14 +17,14 @@ describe('activateSkill', () => {
     }
   });
 
-  function agentWithCommitSkill(): TestAgentContext {
+  function agentWithCommitSkill(): Promise<TestAgentContext> {
     const catalog = new InMemorySkillCatalog();
     catalog.register(stubSkill('commit', { content: '# Commit body' }));
-    return createTestAgent(skillServices(catalog));
+    return openTestAgent(skillServices(catalog));
   }
 
   it('launches a turn with the rendered skill prompt and returns its id', async () => {
-    ctx = agentWithCommitSkill();
+    ctx = await agentWithCommitSkill();
     ctx.mockNextResponse({ type: 'text', text: 'committed' });
 
     const launched = await ctx.rpc.activateSkill({ name: 'commit', args: '-m fix' });
@@ -38,7 +38,7 @@ describe('activateSkill', () => {
   });
 
   it('rejects for an unknown skill instead of failing silently', async () => {
-    ctx = agentWithCommitSkill();
+    ctx = await agentWithCommitSkill();
 
     await expect(ctx.rpc.activateSkill({ name: 'missing' })).rejects.toThrow(/not found/i);
   });
@@ -55,11 +55,11 @@ describe('promptWithSkills', () => {
     }
   });
 
-  function agentWithSkills(): TestAgentContext {
+  function agentWithSkills(): Promise<TestAgentContext> {
     const catalog = new InMemorySkillCatalog();
     catalog.register(stubSkill('review', { content: '# Review body' }));
     catalog.register(stubSkill('security', { content: '# Security body' }));
-    return createTestAgent(skillServices(catalog));
+    return openTestAgent(skillServices(catalog));
   }
 
   function holdFirstStep(): { readonly started: Promise<void>; readonly release: () => void } {
@@ -86,7 +86,7 @@ describe('promptWithSkills', () => {
   }
 
   it('bundles every skill into the prompt message and launches exactly one turn', async () => {
-    ctx = agentWithSkills();
+    ctx = await agentWithSkills();
     ctx.mockNextResponse({ type: 'text', text: 'done' });
 
     const launched = await ctx.rpc.promptWithSkills({
@@ -138,7 +138,7 @@ describe('promptWithSkills', () => {
   });
 
   it('steers the bundled submission into the running turn without starting a new one', async () => {
-    ctx = agentWithSkills();
+    ctx = await agentWithSkills();
     ctx.mockNextResponse({ type: 'text', text: 'first reply' });
     ctx.mockNextResponse({ type: 'text', text: 'second reply' });
     const hold = holdFirstStep();
@@ -199,7 +199,7 @@ describe('promptWithSkills', () => {
     catalog.register(childA);
     catalog.register(stubSkill('other'));
     catalog.registerVariants([parentA, parentB, childA, childB, stubSkill('other')], { replace: true });
-    ctx = createTestAgent(skillServices(catalog));
+    ctx = await openTestAgent(skillServices(catalog));
     ctx.mockNextResponse({ type: 'text', text: 'Load child.' }, {
       type: 'function',
       id: 'call_child',
@@ -239,7 +239,7 @@ describe('promptWithSkills', () => {
   it.each([{ steerIfActive: undefined }, { steerIfActive: false }])(
     'queues the bundled submission behind the running turn with steerIfActive $steerIfActive',
     async ({ steerIfActive }) => {
-      ctx = agentWithSkills();
+      ctx = await agentWithSkills();
       ctx.mockNextResponse({ type: 'text', text: 'first done' });
       ctx.mockNextResponse({ type: 'text', text: 'second done' });
       const hold = holdFirstStep();
@@ -284,7 +284,7 @@ describe('promptWithSkills', () => {
       { ...stubSkill('child'), path: '/work/A/child/SKILL.md', dir: '/work/A/child', content: 'child from A', workspaceDir: '/work/A' },
       { ...stubSkill('child'), path: '/work/B/child/SKILL.md', dir: '/work/B/child', content: 'child from B', workspaceDir: '/work/B' },
     ], { replace: true });
-    ctx = createTestAgent(skillServices(catalog));
+    ctx = await openTestAgent(skillServices(catalog));
     ctx.mockNextResponse({ type: 'text', text: 'first done' });
     ctx.mockNextResponse({ type: 'text', text: 'Load child.' }, {
       type: 'function',
@@ -320,7 +320,7 @@ describe('promptWithSkills', () => {
   });
 
   it('launches a new turn when idle even with the steer option', async () => {
-    ctx = agentWithSkills();
+    ctx = await agentWithSkills();
     ctx.mockNextResponse({ type: 'text', text: 'done' });
 
     const launched = await ctx.rpc.promptWithSkills({
@@ -340,7 +340,7 @@ describe('promptWithSkills', () => {
   });
 
   it('rejects the whole submission when any skill is unknown', async () => {
-    ctx = agentWithSkills();
+    ctx = await agentWithSkills();
 
     await expect(
       ctx.rpc.promptWithSkills({
@@ -357,7 +357,7 @@ describe('promptWithSkills', () => {
   });
 
   it('rejects a grouped submission with an empty prompt message', async () => {
-    ctx = agentWithSkills();
+    ctx = await agentWithSkills();
 
     await expect(
       ctx.rpc.promptWithSkills({
@@ -374,7 +374,7 @@ describe('promptWithSkills', () => {
   });
 
   it('rejects a grouped submission without any skills', async () => {
-    ctx = agentWithSkills();
+    ctx = await agentWithSkills();
 
     await expect(
       ctx.rpc.promptWithSkills({
@@ -391,7 +391,7 @@ describe('promptWithSkills', () => {
   });
 
   it('undoes the bundled prompt as a single anchor', async () => {
-    ctx = agentWithSkills();
+    ctx = await agentWithSkills();
     await ctx.restorePersisted();
     ctx.mockNextResponse({ type: 'text', text: 'done' });
     await ctx.rpc.promptWithSkills({
@@ -410,7 +410,7 @@ describe('promptWithSkills', () => {
   });
 
   it('accepts later prompt_id reuse of a bundled prompt id as a pure correlation id', async () => {
-    ctx = agentWithSkills();
+    ctx = await agentWithSkills();
     ctx.mockNextResponse({ type: 'text', text: 'done' });
     const launched = await ctx.rpc.promptWithSkills({
       input: [{ type: 'text', text: 'Review this change.' }],

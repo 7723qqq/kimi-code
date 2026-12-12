@@ -15,7 +15,7 @@ import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle'
 import { ISessionRunGate } from '#/session/sessionActivity/sessionRunGate';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
-import { IAgentToolSelectService } from '#/agent/toolSelect/toolSelect';
+import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
 import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
@@ -129,6 +129,7 @@ describe('core LoopService integration', () => {
 
   beforeEach(async () => {
     ctx = createTestAgent();
+    await ctx.open();
     await ctx.restorePersisted();
   });
 
@@ -142,7 +143,7 @@ describe('core LoopService integration', () => {
 
   it('runs text-only turns without rebinding initialized tools through the real RPC path', async () => {
     const loop = ctx.get(IAgentLoopService);
-    const baseline = ctx.get(IAgentToolSelectService).initialTools();
+    const baseline = ctx.get(IAgentToolActivationService).activeToolDescriptions();
     loop.update({ activeToolNames: [] });
     loop.update({ activeToolNames: ['Read'] });
     ctx.mockNextResponse({ type: 'think', think: 'reasoning' }, { type: 'text', text: 'answer' });
@@ -1082,7 +1083,7 @@ describe('loop settled baseline tools', () => {
       agent.get(IAgentToolRegistryService).register(beta);
       await agent.restorePersisted();
       const loop = agent.get(IAgentLoopService);
-      await loop.start();
+      await loop.ready();
       const parentBaseline = structuredClone(loop.baselineTools());
 
       const childContext = await agent.get(IAgentLifecycleService).create({
@@ -1149,7 +1150,7 @@ describe('loop settled baseline tools', () => {
       agent.get(IAgentToolRegistryService).register(lookupV1);
       await agent.restorePersisted();
       const loop = agent.get(IAgentLoopService);
-      await loop.start();
+      await loop.ready();
       const baseline = structuredClone(loop.baselineTools());
 
       const beforeAnyTurn = await agent.persistedWireRecords();
@@ -1234,7 +1235,7 @@ describe('loop settled baseline tools', () => {
       agent.get(IAgentToolRegistryService).register(echo, { source: 'mcp' });
       await agent.restorePersisted();
       const loop = agent.get(IAgentLoopService);
-      await loop.start();
+      await loop.ready();
       const baseline = structuredClone(loop.baselineTools());
 
       agent.mockNextResponse({ type: 'text', text: 'seed' });

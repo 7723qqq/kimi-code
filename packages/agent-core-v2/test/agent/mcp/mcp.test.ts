@@ -43,7 +43,7 @@ import { type ContentPart, type ToolDescription as KosongTool } from '#human/llm
 
 import { stubLog } from '../../_base/log/stubs';
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
-import { createTestAgent, mcpServices, type TestAgentContext } from '../../harness';
+import { mcpServices, openTestAgent, type TestAgentContext } from '../../harness';
 import { discoverTools, executeTool, fakeMcpClient } from '../../mcpCore/stubs';
 import {
   recordingWireLog,
@@ -1744,9 +1744,9 @@ describe('AgentMcpService + AgentProfileService', () => {
   let manager: FakeMcpManager;
   let profile: IAgentProfileService;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     manager = new FakeMcpManager();
-    ctx = createTestAgent(mcpServices({ manager: manager as unknown as McpConnectionManager }));
+    ctx = await openTestAgent(mcpServices({ manager: manager as unknown as McpConnectionManager }));
     const mcp = ctx.get(IAgentMcpService);
     mcp.list();
     profile = ctx.get(IAgentProfileService);

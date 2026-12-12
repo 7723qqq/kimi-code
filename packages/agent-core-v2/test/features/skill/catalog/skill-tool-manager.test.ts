@@ -18,7 +18,7 @@ import { recordingTelemetry } from '../../../app/telemetry/stubs';
 import { stubToolResultTruncationService } from '../../../agent/toolResultTruncation/stubs';
 import {
   InMemoryWireRecordPersistence,
-  createTestAgent,
+  openTestAgent,
   skillServices,
   telemetryServices,
   wireRecordPersistenceServices,
@@ -63,8 +63,8 @@ describe('ToolManager SkillTool registration', () => {
   let profile: IAgentProfileService;
   let tools: IAgentToolRegistryService;
 
-  beforeEach(() => {
-    ctx = createTestAgent();
+  beforeEach(async () => {
+    ctx = await openTestAgent();
     profile = ctx.get(IAgentProfileService);
     tools = ctx.get(IAgentToolRegistryService);
   });
@@ -93,10 +93,10 @@ describe('ToolManager SkillTool registration with an empty model skill catalog',
   let tools: IAgentToolRegistryService;
   let skills: InMemorySkillCatalog;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     skills = new InMemorySkillCatalog();
     skills.register(makeSkill('private', { disableModelInvocation: true }));
-    ctx = createTestAgent(skillServices(skills));
+    ctx = await openTestAgent(skillServices(skills));
     profile = ctx.get(IAgentProfileService);
     tools = ctx.get(IAgentToolRegistryService);
   });
@@ -125,11 +125,11 @@ describe('ToolManager SkillTool registration with inline skills', () => {
   let tools: IAgentToolRegistryService;
   let skills: InMemorySkillCatalog;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     skills = new InMemorySkillCatalog();
     skills.register(makeSkill('review'));
     skills.register(makeSkill('flow-only', { type: 'flow' }));
-    ctx = createTestAgent(skillServices(skills));
+    ctx = await openTestAgent(skillServices(skills));
     profile = ctx.get(IAgentProfileService);
     tools = ctx.get(IAgentToolRegistryService);
   });
@@ -162,7 +162,7 @@ describe('ToolManager SkillTool registration with a structural catalog', () => {
   let tools: IAgentToolRegistryService;
   let skills: SkillCatalog;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     const skill = makeSkill('review');
     skills = {
       getSkill: (name) => (name === skill.name ? skill : undefined),
@@ -177,7 +177,7 @@ describe('ToolManager SkillTool registration with a structural catalog', () => {
       getSkippedByPolicy: () => [],
       getModelSkillListing: () => '- review: desc for review',
     };
-    ctx = createTestAgent(skillServices(skills));
+    ctx = await openTestAgent(skillServices(skills));
     profile = ctx.get(IAgentProfileService);
     tools = ctx.get(IAgentToolRegistryService);
   });
@@ -256,11 +256,11 @@ describe('ToolManager SkillTool wire behavior', () => {
   let persistence: InMemoryWireRecordPersistence;
   let skills: InMemorySkillCatalog;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     skills = new InMemorySkillCatalog();
     skills.register(makeSkill('review'));
     persistence = new InMemoryWireRecordPersistence();
-    ctx = createTestAgent(skillServices(skills), wireRecordPersistenceServices(persistence));
+    ctx = await openTestAgent(skillServices(skills), wireRecordPersistenceServices(persistence));
     context = ctx.get(IAgentContextMemoryService);
     profile = ctx.get(IAgentProfileService);
     profile.update({ activeToolNames: ['Skill'] });
@@ -558,12 +558,12 @@ describe('ToolManager SkillTool restore behavior', () => {
   let emit: ReturnType<typeof spyOn>;
   let track: ReturnType<typeof spyOn>;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     skills = new InMemorySkillCatalog();
     skills.register(makeSkill('review'));
     const telemetry = recordingTelemetry([]);
     track = spyOn(telemetry, 'track2');
-    ctx = createTestAgent(skillServices(skills), telemetryServices(telemetry));
+    ctx = await openTestAgent(skillServices(skills), telemetryServices(telemetry));
     context = ctx.get(IAgentContextMemoryService);
     const events = ctx.get(IEventBus);
     emit = spyOn(events, 'publish');
@@ -634,7 +634,7 @@ describe('ToolManager SkillTool workspace refresh', () => {
     };
     skills.register(skill);
 
-    ctx = createTestAgent({ cwd: workDir }, skillServices(skills));
+    ctx = await openTestAgent({ cwd: workDir }, skillServices(skills));
     profile = ctx.get(IAgentProfileService);
     tools = ctx.get(IAgentToolRegistryService);
     profile.update({ activeToolNames: ['Skill'] });
