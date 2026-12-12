@@ -332,6 +332,8 @@ export default {
     fsTooLargeAction: 'Read a smaller range or use a different file.',
     fsAlreadyExists: 'Path already exists',
     fsAlreadyExistsAction: 'Choose a different path or remove the existing entry.',
+    fsDirectoryNotFound: 'Directory not found',
+    fsDirectoryNotFoundAction: 'Check the directory path and retry.',
     fsTooManyResults: 'Too many results',
     fsTooManyResultsAction: 'Narrow the search pattern or path.',
     fsGrepTimeout: 'Search timed out',
@@ -952,6 +954,7 @@ export default {
         statusActive: 'active',
         statusPaused: 'paused',
         statusBlocked: 'blocked',
+        statusVerifying: 'verifying…',
         turn_one: '{{count}} turn',
         turn_other: '{{count}} turns',
         task_one: '{{count}} task running',
@@ -1673,7 +1676,7 @@ export default {
         subtitle: 'Update the queued objective.',
         errorEmpty: 'Goal objective cannot be empty.',
         errorTooLong: 'Goal objective cannot exceed {{max}} characters.',
-        footer: 'Enter submit · Shift-Enter/Ctrl-J newline · Esc cancel',
+        footer: 'Enter submit · Tab switch field · Shift-Enter/Ctrl-J newline · Esc cancel',
         previous: '… {{count}} previous',
         more: '… {{count}} more',
       },
@@ -2346,6 +2349,7 @@ export default {
         noDescription: '(no description)',
         loadingOutput: '[loading…]',
         noOutputCaptured: '[no output captured]',
+        outputTitle: 'Task output',
         tooSmall: 'Terminal too small (need ≥ {{minWidth}} × {{minHeight}})',
         relativeTimeJustNow: 'just now',
         relativeTimeMins: '{{minutes}}m ago',
@@ -2471,6 +2475,11 @@ export default {
         'Goal objective is too long (max {{max}} characters). Reference long details by file path.',
       objectiveTooLongLive:
         'Goal objective is too long ({{length}}/{{max}} characters); put long content in a file and reference the file path.',
+      completionCriterionEmpty:
+        'Provide a completion criterion after `--done`, e.g. `/goal Ship feature X --done the test suite passes`.',
+      completionCriterionTooLong:
+        'Completion criterion is too long (max {{max}} characters). Reference long details by file path.',
+      goalQueueCriterionLabel: 'Completion criterion (optional)',
       provideNextObjective:
         'Provide an upcoming goal objective, e.g. `/goal next Ship feature X`, or use `/goal next manage`.',
       failedToInspectGoal: 'Failed to inspect current goal: {{error}}',
@@ -3361,6 +3370,7 @@ export default {
         resumedByAgent: 'Goal resumed by the agent.',
         resumedGeneric: 'Goal resumed',
         blocked: 'Goal blocked',
+        judgeCheckRejected: 'Goal check: not met yet',
       },
       goalFormat: {
         elapsedSeconds: '{{count}}s',
@@ -4099,9 +4109,12 @@ export default {
       goalToolReported: 'Reported goal {{suffix}}',
       goalToolReporting: 'Reporting goal{{suffix}}',
       goalToolCompletionRejected: 'Goal completion rejected',
+      goalJudgeVerifyingCompletion: 'Verifying completion…',
+      goalJudgeVerifyingSubagent: 'Running independent verification…',
       // tui/goal-queue-store.ts
       goalQueueObjectiveEmpty: 'Goal objective cannot be empty',
       goalQueueObjectiveTooLong: 'Goal objective cannot exceed {{max}} characters',
+      goalQueueCriterionTooLong: 'Completion criterion cannot exceed {{max}} characters',
       goalQueueNotFound: 'No queued goal found',
       goalQueueUnexpectedShape: 'Goal queue file has an unexpected shape: {{path}}',
       goalQueueUnsupportedVersion: 'Unsupported goal queue version {{version}} in {{path}}',

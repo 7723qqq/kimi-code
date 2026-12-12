@@ -495,7 +495,8 @@ function onBodyScroll(): void {
   }, 900);
 }
 
-const { state: pluginsState, probeSupport: probePluginSupport } = usePlugins();
+const { state: pluginsState, installedRows: installedPluginRows, probeSupport: probePluginSupport } = usePlugins();
+const pluginUpdateCount = computed(() => installedPluginRows.value.filter((row) => row.updateAvailable).length);
 const remoteControl = useRemoteControl();
 onMounted(() => {
   void probePluginSupport();
@@ -1087,7 +1088,10 @@ defineExpose({ confirmDiscard });
             @click="setTab(tb.id)"
           >
             <Icon :name="tb.icon" size="md" />
-            <span>{{ t(tb.labelKey) }}</span>
+            <span class="tab-label">{{ t(tb.labelKey) }}</span>
+            <Badge v-if="tb.id === 'plugins' && pluginUpdateCount > 0" size="sm" variant="info" class="tab-badge">
+              {{ pluginUpdateCount }}
+            </Badge>
           </button>
         </div>
       </nav>
@@ -2212,6 +2216,13 @@ defineExpose({ confirmDiscard });
   font-weight: var(--weight-ui-strong);
   cursor: pointer;
   transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+}
+.tab-label {
+  flex: 1;
+  min-width: 0;
+}
+.tab-badge {
+  margin-left: auto;
 }
 .tab:hover { background: var(--color-hover); color: var(--color-text-strong); }
 .tab.on { background: var(--color-hover); color: var(--color-text); }

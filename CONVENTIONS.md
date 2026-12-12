@@ -117,12 +117,17 @@ The rules that follow from it:
 Gates (the prose scan, locale gates, and `t()` coverage run in CI's `lint` job; the manual scan and the Zig check do not):
 
 - `bun scripts/check-no-hardcoded-prose.mjs` — prose literals outside `t()` in every UI tree. Shrink-only ledger at `scripts/no-hardcoded-prose-baseline.txt`; a new hardcoded string fails the run, and localizing strings lowers the number (regenerate with `--print-counts`).
-- `bun scripts/check-t-call-coverage.mjs` — every `t()` key exists (across kimi-code, agent-core-v2 + kap-server + klient, vis-web, the VS Code webview, and the `app-i18n` consumers: desktop renderer, `app-components`, `app-ui`, `app-markdown`, `app-composer`; `.tsx` templates and Vue SFCs included), every engine error code has en+zh entries, and no `errorCodes.*` value in `zh` is a copy of its English sentence. Scaffold missing codes with `bun scripts/gen-error-locale-skeleton.mjs`. `check-locale-keys.mjs` and `check-locale-placeholders.cjs` run in the same job for en/zh parity and `{{param}}` consistency; the vue-i18n `{name}`/`|` syntax is covered by the next bullet.
+- `bun scripts/check-t-call-coverage.mjs` — every `t()` key exists (across kimi-code, agent-core-v2 + kap-server + klient, vis-web, the VS Code webview and extension host, and the `app-i18n` consumers: desktop renderer, `app-components`, `app-ui`, `app-markdown`, `app-composer`, `app-client`, `app-core`; `.tsx` templates and Vue SFCs included), every engine error code has en+zh entries, and no `errorCodes.*` value in `zh` is a copy of its English sentence. Scaffold missing codes with `bun scripts/gen-error-locale-skeleton.mjs`. `check-locale-keys.mjs` and `check-locale-placeholders.cjs` run in the same job for en/zh parity and `{{param}}` consistency; the vue-i18n `{name}`/`|` syntax is covered by the next bullet.
 - `bun scripts/check-app-i18n-message-syntax.mjs` — validates the vue-i18n tree in `packages/app-i18n`: `{name}` placeholder parity, malformed braces, and raw `|` outside plural messages. A literal pipe must be escaped as `{'|'}` (as `commands.goal.desc` does); otherwise vue-i18n parses it as a plural separator and the UI shows a fragment.
 - `bun scripts/scan-hardcoded-v2.mjs` — by hand: finds a source literal that already exists in a locale file (the narrower, value-level complement to the prose scan).
 - `./tools/review/zig-out/bin/review --check=text-as-protocol` — cross-layer comparisons against message text; runs in the separate `review` job, not `lint`.
 
 When you add user-visible text: add the key to **both** locales in the same change, prefer a `{{param}}` over string concatenation, and do not add a baseline entry — a new entry is a review decision, and the answer is normally "use `t()`".
+
+Two scope notes the gates cannot express:
+
+- The prose scan's `ROOTS` cover the TUI, VS Code (host and webview), and Vis trees. Desktop renderer and `packages/app-*` Vue SFCs are held by the `t()` coverage gate instead (the prose detector has no Vue-template awareness), and the desktop main/backend trees carry mostly model-facing tool text and protocol strings, which the ledger would only have accepted en masse. Do not widen `ROOTS` without fitting the detector to those shapes first.
+- Electron main-process surfaces that have no renderer twin (application menu, tray, jump list, context menu, diagnostics export) keep one bilingual string table in the main file, selected by runtime locale — that table is their single source. Surfaces whose copy the renderer also renders (failure dialogs, quit/update confirmation) must source the same `app-i18n` trees through the vue-i18n-free `./app` / `./browser` subpaths, never a second hand-written pair.
 
 ### Locale ownership
 

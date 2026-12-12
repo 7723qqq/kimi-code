@@ -439,7 +439,7 @@ export const WIRE_RENDERERS: RendererMap = {
       return {
         main: (
           <span className="truncate text-fg-0">
-            {parts.length === 0 ? <Dim>(no fields)</Dim> : parts.join(' · ')}
+            {parts.length === 0 ? <Dim>{t('wireRenderer.noFields')}</Dim> : parts.join(' · ')}
           </span>
         ),
       };
@@ -866,7 +866,7 @@ export const WIRE_RENDERERS: RendererMap = {
     tone: 'tools',
     label: 'reset',
     headline: () => ({
-      main: <Mono>all tools active</Mono>,
+      main: <Mono>{t('wireRenderer.allToolsActive')}</Mono>,
     }),
   },
 
@@ -908,7 +908,7 @@ export const WIRE_RENDERERS: RendererMap = {
     headline: (r) => ({
       main: (
         <span className="flex items-center gap-2">
-          <Dim>mode →</Dim>
+          <Dim>{t('wireRenderer.modeArrow')}</Dim>
           <Pill tone="approval" variant="soft">
             {r.mode}
           </Pill>
@@ -1819,7 +1819,7 @@ export const WIRE_RENDERERS: RendererMap = {
   'staleGuard.cleared': {
     tone: 'meta',
     label: 'stale✓',
-    headline: () => ({ main: <Dim>stale guard cleared</Dim> }),
+    headline: () => ({ main: <Dim>{t('wireRenderer.staleGuardCleared')}</Dim> }),
   },
 
   'interruptionReminder.recorded': {

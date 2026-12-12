@@ -5,7 +5,6 @@
 # Regenerate with: bun scripts/check-no-hardcoded-prose.mjs --print-counts
 # Lower a number when you localize strings; never raise one for new code.
 
-apps/kimi-code/src/cli/commands.ts  1  702ae94cbb5d
 apps/kimi-code/src/cli/main.ts  3  039a2396a092
 apps/kimi-code/src/cli/prompt-render.ts  1  b5177857ae2b
 apps/kimi-code/src/cli/run-shell.ts  1  1c24a2530e22
@@ -27,15 +26,13 @@ apps/kimi-code/src/cli/version-info.ts  1  34a22c6892eb
 apps/kimi-code/src/constant/region-urls.ts  1  25cc97d7b167
 apps/kimi-code/src/native/bun-assets.ts  1  2d46991e48a2
 apps/kimi-code/src/native/native-assets.ts  12  720eba71a5a3
-apps/kimi-code/src/native/search-worker.ts  1  8113d331bb2e
-apps/kimi-code/src/native/smoke.ts  7  116263136c4d
+apps/kimi-code/src/native/smoke.ts  4  a856faa8c205
 apps/kimi-code/src/native/web-assets.ts  3  3f6db5aa90b7
 apps/kimi-code/src/tui/commands/auth.ts  1  bb8655822004
 apps/kimi-code/src/tui/commands/plugins.ts  9  81007bf0a334
 apps/kimi-code/src/tui/components/dialogs/api-key-input-dialog.ts  1  6001981f8a69
 apps/kimi-code/src/tui/components/dialogs/platform-selector.ts  2  b8f0fee1cfd9
 apps/kimi-code/src/tui/components/dialogs/plugins-selector.ts  7  39ca43d65326
-apps/kimi-code/src/tui/components/dialogs/task-output-viewer.ts  2  01f67d9df515
 apps/kimi-code/src/tui/components/messages/tool-call.ts  6  f6434feaf85b
 apps/kimi-code/src/tui/components/messages/tool-renderers/chip.ts  1  aba3835c3afb
 apps/kimi-code/src/tui/components/messages/tool-renderers/types.ts  1  0b5f14947eb7
@@ -47,7 +44,6 @@ apps/kimi-code/src/tui/controllers/subagent-activity-store.ts  2  6663d7d6b33f
 apps/kimi-code/src/tui/goal-queue-store.ts  2  4164f16fd4bc
 apps/kimi-code/src/tui/reverse-rpc/approval/handler.ts  1  15b75d1ffcb6
 apps/kimi-code/src/tui/reverse-rpc/question/handler.ts  1  3cf4a1cc2e10
-apps/kimi-code/src/tui/utils/cache-hint.ts  2  95ba4a0abdb6
 apps/kimi-code/src/tui/utils/export-markdown.ts  3  67162b5a6928
 apps/kimi-code/src/tui/utils/image-placeholder.ts  1  28909da11603
 apps/kimi-code/src/tui/utils/input-latency.ts  2  d04f2ea61d60
@@ -69,38 +65,29 @@ apps/vscode/src/handlers/config.handler.ts  9  e36a57f6f0f1
 apps/vscode/src/handlers/file.handler.ts  4  c90305863864
 apps/vscode/src/handlers/mcp.handler.ts  1  948984637828
 apps/vscode/src/handlers/session.handler.ts  13  e7bd6cd7b9bf
-apps/vscode/src/handlers/slash-command.ts  30  7174eb6bdea4
 apps/vscode/src/managers/baseline.manager.ts  5  a98d2337a4d2
 apps/vscode/src/migration/legacy-migration.manager.ts  22  3fcdfee6cde3
 apps/vscode/src/runtime/kimi-runtime.ts  2  5c344238010d
 apps/vscode/src/runtime/replay-adapter.ts  2  ebaaea800481
-apps/vscode/src/runtime/session-runtime.ts  16  0054c9f44553
+apps/vscode/src/runtime/session-runtime.ts  6  8e313ba68d32
 apps/vscode/src/runtime/tool-display.ts  4  e6308d42ffcf
 apps/vscode/src/telemetry.ts  1  7f9a72aea5a2
 apps/vscode/src/utils/hook-parts.ts  1  94e591c088a0
 apps/vscode/src/utils/session-context.ts  3  390b17d398ee
 apps/vscode/webview-ui/src/App.tsx  1  f1494235431d
-apps/vscode/webview-ui/src/components/ActionMenu.tsx  1  ed840cfdab77
 apps/vscode/webview-ui/src/components/ApprovalDialog.tsx  1  cac0a575f01f
-apps/vscode/webview-ui/src/components/ChatMessage.tsx  3  71eee0b5bdc3
 apps/vscode/webview-ui/src/components/CompactionCard.tsx  2  436ba3e91254
 apps/vscode/webview-ui/src/components/CopyButton.tsx  1  ed9a05eae947
-apps/vscode/webview-ui/src/components/FileChangesPanel.tsx  2  25ead748c05e
-apps/vscode/webview-ui/src/components/FilePickerMenu.tsx  2  a6cfda22c1f6
-apps/vscode/webview-ui/src/components/Header.tsx  2  0d9a8dc0c263
-apps/vscode/webview-ui/src/components/LoginScreen.tsx  2  0ac26298c59b
-apps/vscode/webview-ui/src/components/MCPServersModal.tsx  6  58b0afd1473d
+apps/vscode/webview-ui/src/components/LoginScreen.tsx  1  357dfb7938ff
+apps/vscode/webview-ui/src/components/MCPServersModal.tsx  1  ec0f84cc9ffe
 apps/vscode/webview-ui/src/components/Markdown.tsx  1  ec0f84cc9ffe
 apps/vscode/webview-ui/src/components/PlanModeButton.tsx  2  e6eb0651aad0
-apps/vscode/webview-ui/src/components/QuestionDialog.tsx  1  5e5f6ac556ad
-apps/vscode/webview-ui/src/components/SessionList.tsx  11  0c955ad06c1b
 apps/vscode/webview-ui/src/components/StreamingConfirmDialog.tsx  1  9d08ebc8456f
 apps/vscode/webview-ui/src/components/ThinkingButton.tsx  3  544d6f9b00f7
 apps/vscode/webview-ui/src/components/ToolRenderers.tsx  4  71e0372e4be2
 apps/vscode/webview-ui/src/components/inputarea/InputArea.tsx  7  adbf5fbeebba
 apps/vscode/webview-ui/src/components/inputarea/hooks/useMediaUpload.ts  3  df191f9c6c7f
 apps/vscode/webview-ui/src/hooks/useAppInit.ts  1  aa02b1bc041c
-apps/vscode/webview-ui/src/hooks/useWelcomeHint.tsx  16  42a84501405f
 apps/vscode/webview-ui/src/lib/media-utils.ts  3  100f9c480185
 apps/vscode/webview-ui/src/services/bridge.ts  1  0c57408fdece
 apps/vscode/webview-ui/src/services/recommended-mcp.ts  2  35f57007f165

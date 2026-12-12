@@ -103,6 +103,7 @@ export default {
     close: '关闭',
     none: '（无）',
     empty: '（空）',
+    crashedWhileRendering: 'vis 渲染崩溃',
   },
   tabs: {
     wire: '连线',
@@ -345,6 +346,9 @@ export default {
     towerExited: '塔模式已退出',
     goalCleared: '目标已清除',
     noFields: '（无字段）',
+    allToolsActive: '全部工具已启用',
+    modeArrow: '模式 →',
+    staleGuardCleared: '陈旧防护已清除',
     noChange: '（无变更）',
     latest: '（最新）',
     error: '错误',

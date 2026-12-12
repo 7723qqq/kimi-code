@@ -10,6 +10,7 @@ import {
   DialogTitle,
   DialogFooter,
 } from '@/components/ui/dialog';
+import { t } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { bridge } from '@/services';
 import { useSettingsStore, useChatStore } from '@/stores';
@@ -74,14 +75,14 @@ export function WorkDirModal() {
     <Dialog open={workDirModalOpen} onOpenChange={setWorkDirModalOpen}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Select Working Directory</DialogTitle>
+          <DialogTitle>{t('workDir.title')}</DialogTitle>
         </DialogHeader>
 
         <div className="space-y-1 max-h-64 overflow-y-auto -mx-1 px-1">
           {isPending ? (
-            <div className="px-3 py-8 text-center text-xs text-muted-foreground">Loading…</div>
+            <div className="px-3 py-8 text-center text-xs text-muted-foreground">{t('common.loading')}</div>
           ) : isError ? (
-            <div className="px-3 py-8 text-center text-xs text-destructive">Failed to load working directories</div>
+            <div className="px-3 py-8 text-center text-xs text-destructive">{t('workDir.loadFailed')}</div>
           ) : (
             workDirs.map((dir) => (
             <button
@@ -104,7 +105,7 @@ export function WorkDirModal() {
               <span className="flex-1 truncate">{displayPath(dir)}</span>
               {isSelected(dir) && <IconCheck className="size-4 text-blue-500 shrink-0" />}
               {dir === workspaceRoot && (
-                <span className="text-xs text-muted-foreground">(root)</span>
+                <span className="text-xs text-muted-foreground">{t('workDir.root')}</span>
               )}
             </button>
             ))
@@ -122,7 +123,7 @@ export function WorkDirModal() {
               disabled={loading}
             >
               <IconFolderOpen className="size-4 mr-1.5" />
-              Browse...
+              {t('workDir.browse')}
             </Button>
             {currentWorkDir && (
               <Button
@@ -134,12 +135,12 @@ export function WorkDirModal() {
                 disabled={loading}
               >
                 <IconHome className="size-4 mr-1.5" />
-                Reset
+                {t('workDir.reset')}
               </Button>
             )}
           </div>
           <Button variant="ghost" size="sm" onClick={() => setWorkDirModalOpen(false)}>
-            Cancel
+            {t('common.cancel')}
           </Button>
         </DialogFooter>
       </DialogContent>

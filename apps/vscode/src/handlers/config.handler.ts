@@ -15,6 +15,7 @@ import type {
 } from '../../shared/legacy-sdk';
 import type { ExtensionConfig, SessionConfig } from '../../shared/types';
 import { VSCodeSettings } from '../config/vscode-settings';
+import { t } from '../i18n';
 import type { Handler } from './types';
 
 const SLASH_COMMANDS: SlashCommandInfo[] = [
@@ -89,7 +90,11 @@ const getModels: Handler<void, WebviewKimiConfig> = async (_, ctx) => {
 };
 
 const getSlashCommands: Handler<void, SlashCommandInfo[]> = async (_, ctx) => {
-  if (!ctx.workDir) return SLASH_COMMANDS;
+  const commands: SlashCommandInfo[] = [
+    ...SLASH_COMMANDS,
+    { name: 'goal', aliases: [], description: t('slashCommands.goal') },
+  ];
+  if (!ctx.workDir) return commands;
   try {
     const skills = await ctx.harness.listWorkspaceSkills(ctx.workDir);
     const skillNames = new Set<string>();
@@ -107,10 +112,10 @@ const getSlashCommands: Handler<void, SlashCommandInfo[]> = async (_, ctx) => {
         aliases: [],
         description: skill.description ?? '',
       }));
-    return [...SLASH_COMMANDS, ...skillCommands];
+    return [...commands, ...skillCommands];
   } catch (error) {
     ctx.logError('Unable to list workspace skills', error);
-    return SLASH_COMMANDS;
+    return commands;
   }
 };
 

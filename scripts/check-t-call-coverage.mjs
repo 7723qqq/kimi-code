@@ -45,6 +45,8 @@ const SOURCES = [
       'packages/app-ui/src',
       'packages/app-markdown/src',
       'packages/app-composer/src',
+      'packages/app-client/src',
+      'packages/app-core/src',
     ],
   },
   // The developer-facing tools each own a locale tree that this check did not
@@ -59,6 +61,11 @@ const SOURCES = [
     name: 'vscode-webview',
     localeFile: 'apps/vscode/webview-ui/src/i18n/locales/en.ts',
     sourceDirs: ['apps/vscode/webview-ui/src'],
+  },
+  {
+    name: 'vscode-host',
+    localeFile: 'apps/vscode/src/i18n/locales/en.ts',
+    sourceDirs: ['apps/vscode/src'],
   },
 ];
 

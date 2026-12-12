@@ -1,4 +1,4 @@
-import { IconPlus, IconChevronDown, IconInfoCircle } from '@tabler/icons-react';
+import { IconPlus, IconChevronDown, IconInfoCircle, IconRefresh } from '@tabler/icons-react';
 import { useState } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -22,7 +22,7 @@ export function Header() {
   const [showSessionList, setShowSessionList] = useState(false);
   const [showSessionInfo, setShowSessionInfo] = useState(false);
   const [showConfirmNew, setShowConfirmNew] = useState(false);
-  const { startNewConversation, sessionId, messages, isStreaming } = useChatStore();
+  const { startNewConversation, sessionId, messages, isStreaming, goalJudge } = useChatStore();
 
   const handleNewSession = async () => {
     if (isStreaming) {
@@ -57,6 +57,20 @@ export function Header() {
             <IconInfoCircle className="size-3.5 hidden @max-[500px]:block" />
           </Button>
         )}
+        {goalJudge?.phase === 'started' && (
+          <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+            <IconRefresh className="size-3.5 animate-spin" />
+            <span className="hidden @max-[500px]:hidden">{t('header.goalVerifying')}</span>
+          </span>
+        )}
+        {goalJudge?.phase === 'completed' && (
+          <span
+            className="text-[11px] text-amber-500 hidden @max-[500px]:hidden"
+            title={goalJudge.reason}
+          >
+            {t('header.goalJudgeRejected')}
+          </span>
+        )}
         <ChatStatus />
         <Popover open={showSessionList} onOpenChange={setShowSessionList}>
           <PopoverTrigger asChild>
@@ -83,15 +97,13 @@ export function Header() {
       <Dialog open={showSessionInfo} onOpenChange={setShowSessionInfo}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle className="text-sm">Session Details</DialogTitle>
-            <DialogDescription className="text-xs">
-              Details for this conversation.
-            </DialogDescription>
+            <DialogTitle className="text-sm">{t('header.sessionDetails')}</DialogTitle>
+            <DialogDescription className="text-xs">{t('header.sessionDetailsHint')}</DialogDescription>
           </DialogHeader>
           <div className="space-y-3 py-2">
             <div>
               <div className="text-[10px] text-muted-foreground uppercase tracking-wider mb-1">
-                Session ID
+                {t('header.sessionId')}
               </div>
               <code className="text-xs font-mono text-foreground break-all select-all">
                 {sessionId}
@@ -112,8 +124,8 @@ export function Header() {
         open={showConfirmNew}
         onOpenChange={(open) => !open && setShowConfirmNew(false)}
         title={t('header.startNewConversation')}
-        description="The current conversation is still generating a response. Starting a new one will truncate the output. Are you sure you want to continue?"
-        confirmLabel="New Conversation"
+        description={t('header.startNewBody')}
+        confirmLabel={t('header.newConversationAction')}
         onConfirm={() => {
           void doStartNewSession();
         }}

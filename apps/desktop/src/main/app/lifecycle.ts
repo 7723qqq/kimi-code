@@ -58,8 +58,19 @@ function openDeepLinkSession(sessionId: string): void {
   sendLaunchAction({ action: 'open-session', sessionId });
 }
 
+function openDeepLinkSettings(tab: string): void {
+  sendLaunchAction({ action: 'open-settings', tab });
+}
+
 function routeDeepLink(url: string): void {
-  handleDeepLink(url, showMainWindow, notifyDeepLinkAuth, openDeepLinkWorkspace, openDeepLinkSession);
+  handleDeepLink(
+    url,
+    showMainWindow,
+    notifyDeepLinkAuth,
+    openDeepLinkWorkspace,
+    openDeepLinkSession,
+    openDeepLinkSettings,
+  );
 }
 
 function handleSecondInstanceArgv(argv: readonly string[]): void {

@@ -103,6 +103,7 @@ export default {
     close: 'close',
     none: '(none)',
     empty: '(empty)',
+    crashedWhileRendering: 'vis crashed while rendering',
   },
   tabs: {
     wire: 'Wire',
@@ -345,6 +346,9 @@ export default {
     towerExited: 'tower mode exited',
     goalCleared: 'goal cleared',
     noFields: '(no fields)',
+    allToolsActive: 'all tools active',
+    modeArrow: 'mode →',
+    staleGuardCleared: 'stale guard cleared',
     noChange: '(no change)',
     latest: '(latest)',
     error: 'error',
