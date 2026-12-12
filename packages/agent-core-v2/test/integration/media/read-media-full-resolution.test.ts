@@ -7,8 +7,8 @@ import { Jimp } from 'jimp';
 
 import { READ_IMAGE_BYTE_BUDGET } from '#/agent/media/image-compress';
 import {
-  createTestAgent,
   homeDirServices,
+  openTestAgent,
   permissionModeServices,
   type TestAgentContext,
 } from '../../harness';
@@ -84,7 +84,7 @@ test('gives the model an image above the read byte budget at native resolution w
   homeDirs.push(homeDir);
   const model = await startFakeModel();
   models.push(model);
-  const agent = createTestAgent(homeDirServices(homeDir), permissionModeServices('yolo'), {
+  const agent = await openTestAgent(homeDirServices(homeDir), permissionModeServices('yolo'), {
     model: { baseUrl: model.baseUrl, apiKey: 'test-key', model: 'testkit-model' },
   });
   agents.push(agent);

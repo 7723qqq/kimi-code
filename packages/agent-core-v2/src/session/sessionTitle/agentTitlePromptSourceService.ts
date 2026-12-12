@@ -162,6 +162,6 @@ registerScopedService(
   LifecycleScope.Agent,
   IAgentTitlePromptSource,
   AgentTitlePromptSourceService,
-  ScopeActivation.OnDemand,
+  ScopeActivation.OnScopeCreated,
   'sessionTitle',
 );

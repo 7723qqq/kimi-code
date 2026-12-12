@@ -47,6 +47,7 @@ import {
   appService,
   createTestAgent,
   InMemoryWireRecordPersistence,
+  openTestAgent,
   type TestAgentContext,
 } from '../../harness';
 import { stubLog } from '../../_base/log/stubs';
@@ -169,7 +170,7 @@ describe('managed policy delivery (instructions, hooks, mcp)', () => {
     const model = await startFakeModel();
     models.push(model);
     const agent = track(
-      createTestAgent(
+      await openTestAgent(
         { model: modelOptions(model) },
         appService(IManagedPolicyService, managed),
       ),
@@ -237,7 +238,7 @@ describe('managed policy delivery (instructions, hooks, mcp)', () => {
     const model = await startFakeModel();
     models.push(model);
     const first = track(
-      createTestAgent(
+      await openTestAgent(
         { persistence, model: modelOptions(model) },
         appService(IManagedPolicyService, managed),
       ),
@@ -290,7 +291,7 @@ describe('managed policy delivery (instructions, hooks, mcp)', () => {
     const model = await startFakeModel();
     models.push(model);
     const first = track(
-      createTestAgent(
+      await openTestAgent(
         { persistence, model: modelOptions(model) },
         appService(IManagedPolicyService, managed),
       ),

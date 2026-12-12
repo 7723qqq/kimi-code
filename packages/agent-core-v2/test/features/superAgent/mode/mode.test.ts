@@ -27,8 +27,6 @@ import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionToolPolicy } from '#/session/sessionToolPolicy/sessionToolPolicy';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 
-type RestoreHook = (ctx: unknown, next: () => Promise<void>) => Promise<void>;
-
 describe('AgentSuperAgentModeService', () => {
   const toolNamesById = new Map<unknown, string>(
     SUPERAGENT_MODE_TOOL_CONTRIBUTIONS.map((tool) => [tool.id, tool.name]),
@@ -55,7 +53,7 @@ describe('AgentSuperAgentModeService', () => {
   let reminderNotifications: Array<{ readonly content: string; readonly variant: string }>;
   let allowed: readonly string[];
   let sessionAllowed: readonly string[];
-  let restoreHooks: RestoreHook[];
+  let restoreTasks: Array<() => void | Promise<void>>;
 
   beforeEach(() => {
     disposables = new DisposableStore();
@@ -79,7 +77,7 @@ describe('AgentSuperAgentModeService', () => {
     reminderNotifications = [];
     allowed = [];
     sessionAllowed = [];
-    restoreHooks = [];
+    restoreTasks = [];
 
     ix.stub(IEventDispatcher, {
       dispatch: (event: { readonly type: string }) => {
@@ -88,17 +86,13 @@ describe('AgentSuperAgentModeService', () => {
         if (event.type === 'superagent_mode.exit') stateValues.set('superagentMode', false);
         return Promise.resolve();
       },
-      hooks: {
-        onDidRestore: {
-          register: (_id: string, hook: RestoreHook) => {
-            restoreHooks.push(hook);
-            return {
-              dispose: () => {
-                restoreHooks = restoreHooks.filter((entry) => entry !== hook);
-              },
-            };
+      afterRestore: (_id: string, task: () => void | Promise<void>) => {
+        restoreTasks.push(task);
+        return {
+          dispose: () => {
+            restoreTasks = restoreTasks.filter((entry) => entry !== task);
           },
-        },
+        };
       },
     } as unknown as IEventDispatcher);
     ix.stub(IAgentStateService, {
@@ -222,9 +216,9 @@ describe('AgentSuperAgentModeService', () => {
   });
 
   async function runRestoreHooks(): Promise<void> {
-    const hook = restoreHooks[0];
-    if (hook === undefined) throw new Error('no restore hook registered');
-    await hook({}, () => Promise.resolve());
+    const task = restoreTasks[0];
+    if (task === undefined) throw new Error('no restore task registered');
+    await task();
   }
 
   it('refuses every entry that cannot be honored', async () => {

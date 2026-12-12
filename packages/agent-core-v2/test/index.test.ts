@@ -14,13 +14,16 @@ import { TurnStepRetrying } from '#/agent/loop/turnEvents';
 import { TokenCountingMeasured } from '#/agent/tokenCounting/tokenCountingOps';
 import { type Event2Class } from '#/app/event/event2';
 import { ToolsUpdateStore } from '#/features/todo/todoOps';
+import { getAgentProfileContributions } from '#/app/agentProfileCatalog/contribution';
 import {
   WIRE_PROTOCOL_VERSION,
   WIRE_MIN_READER_VERSION,
   EVENT2_REGISTRY,
+  AgentGoalJudgeService,
   IAgentContextMemoryService,
   IAgentGoalJudgeService,
   IAgentGoalService,
+  IFlagService,
   IProgressTrackerService,
   type ContextMessage,
   type WireRecord,
@@ -544,7 +547,9 @@ describe('AgentRecords persistence metadata', () => {
   });
 
   it('wires the goal judge, whose registration only runs when index.ts imports it', () => {
-    expect(ctx.get(IAgentGoalJudgeService)).toBeDefined();
+    expect(ctx.get(IAgentGoalJudgeService)).toBeInstanceOf(AgentGoalJudgeService);
+    expect(getAgentProfileContributions().some((p) => p.name === 'goal-verifier')).toBe(true);
+    expect(ctx.get(IFlagService).enabled('goal_subagent_verifier')).toBe(true);
   });
 
   it('restores forked records as fork boundaries that clear copied goals', async () => {

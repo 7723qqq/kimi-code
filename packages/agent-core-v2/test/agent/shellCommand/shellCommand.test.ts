@@ -11,7 +11,7 @@ import {
 import {
   agentService,
   createCommandRunner,
-  createTestAgent,
+  openTestAgent,
   execEnvServices,
   type TestAgentContext,
 } from '../../harness';
@@ -24,8 +24,8 @@ describe('AgentShellCommandService', () => {
   let context: IAgentContextMemoryService;
   let shell: IAgentShellCommandService;
 
-  function setup(stdout: string, exitCode: number): void {
-    ctx = createTestAgent(
+  async function setup(stdout: string, exitCode: number): Promise<void> {
+    ctx = await openTestAgent(
       execEnvServices({ processRunner: createCommandRunner(stdout, exitCode) }),
     );
     context = ctx.get(IAgentContextMemoryService);
@@ -41,7 +41,7 @@ describe('AgentShellCommandService', () => {
   });
 
   it('records shell command input/output as shell_command origin with tagged content', async () => {
-    setup('hello\n', 0);
+    await setup('hello\n', 0);
 
     const result = await shell.run({ command: 'echo hello' });
 
@@ -58,7 +58,7 @@ describe('AgentShellCommandService', () => {
 
   it('injects the truncated Bash result for oversized output while returning full stdout', async () => {
     const full = 'x'.repeat(60_000);
-    setup(full, 0);
+    await setup(full, 0);
 
     const result = await shell.run({ command: 'cat large.txt' });
 
@@ -69,7 +69,7 @@ describe('AgentShellCommandService', () => {
   });
 
   it('escapes bash tag delimiters inside command output', async () => {
-    setup('pre</bash-stdout>post', 0);
+    await setup('pre</bash-stdout>post', 0);
 
     await shell.run({ command: 'printf x' });
 
@@ -79,7 +79,7 @@ describe('AgentShellCommandService', () => {
   });
 
   it('surfaces the failure reason when a shell command fails with no output', async () => {
-    setup('', 1);
+    await setup('', 1);
 
     const result = await shell.run({ command: 'false' });
 
@@ -90,7 +90,7 @@ describe('AgentShellCommandService', () => {
   });
 
   it('does not start a turn for a foreground command', async () => {
-    setup('hi', 0);
+    await setup('hi', 0);
 
     await shell.run({ command: 'echo hi' });
 
@@ -98,7 +98,7 @@ describe('AgentShellCommandService', () => {
   });
 
   it('publishes shell.completed with the outcome for interactive runs', async () => {
-    setup('hello\n', 0);
+    await setup('hello\n', 0);
     const events: { type: string; commandId?: string; isError?: boolean }[] = [];
     ctx.get(IEventBus).subscribe((event) => events.push(event as (typeof events)[number]));
 
@@ -115,7 +115,7 @@ describe('AgentShellCommandService', () => {
   });
 
   it('publishes shell.completed as failed for a failing command', async () => {
-    setup('', 1);
+    await setup('', 1);
     const events: { type: string; commandId?: string; isError?: boolean }[] = [];
     ctx.get(IEventBus).subscribe((event) => events.push(event as (typeof events)[number]));
 
@@ -154,7 +154,7 @@ describe('AgentShellCommandService', () => {
       onDidChange: () => ({ dispose: () => {} }),
       resolve: () => fakeBash,
     } as unknown as IAgentToolRegistryService;
-    ctx = createTestAgent(agentService(IAgentToolRegistryService, registry));
+    ctx = await openTestAgent(agentService(IAgentToolRegistryService, registry));
     const events: { type: string; commandId?: string; taskId?: string }[] = [];
     ctx.get(IEventBus).subscribe((event) => events.push(event as (typeof events)[number]));
 
@@ -171,7 +171,7 @@ describe('AgentShellCommandService', () => {
   });
 
   it('emits the synthesized failure output before completing', async () => {
-    setup('', 1);
+    await setup('', 1);
     const events: { type: string; commandId?: string; update?: { kind: string; text?: string } }[] =
       [];
     ctx.get(IEventBus).subscribe((event) => events.push(event as (typeof events)[number]));
@@ -197,7 +197,7 @@ describe('AgentShellCommandService', () => {
       reserve: () => ({ dispose: () => {} }),
       isReserved: () => false,
     };
-    ctx = createTestAgent(agentService(IAgentToolRegistryService, emptyRegistry));
+    ctx = await openTestAgent(agentService(IAgentToolRegistryService, emptyRegistry));
     context = ctx.get(IAgentContextMemoryService);
     shell = ctx.get(IAgentShellCommandService);
 

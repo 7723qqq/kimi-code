@@ -519,6 +519,7 @@ function stepEndSealMeta(
 
 export function foldSettle(state: readonly ContextMessage[]): readonly ContextMessage[] {
   const bound = boundOf(state, false);
+  bound.sink.setMutable(false);
   bound.fold.settle(undefined);
   return bind(bound, bound.sink.current());
 }

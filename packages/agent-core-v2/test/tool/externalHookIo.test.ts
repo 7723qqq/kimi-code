@@ -10,9 +10,9 @@ import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProce
 
 import { makeHookRunner } from '../features/externalHooks/runner-stub';
 import {
-  createTestAgent,
   execEnvServices,
   externalHookServices,
+  openTestAgent,
   type TestAgentContext,
 } from '../harness';
 import { createFakeProcessRunner } from '../tools/fixtures/fake-exec';
@@ -90,7 +90,7 @@ describe('external hook tool I/O rewriting', () => {
         }),
       },
     ]);
-    const ctx = createTestAgent(
+    const ctx = await openTestAgent(
       execEnvServices({ processRunner: recordingCommandRunner('rewritten-args', spawned) }),
       externalHookServices(hookEngine),
     );
@@ -113,7 +113,7 @@ describe('external hook tool I/O rewriting', () => {
         command: hookJsonCommand({ hookSpecificOutput: { updatedInput: 'not-an-object' } }),
       },
     ]);
-    const ctx = createTestAgent(
+    const ctx = await openTestAgent(
       execEnvServices({ processRunner: recordingCommandRunner('unreachable', spawned) }),
       externalHookServices(hookEngine),
     );
@@ -139,7 +139,7 @@ describe('external hook tool I/O rewriting', () => {
         }),
       },
     ]);
-    const ctx = createTestAgent(
+    const ctx = await openTestAgent(
       execEnvServices({
         processRunner: recordingCommandRunner('original-kept-output', spawned),
       }),
@@ -165,7 +165,7 @@ describe('external hook tool I/O rewriting', () => {
         }),
       },
     ]);
-    const ctx = createTestAgent(
+    const ctx = await openTestAgent(
       execEnvServices({
         processRunner: recordingCommandRunner('original-output-text', spawned),
       }),

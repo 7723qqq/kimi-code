@@ -174,6 +174,54 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
     return configured;
   };
   const hasPending = () => pending.length > 0;
+  const notifyImpl = (note: LoopNotify | UserMessage = {}): LoopSubmitResult | LoopNotifyHandle => {
+    if ('role' in note) {
+      const turn = startTurn();
+      const attributes = loopUserAttributes(note);
+      const id = attributes.promptId ?? 'p';
+      const message: ContextMessage = {
+        ...note,
+        toolCalls: [],
+        id: attributes.promptId,
+        origin: attributes.origin as PromptOrigin | undefined,
+      } as unknown as ContextMessage;
+      pending.push({ kind: 'message', message });
+      handles.set(id, {
+        id,
+        userMessageId: id,
+        createdAt: '',
+        state: 'running',
+        message,
+        launched: Promise.resolve(turn),
+        completion: new Promise(() => {}),
+      });
+      return { id };
+    }
+    const entry: PendingEntry = {
+      kind:
+        note.bypassMaxSteps === true
+          ? 'handoff'
+          : note.message !== undefined
+            ? 'message'
+            : 'continuation',
+      message: note.message,
+      onConsume: note.onConsume,
+    };
+    pending.push(entry);
+    let dropped = false;
+    return {
+      get dropped() {
+        return dropped;
+      },
+      drop: () => {
+        if (dropped) return;
+        dropped = true;
+        const index = pending.indexOf(entry);
+        if (index >= 0) pending.splice(index, 1);
+        note.onDrop?.();
+      },
+    };
+  };
   const stub = {
     _serviceBrand: undefined,
     requester: {} as never,
@@ -234,54 +282,12 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
       return { id };
     }) as IAgentLoopService['submit'],
     steer: async () => {},
-    notify: ((note: LoopNotify | UserMessage = {}): LoopSubmitResult | LoopNotifyHandle => {
-      if ('role' in note) {
-        const turn = startTurn();
-        const attributes = loopUserAttributes(note);
-        const id = attributes.promptId ?? 'p';
-        const message: ContextMessage = {
-          ...note,
-          toolCalls: [],
-          id: attributes.promptId,
-          origin: attributes.origin as PromptOrigin | undefined,
-        } as unknown as ContextMessage;
-        pending.push({ kind: 'message', message });
-        handles.set(id, {
-          id,
-          userMessageId: id,
-          createdAt: '',
-          state: 'running',
-          message,
-          launched: Promise.resolve(turn),
-          completion: new Promise(() => {}),
-        });
-        return { id };
-      }
-      const entry: PendingEntry = {
-        kind:
-          note.bypassMaxSteps === true
-            ? 'handoff'
-            : note.message !== undefined
-              ? 'message'
-              : 'continuation',
-        message: note.message,
-        onConsume: note.onConsume,
-      };
-      pending.push(entry);
-      let dropped = false;
-      return {
-        get dropped() {
-          return dropped;
-        },
-        drop: () => {
-          if (dropped) return;
-          dropped = true;
-          const index = pending.indexOf(entry);
-          if (index >= 0) pending.splice(index, 1);
-          note.onDrop?.();
-        },
-      };
-    }) as IAgentLoopService['notify'],
+    notify: notifyImpl as IAgentLoopService['notify'],
+    sendNow: ((input: LoopNotify | UserMessage | readonly string[]) => {
+      if (Array.isArray(input)) return Promise.resolve();
+      return notifyImpl(input as LoopNotify | UserMessage);
+    }) as IAgentLoopService['sendNow'],
+    sendNowQueued: () => {},
     snapshot() {
       return {
         state: active !== undefined ? 'running' : 'idle',

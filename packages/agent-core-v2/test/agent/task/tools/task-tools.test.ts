@@ -1012,6 +1012,27 @@ describe('WaitForTool', () => {
     });
   });
 
+  it('tells active goal runs to prefer WaitFor over ending the turn on timeout', async () => {
+    const tasks = new FakeTaskService();
+    tasks.add(processTask({ taskId: 'bash-goal9', description: 'long build' }));
+
+    const result = await executeTool(
+      new WaitForTool(
+        tasks,
+        recordingTelemetry([]),
+        stubFlag(true),
+        stubGoal('active'),
+        agentScope(),
+        systemHostTimers,
+      ),
+      context('wait_goal_timeout', { timeout: 10, task_id: 'bash-goal9' }),
+    );
+    const output = outputString(result);
+
+    expect(output).toContain('wait_status: timed_out');
+    expect(output).toContain('call WaitFor again instead of ending the turn');
+  });
+
   it('propagates an abort of the execution signal and tracks the aborted outcome', async () => {
     const tasks = new FakeTaskService();
     tasks.add(processTask({ taskId: 'bash-abort01' }));

@@ -50,7 +50,7 @@ import {
   stubToolExecutorEvents,
   type ToolExecutorEventStubs,
 } from '../../agent/toolExecutor/stubs';
-import { createTestAgent, homeDirServices } from '../../harness';
+import { openTestAgent, homeDirServices } from '../../harness';
 import { createFakeHostFs } from '../../tools/fixtures/fake-exec';
 import {
   registerTestAgentWire,
@@ -607,7 +607,7 @@ describe('file history through real scripted turns', () => {
     const home = await mkdtemp(join(tmpdir(), 'file-history-home-'));
     const file = join(dir, 'notes.txt');
     await writeFile(file, 'alpha\nbeta\n');
-    const ctx = createTestAgent(homeDirServices(home));
+    const ctx = await openTestAgent(homeDirServices(home));
     try {
       await ctx.rpc.setPermission({ mode: 'yolo' });
 
@@ -675,7 +675,7 @@ describe('file history through real scripted turns', () => {
   it('records a Write-created file as added with its real content', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'file-history-e2e-'));
     const file = join(dir, 'fresh.txt');
-    const ctx = createTestAgent();
+    const ctx = await openTestAgent();
     try {
       await ctx.rpc.setPermission({ mode: 'yolo' });
 

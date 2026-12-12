@@ -52,6 +52,7 @@ function permissionMode(mode: IAgentPermissionModeService['mode']): IAgentPermis
   return {
     _serviceBrand: undefined,
     mode,
+    applyStartupDefault: () => {},
     setMode: () => {},
     setModeAndBroadcast: () => {},
     onDidChangeMode: () => ({ dispose: () => {} }),

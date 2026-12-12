@@ -113,7 +113,7 @@ registerAgentProfile({
   name: 'agent',
   description: 'Default agent',
   tools: AGENT_TOOLS,
-  subagents: ['coder', 'explore', 'plan', 'draft-reviewer', 'spec-verifier'],
+  subagents: ['coder', 'explore', 'plan', 'draft-reviewer', 'spec-verifier', 'goal-verifier'],
   renderSystemPrompt: (context) =>
     renderSystemPromptResult('', context, { skillActive: skillActiveFor(AGENT_TOOLS) }),
 });

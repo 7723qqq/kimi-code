@@ -97,11 +97,7 @@ function makeRun(options: {
       events.push(event);
       return Promise.resolve();
     },
-    hooks: {
-      onDidRestore: {
-        register: () => ({ dispose: () => {} }),
-      },
-    },
+    afterRestore: () => ({ dispose: () => {} }),
   } as unknown as IEventDispatcher;
   const handlers = new Map<string, (event: unknown) => void>();
   const eventBus = {

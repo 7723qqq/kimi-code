@@ -41,7 +41,20 @@ export const helloWorldModeConfigSchema = z.union([
 ]);
 export type HelloWorldModeConfig = z.infer<typeof helloWorldModeConfigSchema>;
 
-export const sessionAgentConfigSchema = z.object({
+function refineGoalCriterionPair(
+  value: { readonly goal_objective?: string; readonly goal_completion_criterion?: string },
+  ctx: z.RefinementCtx,
+): void {
+  if (value.goal_completion_criterion !== undefined && value.goal_objective === undefined) {
+    ctx.addIssue({
+      code: 'custom',
+      message: 'goal_completion_criterion requires goal_objective',
+      path: ['goal_completion_criterion'],
+    });
+  }
+}
+
+const sessionAgentConfigObjectSchema = z.object({
   model: z.string(),
   thinking: promptThinkingSchema.optional(),
   permission_mode: promptPermissionModeSchema.optional(),
@@ -52,11 +65,17 @@ export const sessionAgentConfigSchema = z.object({
   tower_mode: z.boolean().optional(),
   tower_base: z.string().min(1).optional(),
   goal_objective: z.string().optional(),
+  goal_completion_criterion: z.string().optional(),
   goal_control: z.enum(['pause', 'resume', 'cancel']).optional(),
 });
+
+export const sessionAgentConfigSchema =
+  sessionAgentConfigObjectSchema.superRefine(refineGoalCriterionPair);
 export type SessionAgentConfig = z.infer<typeof sessionAgentConfigSchema>;
 
-export const sessionAgentConfigPartialSchema = sessionAgentConfigSchema.partial();
+export const sessionAgentConfigPartialSchema = sessionAgentConfigObjectSchema
+  .partial()
+  .superRefine(refineGoalCriterionPair);
 export type SessionAgentConfigPartial = z.infer<typeof sessionAgentConfigPartialSchema>;
 
 export const permissionRuleMatcherSchema = z.object({
