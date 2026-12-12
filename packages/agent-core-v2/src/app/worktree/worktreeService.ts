@@ -1154,4 +1154,4 @@ function isTransientRemovalError(error: unknown, folder: string): boolean {
   return (code !== undefined && TRANSIENT_REMOVAL_ERRORS.has(code)) || (path !== undefined && sameDir(path, folder));
 }
 
-registerScopedService(LifecycleScope.App, IWorktreeService, WorktreeService, ScopeActivation.OnDemand, 'worktree');
+registerScopedService(LifecycleScope.App, IWorktreeService, WorktreeService, ScopeActivation.OnScopeCreated, 'worktree');

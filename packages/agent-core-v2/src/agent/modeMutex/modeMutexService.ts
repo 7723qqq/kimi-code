@@ -135,6 +135,12 @@ export class AgentModeMutexService extends Disposable implements IAgentModeMutex
     return active;
   }
 
+  beforeTowerEnter(): Promise<void> {
+    this.evictConflictsOf('tower');
+    this.pauseActiveGoal('Paused after tower mode entered');
+    return Promise.resolve();
+  }
+
   switchTo(target: ExclusiveReviewMode): Promise<void> {
     const run = this.transitionChain.then(() => this.runSwitchTo(target));
     this.transitionChain = run.catch(() => {});

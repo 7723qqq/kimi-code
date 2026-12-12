@@ -1,6 +1,6 @@
 import { isAbsolute, join, resolve } from 'node:path';
 
-import { IInstantiationService } from '#/_base/di/instantiation';
+import { IInstantiationService, ref, type LiveRef } from '#/_base/di/instantiation';
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { Disposable, toDisposable } from '#/_base/di/lifecycle';
 import { ScopeActivation, registerScopedService, type ISessionScopeHandle } from '#/_base/di/scope';
@@ -10,6 +10,7 @@ import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory'
 import { IAgentLoopService, type LoopNotifyHandle } from '#/agent/loop/loop';
 import { TurnStarted } from '#/agent/loop/turnEvents';
 import { TurnEnded } from '#/agent/loop/turnOps';
+import { IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';
 import { IAgentProfileService } from '#/agent/profile/profile';
 import { PromptSubmitted } from '#/agent/prompt/promptEvents';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -22,6 +23,7 @@ import { denyToolExecution } from '#/agent/toolExecutor/beforeToolExecuteEvent';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolRegistryService, type ToolRegistration } from '#/agent/toolRegistry/toolRegistry';
+import { IAgentToolSelectService, SELECT_TOOLS_TOOL_NAME } from '#/agent/toolSelect/toolSelect';
 import { AgentStatusUpdated } from '#/agent/usage/usageEvents';
 import { IBashParserService } from '#/app/bashParser/bashParser';
 import { IConfigService } from '#/app/config/config';
@@ -133,16 +135,20 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     @ISessionWorkspaceContext private readonly workspaceCtx: ISessionWorkspaceContext | undefined,
     @IInstantiationService private readonly instantiation: IInstantiationService,
     @IAgentToolRegistryService private readonly toolRegistry: IAgentToolRegistryService,
+    @IAgentToolSelectService private readonly toolSelect: IAgentToolSelectService | undefined,
+    @ref(IAgentModeMutexService) private readonly modeMutex: LiveRef<IAgentModeMutexService>,
   ) {
     super();
     this.agentState.contributeState(towerKey);
     this.agentState.contributeState(towerOwnerKey);
     this._register(
-      this.dispatcher.hooks.onDidRestore.register('tower', async (_ctx, next) => {
+      this.dispatcher.afterRestore('tower', async () => {
         await this.reconcileForeignTower();
         this.restoreTowerTools();
+        if (this.isActive) {
+          await this.modeMutex.current?.beforeTowerEnter();
+        }
         this.reconcileTowerProjection();
-        await next();
       }),
     );
     if (featureManager !== undefined) {
@@ -156,6 +162,14 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
       this._register(
         config.onDidChangeConfiguration(() => {
           this.reconcileTowerProjection();
+          this.syncTowerToolsDisclosure();
+        }),
+      );
+    }
+    if (this.profile.onDidDispatchChange !== undefined) {
+      this._register(
+        this.profile.onDidDispatchChange(() => {
+          this.syncTowerToolsDisclosure();
         }),
       );
     }
@@ -967,14 +981,33 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
   }
 
   private readonly towerToolRegistrations = new Map<string, ToolRegistration>();
+  private registeredDisclosure: 'deferred' | 'inline' | undefined;
+
+  private towerToolDisclosure(): 'deferred' | 'inline' {
+    if (this.toolSelect === undefined) return 'deferred';
+    const policyAllowsSelect =
+      this.toolPolicy.isToolActiveForDisclosure?.(SELECT_TOOLS_TOOL_NAME, 'builtin') ?? true;
+    return this.toolSelect.enabled() && policyAllowsSelect ? 'deferred' : 'inline';
+  }
+
+  private syncTowerToolsDisclosure(): void {
+    if (!this.isActive || this.towerToolRegistrations.size === 0) return;
+    if (this.registeredDisclosure === this.towerToolDisclosure()) return;
+    this.registerTowerTools();
+  }
 
   private registerTowerTools(): void {
     if (this.agentCtx.agentId !== 'main') return;
+    const disclosure = this.towerToolDisclosure();
+    if (this.towerToolRegistrations.size > 0 && this.registeredDisclosure !== disclosure) {
+      this.unregisterTowerTools();
+    }
+    this.registeredDisclosure = disclosure;
     this.instantiation.invokeFunction((accessor) => {
       for (const tool of TOWER_MODE_TOOL_CONTRIBUTIONS) {
         if (this.towerToolRegistrations.has(tool.name)) continue;
         const registration = this.toolRegistry.register(accessor.get(tool.id), {
-          disclosure: 'deferred',
+          disclosure,
         });
         this.towerToolRegistrations.set(tool.name, registration);
       }
@@ -984,6 +1017,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
   private unregisterTowerTools(): void {
     for (const registration of this.towerToolRegistrations.values()) registration.dispose();
     this.towerToolRegistrations.clear();
+    this.registeredDisclosure = undefined;
   }
 
   private lastPublished: boolean | undefined;

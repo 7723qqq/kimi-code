@@ -8156,7 +8156,7 @@
     "packages/agent-core-v2/src/features/tower/tools/init/initTool.ts": 1,
     "packages/agent-core-v2/src/features/tower/tools/teardown/teardownTool.ts": 1,
     "packages/agent-core-v2/src/features/tower/towerOps.ts": 1,
-    "packages/agent-core-v2/src/features/tower/towerService.ts": 11,
+    "packages/agent-core-v2/src/features/tower/towerService.ts": 10,
     "packages/agent-core-v2/src/human/agent/wait-for.ts": 1,
     "packages/agent-core-v2/src/human/credentials/credentials.ts": 1,
     "packages/agent-core-v2/src/human/llm/media/cache.ts": 4,

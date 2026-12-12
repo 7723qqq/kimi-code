@@ -1791,7 +1791,7 @@ export class AgentTestContext {
     if (log instanceof PersistenceAppendLogStore) log.recordRestore(records);
     await log.rewrite(scopeContext.scope(), AGENT_WIRE_RECORD_KEY, records);
     await this.wire.open();
-    const loop = this.context as unknown as IAgentLoopService & { resetLoop(): Promise<void> };
+    const loop = this.get(IAgentLoopService) as IAgentLoopService & { resetLoop(): Promise<void> };
     const configured = loop.data();
     this.persistedRestored = this.dispatcher.restore().then(async () => {
       if (configured.modelAlias !== undefined && loop.data().modelAlias === undefined) {

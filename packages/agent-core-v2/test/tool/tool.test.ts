@@ -65,7 +65,6 @@ import {
   type AgentSwarmToolInput,
 } from '#/features/swarm/tools/agent-swarm/agent-swarm';
 import { TOWER_WORKER_PROFILE } from '#/features/tower/tower';
-import { createHooks } from '#/hooks';
 import { IModelCatalog, type Model } from '#/llm-adapter/model/catalog';
 import { type IHostProcess } from '#/os/interface/hostProcess';
 import { IHostProcessService } from '#/os/interface/hostProcess';
@@ -437,7 +436,6 @@ function createAgentLifecycleStub(options: AgentLifecycleStubOptions = {}): Agen
         if (serviceId === IWireService) {
           return {
             _serviceBrand: undefined,
-            hooks: createHooks(['onDidRestore']),
             dispatch: () => {},
             replay: async () => {},
             flush: async () => {},
@@ -450,7 +448,7 @@ function createAgentLifecycleStub(options: AgentLifecycleStubOptions = {}): Agen
         if (serviceId === IEventDispatcher) {
           return {
             _serviceBrand: undefined,
-            hooks: createHooks(['onDidRestore']),
+            afterRestore: () => noopDisposable(),
             dispatch: (event: Event2) => {
               publishedEvents.push(event);
               return Promise.resolve();

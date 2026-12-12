@@ -309,6 +309,7 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
       createdHandle = handle;
       const container = containerRef!;
       const loop = handle.accessor.get(IAgentLoopService);
+      handle.accessor.get(IAgentProfileService);
       const scopeHandle: IAgentScopeHandle = {
         id: agentId,
         kind: LifecycleScope.Agent,

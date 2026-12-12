@@ -26,7 +26,7 @@ export class GoalFeature extends Feature {
       IGoalDeadlineScheduler,
       GoalDeadlineSchedulerService,
       {
-        activation: ScopeActivation.OnDemand,
+        activation: ScopeActivation.OnScopeCreated,
       },
     );
     this.contributeTool(ICreateGoalTool, CreateGoalTool, {

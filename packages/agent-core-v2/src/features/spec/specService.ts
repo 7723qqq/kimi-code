@@ -107,12 +107,15 @@ export class AgentSpecService extends Service implements IAgentSpecService {
       'Spec mode is active. You may only write inside the current spec directory. ' +
       'Call ExitSpecMode to exit spec mode before editing other files.';
 
-    this._register(
-      this.dispatcher.hooks.onDidRestore.register('spec', async (_ctx, next) => {
-        this.restoreTelemetryMode();
-        await next();
-      }),
-    );
+    if (this.dispatcher.restorePhase === 'ready') {
+      this.restoreTelemetryMode();
+    } else {
+      this._register(
+        this.dispatcher.afterRestore('spec', () => {
+          this.restoreTelemetryMode();
+        }),
+      );
+    }
     this._register(
       eventBus.subscribe(ContextUndone, () => {
         this.cancelRun('undo');

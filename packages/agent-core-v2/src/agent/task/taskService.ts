@@ -298,12 +298,11 @@ export class AgentTaskService extends Disposable implements IAgentTaskService {
       }),
     );
     this._register(
-      this.dispatcher.hooks.onDidRestore.register('task', async (_ctx, next) => {
+      this.dispatcher.afterRestore('task.history', async () => {
         for (const key of this.states.get(taskNotificationDeliveryKey)) {
           this.deliveredNotificationKeys.add(key);
         }
         await this.restoreAfterReplay();
-        await next();
         await this.flushRestoredTaskNotifications();
       }),
     );

@@ -22,7 +22,6 @@ import { TaskStarted, TaskTerminatedNotice } from '#/agent/task/taskOps';
 import type { Event2, Event2Class } from '#/app/event/event2';
 import { IEventBus } from '#/app/event/eventBus';
 import { LifecycleScope } from '#/app/scopes';
-import { OrderedHookSlot } from '#/hooks';
 import { interactions } from '#/human/interaction/facade';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import {
@@ -67,7 +66,7 @@ class FakeAgentHandle {
   readonly kind = LifecycleScope.Agent;
   readonly bus = new FakeBus();
   readonly state = new AgentStateService();
-  readonly restoreSlot = new OrderedHookSlot<Record<string, never>>();
+  readonly afterRestoreTasks: Array<() => void | Promise<void>> = [];
   loopState: 'idle' | 'running' = 'idle';
   activeTasks: string[] = [];
   compactingValue: unknown = null;
@@ -79,7 +78,14 @@ class FakeAgentHandle {
     this.accessor = {
       get: (token: unknown) => {
         if (token === IEventBus) return this.bus;
-        if (token === IEventDispatcher) return { hooks: { onDidRestore: this.restoreSlot } };
+        if (token === IEventDispatcher) {
+          return {
+            afterRestore: (_id: string, task: () => void | Promise<void>) => {
+              this.afterRestoreTasks.push(task);
+              return { dispose: () => {} };
+            },
+          };
+        }
         if (token === IAgentLoopService) {
           return { snapshot: () => ({ state: this.loopState }) };
         }
@@ -146,7 +152,7 @@ class FakeAgentHandle {
   }
 
   async runRestore(): Promise<void> {
-    await this.restoreSlot.run({});
+    for (const task of this.afterRestoreTasks) await task();
   }
 
   dispose(): void {}

@@ -496,6 +496,20 @@ describe('AgentModeMutexService', () => {
     expect(goalPause).not.toHaveBeenCalled();
   });
 
+  it('restore path: beforeTowerEnter pauses the goal and evicts conflicting modes when tower is active', async () => {
+    towerActive = true;
+    swarmActive = true;
+    goalStatus = 'active';
+    state.set(planKey, { active: true, id: 'plan_1' });
+
+    await mutex.beforeTowerEnter();
+
+    expect(planExit).toHaveBeenCalledTimes(1);
+    expect(swarmExit).toHaveBeenCalledTimes(1);
+    expect(goalPause).toHaveBeenCalledTimes(1);
+    expect(towerExit).not.toHaveBeenCalled();
+  });
+
   it('goal activation exits an active tower mode with the mode-mutex reason', () => {
     towerActive = true;
     publish(

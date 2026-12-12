@@ -125,6 +125,7 @@ function makeEnterSpecModeTool(ix: TestInstantiationService): EnterSpecModeTool 
     _serviceBrand: undefined,
     activeMode: () => null,
     activeModes: () => [],
+    beforeTowerEnter: async () => {},
     switchTo: async (target) => {
       if (target === 'spec') await ix.get(IAgentSpecService).enter(SPEC_ID);
     },

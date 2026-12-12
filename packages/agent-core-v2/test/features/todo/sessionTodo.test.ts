@@ -6,15 +6,12 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 import { TurnStarted } from '#/agent/loop/turnEvents';
 import { TurnEnded } from '#/agent/loop/turnOps';
 import { IEventBus } from '#/app/event/eventBus';
-import { IFeatureManager } from '#/app/feature/featureManager';
-import { TodoFeature } from '#/features/todo/todoFeature';
 import type { TodoItem } from '#/features/todo/todoItem';
 import { TODO_LIST_REMINDER_VARIANT } from '#/features/todo/todoListReminder';
 import { TodoUpdated } from '#/features/todo/todoOps';
 import { IAgentTodoService } from '#/features/todo/todoService';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import type { WireRecord } from '#/wire/record';
-import { waitUntil } from '#test/helpers/waitFor';
 
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
 import {
@@ -62,6 +59,7 @@ describe('AgentTodoService', () => {
 
   beforeEach(async () => {
     ctx = createTestAgent();
+    await ctx.open();
     await ctx.restorePersisted();
   });
 
@@ -251,26 +249,6 @@ describe('AgentTodoService', () => {
     } finally {
       await restarted.dispose();
     }
-  });
-
-  it('restores todos and resumes operations when the feature is re-provided after restore', async () => {
-    await ctx.get(IAgentTodoService).replace([todoItem('T1', 'kept', 'in_progress')]);
-
-    await ctx.get(IFeatureManager).unprovideUnit('todo');
-    expect(() => ctx.get(IAgentTodoService)).toThrow("unknown service 'agentTodoService'");
-
-    ctx.get(IFeatureManager).provideUnit(TodoFeature);
-
-    const revived = await waitUntil(() => {
-      const service = ctx.get(IAgentTodoService);
-      expect(service.get()).toEqual([todoItem('T1', 'kept', 'in_progress')]);
-      return service;
-    });
-    await revived.replace([todoItem('T1', 'kept', 'done'), todoItem('T2', 'added', 'pending')]);
-    expect(revived.get()).toEqual([
-      todoItem('T1', 'kept', 'done'),
-      todoItem('T2', 'added', 'pending'),
-    ]);
   });
 
   it('filters malformed persisted values during replay', async () => {

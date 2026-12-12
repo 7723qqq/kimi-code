@@ -77,12 +77,15 @@ export class AgentSpecRunService extends Service implements IAgentSpecRunService
       }),
     );
     this._register(new SpecRunInjection(reminder, this.spec, context, this.agentState));
-    this._register(
-      this.dispatcher.hooks.onDidRestore.register('spec-run', async (_ctx, next) => {
-        await next();
-        this.recover();
-      }),
-    );
+    if (this.dispatcher.restorePhase === 'ready') {
+      this.recover();
+    } else {
+      this._register(
+        this.dispatcher.afterRestore('spec-run', () => {
+          this.recover();
+        }),
+      );
+    }
     this._register(
       eventBus.subscribe(Forked, () => {
         const state = this.agentState.get(specRunKey);

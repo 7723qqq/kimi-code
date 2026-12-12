@@ -90,12 +90,13 @@ export class AgentMcpService extends Service implements IAgentMcpService {
         }
       }),
     );
-    this._register(
-      this.dispatcher.hooks.onDidRestore.register('mcp', async (_ctx, next) => {
-        await this.flushPendingDiscoveries();
-        await next();
-      }),
-    );
+    if (this.dispatcher.restorePhase === 'ready') {
+      queueMicrotask(() => {
+        void this.flushPendingDiscoveries().catch(onUnexpectedError);
+      });
+    } else {
+      this._register(this.dispatcher.afterRestore('mcp', () => this.flushPendingDiscoveries()));
+    }
   }
 
   private get mcpToolsByServer(): Map<string, string[]> {

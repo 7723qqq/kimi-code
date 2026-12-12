@@ -174,18 +174,26 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     super();
     this.register();
     this.configure({});
-    this._register(
-      this.dispatcher.hooks.onDidRestore.register('profile', async (_ctx, next) => {
-        const replacement =
-          this.modelAlias === undefined
-            ? undefined
-            : this.discovery.retiredModelReplacement(this.modelAlias);
-        if (replacement !== undefined) await this.setModel(replacement).catch(() => {});
-        this.syncTelemetryModelContext(this.modelAlias);
-        await this.refreshBoundSubagentAllowlistInternal();
-        await next();
-      }),
-    );
+    const restoreProfile = async () => {
+      const replacement =
+        this.modelAlias === undefined
+          ? undefined
+          : this.discovery.retiredModelReplacement(this.modelAlias);
+      if (replacement !== undefined) await this.setModel(replacement).catch(() => {
+        return;
+      });
+      this.syncTelemetryModelContext(this.modelAlias);
+      await this.refreshBoundSubagentAllowlistInternal();
+    };
+    if (this.dispatcher.restorePhase === 'ready') {
+      queueMicrotask(() => {
+        void restoreProfile().catch((error: unknown) => {
+          this.log.error('profile restore task failed', { error });
+        });
+      });
+    } else {
+      this._register(this.dispatcher.afterRestore('profile', restoreProfile));
+    }
     this._register(
       this.catalog.onDidChange(() => {
         void this.refreshBoundSubagentAllowlistInternal().catch(() => {});

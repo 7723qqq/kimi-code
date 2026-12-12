@@ -121,7 +121,7 @@ export abstract class AgentActorService<State> extends Disposable {
       actor.send(event);
       await Promise.all(readiness);
     };
-    let restoreHook: IDisposable | undefined;
+    let restoreTask: IDisposable | undefined;
     if (this.dispatcher.restorePhase === 'ready') {
       queueMicrotask(() => {
         void (async () => {
@@ -144,16 +144,13 @@ export abstract class AgentActorService<State> extends Disposable {
       if (participant !== undefined) {
         attachment = this.dispatcher.attach(participant);
       }
-      restoreHook = this.dispatcher.hooks.onDidRestore.register(options.id, async (_ctx, next) => {
-        await sendRestore();
-        await next();
-      });
+      restoreTask = this.dispatcher.afterRestore(options.id, sendRestore);
     }
     this._register(
       toDisposable(() => {
         disposed = true;
         attachment?.dispose();
-        restoreHook?.dispose();
+        restoreTask?.dispose();
         subscription.unsubscribe();
         actor.stop();
       }),
