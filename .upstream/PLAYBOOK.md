@@ -153,6 +153,7 @@
 | 上游 #4876 的反馈预览显示 session 文件列表并把 request_id 写进 feedback info | fork 的 `FeedbackSessionPreview` 没有 requestId；TUI 用 `PreviewChoicePickerComponent` + en/zh 文案 | 预览 UI 已接；request_id 仍 blocked，文案里不得声称包含 request ID |
 | 上游 #4995 文档说 Stop 在回合结束前触发 | fork 的 Stop 在回合完成后触发，并带 `response_text`、`transcript_path`、`stop_hook_active` | `docs/en|zh/customization/hooks.md` 的 Stop 行按 fork 语义写 |
 | 上游 #6034 的单 replica 重放（ReplayBatch + `withLegacyUndoCheckpoints`） | fork state key 在注册点组合 `expandedStateFolds(key)` 与 wrapper：append 锚点检查点与 TurnPrompt 检查点并存、custom `onUndo` 截断保留；`drainCounts` 每 cascade 清零（基线行为）；todo 靠 `onDidReplay` 单发 | `eventDispatcher.test` late-undoable 用例锁定三层同在；改 dispatcher 注册点时禁单独用任一层，禁丢 `drainCounts` 清零 |
+| 上游 #6085 的 ctor 一次构造 + `beforeStart` 屏障 + `seedProfile` | fork 无 core `acquireGate`，以 service 层 `released` 闸门 + pending 队列复刻屏障，`drainPendingToLoop` 在 quiescence 中早退保 mid-compaction 延迟提交；`seedProfile` 无 `actor.act`，以 open/idle 同步守卫等价；compaction 捕获过滤尾部空 loadable 快照注入（持久化保留、compaction 后 rearm）；`agentLifecycle` 在 `rosterAdopt` 后 seal+open 保 in-flight handle 同步可见性 | `loop.test`/`fullCompaction.test`/`forkParity.test` 锁定；改 submit/drain 或 latch 时序时禁绕过 quiescence 早退，禁摘除 loadable 注入持久化 |
 
 ## 每条的落地顺序
 

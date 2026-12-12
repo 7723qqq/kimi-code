@@ -396,3 +396,24 @@ packages/agent-core-v2/test/features/tokenCounting/agent/tokenCounting.test.ts
 # Upstream #6034 added a fixed-waits baseline this fork never carried;
 # the fork has no fixed-wait lint baseline file.
 scripts/checks/baselines/fixed-waits.json
+
+# Upstream #6085 moved toolSelect under features/; the fork deliberately
+# keeps it at agent/toolSelect/ (plus agent/loop/toolSelectPolicy.ts).
+packages/agent-core-v2/src/features/toolSelect/toolSelect.ts
+packages/agent-core-v2/src/features/toolSelect/toolSelectPolicy.ts
+packages/agent-core-v2/src/features/toolSelect/toolSelectService.ts
+packages/agent-core-v2/test/features/toolSelect/toolSelect.e2e.test.ts
+packages/agent-core-v2/test/features/toolSelect/toolSelectService.test.ts
+
+# Upstream #6085 harness testkit.ts has no fork counterpart; the fork
+# equivalents are openTestAgent/open() and the testkitModel config branch.
+packages/agent-core-v2/test/harness/testkit.ts
+
+# Upstream #6085 randomSequences runner has no fork counterpart; randomized
+# conversation coverage lives in the fork scenario suites.
+packages/agent-core-v2/test/integration/conversation/randomSequences/runner.ts
+
+# Upstream #6085 desktop browser main-process tests; this fork has no
+# browser test harness at this path.
+apps/desktop/tests/main/browser/browser-agent-tool.test.ts
+apps/desktop/tests/main/browser/browser-dialog-reminder.test.ts
