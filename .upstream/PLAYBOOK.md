@@ -152,6 +152,7 @@
 | 上游 #5870 的 app-components 测试用 `test/helpers/dom.ts` + vitest/jsdom | fork 的 `kimi.vitestSuites` 控制 vitest leg；组件从 `@moonshot-ai/app-components` 包根导入 `formatDuration` 会把 markstream/katex 拉进测试 | 新组件测试加入 `kimi.vitestSuites`；`ThinkingBlock.vue` 从 `@moonshot-ai/app-core/lib` 导入，避免自包 barrel |
 | 上游 #4876 的反馈预览显示 session 文件列表并把 request_id 写进 feedback info | fork 的 `FeedbackSessionPreview` 没有 requestId；TUI 用 `PreviewChoicePickerComponent` + en/zh 文案 | 预览 UI 已接；request_id 仍 blocked，文案里不得声称包含 request ID |
 | 上游 #4995 文档说 Stop 在回合结束前触发 | fork 的 Stop 在回合完成后触发，并带 `response_text`、`transcript_path`、`stop_hook_active` | `docs/en|zh/customization/hooks.md` 的 Stop 行按 fork 语义写 |
+| 上游 #6034 的单 replica 重放（ReplayBatch + `withLegacyUndoCheckpoints`） | fork state key 在注册点组合 `expandedStateFolds(key)` 与 wrapper：append 锚点检查点与 TurnPrompt 检查点并存、custom `onUndo` 截断保留；`drainCounts` 每 cascade 清零（基线行为）；todo 靠 `onDidReplay` 单发 | `eventDispatcher.test` late-undoable 用例锁定三层同在；改 dispatcher 注册点时禁单独用任一层，禁丢 `drainCounts` 清零 |
 
 ## 每条的落地顺序
 

@@ -383,3 +383,16 @@ packages/app-ui/src/icons/kimi/git-fork-off.svg
 # tests/e2e harness, and the scenarios are the equivalent coverage.
 tests/e2e/feature-map/features/engine.json
 tests/e2e/feature-map/features/kap.json
+
+# Upstream #6034 added undoAnchor.ts; the fork anchor helpers live in
+# conversationTime.ts (isUndoAnchorOrigin) and turnUndo.ts
+# (isUndoAnchorTurnPrompt/isValidUndoCount), which the kap fold imports.
+packages/agent-core-v2/src/agent/undo/undoAnchor.ts
+
+# Upstream #6034 moved the tokenCounting agent tests under features/;
+# the fork suite lives at test/agent/tokenCounting/ and covers the same cases.
+packages/agent-core-v2/test/features/tokenCounting/agent/tokenCounting.test.ts
+
+# Upstream #6034 added a fixed-waits baseline this fork never carried;
+# the fork has no fixed-wait lint baseline file.
+scripts/checks/baselines/fixed-waits.json
