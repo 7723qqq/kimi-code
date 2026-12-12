@@ -42,10 +42,12 @@ import {
   projectPullDetail,
   projectPullFile,
   projectRelease,
+  projectRepoDetail,
   projectRepoSearch,
+  projectTreeListing,
+  projectUser,
   projectWorkflowJob,
   projectWorkflowRun,
-  projectTreeListing,
   shapeArray,
   shapeObject,
   shapeSearch,
@@ -59,7 +61,7 @@ const page = z.number().int().min(1).optional().describe('Page number (1-based).
 
 export interface GitHubToolDeps {
   readonly config: IConfigService;
-  readonly fetchImpl: FetchLike;
+  readonly fetchImpl?: FetchLike;
 }
 
 export abstract class GitHubToolBase implements IGitHubTool {
@@ -110,10 +112,13 @@ export abstract class GitHubToolBase implements IGitHubTool {
       settings.mirror ?? '',
       String(settings.fallback),
       settings.domains.join(','),
+      settings.mirrorHosts.join(','),
     ].join('|');
     const cached = this.routedCache;
     if (cached !== undefined && cached.key === key) return cached.impl;
-    const impl = createGitHubFetch(settings);
+    const impl = createGitHubFetch(settings, {
+      fetchImpl: (input, init) => globalThis.fetch(input, init),
+    });
     this.routedCache = { key, impl };
     return impl;
   }
@@ -145,9 +150,10 @@ export abstract class GitHubToolBase implements IGitHubTool {
       const detailLimit = res.status >= 500 ? 2000 : 400;
       const detail = res.body ? `\n${res.body.slice(0, detailLimit)}` : '';
       const status = res.status > 0 ? ` (status ${String(res.status)})` : '';
+      const resetNote = res.rateReset !== undefined ? ` (rate limit resets at ${res.rateReset})` : '';
       return {
         isError: true,
-        output: `${res.error ?? 'GitHub request failed'}${status}${detail}`,
+        output: `${res.error ?? 'GitHub request failed'}${status}${resetNote}${detail}`,
       };
     }
     const builder = new ToolOutputAccumulator();
@@ -171,7 +177,6 @@ export function makeGitHubToolCtor<Input extends z.ZodTypeAny>(
     constructor(@IConfigService config: IConfigService) {
       super(spec, {
         config,
-        fetchImpl: globalThis.fetch.bind(globalThis),
       });
     }
   }
@@ -179,6 +184,17 @@ export function makeGitHubToolCtor<Input extends z.ZodTypeAny>(
 }
 
 const repoBase = (a: { owner: string; repo: string }): string => `${a.owner}/${a.repo}`;
+const repoPath = (a: { owner: string; repo: string }): string =>
+  `/repos/${encodeURIComponent(a.owner)}/${encodeURIComponent(a.repo)}`;
+const encodePathSegments = (value: string): string => {
+  const stripped = value.replace(/^\/+/, '');
+  if (stripped.length === 0) return '';
+  return stripped.split('/').map(encodeURIComponent).join('/');
+};
+const normalizeRefPath = (value: string): string =>
+  encodePathSegments(value.replace(/^\/+/, '').replace(/^refs\//, ''));
+const normalizeBranchName = (value: string): string =>
+  value.replace(/^\/+/, '').replace(/^refs\/heads\//, '');
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
@@ -187,7 +203,7 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
     description: 'Get metadata for a repository (description, default branch, stars, visibility).',
     schema: z.object({ owner, repo }),
     method: 'GET',
-    path: (a) => `/repos/${a.owner}/${a.repo}`,
+    path: (a) => repoPath(a),
     subject: repoBase,
   },
   {
@@ -195,7 +211,7 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
     description: 'List branches in a repository.',
     schema: z.object({ owner, repo, perPage, page }),
     method: 'GET',
-    path: (a) => `/repos/${a.owner}/${a.repo}/branches`,
+    path: (a) => `${repoPath(a)}/branches`,
     query: (a) => ({ per_page: a.perPage, page: a.page }),
     subject: repoBase,
   },
@@ -211,7 +227,7 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
       page,
     }),
     method: 'GET',
-    path: (a) => `/repos/${a.owner}/${a.repo}/commits`,
+    path: (a) => `${repoPath(a)}/commits`,
     query: (a) => ({ sha: a.sha, path: a.path, per_page: a.perPage, page: a.page }),
     subject: repoBase,
   },
@@ -224,17 +240,20 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
       ref: z.string().min(1).describe('Commit SHA, branch, or tag.'),
     }),
     method: 'GET',
-    path: (a) => `/repos/${a.owner}/${a.repo}/commits/${a.ref}`,
+    path: (a) => `${repoPath(a)}/commits/${encodeURIComponent(a.ref)}`,
     subject: repoBase,
   },
   {
     name: 'GitHubGetFileContents',
     description:
-      'Get a file or directory listing. File content is returned base64-encoded in the `content` field.',
+      'Get a file or directory listing. Text files are returned decoded to UTF-8 (truncated to `maxChars`); binary files return metadata only.',
     schema: z.object({
       owner,
       repo,
-      path: z.string().min(1).describe('Path to the file or directory in the repo.'),
+      path: z
+        .string()
+        .default('')
+        .describe('Path to the file or directory in the repo (empty or `/` for repository root).'),
       ref: z
         .string()
         .optional()
@@ -248,7 +267,10 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
         .describe('Maximum characters of decoded text to return (default 40000).'),
     }),
     method: 'GET',
-    path: (a) => `/repos/${a.owner}/${a.repo}/contents/${a.path}`,
+    path: (a) => {
+      const encoded = encodePathSegments(a.path);
+      return encoded.length > 0 ? `${repoPath(a)}/contents/${encoded}` : `${repoPath(a)}/contents`;
+    },
     query: (a) => ({ ref: a.ref }),
     subject: repoBase,
   },
@@ -269,7 +291,7 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
         .describe('Blob SHA of the file being replaced (required when updating).'),
     }),
     method: 'PUT',
-    path: (a) => `/repos/${a.owner}/${a.repo}/contents/${a.path}`,
+    path: (a) => `${repoPath(a)}/contents/${encodePathSegments(a.path)}`,
     body: (a) => ({
       message: a.message,
       content: Buffer.from(a.content, 'utf8').toString('base64'),
@@ -293,7 +315,7 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
         .describe('Ref name relative to `refs/`, e.g. `heads/main` or `tags/v1`.'),
     }),
     method: 'GET',
-    path: (a) => `/repos/${a.owner}/${a.repo}/git/ref/${a.ref}`,
+    path: (a) => `${repoPath(a)}/git/ref/${normalizeRefPath(a.ref)}`,
     subject: repoBase,
   },
   {
@@ -333,7 +355,7 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
         .describe('Tree entries to write.'),
     }),
     method: 'POST',
-    path: (a) => `/repos/${a.owner}/${a.repo}/git/trees`,
+    path: (a) => `${repoPath(a)}/git/trees`,
     body: (a) => ({ base_tree: a.baseTree, tree: a.tree }),
     mutating: true,
     subject: repoBase,
@@ -349,7 +371,7 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
       parents: z.array(z.string()).min(1).describe('Parent commit SHAs (one for a normal commit).'),
     }),
     method: 'POST',
-    path: (a) => `/repos/${a.owner}/${a.repo}/git/commits`,
+    path: (a) => `${repoPath(a)}/git/commits`,
     body: (a) => ({ message: a.message, tree: a.tree, parents: a.parents }),
     mutating: true,
     subject: repoBase,
@@ -366,7 +388,7 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
       force: z.boolean().optional().describe('Overwrite the ref even when not a fast-forward.'),
     }),
     method: 'PATCH',
-    path: (a) => `/repos/${a.owner}/${a.repo}/git/refs/${a.ref}`,
+    path: (a) => `${repoPath(a)}/git/refs/${normalizeRefPath(a.ref)}`,
     body: (a) => ({ sha: a.sha, force: a.force }),
     mutating: true,
     subject: repoBase,
@@ -381,8 +403,8 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
       sha: z.string().min(1).describe('Commit SHA the new branch points to.'),
     }),
     method: 'POST',
-    path: (a) => `/repos/${a.owner}/${a.repo}/git/refs`,
-    body: (a) => ({ ref: `refs/heads/${a.branch}`, sha: a.sha }),
+    path: (a) => `${repoPath(a)}/git/refs`,
+    body: (a) => ({ ref: `refs/heads/${normalizeBranchName(a.branch)}`, sha: a.sha }),
     mutating: true,
     subject: repoBase,
   },
@@ -400,7 +422,7 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
       page,
     }),
     method: 'GET',
-    path: (a) => `/repos/${a.owner}/${a.repo}/issues`,
+    path: (a) => `${repoPath(a)}/issues`,
     query: (a) => ({ state: a.state, labels: a.labels, per_page: a.perPage, page: a.page }),
     subject: repoBase,
   },
@@ -409,7 +431,7 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
     description: 'Get a single issue by number.',
     schema: z.object({ owner, repo, issueNumber: z.number().int().describe('Issue number.') }),
     method: 'GET',
-    path: (a) => `/repos/${a.owner}/${a.repo}/issues/${String(a.issueNumber)}`,
+    path: (a) => `${repoPath(a)}/issues/${String(a.issueNumber)}`,
     subject: repoBase,
   },
   {
@@ -424,7 +446,7 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
       assignees: z.array(z.string()).optional().describe('User logins to assign.'),
     }),
     method: 'POST',
-    path: (a) => `/repos/${a.owner}/${a.repo}/issues`,
+    path: (a) => `${repoPath(a)}/issues`,
     body: (a) => ({ title: a.title, body: a.body, labels: a.labels, assignees: a.assignees }),
     mutating: true,
     subject: repoBase,
@@ -443,7 +465,7 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
       assignees: z.array(z.string()).optional(),
     }),
     method: 'PATCH',
-    path: (a) => `/repos/${a.owner}/${a.repo}/issues/${String(a.issueNumber)}`,
+    path: (a) => `${repoPath(a)}/issues/${String(a.issueNumber)}`,
     body: (a) => ({
       title: a.title,
       body: a.body,
@@ -464,7 +486,7 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
       body: z.string().min(1).describe('Comment body (Markdown).'),
     }),
     method: 'POST',
-    path: (a) => `/repos/${a.owner}/${a.repo}/issues/${String(a.issueNumber)}/comments`,
+    path: (a) => `${repoPath(a)}/issues/${String(a.issueNumber)}/comments`,
     body: (a) => ({ body: a.body }),
     mutating: true,
     subject: repoBase,
@@ -480,7 +502,7 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
       page,
     }),
     method: 'GET',
-    path: (a) => `/repos/${a.owner}/${a.repo}/issues/${String(a.issueNumber)}/comments`,
+    path: (a) => `${repoPath(a)}/issues/${String(a.issueNumber)}/comments`,
     query: (a) => ({ per_page: a.perPage, page: a.page }),
     subject: repoBase,
   },
@@ -498,7 +520,7 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
       page,
     }),
     method: 'GET',
-    path: (a) => `/repos/${a.owner}/${a.repo}/pulls`,
+    path: (a) => `${repoPath(a)}/pulls`,
     query: (a) => ({
       state: a.state,
       head: a.head,
@@ -517,7 +539,7 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
       pullNumber: z.number().int().describe('Pull request number.'),
     }),
     method: 'GET',
-    path: (a) => `/repos/${a.owner}/${a.repo}/pulls/${String(a.pullNumber)}`,
+    path: (a) => `${repoPath(a)}/pulls/${String(a.pullNumber)}`,
     subject: repoBase,
   },
   {
@@ -529,7 +551,7 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
       pullNumber: z.number().int().describe('Pull request number.'),
     }),
     method: 'GET',
-    path: (a) => `/repos/${a.owner}/${a.repo}/pulls/${String(a.pullNumber)}`,
+    path: (a) => `${repoPath(a)}/pulls/${String(a.pullNumber)}`,
     accept: 'application/vnd.github.diff',
     subject: repoBase,
   },
@@ -544,7 +566,7 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
       page,
     }),
     method: 'GET',
-    path: (a) => `/repos/${a.owner}/${a.repo}/pulls/${String(a.pullNumber)}/files`,
+    path: (a) => `${repoPath(a)}/pulls/${String(a.pullNumber)}/files`,
     query: (a) => ({ per_page: a.perPage, page: a.page }),
     subject: repoBase,
   },
@@ -561,7 +583,7 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
       draft: z.boolean().optional().describe('Open as a draft PR.'),
     }),
     method: 'POST',
-    path: (a) => `/repos/${a.owner}/${a.repo}/pulls`,
+    path: (a) => `${repoPath(a)}/pulls`,
     body: (a) => ({ title: a.title, head: a.head, base: a.base, body: a.body, draft: a.draft }),
     mutating: true,
     subject: repoBase,
@@ -579,7 +601,7 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
       base: z.string().optional().describe('New base branch.'),
     }),
     method: 'PATCH',
-    path: (a) => `/repos/${a.owner}/${a.repo}/pulls/${String(a.pullNumber)}`,
+    path: (a) => `${repoPath(a)}/pulls/${String(a.pullNumber)}`,
     body: (a) => ({ title: a.title, body: a.body, state: a.state, base: a.base }),
     mutating: true,
     subject: repoBase,
@@ -595,7 +617,7 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
       mergeMethod: z.enum(['merge', 'squash', 'rebase']).optional().describe('Merge strategy.'),
     }),
     method: 'PUT',
-    path: (a) => `/repos/${a.owner}/${a.repo}/pulls/${String(a.pullNumber)}/merge`,
+    path: (a) => `${repoPath(a)}/pulls/${String(a.pullNumber)}/merge`,
     body: (a) => ({ commit_title: a.commitTitle, merge_method: a.mergeMethod }),
     mutating: true,
     subject: repoBase,
@@ -611,7 +633,7 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
       body: z.string().optional().describe('Review summary comment.'),
     }),
     method: 'POST',
-    path: (a) => `/repos/${a.owner}/${a.repo}/pulls/${String(a.pullNumber)}/reviews`,
+    path: (a) => `${repoPath(a)}/pulls/${String(a.pullNumber)}/reviews`,
     body: (a) => ({ event: a.event, body: a.body }),
     mutating: true,
     subject: repoBase,
@@ -627,7 +649,7 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
       page,
     }),
     method: 'GET',
-    path: (a) => `/repos/${a.owner}/${a.repo}/pulls/${String(a.pullNumber)}/comments`,
+    path: (a) => `${repoPath(a)}/pulls/${String(a.pullNumber)}/comments`,
     query: (a) => ({ per_page: a.perPage, page: a.page }),
     subject: repoBase,
   },
@@ -640,6 +662,7 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
     method: 'GET',
     path: () => '/search/code',
     query: (a) => ({ q: a.q, per_page: a.perPage, page: a.page }),
+    accept: 'application/vnd.github.text-match+json',
     subject: (a) => a.q,
   },
   {
@@ -688,7 +711,7 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
       page,
     }),
     method: 'GET',
-    path: (a) => `/repos/${a.owner}/${a.repo}/actions/runs`,
+    path: (a) => `${repoPath(a)}/actions/runs`,
     query: (a) => ({ branch: a.branch, status: a.status, per_page: a.perPage, page: a.page }),
     subject: repoBase,
   },
@@ -706,7 +729,7 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
       recursive: z.boolean().optional().describe('Descend into subdirectories (default true).'),
     }),
     method: 'GET',
-    path: (a) => `/repos/${a.owner}/${a.repo}/git/trees/${a.treeSha}`,
+    path: (a) => `${repoPath(a)}/git/trees/${encodeURIComponent(a.treeSha)}`,
     query: (a) => ({ recursive: a.recursive === false ? undefined : '1' }),
     shape: ({ body }) => projectTreeListing(body),
     subject: repoBase,
@@ -722,7 +745,7 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
       page,
     }),
     method: 'GET',
-    path: (a) => `/repos/${a.owner}/${a.repo}/pulls/${String(a.pullNumber)}/commits`,
+    path: (a) => `${repoPath(a)}/pulls/${String(a.pullNumber)}/commits`,
     query: (a) => ({ per_page: a.perPage, page: a.page }),
     subject: repoBase,
   },
@@ -737,7 +760,7 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
       page,
     }),
     method: 'GET',
-    path: (a) => `/repos/${a.owner}/${a.repo}/commits/${a.ref}/check-runs`,
+    path: (a) => `${repoPath(a)}/commits/${encodeURIComponent(a.ref)}/check-runs`,
     query: (a) => ({ per_page: a.perPage, page: a.page }),
     subject: repoBase,
   },
@@ -752,7 +775,7 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
       page,
     }),
     method: 'GET',
-    path: (a) => `/repos/${a.owner}/${a.repo}/actions/runs/${String(a.runId)}/jobs`,
+    path: (a) => `${repoPath(a)}/actions/runs/${String(a.runId)}/jobs`,
     query: (a) => ({ per_page: a.perPage, page: a.page }),
     subject: repoBase,
   },
@@ -761,7 +784,7 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
     description: 'Get a single GitHub Actions workflow run.',
     schema: z.object({ owner, repo, runId: z.number().int().describe('Workflow run id.') }),
     method: 'GET',
-    path: (a) => `/repos/${a.owner}/${a.repo}/actions/runs/${String(a.runId)}`,
+    path: (a) => `${repoPath(a)}/actions/runs/${String(a.runId)}`,
     subject: repoBase,
   },
 
@@ -770,7 +793,7 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
     description: 'List releases for a repository.',
     schema: z.object({ owner, repo, perPage, page }),
     method: 'GET',
-    path: (a) => `/repos/${a.owner}/${a.repo}/releases`,
+    path: (a) => `${repoPath(a)}/releases`,
     query: (a) => ({ per_page: a.perPage, page: a.page }),
     subject: repoBase,
   },
@@ -779,7 +802,7 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
     description: 'Get the latest published release for a repository.',
     schema: z.object({ owner, repo }),
     method: 'GET',
-    path: (a) => `/repos/${a.owner}/${a.repo}/releases/latest`,
+    path: (a) => `${repoPath(a)}/releases/latest`,
     subject: repoBase,
   },
 
@@ -796,8 +819,9 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
 type GitHubSpecExtra = Pick<GitHubToolSpec, 'shape' | 'maxBytes'>;
 
 const GITHUB_SPEC_EXTRAS: Readonly<Record<string, GitHubSpecExtra>> = {
-  GitHubListBranches: { shape: ({ body }) => shapeArray(body, projectBranch) },
-  GitHubListCommits: { shape: ({ body }) => shapeArray(body, projectCommit) },
+  GitHubGetRepo: { shape: ({ body }) => shapeObject(body, projectRepoDetail) },
+  GitHubListBranches: { shape: ({ body, nextPage }) => shapeArray(body, projectBranch, { nextPage }) },
+  GitHubListCommits: { shape: ({ body, nextPage }) => shapeArray(body, projectCommit, { nextPage }) },
   GitHubGetCommit: { shape: ({ body }) => shapeObject(body, projectCommitDetail) },
   GitHubListIssues: { shape: ({ body, nextPage }) => shapeArray(body, projectIssue, { nextPage }) },
   GitHubGetIssue: { shape: ({ body }) => shapeObject(body, projectIssueDetail) },
@@ -828,7 +852,8 @@ const GITHUB_SPEC_EXTRAS: Readonly<Record<string, GitHubSpecExtra>> = {
       shapeWrappedList(body, 'jobs', projectWorkflowJob, { body, nextPage }),
   },
   GitHubListWorkflowRuns: {
-    shape: ({ body, nextPage }) => shapeArray(body, projectWorkflowRun, { nextPage }),
+    shape: ({ body, nextPage }) =>
+      shapeWrappedList(body, 'workflow_runs', projectWorkflowRun, { body, nextPage }),
   },
   GitHubGetWorkflowRun: { shape: ({ body }) => shapeObject(body, projectWorkflowRun) },
   GitHubListReleases: {
@@ -838,6 +863,7 @@ const GITHUB_SPEC_EXTRAS: Readonly<Record<string, GitHubSpecExtra>> = {
   GitHubGetFileContents: {
     shape: ({ body }, args) => projectFileContents(body, Number(args.maxChars ?? 40_000)),
   },
+  GitHubGetMe: { shape: ({ body }) => shapeObject(body, projectUser) },
 };
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

@@ -200,6 +200,13 @@ function analyzeInvocation(
   return { cwd };
 }
 
+const GIT_TWO_ARG_OPTIONS: ReadonlySet<string> = new Set([
+  '-c',
+  '--namespace',
+  '--super-prefix',
+  '--config-env',
+]);
+
 function analyzeGit(
   args: readonly string[],
   dropped: boolean,
@@ -208,6 +215,8 @@ function analyzeGit(
 ): WalkResult {
   if (dropped) return { cwd };
   let gitCwd = cwd;
+  let workTree: string | undefined;
+  let explicitGitDir: string | undefined;
   let subcommand: string | undefined;
   let subargs: readonly string[] = [];
   for (let i = 0; i < args.length; i += 1) {
@@ -219,7 +228,33 @@ function analyzeGit(
       i += 1;
       continue;
     }
-    if (arg === '-c') {
+    if (arg.startsWith('-C') && arg.length > 2) {
+      gitCwd = resolveOperand(gitCwd, arg.slice(2));
+      continue;
+    }
+    if (arg === '--work-tree') {
+      const dir = args[i + 1];
+      if (dir === undefined) return { cwd };
+      workTree = resolveOperand(gitCwd, dir);
+      i += 1;
+      continue;
+    }
+    if (arg.startsWith('--work-tree=')) {
+      workTree = resolveOperand(gitCwd, arg.slice('--work-tree='.length));
+      continue;
+    }
+    if (arg === '--git-dir') {
+      const dir = args[i + 1];
+      if (dir === undefined) return { cwd };
+      explicitGitDir = resolveOperand(gitCwd, dir);
+      i += 1;
+      continue;
+    }
+    if (arg.startsWith('--git-dir=')) {
+      explicitGitDir = resolveOperand(gitCwd, arg.slice('--git-dir='.length));
+      continue;
+    }
+    if (GIT_TWO_ARG_OPTIONS.has(arg)) {
       i += 1;
       continue;
     }
@@ -228,12 +263,13 @@ function analyzeGit(
     subargs = args.slice(i + 1);
     break;
   }
+  const effectiveCwd = workTree ?? gitCwd;
   if (subcommand === 'clean') {
-    const veto = analyzeGitClean(subargs, gitCwd, ctx.layout);
+    const veto = analyzeGitClean(subargs, effectiveCwd, ctx.layout);
     return veto === undefined ? { cwd } : { veto, cwd };
   }
   if (subcommand === 'reset') {
-    const veto = analyzeGitReset(subargs, gitCwd, ctx.layout);
+    const veto = analyzeGitReset(subargs, effectiveCwd, ctx.layout, explicitGitDir);
     return veto === undefined ? { cwd } : { veto, cwd };
   }
   return { cwd };
@@ -296,8 +332,16 @@ function analyzeGitReset(
   args: readonly string[],
   gitCwd: string,
   layout: TowerLayout,
+  explicitGitDir?: string,
 ): string | undefined {
   if (!args.includes('--hard')) return undefined;
+  if (
+    explicitGitDir !== undefined &&
+    isWithinOrEqual(explicitGitDir, layout.mainCheckout) &&
+    !isWithinOrEqual(explicitGitDir, join(layout.mainCheckout, '.git', 'worktrees'))
+  ) {
+    return gitResetVeto();
+  }
   if (!isWithinOrEqual(gitCwd, layout.mainCheckout)) return undefined;
   if (isWithinOrEqual(gitCwd, layout.worktreesDir) && !pathsEqual(gitCwd, layout.worktreesDir)) {
     return undefined;

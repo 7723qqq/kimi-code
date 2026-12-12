@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   canPickWorkspaceDirectory,
+  pickNativeDirectory,
   pickWorkspaceDirectory,
   pickWorkspaceDirectoryWithFallback,
 } from './nativeWorkspacePicker';
@@ -127,5 +128,22 @@ describe('pickWorkspaceDirectoryWithFallback', () => {
 
     expect(await pickWorkspaceDirectoryWithFallback({ title: 'Add directories', fallback })).toEqual([]);
     expect(fallback).not.toHaveBeenCalled();
+  });
+});
+
+describe('pickNativeDirectory', () => {
+  it('opens a single-directory dialog with hidden files enabled', async () => {
+    const showOpenDialog = vi.fn(async () => ({
+      canceled: false,
+      filePaths: ['/plugins/my-plugin'],
+    }));
+    setBridge({ showOpenDialog });
+
+    expect(await pickNativeDirectory({ title: 'Install custom plugin' })).toBe('/plugins/my-plugin');
+    expect(showOpenDialog).toHaveBeenCalledWith({
+      title: 'Install custom plugin',
+      defaultPath: undefined,
+      properties: ['openDirectory', 'showHiddenFiles'],
+    });
   });
 });

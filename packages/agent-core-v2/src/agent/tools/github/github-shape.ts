@@ -39,6 +39,7 @@ function userOf(source: Json | undefined): string | undefined {
 export interface ProjectionOptions {
   readonly total?: number;
   readonly nextPage?: boolean;
+  readonly incomplete?: boolean;
   readonly limit?: number;
 }
 
@@ -51,6 +52,7 @@ export function projectItems(
   const shown = items.slice(0, limit);
   const header: Json = { items: items.length };
   if (options.total !== undefined) header['total'] = options.total;
+  if (options.incomplete === true) header['incomplete'] = true;
   if (options.nextPage === true) header['has_more'] = true;
   const lines = [JSON.stringify(header)];
   for (const item of shown) {
@@ -89,6 +91,8 @@ export function projectPullDetail(item: Json): Json {
     ...projectPull(item),
     body: text(item['body'], 4000),
     merged: item['merged'] === true ? true : undefined,
+    mergeable: typeof item['mergeable'] === 'boolean' ? item['mergeable'] : undefined,
+    mergeable_state: text(item['mergeable_state']),
     additions: num(item['additions']),
     deletions: num(item['deletions']),
     changed_files: num(item['changed_files']),
@@ -127,7 +131,7 @@ export function projectIssueSearch(item: Json): Json {
   const repo = text(item['repository_url']);
   return prune({
     ...projectIssue(item),
-    repo: repo?.replace('https://api.github.com/repos/', ''),
+    repo: repo?.replace(/^https?:\/\/[^/]+(?:\/api\/v3)?\/repos\//, ''),
   });
 }
 
@@ -254,6 +258,46 @@ export function projectCodeSearch(item: Json): Json {
   });
 }
 
+export function projectRepoDetail(item: Json): Json {
+  const license = asRecord(item['license']);
+  const topics = Array.isArray(item['topics'])
+    ? item['topics'].filter((topic): topic is string => typeof topic === 'string').slice(0, 20)
+    : undefined;
+  return prune({
+    full_name: text(item['full_name']),
+    description: text(item['description'], 400),
+    private: typeof item['private'] === 'boolean' ? item['private'] : undefined,
+    fork: item['fork'] === true ? true : undefined,
+    archived: item['archived'] === true ? true : undefined,
+    visibility: text(item['visibility']),
+    default_branch: text(item['default_branch']),
+    language: text(item['language']),
+    topics: topics !== undefined && topics.length > 0 ? topics : undefined,
+    license: text(license?.['spdx_id']) ?? text(license?.['name']),
+    stargazers_count: num(item['stargazers_count']),
+    forks_count: num(item['forks_count']),
+    open_issues_count: num(item['open_issues_count']),
+    updated_at: text(item['updated_at']),
+    pushed_at: text(item['pushed_at']),
+    html_url: text(item['html_url']),
+  });
+}
+
+export function projectUser(item: Json): Json {
+  return prune({
+    login: text(item['login']),
+    name: text(item['name']),
+    type: text(item['type']),
+    company: text(item['company']),
+    location: text(item['location']),
+    bio: text(item['bio'], 300),
+    public_repos: num(item['public_repos']),
+    followers: num(item['followers']),
+    following: num(item['following']),
+    html_url: text(item['html_url']),
+  });
+}
+
 export function projectRepoSearch(item: Json): Json {
   return prune({
     full_name: text(item['full_name']),
@@ -316,6 +360,7 @@ export function shapeSearch(body: string, project: (item: Json) => Json, input: 
   if (record === undefined || !Array.isArray(record['items'])) return undefined;
   return projectItems(record['items'], project, {
     total: num(record['total_count']),
+    incomplete: record['incomplete_results'] === true,
     nextPage: input.nextPage === true,
   });
 }
@@ -370,14 +415,20 @@ export function projectFileContents(body: string, maxChars: number): string | un
   const path = text(record['path']) ?? '';
   const sha = text(record['sha']);
   const size = num(record['size']);
+  const type = text(record['type']);
   const header = prune({
     path,
     sha,
     size,
-    type: text(record['type']),
+    type,
+    target: text(record['target']),
+    submodule_git_url: text(record['submodule_git_url']),
     download_url: text(record['download_url']),
   });
   if (record['encoding'] !== 'base64' || typeof record['content'] !== 'string') {
+    if (type === 'file' && size !== undefined && size > 0 && record['content'] === undefined) {
+      return JSON.stringify({ ...header, note: 'content omitted by API; use download_url or git blob API' });
+    }
     return JSON.stringify(header);
   }
   const decoded = decodeBase64(record['content']);

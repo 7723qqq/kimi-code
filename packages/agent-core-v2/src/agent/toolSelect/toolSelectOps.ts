@@ -1,7 +1,7 @@
 /* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
 import { z } from 'zod';
 
-import { AgentEvent2 } from '#/app/event/event2';
+import { AgentEvent2, registerEvent2Class } from '#/app/event/event2';
 import { defineState } from '#/state/state';
 import {
   toolDefinitionParametersSignature,
@@ -103,3 +103,6 @@ export const toolSelectKey = defineState('toolSelect', (): ToolSelectModelState 
       removed: e.removed.map((tool) => ({ ...tool })),
     });
   });
+
+registerEvent2Class(ToolSelectInitialized);
+registerEvent2Class(ToolSelectToolsChanged);

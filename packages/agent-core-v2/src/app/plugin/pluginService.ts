@@ -355,6 +355,7 @@ export class PluginService extends Service implements IPluginService {
         input.marketplaceId,
         input.expectedVersion,
         input.expectedSha256,
+        input.marketplaceSource,
       );
       return this.manager.inspect(resolved.source, {
         expectedSha256: resolved.sha256sum,

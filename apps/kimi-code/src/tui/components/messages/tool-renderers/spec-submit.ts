@@ -4,10 +4,10 @@ import { t } from '#/i18n';
 import { currentTheme } from '#/tui/theme';
 
 import { truncateOneLine } from '../truncated-header-line';
+import { SPEC_VERIFICATION_FAILED_OUTPUT_PREFIX } from './protocol-anchors';
 import { renderTruncated } from './truncated';
 import type { ResultRenderer } from './types';
 
-const FAILED_PREFIX = 'Spec verification failed';
 const MAX_ITEMS = 5;
 
 export const specSubmitResultRenderer: ResultRenderer = (toolCall, result, ctx) => {
@@ -18,9 +18,9 @@ export const specSubmitResultRenderer: ResultRenderer = (toolCall, result, ctx) 
   }
   const lines = output.split('\n');
   const headline = lines.find((line) => line.trim().length > 0) ?? '';
-  const iteration = headline.startsWith(`${FAILED_PREFIX} (round `);
-  const reason = headline.startsWith(FAILED_PREFIX)
-    ? headline.slice(FAILED_PREFIX.length).replace(/^[:：]\s*/, '').trim()
+  const iteration = headline.startsWith(`${SPEC_VERIFICATION_FAILED_OUTPUT_PREFIX} (round `);
+  const reason = headline.startsWith(SPEC_VERIFICATION_FAILED_OUTPUT_PREFIX)
+    ? headline.slice(SPEC_VERIFICATION_FAILED_OUTPUT_PREFIX.length).replace(/^[:：]\s*/, '').trim()
     : headline.trim();
   const title = t('tui.messages.toolCall.specVerifyFailed');
   const headlineText = iteration

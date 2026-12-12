@@ -49,6 +49,7 @@ import {
   HelpDialog,
   ImportSessionsDialog,
   OperationLogDialog,
+  SkillsDialog,
   TasksBrowserDialog,
   UsageDialog,
 } from '@moonshot-ai/app-components';
@@ -64,12 +65,12 @@ import MobileSwitcherSheet from './components/mobile/MobileSwitcherSheet.vue';
 import MobileSettingsSheet from './components/mobile/MobileSettingsSheet.vue';
 import OnboardingWizard from './components/onboarding/OnboardingWizard.vue';
 import { GlobalLoading } from '@moonshot-ai/app-components';
-import { useKimiWebClient, promptAttachmentToTurnAttachment, turnFileContentFetcher } from '@moonshot-ai/app-client/client';
+import { toast, useKimiWebClient, promptAttachmentToTurnAttachment, turnFileContentFetcher } from '@moonshot-ai/app-client/client';
 import { configStore, sessionViewsStore, workspacesStore, modelsStore, notificationsStore, authStore, sessionsStore, warningsStore, filesStore, permissionsStore, enableSessionRating, modelSwitchConfirmStore, hostsStore } from '@moonshot-ai/app-client/stores';
-import { FetchTurnFileContentKey, InsertPathMentionKey, ModelDisplayKey, OpenWithDefaultAppKey, ResolveSwarmMembersKey, RevealInFolderKey, SelectionContextMenuKey, SessionRatingKey, SubagentEffortKey, registerWorktreeOpener } from '@moonshot-ai/app-client/contracts';
+import { FetchTurnFileContentKey, InsertPathMentionKey, ModelDisplayKey, OpenWithDefaultAppKey, PickPluginPathKey, ResolveSwarmMembersKey, RevealInFolderKey, SelectionContextMenuKey, SessionRatingKey, SubagentEffortKey, registerWorktreeOpener } from '@moonshot-ai/app-client/contracts';
 import { OpenFileLinkKey, OpenHtmlFileInPanelKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
 import { getKimiWebApi } from './api';
-import { useConfirmDialog, useSelectionQuoteBubble, useUpdateStatus } from '@moonshot-ai/app-client/composables';
+import { useConfirmDialog, usePlugins, useSelectionQuoteBubble, useUpdateStatus, CUSTOM_INSTALL_ROW_ID } from '@moonshot-ai/app-client/composables';
 import { runComposerMenuEdit } from '@moonshot-ai/app-composer/runtime';
 import { startMentionTooltip } from '@moonshot-ai/app-composer/transcript';
 import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
@@ -89,7 +90,7 @@ import { collectTurnAttachmentImages } from '@moonshot-ai/app-core/client';
 import ServerAuthDialog from './components/ServerAuthDialog.vue';
 import { getCredential, initServerAuth, onAuthRequired, pathRelativeTo } from '@moonshot-ai/app-core/lib';
 import { clearEmbeddedServerCredential } from './lib/embeddedServerAuth';
-import { pickWorkspaceDirectoryWithFallback } from './lib/nativeWorkspacePicker';
+import { canPickWorkspaceDirectory, pickNativeDirectory, pickNativeFile, pickWorkspaceDirectoryWithFallback } from './lib/nativeWorkspacePicker';
 import type { AppConfig, OAuthRegion, ThinkingLevel } from './api/types';
 import { commitLevel, effectiveThinkingLevel, segmentsFor } from '@moonshot-ai/app-core/lib';
 import { isPurePreviewFile, modelDisplayName, subagentEffortSuffix } from '@moonshot-ai/app-core/lib';
@@ -212,6 +213,15 @@ provide(RevealInFolderKey, (path: string) => {
   return absolute ? Promise.resolve(false) : client.revealWorkspaceFile(path);
 });
 provide(OpenWithDefaultAppKey, canOpenInNative() ? (path: string) => openInNativeApp('system', path) : undefined);
+provide(
+  PickPluginPathKey,
+  canPickWorkspaceDirectory()
+    ? (kind) =>
+        kind === 'directory'
+          ? pickNativeDirectory({ title: t('settings.plugins.customInstall') })
+          : pickNativeFile({ title: t('settings.plugins.marketplaceSourceTitle') })
+    : undefined,
+);
 provide(InsertPathMentionKey, (path: string, kind: 'file' | 'folder') => {
   conversationPaneRef.value?.insertComposerPathMention(path, kind);
 });
@@ -256,8 +266,10 @@ function onGoalQueueRemove(goalId: string): void {
   void runGoalQueueAction((sid) => client.removeGoalQueueItem(sid, goalId));
 }
 
-function onGoalQueueEdit(goalId: string, objective: string): void {
-  void runGoalQueueAction((sid) => client.updateGoalQueueItem(sid, goalId, objective));
+function onGoalQueueEdit(goalId: string, objective: string, completionCriterion: string): void {
+  void runGoalQueueAction((sid) =>
+    client.updateGoalQueueItem(sid, goalId, objective, completionCriterion),
+  );
 }
 
 async function pushEngineLocale(): Promise<void> {
@@ -428,6 +440,8 @@ useJumpList(client, (payload) => {
       handleCreateSession();
     } else if (payload.action === 'open-session') {
       void client.openSessionLink(payload.sessionId, 'deep_link');
+    } else if (payload.action === 'open-settings') {
+      openSettingsTab(payload.tab as Parameters<typeof openSettingsTab>[0]);
     } else {
       void openWorkspaceByRoot(payload.root, payload.newChat);
     }
@@ -483,13 +497,93 @@ function refreshUpgradeRegion(): void {
 }
 
 useSessionBusyLongtasks();
+const {
+  state: pluginsState,
+  installedRows: installedPluginRows,
+  refresh: refreshPlugins,
+  refreshPluginCommands,
+  reload: reloadPlugins,
+  checkUpdates: checkPluginUpdates,
+  installSource: installPluginSource,
+  setEnabled: setPluginEnabled,
+  setMarketplaceSource: setPluginMarketplaceSource,
+} = usePlugins();
+
+const NOTIFIED_PLUGIN_UPDATES_KEY = 'kimi-code.notified-plugin-updates';
+let startupUpdateCheckDone = false;
+
+async function notifyPluginUpdatesOnce(): Promise<void> {
+  if (startupUpdateCheckDone) return;
+  startupUpdateCheckDone = true;
+  try {
+    await refreshPlugins();
+    if (pluginsState.unsupported || installedPluginRows.value.length === 0) return;
+    if (installedPluginRows.value.some((row) => row.installedPlugin?.source === 'github')) {
+      await checkPluginUpdates();
+    }
+    const candidates = installedPluginRows.value.filter((row) => row.updateAvailable);
+    if (candidates.length === 0) return;
+    let notified: Record<string, string> = {};
+    try {
+      const raw = localStorage.getItem(NOTIFIED_PLUGIN_UPDATES_KEY);
+      if (raw) notified = JSON.parse(raw) as Record<string, string>;
+    } catch {
+      notified = {};
+    }
+    const unseen = candidates.filter((row) => {
+      const targetVersion =
+        row.updateStatus?.displayVersion ?? row.catalogEntry?.version ?? '';
+      return notified[row.id] !== targetVersion;
+    });
+    if (unseen.length === 0) return;
+    for (const row of unseen) {
+      notified[row.id] =
+        row.updateStatus?.displayVersion ?? row.catalogEntry?.version ?? '';
+    }
+    try {
+      localStorage.setItem(NOTIFIED_PLUGIN_UPDATES_KEY, JSON.stringify(notified));
+    } catch {
+      // ignore storage failures
+    }
+    toast({
+      variant: 'info',
+      title: t('settings.plugins.updatesFound', { count: unseen.length }),
+      message: t('settings.plugins.updatesAvailableMessage', {
+        names: unseen.map((row) => row.displayName).join(', '),
+      }),
+      actions: [
+        {
+          label: t('settings.plugins.openPlugins'),
+          onClick: ({ dismiss }) => {
+            dismiss();
+            openSettingsTab('plugins');
+          },
+        },
+      ],
+    });
+  } catch {
+    // ignore background update check failures
+  }
+}
+
+watch(
+  () => [client.initialized.value, authRequired.value] as const,
+  ([ready, auth]) => {
+    if (!ready || auth) return;
+    void refreshPluginCommands();
+    void notifyPluginUpdatesOnce();
+  },
+  { immediate: true },
+);
 
 onMounted(() => {
   offAuthRequired = onAuthRequired(() => {
     authRequired.value = true;
     client.clearDangerousBypassAuth();
   });
-  void client.load().then(pushEngineLocale);
+  void client.load().then(() => {
+    pushEngineLocale();
+  });
   refreshUpgradeRegion();
   setAppHeight();
   window.visualViewport?.addEventListener('resize', syncAppHeight);
@@ -1661,6 +1755,7 @@ const showUsageDialog = ref(false);
 const showHelloWorldDialog = ref(false);
 const showSpecDialog = ref(false);
 const showHelpDialog = ref(false);
+const showSkillsDialog = ref(false);
 const feedbackTarget = ref<GlobalFeedbackTarget | null>(null);
 const {
   open: msys2Open,
@@ -1709,6 +1804,7 @@ const anyOverlayOpen = computed<boolean>(
     showHelloWorldDialog.value ||
     showSpecDialog.value ||
     showHelpDialog.value ||
+    showSkillsDialog.value ||
     feedbackTarget.value !== null,
 );
 usePanelExpandedEscape({
@@ -2203,6 +2299,12 @@ function handleHelpSelectCommand(cmd: string): void {
   void handleCommand({ cmd, attachments: [] });
 }
 
+function handleSelectSkillCommand(cmd: string): void {
+  showSkillsDialog.value = false;
+  conversationPaneRef.value?.loadComposerForEdit(`${cmd} `, []);
+  focusComposerAfterDraft();
+}
+
 type CommandPayload = { cmd: string; attachments: PromptAttachment[]; restoreText?: string; skillName?: string; skillPath?: string; restoreEntries?: AttachmentEntry[]; snapshot?: ComposerDocumentSnapshot; editText?: string; delivery?: 'steer' | 'queue'; preserveDraft?: boolean };
 
 type HelloWorldRunSubcommand = NonNullable<ReturnType<typeof helloWorldRunSubcommand>>;
@@ -2500,6 +2602,10 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
   }
   if (cmd === '/goal' || cmd.startsWith('/goal ')) {
     const arg = cmd.slice('/goal'.length).trim();
+    const doneAt = arg.indexOf(' --done ');
+    const completionCriterion =
+      doneAt >= 0 ? arg.slice(doneAt + ' --done '.length).trim() || undefined : undefined;
+    const objectiveArg = doneAt >= 0 ? arg.slice(0, doneAt).trim() : arg;
     const lowerArg = arg.toLowerCase();
     if (lowerArg === 'pause' || lowerArg === 'resume' || lowerArg === 'cancel') client.controlGoal(lowerArg);
     else if (lowerArg === 'status') {
@@ -2520,7 +2626,7 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
         void client.editGoalObjective(nextObjective);
       }
     } else if (lowerArg === 'next' || lowerArg.startsWith('next ')) {
-      const nextObjective = arg.slice('next'.length).trim();
+      const nextObjective = objectiveArg.slice('next'.length).trim();
       if (nextObjective.toLowerCase() === 'manage') {
         openGoalQueueManager();
       } else if (!nextObjective) {
@@ -2531,7 +2637,7 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
           client.notify({ severity: 'warning', title: t('commands.goal.queue.requiresSession') });
         } else {
           const startsNow = !client.goal.value && !client.working.value;
-          void client.queueNextGoal(sid, nextObjective);
+          void client.queueNextGoal(sid, nextObjective, completionCriterion);
           client.notify({
             severity: 'info',
             title: startsNow
@@ -2540,7 +2646,7 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
           });
         }
       }
-    } else if (arg) {
+    } else if (objectiveArg) {
       if (!(await passCommandGates(cmd, attachments, restoreText, restoreEntries, snapshot))) return;
       const previousPermission = client.permission.value ?? 'manual';
       let switched = false;
@@ -2566,9 +2672,15 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
           ? sendGeneration
           : ++sendGeneration;
       const started = await client.createGoal(
-        commandPromptContent(cmd, attachments, snapshot),
-        payload.delivery || payload.editText
-          ? { delivery: payload.delivery, editText: payload.editText }
+        completionCriterion === undefined
+          ? commandPromptContent(cmd, attachments, snapshot)
+          : commandPromptContent(`/goal ${objectiveArg}`, attachments),
+        payload.delivery || payload.editText || completionCriterion !== undefined
+          ? {
+              delivery: payload.delivery,
+              editText: payload.editText,
+              ...(completionCriterion !== undefined ? { completionCriterion } : {}),
+            }
           : undefined,
       );
       if (started.promptRejected || started.sessionId === null) {
@@ -2862,6 +2974,116 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
     }
     return;
   }
+  if (cmd === '/plugins' || cmd.startsWith('/plugins ')) {
+    const rawArg = cmd.slice('/plugins'.length).trim();
+    const spaceIdx = rawArg.indexOf(' ');
+    const sub = (spaceIdx === -1 ? rawArg : rawArg.slice(0, spaceIdx)).toLowerCase();
+    const rest = spaceIdx === -1 ? '' : rawArg.slice(spaceIdx + 1).trim();
+    if (sub === 'reload') {
+      void reloadPlugins().then((summary) => {
+        if (!summary) {
+          if (pluginsState.error) client.notify({ severity: 'warning', title: pluginsState.error });
+          return;
+        }
+        if (summary.errors.length > 0) {
+          client.notify({
+            severity: 'warning',
+            title: t('settings.plugins.reloadErrors', { count: summary.errors.length }),
+            message: summary.errors.map((err) => `${err.id}: ${err.message}`).join('; '),
+          });
+          return;
+        }
+        client.notify({
+          severity: 'info',
+          title: t('settings.plugins.reloadSuccess', {
+            added: summary.added.length,
+            removed: summary.removed.length,
+          }),
+        });
+      });
+      return;
+    }
+    if (sub === 'update' || sub === 'check' || sub === 'check-updates') {
+      void checkPluginUpdates().then((updates) => {
+        if (!updates) {
+          if (pluginsState.error) client.notify({ severity: 'warning', title: pluginsState.error });
+          return;
+        }
+        const available = updates.filter((item) => item.updateAvailable);
+        if (available.length > 0) {
+          client.notify({
+            severity: 'info',
+            title: t('settings.plugins.updatesFound', { count: available.length }),
+            message: t('settings.plugins.updatesAvailableMessage', {
+              names: available.map((u) => u.id).join(', '),
+            }),
+          });
+          return;
+        }
+        const failed = updates.find((item) => item.checkFailed === true);
+        client.notify({
+          severity: failed ? 'warning' : 'info',
+          title: failed
+            ? t('settings.plugins.updatesCheckError', { message: failed.errorMessage ?? '' })
+            : t('settings.plugins.updatesUpToDate'),
+        });
+      });
+      return;
+    }
+    if (sub === 'install' && rest.length > 0) {
+      void confirm({
+        title: t('settings.plugins.trustConfirmTitle'),
+        message: t('settings.plugins.trustConfirmCustomMessage', { source: rest }),
+        confirmLabel: t('settings.plugins.trustConfirmAction'),
+        cancelLabel: t('common.cancel'),
+      }).then(async (trusted) => {
+        if (!trusted) return;
+        const installed = await installPluginSource(rest);
+        const err = pluginsState.rowErrors[CUSTOM_INSTALL_ROW_ID];
+        if (err !== undefined) {
+          client.notify({ severity: 'warning', title: err });
+          return;
+        }
+        if (installed !== undefined) {
+          client.notify({
+            severity: 'info',
+            title: t('commands.plugins.installDone', { name: installed.displayName }),
+          });
+          if (installed.id === 'kimi-datasource') {
+            toast({
+              variant: 'info',
+              title: t('settings.plugins.quotaNotice', { name: installed.displayName }),
+            });
+          }
+        }
+      });
+      return;
+    }
+    if ((sub === 'enable' || sub === 'disable') && rest.length > 0) {
+      const enable = sub === 'enable';
+      void setPluginEnabled(rest, enable).then(() => {
+        const err = pluginsState.rowErrors[rest];
+        if (err !== undefined) {
+          client.notify({ severity: 'warning', title: err });
+          return;
+        }
+        client.notify({
+          severity: 'info',
+          title: t(enable ? 'commands.plugins.enabledUpdated' : 'commands.plugins.disabledUpdated', {
+            id: rest,
+          }),
+        });
+      });
+      return;
+    }
+    if (sub === 'marketplace' || sub === 'market') {
+      void setPluginMarketplaceSource(rest.length > 0 ? rest : null);
+      openSettingsTab('plugins');
+      return;
+    }
+    openSettingsTab('plugins');
+    return;
+  }
   switch (cmd) {
     case '/new':
     case '/clear':
@@ -2954,9 +3176,6 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
       client.notify({ severity: 'info', title: t('commands.permission.updated', { mode: next }) });
       break;
     }
-    case '/plugins':
-      openSettingsTab('plugins');
-      break;
     case '/remote-control':
       openSettingsTab('remoteControl');
       break;
@@ -2989,6 +3208,9 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
     }
     case '/help':
       showHelpDialog.value = true;
+      break;
+    case '/skills':
+      showSkillsDialog.value = true;
       break;
     case '/version':
       client.notify({
@@ -3879,6 +4101,12 @@ function openPr(url: string): void {
       :open="showHelpDialog"
       @close="showHelpDialog = false"
       @select-command="handleHelpSelectCommand($event)"
+    />
+    <SkillsDialog
+      :open="showSkillsDialog"
+      :skills="client.skills.value"
+      @close="showSkillsDialog = false"
+      @select-skill="handleSelectSkillCommand($event)"
     />
     <GlobalFeedbackDialog
       :target="feedbackTarget"

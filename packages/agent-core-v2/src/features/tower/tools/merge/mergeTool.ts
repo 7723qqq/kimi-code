@@ -1,5 +1,5 @@
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
+import { IAgentTaskService } from '#/agent/task/task';
 import { ISessionEventBus } from '#/app/event/eventBus';
 import { resolveTowerRepoRoot } from '#/features/tower/protocol/index';
 import { IAgentTowerService } from '#/features/tower/tower';
@@ -23,7 +23,7 @@ export class TowerMergeTool implements ITowerMergeTool {
   constructor(
     @ISessionContext private readonly sessionContext: ISessionContext,
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
-    @IAgentToolExecutorService private readonly tasks: IAgentToolExecutorService,
+    @IAgentTaskService private readonly tasks: IAgentTaskService,
     @IAgentTowerService private readonly tower: IAgentTowerService,
     @ISessionEventBus private readonly sessionBus?: ISessionEventBus,
   ) {}
@@ -115,10 +115,11 @@ export class TowerMergeTool implements ITowerMergeTool {
 
   private activeAgentIds(): ReadonlySet<string> {
     return new Set(
-      this.tasks.handlers().flatMap((handler) => {
-        const task = handler.snapshot().fields.task;
-        return task?.kind === 'agent' && task.agentId !== undefined ? [task.agentId] : [];
-      }),
+      this.tasks
+        .list(true)
+        .flatMap((task) =>
+          task.kind === 'agent' && task.agentId !== undefined ? [task.agentId] : [],
+        ),
     );
   }
 }

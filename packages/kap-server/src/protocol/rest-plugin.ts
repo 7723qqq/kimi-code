@@ -62,6 +62,12 @@ export const pluginCapabilitiesSchema = z.object({
   mcpServers: z.array(pluginMcpServerInfoSchema),
 });
 
+export const pluginHookSummarySchema = z.object({
+  event: z.string(),
+  matcher: z.string().optional(),
+  command: z.string(),
+});
+
 export const pluginInfoSchema = pluginSummarySchema.extend({
   root: z.string(),
   updatedAt: z.string().optional(),
@@ -73,10 +79,19 @@ export const pluginInfoSchema = pluginSummarySchema.extend({
   diagnostics: z.array(
     z.object({ severity: z.enum(['error', 'warn', 'info']), message: z.string() }),
   ),
+  hooks: z.array(pluginHookSummarySchema).optional(),
+  agents: z.array(z.string()).optional(),
+  author: z.object({ name: z.string().optional(), email: z.string().optional() }).optional(),
+  license: z.string().optional(),
+  homepage: z.string().optional(),
 });
 
 export const pluginInfoQuerySchema = z.strictObject({
   locale: z.string().min(1).optional(),
+});
+
+export const marketplaceSourceQuerySchema = z.strictObject({
+  source: z.string().min(1).optional(),
 });
 
 const pluginArchiveSha256Schema = z.string().regex(/^[A-Fa-f0-9]{64}$/).optional();
@@ -86,6 +101,7 @@ export const previewPluginRequestSchema = z
     marketplaceId: z.string().min(1),
     expectedVersion: z.string().min(1).optional(),
     expectedSha256: pluginArchiveSha256Schema,
+    marketplaceSource: z.string().min(1).optional(),
     locale: z.string().min(1).optional(),
   })
   .strict();
@@ -102,6 +118,7 @@ export const installPluginRequestSchema = z.union([
       marketplaceId: z.string().min(1),
       expectedVersion: z.string().min(1).optional(),
       expectedSha256: pluginArchiveSha256Schema,
+      marketplaceSource: z.string().min(1).optional(),
     })
     .strict(),
 ]);
@@ -194,3 +211,41 @@ export const activatePluginCommandResponseSchema = z.object({
   activated: z.literal(true),
 });
 export type ActivatePluginCommandResponse = z.infer<typeof activatePluginCommandResponseSchema>;
+
+export const reloadPluginsResponseSchema = z.object({
+  added: z.array(z.string()),
+  removed: z.array(z.string()),
+  errors: z.array(z.object({ id: z.string(), message: z.string() })),
+});
+export type ReloadPluginsResponse = z.infer<typeof reloadPluginsResponseSchema>;
+
+export const pluginUpdateStatusSchema = z.object({
+  id: z.string(),
+  source: z.enum(['local-path', 'zip-url', 'github']),
+  current: z
+    .object({
+      kind: z.enum(['branch', 'tag', 'sha']),
+      value: z.string(),
+    })
+    .optional(),
+  latest: z.object({
+    kind: z.enum(['branch', 'tag', 'sha']),
+    value: z.string(),
+  }),
+  displayVersion: z.string(),
+  updateAvailable: z.boolean(),
+  checkFailed: z.boolean().optional(),
+  errorMessage: z.string().optional(),
+});
+export type PluginUpdateStatusWire = z.infer<typeof pluginUpdateStatusSchema>;
+
+export const listPluginUpdatesResponseSchema = z.object({
+  updates: z.array(pluginUpdateStatusSchema),
+});
+export type ListPluginUpdatesResponse = z.infer<typeof listPluginUpdatesResponseSchema>;
+
+export const pluginMcpServerTailParamSchema = z.object({
+  plugin_id: z.string().min(1),
+  tail: z.string().min(1),
+});
+export type PluginMcpServerTailParam = z.infer<typeof pluginMcpServerTailParamSchema>;

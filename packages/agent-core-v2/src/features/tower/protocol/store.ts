@@ -3291,7 +3291,7 @@ export class TowerStore {
     const liveAgentIds = options.liveAgentIds ?? new Set<string>();
     const excluded = new Map<string, string>();
     for (const raw of options.exclude ?? []) {
-      const trimmed = raw.trim().replace(/\/+$/, '');
+      const trimmed = raw.trim().replaceAll('\\', '/').replace(/\/+$/, '');
       if (trimmed.length === 0) continue;
       const short = trimmed.startsWith(`${WORKTREES_DIR}/`)
         ? trimmed.slice(WORKTREES_DIR.length + 1)

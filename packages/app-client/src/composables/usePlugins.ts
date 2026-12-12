@@ -7,11 +7,14 @@ import type {
   AppCapabilityStatus,
   AppPluginCapabilities,
   AppPluginCommand,
+  AppPluginInfo,
   AppPluginMarketplaceEntry,
+  AppPluginReloadSummary,
   AppPluginSummary,
+  AppPluginUpdateStatus,
 } from '@moonshot-ai/app-core/api';
 
-export type PluginRowAction = 'install' | 'remove' | 'toggle';
+export type PluginRowAction = 'install' | 'remove' | 'toggle' | 'mcp-toggle';
 
 export type PluginInstallResult = 'installed' | 'failed' | 'cancelled';
 
@@ -32,6 +35,7 @@ export interface PluginViewModel {
   longDescription?: string;
   iconUrl?: string;
   updateAvailable: boolean;
+  updateStatus?: AppPluginUpdateStatus;
 }
 
 export interface PluginInstalledGroups {
@@ -50,6 +54,11 @@ export interface PluginsShelfState {
   unsupported: boolean;
   capabilitiesUnsupported: boolean;
   capabilitiesLoadFailed: boolean;
+  marketplaceSource: string | null;
+  updatesById: Record<string, AppPluginUpdateStatus | undefined>;
+  checkingUpdates: boolean;
+  reloading: boolean;
+  lastReloadSummary: AppPluginReloadSummary | null;
   busy: Record<string, true | undefined>;
   rowErrors: Record<string, string | undefined>;
 }
@@ -65,6 +74,11 @@ const state = reactive<PluginsShelfState>({
   unsupported: false,
   capabilitiesUnsupported: false,
   capabilitiesLoadFailed: false,
+  marketplaceSource: null,
+  updatesById: {},
+  checkingUpdates: false,
+  reloading: false,
+  lastReloadSummary: null,
   busy: {},
   rowErrors: {},
 });
@@ -75,7 +89,7 @@ const pluginCommands = ref<AppPluginCommand[]>([]);
 
 async function refreshPluginCommands(): Promise<void> {
   try {
-    pluginCommands.value = await getKimiWebApi().listPluginCommands();
+    pluginCommands.value = (await getKimiWebApi().listPluginCommands?.()) ?? [];
   } catch {
     pluginCommands.value = [];
   }
@@ -99,6 +113,12 @@ export function __resetPluginsForTests(): void {
   pendingForceRefresh = false;
   installedReadGeneration += 1;
   capabilityReadGenerations.clear();
+  state.marketplaceSource = null;
+  state.updatesById = {};
+  state.checkingUpdates = false;
+  state.reloading = false;
+  state.lastReloadSummary = null;
+  pluginCommands.value = [];
 }
 
 function onSettleOnce(id: string): { promise: Promise<void>; dispose: () => void } {
@@ -237,9 +257,13 @@ async function refresh(force = false): Promise<void> {
   state.error = null;
   try {
     const api = getKimiWebApi();
+    const marketplaceCall =
+      state.marketplaceSource !== null
+        ? api.listPluginMarketplace(state.marketplaceSource)
+        : api.listPluginMarketplace();
     const [marketplaceResult, installedResult, capabilitiesResult] =
       await Promise.allSettled([
-        api.listPluginMarketplace(),
+        marketplaceCall,
         api.listPlugins(),
         api.listCapabilities(),
       ]);
@@ -255,7 +279,10 @@ async function refresh(force = false): Promise<void> {
       state.entries = [];
       state.unsupported = isMissingRoute(installedResult.reason);
       state.error = state.unsupported ? null : errorMessage(installedResult.reason);
-      if (state.unsupported) state.installed = [];
+      if (state.unsupported) {
+        state.installed = [];
+        pluginCommands.value = [];
+      }
     } else {
       state.installed = installedResult.value;
       state.unsupported = false;
@@ -265,6 +292,7 @@ async function refresh(force = false): Promise<void> {
       }
       reconcileCatalogVersions();
       state.error = null;
+      void refreshPluginCommands();
     }
 
     if (capabilitiesResult.status === 'fulfilled') {
@@ -410,6 +438,7 @@ function applyInstalledLocally(summary: AppPluginSummary): void {
   const index = state.installed.findIndex((plugin) => plugin.id === summary.id);
   if (index >= 0) state.installed[index] = summary;
   else state.installed.push(summary);
+  delete state.updatesById[summary.id];
   const entry = state.entries.find((candidate) => candidate.id === installedCatalogId(summary));
   if (
     entry !== undefined &&
@@ -434,8 +463,21 @@ function applyRemoveLocally(id: string): void {
   if (index >= 0) state.installed.splice(index, 1);
 }
 
+export function canUpdateCustomPlugin(row: PluginViewModel): boolean {
+  return (
+    !row.cloudOnly &&
+    row.catalogEntry === undefined &&
+    !row.capabilityRequired &&
+    row.installedPlugin !== undefined &&
+    row.updateStatus?.updateAvailable === true &&
+    typeof row.installedPlugin.originalSource === 'string' &&
+    row.installedPlugin.originalSource.trim().length > 0
+  );
+}
+
 export function pluginRowShowsInstall(row: PluginViewModel): boolean {
-  if (row.cloudOnly || row.catalogEntry === undefined) return false;
+  if (row.cloudOnly) return false;
+  if (row.catalogEntry === undefined) return canUpdateCustomPlugin(row);
   if (row.capabilityRequired) {
     const capability = row.capability;
     if (capability === undefined || !capability.supported) return false;
@@ -599,10 +641,11 @@ function makeRow(
     catalogEntry?: AppPluginMarketplaceEntry;
     installedPlugin?: AppPluginSummary;
     capability?: AppCapabilityStatus;
+    updateStatus?: AppPluginUpdateStatus;
   },
   locale: string,
 ): PluginViewModel {
-  const { catalogEntry, installedPlugin, capability } = parts;
+  const { catalogEntry, installedPlugin, capability, updateStatus } = parts;
   const capabilityRequired = catalogEntry?.capabilityId !== undefined || capability !== undefined;
   const id = catalogEntry?.id ?? capability?.id ?? installedPlugin?.id;
   if (id === undefined) throw new Error('Plugin row requires an entry, installation, or capability');
@@ -610,6 +653,10 @@ function makeRow(
     installedPlugin?.version !== undefined &&
     catalogEntry?.version !== undefined &&
     installedPlugin.version === catalogEntry.version;
+  const catalogUpdateAvailable =
+    installedPlugin !== undefined && catalogEntry?.updateAvailable === true && !sameVersion;
+  const githubUpdateAvailable =
+    installedPlugin !== undefined && updateStatus?.updateAvailable === true;
   return {
     id,
     installId: catalogEntry?.capabilityId ?? capability?.id ?? catalogEntry?.id ?? installedPlugin?.id ?? id,
@@ -635,8 +682,8 @@ function makeRow(
       nonEmptyString(installedPlugin?.description) ??
       nonEmptyString(capability?.description),
     iconUrl: catalogEntry?.iconUrl,
-    updateAvailable:
-      installedPlugin !== undefined && catalogEntry?.updateAvailable === true && !sameVersion,
+    updateAvailable: catalogUpdateAvailable || githubUpdateAvailable,
+    updateStatus,
   };
 }
 
@@ -698,12 +745,15 @@ async function loadPluginCapabilities(
   row: PluginViewModel,
   sourceView: 'marketplace' | 'installed',
   locale: string,
-): Promise<AppPluginCapabilities> {
+): Promise<AppPluginCapabilities | AppPluginInfo> {
+  const sourceFields =
+    state.marketplaceSource !== null ? { marketplaceSource: state.marketplaceSource } : {};
   if (!pluginUsesInstalledCapabilities(row, sourceView) && row.catalogEntry !== undefined) {
     return getKimiWebApi().previewPlugin({
       marketplaceId: row.catalogEntry.id,
       expectedVersion: row.catalogEntry.version,
       expectedSha256: row.catalogEntry.sha256sum,
+      ...sourceFields,
       locale,
     });
   }
@@ -715,6 +765,7 @@ async function loadPluginCapabilities(
       marketplaceId: row.catalogEntry.id,
       expectedVersion: row.catalogEntry.version,
       expectedSha256: row.catalogEntry.sha256sum,
+      ...sourceFields,
       locale,
     });
   }
@@ -734,12 +785,15 @@ async function installEntry(
   if (currentEntry.capabilityId !== undefined) {
     return setupCapability(currentEntry.capabilityId, options);
   }
+  const sourceFields =
+    state.marketplaceSource !== null ? { marketplaceSource: state.marketplaceSource } : {};
   const completed = await run(currentEntry.id, 'install', async () => {
     applyInstalledLocally(
       await getKimiWebApi().installPlugin({
         marketplaceId: currentEntry.id,
         expectedVersion: currentEntry.version,
         expectedSha256: currentEntry.sha256sum,
+        ...sourceFields,
       }),
     );
   });
@@ -853,7 +907,9 @@ export function usePlugins(options: { locale?: MaybeRefOrGetter<string> } = {}) 
           : installedPluginForCapability(capability, installedById);
       if (installedPlugin !== undefined) claimedInstalled.add(installedPlugin.id);
       if (capability !== undefined) claimedCapabilities.add(capability.id);
-      result.push(makeRow({ catalogEntry, installedPlugin, capability }, currentLocale));
+      const updateStatus =
+        installedPlugin === undefined ? undefined : state.updatesById[installedPlugin.id];
+      result.push(makeRow({ catalogEntry, installedPlugin, capability, updateStatus }, currentLocale));
     }
 
     const catalogIsEmpty = state.loaded && state.catalogError === null && state.entries.length === 0;
@@ -862,12 +918,14 @@ export function usePlugins(options: { locale?: MaybeRefOrGetter<string> } = {}) 
       const installedPlugin = installedPluginForCapability(capability, installedById);
       if (installedPlugin === undefined) continue;
       claimedInstalled.add(installedPlugin.id);
-      result.push(makeRow({ installedPlugin, capability }, currentLocale));
+      const updateStatus = state.updatesById[installedPlugin.id];
+      result.push(makeRow({ installedPlugin, capability, updateStatus }, currentLocale));
     }
 
     for (const installedPlugin of state.installed) {
       if (claimedInstalled.has(installedPlugin.id)) continue;
-      result.push(makeRow({ installedPlugin }, currentLocale));
+      const updateStatus = state.updatesById[installedPlugin.id];
+      result.push(makeRow({ installedPlugin, updateStatus }, currentLocale));
     }
     return result;
   });
@@ -908,6 +966,65 @@ export function usePlugins(options: { locale?: MaybeRefOrGetter<string> } = {}) 
       state.rowErrors = {};
     },
     refresh,
+    setMarketplaceSource: async (source?: string | null): Promise<void> => {
+      const trimmed = source?.trim();
+      state.marketplaceSource = trimmed !== undefined && trimmed.length > 0 ? trimmed : null;
+      state.catalogError = null;
+      await refresh(true);
+    },
+    reload: async (): Promise<AppPluginReloadSummary | undefined> => {
+      if (state.reloading) return undefined;
+      state.reloading = true;
+      try {
+        const summary = await getKimiWebApi().reloadPlugins();
+        state.lastReloadSummary = summary;
+        await refresh(true);
+        return summary;
+      } catch (error) {
+        state.error = errorMessage(error);
+        return undefined;
+      } finally {
+        state.reloading = false;
+      }
+    },
+    checkUpdates: async (): Promise<AppPluginUpdateStatus[] | undefined> => {
+      if (state.checkingUpdates) return undefined;
+      state.checkingUpdates = true;
+      try {
+        const updates = await getKimiWebApi().checkPluginUpdates();
+        const next: Record<string, AppPluginUpdateStatus | undefined> = {};
+        for (const item of updates) {
+          next[item.id] = item;
+        }
+        state.updatesById = next;
+        return updates;
+      } catch (error) {
+        state.error = errorMessage(error);
+        return undefined;
+      } finally {
+        state.checkingUpdates = false;
+      }
+    },
+    setMcpServerEnabled: async (
+      pluginId: string,
+      serverName: string,
+      enabled: boolean,
+    ): Promise<boolean> => {
+      const targetId = busyKey(`${pluginId}:${serverName}`, 'mcp-toggle');
+      if (state.busy[targetId]) return false;
+      state.busy[targetId] = true;
+      state.rowErrors[pluginId] = undefined;
+      try {
+        await getKimiWebApi().setPluginMcpServerEnabled(pluginId, serverName, enabled);
+        void reconcilePlugins({ markStale: false });
+        return true;
+      } catch (error) {
+        state.rowErrors[pluginId] = errorMessage(error);
+        return false;
+      } finally {
+        state.busy[targetId] = undefined;
+      }
+    },
     refreshCapability,
     requestCapabilityPermissions,
     loadPluginCapabilities: (
@@ -915,14 +1032,26 @@ export function usePlugins(options: { locale?: MaybeRefOrGetter<string> } = {}) 
       sourceView: 'marketplace' | 'installed',
     ) => loadPluginCapabilities(row, sourceView, locale()),
     install: installEntry,
-    installRow: (row: PluginViewModel, options?: PluginInstallOptions): Promise<PluginInstallResult> => {
-      if (row.catalogEntry === undefined) return Promise.resolve('failed');
-      return installEntry(row.catalogEntry, options);
+    installRow: async (row: PluginViewModel, options?: PluginInstallOptions): Promise<PluginInstallResult> => {
+      if (row.catalogEntry !== undefined) {
+        return installEntry(row.catalogEntry, options);
+      }
+      if (canUpdateCustomPlugin(row)) {
+        const source = row.installedPlugin!.originalSource!;
+        const completed = await run(row.installId, 'install', async () => {
+          applyInstalledLocally(await getKimiWebApi().installPlugin(source));
+        });
+        return completed ? 'installed' : 'failed';
+      }
+      return 'failed';
     },
-    installSource: async (source: string) => {
+    installSource: async (source: string): Promise<AppPluginSummary | undefined> => {
+      let installed: AppPluginSummary | undefined;
       await run(CUSTOM_INSTALL_ROW_ID, 'install', async () => {
-        applyInstalledLocally(await getKimiWebApi().installPlugin(source));
+        installed = await getKimiWebApi().installPlugin(source);
+        applyInstalledLocally(installed);
       });
+      return installed;
     },
     setupCapability,
     remove: async (id: string) => {
@@ -936,6 +1065,7 @@ export function usePlugins(options: { locale?: MaybeRefOrGetter<string> } = {}) 
           if (!isPluginNotFound(error)) throw error;
         }
         applyRemoveLocally(id);
+        delete state.updatesById[id];
         if (capability?.state === 'ready') capability.state = 'partial';
       });
     },

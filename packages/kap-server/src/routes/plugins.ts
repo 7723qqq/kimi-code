@@ -28,13 +28,17 @@ import {
   installPluginRequestSchema,
   listPluginCommandsResponseSchema,
   listPluginsResponseSchema,
+  listPluginUpdatesResponseSchema,
+  marketplaceSourceQuerySchema,
   pluginCapabilitiesSchema,
   pluginInfoSchema,
   pluginMarketplaceResponseSchema,
   pluginIdParamSchema,
   pluginInfoQuerySchema,
+  pluginMcpServerTailParamSchema,
   pluginSummarySchema,
   previewPluginRequestSchema,
+  reloadPluginsResponseSchema,
   type PluginMarketplaceEntryWire,
 } from '../protocol/rest-plugin';
 import { ensureMainAgent } from '../transport/mainAgent';
@@ -46,7 +50,7 @@ interface PluginsRouteHost {
     path: string,
     options: { preHandler: unknown[]; schema?: Record<string, unknown> },
     handler: (
-      req: { id: string; params: unknown },
+      req: { id: string; params: unknown; query: unknown },
       reply: { send(payload: unknown): unknown },
     ) => Promise<void> | void,
   ): unknown;
@@ -54,7 +58,7 @@ interface PluginsRouteHost {
     path: string,
     options: { preHandler: unknown[]; schema?: Record<string, unknown> },
     handler: (
-      req: { id: string; body: unknown; params: unknown },
+      req: { id: string; body: unknown; params: unknown; query: unknown },
       reply: { send(payload: unknown): unknown },
     ) => Promise<void> | void,
   ): unknown;
@@ -84,6 +88,34 @@ async function removePluginAction(ctx: PluginActionCtx): Promise<void> {
   await ctx.plugins.removePlugin({ id: ctx.id });
 }
 
+type PluginMcpActionExtra = {
+  readonly plugins: IPluginService;
+  readonly pluginId: string;
+};
+
+type PluginMcpActionCtx = PluginMcpActionExtra & { readonly id: string; readonly body: unknown };
+
+async function enablePluginMcpServerAction(ctx: PluginMcpActionCtx): Promise<void> {
+  await ctx.plugins.setPluginMcpServerEnabled({
+    id: ctx.pluginId,
+    server: ctx.id,
+    enabled: true,
+  });
+}
+
+async function disablePluginMcpServerAction(ctx: PluginMcpActionCtx): Promise<void> {
+  await ctx.plugins.setPluginMcpServerEnabled({
+    id: ctx.pluginId,
+    server: ctx.id,
+    enabled: false,
+  });
+}
+
+const pluginMcpActions: ActionTable<'enable' | 'disable', PluginMcpActionExtra> = {
+  enable: { handle: enablePluginMcpServerAction },
+  disable: { handle: disablePluginMcpServerAction },
+};
+
 const CAPABILITY_ROW_IDS: Readonly<Record<string, string>> = {
   'kimi-cu': 'kimi-cu',
   'kimi-cu-win': 'kimi-cu',
@@ -98,6 +130,7 @@ export function registerPluginsRoutes(
     {
       method: 'GET',
       path: '/plugins/marketplace',
+      querystring: marketplaceSourceQuerySchema,
       success: { data: pluginMarketplaceResponseSchema },
       errors: {},
       description: 'List the plugin marketplace catalog merged with live install state',
@@ -105,9 +138,10 @@ export function registerPluginsRoutes(
       operationId: 'listPluginMarketplace',
     },
     async (req, reply) => {
+      const source = req.query.source;
       let marketplace: PluginMarketplace;
       try {
-        marketplace = await core.accessor.get(IPluginMarketplaceService).listMarketplace();
+        marketplace = await core.accessor.get(IPluginMarketplaceService).listMarketplace(source);
       } catch (error) {
         reply.send(
           errEnvelope(
@@ -118,7 +152,9 @@ export function registerPluginsRoutes(
         );
         return;
       }
-      const marketplaceIsDefault = await core.accessor.get(IPluginMarketplaceService).isDefaultMarketplace();
+      const marketplaceIsDefault = await core.accessor
+        .get(IPluginMarketplaceService)
+        .isDefaultMarketplace(source);
       const plugins = core.accessor.get(IPluginService);
       await plugins.reconcileAvailability(marketplace);
       const installed = await plugins.listPlugins();
@@ -214,6 +250,33 @@ export function registerPluginsRoutes(
     listRoute.handler as Parameters<PluginsRouteHost['get']>[2],
   );
 
+  const updatesRoute = defineRoute(
+    {
+      method: 'GET',
+      path: '/plugins/updates',
+      success: { data: listPluginUpdatesResponseSchema },
+      errors: {
+        [ErrorCode.VALIDATION_FAILED]: {},
+      },
+      description: 'Check for updates across installed GitHub plugins',
+      tags: ['plugins'],
+      operationId: 'checkPluginUpdates',
+    },
+    async (req, reply) => {
+      try {
+        const updates = await core.accessor.get(IPluginService).checkUpdates();
+        reply.send(okEnvelope({ updates }, req.id));
+      } catch (error) {
+        reply.send(mapPluginError(error, req.id));
+      }
+    },
+  );
+  app.get(
+    updatesRoute.path,
+    updatesRoute.options,
+    updatesRoute.handler as Parameters<PluginsRouteHost['get']>[2],
+  );
+
   const infoRoute = defineRoute(
     {
       method: 'GET',
@@ -232,7 +295,29 @@ export function registerPluginsRoutes(
           id: req.params.tail,
           locale: req.query.locale,
         });
-        reply.send(okEnvelope({ ...info, manifest: undefined }, req.id));
+        const manifest = info.manifest;
+        reply.send(
+          okEnvelope(
+            {
+              ...info,
+              manifest: undefined,
+              ...(manifest?.hooks === undefined
+                ? {}
+                : {
+                    hooks: manifest.hooks.map((hook) => ({
+                      event: hook.event,
+                      matcher: hook.matcher,
+                      command: hook.command,
+                    })),
+                  }),
+              ...(manifest?.agents === undefined ? {} : { agents: [...manifest.agents] }),
+              ...(manifest?.author === undefined ? {} : { author: manifest.author }),
+              ...(manifest?.license === undefined ? {} : { license: manifest.license }),
+              ...(manifest?.homepage === undefined ? {} : { homepage: manifest.homepage }),
+            },
+            req.id,
+          ),
+        );
       } catch (error) {
         reply.send(mapPluginError(error, req.id));
       }
@@ -303,6 +388,74 @@ export function registerPluginsRoutes(
     installRoute.path,
     installRoute.options,
     installRoute.handler as Parameters<PluginsRouteHost['post']>[2],
+  );
+
+  const reloadRoute = defineRoute(
+    {
+      method: 'POST',
+      path: '/plugins::reload',
+      success: { data: reloadPluginsResponseSchema },
+      errors: {
+        [ErrorCode.VALIDATION_FAILED]: {},
+      },
+      description: 'Reload installed plugins and manifests from disk',
+      tags: ['plugins'],
+      operationId: 'reloadPlugins',
+    },
+    async (req, reply) => {
+      try {
+        const summary = await core.accessor.get(IPluginService).reloadPlugins();
+        reply.send(okEnvelope(summary, req.id));
+      } catch (error) {
+        reply.send(mapPluginError(error, req.id));
+      }
+    },
+  );
+  app.post(
+    reloadRoute.path,
+    reloadRoute.options,
+    reloadRoute.handler as Parameters<PluginsRouteHost['post']>[2],
+  );
+
+  const mcpServerActionRoute = defineRoute(
+    {
+      method: 'POST',
+      path: '/plugins/{plugin_id}/mcp-servers/{tail}',
+      params: pluginMcpServerTailParamSchema,
+      success: { data: z.object({ ok: z.literal(true) }) },
+      errors: {
+        [ErrorCode.VALIDATION_FAILED]: {},
+        [ErrorCode.PLUGIN_NOT_FOUND]: {},
+        [ErrorCode.MCP_SERVER_NOT_FOUND]: {},
+      },
+      description: 'Enable or disable an individual MCP server declared by a plugin',
+      tags: ['plugins'],
+      operationId: 'pluginMcpServerAction',
+    },
+    async (req, reply) => {
+      const plugins = core.accessor.get(IPluginService);
+      try {
+        const handled = await dispatchAction({
+          tail: req.params.tail,
+          actions: pluginMcpActions,
+          resourceLabel: 'server',
+          extra: { plugins, pluginId: req.params.plugin_id },
+          onUnsupported: (message) => {
+            reply.send(errEnvelope(ErrorCode.VALIDATION_FAILED, message, req.id));
+          },
+        });
+        if (handled) {
+          reply.send(okEnvelope({ ok: true as const }, req.id));
+        }
+      } catch (error) {
+        reply.send(mapPluginError(error, req.id));
+      }
+    },
+  );
+  app.post(
+    mcpServerActionRoute.path,
+    mcpServerActionRoute.options,
+    mcpServerActionRoute.handler as Parameters<PluginsRouteHost['post']>[2],
   );
 
   const actionRoute = defineRoute(
@@ -425,6 +578,7 @@ const PLUGIN_ERROR_MAP: Readonly<Record<string, ErrorCode>> = {
   [PluginErrors.codes.PLUGIN_LOAD_FAILED]: ErrorCode.VALIDATION_FAILED,
   [PluginErrors.codes.PLUGIN_CATALOG_CHANGED]: ErrorCode.PLUGIN_CATALOG_CHANGED,
   [ManagedPolicyErrors.codes.MANAGED_POLICY_BLOCKED]: ErrorCode.VALIDATION_FAILED,
+  [DomainErrorCodes.MCP_SERVER_NOT_FOUND]: ErrorCode.MCP_SERVER_NOT_FOUND,
   [DomainErrorCodes.VALIDATION_FAILED]: ErrorCode.VALIDATION_FAILED,
   [DomainErrorCodes.FS_PATH_NOT_FOUND]: ErrorCode.FS_PATH_NOT_FOUND,
 };

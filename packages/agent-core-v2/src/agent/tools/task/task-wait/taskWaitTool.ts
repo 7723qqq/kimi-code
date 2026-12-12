@@ -340,7 +340,9 @@ export class WaitForTool implements IWaitForTool {
       }),
       this.isSubagent
         ? 'The wait ended before the task finished — a timeout is not an error. If you need its result, call WaitFor again: ending your turn is your hand-off, and a completion notification after it reaches no one.'
-        : 'The wait ended before the task finished — a timeout is not an error. Prefer continuing with other work over waiting again; completion arrives via automatic notification.',
+        : this.goals.getGoal().goal?.status === 'active'
+          ? 'The wait ended before the task finished — a timeout is not an error. In goal mode, prefer doing other independent goal work first; if nothing else can proceed until this task finishes, call WaitFor again instead of ending the turn (ending the turn triggers an immediate continuation without waiting).'
+          : 'The wait ended before the task finished — a timeout is not an error. Prefer continuing with other work over waiting again; completion arrives via automatic notification.',
     ];
     const running = this.tasks.list(true);
     if (running.length > 0) {

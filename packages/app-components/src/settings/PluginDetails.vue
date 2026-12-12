@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, inject, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Badge, Icon, IconButton, Link, Spinner } from '@moonshot-ai/app-ui';
+import { Badge, Button, Icon, IconButton, Link, Spinner } from '@moonshot-ai/app-ui';
 import {
   isKimiCuMacCapability,
   isKimiCuPermissionMissing,
@@ -12,7 +12,8 @@ import {
   useMcpAuthorization,
   type PluginViewModel,
 } from '@moonshot-ai/app-client/composables';
-import type { AppPluginCapabilities } from '@moonshot-ai/app-core/api';
+import { RevealInFolderKey } from '@moonshot-ai/app-client/contracts';
+import type { AppPluginCapabilities, AppPluginInfo } from '@moonshot-ai/app-core/api';
 import PluginActions from './PluginActions.vue';
 import PluginCapabilities from './PluginCapabilities.vue';
 import PluginIcon from './PluginIcon.vue';
@@ -32,7 +33,16 @@ const emit = defineEmits<{
   requestCuPermissions: [];
 }>();
 const { t, locale } = useI18n();
-const { loadPluginCapabilities } = usePlugins({ locale });
+const { loadPluginCapabilities, pluginCommands, setMcpServerEnabled } = usePlugins({ locale });
+const revealInFolder = inject(RevealInFolderKey, undefined);
+
+const effectiveHomepage = computed(() => props.row.catalogEntry?.homepage ?? pluginInfo.value?.homepage);
+const authorLabel = computed(() => {
+  const author = pluginInfo.value?.author;
+  if (author === undefined) return undefined;
+  if (author.name && author.email) return `${author.name} <${author.email}>`;
+  return author.name ?? author.email;
+});
 
 const originLabel = computed(() => {
   if (props.sourceView === 'installed' && props.row.installedPlugin?.origin === 'custom') {
@@ -62,15 +72,81 @@ const showCuPermissionBadge = computed(() =>
   !showCuWaitingBadge.value && isKimiCuPermissionMissing(props.row),
 );
 
-const capabilities = ref<AppPluginCapabilities>();
+const capabilities = ref<AppPluginCapabilities | AppPluginInfo>();
 const capabilitiesLoading = ref(false);
 const capabilitiesError = ref<string>();
+const mcpBusy = ref<Record<string, boolean>>({});
 let capabilitiesGeneration = 0;
+
+const pluginInfo = computed<AppPluginInfo | undefined>(() =>
+  capabilities.value !== undefined && 'diagnostics' in capabilities.value
+    ? capabilities.value
+    : undefined,
+);
+
+const commandsForPlugin = computed(() => {
+  const id = pluginId.value;
+  if (id === undefined) return [];
+  return (pluginCommands?.value ?? []).filter((cmd) => cmd.pluginId === id);
+});
+
+const sourceSummary = computed(() => {
+  const info = pluginInfo.value ?? props.row.installedPlugin;
+  if (info === undefined) return undefined;
+  if (info.github !== undefined) {
+    return `${info.github.owner}/${info.github.repo} (${info.github.ref.kind}: ${info.github.ref.value})`;
+  }
+  return info.originalSource ?? info.source;
+});
+
+const summaryCounts = computed(() => {
+  const info = pluginInfo.value ?? props.row.installedPlugin;
+  if (info === undefined) return [];
+  const parts: string[] = [];
+  if (info.hookCount > 0) parts.push(t('settings.plugins.hooksCount', { count: info.hookCount }));
+  if (info.commandCount > 0) parts.push(t('settings.plugins.commandsCount', { count: info.commandCount }));
+  return parts;
+});
+
+function diagnosticVariant(severity: 'error' | 'warn' | 'info'): 'danger' | 'warning' | 'info' {
+  if (severity === 'error') return 'danger';
+  if (severity === 'warn') return 'warning';
+  return 'info';
+}
+
+function diagnosticLabel(severity: 'error' | 'warn' | 'info'): string {
+  if (severity === 'error') return t('settings.plugins.diagnosticError');
+  if (severity === 'warn') return t('settings.plugins.diagnosticWarn');
+  return t('settings.plugins.diagnosticInfo');
+}
+
+async function onToggleMcp(payload: { serverName: string; enabled: boolean }): Promise<void> {
+  const id = pluginId.value;
+  if (id === undefined || setMcpServerEnabled === undefined) return;
+  mcpBusy.value = { ...mcpBusy.value, [payload.serverName]: true };
+  try {
+    const ok = await setMcpServerEnabled(id, payload.serverName, payload.enabled);
+    if (ok && capabilities.value !== undefined) {
+      capabilities.value = {
+        ...capabilities.value,
+        mcpServers: capabilities.value.mcpServers.map((srv) =>
+          srv.name === payload.serverName ? { ...srv, enabled: payload.enabled } : srv,
+        ),
+      };
+    }
+  } finally {
+    const next = { ...mcpBusy.value };
+    delete next[payload.serverName];
+    mcpBusy.value = next;
+  }
+}
 const capabilitiesKey = computed(() =>
   [
     props.row.id,
     props.row.installedPlugin?.id ?? '',
     props.row.installedPlugin?.version ?? '',
+    props.row.installedPlugin?.installedAt ?? '',
+    props.row.installedPlugin?.github?.installedSha ?? '',
     props.row.catalogEntry?.version ?? '',
     props.sourceView,
     locale.value,
@@ -123,9 +199,17 @@ async function refreshAuthorizationStatuses(): Promise<void> {
   }
 }
 
-watch([pluginId, () => props.row.installedPlugin?.version], () => {
-  void refreshAuthorizationStatuses();
-}, { immediate: true });
+watch(
+  [
+    pluginId,
+    () => props.row.installedPlugin?.version,
+    () => props.row.installedPlugin?.installedAt,
+  ],
+  () => {
+    void refreshAuthorizationStatuses();
+  },
+  { immediate: true },
+);
 </script>
 
 <template>
@@ -196,12 +280,12 @@ watch([pluginId, () => props.row.installedPlugin?.version], () => {
     <PluginStatus :row="row" />
 
     <div class="plugin-details__content">
-      <section v-if="row.longDescription || row.catalogEntry?.homepage" class="plugin-details__section">
+      <section v-if="row.longDescription || effectiveHomepage" class="plugin-details__section">
         <h4 class="plugin-details__section-title">{{ t('settings.plugins.introduction') }}</h4>
         <p v-if="row.longDescription" class="plugin-details__description">{{ row.longDescription }}</p>
         <Link
-          v-if="row.catalogEntry?.homepage"
-          :href="row.catalogEntry.homepage"
+          v-if="effectiveHomepage"
+          :href="effectiveHomepage"
           external
           variant="muted"
           class="plugin-details__homepage"
@@ -215,6 +299,8 @@ watch([pluginId, () => props.row.installedPlugin?.version], () => {
         :loading="capabilitiesLoading"
         :error="capabilitiesError"
         :plugin-id="pluginId"
+        :managed="row.installedPlugin?.managed === true"
+        :mcp-busy="mcpBusy"
         :authorization="authorization"
         :authorization-error="authorizationError"
         @authorize="authorize"
@@ -222,7 +308,101 @@ watch([pluginId, () => props.row.installedPlugin?.version], () => {
         @reset="reset"
         @retry="refreshAuthorizationStatuses"
         @retry-capabilities="loadCapabilities"
+        @toggle-mcp="onToggleMcp"
       />
+      <section v-if="commandsForPlugin.length > 0" class="plugin-details__section">
+        <h4 class="plugin-details__section-title">{{ t('settings.plugins.commands') }}</h4>
+        <ul class="plugin-details__meta-list">
+          <li v-for="cmd in commandsForPlugin" :key="`${cmd.pluginId}:${cmd.name}`" class="plugin-details__meta-item">
+            <code class="plugin-details__code">/{{ cmd.pluginId }}:{{ cmd.name }}</code>
+            <span v-if="cmd.description" class="plugin-details__meta-value">{{ cmd.description }}</span>
+          </li>
+        </ul>
+      </section>
+      <section v-if="pluginInfo?.hooks?.length" class="plugin-details__section">
+        <h4 class="plugin-details__section-title">{{ t('settings.plugins.hooks') }}</h4>
+        <ul class="plugin-details__meta-list">
+          <li
+            v-for="(hook, idx) in pluginInfo.hooks"
+            :key="`${idx}:${hook.event}:${hook.command}`"
+            class="plugin-details__meta-item"
+          >
+            <Badge size="sm" variant="neutral">{{ hook.event }}</Badge>
+            <Badge v-if="hook.matcher" size="sm" variant="info">{{ hook.matcher }}</Badge>
+            <code class="plugin-details__code">{{ hook.command }}</code>
+          </li>
+        </ul>
+      </section>
+      <section v-if="pluginInfo?.agents?.length" class="plugin-details__section">
+        <h4 class="plugin-details__section-title">{{ t('settings.plugins.agents') }}</h4>
+        <ul class="plugin-details__meta-list">
+          <li v-for="agent in pluginInfo.agents" :key="agent" class="plugin-details__meta-item">
+            <code class="plugin-details__code">{{ agent }}</code>
+          </li>
+        </ul>
+      </section>
+      <section v-if="pluginInfo && pluginInfo.diagnostics.length > 0" class="plugin-details__section">
+        <h4 class="plugin-details__section-title">{{ t('settings.plugins.diagnostics') }}</h4>
+        <ul class="plugin-details__meta-list">
+          <li
+            v-for="(diag, idx) in pluginInfo.diagnostics"
+            :key="`${idx}:${diag.message}`"
+            class="plugin-details__diagnostic"
+          >
+            <Badge size="sm" :variant="diagnosticVariant(diag.severity)">
+              {{ diagnosticLabel(diag.severity) }}
+            </Badge>
+            <span class="plugin-details__meta-value">{{ diag.message }}</span>
+          </li>
+        </ul>
+      </section>
+      <section
+        v-if="pluginInfo || sourceSummary || summaryCounts.length > 0 || authorLabel"
+        class="plugin-details__section"
+      >
+        <h4 class="plugin-details__section-title">{{ t('settings.plugins.detailsMeta') }}</h4>
+        <dl class="plugin-details__dl">
+          <template v-if="sourceSummary">
+            <dt class="plugin-details__dt">{{ t('settings.plugins.sourceLabel') }}</dt>
+            <dd class="plugin-details__dd">{{ sourceSummary }}</dd>
+          </template>
+          <template v-if="authorLabel">
+            <dt class="plugin-details__dt">{{ t('settings.plugins.authorLabel') }}</dt>
+            <dd class="plugin-details__dd">{{ authorLabel }}</dd>
+          </template>
+          <template v-if="pluginInfo?.license">
+            <dt class="plugin-details__dt">{{ t('settings.plugins.licenseLabel') }}</dt>
+            <dd class="plugin-details__dd">{{ pluginInfo.license }}</dd>
+          </template>
+          <template v-if="pluginInfo?.root">
+            <dt class="plugin-details__dt">{{ t('settings.plugins.installPathLabel') }}</dt>
+            <dd class="plugin-details__dd plugin-details__dd--with-action">
+              <code class="plugin-details__code">{{ pluginInfo.root }}</code>
+              <Button
+                v-if="revealInFolder"
+                size="xs"
+                variant="ghost"
+                @click="revealInFolder(pluginInfo.root)"
+              >
+                {{ t('settings.plugins.openFolder') }}
+              </Button>
+            </dd>
+          </template>
+          <template v-if="pluginInfo?.manifestPath">
+            <dt class="plugin-details__dt">{{ t('settings.plugins.manifestPathLabel') }}</dt>
+            <dd class="plugin-details__dd"><code class="plugin-details__code">{{ pluginInfo.manifestPath }}</code></dd>
+          </template>
+          <template v-if="pluginInfo?.shadowedManifestPath">
+            <dt class="plugin-details__dt">{{ t('settings.plugins.shadowedManifestLabel') }}</dt>
+            <dd class="plugin-details__dd"><code class="plugin-details__code">{{ pluginInfo.shadowedManifestPath }}</code></dd>
+          </template>
+        </dl>
+        <div v-if="summaryCounts.length > 0" class="plugin-details__counts">
+          <Badge v-for="label in summaryCounts" :key="label" size="sm" variant="neutral">
+            {{ label }}
+          </Badge>
+        </div>
+      </section>
     </div>
   </section>
 </template>
@@ -353,5 +533,67 @@ watch([pluginId, () => props.row.installedPlugin?.version], () => {
 
 .plugin-details > :deep(.plugin-status) {
   padding: 0 0 var(--space-4);
+}
+
+.plugin-details__meta-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.plugin-details__meta-item,
+.plugin-details__diagnostic {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+  line-height: var(--leading-relaxed);
+}
+
+.plugin-details__meta-value {
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.plugin-details__code {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+.plugin-details__dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-2) var(--space-4);
+  margin: 0;
+  font-size: var(--text-xs);
+}
+
+.plugin-details__dt {
+  color: var(--color-text-muted);
+}
+
+.plugin-details__dd {
+  margin: 0;
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+.plugin-details__dd--with-action {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.plugin-details__counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
 }
 </style>

@@ -27,6 +27,7 @@ export interface GitHubRequestDeps {
 }
 
 const GITHUB_RETRY_STATUSES = new Set([429, 502, 503, 504]);
+const GITHUB_IDEMPOTENT_METHODS = new Set(['GET', 'HEAD', 'OPTIONS', 'DELETE', 'PUT']);
 const GITHUB_MAX_RETRY_DELAY_MS = 30_000;
 const GITHUB_DEFAULT_RETRY_DELAY_MS = 1_000;
 const GITHUB_ETAG_CACHE_ENTRIES = 64;
@@ -83,9 +84,10 @@ function retryDelayMs(response: Response): number | undefined {
   return GITHUB_DEFAULT_RETRY_DELAY_MS;
 }
 
-function shouldRetry(response: Response): boolean {
-  if (GITHUB_RETRY_STATUSES.has(response.status)) return true;
-  return response.status === 403 && response.headers.get('retry-after') !== null;
+function shouldRetry(response: Response, method: string): boolean {
+  if (response.status === 429) return true;
+  if (response.status === 403 && response.headers.get('retry-after') !== null) return true;
+  return GITHUB_RETRY_STATUSES.has(response.status) && GITHUB_IDEMPOTENT_METHODS.has(method.toUpperCase());
 }
 
 export interface GitHubRequestResult {
@@ -94,6 +96,7 @@ export interface GitHubRequestResult {
   readonly body: string;
   readonly error?: string;
   readonly rateRemaining?: number;
+  readonly rateReset?: string;
   readonly nextPage?: boolean;
   readonly etag?: string;
   readonly truncatedBytes?: number;
@@ -158,10 +161,10 @@ export async function githubRequest(
     let response: Response;
     try {
       response = await fetchImpl(url, init);
-      if (shouldRetry(response)) {
+      if (shouldRetry(response, method)) {
         const delay = retryDelayMs(response);
         if (delay !== undefined) {
-          await response.body?.cancel().catch(() => {});
+          await response.body?.cancel().catch(() => undefined);
           await sleep(delay);
           response = await fetchImpl(url, init);
         }
@@ -178,7 +181,10 @@ export async function githubRequest(
       throw error;
     }
     const rateRemaining = parseRateLimitRemaining(response.headers.get('x-ratelimit-remaining'));
+    const rateReset =
+      rateRemaining === 0 ? parseRateLimitReset(response.headers.get('x-ratelimit-reset')) : undefined;
     if (response.status === 304 && cacheKey !== undefined && cached !== undefined) {
+      await response.body?.cancel().catch(() => undefined);
       etagCache.delete(cacheKey);
       etagCache.set(cacheKey, cached);
       return {
@@ -192,7 +198,7 @@ export async function githubRequest(
     const nextPage = parseNextPage(response.headers.get('link'));
     const rawBody = await readResponseBody(
       response,
-      Math.min(options.maxBytes ?? GITHUB_MAX_RESPONSE_BODY_BYTES, GITHUB_MAX_RESPONSE_BODY_BYTES),
+      Math.max(1, Math.min(options.maxBytes ?? GITHUB_MAX_RESPONSE_BODY_BYTES, GITHUB_MAX_RESPONSE_BODY_BYTES)),
     );
     const bodyText = rawBody.text;
     const truncatedBytes = rawBody.truncatedBytes;
@@ -203,6 +209,7 @@ export async function githubRequest(
         body: bodyText,
         error: `GitHub API error ${String(response.status)}`,
         rateRemaining,
+        ...(rateReset !== undefined ? { rateReset } : {}),
         ...(nextPage ? { nextPage } : {}),
         ...(truncatedBytes > 0 ? { truncatedBytes } : {}),
       };
@@ -259,6 +266,13 @@ function parseRateLimitRemaining(raw: string | null): number | undefined {
   return Number.isInteger(parsed) ? parsed : undefined;
 }
 
+function parseRateLimitReset(raw: string | null): string | undefined {
+  if (raw === null) return undefined;
+  const epochSeconds = Number(raw);
+  if (!Number.isFinite(epochSeconds) || epochSeconds <= 0) return undefined;
+  return new Date(epochSeconds * 1000).toISOString();
+}
+
 async function readResponseBody(
   response: Response,
   maxBytes: number,
@@ -291,5 +305,5 @@ async function readResponseBody(
 }
 
 function parseNextPage(link: string | null): boolean {
-  return link !== null && link.includes('rel="next"');
+  return link !== null && /;\s*rel=["']?next["']?(?:\s|,|;|$)/i.test(link);
 }

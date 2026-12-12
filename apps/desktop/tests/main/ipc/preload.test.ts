@@ -978,6 +978,10 @@ describe('kimiDesktop preload bridge', () => {
     listeners.get('kimi:launch-action')?.({}, { action: 'open-session', sessionId: '' });
     listeners.get('kimi:launch-action')?.({}, { action: 'open-session', sessionId: 42 });
     expect(launchCb).toHaveBeenCalledTimes(4);
+    listeners.get('kimi:launch-action')?.({}, { action: 'open-settings', tab: 'plugins', extra: true });
+    expect(launchCb).toHaveBeenLastCalledWith({ action: 'open-settings', tab: 'plugins' });
+    listeners.get('kimi:launch-action')?.({}, { action: 'open-settings', tab: '' });
+    expect(launchCb).toHaveBeenCalledTimes(5);
 
     const deepLinkAuthCb = vi.fn();
     exposed.onDeepLinkAuth(deepLinkAuthCb);

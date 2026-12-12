@@ -57,7 +57,7 @@ export class TowerSendTool implements ITowerSendTool {
             },
             sent,
           );
-          const lines = [`message sent to ${args.to}\nfile: ${sent.item.file}${delivery}`];
+          const lines = [`message sent to ${to}\nfile: ${sent.item.file}${delivery}`];
           if (resolved.placeholder === true) {
             lines.push(
               `note: the tower state was recovered after a loss, so your roster entry was reconstructed as placeholder "${caller}" — your original name and mission assignment are gone; the recovered state's recoveredAt marker reminds the tower to report the history loss to the user`,

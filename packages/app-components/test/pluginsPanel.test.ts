@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-import { computed, createApp, h, nextTick, reactive, type App } from 'vue';
+import { computed, createApp, h, nextTick, reactive, ref, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
 import { getIcon, type IconName } from '@moonshot-ai/app-client/icons';
 import type {
+  AppPluginCommand,
   AppPluginMarketplaceEntry,
   AppPluginOrigin,
   AppPluginSummary,
@@ -20,6 +21,7 @@ import type * as AppClientComposables from '@moonshot-ai/app-client/composables'
 import type * as AppClientContracts from '@moonshot-ai/app-client/contracts';
 import type * as AppCoreLib from '@moonshot-ai/app-core/lib';
 import type * as AppClientClient from '@moonshot-ai/app-client/client';
+import { PickPluginPathKey, RevealInFolderKey } from '@moonshot-ai/app-client/contracts';
 
 const fakes = vi.hoisted(() => ({
   current: null as unknown as ReturnType<typeof usePlugins>,
@@ -151,6 +153,11 @@ function makePlugins(rows: PluginViewModel[]): ReturnType<typeof usePlugins> {
     unsupported: false,
     capabilitiesUnsupported: false,
     capabilitiesLoadFailed: false,
+    marketplaceSource: null,
+    updatesById: {},
+    checkingUpdates: false,
+    reloading: false,
+    lastReloadSummary: null,
     busy: {},
     rowErrors: {},
   });
@@ -178,12 +185,20 @@ function makePlugins(rows: PluginViewModel[]): ReturnType<typeof usePlugins> {
       marketplace: installedRows.value.filter((item) => installedGroup(item) === 'marketplace'),
       custom: installedRows.value.filter((item) => installedGroup(item) === 'custom'),
     })),
+    pluginCommands: ref<AppPluginCommand[]>([]),
+    refreshPluginCommands: vi.fn(async () => {}),
     loadPluginCapabilities: vi.fn(async () => ({ skills: [], mcpServers: [] })),
     probeSupport: vi.fn(async () => {}),
     clearRowErrors: vi.fn(() => {
       state.rowErrors = {};
     }),
     refresh: vi.fn(async () => {}),
+    setMarketplaceSource: vi.fn(async (source?: string | null) => {
+      state.marketplaceSource = source?.trim() || null;
+    }),
+    reload: vi.fn(async () => ({ added: [], removed: [], errors: [] })),
+    checkUpdates: vi.fn(async () => []),
+    setMcpServerEnabled: vi.fn(async () => true),
     refreshCapability: vi.fn(async (id: string) => state.capabilities.find((item) => item.id === id)),
     requestCapabilityPermissions: vi.fn(async (id: string) => ({
       failed: false as const,
@@ -2410,6 +2425,293 @@ describe('PluginsPanel', () => {
     await settle();
     expect(host.querySelector('.plugin-details__status-badge')).toBeNull();
     expect(host.querySelector('.plugin-details__status-waiting')).toBeNull();
+  });
+
+  it('requires trust confirmation before installing a third-party marketplace plugin', async () => {
+    rowData.push(row('superpowers', {
+      official: false,
+      catalogEntry: entry('superpowers', 'Superpowers', {
+        tier: 'curated',
+        source: 'https://github.com/obra/superpowers',
+      }),
+      displayName: 'Superpowers',
+    }));
+    await mountPanel();
+
+    host.querySelector<HTMLButtonElement>('.plugin-row .plugin-actions .ui-button')!.click();
+    await settle();
+
+    expect(plugins.installRow).not.toHaveBeenCalled();
+    const dialog = document.querySelector('[role="dialog"]')!;
+    expect(dialog.textContent).toContain('Trust and install plugin?');
+    const cancel = [...dialog.querySelectorAll('button')].find((b) => b.textContent?.includes('Cancel'))!;
+    cancel.click();
+    await settle();
+    expect(plugins.installRow).not.toHaveBeenCalled();
+
+    host.querySelector<HTMLButtonElement>('.plugin-row .plugin-actions .ui-button')!.click();
+    await settle();
+    const confirmDialog = document.querySelector('[role="dialog"]')!;
+    const confirmBtn = [...confirmDialog.querySelectorAll('button')].find((b) => b.textContent?.includes('Trust & install'))!;
+    confirmBtn.click();
+    await settle();
+    expect(plugins.installRow).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows a search quota notice toast when installing kimi-datasource', async () => {
+    rowData.push(row('kimi-datasource', {
+      official: true,
+      catalogEntry: entry('kimi-datasource', 'Kimi DataSource', { tier: 'official' }),
+      displayName: 'Kimi DataSource',
+    }));
+    await mountPanel();
+
+    host.querySelector<HTMLButtonElement>('.plugin-row .plugin-actions .ui-button')!.click();
+    await settle();
+
+    expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({
+      variant: 'info',
+      title: expect.stringContaining('Kimi DataSource'),
+    }), undefined);
+  });
+
+  it('switches and resets custom marketplace source and triggers reload & update checks', async () => {
+    rowData.push(row('gh-plugin', {
+      installedPlugin: installed('gh-plugin', 'custom', { state: 'error', hasErrors: true }),
+      displayName: 'GH Plugin',
+      official: false,
+    }));
+    await mountPanel();
+
+    clickButton('Marketplace source');
+    await settle();
+    const dialog = document.querySelector('[role="dialog"]')!;
+    const input = dialog.querySelector<HTMLInputElement>('input')!;
+    await setInput(input, 'https://custom.example/market.json');
+    dialog.querySelector<HTMLFormElement>('#plugin-marketplace-source-form')!.dispatchEvent(
+      new Event('submit', { bubbles: true, cancelable: true }),
+    );
+    await settle();
+
+    expect(plugins.setMarketplaceSource).toHaveBeenCalledWith('https://custom.example/market.json');
+    expect(host.textContent).toContain('https://custom.example/market.json');
+
+    clickButton('Use default');
+    await settle();
+    expect(plugins.setMarketplaceSource).toHaveBeenCalledWith(null);
+
+    const installedTab = buttons().find((b) => b.textContent?.includes('My plugins'))!;
+    installedTab.click();
+    await settle();
+
+    expect(host.textContent).toContain('Load error');
+
+    clickButton('Reload');
+    await settle();
+    expect(plugins.reload).toHaveBeenCalledTimes(1);
+
+    vi.mocked(plugins.checkUpdates).mockResolvedValueOnce([
+      {
+        id: 'gh-plugin',
+        source: 'github',
+        latest: { kind: 'tag', value: 'v2.0.0' },
+        displayVersion: 'v2.0.0',
+        updateAvailable: true,
+      },
+    ]);
+    clickButton('Check updates');
+    await settle();
+    expect(plugins.checkUpdates).toHaveBeenCalledTimes(1);
+    expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({
+      variant: 'info',
+    }), undefined);
+  });
+
+  it('renders plugin info diagnostics, transport metadata, and per-MCP toggle in details', async () => {
+    const target = row('my-plugin', {
+      installedPlugin: installed('my-plugin', 'custom', {
+        displayName: 'My Plugin',
+        hookCount: 2,
+        commandCount: 1,
+        hasErrors: true,
+        source: 'github',
+        github: { owner: 'octo', repo: 'my-plugin', ref: { kind: 'tag', value: 'v1.0.0' } },
+      }),
+      displayName: 'My Plugin',
+      official: false,
+    });
+    rowData.push(target);
+    await mountPanel();
+    plugins.pluginCommands.value = [
+      { name: 'hello', pluginId: 'my-plugin', description: 'Say hi' },
+    ];
+    vi.mocked(plugins.loadPluginCapabilities).mockResolvedValue({
+      ...target.installedPlugin!,
+      root: '/tmp/my-plugin',
+      manifestPath: '/tmp/my-plugin/kimi.plugin.json',
+      diagnostics: [{ severity: 'warn', message: 'Deprecated hook format' }],
+      skills: [],
+      mcpServers: [
+        {
+          name: 'local-srv',
+          displayName: 'Local Server',
+          runtimeName: 'plugin:my-plugin:local-srv',
+          enabled: true,
+          transport: 'stdio',
+          command: 'node',
+          args: ['server.js'],
+          envKeys: ['API_TOKEN'],
+        },
+      ],
+    } as never);
+    await settle();
+
+    const installedTab = buttons().find((b) => b.textContent?.includes('My plugins'))!;
+    installedTab.click();
+    await settle();
+
+    clickButton('My Plugin');
+    await settle();
+
+    const details = host.querySelector('.plugin-details')!;
+    expect(details.textContent).toContain('Deprecated hook format');
+    expect(details.textContent).toContain('/my-plugin:hello');
+    expect(details.textContent).toContain('node server.js');
+    expect(details.textContent).toContain('API_TOKEN');
+    expect(details.textContent).toContain('octo/my-plugin');
+
+    const mcpSwitch = details.querySelector<HTMLElement>(
+      '[aria-label="Enable MCP server Local Server"]',
+    )!;
+    mcpSwitch.click();
+    await settle();
+    expect(plugins.setMcpServerEnabled).toHaveBeenCalledWith('my-plugin', 'local-srv', false);
+  });
+
+  it('supports native path pickers, reveal in folder, and hooks/agents metadata when provided', async () => {
+    const pickPath = vi.fn(async (kind: 'directory' | 'file') =>
+      kind === 'directory' ? '/native/my-plugin' : '/native/marketplace.json',
+    );
+    const reveal = vi.fn(async () => true);
+
+    const target = row('rich-plugin', {
+      installedPlugin: installed('rich-plugin', 'custom', {
+        displayName: 'Rich Plugin',
+        hookCount: 1,
+      }),
+      displayName: 'Rich Plugin',
+      official: false,
+    });
+    rowData.push(target);
+    plugins = makePlugins(rowData);
+    vi.mocked(plugins.loadPluginCapabilities).mockResolvedValue({
+      ...target.installedPlugin!,
+      root: '/native/rich-plugin',
+      manifestPath: '/native/rich-plugin/kimi.plugin.json',
+      diagnostics: [],
+      hooks: [{ event: 'PreToolUse', matcher: 'Bash', command: 'echo check' }],
+      agents: ['agents/reviewer.md'],
+      author: { name: 'Kimi Team', email: 'team@example.com' },
+      license: 'MIT',
+      skills: [],
+      mcpServers: [],
+    } as never);
+    fakes.current = plugins;
+    authorization = makeAuthorization();
+    fakes.authorization = authorization;
+
+    app = createApp({ render: () => h(PluginsPanel) });
+    app.use(createKimiI18n());
+    app.provide(IconResolverKey, (name) => getIcon(name as IconName)?.component);
+    app.provide(PickPluginPathKey, pickPath);
+    app.provide(RevealInFolderKey, reveal);
+    app.mount(host);
+    await settle();
+
+    clickButton('Marketplace source');
+    await settle();
+    const sourceBrowse = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(
+      (b) => b.textContent?.includes('Browse file…'),
+    )!;
+    expect(sourceBrowse).toBeDefined();
+    sourceBrowse.click();
+    await settle();
+    expect(pickPath).toHaveBeenCalledWith('file');
+    expect(document.querySelector<HTMLInputElement>('#plugin-marketplace-source-form input')?.value).toBe(
+      '/native/marketplace.json',
+    );
+    [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
+      .find((b) => b.textContent?.includes('Cancel'))!
+      .click();
+    await settle();
+
+    clickButton('Install custom plugin');
+    await settle();
+    const customBrowse = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(
+      (b) => b.textContent?.includes('Browse folder…'),
+    )!;
+    expect(customBrowse).toBeDefined();
+    customBrowse.click();
+    await settle();
+    expect(pickPath).toHaveBeenCalledWith('directory');
+    expect(document.querySelector<HTMLInputElement>('#plugin-custom-install-form input')?.value).toBe(
+      '/native/my-plugin',
+    );
+    [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
+      .find((b) => b.textContent?.includes('Cancel'))!
+      .click();
+    await settle();
+
+    const installedTab = buttons().find((b) => b.textContent?.includes('My plugins'))!;
+    installedTab.click();
+    await settle();
+
+    clickButton('Rich Plugin');
+    await settle();
+
+    const details = host.querySelector('.plugin-details')!;
+    expect(details.textContent).toContain('PreToolUse');
+    expect(details.textContent).toContain('Bash');
+    expect(details.textContent).toContain('echo check');
+    expect(details.textContent).toContain('agents/reviewer.md');
+    expect(details.textContent).toContain('Kimi Team <team@example.com>');
+    expect(details.textContent).toContain('MIT');
+
+    clickButton('Reveal in folder');
+    await settle();
+    expect(reveal).toHaveBeenCalledWith('/native/rich-plugin');
+  });
+
+  it('clears stale custom install errors on reopen and runs OAuth check after custom install', async () => {
+    await mountPanel();
+    clickButton('Install custom plugin');
+    await settle();
+    const dialog = document.querySelector('[role="dialog"]')!;
+    const input = dialog.querySelector<HTMLInputElement>('input')!;
+    await setInput(input, 'bad');
+    dialog.querySelector<HTMLFormElement>('#plugin-custom-install-form')!.dispatchEvent(
+      new Event('submit', { bubbles: true, cancelable: true }),
+    );
+    await settle();
+    expect(dialog.textContent).toContain('bad zip');
+
+    [...dialog.querySelectorAll('button')].find((b) => b.textContent?.includes('Cancel'))!.click();
+    await settle();
+
+    clickButton('Install custom plugin');
+    await settle();
+    const reopened = document.querySelector('[role="dialog"]')!;
+    expect(reopened.textContent).not.toContain('bad zip');
+
+    vi.mocked(plugins.installSource).mockResolvedValueOnce(
+      installed('oauth-custom', 'custom', { displayName: 'OAuth Custom' }),
+    );
+    await setInput(reopened.querySelector<HTMLInputElement>('input')!, 'https://example.test/oauth.zip');
+    reopened.querySelector<HTMLFormElement>('#plugin-custom-install-form')!.dispatchEvent(
+      new Event('submit', { bubbles: true, cancelable: true }),
+    );
+    await settle();
+    expect(authorization.authorizePlugin).toHaveBeenCalledWith('oauth-custom');
   });
 
 });

@@ -10,7 +10,7 @@ import { NOTIFY_USER_FLAG_ID } from '#/features/notify/flag';
 import { ISessionNotify } from '#/features/notify/sessionNotify';
 import { TOWER_FLAG_ID } from '#/features/tower/tower';
 
-import { createTestAgent, appService, sessionService, type TestAgentContext } from '../../harness';
+import { appService, openTestAgent, sessionService, type TestAgentContext } from '../../harness';
 import { stubFlag } from '../../app/flag/stubs';
 
 const contexts: TestAgentContext[] = [];
@@ -19,8 +19,8 @@ afterAll(async () => {
   for (const ctx of contexts.splice(0)) await ctx.dispose();
 });
 
-function inventoryContext(associativeMemory: boolean): TestAgentContext {
-  const ctx = createTestAgent(
+async function inventoryContext(associativeMemory: boolean): Promise<TestAgentContext> {
+  const ctx = await openTestAgent(
     appService(
       IFlagService,
       stubFlag((id) => {
@@ -53,8 +53,8 @@ describe('repoMutation declarations', () => {
   it('matches the reviewed set of tools that never mutate the repository', async () => {
     const readOnly = [
       ...new Set([
-        ...readOnlyTools(inventoryContext(false)),
-        ...readOnlyTools(inventoryContext(true)),
+        ...readOnlyTools(await inventoryContext(false)),
+        ...readOnlyTools(await inventoryContext(true)),
       ]),
     ].toSorted();
 
@@ -97,7 +97,7 @@ describe('repoMutation declarations', () => {
   });
 
   it('keeps repository writers and unknown tools fail-closed', async () => {
-    const ctx = inventoryContext(false);
+    const ctx = await inventoryContext(false);
     const registry = ctx.get(IAgentToolRegistryService);
     const writers = ['Edit', 'Write', 'Bash', 'PowerShell', 'Workflow', 'run_code'];
     for (const name of writers) {

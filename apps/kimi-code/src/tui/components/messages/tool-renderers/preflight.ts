@@ -3,6 +3,10 @@ import { Text, type Component } from '@moonshot-ai/pi-tui';
 import { t } from '#/i18n';
 import { currentTheme } from '#/tui/theme';
 
+import {
+  SPEC_APPROVED_OUTPUT_PREFIX,
+  SPEC_AUTO_APPROVED_OUTPUT_MARK,
+} from './protocol-anchors';
 import { renderTruncated } from './truncated';
 import type { ResultRenderer } from './types';
 
@@ -105,8 +109,6 @@ function areaLabel(area: string): string {
   return key === undefined ? area : t(key);
 }
 
-const SPEC_APPROVED_PREFIX = 'Spec approved';
-const SPEC_AUTO_MARK = 'without user review';
 const SPEC_DIR_RE = /started at (.+?) and continues/;
 
 interface SpecSuccess {
@@ -115,10 +117,10 @@ interface SpecSuccess {
 }
 
 function parseSpecSuccess(output: string): SpecSuccess | undefined {
-  if (!output.startsWith(SPEC_APPROVED_PREFIX)) return undefined;
+  if (!output.startsWith(SPEC_APPROVED_OUTPUT_PREFIX)) return undefined;
   const dir = SPEC_DIR_RE.exec(output)?.[1]?.trim();
   if (dir === undefined || dir.length === 0) return undefined;
-  return { auto: output.includes(SPEC_AUTO_MARK), dir };
+  return { auto: output.includes(SPEC_AUTO_APPROVED_OUTPUT_MARK), dir };
 }
 
 export const preflightResultRenderer: ResultRenderer = (toolCall, result, ctx) => {
