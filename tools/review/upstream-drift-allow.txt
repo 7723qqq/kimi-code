@@ -430,3 +430,10 @@ packages/agent-core-v2/src/features/worktree/worktreeFeature.ts
 # Upstream #6183 sessionExport test lives under features/; the fork suite
 # is at test/app/sessionExport/.
 packages/agent-core-v2/test/features/sessionExport/sessionExport.test.ts
+
+# Upstream #5897 harness/auth files live at fork paths
+# (apps/kimi-code/src/cli/harness.ts carries the flush wiring;
+# packages/node-sdk/test/auth-facade.test.ts carries the facade
+# identity + telemetry suites).
+apps/kimi-code/src/cli/sub/command-harness.ts
+packages/node-sdk/test/auth.test.ts
