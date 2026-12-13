@@ -776,7 +776,7 @@ The monorepo enforces safe minimum versions for known-vulnerable packages via `o
 
 ## Version Management (Changesets)
 
-The rules live in [`CONVENTIONS.md`](CONVENTIONS.md#workflow-requirements): this fork follows upstream versions (never run `bun run version` / `bun run publish` here), changeset wording, and never decide a `major` bump alone. Factual residue for this fork:
+The rules live in [`CONVENTIONS.md`](CONVENTIONS.md#workflow-requirements): this fork follows upstream versions (never run `bun run version` / `bun run publish` here; the version is synced to a release once that release's content is completely merged), changeset wording, and never decide a `major` bump alone. Factual residue for this fork:
 
 - Changesets are maintained **as a changelog source only** — they are not consumed by a local release flow. Before merging upstream, prune accumulated non-user-facing entries (see the `gen-changesets` skill).
 - Base branch: `main`
