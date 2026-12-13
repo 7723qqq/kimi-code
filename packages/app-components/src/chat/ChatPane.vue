@@ -2810,6 +2810,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   padding: 0 6px;
   color: var(--color-text-faint);
   font-size: var(--ui-font-size-xs);
+  user-select: none;
 }
 .q-title {
   display: inline-flex;

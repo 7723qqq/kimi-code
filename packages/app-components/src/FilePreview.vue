@@ -638,12 +638,12 @@ function menuDownload(): void {
         </div>
 
         <!-- Body: Text/Code (with line numbers) -->
-        <div v-else-if="contentKind === 'text'" class="fp-body fp-code">
+        <div v-else-if="contentKind === 'text'" class="fp-body fp-code" data-panel-content>
           <HighlightedCode :code="lines" :path="highlightPath" :line-numbers="lineNumberList" :framed="false" :line-class="lineClass" :wrap="codeWrap" />
         </div>
 
         <!-- Body: Binary / unknown -->
-        <div v-else class="fp-body fp-binary-wrap">
+        <div v-else class="fp-body fp-binary-wrap" data-panel-content>
           <div class="fp-binary-card">
             <span class="fp-binary-icon">
               <Icon :name="unsupportedFileIsImage ? 'image-off' : 'file-off'" size="lg" />
@@ -874,6 +874,10 @@ function menuDownload(): void {
   flex-direction: column;
   padding: 24px;
   text-align: center;
+}
+
+.fp-error :deep(.ui-button) {
+  user-select: none;
 }
 
 @keyframes spin { to { transform: rotate(360deg); } }
