@@ -72,7 +72,8 @@ for (const text of texts.values()) {
 
 function registrations(): Registration[] {
   const found: Registration[] = [];
-  const call = /(?:registerAgentToolService|contributeTool)\s*\(\s*[A-Za-z0-9_$.]+\s*,\s*[A-Za-z0-9_$.]+\s*,\s*\{/g;
+  const call =
+    /(?:registerAgentToolService|contributeTool)\s*\(\s*[A-Za-z0-9_$.]+\s*,\s*[A-Za-z0-9_$.]+\s*,\s*\{|provide\s*\(\s*AgentToolContribution\s*,\s*\{/g;
   for (const [file, text] of texts) {
     for (const match of text.matchAll(call)) {
       const block = blockOf(text, (match.index ?? 0) + match[0].length - 1, '{', '}');
@@ -109,7 +110,7 @@ function profileToolNames(): Set<string> {
 }
 
 const ACTIVATION_EXCEPTIONS = new Set(['select_tools']);
-const DYNAMIC_NAME_SITES = new Set(['features/tower/towerFeature.ts']);
+const DYNAMIC_NAME_SITES = new Set(['features/feature.ts']);
 const TOOL_ARRAYS = ['AGENT_TOOLS', 'CODER_TOOLS', 'EXPLORE_TOOLS', 'TOWER_WORKER_TOOLS'];
 const DYNAMIC_TOOL_FAMILIES = [/^Tower[A-Z]/u, /^mcp__\*/u, /^advisor$/u];
 

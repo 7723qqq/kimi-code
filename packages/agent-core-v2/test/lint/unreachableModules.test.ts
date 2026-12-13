@@ -164,9 +164,9 @@ function exportRoots(info: WorkspacePackage): string[] {
 function edges(file: string): string[] {
   const targets = new Set<string>();
   for (const match of text(file).matchAll(
-    /(?:^|\n)\s*(?:import|export)[^;]*?(?:from\s*)?(['"])([^'"]+)\1/g,
+    /(?:^|\n)\s*(?:import|export)[^;]*?(?:from\s*)?(['"])([^'"]+)\1|\bimport\s*\(\s*(['"])([^'"]+)\3\s*\)/g,
   )) {
-    const target = resolveImport(file, match[2]!);
+    const target = resolveImport(file, match[2] ?? match[4]!);
     if (target !== undefined) targets.add(target);
   }
   return [...targets];

@@ -13,14 +13,21 @@ interface GateHit {
   readonly text: string;
 }
 
+const ADAPTER_LAYERS = new Set([
+  'kosong',
+  'human',
+  'llm-adapter',
+  'features/providerCatalog',
+]);
+
 function walk(dir: string): string[] {
   const out: string[] = [];
   for (const entry of readdirSync(dir)) {
     const abs = join(dir, entry);
     const st = statSync(abs);
     if (st.isDirectory()) {
-      const rel = relative(SRC_ROOT, abs);
-      if (rel === 'kosong' || rel === 'human' || rel === 'llm-adapter' || rel === 'provider-catalog') continue;
+      const rel = relative(SRC_ROOT, abs).replaceAll('\\', '/');
+      if (ADAPTER_LAYERS.has(rel)) continue;
       out.push(...walk(abs));
     } else if (abs.endsWith('.ts')) {
       out.push(abs);

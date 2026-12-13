@@ -53,7 +53,7 @@ const edges = new Map<string, string[]>();
 for (const [file, text] of texts) {
   const targets = new Set<string>();
   for (const match of text.matchAll(
-    /(?:^|\n)\s*(?:import|export)[^;]*?(?:from\s*)?'([^']+)'/g,
+    /(?:^|\n)\s*(?:import|export)[^;]*?(?:from\s*)?['"]([^'"]+)['"]/g,
   )) {
     const target = resolveSpecifier(file, match[1]!);
     if (target !== undefined) targets.add(target);
