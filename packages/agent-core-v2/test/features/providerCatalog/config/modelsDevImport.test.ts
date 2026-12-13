@@ -7,6 +7,8 @@ import type { FetchLike } from '#/_base/utils/fetchLike';
 import { DEFAULT_IDENTITY_SLUG, IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
+import '#/app/feature/featureManagerService';
+import '#/features/featureAssemblyService';
 import { MODELS_SECTION, PROVIDERS_SECTION } from '#/features/providerCatalog/config/configSection';
 import { ModelsDevImportErrors } from '#/features/providerCatalog/config/errors';
 import { IKosongConfigService } from '#/features/providerCatalog/config/kosongConfig';
@@ -15,7 +17,7 @@ import {
   resetModelsDevUpstreamForTest,
   setModelsDevUpstreamForTest,
 } from '#/features/providerCatalog/config/modelsDevUpstream';
-import '#/features/providerCatalog/config/modelsDevImportService';
+import '#/features/providerCatalog/providerCatalogFeature';
 import { IModelCatalog, type ProviderCatalogItem } from '#/llm-adapter/model/catalog';
 import type { ModelsSection } from '#/llm-adapter/model/model';
 import type { ProvidersSection } from '#/llm-adapter/provider/provider';
