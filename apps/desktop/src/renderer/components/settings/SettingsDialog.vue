@@ -516,11 +516,12 @@ const PRIVACY_POLICY_URL = 'https://www.kimi.com/user/agreement/userPrivacy?vers
 function openAgreement(url: string): void {
   window.open(url, '_blank', 'noopener');
 }
-const permissionModes = ['manual', 'yolo', 'auto'] as const;
+const permissionModes = ['manual', 'yolo', 'auto', 'unrestricted'] as const;
 const permissionLabelKey: Record<(typeof permissionModes)[number], string> = {
   manual: 'status.permissionManual',
   auto: 'status.permissionAuto',
   yolo: 'status.permissionYolo',
+  unrestricted: 'status.permissionUnrestricted',
 };
 
 const dialogRef = ref<HTMLElement | null>(null);
@@ -730,7 +731,9 @@ const defaultModelSelectOptions = computed(() => {
 
 const defaultPermissionMode = computed(() => {
   const mode = props.config?.defaultPermissionMode;
-  return mode === 'auto' || mode === 'yolo' || mode === 'manual' ? mode : 'manual';
+  return mode === 'auto' || mode === 'yolo' || mode === 'manual' || mode === 'unrestricted'
+    ? mode
+    : 'manual';
 });
 
 function extractConfigModelProvider(raw: unknown): string | undefined {
@@ -759,7 +762,7 @@ function setDefaultModel(value: string): void {
   emit('updateConfig', { defaultModel: value });
 }
 
-function setDefaultPermissionMode(mode: 'manual' | 'auto' | 'yolo'): void {
+function setDefaultPermissionMode(mode: 'manual' | 'auto' | 'yolo' | 'unrestricted'): void {
   if (mode === defaultPermissionMode.value) return;
   emit('updateConfig', { defaultPermissionMode: mode });
 }
@@ -1428,7 +1431,7 @@ defineExpose({ confirmDiscard });
                 <SegmentedControl
                   :model-value="defaultPermissionMode"
                   :options="permissionModes.map((m) => ({ value: m, label: t(permissionLabelKey[m]) }))"
-                  @update:model-value="setDefaultPermissionMode($event as 'manual' | 'auto' | 'yolo')"
+                  @update:model-value="setDefaultPermissionMode($event as 'manual' | 'auto' | 'yolo' | 'unrestricted')"
                 />
               </div>
 

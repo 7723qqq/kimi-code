@@ -1,25 +1,29 @@
 import { describe, expect, it, mock } from 'bun:test';
 
-import type { IConfigService } from '#/app/config/config';
-import type { IEventBus } from '#/app/event/eventBus';
 import type { ILogService } from '#/_base/log/log';
 import type { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
+import type { ContextMessage } from '#/agent/contextMemory/types';
 import type { IAgentLoopService } from '#/agent/loop/loop';
 import type { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import type { IAgentStateService } from '#/agent/state/agentState';
+import type { IConfigService } from '#/app/config/config';
+import type { IEventBus } from '#/app/event/eventBus';
 import type { IAgentReminderService } from '#/features/reminder/reminderService';
-import type { IAgentSpecService, SpecData } from '#/features/spec/spec';
-import { AgentSpecRunService } from '#/features/spec/run/specRunService';
+import type { ContextInjectionContext, ContextInjectionResult } from '#/features/reminder/types';
+import { SpecRunInjection } from '#/features/spec/run/specRunInjection';
 import { specRunKey } from '#/features/spec/run/specRunOps';
-import type { ISpecVerifierService, SpecVerificationResult } from '#/features/spec/run/specVerifier';
+import { AgentSpecRunService } from '#/features/spec/run/specRunService';
 import { buildSpecVerificationPrompt } from '#/features/spec/run/specVerificationPrompt';
+import type {
+  ISpecVerifierService,
+  SpecVerificationResult,
+} from '#/features/spec/run/specVerifier';
 import { idsFromMarkdown, missingIds } from '#/features/spec/run/specVerifierService';
+import type { IAgentSpecService, SpecData } from '#/features/spec/spec';
 import { specRevisionSha256 } from '#/features/spec/specRevision';
 import type { IEventDispatcher } from '#/state/eventDispatcher';
 
-function contentText(
-  content: readonly { readonly text?: string }[] | undefined,
-): string {
+function contentText(content: readonly { readonly text?: string }[] | undefined): string {
   if (content === undefined) return '';
   return content.map((part) => part.text ?? '').join('');
 }
@@ -157,6 +161,59 @@ function makeRun(options: {
   return { service, events, verification, submitted, exit, state, spec, handlers };
 }
 
+describe('SpecRunInjection cadence', () => {
+  it('refreshes the full reminder after sparse reminders', async () => {
+    let provider:
+      | ((ctx: ContextInjectionContext<{ turnsSinceFull: number }>) => Promise<unknown>)
+      | undefined;
+    const reminder = {
+      register: (_: string, fn: typeof provider) => {
+        provider = fn;
+        return { dispose() {} };
+      },
+    } as unknown as IAgentReminderService;
+    const history: ContextMessage[] = [];
+    const injection = new SpecRunInjection(
+      reminder,
+      { status: async () => makeSpec() } as unknown as IAgentSpecService,
+      { get: () => history } as unknown as IAgentContextMemoryService,
+      { get: () => ({ phase: 'implementing' }) } as unknown as IAgentStateService,
+    );
+    const invoke = async (lastInjectedAt: number | null, turnsSinceFull: number) =>
+      (await provider!({
+        lastInjectedAt,
+        lastDisclosure: { turnsSinceFull },
+        injectedPositions: [],
+        isNewTurn: false,
+      })) as ContextInjectionResult<{ turnsSinceFull: number }>;
+    const first = await invoke(null, 0);
+    expect(first.disclosure?.turnsSinceFull).toBe(0);
+    const append = (n: number) => {
+      for (let i = 0; i < n; i++) history.push({ role: 'assistant', content: [], toolCalls: [] });
+    };
+    history.push({
+      role: 'user',
+      content: [],
+      toolCalls: [],
+      origin: { kind: 'injection', variant: 'spec_run' },
+    });
+    append(2);
+    const second = await invoke(0, 0);
+    expect(second.disclosure?.turnsSinceFull).toBe(2);
+    history.push({
+      role: 'user',
+      content: [],
+      toolCalls: [],
+      origin: { kind: 'injection', variant: 'spec_run' },
+    });
+    append(3);
+    const third = await invoke(3, 2);
+    expect(third.disclosure?.turnsSinceFull).toBe(0);
+    expect(third.content).toBe(first.content);
+    injection.dispose();
+  });
+});
+
 describe('AgentSpecRunService recovery', () => {
   it('resumes an implementing run after restore', async () => {
     const { service, submitted } = makeRun({});
@@ -175,7 +232,9 @@ describe('AgentSpecRunService recovery', () => {
     (state as { phase: string }).phase = 'implementing';
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    expect(events.some((event) => (event as { type: string }).type === 'spec_run.recovered')).toBe(true);
+    expect(events.some((event) => (event as { type: string }).type === 'spec_run.recovered')).toBe(
+      true,
+    );
     expect(submitted).toHaveLength(1);
   });
 
@@ -185,7 +244,9 @@ describe('AgentSpecRunService recovery', () => {
     handlers.get('forked')?.({ agentId: 'main' });
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    expect(events.some((event) => (event as { type: string }).type === 'spec_run.cancelled')).toBe(true);
+    expect(events.some((event) => (event as { type: string }).type === 'spec_run.cancelled')).toBe(
+      true,
+    );
     expect(exit).toHaveBeenCalled();
   });
 });
@@ -237,14 +298,28 @@ describe('AgentSpecRunService.submitForReview', () => {
 
     expect(result.ok).toBe(true);
     expect(verification).toHaveLength(1);
-    expect(events.some((event) => (event as { type: string }).type === 'spec_run.completed')).toBe(true);
+    expect(events.some((event) => (event as { type: string }).type === 'spec_run.completed')).toBe(
+      true,
+    );
     expect(exit).toHaveBeenCalled();
   });
 
   it('returns findings when verification fails', async () => {
     const failed = passed();
-    const { service: failingService, events, exit } = makeRun({
-      result: { ...failed, ok: false, status: 'failed', reason: 'R1 missing', items: [{ id: 'R1', kind: 'requirement', ok: false, evidence: 'missing', missing: 'no test' }] },
+    const {
+      service: failingService,
+      events,
+      exit,
+    } = makeRun({
+      result: {
+        ...failed,
+        ok: false,
+        status: 'failed',
+        reason: 'R1 missing',
+        items: [
+          { id: 'R1', kind: 'requirement', ok: false, evidence: 'missing', missing: 'no test' },
+        ],
+      },
     });
 
     const submitted = await failingService.submitForReview('T1.1: bun test');
@@ -252,7 +327,9 @@ describe('AgentSpecRunService.submitForReview', () => {
     expect(submitted.ok).toBe(false);
     expect(submitted.output).toContain('(round 1): 0/1 items passed, 0 unverifiable');
     expect(submitted.output).toContain('R1');
-    expect(events.some((event) => (event as { type: string }).type === 'spec_run.completed')).toBe(false);
+    expect(events.some((event) => (event as { type: string }).type === 'spec_run.completed')).toBe(
+      false,
+    );
     expect(exit).not.toHaveBeenCalled();
   });
 
@@ -272,7 +349,9 @@ describe('AgentSpecRunService.submitForReview', () => {
     const result = await service.submitForReview('T1.1: bun test');
 
     expect(result.ok).toBe(false);
-    expect(events.some((event) => (event as { type: string }).type === 'spec_run.blocked')).toBe(true);
+    expect(events.some((event) => (event as { type: string }).type === 'spec_run.blocked')).toBe(
+      true,
+    );
     expect(exit).toHaveBeenCalled();
   });
 
@@ -283,7 +362,9 @@ describe('AgentSpecRunService.submitForReview', () => {
 
     expect(result.ok).toBe(false);
     expect(result.output).toContain('still implementing');
-    expect(events.some((event) => (event as { type: string }).type === 'spec_run.blocked')).toBe(false);
+    expect(events.some((event) => (event as { type: string }).type === 'spec_run.blocked')).toBe(
+      false,
+    );
     expect(exit).not.toHaveBeenCalled();
   });
 
@@ -293,7 +374,9 @@ describe('AgentSpecRunService.submitForReview', () => {
     const result = await service.submitForReview('T1.1: bun test');
 
     expect(result.ok).toBe(false);
-    expect(events.some((event) => (event as { type: string }).type === 'spec_run.blocked')).toBe(true);
+    expect(events.some((event) => (event as { type: string }).type === 'spec_run.blocked')).toBe(
+      true,
+    );
     expect(exit).toHaveBeenCalled();
   });
 });

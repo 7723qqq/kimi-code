@@ -8,7 +8,7 @@ Show the end user a progress update without ending your turn. Main-agent and sub
 
 **How to use:**
 - Write the `title` without Markdown or a trailing period.
-- Write the `message` the way you would update a colleague in chat: open with two to four sentences of evidence and reasoning, then give details as bullet points, short paragraphs, or key-value lines with file paths and error excerpts. Avoid tables and wide code blocks; updates can be shown in a narrow column. Keep it self-contained.
+- Use one or two short sentences in the user's language. State what changed, what the evidence shows, or what is blocking progress. Do not repeat the title, a previous update, or a plan the user declined.
 - When working as a subagent, describe only your own subtask. Its completion does not mean the whole task is complete.
 - Do not add an agent name or source prefix; the UI supplies it.
 - Batch the update with your next tool calls when possible.

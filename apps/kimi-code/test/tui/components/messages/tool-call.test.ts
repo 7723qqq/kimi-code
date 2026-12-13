@@ -10,6 +10,7 @@ import { ToolCallComponent } from '#/tui/components/messages/tool-call';
 import { TruncatedHeaderLine } from '#/tui/components/messages/truncated-header-line';
 import { NOTIFY_USER_MARK, STATUS_BULLET } from '#/tui/constant/symbols';
 import { darkColors } from '#/tui/theme/colors';
+import { setToolResultMarkdownMode } from '#/tui/utils/markdown-options';
 import { setRenderCacheEnabled } from '#/tui/utils/render-cache';
 
 import {
@@ -168,6 +169,10 @@ void mock.module('#/i18n', () => {
     'tui.statusMessages.truncatedMoreLines': '… ({{remaining}} more lines)',
     'tui.statusMessages.truncatedMoreLinesExpandable':
       '… ({{remaining}} more lines, ctrl+o to expand)',
+    'tui.messages.advisorConsulting': 'Consulting advisor',
+    'tui.messages.advisorConsulted': 'Consulted advisor',
+    'tui.messages.advisorFailed': 'Advisor consultation failed',
+    'tui.messages.advisorWaiting': 'Still waiting for the advisor…',
     // ── plan-box.ts ──
     'tui.messages.planBox.fallback': ' plan ',
     'tui.messages.planBox.titlePrefix': ' plan: ',
@@ -3569,6 +3574,122 @@ describe('ToolCallComponent hasHiddenContent with a capped call preview', () => 
     );
     expect(short.hasHiddenContent()).toBe(false);
     short.dispose();
+  });
+});
+
+describe('ToolCallComponent Write preview Markdown rendering', () => {
+  afterEach(() => {
+    setToolResultMarkdownMode('markdown');
+  });
+
+  const mdContent = '# Heading\n\nBody **bold** text\n\n- first item';
+
+  it('renders a Markdown file preview as Markdown without line numbers', () => {
+    const component = new ToolCallComponent(
+      { id: 'call_write_md', name: 'Write', args: { path: 'notes.md', content: mdContent } },
+      undefined,
+    );
+    try {
+      const text = strip(component.render(80).join('\n'));
+      expect(text).toContain('Heading');
+      expect(text).not.toContain('## Heading');
+      expect(text).not.toMatch(/^\s*1\s{2}/m);
+      expect(text).toContain('Body bold text');
+    } finally {
+      component.dispose();
+    }
+  });
+
+  it('keeps the code preview with line numbers for a non-Markdown file', () => {
+    const component = new ToolCallComponent(
+      { id: 'call_write_ts', name: 'Write', args: { path: 'code.ts', content: 'const a = 1;' } },
+      undefined,
+    );
+    try {
+      const text = strip(component.render(80).join('\n'));
+      expect(text).toContain('const a = 1;');
+      expect(text).toMatch(/1\s{2}const a = 1;/);
+    } finally {
+      component.dispose();
+    }
+  });
+
+  it('falls back to the code preview for a Markdown file in plain mode', () => {
+    setToolResultMarkdownMode('plain');
+    const component = new ToolCallComponent(
+      { id: 'call_write_md_plain', name: 'Write', args: { path: 'notes.md', content: mdContent } },
+      undefined,
+    );
+    try {
+      const text = strip(component.render(80).join('\n'));
+      expect(text).toMatch(/1\s{2}# Heading/);
+    } finally {
+      component.dispose();
+    }
+  });
+
+  it('caps a long Markdown preview at the command preview height when collapsed', () => {
+    const longContent = Array.from({ length: 30 }, (_, i) => `- item ${String(i + 1)}`).join('\n');
+    const component = new ToolCallComponent(
+      { id: 'call_write_md_long', name: 'Write', args: { path: 'notes.md', content: longContent } },
+      undefined,
+    );
+    try {
+      const collapsed = component.render(80);
+      expect(collapsed.length).toBeLessThanOrEqual(14);
+      component.setExpanded(true);
+      const expanded = strip(component.render(80).join('\n'));
+      expect(expanded).toContain('item 30');
+    } finally {
+      component.dispose();
+    }
+  });
+});
+
+describe('ToolCallComponent advisor running timer', () => {
+  it('ticks the elapsed suffix with the fake clock while running', () => {
+    const clock = createFakeClock(1000);
+    const component = new ToolCallComponent(
+      { id: 'adv1', name: 'advisor', args: {}, description: 'Consulting advisor (opus)' },
+      undefined,
+      stubTui(40),
+      undefined,
+      clock,
+    );
+    try {
+      expect(component.advisorTimerActive).toBe(true);
+      clock.advance(5100);
+      const text = strip(component.render(80).join('\n'));
+      expect(text).toContain('Consulting advisor (opus)');
+      expect(text).toContain('5s');
+      clock.advance(30_000);
+      const later = strip(component.render(80).join('\n'));
+      expect(later).toContain('35s');
+      expect(later).toContain('Still waiting for the advisor…');
+    } finally {
+      component.dispose();
+    }
+    expect(clock.activeTimers).toBe(0);
+  });
+
+  it('stays static without a ui so the engine progress fallback remains', () => {
+    const clock = createFakeClock(0);
+    const component = new ToolCallComponent(
+      { id: 'adv2', name: 'advisor', args: {}, description: 'Consulting advisor (opus)' },
+      undefined,
+      undefined,
+      undefined,
+      clock,
+    );
+    try {
+      expect(component.advisorTimerActive).toBe(false);
+      clock.advance(5000);
+      const text = strip(component.render(80).join('\n'));
+      expect(text).toContain('Consulting advisor (opus)');
+      expect(text).not.toContain('5s');
+    } finally {
+      component.dispose();
+    }
   });
 });
 

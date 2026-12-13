@@ -1,0 +1,1 @@
+Unrestricted permission mode is no longer active. The standard working contract, including the safety-and-scope clause, applies again: weigh reversibility and blast radius, and ask for confirmation before destructive or irreversible actions.

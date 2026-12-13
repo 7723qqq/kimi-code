@@ -248,6 +248,33 @@ describe('AgentPermissionModeService (wire-backed)', () => {
     expect(await run()).toContain('Auto permission mode is no longer active');
   });
 
+  it('injects the unrestricted reminder every turn and an exit reminder on leaving', async () => {
+    svc.setMode('unrestricted');
+
+    const providers: ContextInjectionProvider[] = [];
+    const states = new AgentStateService();
+    const reminder = {
+      register: (_name: string, provider: ContextInjectionProvider) => {
+        providers.push(provider);
+        return { dispose: () => {} };
+      },
+      notify: () => {},
+    } as unknown as IAgentReminderService;
+    disposables.add(new PermissionModeInjection(svc, reminder, states));
+    const run = () =>
+      providers[0]!({
+        injectedPositions: [3],
+        lastInjectedAt: 3,
+        isNewTurn: true,
+      });
+
+    expect(providers).toHaveLength(1);
+    expect(await run()).toContain('Unrestricted permission mode is active');
+    expect(await run()).toContain('Unrestricted permission mode is active');
+    svc.setMode('manual');
+    expect(await run()).toContain('Unrestricted permission mode is no longer active');
+  });
+
   it('replay rebuilds mode from a persisted record on a fresh dispatcher (silent)', async () => {
     const ix2 = disposables.add(new TestInstantiationService());
     ix2.stub(IFileSystemStorageService, new InMemoryStorageService());

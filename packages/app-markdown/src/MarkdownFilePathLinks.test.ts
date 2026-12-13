@@ -297,7 +297,7 @@ describe('Markdown file path links with resolveFilePath', () => {
 
   it('decodes the selected variant path from a markdown skill link', async () => {
     await render('[review](kimi-code://skill/review?path=%2Fwork%2FB%2Freview%2FSKILL.md)', {
-      openFile: vi.fn(),
+      openFile: vi.fn<(target: Target) => void>(),
       waitFor: 'a.mention-skill',
     });
 
@@ -332,7 +332,7 @@ describe('Markdown file path links with resolveFilePath', () => {
   });
 
   it('opens the referenced session from a session pill by click or keyboard', async () => {
-    const openSessionLink = vi.fn();
+    const openSessionLink = vi.fn<(sessionId: string) => void>();
     const link = await renderSessionLink(() => openSessionLink);
     expect(link.hasAttribute('href')).toBe(false);
     expect(link.getAttribute('role')).toBe('button');
@@ -345,7 +345,7 @@ describe('Markdown file path links with resolveFilePath', () => {
   });
 
   it('opens sessions from links written in the earlier <workspaceId>/<sessionId> form', async () => {
-    const openSessionLink = vi.fn();
+    const openSessionLink = vi.fn<(sessionId: string) => void>();
     const link = await renderSessionLink(() => openSessionLink, 'see [Fix login](kimi-code://session/wd_app_0123456789ab/session_1)');
     expect(link.dataset.mentionPath).toBe('session_1');
     click(link);
@@ -353,7 +353,7 @@ describe('Markdown file path links with resolveFilePath', () => {
   });
 
   it('resolves angle-bracketed image sources containing spaces', async () => {
-    const prop = vi.fn(async (src: string) => `data:image/png;base64,iVBORw0KGgo=`);
+    const prop = vi.fn<(src: string) => Promise<string>>(async (src: string) => `data:image/png;base64,iVBORw0KGgo=`);
     app = createApp({ render: () => h(Markdown, { text: '![logo](<KIMI CODE LOGO/Original Logo.png>)', resolveImage: prop }) });
     app.use(createKimiI18n({ locale: 'en' }));
     app.mount(host);

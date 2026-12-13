@@ -599,6 +599,9 @@ async function handleBuiltInSlashCommand(
     case 'auto':
       showPermissionPicker(host, 'auto');
       return;
+    case 'unrestricted':
+      showPermissionPicker(host, 'unrestricted');
+      return;
     case 'plan':
       await handlePlanCommand(host, args);
       return;

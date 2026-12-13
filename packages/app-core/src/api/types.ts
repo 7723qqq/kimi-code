@@ -587,7 +587,7 @@ export interface PromptSubmission {
   agentId?: string;
   model?: string;
   thinking?: ThinkingLevel;
-  permissionMode?: 'manual' | 'auto' | 'yolo';
+  permissionMode?: 'manual' | 'auto' | 'yolo' | 'unrestricted';
   planMode?: boolean;
   swarmMode?: boolean;
   goalObjective?: string;
@@ -738,7 +738,7 @@ export interface AppAgentState {
   compacting: boolean;
   model?: string;
   thinking?: string;
-  permissionMode?: 'manual' | 'yolo' | 'auto';
+  permissionMode?: 'manual' | 'yolo' | 'auto' | 'unrestricted';
   planMode: boolean;
   specMode?: boolean;
   specGoal?: {

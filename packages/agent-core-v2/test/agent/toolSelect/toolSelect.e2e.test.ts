@@ -563,7 +563,11 @@ describe('MCP startup wait cap', () => {
   it('caps the startup MCP wait at 2s without cancelling, then announces and loads late deferred tools', async () => {
     const ready = createControlledPromise<void>();
     const waiting = createControlledPromise<void>();
-    const agent = await createCappedAgent(ready, waiting.resolve);
+    let waits = 0;
+    const agent = await createCappedAgent(ready, () => {
+      waits += 1;
+      waiting.resolve();
+    });
     const alpha = new StubMcpTool(MCP_ALPHA);
     let registration: { dispose(): void } | undefined;
     try {
@@ -587,6 +591,7 @@ describe('MCP startup wait cap', () => {
       agent.mockNextResponse({ type: 'text', text: 'first reply' });
       await agent.rpc.prompt({ input: [{ type: 'text', text: 'start while the server is still booting' }] });
       await agent.untilTurnEnd();
+      expect(waits).toBe(1);
       expect(toolNames(agent.llmCalls[0]!.tools)).not.toContain(MCP_ALPHA);
 
       registration = agent
@@ -628,7 +633,11 @@ describe('MCP startup wait cap', () => {
   it('keeps a late-connected deferred MCP tool out of top-level tools when dynamic loading is unsupported', async () => {
     const ready = createControlledPromise<void>();
     const waiting = createControlledPromise<void>();
-    const agent = await createCappedAgent(ready, waiting.resolve);
+    let waits = 0;
+    const agent = await createCappedAgent(ready, () => {
+      waits += 1;
+      waiting.resolve();
+    });
     const alpha = new StubMcpTool(MCP_ALPHA);
     let registration: { dispose(): void } | undefined;
     try {
@@ -649,6 +658,7 @@ describe('MCP startup wait cap', () => {
       agent.mockNextResponse({ type: 'text', text: 'first reply' });
       await agent.rpc.prompt({ input: [{ type: 'text', text: 'first turn' }] });
       await agent.untilTurnEnd();
+      expect(waits).toBe(1);
       const firstTools = agent.llmCalls[0]!.tools;
       expect(toolNames(firstTools)).not.toContain(MCP_ALPHA);
 

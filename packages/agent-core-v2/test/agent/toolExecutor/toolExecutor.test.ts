@@ -666,7 +666,7 @@ describe('AgentToolExecutorService', () => {
 
     const output = results[0]?.output;
     expect(results[0]?.isError).toBe(true);
-    expect(output).toBeTypeOf('string');
+    expect(typeof output).toBe('string');
     if (typeof output !== 'string') return;
     expect(output).toContain('Invalid args for tool "strict": ');
     expect(output).toContain('/value must be number');

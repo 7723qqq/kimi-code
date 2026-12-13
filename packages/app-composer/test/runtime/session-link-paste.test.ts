@@ -49,7 +49,7 @@ describe('pasting a bare session address', () => {
 
   it('names an unknown session by its id until its title loads, without adding an undo step', async () => {
     let resolveTitle!: (title: string | undefined) => void;
-    const loadTitle = vi.fn(() => new Promise<string | undefined>((resolve) => { resolveTitle = resolve; }));
+    const loadTitle = vi.fn<(id: string) => Promise<string | undefined>>(() => new Promise<string | undefined>((resolve) => { resolveTitle = resolve; }));
     const editor = mountEditor({ sessionLinks: { title: () => undefined, loadTitle } });
     paste(editor, 'kimi-code://sessions/session_old');
     expect(loadTitle).toHaveBeenCalledExactlyOnceWith('session_old');
@@ -64,7 +64,7 @@ describe('pasting a bare session address', () => {
   });
 
   it('keeps the id as the name when the title cannot be loaded', async () => {
-    const loadTitle = vi.fn(async () => undefined);
+    const loadTitle = vi.fn<(id: string) => Promise<undefined>>(() => Promise.resolve(undefined));
     const editor = mountEditor({ sessionLinks: { title: () => undefined, loadTitle } });
     paste(editor, 'kimi-code://sessions/session_gone');
     await Promise.resolve();

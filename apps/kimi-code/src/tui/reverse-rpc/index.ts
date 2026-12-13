@@ -6,6 +6,7 @@ import type { ApprovalPanelData, QuestionPanelData } from './types';
 export interface ReverseRPCUIHooks {
   readonly showApprovalPanel: (payload: ApprovalPanelData) => void;
   readonly hideApprovalPanel: () => void;
+  readonly teardownApprovalPanel?: () => void;
   readonly showQuestionDialog: (payload: QuestionPanelData) => void;
   readonly hideQuestionDialog: () => void;
 }

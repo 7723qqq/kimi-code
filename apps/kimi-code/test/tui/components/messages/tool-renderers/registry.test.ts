@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it } from 'bun:test';
 
 import type { Component } from '@moonshot-ai/pi-tui';
 
@@ -11,6 +11,7 @@ import {
   isSpilledToolOutput,
   stripSpillPointer,
 } from '#/tui/components/messages/tool-renderers/types';
+import { setToolResultMarkdownMode } from '#/tui/utils/markdown-options';
 import { darkColors } from '#/tui/theme/colors';
 import type { ToolCallBlockData, ToolResultBlockData } from '#/tui/types';
 
@@ -117,6 +118,140 @@ describe('tool-result registry', () => {
     );
     expect(out).toContain('foo');
     expect(out).toContain('bar');
+  });
+
+  it('Read of a Markdown file expands to rendered Markdown with line numbers stripped', () => {
+    const renderer = pickResultRenderer('Read');
+    const raw = '1\t# Heading\n2\t\n3\tBody **bold** text';
+    const out = strip(
+      joinRender(renderer(call('Read', { path: 'notes.md' }), result(raw), expandedCtx)),
+    );
+    expect(out).toContain('Heading');
+    expect(out).not.toContain('##');
+    expect(out).not.toContain('1\t#');
+    expect(out).toContain('Body bold text');
+  });
+
+  it('Read of a Markdown file expands to plain numbered text when the tool-results mode is plain', () => {
+    setToolResultMarkdownMode('plain');
+    try {
+      const renderer = pickResultRenderer('Read');
+      const raw = '1\t# Heading\n2\tBody';
+      const out = strip(
+        joinRender(renderer(call('Read', { path: 'notes.md' }), result(raw), expandedCtx)),
+      );
+      expect(out).toContain('# Heading');
+    } finally {
+      setToolResultMarkdownMode('markdown');
+    }
+  });
+
+  it('Read of a non-Markdown file stays plain when expanded', () => {
+    const renderer = pickResultRenderer('Read');
+    const out = strip(
+      joinRender(renderer(call('Read', { path: 'foo.ts' }), result('1\tfoo\n2\tbar'), expandedCtx)),
+    );
+    expect(out).toMatch(/1\s+foo/);
+  });
+
+  afterEach(() => {
+    setToolResultMarkdownMode('markdown');
+  });
+
+  it('advisor renders advice as capped Markdown collapsed and full when expanded', () => {
+    const renderer = pickResultRenderer('advisor');
+    const advice = [
+      '## Requirements',
+      '',
+      '- keep changes minimal',
+      '',
+      '```ts',
+      'const x = 1;',
+      '```',
+      '',
+      'Trailing advice line',
+    ].join('\n');
+    const collapsedLines = renderer(call('advisor'), result(advice), ctx).flatMap((c) =>
+      c.render(100),
+    );
+    expect(collapsedLines.length).toBeLessThanOrEqual(4);
+    const collapsed = strip(collapsedLines.join('\n'));
+    expect(collapsed).toContain('Requirements');
+    expect(collapsed).not.toContain('## Requirements');
+
+    const expanded = strip(
+      joinRender(renderer(call('advisor'), result(advice), expandedCtx)),
+    );
+    expect(expanded).toContain('const x = 1;');
+    expect(expanded).toContain('Trailing advice line');
+    expect(expanded).not.toContain('## Requirements');
+  });
+
+  it('advisor errors and plain mode fall back to the truncated renderer', () => {
+    const renderer = pickResultRenderer('advisor');
+    const errorOut = strip(
+      joinRender(renderer(call('advisor'), result('a\nb\nc\nd\ne', true), ctx)),
+    );
+    expect(errorOut).toContain('a');
+    expect(errorOut).toContain('c');
+
+    setToolResultMarkdownMode('plain');
+    try {
+      const plainOut = strip(
+        joinRender(
+          renderer(call('advisor'), result('## Heading\nbody line'), expandedCtx),
+        ),
+      );
+      expect(plainOut).toContain('## Heading');
+    } finally {
+      setToolResultMarkdownMode('markdown');
+    }
+  });
+
+  it('Think and FetchURL expand to Markdown, WebSearch stays plain', () => {
+    const thinkOut = strip(
+      joinRender(pickResultRenderer('Think')(call('Think'), result('## Plan\n\n**bold** step'), expandedCtx)),
+    );
+    expect(thinkOut).toContain('Plan');
+    expect(thinkOut).not.toContain('## Plan');
+
+    const fetchOut = strip(
+      joinRender(pickResultRenderer('FetchURL')(call('FetchURL'), result('# Page\n\nbody'), expandedCtx)),
+    );
+    expect(fetchOut).toContain('Page');
+    expect(fetchOut).not.toContain('# Page');
+
+    const searchOut = strip(
+      joinRender(
+        pickResultRenderer('WebSearch')(call('WebSearch'), result('# Results\n1. first hit'), expandedCtx),
+      ),
+    );
+    expect(searchOut).toContain('# Results');
+  });
+
+  it('Think falls back to plain expanded text in plain mode', () => {
+    setToolResultMarkdownMode('plain');
+    try {
+      const out = strip(
+        joinRender(pickResultRenderer('Think')(call('Think'), result('## Plan\nbody'), expandedCtx)),
+      );
+      expect(out).toContain('## Plan');
+    } finally {
+      setToolResultMarkdownMode('markdown');
+    }
+  });
+
+  it('Knowledge collapsed keeps the first-line outcome and expands to Markdown', () => {
+    const renderer = pickResultRenderer('Knowledge');
+    const collapsed = strip(
+      joinRender(renderer(call('Knowledge'), result('## Entry title\nbody line\nmore'), ctx)),
+    );
+    expect(collapsed).toContain('Entry title');
+    const expanded = strip(
+      joinRender(renderer(call('Knowledge'), result('## Entry title\nbody line'), expandedCtx)),
+    );
+    expect(expanded).toContain('Entry title');
+    expect(expanded).not.toContain('## Entry title');
   });
 
   it('Read renders a media envelope result through the media summary', () => {

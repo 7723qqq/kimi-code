@@ -112,6 +112,22 @@ const project = (turns: ConversationTurn[]): ChatTurn[] =>
 
 const toolsOf = (turns: ChatTurn[]) => turns.flatMap((chatTurn) => chatTurn.tools ?? []);
 
+describe('tool startedAt projection', () => {
+  it('projects started_at for advisor tools like NotifyUser, and not for other tools', () => {
+    const startedAt = '2026-01-01T00:00:42.000Z';
+    const turns = project([
+      turn(1, [
+        opener('u1', 'look'),
+        tool('advisor-1', { name: 'advisor', started_at: startedAt, input: {} }),
+        tool('bash-1', { started_at: startedAt }),
+      ]),
+    ]);
+    const tools = toolsOf(turns);
+    expect(tools.find((entry) => entry.id === 'advisor-1')?.startedAt).toBe(startedAt);
+    expect(tools.find((entry) => entry.id === 'bash-1')?.startedAt).toBeUndefined();
+  });
+});
+
 describe('chat MCP authorization', () => {
   const request = {
     serverName: 'example',

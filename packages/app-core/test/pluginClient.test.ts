@@ -319,7 +319,9 @@ describe('DaemonKimiWebApi MCP OAuth', () => {
   });
 
   it('completes authorization with the caller signal and matching wait timeout', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(envelope(null));
+    const fetchMock = vi
+      .fn<(input: string, init?: RequestInit) => Promise<Response>>()
+      .mockResolvedValue(envelope(null));
     vi.stubGlobal('fetch', fetchMock);
     const timeout = vi.spyOn(AbortSignal, 'timeout');
     const controller = new AbortController();
@@ -340,7 +342,9 @@ describe('DaemonKimiWebApi MCP OAuth', () => {
   });
 
   it('cancels authorization by flow id', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(envelope(null));
+    const fetchMock = vi
+      .fn<(input: string, init?: RequestInit) => Promise<Response>>()
+      .mockResolvedValue(envelope(null));
     vi.stubGlobal('fetch', fetchMock);
 
     const result = await makeApi().cancelMcpAuth('flow-1');
@@ -353,7 +357,9 @@ describe('DaemonKimiWebApi MCP OAuth', () => {
   });
 
   it('resets stored authorization for a plugin MCP server', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(envelope(null));
+    const fetchMock = vi
+      .fn<(input: string, init?: RequestInit) => Promise<Response>>()
+      .mockResolvedValue(envelope(null));
     vi.stubGlobal('fetch', fetchMock);
     const locator = { source: 'plugin', pluginId: 'vercel', serverName: 'vercel' } as const;
 

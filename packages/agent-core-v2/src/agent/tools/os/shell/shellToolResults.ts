@@ -86,8 +86,7 @@ export class ShellToolResults {
     if (!this.allowBackground()) {
       return {
         isError: true,
-        output:
-          'Background execution is not available for this agent because TaskOutput and TaskStop are not enabled.',
+        output: 'Background execution is not available for this agent. Run in the foreground with a bounded timeout.',
       };
     }
     if (!args.description?.trim()) {

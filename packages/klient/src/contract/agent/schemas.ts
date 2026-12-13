@@ -139,7 +139,7 @@ export const environmentBindingSchema = z.object({
   cwd: z.string().optional(),
 });
 
-export const permissionModeSchema = z.enum(['manual', 'yolo', 'auto']);
+export const permissionModeSchema = z.enum(['manual', 'yolo', 'auto', 'unrestricted']);
 
 export const setPermissionPayloadSchema = z.object({
   mode: permissionModeSchema,

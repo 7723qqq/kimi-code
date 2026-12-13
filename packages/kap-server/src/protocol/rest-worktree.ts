@@ -28,9 +28,11 @@ export const listWorktreesResponseSchema = z.object({
 });
 export type ListWorktreesResponse = z.infer<typeof listWorktreesResponseSchema>;
 
-export const inspectWorktreesRequestSchema = z.object({
-  paths: z.array(z.string().min(1)).min(1).max(256),
-});
+export const inspectWorktreesRequestSchema = z
+  .object({
+    paths: z.array(z.string().min(1)).min(1).max(256),
+  })
+  .strict();
 export type InspectWorktreesRequest = z.infer<typeof inspectWorktreesRequestSchema>;
 
 export const inspectWorktreesResponseSchema = z.object({
@@ -39,11 +41,13 @@ export const inspectWorktreesResponseSchema = z.object({
 });
 export type InspectWorktreesResponse = z.infer<typeof inspectWorktreesResponseSchema>;
 
-export const removeWorktreeRequestSchema = z.object({
-  path: z.string().min(1),
-  delete_branch: z.boolean().optional(),
-  batch_count: z.number().int().min(1).max(256).optional(),
-});
+export const removeWorktreeRequestSchema = z
+  .object({
+    path: z.string().min(1),
+    delete_branch: z.boolean().optional(),
+    batch_count: z.number().int().min(1).max(256).optional(),
+  })
+  .strict();
 export type RemoveWorktreeRequest = z.infer<typeof removeWorktreeRequestSchema>;
 
 export const removeWorktreeResponseSchema = z.object({
@@ -60,9 +64,11 @@ export const worktreeRemoveFailedDetailsSchema = z.object({
 });
 export type WorktreeRemoveFailedDetails = z.infer<typeof worktreeRemoveFailedDetailsSchema>;
 
-export const lookupWorktreeRequestSchema = z.object({
-  path: z.string().min(1),
-});
+export const lookupWorktreeRequestSchema = z
+  .object({
+    path: z.string().min(1),
+  })
+  .strict();
 export type LookupWorktreeRequest = z.infer<typeof lookupWorktreeRequestSchema>;
 
 export const lookupWorktreeResponseSchema = z.object({
@@ -91,10 +97,12 @@ export const sessionWorktreeRetryRequestSchema = worktreeSetupRequestSchema
   .partial();
 export type SessionWorktreeRetryRequest = z.infer<typeof sessionWorktreeRetryRequestSchema>;
 
-export const deleteSessionRequestSchema = z.object({
-  remove_worktree: z.boolean().optional(),
-  delete_branch: z.boolean().optional(),
-});
+export const deleteSessionRequestSchema = z
+  .object({
+    remove_worktree: z.boolean().optional(),
+    delete_branch: z.boolean().optional(),
+  })
+  .strict();
 export type DeleteSessionRequest = z.infer<typeof deleteSessionRequestSchema>;
 
 export const deleteSessionWorktreeOutcomeSchema = z.object({

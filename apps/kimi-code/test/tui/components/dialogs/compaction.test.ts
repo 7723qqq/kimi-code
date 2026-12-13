@@ -4,9 +4,11 @@ import chalk from 'chalk';
 
 import { CompactionComponent } from '#/tui/components/dialogs/compaction';
 import { currentTheme, darkColors, lightColors } from '#/tui/theme';
+import { setToolResultMarkdownMode } from '#/tui/utils/markdown-options';
 
 afterEach(() => {
   currentTheme.setPalette(darkColors, 'dark');
+  setToolResultMarkdownMode('markdown');
 });
 
 function strip(text: string): string {
@@ -144,6 +146,38 @@ describe('CompactionComponent', () => {
       expect(text.indexOf('keep the recent files only')).toBeLessThan(
         text.indexOf('Keep the src/tui compaction notes.'),
       );
+    } finally {
+      component.dispose();
+    }
+  });
+
+  it('renders the expanded summary as Markdown when the tool-results mode is markdown', () => {
+    const component = new CompactionComponent();
+
+    try {
+      component.markDone(120, 24, '## Current request\n\n- keep the recent files');
+      component.setExpanded(true);
+      const expanded = component.render(120).map(strip).join('\n');
+
+      expect(expanded).toContain('Current request');
+      expect(expanded).not.toContain('## Current request');
+      expect(expanded).toContain('keep the recent files');
+    } finally {
+      component.dispose();
+    }
+  });
+
+  it('renders the expanded summary as plain text when the tool-results mode is plain', () => {
+    setToolResultMarkdownMode('plain');
+    const component = new CompactionComponent();
+
+    try {
+      component.markDone(120, 24, '## Current request\n\n- keep the recent files');
+      component.setExpanded(true);
+      const expanded = component.render(120).map(strip).join('\n');
+
+      expect(expanded).toContain('## Current request');
+      expect(expanded).toContain('- keep the recent files');
     } finally {
       component.dispose();
     }

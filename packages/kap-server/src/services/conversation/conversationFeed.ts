@@ -29,15 +29,16 @@ import {
   type IAgentScopeHandle,
   type IDisposable,
   type ToolUpdate,
-} from '@moonshot-ai/agent-core-v2';
-import {
   ContextAppendLoopEvent,
   ContextAppendMessage,
   ContextApplyCompaction,
   ContextClear,
   ContextUndo,
-} from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextEvents';
-import { TurnCancel, TurnEnded, TurnPrompt, TurnSteer } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
+  TurnCancel,
+  TurnEnded,
+  TurnPrompt,
+  TurnSteer,
+} from '@moonshot-ai/agent-core-v2';
 import { AgentErrorEvent } from '@moonshot-ai/agent-core-v2/agent/mcp/mcpEvents';
 import { WarningIssued } from '@moonshot-ai/agent-core-v2/agent/profile/profileOps';
 

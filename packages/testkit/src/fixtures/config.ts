@@ -24,7 +24,7 @@ export interface ModelConfig {
 
 export interface KimiConfig {
   readonly defaultModel?: string;
-  readonly defaultPermissionMode?: 'manual' | 'auto' | 'yolo';
+  readonly defaultPermissionMode?: 'manual' | 'auto' | 'yolo' | 'unrestricted';
   readonly providers?: Readonly<Record<string, ProviderConfig>>;
   readonly models?: Readonly<Record<string, ModelConfig>>;
   readonly loopControl?: Readonly<Record<string, TomlValue>>;

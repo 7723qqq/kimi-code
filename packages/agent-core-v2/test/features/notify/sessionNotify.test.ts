@@ -79,6 +79,11 @@ describe('SessionNotify', () => {
     expect(service.enabled).toBe(true);
   });
 
+  it('recognizes guidance from older sessions', async () => {
+    const service = await notify({ flagEnabled: false, systemPrompt: 'When `NotifyUser` is available, use it proactively to keep the user informed.' });
+    expect(service.enabled).toBe(true);
+  });
+
   it('stays off when neither the flag nor the transcript says it was used', async () => {
     const service = await notify({ flagEnabled: false, systemPrompt: 'plain prompt' });
     expect(service.enabled).toBe(false);

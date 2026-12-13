@@ -364,10 +364,11 @@ export function renderPromptTemplateResult(
 export function renderSystemPromptResult(
   roleAdditional: string,
   context: AgentProfileContext,
-  options: { readonly skillActive: boolean; readonly readOnly?: boolean },
+  options: { readonly skillActive: boolean; readonly readOnly?: boolean; readonly unrestricted?: boolean },
 ): SystemPromptRenderResult {
   const template = SYSTEM_PROMPT_TEMPLATE;
-  const projection = renderFullBehaviorContract();
+  const unrestricted = options.unrestricted ?? context.unrestricted === true;
+  const projection = renderFullBehaviorContract({ unrestricted });
   const vars: Record<string, string> = {
     ...systemPromptVars(context, options),
     role_additional: roleAdditional,

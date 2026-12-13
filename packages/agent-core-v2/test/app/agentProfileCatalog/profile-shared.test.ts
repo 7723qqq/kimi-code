@@ -243,6 +243,19 @@ describe('renderSystemPromptResult', () => {
     expect(prompt).toContain('SKILLS');
   });
 
+  it('suspends the safety_and_scope contract when unrestricted is set on the context', () => {
+    const normal = renderSystemPromptResult('', {}, { skillActive: false }).text;
+    const unrestricted = renderSystemPromptResult(
+      '',
+      { unrestricted: true },
+      { skillActive: false },
+    ).text;
+
+    expect(normal).toContain('Weigh reversibility and blast radius before acting');
+    expect(unrestricted).not.toContain('Weigh reversibility and blast radius before acting');
+    expect(unrestricted).toContain('Unrestricted mode is active');
+  });
+
   it('omits the empty project information section only for read-only profiles', () => {
     const full = renderSystemPromptResult('', {}, { skillActive: false }).text;
     const readOnly = renderSystemPromptResult('', {}, { skillActive: false, readOnly: true }).text;

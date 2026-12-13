@@ -3264,6 +3264,7 @@ describe('AgentGoalService WaitFor flag', () => {
 
       for (const call of ctx.llmCalls) {
         expect(call.tools.map((tool) => tool.name)).not.toContain('WaitFor');
+        expect(JSON.stringify(call.history)).not.toContain('WaitFor');
       }
       expect((await ctx.rpc.getGoal({})).goal).toBeNull();
     } finally {

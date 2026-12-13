@@ -376,6 +376,40 @@ describe('AgentPermissionPolicyService chain', () => {
     },
   );
 
+  it.each(['rm -rf /', 'shutdown -h now', 'dd if=/dev/zero of=/dev/sda', 'sudo reboot'])(
+    'still asks on dangerous command `%s` in unrestricted mode (dangerous-command guard stays independent)',
+    async (command) => {
+      mode = 'unrestricted';
+
+      await expect(
+        evaluate({
+          toolName: 'Bash',
+          args: { command, timeout: 60 },
+        }),
+      ).resolves.toMatchObject({
+        policyName: 'dangerous-command-ask',
+        result: { kind: 'ask' },
+      });
+    },
+  );
+
+  it.each(['rm -rf /tmp/build', 'mkdir -p /workspace/out', 'echo hello > /workspace/out/f'])(
+    'approves ordinary command `%s` in unrestricted mode',
+    async (command) => {
+      mode = 'unrestricted';
+
+      await expect(
+        evaluate({
+          toolName: 'Bash',
+          args: { command, timeout: 60 },
+        }),
+      ).resolves.toMatchObject({
+        policyName: 'unrestricted-mode-approve',
+        result: { kind: 'approve' },
+      });
+    },
+  );
+
   it.each([
     'init 3',
     'dd if=/dev/zero of=/dev/null bs=1M count=1',

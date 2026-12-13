@@ -10,7 +10,7 @@ export const SelectToolsInputSchema = z
       .min(1)
       .optional()
       .describe(
-        'Exact tool names to load, taken from the latest announcement or a prior search result.',
+        'Exact names from the current loadable catalog or search results. Names take precedence over query.',
       ),
     query: z
       .string()

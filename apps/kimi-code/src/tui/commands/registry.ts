@@ -227,6 +227,15 @@ export const BUILTIN_SLASH_COMMANDS = [
     availability: 'always',
   },
   {
+    name: 'unrestricted',
+    aliases: [],
+    get description() {
+      return t('tui.slashCommands.unrestricted');
+    },
+    priority: 98,
+    availability: 'always',
+  },
+  {
     name: 'permission',
     aliases: [],
     get description() {

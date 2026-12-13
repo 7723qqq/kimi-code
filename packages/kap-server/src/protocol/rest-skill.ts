@@ -21,7 +21,7 @@ export const activateSkillAttachmentSchema = z.discriminatedUnion('type', [
 ]);
 export type ActivateSkillAttachment = z.infer<typeof activateSkillAttachmentSchema>;
 
-export const activateSkillRequestSchema = z
+export const ActivateSkillRequest = z
   .object({
     path: z.string().optional(),
     args: z.string().optional(),
@@ -30,7 +30,7 @@ export const activateSkillRequestSchema = z
     attachments: z.array(activateSkillAttachmentSchema).optional(),
   })
   .strict();
-export type ActivateSkillRequest = z.infer<typeof activateSkillRequestSchema>;
+export type ActivateSkillRequest = z.infer<typeof ActivateSkillRequest>;
 
 export const activateSkillResultSchema = z.object({
   activated: z.literal(true),

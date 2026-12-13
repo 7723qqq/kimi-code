@@ -4,9 +4,12 @@ import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { Service } from '#/_base/di/service';
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { abortable } from '#/_base/utils/abort';
-import { timeoutOutcome } from '#/_base/utils/promise';
 import { IConfigService } from '#/app/config/config';
-import { DEFAULT_MCP_STARTUP_WAIT_MS, MCP_SECTION, type McpSection } from '#/app/mcpConfig/configSection';
+import {
+  DEFAULT_MCP_STARTUP_WAIT_MS,
+  MCP_SECTION,
+  type McpSection,
+} from '#/app/mcpConfig/configSection';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { createMcpAuthTool } from '#/agent/mcp/tools/auth';
 import { createMcpTool } from '#/agent/mcp/tools/mcp';
@@ -81,13 +84,7 @@ export class AgentMcpService extends Service implements IAgentMcpService {
       loop.beforeStart('mcp', async () => {
         const waitMs =
           this.configService.get<McpSection | undefined>(MCP_SECTION)?.startupWaitMs ?? DEFAULT_MCP_STARTUP_WAIT_MS;
-        if (waitMs <= 0) return;
-        const deadline = timeoutOutcome(waitMs, null);
-        try {
-          await Promise.race([this.mcpHandle.ready, deadline]);
-        } finally {
-          deadline.clear();
-        }
+        await this.waitForInitialLoad(undefined, waitMs);
       }),
     );
     if (this.dispatcher.restorePhase === 'ready') {
@@ -396,6 +393,14 @@ export class AgentMcpService extends Service implements IAgentMcpService {
         collision === undefined &&
         (this.registry.resolve(qualified) !== undefined || this.registry.isReserved(qualified))
       ) {
+        onUnexpectedError(
+          new Error(
+            `MCP tool "${qualified}" from server "${serverName}" was skipped because a host tool owns that name`,
+          ),
+        );
+        continue;
+      }
+      if (this.registry.isReserved(qualified)) {
         onUnexpectedError(
           new Error(
             `MCP tool "${qualified}" from server "${serverName}" was skipped because a host tool owns that name`,

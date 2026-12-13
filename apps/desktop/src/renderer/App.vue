@@ -2909,11 +2909,11 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
     return;
   }
   if (cmd === '/permission' || cmd.startsWith('/permission ')) {
-    const modes = ['manual', 'auto', 'yolo'] as const;
+    const modes = ['manual', 'auto', 'yolo', 'unrestricted'] as const;
     const arg = cmd.slice('/permission'.length).trim().toLowerCase();
     const curMode = client.permission.value ?? 'manual';
     const nextMode =
-      arg === 'manual' || arg === 'auto' || arg === 'yolo'
+      arg === 'manual' || arg === 'auto' || arg === 'yolo' || arg === 'unrestricted'
         ? arg
         : (modes[(modes.indexOf(curMode) + 1) % modes.length] ?? 'manual');
     setPermission(nextMode);
@@ -3166,6 +3166,12 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
       break;
     case '/yolo': {
       const next = client.permission.value === 'yolo' ? 'manual' : 'yolo';
+      setPermission(next);
+      client.notify({ severity: 'info', title: t('commands.permission.updated', { mode: next }) });
+      break;
+    }
+    case '/unrestricted': {
+      const next = client.permission.value === 'unrestricted' ? 'manual' : 'unrestricted';
       setPermission(next);
       client.notify({ severity: 'info', title: t('commands.permission.updated', { mode: next }) });
       break;

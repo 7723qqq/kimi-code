@@ -11,7 +11,11 @@
  * choose, so adding a new tool means appending one case.
  */
 
+import { shouldRenderToolResultsAsMarkdown } from '#/tui/utils/markdown-options';
+
 import { shellExecutionResultRenderer } from '../shell-execution';
+import { advisorSummary } from './advisor';
+import { CappedMarkdownComponent, isMarkdownFilePath, stripReadLineNumbers } from './capped-markdown';
 import { goalSummary } from './goal';
 import { parseReadMediaOutput, readMediaSummary } from './media';
 import { preflightResultRenderer } from './preflight';
@@ -23,6 +27,7 @@ import {
   globSummary,
   grepSummary,
   readSummary,
+  proseSummary,
   thinkSummary,
   webSearchSummary,
 } from './summary';
@@ -71,10 +76,26 @@ const GITHUB_READONLY_TOOLS: ReadonlySet<string> = new Set([
   'GitHubGetMe',
 ]);
 
-const readResultRenderer: ResultRenderer = (toolCall, result, ctx) =>
-  result.is_error !== true && parseReadMediaOutput(result.output) !== null
-    ? readMediaSummary(toolCall, result, ctx)
-    : readSummary(toolCall, result, ctx);
+const readResultRenderer: ResultRenderer = (toolCall, result, ctx) => {
+  if (result.is_error !== true && parseReadMediaOutput(result.output) !== null) {
+    return readMediaSummary(toolCall, result, ctx);
+  }
+  const path = typeof toolCall.args['path'] === 'string' ? toolCall.args['path'] : undefined;
+  if (
+    result.is_error !== true &&
+    ctx.expanded &&
+    shouldRenderToolResultsAsMarkdown() &&
+    isMarkdownFilePath(path)
+  ) {
+    return [
+      new CappedMarkdownComponent(
+        stripReadLineNumbers(result.output),
+        Number.MAX_SAFE_INTEGER,
+      ),
+    ];
+  }
+  return readSummary(toolCall, result, ctx);
+};
 
 export function pickResultRenderer(toolName: string): ResultRenderer {
   switch (toolName) {
@@ -111,6 +132,11 @@ export function pickResultRenderer(toolName: string): ResultRenderer {
       return preflightResultRenderer;
     case 'SpecSubmitForReview':
       return specSubmitResultRenderer;
+    case 'advisor':
+      return advisorSummary;
+    case 'Knowledge':
+    case 'Memory':
+      return proseSummary;
     default:
       return GITHUB_READONLY_TOOLS.has(toolName) ? githubSummary : renderTruncated;
   }

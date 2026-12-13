@@ -313,7 +313,7 @@ export interface ConversationStatus {
   modelId: string;
   ctxUsed: number;
   ctxMax: number;
-  permission?: 'manual' | 'auto' | 'yolo';
+  permission?: 'manual' | 'auto' | 'yolo' | 'unrestricted';
   branch: string;
   cwd: string;
   isGitRepo: boolean;
@@ -361,7 +361,7 @@ export type ActivityState =
 
 export type ConnectionState = 'connecting' | 'connected' | 'disconnected';
 
-export type PermissionMode = 'manual' | 'auto' | 'yolo';
+export type PermissionMode = 'manual' | 'auto' | 'yolo' | 'unrestricted';
 
 export interface TurnFileChange {
   path: string;

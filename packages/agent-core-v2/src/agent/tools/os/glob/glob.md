@@ -1,6 +1,6 @@
 Find files by glob pattern, sorted by modification time (most recent first).
 
-Powered by ripgrep. Matches are files only — directories themselves are never listed; to find a directory, glob for a file inside it (e.g. `**/fixtures/**`).
+Matches are files only. Use `ls` for directory entries, including empty directories. A pattern like `**/fixtures/**` finds files inside matching directories, not the directories themselves.
 
 Good patterns:
 - `*.ts` — recursive from the search root; `src/*.ts` — only directly inside `src/`

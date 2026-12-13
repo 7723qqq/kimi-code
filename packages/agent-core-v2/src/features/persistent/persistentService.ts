@@ -9,6 +9,8 @@ import {
 } from '#/agent/actorService/agentActorService';
 import { IAgentProfileService } from '#/agent/profile/profile';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
+import { IAgentGoalService } from '#/features/goal/goalService';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { WAIT_FOR_FLAG_ID } from '#/agent/tools/task/task-wait/flag';
@@ -21,6 +23,7 @@ import type { ContextInjectionContext, ContextInjectionResult } from '#/features
 import { IHostClock } from '#/os/interface/hostClock';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 
+import PERSISTENT_DISABLED_REMINDER from './injection/persistent-disabled.md?raw';
 import PERSISTENT_REMINDER from './injection/persistent-reminder.md?raw';
 import PERSISTENT_RENEWAL_REMINDER from './injection/persistent-renewal.md?raw';
 import {
@@ -97,6 +100,7 @@ const persistentInjection = fromCallback(({
   const reminder = runtime.get(IAgentReminderService);
   const profile = runtime.get(IAgentProfileService);
   const clock = runtime.get(IHostClock);
+  let wasEnabled = false;
   const registration = reminder.register<PersistentInjectionDisclosure>(
     PERSISTENT_INJECTION_VARIANT,
     ({
@@ -105,14 +109,33 @@ const persistentInjection = fromCallback(({
     }: ContextInjectionContext<PersistentInjectionDisclosure>):
       | ContextInjectionResult<PersistentInjectionDisclosure>
       | undefined => {
+      const profilePersistent = profile.data().persistent === true;
+      const activeGoal =
+        runtime.agent.agentId === MAIN_AGENT_ID &&
+        runtime.get(IAgentGoalService).getGoal().goal?.status === 'active';
+      const enabled = profilePersistent || activeGoal;
+      if (enabled) wasEnabled = true;
       const plan = planPersistentInjection({
         agentId: runtime.agent.agentId,
-        enabled: profile.data().persistent === true,
+        enabled,
         isNewTurn,
         now: clock.now().getTime(),
         lastDisclosure,
+        wasEnabled,
       });
       if (plan === undefined) return undefined;
+      if (plan.kind === 'disabled') {
+        return {
+          content: {
+            message: {
+              role: 'system',
+              content: [{ type: 'text', text: PERSISTENT_DISABLED_REMINDER }],
+            },
+          },
+          disclosure: { kind: 'persistent', enabled: false },
+          rearmOnCompaction: true,
+        };
+      }
       const deadline = formatDeadline(clock, plan.deadlineAt);
       const text =
         plan.kind === 'full'
@@ -131,6 +154,7 @@ const persistentInjection = fromCallback(({
         },
         disclosure: {
           kind: 'persistent',
+          enabled: true,
           renewedAt: plan.renewedAt,
           deadlineAt: plan.deadlineAt,
         },

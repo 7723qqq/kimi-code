@@ -14,6 +14,7 @@ import { OUTCOME_MAX_LINES } from '#/tui/constant/rendering';
 import type { ToolCallBlockData, ToolResultBlockData } from '#/tui/types';
 import { formatBytes } from '#/tui/utils/format-bytes';
 
+import { formatGoalElapsed } from '../goal-format';
 import { goalStatusChip } from './goal';
 import { parseGlobOutput, parseGrepOutput, searchNoticeOnly } from './grep-output';
 import { readMediaChip } from './media';
@@ -21,7 +22,11 @@ import { nonEmptyLines } from './outcome';
 import { isSpilledToolOutput, strArg, stripSpillPointer } from './types';
 import { waitForChip } from './wait-for';
 
-export type ChipProvider = (toolCall: ToolCallBlockData, result: ToolResultBlockData) => string;
+export type ChipProvider = (
+  toolCall: ToolCallBlockData,
+  result: ToolResultBlockData,
+  elapsedMs?: number | undefined,
+) => string;
 
 // `partial` marks a lower bound (`12+ files`) when the tool reported an incomplete result set.
 function pluralize(n: number, singular: string, plural?: string, partial = false): string {
@@ -154,6 +159,11 @@ const webSearchChip: ChipProvider = (_toolCall, result) => {
 const goalStatusOutputChip: ChipProvider = (_toolCall, result) =>
   result.is_error ? '' : goalStatusChip(result.output);
 
+const advisorChip: ChipProvider = (...args) => {
+  const elapsedMs = args[2];
+  return elapsedMs === undefined ? '' : formatGoalElapsed(elapsedMs);
+};
+
 const REGISTRY: Record<string, ChipProvider> = {
   Bash: bashChip,
   Edit: editChip,
@@ -167,6 +177,7 @@ const REGISTRY: Record<string, ChipProvider> = {
   CreateGoal: goalStatusOutputChip,
   GetGoal: goalStatusOutputChip,
   WaitFor: waitForChip,
+  advisor: advisorChip,
 };
 
 export function pickChip(toolName: string): ChipProvider | undefined {
@@ -174,7 +185,11 @@ export function pickChip(toolName: string): ChipProvider | undefined {
 }
 
 /** The plain chip text for a finished result, for callers that style it themselves. */
-export function chipText(toolCall: ToolCallBlockData, result: ToolResultBlockData): string {
+export function chipText(
+  toolCall: ToolCallBlockData,
+  result: ToolResultBlockData,
+  elapsedMs?: number | undefined,
+): string {
   if (isSpilledToolOutput(result.output)) return '';
-  return pickChip(toolCall.name)?.(toolCall, result) ?? '';
+  return pickChip(toolCall.name)?.(toolCall, result, elapsedMs) ?? '';
 }

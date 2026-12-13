@@ -15,7 +15,9 @@ import { Text } from '@moonshot-ai/pi-tui';
 import { t } from '#/i18n';
 import { OUTCOME_GLANCE_SAMPLES, OUTCOME_ROW_INDENT } from '#/tui/constant/rendering';
 import { currentTheme } from '#/tui/theme';
+import { shouldRenderToolResultsAsMarkdown } from '#/tui/utils/markdown-options';
 
+import { CappedMarkdownComponent } from './capped-markdown';
 import { parseGlobOutput, parseGrepOutput, searchNoticeOnly } from './grep-output';
 import { outcomeRow, outcomeRows } from './outcome';
 import { renderTruncated } from './truncated';
@@ -34,7 +36,10 @@ type GlanceFn = (
   result: Parameters<ResultRenderer>[1],
 ) => Glance | null | 'fallback';
 
-function withGlance(glance: GlanceFn | null): ResultRenderer {
+function withGlance(
+  glance: GlanceFn | null,
+  options?: { readonly markdownExpanded?: boolean },
+): ResultRenderer {
   return (toolCall, result, ctx) => {
     // A spilled result is the truncation envelope, not data: its first line
     // tells the user the output was saved to a file.
@@ -63,11 +68,28 @@ function withGlance(glance: GlanceFn | null): ResultRenderer {
       }
     }
     if (ctx.expanded && result.output.length > 0) {
-      out.push(new Text(currentTheme.dim(result.output), 4, 0));
+      if (options?.markdownExpanded === true && shouldRenderToolResultsAsMarkdown()) {
+        out.push(new CappedMarkdownComponent(result.output, Number.MAX_SAFE_INTEGER));
+      } else {
+        out.push(new Text(currentTheme.dim(result.output), 4, 0));
+      }
     }
     return out;
   };
 }
+
+export const proseSummary: ResultRenderer = (toolCall, result, ctx) => {
+  if (
+    result.is_error !== true &&
+    ctx.expanded &&
+    result.output.length > 0 &&
+    !isSpilledToolOutput(result.output) &&
+    shouldRenderToolResultsAsMarkdown()
+  ) {
+    return [new CappedMarkdownComponent(result.output, Number.MAX_SAFE_INTEGER)];
+  }
+  return renderTruncated(toolCall, result, ctx);
+};
 
 function sampleList(labels: readonly string[], total = labels.length): Glance | null {
   if (labels.length === 0) return null;
@@ -96,9 +118,9 @@ const globGlance: GlanceFn = (toolCall, result) => {
 // Tools whose chip already conveys everything — the body is empty in
 // the collapsed state and only the raw output appears when expanded.
 export const readSummary: ResultRenderer = withGlance(null);
-export const fetchSummary: ResultRenderer = withGlance(null);
+export const fetchSummary: ResultRenderer = withGlance(null, { markdownExpanded: true });
 export const webSearchSummary: ResultRenderer = withGlance(null);
-export const thinkSummary: ResultRenderer = withGlance(null);
+export const thinkSummary: ResultRenderer = withGlance(null, { markdownExpanded: true });
 
 // Edit and Write acknowledge success with one line the card already tells
 // (`Replaced N occurrences in path`, `Wrote N bytes to path`): the header

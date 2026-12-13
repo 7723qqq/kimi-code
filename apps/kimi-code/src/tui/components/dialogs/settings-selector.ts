@@ -24,6 +24,7 @@ const SETTINGS_SELECTION_MEMBERS = [
   'copyOnSelect',
   'scrollSpeed',
   'mermaid',
+  'toolResults',
   'editor',
   'followUpBehavior',
   'language',
@@ -97,6 +98,11 @@ function getSettingsOptions(): readonly SettingsChoiceOption[] {
       value: 'mermaid',
       label: t('tui.dialogs.settingsSelector.mermaid'),
       description: t('tui.dialogs.settingsSelector.mermaidDesc'),
+    },
+    {
+      value: 'toolResults',
+      label: t('tui.dialogs.settingsSelector.toolResults'),
+      description: t('tui.dialogs.settingsSelector.toolResultsDesc'),
     },
     {
       value: 'language',

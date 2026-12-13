@@ -41,6 +41,7 @@ export interface AgentProfileContext {
   readonly notifyUserActive?: boolean;
   readonly todoListActive?: boolean;
   readonly planModeAvailable?: boolean;
+  readonly unrestricted?: boolean;
   readonly [key: string]: unknown;
 }
 

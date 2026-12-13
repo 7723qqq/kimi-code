@@ -392,6 +392,7 @@
     "packages/pi-tui/",
     "*.generated.ts",
     "apps/desktop/tests/main/fixtures/local-file-probe/site/",
+    "rust/port-conversation/index.cjs",
     "参考目录/"
   ]
 }

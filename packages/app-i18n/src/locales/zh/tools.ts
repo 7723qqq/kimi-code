@@ -513,6 +513,11 @@ export default {
     advisor: '顾问',
     skill: 'Skill',
   },
+  advisor: {
+    consulting: '正在咨询顾问',
+    consulted: '已咨询顾问',
+    failed: '顾问咨询失败',
+  },
   cron: {
     none: '没有定时任务',
     field: {

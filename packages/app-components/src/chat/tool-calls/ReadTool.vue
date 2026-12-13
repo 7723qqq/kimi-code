@@ -4,6 +4,7 @@ import { computed, inject, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, Tooltip } from '@moonshot-ai/app-ui';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
+import { Markdown } from '@moonshot-ai/app-markdown';
 import type { ToolCall } from '@moonshot-ai/app-core/client/types';
 import { basename } from '@moonshot-ai/app-core/lib';
 import { parseReadOutput } from '@moonshot-ai/app-core/lib';
@@ -43,6 +44,7 @@ const range = computed(() => {
   return '';
 });
 
+const isMarkdownPath = computed(() => /\.(md|markdown)$/i.test(path.value));
 const parsed = computed(() => (props.tool.status === 'ok' ? parseReadOutput(props.tool.output ?? []) : null));
 const contentRows = computed(() => parsed.value?.contents ?? []);
 const lineNumbers = computed(() => parsed.value?.lineNumbers);
@@ -86,7 +88,8 @@ function openFile(): void {
     <span v-if="lineCount > 0" class="tl-faint">{{ t('tools.chip.lines', { count: lineCount }) }}</span>
     <template #body>
       <ToolPanel :title="panelTitle" :copy-text="copyText" scroll>
-        <HighlightedCode v-if="parsed && everOpened" :code="contentRows" :path="path" :line-numbers="lineNumbers" :framed="false" />
+        <Markdown v-if="parsed && everOpened && isMarkdownPath" :text="contentRows.join('\n')" :state-key="`read:${tool.id}`" :open-file="panelApi?.openFile" />
+        <HighlightedCode v-else-if="parsed && everOpened" :code="contentRows" :path="path" :line-numbers="lineNumbers" :framed="false" />
         <OutputPanel v-else :lines="tool.output" :empty-text="t('tools.output.waiting')" />
       </ToolPanel>
     </template>

@@ -4,6 +4,7 @@ import { computed, inject, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, Tooltip } from '@moonshot-ai/app-ui';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
+import { Markdown } from '@moonshot-ai/app-markdown';
 import type { DiffViewLine, ToolCall } from '@moonshot-ai/app-core/client/types';
 import { diffStats } from '@moonshot-ai/app-core/client';
 import { buildEditDiffLines, buildWriteContent } from '@moonshot-ai/app-core/client';
@@ -30,6 +31,9 @@ const dirName = computed(() => (path.value ? pathDirname(path.value) : ''));
 
 const editDiff = computed<DiffViewLine[] | null>(() => buildEditDiffLines(props.tool));
 const writeContent = computed(() => buildWriteContent(props.tool));
+const isMarkdownWrite = computed(
+  () => writeContent.value !== null && /\.(md|markdown)$/i.test(writeContent.value.path ?? path.value),
+);
 const stats = computed(() => {
   const diff = editDiff.value;
   if (!diff || props.tool.status === 'error') return { added: 0, removed: 0 };
@@ -97,6 +101,12 @@ function openFile(): void {
           </span>
         </template>
         <HighlightedCode v-if="showDiff && everOpened" :lines="editDiff ?? []" :path="path" :framed="false" />
+        <Markdown
+          v-else-if="showContent && everOpened && isMarkdownWrite"
+          :text="writeContent?.content ?? ''"
+          :state-key="`write:${tool.id}`"
+          :open-file="panelApi?.openFile"
+        />
         <HighlightedCode
           v-else-if="showContent && everOpened"
           :code="writeContent?.content ?? ''"

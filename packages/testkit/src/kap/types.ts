@@ -60,4 +60,4 @@ export type KapInteractionResponse =
 
 export type KapContentPart = Readonly<Record<string, unknown>> & { readonly type: string };
 
-export type PermissionMode = 'manual' | 'auto' | 'yolo';
+export type PermissionMode = 'manual' | 'auto' | 'yolo' | 'unrestricted';

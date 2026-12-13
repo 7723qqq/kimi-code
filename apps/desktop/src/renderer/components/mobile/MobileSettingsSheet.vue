@@ -178,7 +178,7 @@ function onColorScheme(v: string): void {
   emit('setColorScheme', v as ColorScheme);
 }
 
-const PERM_MODES: PermissionMode[] = ['manual', 'yolo', 'auto'];
+const PERM_MODES: PermissionMode[] = ['manual', 'yolo', 'auto', 'unrestricted'];
 
 const currentModel = computed<AppModel | undefined>(() =>
   props.models?.find((m) => m.id === props.status?.modelId),
@@ -298,7 +298,7 @@ const permColor = computed<string>(() => {
 const permSub = computed<string>(() => {
   const p = props.status.permission;
   if (p === undefined) return '';
-  const desc = p === 'yolo' ? t('mobile.permYoloSub') : p === 'auto' ? t('mobile.permAutoSub') : t('mobile.permManualSub');
+  const desc = p === 'unrestricted' ? t('mobile.permUnrestrictedSub') : p === 'yolo' ? t('mobile.permYoloSub') : p === 'auto' ? t('mobile.permAutoSub') : t('mobile.permManualSub');
   return `${p} · ${desc}`;
 });
 

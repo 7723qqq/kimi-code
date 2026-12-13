@@ -5030,7 +5030,7 @@ describe('Agent tools', () => {
       ).resolves.toMatchObject({
         isError: true,
         output:
-          'Background execution is not available for this agent because TaskOutput and TaskStop are not enabled.',
+          'Background execution is not available for this agent. Run in the foreground with a bounded timeout.',
       });
 
       await ctx.rpc.setActiveTools({ names: ['Bash', 'TaskList', 'TaskOutput', 'TaskStop'] });

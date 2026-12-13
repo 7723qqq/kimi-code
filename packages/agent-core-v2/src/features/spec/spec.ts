@@ -92,6 +92,7 @@ export interface IAgentSpecService {
   recordVerification(input: SpecVerificationInput): Promise<void>;
   status(): Promise<SpecData | null>;
   activeSpecDir(): string | null;
+  draftReviewUserRequestStart?(): number | undefined;
 }
 
 export const IAgentSpecService: ServiceIdentifier<IAgentSpecService> =

@@ -1,0 +1,11 @@
+[package]
+name = "kimi-desktop-spike"
+version = "0.1.0"
+edition = "2021"
+description = "GPUI frontend spike for kimi-code desktop evaluation"
+publish = false
+
+[dependencies]
+gpui-kit.workspace = true
+gpui-webview.workspace = true
+wry.workspace = true

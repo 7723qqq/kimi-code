@@ -53,11 +53,7 @@ import { IFlagService } from '#/app/flag/flag';
 import type { GoalBudgetProperties } from '#/app/telemetry/events';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { ErrorCodes, Error2, toKimiErrorPayload, type KimiErrorPayload } from '#/errors';
-import {
-  GoalInjection,
-  GOAL_NOTIFY_USER_GUIDANCE,
-  GOAL_WAIT_FOR_GUIDANCE,
-} from '#/features/goal/injection/goalInjection';
+import { GoalInjection } from '#/features/goal/injection/goalInjection';
 import { notifyUserAvailable } from '#/features/notify/notifyUserAvailability';
 import { NOTIFY_USER_TOOL_NAME } from '#/features/notify/tools/notify-user/notify-user';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
@@ -164,7 +160,7 @@ const GOAL_CONTINUATION_PROMPT = [
   'from the judge reason.',
   'Do not treat a runtime continuation as permission to stop early: when the turn ends with work',
   'remaining, the runtime continues automatically. Treat waiting on long builds, tests, or',
-  'background work as valid continuation; call WaitFor inside the turn when waiting on background tasks.',
+  'background work as valid continuation.',
   'Do not submit completion after only a plan, a summary, a first pass, or a partial result. Do not',
   'use `blocked` because the work is large, hard, slow, uncertain, or needs more turns; use it',
   'only for a genuine impasse or a safety boundary, and do not leave the goal active while',
@@ -1057,18 +1053,12 @@ function launchContinuationTurn(
         ? GOAL_STEP_CAP_CONTINUATION_PROMPT
         : GOAL_CONTINUATION_PROMPT
       : buildContinuationPrompt(state, stepCapped, judgeReason, diagnostics);
-  const promptWithWait = isWaitForAvailable(context)
-    ? `${prompt} ${GOAL_WAIT_FOR_GUIDANCE}`
-    : prompt;
-  const promptText = isNotifyUserAvailable(context)
-    ? `${promptWithWait} ${GOAL_NOTIFY_USER_GUIDANCE}`
-    : promptWithWait;
   const message: ContextMessage = {
     role: 'user',
     content: [
       {
         type: 'text',
-        text: promptText,
+        text: prompt,
       },
     ],
     toolCalls: [],

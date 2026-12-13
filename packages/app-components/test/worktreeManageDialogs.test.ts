@@ -250,7 +250,9 @@ describe('deletion progress and result', () => {
 describe('worktree session deletion dialog', () => {
   it('keeps the Delete Session title and resolves with the chosen branch option', async () => {
     risks['/wt/a'] = { uncommittedFiles: 4, sessions: [sessionRef('s1', 'Fix login')] };
-    const run = vi.fn(async (options: { deleteBranch: boolean }) => options);
+    const run = vi.fn<(options: { deleteBranch: boolean }) => Promise<{ deleteBranch: boolean }>>(
+      async (options) => options,
+    );
 
     const pending = dialogs.requestSessionDeletion({ sessionId: 's1', title: 'Fix login', path: '/wt/a' }, run);
     await opened();
@@ -273,7 +275,9 @@ describe('worktree session deletion dialog', () => {
       uncommittedFiles: 4,
       sessions: [sessionRef('s1', 'Hello'), sessionRef('s2', 'Two'), sessionRef('s3', 'Three', { archived: true })],
     };
-    const run = vi.fn(async (options: { deleteBranch: boolean }) => options);
+    const run = vi.fn<(options: { deleteBranch: boolean }) => Promise<{ deleteBranch: boolean }>>(
+      async (options) => options,
+    );
 
     const pending = dialogs.requestSessionDeletion({ sessionId: 's1', title: 'Hello', path: '/wt/a' }, run);
     await opened();
@@ -287,7 +291,7 @@ describe('worktree session deletion dialog', () => {
   });
 
   it('resolves unconfirmed when dismissed with the close button', async () => {
-    const run = vi.fn(async () => true);
+    const run = vi.fn<(options: { deleteBranch: boolean }) => Promise<boolean>>(() => Promise.resolve(true));
     const pending = dialogs.requestSessionDeletion({ sessionId: 's1', title: 'Hello', path: '/wt/a' }, run);
     await opened();
 

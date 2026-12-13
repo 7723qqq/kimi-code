@@ -63,7 +63,7 @@ describe('update preference commands', () => {
       notifications: { enabled: true, condition: 'unfocused' },
       upgrade: { autoInstall: false },
       statusLine: { items: null, command: null },
-      markdown: { mermaid: 'final' },
+      markdown: { mermaid: 'final', tool_results: 'markdown' },
       transcript: { toolCallDensity: 'compact', thinking: 'grouped' },
     });
     expect(setAppState).toHaveBeenCalledWith({ upgrade: { autoInstall: false } });

@@ -30,6 +30,7 @@ import {
 import { FollowUpBehaviorSelectorComponent } from '../components/dialogs/follow-up-behavior-selector';
 import { LocaleSelectorComponent } from '../components/dialogs/locale-selector';
 import { MermaidPreferenceSelectorComponent } from '../components/dialogs/mermaid-preference-selector';
+import { ToolResultMarkdownPreferenceSelectorComponent } from '../components/dialogs/tool-result-markdown-preference-selector';
 import { modelDisplayName, segmentsFor } from '../components/dialogs/model-selector';
 import { ModelSwitchConfirmDialogComponent } from '../components/dialogs/model-switch-confirm-dialog';
 import { PermissionSelectorComponent } from '../components/dialogs/permission-selector';
@@ -75,7 +76,12 @@ import { DOCK_MODEL_SELECTOR_ROWS, DOCK_PREVIEW_ROWS } from '../constant/renderi
 import type { TuiModeSwitchResult } from '../tui-renderer';
 import type { QueuedModelSwitch } from '../types';
 import { formatErrorMessage } from '../utils/event-payload';
-import { setMarkdownMermaidMode, type MermaidRenderMode } from '../utils/markdown-options';
+import {
+  setMarkdownMermaidMode,
+  setToolResultMarkdownMode,
+  type MermaidRenderMode,
+  type ToolResultMarkdownMode,
+} from '../utils/markdown-options';
 import {
   effectiveModelForHost,
   hasConversationHistory,
@@ -1425,7 +1431,11 @@ export async function applyMermaidPreferenceChoice(
     return;
   }
 
-  const markdown: MarkdownConfig = { mermaid };
+  const markdown: MarkdownConfig = {
+    ...DEFAULT_MARKDOWN_CONFIG,
+    ...host.state.appState.markdown,
+    mermaid,
+  };
   try {
     await saveTuiConfig({
       ...currentTuiConfig(host as unknown as SlashCommandHost),
@@ -1445,6 +1455,72 @@ export async function applyMermaidPreferenceChoice(
   host.state.ui.requestRender(true);
   host.showStatus(
     t(enabled ? 'tui.messages.configMermaidEnabled' : 'tui.messages.configMermaidDisabled'),
+  );
+}
+
+export function showToolResultMarkdownPreferencePicker(host: SlashCommandHost): void {
+  host.mountEditorReplacement(
+    new ToolResultMarkdownPreferenceSelectorComponent({
+      currentValue:
+        host.state.appState.markdown?.tool_results ?? DEFAULT_MARKDOWN_CONFIG.tool_results,
+      onSelect: (value) => {
+        host.restoreEditor();
+        void applyToolResultMarkdownPreferenceChoice(host, value);
+      },
+      onCancel: () => {
+        host.restoreEditor();
+      },
+    }),
+  );
+}
+
+export async function applyToolResultMarkdownPreferenceChoice(
+  host: MermaidPreferenceHost,
+  mode: ToolResultMarkdownMode,
+): Promise<void> {
+  const markdownMode = mode === 'plain' ? 'plain' : 'markdown';
+  if (
+    markdownMode ===
+    (host.state.appState.markdown?.tool_results ?? DEFAULT_MARKDOWN_CONFIG.tool_results)
+  ) {
+    host.showStatus(
+      t(
+        markdownMode === 'markdown'
+          ? 'tui.messages.configToolResultsAlreadyMarkdown'
+          : 'tui.messages.configToolResultsAlreadyPlain',
+      ),
+    );
+    return;
+  }
+
+  const markdown: MarkdownConfig = {
+    ...DEFAULT_MARKDOWN_CONFIG,
+    ...host.state.appState.markdown,
+    tool_results: markdownMode,
+  };
+  try {
+    await saveTuiConfig({
+      ...currentTuiConfig(host as unknown as SlashCommandHost),
+      markdown,
+    });
+  } catch (error) {
+    host.showStatus(
+      t('tui.messages.configToolResultsSaveFailed', { error: formatErrorMessage(error) }),
+      'error',
+    );
+    return;
+  }
+
+  setToolResultMarkdownMode(markdownMode);
+  host.setAppState({ markdown });
+  host.state.transcriptContainer.invalidate();
+  host.state.ui.requestRender(true);
+  host.showStatus(
+    t(
+      markdownMode === 'markdown'
+        ? 'tui.messages.configToolResultsMarkdown'
+        : 'tui.messages.configToolResultsPlain',
+    ),
   );
 }
 
@@ -1833,6 +1909,9 @@ function handleSettingsSelection(host: SlashCommandHost, value: SettingsSelectio
       return;
     case 'mermaid':
       showMermaidPreferencePicker(host);
+      return;
+    case 'toolResults':
+      showToolResultMarkdownPreferencePicker(host);
       return;
     case 'editor':
       showEditorPicker(host);

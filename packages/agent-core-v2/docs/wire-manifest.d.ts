@@ -146,6 +146,7 @@ interface ConfigUpdatePayload {
   profileName?: string;
   thinkingEffort?: ThinkingEffort;
   thinkingLevel?: ThinkingEffort;
+  persistent?: boolean;
   systemPrompt?: string;
   /** EnvironmentDisclosureSnapshot */
   environmentDisclosure?: {
@@ -659,7 +660,7 @@ interface PermissionSetModePayload {
   _name: 'permission.set_mode';
   agentId: string;
   /** PermissionMode */
-  mode: 'manual' | 'yolo' | 'auto';
+  mode: 'manual' | 'yolo' | 'auto' | 'unrestricted';
 }
 
 /**
@@ -726,6 +727,7 @@ interface ProfileBindPayload {
   modelAlias?: string;
   profileName?: string;
   thinkingEffort: ThinkingEffort;
+  persistent?: boolean;
   systemPrompt: string;
   /** EnvironmentDisclosureSnapshot */
   environmentDisclosure?: {

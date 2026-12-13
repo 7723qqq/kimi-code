@@ -83,7 +83,7 @@ function buildMediaNote(input: {
         `(${delivery.mimeType}, ${formatByteSize(delivery.byteLength)}) to fit model limits; ` +
         'fine detail may be lost.',
       'To inspect fine detail, call Read again with the region parameter ' +
-        '(original-image pixel coordinates) to view a crop at full fidelity.',
+        '(original-image pixel coordinates). Choose a small crop and check the delivered size.',
     );
   } else if (delivery?.kind === 'crop' && delivery.region) {
     const { x, y, width, height } = delivery.region;
@@ -94,8 +94,9 @@ function buildMediaNote(input: {
             ? `, downsampled to ${String(delivery.width)}x${String(delivery.height)} pixels`
             : ' at native resolution'
         }.`,
-      'To output coordinates in original-image pixels, locate them within this crop and add ' +
-        `the region offset (x=${String(x)}, y=${String(y)}).`,
+      delivery.resized === true
+        ? `Map crop pixels (u, v) to original pixels: x = ${String(x)} + u * ${String(width)}/${String(delivery.width)}, y = ${String(y)} + v * ${String(height)}/${String(delivery.height)}.`
+        : `For original-image coordinates, add the region offset (x=${String(x)}, y=${String(y)}) to crop pixels.`,
     );
   } else if (delivery?.kind === 'full') {
     parts.push('Shown at native resolution; no downscaling applied.');
@@ -106,10 +107,9 @@ function buildMediaNote(input: {
         'and compute absolute coordinates using the original image size.',
     );
   }
-  parts.push(
-    'If you generate or edit images or videos via commands or scripts, ' +
-      'read the result back immediately before continuing.',
-  );
+  if (input.kind !== 'document') {
+    parts.push('If you generate or edit images or videos, read the result back to verify it.');
+  }
   return `<system>${parts.join(' ')}</system>`;
 }
 

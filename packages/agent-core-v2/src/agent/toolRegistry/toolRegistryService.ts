@@ -133,6 +133,13 @@ export class AgentToolRegistryService implements IAgentToolRegistryService {
 
   reserve(name: string): IDisposable {
     this.reservations.set(name, (this.reservations.get(name) ?? 0) + 1);
+    const existing = this.tools.get(name);
+    if (existing !== undefined) {
+      this.tools.delete(name);
+      this.pendingTools.set(name, existing);
+      this.registryRevision += 1;
+      this.changeEmitter.fire({ type: 'unregistered', tool: existing.tool });
+    }
     let released = false;
     return toDisposable(() => {
       if (released) return;
@@ -159,7 +166,12 @@ export class AgentToolRegistryService implements IAgentToolRegistryService {
         }
         return;
       }
-      if (this.tools.get(entry.tool.name) === entry) this.unregisterTool(entry.tool.name);
+      if (this.tools.get(entry.tool.name) === entry) {
+        this.unregisterTool(entry.tool.name);
+      } else if (this.pendingTools.get(entry.tool.name) === entry) {
+        this.pendingTools.delete(entry.tool.name);
+        this.registryRevision += 1;
+      }
     });
     return {
       status,

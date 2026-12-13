@@ -1,7 +1,10 @@
 import { Service } from '#/_base/di/service';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
-import type { ContextMessage } from '#/agent/contextMemory/types';
 import { IAgentStateService } from '#/agent/state/agentState';
+import {
+  resolveReminderCadence,
+  type ReminderCadenceDisclosure,
+} from '#/features/reminder/reminderCadence';
 import type { IAgentReminderService } from '#/features/reminder/reminderService';
 import { specRunKey } from '#/features/spec/run/specRunOps';
 import { IAgentSpecService } from '#/features/spec/spec';
@@ -16,6 +19,10 @@ const SPEC_MODE_DEDUP_MIN_TURNS = 2;
 const SPEC_MODE_FULL_REFRESH_TURNS = 5;
 const SPEC_MODE_INJECTION_VARIANT = 'spec_mode';
 
+interface SpecModeReminderDisclosure extends ReminderCadenceDisclosure {
+  readonly kind: typeof SPEC_MODE_INJECTION_VARIANT;
+}
+
 export const specWasActiveKey = defineState<boolean>('spec.wasActive', () => false);
 
 export class SpecModeInjection extends Service {
@@ -29,55 +36,52 @@ export class SpecModeInjection extends Service {
     this.states.contributeState(specWasActiveKey);
 
     this._register(
-      injector.register(SPEC_MODE_INJECTION_VARIANT, async ({ lastInjectedAt: injectedAt }) => {
-        const run = this.states.get(specRunKey);
-        if (run.phase === 'implementing' || run.phase === 'verifying') return;
-        const data = await this.spec.status();
-        if (data === null) {
-          if (!this.states.get(specWasActiveKey)) return;
-          this.states.set(specWasActiveKey, false);
-          return SPEC_MODE_EXIT_REMINDER;
-        }
-        const specDir = data.dir;
-        if (!this.states.get(specWasActiveKey)) {
-          this.states.set(specWasActiveKey, true);
-          const hasContent = Object.values(data.files).some((content) => content.trim().length > 0);
-          return withSpecDirFooter(
-            hasContent ? SPEC_MODE_REENTRY_REMINDER : SPEC_MODE_FULL_REMINDER,
-            specDir,
-          );
-        }
-        const variant = specModeReminderVariant(injectedAt, this.context.get());
-        if (variant === 'full') return withSpecDirFooter(SPEC_MODE_FULL_REMINDER, specDir);
-        if (variant === 'sparse') return withSpecDirFooter(SPEC_MODE_SPARSE_REMINDER, specDir);
-        return;
-      }),
+      injector.register<SpecModeReminderDisclosure>(
+        SPEC_MODE_INJECTION_VARIANT,
+        async ({ lastInjectedAt, lastDisclosure }) => {
+          const run = this.states.get(specRunKey);
+          if (run.phase === 'implementing' || run.phase === 'verifying') return;
+          const data = await this.spec.status();
+          if (data === null) {
+            if (!this.states.get(specWasActiveKey)) return;
+            this.states.set(specWasActiveKey, false);
+            return SPEC_MODE_EXIT_REMINDER;
+          }
+          const specDir = data.dir;
+          if (!this.states.get(specWasActiveKey)) {
+            this.states.set(specWasActiveKey, true);
+            const hasContent = Object.values(data.files).some(
+              (content) => content.trim().length > 0,
+            );
+            const body = hasContent ? SPEC_MODE_REENTRY_REMINDER : SPEC_MODE_FULL_REMINDER;
+            return specModeReminder(body, specDir, 0);
+          }
+          const cadence = resolveReminderCadence({
+            lastInjectedAt,
+            history: this.context.get(),
+            turnsSinceFull: lastDisclosure?.turnsSinceFull ?? 0,
+            sparseAfterTurns: SPEC_MODE_DEDUP_MIN_TURNS,
+            fullAfterTurns: SPEC_MODE_FULL_REFRESH_TURNS,
+            refreshOnUserMessage: 'any',
+          });
+          if (cadence.variant === 'full') {
+            return specModeReminder(SPEC_MODE_FULL_REMINDER, specDir, 0);
+          }
+          if (cadence.variant === 'sparse') {
+            return specModeReminder(SPEC_MODE_SPARSE_REMINDER, specDir, cadence.turnsSinceFull);
+          }
+          return undefined;
+        },
+      ),
     );
   }
 }
 
-type SpecModeReminderVariant = 'full' | 'sparse';
-
-function specModeReminderVariant(
-  injectedAt: number | null,
-  history: readonly ContextMessage[],
-): SpecModeReminderVariant | null {
-  if (injectedAt === null) return 'full';
-  let assistantTurnsSince = 0;
-  for (let i = injectedAt + 1; i < history.length; i++) {
-    const message = history[i];
-    if (message === undefined) continue;
-    if (message.role === 'assistant') {
-      assistantTurnsSince += 1;
-      continue;
-    }
-    if (message.role === 'user' && message.origin?.kind !== 'injection') {
-      return 'full';
-    }
-  }
-  if (assistantTurnsSince >= SPEC_MODE_FULL_REFRESH_TURNS) return 'full';
-  if (assistantTurnsSince >= SPEC_MODE_DEDUP_MIN_TURNS) return 'sparse';
-  return null;
+function specModeReminder(body: string, specDir: string, turnsSinceFull: number) {
+  return {
+    content: withSpecDirFooter(body, specDir),
+    disclosure: { kind: SPEC_MODE_INJECTION_VARIANT, turnsSinceFull } as const,
+  };
 }
 
 function withSpecDirFooter(body: string, specDir: string): string {

@@ -88,7 +88,7 @@ auto_install = false
       notifications: { enabled: false, condition: 'always' },
       upgrade: { autoInstall: false },
       statusLine: { items: null, command: null },
-      markdown: { mermaid: 'final' },
+      markdown: { mermaid: 'final', tool_results: 'markdown' },
       transcript: { toolCallDensity: 'compact', thinking: 'grouped' },
     });
   });
@@ -261,7 +261,7 @@ command = "   "
       notifications: { enabled: true, condition: 'unfocused' },
       upgrade: { autoInstall: true },
       statusLine: { items: null, command: null },
-      markdown: { mermaid: 'final' },
+      markdown: { mermaid: 'final', tool_results: 'markdown' },
       transcript: { toolCallDensity: 'compact', thinking: 'grouped' },
     });
   });
@@ -316,7 +316,7 @@ command = "   "
       notifications: { enabled: false, condition: 'always' },
       upgrade: { autoInstall: false },
       statusLine: { items: null, command: null },
-      markdown: { mermaid: 'final' },
+      markdown: { mermaid: 'final', tool_results: 'markdown' },
       transcript: { toolCallDensity: 'compact', thinking: 'grouped' },
     });
   });
@@ -624,7 +624,10 @@ describe('TUI config status_line round-trip', () => {
 
 describe('TUI config markdown', () => {
   it('defaults mermaid to final when the section is omitted', () => {
-    expect(parseTuiConfig(`theme = "dark"`).markdown).toEqual({ mermaid: 'final' });
+    expect(parseTuiConfig(`theme = "dark"`).markdown).toEqual({
+      mermaid: 'final',
+      tool_results: 'markdown',
+    });
   });
 
   it('parses mermaid = "off"', () => {
@@ -633,7 +636,7 @@ describe('TUI config markdown', () => {
 mermaid = "off"
 `);
 
-    expect(config.markdown).toEqual({ mermaid: 'off' });
+    expect(config.markdown).toEqual({ mermaid: 'off', tool_results: 'markdown' });
   });
 
   it('warns and falls back to final for unknown mermaid values without failing the file', () => {
@@ -650,7 +653,7 @@ mermaid = "${value}"
         (message) => warnings.push(message),
       );
 
-      expect(config.markdown).toEqual({ mermaid: 'final' });
+      expect(config.markdown).toEqual({ mermaid: 'final', tool_results: 'markdown' });
       expect(config.theme).toBe('dark');
       expect(warnings).toEqual([`[tui.toml] ignoring unknown markdown.mermaid value: ${value}`]);
     }
@@ -666,12 +669,18 @@ mermaid = "${value}"
   });
 
   it('writes a live [markdown] section when mermaid is off and round-trips it', async () => {
-    await saveTuiConfig({ ...DEFAULT_TUI_CONFIG, markdown: { mermaid: 'off' } }, filePath);
+    await saveTuiConfig(
+      { ...DEFAULT_TUI_CONFIG, markdown: { mermaid: 'off', tool_results: 'markdown' } },
+      filePath,
+    );
 
     const text = readFileSync(filePath, 'utf-8');
     expect(text).toContain('\n[markdown]\n');
     expect(text).toContain('mermaid = "off"');
-    expect((await loadTuiConfig(filePath)).markdown).toEqual({ mermaid: 'off' });
+    expect((await loadTuiConfig(filePath)).markdown).toEqual({
+      mermaid: 'off',
+      tool_results: 'markdown',
+    });
   });
 });
 

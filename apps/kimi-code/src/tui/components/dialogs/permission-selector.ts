@@ -22,11 +22,16 @@ function permissionOptions(): readonly ChoiceOption[] {
       label: permissionModeDisplayName('auto'),
       description: permissionModeDescription('auto'),
     },
+    {
+      value: 'unrestricted',
+      label: permissionModeDisplayName('unrestricted'),
+      description: permissionModeDescription('unrestricted'),
+    },
   ];
 }
 
 function isPermissionModeChoice(value: string): value is PermissionMode {
-  return value === 'manual' || value === 'auto' || value === 'yolo';
+  return value === 'manual' || value === 'auto' || value === 'yolo' || value === 'unrestricted';
 }
 
 export interface PermissionSelectorOptions {

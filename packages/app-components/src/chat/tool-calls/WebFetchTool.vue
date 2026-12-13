@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { useHistoryState } from '../historyState';
 import { computed, watch } from 'vue';
+import { inject } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon } from '@moonshot-ai/app-ui';
+import { Markdown } from '@moonshot-ai/app-markdown';
+import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import type { ToolCall } from '@moonshot-ai/app-core/client/types';
 import { argFallbackText, parseArgRecord, str, urlHost } from './toolArgs';
 import ToolDisclosure from './ToolDisclosure.vue';
@@ -12,6 +15,7 @@ import OutputPanel from './OutputPanel.vue';
 const props = withDefaults(defineProps<{ tool: ToolCall; mobile?: boolean }>(), { mobile: false });
 
 const { t } = useI18n();
+const panelApi = inject(panelApiKey);
 
 const status = computed<'running' | 'ok' | 'error'>(() => props.tool.status as 'running' | 'ok' | 'error');
 
@@ -24,6 +28,8 @@ const url = computed(() => {
 const host = computed(() => (url.value ? urlHost(url.value) : ''));
 
 const hasOutput = computed(() => !!props.tool.output && props.tool.output.length > 0);
+const bodyText = computed(() => props.tool.output?.join('\n') ?? '');
+const showMarkdown = computed(() => props.tool.status === 'ok' && hasOutput.value);
 const canExpand = computed(() => hasOutput.value);
 const open = useHistoryState(`tool:${props.tool.id}:open`, props.tool.defaultExpanded === true && canExpand.value);
 
@@ -43,7 +49,13 @@ watch(
     <span v-else-if="argText" class="tl-dim">{{ argText }}</span>
     <template #body>
       <ToolPanel :title="host" :meta="url" :copy-text="url" scroll>
-        <OutputPanel :lines="tool.output" :empty-text="t('tools.output.waiting')" />
+        <Markdown
+          v-if="showMarkdown"
+          :text="bodyText"
+          :state-key="`fetch:${tool.id}`"
+          :open-file="panelApi?.openFile"
+        />
+        <OutputPanel v-else :lines="tool.output" :empty-text="t('tools.output.waiting')" />
       </ToolPanel>
     </template>
   </ToolDisclosure>

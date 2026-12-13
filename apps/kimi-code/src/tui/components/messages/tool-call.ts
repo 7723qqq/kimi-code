@@ -56,7 +56,7 @@ import { currentTheme } from '#/tui/theme';
 import { createMarkdownTheme } from '#/tui/theme/pi-tui-theme';
 import type { Elapsed, ToolCallBlockData, ToolResultBlockData } from '#/tui/types';
 import { appendStreamingArgsPreview } from '#/tui/utils/event-payload';
-import { createMarkdownOptions } from '#/tui/utils/markdown-options';
+import { createMarkdownOptions, shouldRenderToolResultsAsMarkdown } from '#/tui/utils/markdown-options';
 import { decodeMcpToolName } from '#/tui/utils/mcp-tool-name';
 import { notifyResultState } from '#/tui/utils/notify-result';
 import { isRenderCacheEnabled } from '#/tui/utils/render-cache';
@@ -103,6 +103,7 @@ import {
 import { TruncatedOutputComponent, trimTrailingEmptyLines } from './tool-renderers/truncated';
 import { CardOnly, isSpilledToolOutput } from './tool-renderers/types';
 import { buildAdvisorHeader } from './tool-renderers/advisor';
+import { CappedMarkdownComponent, isMarkdownFilePath } from './tool-renderers/capped-markdown';
 import { buildWaitForHeader, parseWaitForOutput } from './tool-renderers/wait-for';
 import {
   renderHeaderContent,
@@ -831,6 +832,9 @@ export class ToolCallComponent extends Container {
   private subagentStartedAtMs: number | undefined;
   private subagentEndedAtMs: number | undefined;
   private subagentSpinnerFrame = 0;
+  private advisorStartedAtMs = 0;
+  private advisorTimer: RenderTimerHandle | undefined;
+  private advisorTimerStarted = false;
 
   // ── Live progress lines ──────────────────────────────────────────
   //
@@ -874,6 +878,9 @@ export class ToolCallComponent extends Container {
     this.result = result;
     this.elapsed = result === undefined ? undefined : { known: false };
     this.ui = ui;
+    this.advisorStartedAtMs = this.clock.now();
+    this.advisorTimerStarted =
+      toolCall.name === 'advisor' && result === undefined && ui !== undefined;
     this.applySubagentReplay(toolCall.subagent);
 
     this.addChild(new StableSpacer(1));
@@ -890,6 +897,7 @@ export class ToolCallComponent extends Container {
     this.buildSubagentBlock();
     this.syncStreamingProgressTimer();
     this.syncSubagentElapsedTimer();
+    this.syncAdvisorTimer();
     this.startDetachHintTimer();
   }
 
@@ -1232,6 +1240,7 @@ export class ToolCallComponent extends Container {
     this.finalizeSubagentElapsedIfNeeded();
     this.syncStreamingProgressTimer();
     this.syncSubagentElapsedTimer();
+    this.syncAdvisorTimer();
     this.headerText.setText(this.buildHeader());
     // rebuildBody (not rebuildContent) so the call preview re-renders
     // with the collapsed cap applied — Write streaming previews and
@@ -1246,6 +1255,7 @@ export class ToolCallComponent extends Container {
     this.projectionVersion += 1;
     this.toolCall = toolCall;
     this.syncStreamingProgressTimer();
+    this.syncAdvisorTimer();
     this.headerText.setText(this.buildHeader());
     this.rebuildBody();
     this.notifySnapshotChange();
@@ -1305,6 +1315,7 @@ export class ToolCallComponent extends Container {
   stopTimers(): void {
     this.stopStreamingProgressTimer();
     this.stopSubagentElapsedTimer();
+    this.stopAdvisorTimer();
     this.stopDetachHintTimer();
   }
 
@@ -1491,6 +1502,10 @@ export class ToolCallComponent extends Container {
     return this.elapsed;
   }
 
+  get advisorTimerActive(): boolean {
+    return this.advisorTimerStarted;
+  }
+
   /** Bumped on every state change a transcript projection draws from. */
   get transcriptProjectionVersion(): number {
     return this.projectionVersion;
@@ -1656,6 +1671,34 @@ export class ToolCallComponent extends Container {
     if (this.subagentElapsedTimer === undefined) return;
     this.clock.clearInterval(this.subagentElapsedTimer);
     this.subagentElapsedTimer = undefined;
+  }
+
+  private syncAdvisorTimer(): void {
+    const shouldTick =
+      this.toolCall.name === 'advisor' && this.result === undefined && this.ui !== undefined;
+    if (!shouldTick) {
+      this.stopAdvisorTimer();
+      return;
+    }
+    this.advisorTimerStarted = true;
+    if (this.advisorTimer !== undefined) return;
+    this.advisorTimer = this.clock.setInterval(() => {
+      if (this.toolCall.name !== 'advisor' || this.result !== undefined) {
+        this.stopAdvisorTimer();
+        return;
+      }
+      this.headerText.setText(this.buildHeader());
+      this.notifySnapshotChange();
+      this.ui?.requestRender();
+    }, BRAILLE_SPINNER_INTERVAL_MS);
+    this.unrefTimer(this.advisorTimer);
+  }
+
+  private stopAdvisorTimer(): void {
+    this.advisorTimerStarted = false;
+    if (this.advisorTimer === undefined) return;
+    this.clock.clearInterval(this.advisorTimer);
+    this.advisorTimer = undefined;
   }
 
   private finalizeSubagentElapsedIfNeeded(): void {
@@ -2141,6 +2184,10 @@ export class ToolCallComponent extends Container {
       result,
       bullet,
       chip: isFinished && result !== undefined ? this.buildHeaderChip(result) : '',
+      elapsedMs:
+        result === undefined && this.advisorTimerStarted
+          ? Math.max(0, this.clock.now() - this.advisorStartedAtMs)
+          : undefined,
     });
     if (advisorHeader !== undefined) return advisorHeader;
 
@@ -2185,7 +2232,11 @@ export class ToolCallComponent extends Container {
   }
 
   private buildHeaderChip(result: ToolResultBlockData): string {
-    const text = chipText(this.toolCall, result);
+    const text = chipText(
+      this.toolCall,
+      result,
+      this.elapsed?.known === true ? this.elapsed.ms : undefined,
+    );
     if (text.length === 0) return '';
     if (result.is_error) return currentTheme.fg('error', ` · ${text}`);
     return currentTheme.dim(` · ${text}`);
@@ -2699,6 +2750,15 @@ export class ToolCallComponent extends Container {
       const content = str(this.toolCall.args['content']);
       if (content.length === 0) return;
       const filePath = str(this.toolCall.args['file_path'] ?? this.toolCall.args['path']);
+      if (isMarkdownFilePath(filePath) && shouldRenderToolResultsAsMarkdown()) {
+        this.addChild(
+          new CappedMarkdownComponent(
+            content,
+            this.expanded ? Number.MAX_SAFE_INTEGER : COMMAND_PREVIEW_LINES,
+          ),
+        );
+        return;
+      }
       const lang = langFromPath(filePath);
       // Cap as soon as args finalize, not just when result lands. Otherwise the
       // brief render tick between finalized args and result draws the full file,

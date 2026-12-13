@@ -8,6 +8,7 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolSelectAnnouncementsService } from '#/agent/toolSelect/toolSelectAnnouncements';
 import { IEventBus } from '#/app/event/eventBus';
 import { IFeatureManager } from '#/app/feature/featureManager';
+import { resolveReminderCadence } from '#/features/reminder/reminderCadence';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 
 import { runWillBeginStepHooks, type StubLoop } from '../../agent/loop/stubs';
@@ -30,6 +31,89 @@ function compactionSummary(text: string): ContextMessage {
     origin: { kind: 'compaction_summary' },
   };
 }
+
+function assistantMessage(text: string): ContextMessage {
+  return { role: 'assistant', content: [{ type: 'text', text }], toolCalls: [] };
+}
+
+function injectionMessage(turnsSinceFull: number): ContextMessage {
+  return {
+    role: 'user',
+    content: [{ type: 'text', text: 'mode reminder' }],
+    toolCalls: [],
+    origin: { kind: 'injection', variant: 'mode', disclosure: { turnsSinceFull } },
+  };
+}
+
+function cadenceInput(
+  history: readonly ContextMessage[],
+  lastInjectedAt: number | null,
+  turnsSinceFull: number,
+  refreshOnUserMessage: 'any' | 'after_assistant' = 'any',
+) {
+  return {
+    history,
+    lastInjectedAt,
+    turnsSinceFull,
+    sparseAfterTurns: 2,
+    fullAfterTurns: 5,
+    refreshOnUserMessage,
+  } as const;
+}
+
+describe('resolveReminderCadence', () => {
+  it('accumulates full-refresh turns across sparse reminders', () => {
+    const history = [
+      injectionMessage(0),
+      assistantMessage('assistant one'),
+      assistantMessage('assistant two'),
+    ];
+    const sparseAtTwo = resolveReminderCadence(cadenceInput(history, 0, 0));
+    expect(sparseAtTwo).toEqual({ variant: 'sparse', turnsSinceFull: 2 });
+
+    history.push(
+      injectionMessage(sparseAtTwo.turnsSinceFull),
+      assistantMessage('assistant three'),
+      assistantMessage('assistant four'),
+    );
+    const sparseAtFour = resolveReminderCadence(
+      cadenceInput(history, 3, sparseAtTwo.turnsSinceFull),
+    );
+    expect(sparseAtFour).toEqual({ variant: 'sparse', turnsSinceFull: 4 });
+
+    history.push(injectionMessage(sparseAtFour.turnsSinceFull), assistantMessage('assistant five'));
+    expect(resolveReminderCadence(cadenceInput(history, 6, sparseAtFour.turnsSinceFull))).toEqual({
+      variant: 'full',
+      turnsSinceFull: 0,
+    });
+  });
+
+  it('starts a full cycle when no previous injection survives compaction', () => {
+    expect(resolveReminderCadence(cadenceInput([compactionSummary('summary')], null, 4))).toEqual({
+      variant: 'full',
+      turnsSinceFull: 0,
+    });
+  });
+
+  it('applies the configured user-message refresh policy and ignores injected user messages', () => {
+    const history = [injectionMessage(0), userMessage('next task')];
+    expect(resolveReminderCadence(cadenceInput(history, 0, 0, 'any')).variant).toBe('full');
+    expect(
+      resolveReminderCadence(cadenceInput(history, 0, 0, 'after_assistant')).variant,
+    ).toBeNull();
+
+    history.splice(1, 0, assistantMessage('assistant one'));
+    expect(resolveReminderCadence(cadenceInput(history, 0, 0, 'after_assistant')).variant).toBe(
+      'full',
+    );
+    const injectedOnly = [
+      injectionMessage(0),
+      assistantMessage('assistant one'),
+      injectionMessage(0),
+    ];
+    expect(resolveReminderCadence(cadenceInput(injectedOnly, 0, 0, 'any')).variant).toBeNull();
+  });
+});
 
 function lastText(context: IAgentContextMemoryService): string | undefined {
   const message = context.get().at(-1);

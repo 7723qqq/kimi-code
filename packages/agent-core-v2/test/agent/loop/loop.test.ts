@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { getMaxListeners } from 'node:events';
 
+import { contentsOf } from '@moonshot-ai/core/llm/requester';
 import { type IDisposable } from '#/_base/di/lifecycle';
 import { Event } from '#/_base/event';
 import { toErrorMessage } from '#/_base/errors/errorMessage';
@@ -11,6 +12,7 @@ import { type ContextMessage, type PromptOrigin } from '#/agent/contextMemory/ty
 import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
 import { type Turn } from '#/agent/loop/loop';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { AgentLoopService } from '#/agent/loop/loopService';
 import { TurnStarted, TurnStepCompleted } from '#/agent/loop/turnEvents';
 import type { CacheBreakObservation } from '#/agent/usage/cacheBreak';
 import { TurnEnded } from '#/agent/loop/turnOps';
@@ -18,6 +20,7 @@ import { agentContextOf } from '#/agent/scopeContext/scopeContext';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IEventBus } from '#/app/event/eventBus';
+import { ProviderCatalogService } from '#/provider-catalog/providerCatalogService';
 import { IPluginService } from '#/app/plugin/plugin';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IAgentGoalService } from '#/features/goal/goalService';
@@ -92,7 +95,7 @@ describe('Agent loop', () => {
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Hello' }] });
 
     expect(renderSnapshot(await ctx.untilTurnEnd())).toMatchInlineSnapshot(`
-      "[emit] agent.status.updated        { "time": "<time>", "agentId": "main", "model": "mock-model", "thinkingEffort": "off", "maxContextTokens": 1000000 }
+      "[emit] agent.status.updated        { "time": "<time>", "agentId": "main", "model": "mock-model", "thinkingEffort": "off", "persistent": false, "maxContextTokens": 1000000 }
       [wire] tools.set_active_tools      { "agentId": "main", "names": [], "time": "<time>" }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "system_prompt.settled", "systemPrompt": "You are a deterministic test agent." } }
       [emit] prompt.submitted            { "time": "<time>", "agentId": "main", "promptId": "<msg-1>", "userMessageId": "<msg-1>", "status": "running", "content": [ { "type": "text", "text": "Hello" } ], "origin": { "kind": "user" }, "createdAt": "<time>" }
@@ -213,7 +216,7 @@ describe('Agent loop', () => {
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Hello' }] });
 
     expect(renderSnapshot(await ctx.untilTurnEnd())).toMatchInlineSnapshot(`
-      "[emit] agent.status.updated        { "time": "<time>", "agentId": "main", "model": "mock-model", "thinkingEffort": "off", "maxContextTokens": 1000000 }
+      "[emit] agent.status.updated        { "time": "<time>", "agentId": "main", "model": "mock-model", "thinkingEffort": "off", "persistent": false, "maxContextTokens": 1000000 }
       [emit] prompt.submitted            { "time": "<time>", "agentId": "main", "promptId": "<msg-1>", "userMessageId": "<msg-1>", "status": "running", "content": [ { "type": "text", "text": "Hello" } ], "origin": { "kind": "user" }, "createdAt": "<time>" }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "prompt.submitted", "message": { "role": "user", "content": [ { "type": "text", "text": "Hello" } ], "attributes": { "origin": { "kind": "user" }, "tracked": true, "promptId": "<msg-1>", "createdAt": "<time>", "userMessageId": "<msg-1>" } } } }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "turn.started", "turnId": 0, "trigger": "normal", "message": { "role": "user", "content": [ { "type": "text", "text": "Hello" } ], "attributes": { "origin": { "kind": "user" }, "tracked": true, "promptId": "<msg-1>", "createdAt": "<time>", "userMessageId": "<msg-1>" } } } }
@@ -643,7 +646,7 @@ describe('Agent loop', () => {
     });
     ctx.mockNextResponse({ type: 'text', text: 'The lookup result is lookup-result.' });
     expect(renderSnapshot(await ctx.untilApproval(true))).toMatchInlineSnapshot(`
-      "[emit] agent.status.updated            { "time": "<time>", "agentId": "main", "model": "mock-model", "thinkingEffort": "off", "maxContextTokens": 1000000 }
+      "[emit] agent.status.updated            { "time": "<time>", "agentId": "main", "model": "mock-model", "thinkingEffort": "off", "persistent": false, "maxContextTokens": 1000000 }
       [wire] tools.set_active_tools          { "agentId": "main", "names": [ "Lookup" ], "time": "<time>" }
       [emit] core.loop.event                 { "time": "<time>", "agentId": "main", "event": { "type": "system_prompt.settled", "systemPrompt": "You are a deterministic test agent." } }
       [emit] prompt.submitted                { "time": "<time>", "agentId": "main", "promptId": "<msg-1>", "userMessageId": "<msg-1>", "status": "running", "content": [ { "type": "text", "text": "Look up moon" } ], "origin": { "kind": "user" }, "createdAt": "<time>" }
@@ -2534,6 +2537,103 @@ describe('interruption reminder', () => {
     } finally {
       releaseSlowTool.resolve();
       await local.dispose();
+    }
+  });
+});
+
+describe('Goal request persistence', () => {
+  it('makes request persistence optional for profiles and routes active Goal requests through Responses Beta', async () => {
+    const ctx = createTestAgent();
+    await ctx.restorePersisted();
+    try {
+      const profile = ctx.get(IAgentProfileService);
+      const loop = ctx.get(IAgentLoopService) as AgentLoopService;
+      const providerCatalog = new ProviderCatalogService();
+      const responseModel = {
+        id: 'gpt-6.3-astra',
+        aliases: [],
+        protocol: 'openai_responses',
+        spec: {
+          provider: 'openai-responses',
+          name: 'gpt-6.3-astra',
+          capability: { thinking: true, tool_use: true },
+          thinking: { supportEfforts: ['max', 'xhigh'] },
+          maxContextSize: 1000000,
+        },
+        endpoint: { baseUrl: 'https://api.example.test/v1', headers: {} },
+        providerName: 'OpenAI',
+        providerType: 'openai_responses',
+      } as const;
+      const routedOptions = (params: ReturnType<AgentLoopService['requestConfigSnapshot']>['params']) =>
+        contentsOf(providerCatalog.createRequester(responseModel, params)).protocol?.options;
+      const isPersistent = () =>
+        loop.requestConfigSnapshot().params.model?.thinking?.persistent;
+
+      expect(isPersistent()).toBeUndefined();
+      const profileParams = loop.requestConfigSnapshot().params;
+      expect(profileParams.model?.thinking?.effort).toBe('off');
+      expect(routedOptions(profileParams)).not.toHaveProperty('beta');
+
+      profile.setPersistent(true);
+      expect(isPersistent()).toBe(true);
+      expect(routedOptions(loop.requestConfigSnapshot().params)).toMatchObject({ beta: { enabled: true } });
+      profile.setPersistent(false);
+      expect(isPersistent()).toBeUndefined();
+      expect(routedOptions(loop.requestConfigSnapshot().params)).not.toHaveProperty('beta');
+
+      const goals = ctx.get(IAgentGoalService);
+      await goals.createGoal({ objective: 'finish the task' });
+      const goalParams = loop.requestConfigSnapshot().params;
+      expect(goalParams.model?.thinking).toMatchObject({ effort: 'off', persistent: true });
+      expect(profile.data().persistent).toBe(false);
+      expect(profile.data().thinkingLevel).toBe('off');
+      expect(routedOptions(goalParams)).toMatchObject({ beta: { enabled: true } });
+
+      await goals.pauseGoal();
+      const pausedParams = loop.requestConfigSnapshot().params;
+      expect(pausedParams.model?.thinking?.persistent).toBeUndefined();
+      expect(pausedParams.model?.thinking?.effort).toBe('off');
+      expect(profile.data().persistent).toBe(false);
+      expect(routedOptions(pausedParams)).not.toHaveProperty('beta');
+
+      await goals.resumeGoal();
+      const resumedParams = loop.requestConfigSnapshot().params;
+      expect(resumedParams.model?.thinking).toMatchObject({ effort: 'off', persistent: true });
+      expect(routedOptions(resumedParams)).toMatchObject({ beta: { enabled: true } });
+
+      await goals.markComplete({ reason: 'done' });
+      const completedParams = loop.requestConfigSnapshot().params;
+      expect(completedParams.model?.thinking?.persistent).toBeUndefined();
+      expect(completedParams.model?.thinking?.effort).toBe('off');
+      expect(profile.data().persistent).toBe(false);
+      expect(routedOptions(completedParams)).not.toHaveProperty('beta');
+    } finally {
+      await ctx.dispose();
+    }
+  });
+
+  it('resolves Goal persistence after the restore barrier', async () => {
+    const original = createTestAgent();
+    let resumed: TestAgentContext | undefined;
+    try {
+      await original.restorePersisted();
+      await original.get(IAgentGoalService).createGoal({ objective: 'resume the task' });
+      const records = await original.persistedWireRecords();
+      resumed = createTestAgent(
+        wireRecordPersistenceServices(new InMemoryWireRecordPersistence(records)),
+      );
+      await resumed.restorePersisted();
+
+      const goals = resumed.get(IAgentGoalService);
+      const loop = resumed.get(IAgentLoopService) as AgentLoopService;
+      expect(goals.getGoal().goal?.status).toBe('paused');
+      expect(loop.requestConfigSnapshot().params.model?.thinking?.persistent).toBeUndefined();
+
+      await goals.resumeGoal();
+      expect(loop.requestConfigSnapshot().params.model?.thinking?.persistent).toBe(true);
+    } finally {
+      await resumed?.dispose();
+      await original.dispose();
     }
   });
 });

@@ -17,7 +17,7 @@ const api = worktreeManageApi();
 const dialogs = useWorktreeManageDialogs();
 let rendered: Rendered;
 let openSession: ReturnType<typeof vi.fn>;
-const trackMock = vi.fn();
+const trackMock = vi.fn<(event: string, payload?: Record<string, unknown>) => void>();
 
 function worktree(name: string, overrides: Partial<AppWorktree> = {}): AppWorktree {
   return appWorktree(name, { workspaceName: 'kimi-code-app', sizeBytes: 60 * MB, ...overrides });
@@ -110,7 +110,7 @@ function deletingRemoval(name: string, state: 'waiting' | 'deleting' = 'deleting
 
 beforeEach(() => {
   vi.stubGlobal('localStorage', memoryStorage());
-  openSession = vi.fn();
+  openSession = vi.fn<(sessionId: string) => void>();
   trackMock.mockReset();
   setProductTracker({ track: trackMock });
   for (const mock of Object.values(api)) mock.mockReset();

@@ -231,7 +231,10 @@ describe('/effort support_efforts override', () => {
 });
 
 describe('/effort Persistent combinations', () => {
-  it('applies Max Pro as max effort plus persistent mode and persists both', async () => {
+  it.each([
+    ['maxpro', 'max', 'Max Pro'],
+    ['xhighpro', 'xhigh', 'XHigh Pro'],
+  ] as const)('applies %s as %s effort plus persistent mode', async (preset, effort, label) => {
     const session = makeSession();
     const setConfig = mock(async () => ({ providers: {} }));
     const { driver } = await makeDriver(session, {
@@ -252,10 +255,10 @@ describe('/effort Persistent combinations', () => {
       setConfig,
     });
 
-    driver.handleUserInput('/effort maxpro');
+    driver.handleUserInput(`/effort ${preset}`);
 
     await waitForAssertion(() => {
-      expect(session.setThinking).toHaveBeenCalledWith('max');
+      expect(session.setThinking).toHaveBeenCalledWith(effort);
     });
     await waitForAssertion(() => {
       expect(session.setPersistent).toHaveBeenCalledWith(true);
@@ -263,11 +266,11 @@ describe('/effort Persistent combinations', () => {
     await waitForAssertion(() => {
       expect(setConfig).toHaveBeenCalledWith({
         defaultModel: 'k2',
-        thinking: { enabled: true, effort: 'max', persistent: true },
+        thinking: { enabled: true, effort, persistent: true },
       });
     });
-    expect(driver.state.appState.thinkingEffort).toBe('max');
+    expect(driver.state.appState.thinkingEffort).toBe(effort);
     expect(driver.state.appState.persistent).toBe(true);
-    expect(renderTranscript(driver)).toContain('Thinking set to Max Pro.');
+    expect(renderTranscript(driver)).toContain(`Thinking set to ${label}.`);
   });
 });

@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+
+import { kimiOpenAIProtocol } from '@moonshot-ai/core/llm/builtin/provider/kimi/protocol';
 import { produce } from 'immer';
 
 import { DisposableStore, toDisposable, type IDisposable } from '#/_base/di/lifecycle';
@@ -28,15 +30,16 @@ import {
 import { TurnStarted } from '#/agent/loop/turnEvents';
 import { IAgentMcpService } from '#/agent/mcp/mcp';
 import { IAgentProfileService } from '#/agent/profile/profile';
-import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import { IAgentStateService } from '#/agent/state/agentState';
+import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
+import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
+import { toActiveToolDescriptions } from '#/agent/toolActivation/toolActivationService';
 import {
   IAgentToolExecutorService,
   type ToolExecutionResult,
 } from '#/agent/toolExecutor/toolExecutor';
 import { AgentToolExecutorService } from '#/agent/toolExecutor/toolExecutorService';
-import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
-import { stubTaskOutputService } from '../toolExecutor/stubs';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
@@ -46,16 +49,14 @@ import {
   LOADABLE_TOOLS_VARIANT,
   RETRIEVED_TOOLS_VARIANT,
 } from '#/agent/toolSelect/dynamicTools';
-import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
-import { toActiveToolDescriptions } from '#/agent/toolActivation/toolActivationService';
 import { IAgentToolSelectService, SELECT_TOOLS_TOOL_NAME } from '#/agent/toolSelect/toolSelect';
+import { IAgentToolSelectAnnouncementsService } from '#/agent/toolSelect/toolSelectAnnouncements';
+import { AgentToolSelectAnnouncementsService } from '#/agent/toolSelect/toolSelectAnnouncementsService';
 import {
   ToolSelectInitialized,
   ToolSelectToolsChanged,
   toolSelectKey,
 } from '#/agent/toolSelect/toolSelectOps';
-import { IAgentToolSelectAnnouncementsService } from '#/agent/toolSelect/toolSelectAnnouncements';
-import { AgentToolSelectAnnouncementsService } from '#/agent/toolSelect/toolSelectAnnouncementsService';
 import { IAgentToolSelectSchemasService } from '#/agent/toolSelect/toolSelectSchemas';
 import { AgentToolSelectSchemasService } from '#/agent/toolSelect/toolSelectSchemasService';
 import { AgentToolSelectService } from '#/agent/toolSelect/toolSelectService';
@@ -66,13 +67,10 @@ import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { OrderedHookSlot } from '#/hooks';
 import { type ModelCapability } from '#/llm-adapter/contract/capability';
-import { McpConnectionManager } from '#/mcpCore/connection-manager';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { type ExecutableTool, type ToolDisclosure, type ToolExecution } from '#/tool/toolContract';
-import { ISessionMcpHandle } from '#/session/mcp/sessionMcpHandle';
 import { IWireService } from '#/wire/wire';
 import type { ToolDescription as Tool, ToolCall } from '#human/llm/message';
-import { kimiOpenAIProtocol } from '@moonshot-ai/core/llm/builtin/provider/kimi/protocol';
 
 import { registerLogServices } from '../../_base/log/stubs';
 import { stubConfigService } from '../../app/config/stubs';
@@ -80,6 +78,7 @@ import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/st
 import { createReminderHarness } from '../../features/reminder/stubs';
 import { registerStateServices } from '../../state/stubs';
 import { stubToolExecutor, stubWire } from '../loop/stubs';
+import { stubTaskOutputService } from '../toolExecutor/stubs';
 import { registerToolResultTruncationServices } from '../toolResultTruncation/stubs';
 
 function toolsOf(message: ContextMessage | undefined): readonly Tool[] | undefined {
@@ -253,18 +252,32 @@ class RecordingEventBus implements IEventBus {
 class FakeLoopService {
   readonly _serviceBrand = undefined;
 
-  get requester(): never { return undefined as never; }
+  get requester(): never {
+    return undefined as never;
+  }
   async ready(): Promise<void> {}
-  beforeStart(): IDisposable { return toDisposable(() => {}); }
+  beforeStart(): IDisposable {
+    return toDisposable(() => {});
+  }
   readonly hasPersistedState = false;
-  baselineTools(): never[] { return []; }
+  baselineTools(): never[] {
+    return [];
+  }
   update(_c: unknown): void {}
-  history(): readonly never[] { return []; }
-  historyRevision(): number { return 0; }
-  replaceHistory(_m: readonly unknown[], _r?: string, _a?: () => void): boolean { return false; }
+  history(): readonly never[] {
+    return [];
+  }
+  historyRevision(): number {
+    return 0;
+  }
+  replaceHistory(_m: readonly unknown[], _r?: string, _a?: () => void): boolean {
+    return false;
+  }
   async initializeHistory(_m: readonly unknown[]): Promise<void> {}
   async close(): Promise<void> {}
-  async retry(): Promise<never> { return undefined as never; }
+  async retry(): Promise<never> {
+    return undefined as never;
+  }
   abortTool(_i: string, _r?: unknown): void {}
   detachTool(_t: unknown, _x?: string): void {}
   suppressTaskNotifications(_i: readonly string[]): void {}
@@ -273,8 +286,12 @@ class FakeLoopService {
   remind(..._m: readonly unknown[]): void {}
 
   flushReminders(): void {}
-  registerToolBatchStarting(_h: unknown): { dispose(): void } { return { dispose() {} }; }
-  async notifyClient(_i: unknown): Promise<never> { return undefined as never; }
+  registerToolBatchStarting(_h: unknown): { dispose(): void } {
+    return { dispose() {} };
+  }
+  async notifyClient(_i: unknown): Promise<never> {
+    return undefined as never;
+  }
 
   readonly hooks: IAgentLoopService['hooks'] = {
     onWillBeginStep: new OrderedHookSlot<BeforeStepContext>(),
@@ -421,10 +438,8 @@ function registerSharedServices(
   reg.defineInstance(IAgentLoopService, loop as unknown as IAgentLoopService);
   reg.definePartialInstance(IAgentMcpService, {
     waitForInitialLoad: () => Promise.resolve(),
-  });
-  reg.definePartialInstance(ISessionMcpHandle, {
-    ready: Promise.resolve(),
-    connectionManager: new McpConnectionManager(),
+    initialLoadDurationMs: () => 0,
+    list: () => [],
   });
   reg.defineInstance(IConfigService, stubConfigService());
   reg.defineInstance(IAgentContextMemoryService, contextMemory);
@@ -467,7 +482,10 @@ function registerSharedServices(
       states.agent.set(toolSelectKey, next);
     },
   } as unknown as IEventDispatcher);
-  reg.defineInstance(IAgentReminderService, createReminderHarness(loop as unknown as IAgentLoopService, contextMemory, eventBus));
+  reg.defineInstance(
+    IAgentReminderService,
+    createReminderHarness(loop as unknown as IAgentLoopService, contextMemory, eventBus),
+  );
   reg.define(IAgentToolRegistryService, AgentToolRegistryService);
   reg.define(IAgentToolSelectService, AgentToolSelectService);
   reg.define(IAgentToolSelectAnnouncementsService, AgentToolSelectAnnouncementsService);
@@ -497,7 +515,8 @@ function createHarness(): Harness {
     activate: async () => {},
     activeToolDescriptions: () =>
       toActiveToolDescriptions(
-        ix.get(IAgentStateService).get(toolSelectKey).initial ?? ix.get(IAgentToolRegistryService).list(),
+        ix.get(IAgentStateService).get(toolSelectKey).initial ??
+          ix.get(IAgentToolRegistryService).list(),
         ix.get(IAgentToolPolicyService),
       ),
   });
@@ -658,9 +677,10 @@ async function execute(
   return results;
 }
 
-
 function announcementContentText(
-  announcement: { readonly content: readonly { readonly type: string; readonly text?: string }[] } | undefined,
+  announcement:
+    | { readonly content: readonly { readonly type: string; readonly text?: string }[] }
+    | undefined,
 ): string {
   return (announcement?.content ?? [])
     .map((part) => (part.type === 'text' ? (part.text ?? '') : ''))
@@ -745,13 +765,10 @@ describe('AgentToolSelectService S0 baseline (gate closed)', () => {
         messages: current.contextMemory.get(),
         capabilities,
       });
-      expect(resolved.profile.tools.map((tool) => tool.name)).toEqual([
-        'SchemaTool',
-        'Unchanged',
-      ]);
-      expect(
-        resolved.profile.tools.find((tool) => tool.name === updated.name)?.parameters,
-      ).toEqual(REQUIRED_PAYLOAD_PARAMETERS);
+      expect(resolved.profile.tools.map((tool) => tool.name)).toEqual(['SchemaTool', 'Unchanged']);
+      expect(resolved.profile.tools.find((tool) => tool.name === updated.name)?.parameters).toEqual(
+        REQUIRED_PAYLOAD_PARAMETERS,
+      );
       expect(resolved.content.messages).toEqual([userMessage('continue')]);
       expect(current.contextMemory.entries).toEqual(history);
       expect(JSON.stringify(current.ix.get(IAgentStateService).get(toolSelectKey))).toBe(persisted);
@@ -1106,7 +1123,9 @@ describe('AgentToolSelectService view shaping (gate open)', () => {
         });
         const results = await execute(current, toolCall('current-call', name));
         expect(results[0]?.result.output).toBe('echo ok');
-        expect(JSON.stringify(current.ix.get(IAgentStateService).get(toolSelectKey))).toBe(persisted);
+        expect(JSON.stringify(current.ix.get(IAgentStateService).get(toolSelectKey))).toBe(
+          persisted,
+        );
         const original = current.ix
           .get(IAgentStateService)
           .get(toolSelectKey)
@@ -1124,7 +1143,9 @@ describe('AgentToolSelectService view shaping (gate open)', () => {
     registration.dispose();
     await h.sut.prepareForRequest();
     const next = h.sut.loadableToolsAnnouncement(initial?.disclosure);
-    expect(announcementContentText(next)).toContain(`<tools_removed>\n${USER_INLINE}\n</tools_removed>`);
+    expect(announcementContentText(next)).toContain(
+      `<tools_removed>\n${USER_INLINE}\n</tools_removed>`,
+    );
   });
 
   it('tags a delta announcement with a tool_lifecycle part for the provider unload', async () => {
@@ -1140,7 +1161,9 @@ describe('AgentToolSelectService view shaping (gate open)', () => {
       (part) =>
         part.type === 'text' &&
         (part as { readonly meta?: { readonly kind?: string } }).meta?.kind === 'tool_lifecycle',
-    ) as { readonly meta?: { readonly kind?: string; readonly removed?: readonly string[] } } | undefined;
+    ) as
+      | { readonly meta?: { readonly kind?: string; readonly removed?: readonly string[] } }
+      | undefined;
     expect(lifecycle?.meta).toMatchObject({
       kind: 'tool_lifecycle',
       removed: expect.arrayContaining([MCP_ALPHA]),
@@ -1354,7 +1377,10 @@ describe('AgentToolSelectService view shaping (gate open)', () => {
     expect(h.contextMemory.entries).toHaveLength(4);
 
     capabilities = makeCapabilities({ tool_use: true, dynamically_loaded_tools: false });
-    const nonDynamic = await execute(h, toolCall('call-non-dynamic', MCP_ALPHA, { payload: 'value' }));
+    const nonDynamic = await execute(
+      h,
+      toolCall('call-non-dynamic', MCP_ALPHA, { payload: 'value' }),
+    );
     expect(nonDynamic).toHaveLength(1);
     expect(nonDynamic[0]?.result.isError).not.toBe(true);
     capabilities = makeCapabilities({ tool_use: true, dynamically_loaded_tools: true });
@@ -1970,7 +1996,7 @@ describe('AgentToolSelectService.load', () => {
     expect(await staticOnly.execute(ctx)).toEqual({
       output:
         '"Echo" is already available — call it directly; ' +
-        'select_tools is only for names in the <tools_added> announcements.',
+        'select_tools loads deferred tools, including names from current announcements or search results.',
     });
   });
 
@@ -2388,6 +2414,9 @@ describe('AgentToolSelectService loadable-tools announcements', () => {
       'If you have not seen a loadable-tools announcement in this session, ' +
         'no tools are currently loadable.',
     );
+    expect(tool.description).toContain('Apply <tools_removed> then <tools_added>');
+    expect(tool.description).toContain('not the full catalog');
+    expect(tool.description).toContain('query alone');
   });
 
   it('announces only the most relevant tools when the loadable catalog is large', async () => {

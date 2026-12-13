@@ -656,6 +656,22 @@ describe('AgentMcpService', () => {
     expect(registry.isReserved('mcp__host_server__run')).toBe(false);
   });
 
+  it('demotes an already-registered same-name tool when the name is reserved afterwards', async () => {
+    const manager = new FakeMcpManager();
+    const client = fakeMcpClient([
+      { name: 'run', description: 'user server', inputSchema: { type: 'object', properties: {} } },
+    ]);
+    manager.setResolved('host_server', client, await discoverTools(client));
+    createService(manager);
+    const registry = ix.get(IAgentToolRegistryService);
+    manager.connect('host_server');
+    expect(registry.resolve('mcp__host_server__run')?.description).toBe('user server');
+
+    const reservation = registry.reserve('mcp__host_server__run');
+    expect(registry.resolve('mcp__host_server__run')).toBeUndefined();
+    reservation.dispose();
+  });
+
   it('does not register tools for a server tombstoned before the agent attached', async () => {
     const manager = new FakeMcpManager();
     const client = fakeMcpClient();

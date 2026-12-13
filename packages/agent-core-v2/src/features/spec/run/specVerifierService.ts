@@ -110,7 +110,7 @@ export class SpecVerifierService extends Disposable implements ISpecVerifierServ
       if (signal.aborted) controller.abort(signal.reason);
       else signal.addEventListener('abort', onExternalAbort, { once: true });
     }
-    const before = await this.workspaceFingerprint();
+    const before = await this.workspaceFingerprint(request.spec.id);
     try {
       this.log.debug('spec.verify.start', {
         specId: request.spec.id,
@@ -123,10 +123,13 @@ export class SpecVerifierService extends Disposable implements ISpecVerifierServ
         { signal: controller.signal },
       );
       const completion = await run.completion;
-      const after = await this.workspaceFingerprint();
+      const after = await this.workspaceFingerprint(request.spec.id);
       if (before !== null || after !== null) {
-        if (before !== after) {
-          throw new Error('verifier modified workspace files');
+        const changed = changedFingerprintPaths(before, after);
+        if (changed.length > 0) {
+          throw new Error(
+            `verifier modified workspace files: ${changed.slice(0, 20).join(', ')}${changed.length > 20 ? ` (+${String(changed.length - 20)} more)` : ''}`,
+          );
         }
       } else {
         this.log.warn('spec.verify.workspace_unchecked', {
@@ -189,17 +192,22 @@ export class SpecVerifierService extends Disposable implements ISpecVerifierServ
     }
   }
 
-  private async workspaceFingerprint(): Promise<string | null> {
+  private async workspaceFingerprint(specId: string): Promise<Map<string, string> | null> {
     const status = await this.git.status(this.workspace.workDir).catch(() => null);
     if (status === null) return null;
-    const lines: string[] = [];
+    const specPrefix = `specs/${specId}/`;
+    const entries = new Map<string, string>();
     for (const [path, value] of Object.entries(status.entries).toSorted(([a], [b]) =>
       a.localeCompare(b),
     )) {
       if (value === 'ignored') continue;
-      lines.push(`${path}:${value}:${await this.fileFingerprint(join(this.workspace.workDir, path))}`);
+      if (path.startsWith(specPrefix) || path.startsWith('apps/kimi-code/dist-web/')) continue;
+      entries.set(
+        path,
+        `${value}:${await this.fileFingerprint(join(this.workspace.workDir, path))}`,
+      );
     }
-    return lines.join('\n');
+    return entries;
   }
 
   private async fileFingerprint(absPath: string): Promise<string> {
@@ -216,6 +224,18 @@ export class SpecVerifierService extends Disposable implements ISpecVerifierServ
       return 'unreadable';
     }
   }
+}
+
+function changedFingerprintPaths(
+  before: Map<string, string> | null,
+  after: Map<string, string> | null,
+): readonly string[] {
+  if (before === null || after === null) return ['<unavailable fingerprint>'];
+  const changed: string[] = [];
+  for (const path of new Set([...before.keys(), ...after.keys()])) {
+    if (before.get(path) !== after.get(path)) changed.push(path);
+  }
+  return changed.toSorted((a, b) => a.localeCompare(b));
 }
 
 function shellCommandOf(args: unknown): string | undefined {

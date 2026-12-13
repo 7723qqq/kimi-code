@@ -1,6 +1,6 @@
 import { registerAgentToolService } from '#/agent/toolRegistry/toolContribution';
-import { IAgentToolSelectService, SELECT_TOOLS_TOOL_NAME } from '#/agent/toolSelect/toolSelect';
 import { matchMcpServerQuery } from '#/agent/toolSelect/toolRetriever';
+import { IAgentToolSelectService, SELECT_TOOLS_TOOL_NAME } from '#/agent/toolSelect/toolSelect';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { RepoMutations } from '#/tool/toolContract';
 import type { ToolExecution } from '#/tool/toolContract';
@@ -8,15 +8,12 @@ import type { ToolExecution } from '#/tool/toolContract';
 import { ISelectToolsTool, SelectToolsInputSchema, type SelectToolsInput } from './select-tools';
 
 const DESCRIPTION =
-  'Load tools by exact name, or search for them by capability when the name is unknown. ' +
-  'The loadable names are listed in the <tools_added>/<tools_removed> or <tools_relevant> ' +
-  'announcements in the system context — use the latest announcement. ' +
+  'Load deferred tools by exact names. Call available tools directly. ' +
+  'Apply <tools_removed> then <tools_added> in each runtime announcement in order. ' +
+  'Only the latest <tools_relevant> shortlist applies; it is not the full catalog. ' +
   'If you have not seen a loadable-tools announcement in this session, no tools are currently loadable. ' +
-  'Pass names to load them, or pass query to search all loadable tools; a search returns ' +
-  'candidates only, so call select_tools again with exact names to load the ones you need. ' +
-  'The full definitions become available immediately, so you can call them directly ' +
-  'in your next tool call. Tools you already have available are called directly, ' +
-  'never passed to select_tools.';
+  'Use query alone to search by capability; results are candidates only. ' +
+  'Pass names alone to load. Wait for the definitions before calling the selected tools.';
 
 export class SelectToolsTool implements ISelectToolsTool {
   declare readonly _serviceBrand: undefined;
@@ -96,7 +93,7 @@ export class SelectToolsTool implements ISelectToolsTool {
         for (const name of alreadyCallable) {
           lines.push(
             `"${name}" is already available — call it directly; ` +
-              'select_tools is only for names in the <tools_added> announcements.',
+              'select_tools loads deferred tools, including names from current announcements or search results.',
           );
         }
         for (const name of staleLoaded) {

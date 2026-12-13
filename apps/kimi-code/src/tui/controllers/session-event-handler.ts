@@ -945,6 +945,7 @@ export class SessionEventHandler {
     const tc = this.host.streamingUI.getToolComponent(event.toolCallId);
     if (tc === undefined) return;
     if (event.update.kind === 'status') {
+      if (tc.toolCallView.name === 'advisor' && tc.advisorTimerActive) return;
       tc.appendProgress(text, { replace: event.update.replace === true });
       return;
     }
@@ -1119,10 +1120,27 @@ export class SessionEventHandler {
     this.host.setAppState({ goalJudge: null });
     const { state } = this.host;
     if (buildGoalMarker(change, state.transcriptContainer.toolOutputExpanded) === null) return;
+    const turnId = this.host.streamingUI.getTurnContext().turnId;
+    const previous = state.transcriptEntries.at(-1);
+    const previousChange =
+      previous?.goalData?.kind === 'lifecycle' ? previous.goalData.change : undefined;
+    if (
+      turnId !== undefined &&
+      previous?.turnId === turnId &&
+      previous.kind === 'goal' &&
+      previousChange?.kind === 'judge' &&
+      previousChange.judgePhase === change.judgePhase &&
+      previousChange.judgeMode === change.judgeMode &&
+      previousChange.judgePath === change.judgePath &&
+      previousChange.judgeOk === change.judgeOk &&
+      previousChange.judgeImpossible === change.judgeImpossible &&
+      previousChange.reason === change.reason
+    )
+      return;
     this.host.appendTranscriptEntry({
       id: nextTranscriptId(),
       kind: 'goal',
-      turnId: this.host.streamingUI.getTurnContext().turnId,
+      turnId,
       renderMode: 'plain',
       content: '',
       goalData: { kind: 'lifecycle', change },

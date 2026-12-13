@@ -394,3 +394,8 @@ apps/desktop/tests/main/server/feedback-proxy.test.ts _base/utils/proxy
 packages/node-sdk/src/config/toml.ts app/config/toml
 packages/node-sdk/src/config/toml.ts app/config/tomlWriteback
 packages/kap-server/test/feedback.e2e.test.ts _base/utils/proxy
+packages/kap-server/src/lib/environmentError.ts remote
+packages/kap-server/src/protocol/worktree.ts _base/utils/isoDateTime
+packages/kap-server/src/services/worktrees/command.ts environment/programPath
+packages/kap-server/src/services/conversation/conversationFeed.ts agent/mcp/mcpEvents
+packages/kap-server/src/services/conversation/conversationFeed.ts agent/profile/profileOps

@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'bun:test';
 
 import type { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
+import type { ContextMessage } from '#/agent/contextMemory/types';
 import type { IAgentReminderService } from '#/features/reminder/reminderService';
-import type { ContextInjectionProvider } from '#/features/reminder/types';
+import type { ContextInjectionProvider, ContextInjectionResult } from '#/features/reminder/types';
 import type { IAgentSuperAgentModeService } from '#/features/superAgent/mode/superAgentMode';
 import {
   SuperAgentModeInjection,
@@ -97,6 +98,88 @@ describe('superagent state block', () => {
   it('stays silent when nothing changed', () => {
     const snapshot = superAgentStateSnapshot(COUNTS, [view('t1', 'first', { stage: 'working' })]);
     expect(renderSuperAgentStateDelta(snapshot, snapshot)).toBeUndefined();
+  });
+
+  it('refreshes the full mode reminder after five assistant turns across sparse reminders', async () => {
+    const history: ContextMessage[] = [];
+    const providers = new Map<string, ContextInjectionProvider>();
+    const reminder = {
+      register: (variant: string, provider: ContextInjectionProvider) => {
+        providers.set(variant, provider);
+        return { dispose: () => {} };
+      },
+      notify: () => {},
+    } as unknown as IAgentReminderService;
+    const injection = new SuperAgentModeInjection(
+      reminder,
+      { isActive: true } as unknown as IAgentSuperAgentModeService,
+      { get: () => history } as unknown as IAgentContextMemoryService,
+      () => undefined,
+    );
+    void injection;
+    const provider = providers.get('superagent_mode');
+    if (provider === undefined) throw new Error('mode provider was not registered');
+    let disclosure: unknown;
+    const initial = await provider({
+      injectedPositions: [],
+      lastInjectedAt: null,
+      isNewTurn: true,
+    });
+    if (initial === undefined) throw new Error('expected initial SuperAgent mode reminder');
+    const initialResult =
+      typeof initial === 'object' && 'content' in initial
+        ? (initial as ContextInjectionResult)
+        : { content: initial };
+    disclosure = initialResult.disclosure;
+    history.push({
+      role: 'user',
+      content: [
+        {
+          type: 'text',
+          text: typeof initialResult.content === 'string' ? initialResult.content : '',
+        },
+      ],
+      toolCalls: [],
+      origin: { kind: 'injection', variant: 'superagent_mode', disclosure },
+    });
+    for (let turn = 1; turn <= 5; turn += 1) {
+      history.push({
+        role: 'assistant',
+        content: [{ type: 'text', text: `assistant ${turn}` }],
+        toolCalls: [],
+      });
+      const injection = await provider({
+        injectedPositions: history.flatMap((message, index) =>
+          message.origin?.kind === 'injection' && message.origin.variant === 'superagent_mode'
+            ? [index]
+            : [],
+        ),
+        lastInjectedAt: history.findLastIndex(
+          (message) =>
+            message.origin?.kind === 'injection' && message.origin.variant === 'superagent_mode',
+        ),
+        lastDisclosure: disclosure,
+        isNewTurn: true,
+      });
+      if (injection === undefined) continue;
+      const result =
+        typeof injection === 'object' && 'content' in injection
+          ? (injection as ContextInjectionResult)
+          : { content: injection };
+      const text = typeof result.content === 'string' ? result.content : '';
+      if (turn === 2 || turn === 4) expect(text).toContain('SuperAgent mode still active');
+      if (turn === 5) {
+        expect(text).toContain('SuperAgent mode is active');
+        expect(text).not.toContain('SuperAgent mode still active');
+      }
+      disclosure = result.disclosure;
+      history.push({
+        role: 'user',
+        content: [{ type: 'text', text }],
+        toolCalls: [],
+        origin: { kind: 'injection', variant: 'superagent_mode', disclosure },
+      });
+    }
   });
 
   it('injects the full block first and a delta afterwards', async () => {

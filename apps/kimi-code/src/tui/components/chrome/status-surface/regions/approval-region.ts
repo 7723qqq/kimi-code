@@ -30,10 +30,11 @@
  */
 
 import type { TuiMouseEvent, TuiMouseEventResult } from '@moonshot-ai/pi-tui';
-import { visibleWidth } from '@moonshot-ai/pi-tui';
+import { truncateToWidth, visibleWidth } from '@moonshot-ai/pi-tui';
 import chalk from 'chalk';
 
 import { t } from '#/i18n';
+import { currentTheme } from '#/tui/theme';
 import type { ApprovalPanelComponent } from '#/tui/components/dialogs/approval-panel';
 import type { ApprovalPanelChoice, ApprovalPanelData } from '#/tui/reverse-rpc/types';
 import type { DialogMouse } from '#/tui/utils/mouse';
@@ -76,15 +77,20 @@ function summaryRowCost(choiceCount: number): number {
 export class ApprovalRegion implements StatusRegion {
   readonly id: RegionId = 'approval';
   /** The keyboard belongs to a pending approval the moment it appears. */
-  readonly autoFocus = true;
+  get autoFocus(): boolean {
+    return this.receipt === undefined;
+  }
 
   /** Served before the informational regions, so it is never starved of rows. */
   readonly priority = 0;
   /** An approval is an unanswered question: the editor holds submissions. */
-  readonly blocking = true;
+  get blocking(): boolean {
+    return this.receipt === undefined;
+  }
 
   private payload: ApprovalPanelData | undefined;
   private panel: ApprovalPanelComponent | undefined;
+  private receipt: { readonly toolName: string; readonly approved: boolean } | undefined;
   private expanded = false;
   private selectedIndex = 0;
   /** Installed by the surface when the region is registered. */
@@ -121,6 +127,7 @@ export class ApprovalRegion implements StatusRegion {
 
   /** Show a new request, creating the panel that renders its body. */
   show(payload: ApprovalPanelData, panel: ApprovalPanelComponent): void {
+    this.receipt = undefined;
     this.payload = payload;
     this.panel = panel;
     this.expanded = false;
@@ -139,6 +146,7 @@ export class ApprovalRegion implements StatusRegion {
   }
 
   clear(): void {
+    this.receipt = undefined;
     this.payload = undefined;
     this.panel = undefined;
     this.expanded = false;
@@ -146,6 +154,24 @@ export class ApprovalRegion implements StatusRegion {
     this.optionRanges = [];
     this.summaryRowCount = 0;
     this.resetPanelGeometry();
+    this.onChange?.();
+  }
+
+  showReceipt(toolName: string, approved: boolean): void {
+    this.payload = undefined;
+    this.panel = undefined;
+    this.expanded = false;
+    this.selectedIndex = 0;
+    this.optionRanges = [];
+    this.summaryRowCount = 0;
+    this.resetPanelGeometry();
+    this.receipt = { toolName, approved };
+    this.onChange?.();
+  }
+
+  clearReceipt(): void {
+    if (this.receipt === undefined) return;
+    this.receipt = undefined;
     this.onChange?.();
   }
 
@@ -166,7 +192,7 @@ export class ApprovalRegion implements StatusRegion {
   }
 
   isEmpty(): boolean {
-    return this.payload === undefined;
+    return this.payload === undefined && this.receipt === undefined;
   }
 
   /**
@@ -176,6 +202,7 @@ export class ApprovalRegion implements StatusRegion {
    * wrap it would paint at this width.
    */
   measure(width: number): number {
+    if (this.receipt !== undefined) return 1;
     if (this.payload === undefined) return 0;
     const summaryRows = summaryRowCost(this.payload.choices.length);
     if (!this.expanded) return summaryRows;
@@ -201,6 +228,13 @@ export class ApprovalRegion implements StatusRegion {
     if (data === undefined) {
       this.summaryRowCount = 0;
       this.resetPanelGeometry();
+      if (this.receipt !== undefined) {
+        const text = t(
+          this.receipt.approved ? 'tui.messages.approvalApproved' : 'tui.messages.approvalRejected',
+          { tool: this.receipt.toolName },
+        );
+        return [truncateToWidth(currentTheme.dim(text), Math.max(1, ctx.width), '…')];
+      }
       return [];
     }
     const summary = this.renderSummary(data, ctx);
@@ -426,7 +460,7 @@ export class ApprovalRegion implements StatusRegion {
 
   /** The approval owns the keyboard while it is up. */
   wantsFocus(): boolean {
-    return true;
+    return this.receipt === undefined;
   }
 
   /**

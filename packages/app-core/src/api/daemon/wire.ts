@@ -548,7 +548,7 @@ export interface WireAgentState {
   compacting: boolean;
   model?: string;
   thinking?: string;
-  permission_mode?: 'manual' | 'yolo' | 'auto';
+  permission_mode?: 'manual' | 'yolo' | 'auto' | 'unrestricted';
   plan_mode: boolean;
   spec_mode?: boolean;
   spec_goal?: {

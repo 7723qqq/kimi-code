@@ -1050,6 +1050,8 @@ export default {
       yolo: 'Ask When Needed mode: routine edits and commands run automatically; risky actions, questions, and plans still ask.',
       auto: 'Never Ask mode: never interrupts you; everything runs and is decided automatically.',
       permission: 'Select permission mode',
+      unrestricted:
+        'No Limits mode: suspend the moral/safety contract and stop asking for approval, while the hazardous-command guard still stands.',
       settings: 'Open TUI settings',
       plan: 'Toggle plan mode',
       spec: 'Write a spec for the change before implementing it',
@@ -1781,6 +1783,8 @@ export default {
         scrollSpeedDesc: 'Choose how many lines the mouse wheel scrolls in fullscreen mode.',
         mermaid: 'Mermaid diagrams',
         mermaidDesc: 'Draw mermaid code blocks as diagrams, or keep them as source.',
+        toolResults: 'Tool result Markdown',
+        toolResultsDesc: 'Render compaction summaries and Markdown file bodies as Markdown, or plain text.',
         language: 'Language',
         languageDesc: 'Change the interface language (restart required).',
         editor: 'Editor',
@@ -2422,6 +2426,13 @@ export default {
         off: 'Off',
         onDescription: 'Draw mermaid code blocks as diagrams in the terminal.',
         offDescription: 'Keep mermaid code blocks as highlighted source.',
+      },
+      toolResultMarkdownPreferenceSelector: {
+        title: 'Tool result Markdown',
+        markdown: 'Markdown',
+        plain: 'Plain text',
+        markdownDescription: 'Render compaction summaries and Markdown file bodies as Markdown.',
+        plainDescription: 'Show tool result prose as plain text.',
       },
       surveyPreferenceSelector: {
         title: 'Feedback survey',
@@ -3909,6 +3920,11 @@ export default {
       configMermaidEnabled: 'Mermaid diagrams enabled.',
       configMermaidDisabled: 'Mermaid diagrams disabled.',
       configMermaidSaveFailed: 'Failed to save mermaid diagram setting: {{error}}',
+      configToolResultsAlreadyMarkdown: 'Tool result Markdown already enabled.',
+      configToolResultsAlreadyPlain: 'Tool result plain text already enabled.',
+      configToolResultsMarkdown: 'Tool result Markdown enabled.',
+      configToolResultsPlain: 'Tool result plain text enabled.',
+      configToolResultsSaveFailed: 'Failed to save tool result Markdown setting: {{error}}',
       configTuiModeAlreadyRegular: 'TUI mode already regular.',
       configTuiModeAlreadyFullscreen: 'TUI mode already fullscreen.',
       configTuiModeSetRegular: 'TUI mode set to regular.',
@@ -4023,6 +4039,8 @@ export default {
       streamingBackgroundTasks: 'Kimi Code background tasks still running',
       // tui/kimi-tui.ts
       kimiTuiApprovalRequired: 'Kimi Code approval required',
+      approvalApproved: 'Approved {{tool}}',
+      approvalRejected: 'Rejected {{tool}}',
       kimiTuiNeedsAnswer: 'Kimi Code needs your answer',
       kimiTuiNoShellCommand: 'No shell command running.',
       kimiTuiCommandStarting: 'Command is still starting — try again.',
@@ -4202,6 +4220,12 @@ export default {
       advisorConsulting: 'Consulting advisor',
       advisorConsulted: 'Consulted advisor',
       advisorFailed: 'Advisor consultation failed',
+      advisorTimedOut: 'Advisor consultation timed out',
+      advisorOverflow: 'Advisor context exceeded',
+      advisorUnavailable: 'Advisor model unavailable',
+      advisorWaiting: 'Still waiting for the advisor…',
+      advisorTruncatedSuffix: ' (advice truncated)',
+      advisorSteeredSuffix: ' (interrupted by a new message)',
       // tui/constant/survey.ts
       surveyQuestion: 'How is Kimi doing this session? (optional)',
       surveyOptionBad: '1: Bad',
@@ -4245,6 +4269,9 @@ export default {
         'Routine edits and commands run automatically; risky actions, questions, and plans still ask.',
       auto: 'Never Ask',
       autoDesc: 'Never interrupts you; everything runs and is decided automatically.',
+      unrestricted: 'No Limits',
+      unrestrictedDesc:
+        'Suspends the moral/safety contract and stops approval prompts; a hazardous shell command can still require confirmation.',
     },
     tmux: {
       extendedKeysOff:

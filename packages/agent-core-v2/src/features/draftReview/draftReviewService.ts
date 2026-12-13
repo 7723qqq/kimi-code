@@ -13,6 +13,7 @@ import {
   SubagentStarted,
 } from '#/session/subagent/mirrorAgentRun';
 import { ISessionSubagentService } from '#/session/subagent/subagent';
+import { IAgentSpecService } from '#/features/spec/spec';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import type { TokenUsage } from '#human/llm/usage';
 
@@ -28,7 +29,7 @@ import {
 } from './draftReview';
 import { buildDraftReviewPrompt } from './draftReviewPrompt';
 
-const MAX_USER_REQUEST_CHARS = 4000;
+const MAX_USER_REQUEST_CHARS = 24000;
 
 const SEVERITIES = new Set<DraftReviewSeverity>(['blocking', 'suggestion']);
 const AREAS = new Set<DraftReviewArea>([
@@ -52,6 +53,7 @@ export class DraftReviewService extends Disposable implements IDraftReviewServic
     @ILogService private readonly log: ILogService,
     @IConfigService private readonly config: IConfigService,
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
+    @IAgentSpecService private readonly spec: IAgentSpecService,
   ) {
     super();
   }
@@ -66,7 +68,7 @@ export class DraftReviewService extends Disposable implements IDraftReviewServic
       kind: request.kind,
       draft: request.draft,
       draftSha256: request.draftSha256,
-      userRequest: request.userRequest ?? this.recentUserRequest(),
+      userRequest: request.userRequest ?? this.userRequestSinceSpecStart(),
     });
     const spawned = await this.subagents.spawn({
       callerAgentId,
@@ -197,12 +199,13 @@ export class DraftReviewService extends Disposable implements IDraftReviewServic
     }
   }
 
-  private recentUserRequest(): string {
+  private userRequestSinceSpecStart(): string {
     const messages = this.context
       .get()
       .filter((message) => message.role === 'user' && message.origin?.kind !== 'injection');
+    const start = this.spec.draftReviewUserRequestStart?.() ?? 0;
     const texts = messages
-      .slice(-2)
+      .slice(start)
       .map((message) =>
         message.content
           .filter((part) => part.type === 'text')

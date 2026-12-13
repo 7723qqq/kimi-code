@@ -689,6 +689,8 @@ export class FooterComponent implements Component {
       modes.push(chalk.hex(colors.warning).bold(permissionModeDisplayName('auto')));
     if (state.permissionMode === 'yolo')
       modes.push(chalk.hex(colors.warning).bold(permissionModeDisplayName('yolo')));
+    if (state.permissionMode === 'unrestricted')
+      modes.push(chalk.hex(colors.error).bold(permissionModeDisplayName('unrestricted')));
     if (state.planMode && state.swarmMode) {
       modes.push(renderSwarmPlanBadge('swarm-plan'));
     } else {

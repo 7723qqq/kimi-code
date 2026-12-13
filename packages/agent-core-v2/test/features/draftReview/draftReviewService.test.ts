@@ -17,8 +17,11 @@ function harness(options: {
   readonly completions?: readonly string[];
   readonly abortCompletionOnSignal?: boolean;
   readonly timeoutMs?: number;
+  readonly messages?: readonly unknown[];
+  readonly userRequestStart?: number;
 }) {
   const events: RecordedEvent[] = [];
+  const prompts: string[] = [];
   let runIndex = 0;
   const subagents = {
     planSpawn: () =>
@@ -28,14 +31,16 @@ function harness(options: {
         modelSource: 'inherited' as const,
         thinking: 'max',
       }),
-    spawn: () =>
-      Promise.resolve({
+    spawn: (request: { readonly prompt: string }) => {
+      prompts.push(request.prompt);
+      return Promise.resolve({
         agentId: 'agent-r',
         profileName: 'draft-reviewer',
         model: 'model-x',
         modelSource: 'inherited' as const,
         promptText: 'PROMPT',
-      }),
+      });
+    },
     run: (
       _agent: unknown,
       _request: unknown,
@@ -73,7 +78,8 @@ function harness(options: {
     },
   };
   const scope = { agentId: 'agent-main' };
-  const context = { get: () => [] };
+  const context = { get: () => options.messages ?? [] };
+  const spec = { draftReviewUserRequestStart: () => options.userRequestStart };
   const log = { debug: () => {} };
   const config = {
     get: () => (options.timeoutMs === undefined ? undefined : { timeoutMs: options.timeoutMs }),
@@ -92,8 +98,9 @@ function harness(options: {
     log as never,
     config as never,
     dispatcher as never,
+    spec as never,
   );
-  return { service, events, removedIds };
+  return { service, events, removedIds, prompts };
 }
 
 function request(signal?: AbortSignal) {
@@ -189,5 +196,30 @@ describe('DraftReviewService', () => {
 
     expect(listeners).toBe(0);
     expect(removedIds).toEqual(['agent-r']);
+  });
+
+  it('sends every user request since spec start, excluding earlier and injected messages', async () => {
+    const user = (text: string) => ({
+      role: 'user',
+      content: [{ type: 'text', text }],
+    });
+    const { service, prompts } = harness({
+      completions: [VALID_VERDICT],
+      userRequestStart: 1,
+      messages: [
+        user('before spec request'),
+        user('first spec request'),
+        { role: 'user', origin: { kind: 'injection' }, content: [{ type: 'text', text: 'injected reminder' }] },
+        user('later spec request'),
+      ],
+    });
+
+    await service.review(request());
+
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain('first spec request');
+    expect(prompts[0]).toContain('later spec request');
+    expect(prompts[0]).not.toContain('before spec request');
+    expect(prompts[0]).not.toContain('injected reminder');
   });
 });

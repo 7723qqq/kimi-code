@@ -64,10 +64,9 @@ import {
   promptListResponseSchema,
   promptSteerRequestSchema,
   promptSteerResultSchema,
-  promptSubmissionSchema,
+  PromptSubmission,
   promptSubmitResultSchema,
   type PromptSkillActivation,
-  type PromptSubmission,
 } from '../protocol/rest-prompt';
 import { projectPromptContentParts } from '../services/messages/messageProjection';
 import type { TranscriptService } from '../services/transcript/transcriptService';
@@ -193,7 +192,7 @@ export function registerPromptsRoutes(
   );
 
   type PromptSubmissionHandler = RouteDefinition<
-    typeof promptSubmissionSchema,
+    typeof PromptSubmission,
     typeof sessionIdParamSchema,
     undefined
   >['handler'];
@@ -305,7 +304,7 @@ export function registerPromptsRoutes(
     {
       method: 'POST',
       path: '/sessions/{session_id}/prompts',
-      body: promptSubmissionSchema,
+      body: PromptSubmission,
       params: sessionIdParamSchema,
       success: { data: promptSubmitResultSchema },
       errors: {
@@ -329,7 +328,7 @@ export function registerPromptsRoutes(
     {
       method: 'POST',
       path: '/sessions/{session_id}/steer',
-      body: promptSubmissionSchema,
+      body: PromptSubmission,
       params: sessionIdParamSchema,
       success: { data: promptSubmitResultSchema },
       errors: { ...promptSubmissionErrors, ...sessionConflictErrors },

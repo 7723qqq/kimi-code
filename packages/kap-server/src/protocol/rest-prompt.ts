@@ -21,7 +21,7 @@ export const promptSkillActivationSchema = z.object({
 });
 export type PromptSkillActivation = z.infer<typeof promptSkillActivationSchema>;
 
-export const promptSubmissionSchema = z
+export const PromptSubmission = z
   .object({
     content: z.array(messageContentSchema).min(1),
     metadata: z.record(z.string(), z.unknown()).optional(),
@@ -49,7 +49,7 @@ export const promptSubmissionSchema = z
       });
     }
   });
-export type PromptSubmission = z.infer<typeof promptSubmissionSchema>;
+export type PromptSubmission = z.infer<typeof PromptSubmission>;
 
 export const promptStatusSchema = z.enum(['running', 'queued', 'blocked', 'failed']);
 export type PromptStatus = z.infer<typeof promptStatusSchema>;

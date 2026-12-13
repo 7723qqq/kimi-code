@@ -24,6 +24,7 @@ import { IAgentToolSelectAnnouncementsService } from '#/agent/toolSelect/toolSel
 import { MASTER_ENV } from '#/app/flag/flagService';
 import type { IExternalHooksRunnerService } from '#/features/externalHooks/app/externalHooksRunner';
 import { IAgentGoalService } from '#/features/goal/goalService';
+import { PERSISTENT_INJECTION_VARIANT } from '#/features/persistent/persistent';
 import { IAgentTodoService } from '#/features/todo/todoService';
 import {
   IAgentFullCompactionService,
@@ -4776,6 +4777,59 @@ describe('prompt deferral during full compaction', () => {
     const turnHistory = llmInputs.at(-1) ?? [];
     expect(turnHistory).toContain('deferred prompt');
     expect(turnHistory.some((text) => text.includes('Compacted'))).toBe(false);
+    await ctx.expectResumeMatches();
+  });
+});
+
+describe('persistent mode recovery after full compaction', () => {
+  it('retains an explicit withdrawal in the summary so a resumed agent does not inherit stale instructions', async () => {
+    const ctx = await openTestAgent();
+    ctx.configure({ provider: CATALOGUED_PROVIDER, modelCapabilities: CATALOGUED_MODEL_CAPABILITIES });
+    await ctx.restorePersisted();
+    ctx.context.append(
+      {
+        role: 'system',
+        content: [{ type: 'text', text: 'You are running in persistent mode.' }],
+        toolCalls: [],
+        origin: {
+          kind: 'injection',
+          variant: PERSISTENT_INJECTION_VARIANT,
+          disclosure: { kind: 'persistent', enabled: true, renewedAt: 100, deadlineAt: 200 },
+          rearmOnCompaction: true,
+        },
+      },
+      {
+        role: 'system',
+        content: [{ type: 'text', text: 'The previously provided persistent-mode instructions no longer apply.' }],
+        toolCalls: [],
+        origin: {
+          kind: 'injection',
+          variant: PERSISTENT_INJECTION_VARIANT,
+          disclosure: { kind: 'persistent', enabled: false },
+          rearmOnCompaction: true,
+        },
+      },
+      {
+        role: 'user',
+        content: [{ type: 'text', text: 'Continue the task.' }],
+        toolCalls: [],
+        origin: { kind: 'user' },
+      },
+    );
+    ctx.appendExchange(1, 'older user', 'older assistant', 20);
+    const completed = ctx.once('compaction.completed');
+
+    ctx.mockNextResponse({ type: 'text', text: 'Task progress summary.' });
+    await ctx.rpc.beginCompaction({});
+    await completed;
+
+    const summary = ctx.context.get().find((message) => message.origin?.kind === 'compaction_summary');
+    expect(summary?.content[0]).toMatchObject({
+      type: 'text',
+      text: expect.stringContaining(
+        'previously provided persistent-mode instructions no longer apply',
+      ),
+    });
     await ctx.expectResumeMatches();
   });
 });

@@ -3,6 +3,7 @@ import { useHistoryState } from './historyState';
 import { computed, inject, nextTick, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon } from '@moonshot-ai/app-ui';
+import { Markdown } from '@moonshot-ai/app-markdown';
 import { formatDuration } from '@moonshot-ai/app-core/lib';
 import { PinScrollKey, track } from '@moonshot-ai/app-client/contracts';
 
@@ -54,6 +55,8 @@ const elapsedLabel = computed(() => {
   return '';
 });
 
+const markdownStateKey = computed(() => `thinking:${props.startedAt ?? 'replay'}`);
+
 const pinScroll = inject(PinScrollKey, () => {});
 const headEl = ref<HTMLElement | null>(null);
 const bodyInnerEl = ref<HTMLElement | null>(null);
@@ -91,7 +94,7 @@ function onHeadClick(): void {
     </button>
     <div class="think-body" :class="{ open, instant }" :inert="!open">
       <div ref="bodyInnerEl" class="think-body-inner">
-        <pre class="think-text">{{ text }}</pre>
+        <Markdown :text="text" :state-key="markdownStateKey" :streaming="streaming" />
       </div>
     </div>
   </div>

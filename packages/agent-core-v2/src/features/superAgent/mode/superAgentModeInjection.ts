@@ -1,8 +1,15 @@
 import { Service } from '#/_base/di/service';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
-import type { ContextMessage } from '#/agent/contextMemory/types';
+import {
+  resolveReminderCadence,
+  type ReminderCadenceDisclosure,
+} from '#/features/reminder/reminderCadence';
 import type { IAgentReminderService } from '#/features/reminder/reminderService';
+import type { ContextInjectionResult } from '#/features/reminder/types';
 
+import SUPERAGENT_MODE_EXIT_REMINDER from './superagent-mode-exit-reminder.md?raw';
+import SUPERAGENT_MODE_FULL_REMINDER from './superagent-mode-full-reminder.md?raw';
+import SUPERAGENT_MODE_SPARSE_REMINDER from './superagent-mode-sparse-reminder.md?raw';
 import { IAgentSuperAgentModeService } from './superAgentMode';
 import {
   renderSuperAgentStateDelta,
@@ -12,15 +19,16 @@ import {
   type SuperAgentStateSpaceView,
   type SuperAgentStateTicketView,
 } from './superAgentStateBlock';
-import SUPERAGENT_MODE_EXIT_REMINDER from './superagent-mode-exit-reminder.md?raw';
-import SUPERAGENT_MODE_FULL_REMINDER from './superagent-mode-full-reminder.md?raw';
-import SUPERAGENT_MODE_SPARSE_REMINDER from './superagent-mode-sparse-reminder.md?raw';
 
 const SUPERAGENT_MODE_DEDUP_MIN_TURNS = 2;
 const SUPERAGENT_MODE_FULL_REFRESH_TURNS = 5;
 const SUPERAGENT_MODE_INJECTION_VARIANT = 'superagent_mode';
 const SUPERAGENT_STATE_INJECTION_VARIANT = 'superagent_state';
 const SUPERAGENT_MODE_EXIT_DISCLOSURE = 'exit';
+
+interface SuperAgentModeReminderDisclosure extends ReminderCadenceDisclosure {
+  readonly kind: typeof SUPERAGENT_MODE_INJECTION_VARIANT;
+}
 
 export interface SuperAgentModeState {
   readonly counts: SuperAgentStateCounts;
@@ -39,21 +47,42 @@ export class SuperAgentModeInjection extends Service {
   ) {
     super();
     this._register(
-      injector.register<typeof SUPERAGENT_MODE_EXIT_DISCLOSURE>(
+      injector.register<SuperAgentModeReminderDisclosure | typeof SUPERAGENT_MODE_EXIT_DISCLOSURE>(
         SUPERAGENT_MODE_INJECTION_VARIANT,
-        ({ injectedPositions, lastInjectedAt: injectedAt, lastDisclosure }) => {
+        ({ injectedPositions, lastInjectedAt, lastDisclosure }) => {
           if (!this.mode.isActive) {
-            if (injectedPositions.length === 0 || lastDisclosure === SUPERAGENT_MODE_EXIT_DISCLOSURE) {
+            if (
+              injectedPositions.length === 0 ||
+              lastDisclosure === SUPERAGENT_MODE_EXIT_DISCLOSURE
+            ) {
               return;
             }
-            return { content: SUPERAGENT_MODE_EXIT_REMINDER, disclosure: SUPERAGENT_MODE_EXIT_DISCLOSURE };
+            return {
+              content: SUPERAGENT_MODE_EXIT_REMINDER,
+              disclosure: SUPERAGENT_MODE_EXIT_DISCLOSURE,
+            };
           }
-          if (injectedPositions.length === 0 || lastDisclosure === SUPERAGENT_MODE_EXIT_DISCLOSURE) {
-            return SUPERAGENT_MODE_FULL_REMINDER;
+          if (
+            injectedPositions.length === 0 ||
+            lastDisclosure === SUPERAGENT_MODE_EXIT_DISCLOSURE
+          ) {
+            return reminderResult(SUPERAGENT_MODE_FULL_REMINDER, 0);
           }
-          const variant = superAgentModeReminderVariant(injectedAt, this.context.get());
-          if (variant === 'full') return SUPERAGENT_MODE_FULL_REMINDER;
-          if (variant === 'sparse') return SUPERAGENT_MODE_SPARSE_REMINDER;
+          const cadence = resolveReminderCadence({
+            lastInjectedAt,
+            history: this.context.get(),
+            turnsSinceFull:
+              typeof lastDisclosure === 'object' && lastDisclosure !== null
+                ? lastDisclosure.turnsSinceFull
+                : 0,
+            sparseAfterTurns: SUPERAGENT_MODE_DEDUP_MIN_TURNS,
+            fullAfterTurns: SUPERAGENT_MODE_FULL_REFRESH_TURNS,
+            refreshOnUserMessage: 'after_assistant',
+          });
+          if (cadence.variant === 'full') return reminderResult(SUPERAGENT_MODE_FULL_REMINDER, 0);
+          if (cadence.variant === 'sparse') {
+            return reminderResult(SUPERAGENT_MODE_SPARSE_REMINDER, cadence.turnsSinceFull);
+          }
           return;
         },
       ),
@@ -80,30 +109,12 @@ export class SuperAgentModeInjection extends Service {
   }
 }
 
-type SuperAgentModeReminderVariant = 'full' | 'sparse';
-
-function superAgentModeReminderVariant(
-  injectedAt: number | null,
-  history: readonly ContextMessage[],
-): SuperAgentModeReminderVariant | null {
-  if (injectedAt === null) return 'full';
-  let assistantTurnsSince = 0;
-  for (let i = injectedAt + 1; i < history.length; i++) {
-    const message = history[i];
-    if (message === undefined) continue;
-    if (message.role === 'assistant') {
-      assistantTurnsSince += 1;
-      continue;
-    }
-    if (
-      message.role === 'user' &&
-      message.origin?.kind !== 'injection' &&
-      assistantTurnsSince >= 1
-    ) {
-      return 'full';
-    }
-  }
-  if (assistantTurnsSince >= SUPERAGENT_MODE_FULL_REFRESH_TURNS) return 'full';
-  if (assistantTurnsSince >= SUPERAGENT_MODE_DEDUP_MIN_TURNS) return 'sparse';
-  return null;
+function reminderResult(
+  body: string,
+  turnsSinceFull: number,
+): ContextInjectionResult<SuperAgentModeReminderDisclosure> {
+  return {
+    content: body,
+    disclosure: { kind: SUPERAGENT_MODE_INJECTION_VARIANT, turnsSinceFull },
+  };
 }

@@ -627,6 +627,25 @@ describe('AgentProfileService (wire-backed config.update)', () => {
     });
   });
 
+  it('uses the persistent value from the request profile snapshot', () => {
+    modelCatalog = createModelCatalogStub({
+      'kimi-code': createTestModel({ providerType: 'kimi' }),
+    });
+    const host = buildHost('profile-persistent-request-snapshot');
+    host.svc.configure({ emitStatusUpdated: () => undefined });
+    host.svc.update({ modelAlias: 'kimi-code', thinkingLevel: 'max' });
+
+    const snapshot = host.svc.defaultProfile();
+    expect(
+      host.svc.resolveRequestParams({ ...snapshot, persistent: true }).model?.thinking,
+    ).toMatchObject({ effort: 'max', persistent: true });
+
+    host.svc.setPersistent(true);
+    expect(
+      host.svc.resolveRequestParams({ ...snapshot, persistent: false }).model?.thinking,
+    ).not.toHaveProperty('persistent');
+  });
+
   it('applies thinking.keep model override when thinking is enabled', () => {
     modelCatalog = createModelCatalogStub({
       'kimi-code': createTestModel({ providerType: 'kimi' }),

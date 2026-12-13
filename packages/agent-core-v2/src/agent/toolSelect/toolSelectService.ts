@@ -1,7 +1,6 @@
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { Service } from '#/_base/di/service';
 import { abortable } from '#/_base/utils/abort';
-import { timeoutOutcome } from '#/_base/utils/promise';
 import { ContextSpliced } from '#/agent/contextMemory/contextEvents';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import type { ContextMessage } from '#/agent/contextMemory/types';
@@ -10,6 +9,7 @@ import {
   CompactionCompleted,
   FullCompactionBegin,
 } from '#/agent/fullCompaction/compactionOps';
+import { IAgentMcpService } from '#/agent/mcp/mcp';
 import { IAgentProfileService } from '#/agent/profile/profile';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
@@ -18,12 +18,15 @@ import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IConfigService } from '#/app/config/config';
 import { IEventBus } from '#/app/event/eventBus';
-import { DEFAULT_MCP_STARTUP_WAIT_MS, MCP_SECTION, type McpSection } from '#/app/mcpConfig/configSection';
+import {
+  DEFAULT_MCP_STARTUP_WAIT_MS,
+  MCP_SECTION,
+  type McpSection,
+} from '#/app/mcpConfig/configSection';
 import { LifecycleScope } from '#/app/scopes';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { systemReminderContent, wrapSystemReminder } from '#/features/reminder/systemReminder';
-import { ISessionMcpHandle } from '#/session/mcp/sessionMcpHandle';
 import { sanitizeMcpNamePart } from '#/mcpCore/tool-naming';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { defineState } from '#/state/state';
@@ -82,6 +85,7 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
   declare readonly _serviceBrand: undefined;
 
   private reconcileTail: Promise<void> = Promise.resolve();
+  private initialMcpWaitFinished = false;
   private readonly notifiedUpdates = new Map<string, string>();
   private readonly preCompactionLoadedTools = new Set<string>();
 
@@ -96,7 +100,7 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
-    @ISessionMcpHandle private readonly mcpHandle: ISessionMcpHandle,
+    @IAgentMcpService private readonly mcp: IAgentMcpService,
     @IConfigService private readonly configService: IConfigService,
     @IAgentReminderService private readonly reminder: IAgentReminderService,
   ) {
@@ -205,7 +209,11 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
 
   async prepareForRequest(signal?: AbortSignal): Promise<void> {
     const work = this.reconcileTail.then(async () => {
-      await this.awaitInitialMcp(signal);
+      signal?.throwIfAborted();
+      if (!this.initialMcpWaitFinished) {
+        await this.awaitInitialMcp(signal);
+        this.initialMcpWaitFinished = true;
+      }
       return this.reconcile(signal);
     });
     this.reconcileTail = work.catch(() => {});
@@ -216,15 +224,8 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
     const waitMs =
       this.configService.get<McpSection | undefined>(MCP_SECTION)?.startupWaitMs ??
       DEFAULT_MCP_STARTUP_WAIT_MS;
-    const remainingMs = waitMs - this.mcpHandle.connectionManager.initialLoadDurationMs();
-    if (remainingMs <= 0) return;
-    const deadline = timeoutOutcome(remainingMs, null);
-    try {
-      const settled = Promise.race([this.mcpHandle.ready, deadline]);
-      await (signal === undefined ? settled : abortable(settled, signal));
-    } finally {
-      deadline.clear();
-    }
+    const remainingMs = waitMs - this.mcp.initialLoadDurationMs();
+    if (remainingMs > 0) await this.mcp.waitForInitialLoad(signal, remainingMs);
   }
 
   defaultTools(disclosure = this.enabled()): readonly Tool[] {
@@ -614,7 +615,7 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
     const currentByName = new Map(current.map((tool) => [tool.name, tool]));
     const active = this.activeTools('initial');
     const activeByName = new Map(active.map((tool) => [tool.name, tool]));
-    const pendingMcpPrefixes = this.mcpHandle.connectionManager
+    const pendingMcpPrefixes = this.mcp
       .list()
       .filter((entry) => entry.status === 'pending')
       .map((entry) => `mcp__${sanitizeMcpNamePart(entry.name)}__`);

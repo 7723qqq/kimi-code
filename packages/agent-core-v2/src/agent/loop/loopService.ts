@@ -34,6 +34,7 @@ import { IAgentTaskOutputService, taskNotificationId } from "#/agent/task/taskOu
 import { restoreTaskCompletions } from "#/agent/task/completionRestore";
 import { completionMessage as coreCompletionMessage, type ToolCompletionInput } from "@moonshot-ai/core/loop/tool/outcome";
 import { IConfigService } from "#/app/config/config";
+import { IFlagService } from "#/app/flag/flag";
 import { BugIndicatingError, ErrorCodes, Error2, isError2 } from "#/errors";
 import { OrderedHookSlot } from "#/hooks";
 import { ContextSpliced } from "#/agent/contextMemory/contextEvents";
@@ -55,6 +56,8 @@ import { IProviderDiscoveryService } from "#/app/kosongConfig/discovery";
 import { ISessionAgentProfileCatalog } from "#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog";
 import { IAgentInterruptionReminderService } from "#/agent/interruptionReminder/interruptionReminder";
 import { IAgentMicroCompactionService } from "#/agent/microCompaction/microCompaction";
+import { IAgentGoalService } from "#/features/goal/goalService";
+import { GoalUpdated } from "#/features/goal/goalOps";
 import { IAgentCacheBreakService } from "#/agent/usage/cacheBreak";
 import { IAgentContextMemoryService } from "#/agent/contextMemory/contextMemory";
 import { AgentSpaceImpl } from "#/agent/agentContext/agentSpace";
@@ -135,6 +138,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   private loop: Loop | undefined;
   private requesterBound = false;
   private released = false;
+  private activeGoal = false;
   private readonly beforeStartTasks = new Map<string, () => Promise<void> | void>();
   private beforeStartClosed = false;
   private pendingHistory: readonly Message[] | undefined;
@@ -178,8 +182,10 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     @IAgentTaskOutputService private readonly taskOutputs: IAgentTaskOutputService,
     @IAgentCacheBreakService private readonly cacheBreak: IAgentCacheBreakService,
     @IManagedPolicyService private readonly managedPolicy: IManagedPolicyService,
+    @ref(IAgentGoalService) private readonly goal?: LiveRef<IAgentGoalService>,
   ) {
     super();
+    this.activeGoal = this.isActiveGoal();
     const space = this.scopeContext.agentContext.space;
     if (space instanceof AgentSpaceImpl) this._register(space._setHistoryProvider(() => historyFromContext(this.history())));
     this.observer = instantiation.createInstance(AgentLoopRequestObserver);
@@ -207,6 +213,15 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       if (REQUEST_CONFIG_SECTIONS.has(domain)) this.syncRequester();
     }));
     this._register(this.providerCatalog.onChanged(() => this.syncRequester()));
+    this._register(this.events.subscribe(GoalUpdated, (event) => {
+      if (event.agentId !== this.scopeContext.agentId) return;
+      const active = event.snapshot?.status === 'active';
+      if (active === this.activeGoal) return;
+      this.activeGoal = active;
+      this.syncRequester();
+    }));
+    const flags = this.instantiation.invokeFunction((accessor) => accessor.get(IFlagService));
+    this._register(flags.onDidChangeFlags(() => this.syncRequester()));
     this.journal = new LoopJournal(wire, scopeContext.agentId, dispatcher);
     this.prompts = new AgentPromptProjection(
       dispatcher,
@@ -387,6 +402,11 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     this._register(this.dispatcher.afterRestore('loop.profile', async () => {
       this.profileAdapter.restore(this.journal.snapshot());
       await this.profileAdapter.afterRestore();
+      const active = this.isActiveGoal();
+      if (active !== this.activeGoal) {
+        this.activeGoal = active;
+        this.syncRequester();
+      }
     }));
     this._register(this.catalog.onDidChange(() => {
       void this.profileAdapter.refreshBoundSubagentAllowlist().catch(() => {});
@@ -571,10 +591,33 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     });
   }
 
+  private isActiveGoal(): boolean {
+    return (
+      this.scopeContext.agentId === MAIN_AGENT_ID &&
+      this.goal?.current?.getGoal().goal?.status === 'active'
+    );
+  }
+
   requestConfigSnapshot(profile = this.profileAdapter.snapshot()): RequestConfigSnapshot {
+    const requestParams = this.profile.resolveRequestParams(profile);
+    const params =
+      this.activeGoal &&
+      requestParams.model !== undefined &&
+      requestParams.model.thinking !== undefined
+        ? {
+            ...requestParams,
+            model: {
+              ...requestParams.model,
+              thinking: {
+                ...requestParams.model.thinking,
+                persistent: true,
+              },
+            },
+          }
+        : requestParams;
     return {
       resolved: this.profile.resolveModelContext(profile),
-      params: this.profile.resolveRequestParams(profile),
+      params,
       systemPrompt: this.profile.getSystemPrompt(profile),
       maxCompletionTokensCap: this.config.get<ModelOverrides>('modelOverrides')?.maxCompletionTokens,
     };

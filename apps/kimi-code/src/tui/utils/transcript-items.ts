@@ -562,7 +562,11 @@ function toolStat(component: ToolCallComponent, event: SummaryEvent): ItemStat |
   }
   const toolCall = component.toolCallView;
   if (LINE_COUNT_CHIP_TOOLS.has(toolCall.name)) return undefined;
-  const text = chipText(toolCall, result);
+  const text = chipText(
+    toolCall,
+    result,
+    component.toolElapsed?.known === true ? component.toolElapsed.ms : undefined,
+  );
   return text.length === 0 ? undefined : { kind: 'note', text };
 }
 

@@ -8,6 +8,7 @@ import { ILogService, type ILogger } from "#/_base/log/log";
 import { IAgentAgentsMdReminderService } from "#/agent/agentsMdReminder/agentsMdReminder";
 import { IAgentChangeNotifierService } from "#/agent/changeNotifier/changeNotifier";
 import type { LoopControl } from "#/agent/loop/configSection";
+import { IAgentPermissionModeService } from "#/agent/permissionMode/permissionMode";
 import type { ResolvedAgentProfile, SystemPromptContext } from "#/agent/profile/profile";
 import { IAgentEnvironmentService } from "#/agent/environmentBinding/agentEnvironment";
 import { IAgentScopeContext } from "#/agent/scopeContext/scopeContext";
@@ -170,6 +171,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     @IGitMemoryService private readonly gitMemory: IGitMemoryService,
     @IAssociativeMemoryService private readonly associativeMemory: IAssociativeMemoryService,
     @IManagedPolicyService private readonly managedPolicy: IManagedPolicyService,
+    @IAgentPermissionModeService private readonly permissionMode: IAgentPermissionModeService,
   ) {
     super();
     this.register();
@@ -510,6 +512,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
       modelAlias: alias,
       profileName: profile.name,
       thinkingLevel,
+      persistent,
       systemPrompt: rendered.text,
       disallowedTools: profile.disallowedTools ?? [],
     });
@@ -693,7 +696,9 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     };
   }
 
-  resolveRequestParams(): InitializedLlmRequestPart {
+  resolveRequestParams(
+    snapshot: ProfileBindingSnapshot = this.profileState,
+  ): InitializedLlmRequestPart {
     const model = this.tryResolveRawModel();
     const thinking = this.resolveThinkingState(model);
     const thinkingConfig = this.config.get<ThinkingConfig>(THINKING_SECTION);
@@ -718,6 +723,9 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
             thinkingConfig?.keep,
             thinking.effective,
           ),
+          ...((snapshot.persistent ?? this.profileState.persistent)
+            ? { persistent: true }
+            : {}),
         },
       },
     };
@@ -1131,6 +1139,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
         this.notify.enabled && this.isToolActiveForProfile(profile, NOTIFY_USER_TOOL_NAME),
       todoListActive: this.isToolActiveForProfile(profile, TODO_LIST_TOOL_NAME),
       planModeAvailable: this.isToolActiveForProfile(profile, EXIT_PLAN_MODE_TOOL_NAME),
+      unrestricted: this.permissionMode.mode === 'unrestricted',
     };
   }
 

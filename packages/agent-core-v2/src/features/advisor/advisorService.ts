@@ -66,17 +66,17 @@ import { AdvisorTool } from './advisorTool';
 import { serializeAdvisorTranscript } from './advisorTranscript';
 
 const ASK_USER_TOOL_NAME = 'AskUserQuestion';
-const ADVISOR_MAX_RETRY_ATTEMPTS = 3;
-const UNAVAILABLE_TEXT =
+export const ADVISOR_MAX_RETRY_ATTEMPTS = 3;
+export const ADVISOR_UNAVAILABLE_TEXT =
   'The advisor model selected for this session is currently unavailable. Continue with your own judgement.';
-const OVERFLOW_TEXT =
+export const ADVISOR_OVERFLOW_TEXT =
   'The conversation exceeds the advisor model context window, so no advice was returned this time. Continue with your own judgement.';
-const TIMED_OUT_TEXT =
+export const ADVISOR_TIMED_OUT_TEXT =
   'The advisor did not answer in time, so this consultation was stopped. Continue with your own judgement.';
-const STEERED_TEXT =
+export const ADVISOR_STEERED_TEXT =
   'The user sent a new message, so this advisor consultation was interrupted. Read the new message and decide whether to consult the advisor again.';
 const CANCELLED_TEXT = 'Cancelled.';
-const TRUNCATED_NOTE = "\n\n[The advice was cut off at the advisor model's output limit.]";
+export const ADVISOR_TRUNCATED_NOTE = "\n\n[The advice was cut off at the advisor model's output limit.]";
 const MAX_REASON_LENGTH = 200;
 
 export class AgentAdvisorService extends Disposable implements IAdvisorService {
@@ -166,7 +166,7 @@ export class AgentAdvisorService extends Disposable implements IAdvisorService {
     if (alias === undefined) {
       return {
         outcome: 'model_unavailable',
-        text: UNAVAILABLE_TEXT,
+        text: ADVISOR_UNAVAILABLE_TEXT,
         durationMs: 0,
       };
     }
@@ -174,7 +174,7 @@ export class AgentAdvisorService extends Disposable implements IAdvisorService {
     if (resolved === undefined) {
       return {
         outcome: 'model_unavailable',
-        text: UNAVAILABLE_TEXT,
+        text: ADVISOR_UNAVAILABLE_TEXT,
         modelAlias: alias,
         durationMs: Math.max(0, Date.now() - startedAtMs),
       };
@@ -253,7 +253,7 @@ export class AgentAdvisorService extends Disposable implements IAdvisorService {
       const truncated = outcome.finish?.finishReason === 'truncated';
       return {
         outcome: truncated ? 'truncated' : 'advice',
-        text: truncated ? `${advice}${TRUNCATED_NOTE}` : advice,
+        text: truncated ? `${advice}${ADVISOR_TRUNCATED_NOTE}` : advice,
         modelAlias: alias,
         durationMs,
         inputTokens:
@@ -270,7 +270,7 @@ export class AgentAdvisorService extends Disposable implements IAdvisorService {
       if (input.steerSignal?.aborted && !input.signal.aborted) {
         return {
           outcome: 'steered',
-          text: STEERED_TEXT,
+          text: ADVISOR_STEERED_TEXT,
           modelAlias: alias,
           durationMs,
         };
@@ -278,7 +278,7 @@ export class AgentAdvisorService extends Disposable implements IAdvisorService {
       if (deadline.timedOut() && !input.signal.aborted) {
         return {
           outcome: 'timed_out',
-          text: TIMED_OUT_TEXT,
+          text: ADVISOR_TIMED_OUT_TEXT,
           modelAlias: alias,
           durationMs,
         };
@@ -294,7 +294,7 @@ export class AgentAdvisorService extends Disposable implements IAdvisorService {
       if (error instanceof ChatProviderError && error.code === CONTEXT_OVERFLOW_ERROR_CODE) {
         return {
           outcome: 'context_overflow',
-          text: OVERFLOW_TEXT,
+          text: ADVISOR_OVERFLOW_TEXT,
           modelAlias: alias,
           durationMs,
         };

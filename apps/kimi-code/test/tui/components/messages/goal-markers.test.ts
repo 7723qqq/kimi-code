@@ -108,15 +108,39 @@ describe('buildGoalMarker', () => {
     rejected!.setExpanded(true);
     expect(strip(rejected!.render(80))).toContain('the tests were never run');
 
-    expect(buildGoalMarker({
-      kind: 'judge', judgePhase: 'started', judgeMode: 'checkin',
-    } as GoalChange, false)).toBeNull();
-    expect(buildGoalMarker({
-      kind: 'judge', judgePhase: 'completed', judgeMode: 'completion', judgeOk: false,
-    } as GoalChange, false)).toBeNull();
-    expect(buildGoalMarker({
-      kind: 'judge', judgePhase: 'completed', judgeMode: 'checkin', judgeOk: false, judgeImpossible: true,
-    } as GoalChange, false)).toBeNull();
+    expect(
+      buildGoalMarker(
+        {
+          kind: 'judge',
+          judgePhase: 'started',
+          judgeMode: 'checkin',
+        } as GoalChange,
+        false,
+      ),
+    ).toBeNull();
+    expect(
+      buildGoalMarker(
+        {
+          kind: 'judge',
+          judgePhase: 'completed',
+          judgeMode: 'completion',
+          judgeOk: false,
+        } as GoalChange,
+        false,
+      ),
+    ).toBeNull();
+    expect(
+      buildGoalMarker(
+        {
+          kind: 'judge',
+          judgePhase: 'completed',
+          judgeMode: 'checkin',
+          judgeOk: false,
+          judgeImpossible: true,
+        } as GoalChange,
+        false,
+      ),
+    ).toBeNull();
   });
 });
 

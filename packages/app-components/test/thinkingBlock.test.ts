@@ -6,6 +6,17 @@ import type { ConversationTurn, ReasoningItem } from '@moonshot-ai/app-core/conv
 import ThinkingBlock from '../src/chat/ThinkingBlock.vue';
 import { cleanup, render } from './helpers/dom';
 
+vi.mock('@moonshot-ai/app-markdown', async () => {
+  const vue = await import('vue');
+  return {
+    Markdown: vue.defineComponent({
+      name: 'Markdown',
+      props: { text: { type: String, default: '' } },
+      setup: (props) => () => vue.h('div', { class: 'md-stub' }, props.text),
+    }),
+  };
+});
+
 const DAEMON_AT = '2026-01-01T00:00:00.000Z';
 const LOCAL_AT = '2026-01-01T00:00:30.000Z';
 
@@ -164,5 +175,26 @@ describe('ThinkingBlock live elapsed clock', () => {
 
     await vi.advanceTimersByTimeAsync(1100);
     expect(elapsedText(host)).toBe('1s');
+  });
+});
+
+describe('ThinkingBlock Markdown rendering', () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('renders thinking text as Markdown when expanded', async () => {
+    const projector = createConversationProjector();
+    const block = thinkingBlockOf(
+      [liveTurn([reasoning('r-md', '## Plan\n\n- first step', 'ended')])],
+      projector,
+    );
+    const { host } = mountThinking(block);
+
+    host.querySelector('.think-head')?.click();
+    await vi.waitFor(() => {
+      expect(host.querySelector('.md-stub')?.textContent).toContain('## Plan');
+    });
+    expect(host.querySelector('pre.think-text')).toBeNull();
   });
 });

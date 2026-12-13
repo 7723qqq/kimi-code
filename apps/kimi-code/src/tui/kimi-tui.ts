@@ -722,6 +722,9 @@ export class KimiTUI {
         hideApprovalPanel: () => {
           this.hideApprovalPanel();
         },
+        teardownApprovalPanel: () => {
+          this.teardownApprovalPanel();
+        },
         showQuestionDialog: (payload) => {
           this.showQuestionDialog(payload);
         },
@@ -2880,6 +2883,7 @@ export class KimiTUI {
   }
 
   handleTurnEnded(event: TurnEndedEvent & { agentId: string; sessionId: string }): void {
+    this.dialogController.clearApprovalReceipt();
     this.staging.handleTurnEnded(event);
     this.surveyController.notifyTurnEnded(event.traceId);
     this.programStatus.finishTurn(event);
@@ -6139,6 +6143,10 @@ export class KimiTUI {
 
   private hideApprovalPanel(): void {
     this.dialogController.hideApprovalPanel();
+  }
+
+  private teardownApprovalPanel(): void {
+    this.dialogController.teardownApprovalPanel();
   }
 
   private showQuestionDialog(payload: QuestionPanelData): void {

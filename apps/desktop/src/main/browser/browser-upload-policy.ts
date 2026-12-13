@@ -1,7 +1,7 @@
 import { realpath, stat } from 'node:fs/promises';
 import { isAbsolute, relative, sep } from 'node:path';
 
-export type BrowserUploadPermissionMode = 'manual' | 'auto' | 'yolo';
+export type BrowserUploadPermissionMode = 'manual' | 'auto' | 'yolo' | 'unrestricted';
 
 export interface BrowserUploadContext {
   workspaceRoot?: string | null;
@@ -32,5 +32,7 @@ export async function fileUploadNeedsApproval(path: string, context: BrowserUplo
     .filter((root): root is string => typeof root === 'string' && root !== '' && isAbsolute(root))
     .map(resolvedPath));
   const trusted = roots.some(root => root !== null && contains(root, resolved));
-  return { ok: true, path: resolved, needsApproval: !trusted && context.permissionMode !== 'auto' };
+  const autoApprove =
+    context.permissionMode === 'auto' || context.permissionMode === 'unrestricted';
+  return { ok: true, path: resolved, needsApproval: !trusted && !autoApprove };
 }

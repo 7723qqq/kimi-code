@@ -13,6 +13,7 @@ import {
   boundCompactionSummary,
   historySafeToCompact,
   renderActiveSkillsRecoverySection,
+  renderPersistentModeRecoverySection,
   renderRecentWorkingSetSection,
 } from './compactionUtils';
 import { buildCompactionSummaryText } from '#/agent/contextMemory/compactionHandoff';
@@ -70,10 +71,17 @@ export async function applyCompactionRound(
   const summary = await postProcessSummary(deps, boundedSummary);
   const wireLines = await captureWireLines(deps);
   signal.throwIfAborted();
+  const historyForRecovery = [...input.originalHistory, ...input.inFlightTurn];
   const activeSkillsSection = renderActiveSkillsRecoverySection(input.originalHistory);
+  const persistentModeRecovery = renderPersistentModeRecoverySection(historyForRecovery);
   const workingSetSection = renderRecentWorkingSetSection(input.originalHistory);
   const recoveryFooter = renderRecoveryFooter(deps, wireLines);
-  const extraSections = [activeSkillsSection, workingSetSection, recoveryFooter].filter(
+  const extraSections = [
+    activeSkillsSection,
+    persistentModeRecovery,
+    workingSetSection,
+    recoveryFooter,
+  ].filter(
     (section): section is string => section !== undefined,
   );
   const extraFooter = extraSections.join('\n\n');

@@ -15,7 +15,7 @@ export const agentStateSchema = z.object({
   model: z.string().optional(),
   missing_model: z.string().optional(),
   thinking: z.string().optional(),
-  permission_mode: z.enum(['manual', 'yolo', 'auto']).optional(),
+  permission_mode: z.enum(['manual', 'yolo', 'auto', 'unrestricted']).optional(),
   plan_mode: z.boolean(),
   spec_mode: z.boolean().optional(),
   spec_goal: z

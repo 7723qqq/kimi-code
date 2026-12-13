@@ -339,6 +339,21 @@ function GenericTool({ call, result }: ToolRendererProps) {
   );
 }
 
+function AdvisorTool({ result }: ToolRendererProps) {
+  const output = result ? formatOutput(result.output) : '';
+  return (
+    <div className="px-3 py-2">
+      {output ? (
+        <Markdown content={output} className="text-[0.75rem] leading-relaxed" />
+      ) : (
+        <span className={cn('text-xs', !result?.is_error ? 'text-emerald-500' : 'text-red-500')}>
+          {!result ? '…' : result.is_error ? '✗ Failed' : '✓ Done'}
+        </span>
+      )}
+    </div>
+  );
+}
+
 function SubagentStepItemRenderer({ item }: { item: UIStepItem }) {
   if (item.type === 'thinking') {
     return <ThinkingBlock content={item.content} finished={item.finished} compact />;
@@ -477,6 +492,8 @@ export function ToolCallCard({ call, result, subagentSteps }: ToolRendererProps)
         return <TaskTool {...props} />;
       case 'SetTodoList':
         return <SetTodoListTool {...props} />;
+      case 'advisor':
+        return <AdvisorTool {...props} />;
       default:
         return <GenericTool {...props} />;
     }

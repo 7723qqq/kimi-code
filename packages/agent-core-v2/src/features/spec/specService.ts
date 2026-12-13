@@ -78,6 +78,7 @@ export class AgentSpecService extends Service implements IAgentSpecService {
   private readonly review: ExitSpecModeReview;
   private readonly writeDenied: string;
   private pendingApproval: SpecApprovalPreparation | undefined;
+  private userRequestStart: number | undefined;
   private ledgerV1 = false;
   private formatCache:
     | { readonly specId: string; readonly sha256: string; readonly format: SpecFormat }
@@ -153,10 +154,18 @@ export class AgentSpecService extends Service implements IAgentSpecService {
     return this.specDirPathFor(state.id);
   }
 
+  draftReviewUserRequestStart(): number | undefined {
+    return this.userRequestStart;
+  }
+
   async enter(id = this.createSpecId()): Promise<void> {
     if (this.isActive) {
       throw new Error2(SpecErrors.codes.SPEC_MODE_INVALID, 'Already in spec mode');
     }
+    const userMessages = (this.context.get?.() ?? []).filter(
+      (message) => message.role === 'user' && message.origin?.kind !== 'injection',
+    );
+    this.userRequestStart = userMessages.length > 0 ? userMessages.length - 1 : 0;
     const dir = this.specDirPathFor(id);
     this.ledgerV1 = false;
     this.formatCache = undefined;
@@ -337,6 +346,7 @@ export class AgentSpecService extends Service implements IAgentSpecService {
       .catch(onUnexpectedError);
   }
   cancel(id?: string): void {
+    this.userRequestStart = undefined;
     this.ledgerV1 = false;
     this.formatCache = undefined;
     this.cancelRun('cancel');
@@ -347,6 +357,7 @@ export class AgentSpecService extends Service implements IAgentSpecService {
   }
 
   async exit(id?: string): Promise<void> {
+    this.userRequestStart = undefined;
     this.ledgerV1 = false;
     this.formatCache = undefined;
     this.cancelRun('exit');

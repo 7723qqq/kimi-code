@@ -157,7 +157,9 @@ export async function runAcpServerWithStream(
       const states = main.accessor.get(IAgentStateService);
       if (states.has(planKey) && states.get(planKey).active) return 'plan';
       const permission = main.accessor.get(IAgentPermissionModeService).mode;
-      return permission === 'manual' ? DEFAULT_MODE_ID : permission;
+      if (permission === 'manual') return DEFAULT_MODE_ID;
+      if (permission === 'unrestricted') return 'auto';
+      return permission;
     },
     // Prompt-image compression persists originals into the session's own
     // media-originals dir (same resolution as kap-server's prompt route):

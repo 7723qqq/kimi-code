@@ -69,6 +69,7 @@ function makeHost(options: { createGoalRejects?: boolean } = {}) {
         model: 'kimi-model',
         permissionMode: 'auto',
       },
+      transcriptEntries: [] as any[],
       queuedMessages: [],
       queuedMessageDispatchPending: false,
       theme: { palette: getBuiltInPalette('dark') },
@@ -122,6 +123,9 @@ function makeHost(options: { createGoalRejects?: boolean } = {}) {
     surveyController: { notifyCompactionFinished: mock() },
     tasksBrowserController: {},
   };
+  host.appendTranscriptEntry.mockImplementation((entry: any) => {
+    host.state.transcriptEntries.push(entry);
+  });
   host.setAppState.mockImplementation((patch: Record<string, unknown>) => {
     Object.assign(host.state.appState, patch);
   });
@@ -490,6 +494,35 @@ describe('SessionEventHandler goal queue promotion', () => {
     });
     expect(session.cancelGoal).toHaveBeenCalledTimes(1);
     expect(host.sendQueuedMessage).not.toHaveBeenCalled();
+  });
+
+  it('suppresses only adjacent identical judge results in the same known turn', () => {
+    const { host } = makeHost();
+    const handler = new SessionEventHandler(host);
+    const event = {
+      type: 'goal.updated',
+      sessionId: 's1',
+      agentId: 'main',
+      snapshot: fakeGoalSnapshot('Current goal', 'active'),
+      change: {
+        kind: 'judge',
+        judgePhase: 'completed',
+        judgeMode: 'checkin',
+        judgeOk: false,
+        reason: 'not yet',
+      },
+    } as const;
+    handler.handleEvent(event, mock());
+    handler.handleEvent(event, mock());
+    expect(host.appendTranscriptEntry).toHaveBeenCalledTimes(1);
+    handler.handleEvent(
+      { ...event, change: { ...event.change, reason: 'another reason' } },
+      mock(),
+    );
+    expect(host.appendTranscriptEntry).toHaveBeenCalledTimes(2);
+    host.streamingUI.getTurnContext.mockReturnValue({ turnId: 'turn-2', step: 0 });
+    handler.handleEvent(event, mock());
+    expect(host.appendTranscriptEntry).toHaveBeenCalledTimes(3);
   });
 
   it('shows a notice when a blocked goal has queued goals', async () => {

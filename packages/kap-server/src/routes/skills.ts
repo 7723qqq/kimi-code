@@ -63,10 +63,9 @@ import { defineRoute } from '../middleware/defineRoute';
 import { sessionIdParamSchema } from '../protocol/common';
 import { ErrorCode } from '../protocol/error-codes';
 import {
-  activateSkillRequestSchema,
+  ActivateSkillRequest,
   activateSkillResultSchema,
   listSkillsResponseSchema,
-  type ActivateSkillRequest,
 } from '../protocol/rest-skill';
 import { workspaceIdParamSchema } from '../protocol/rest-workspace';
 import type { SkillDescriptor } from '../protocol/skill';
@@ -203,7 +202,7 @@ export function registerSkillsRoutes(app: SkillsRouteHost, core: Scope): void {
     {
       method: 'POST',
       path: '/sessions/{session_id}/skills/{tail}',
-      body: activateSkillRequestSchema,
+      body: ActivateSkillRequest,
       params: skillTailParamsSchema,
       success: { data: activateSkillResultSchema },
       errors: {
