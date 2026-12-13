@@ -742,24 +742,24 @@ export function toWireSessionRatingReport(report: AppSessionRatingReport): WireS
     : { op: report.op, appearance_id: report.appearanceId };
 }
 
-export function toAppAgentState(frame: WireAgentStateFrame): AppAgentState {
+export function toAppAgentState(state: WireAgentState): AppAgentState {
   return {
-    status: frame.status,
-    compacting: frame.compacting,
-    model: frame.model,
-    thinking: frame.thinking,
-    permissionMode: frame.permission_mode,
-    planMode: frame.plan_mode,
-    specMode: frame.spec_mode,
-    specGoal: frame.spec_goal,
-    swarmMode: frame.swarm_mode,
-    helloWorldMode: frame.hello_world_mode,
-    towerMode: frame.tower_mode,
-    planModeAvailable: frame.plan_mode_available,
-    swarmModeAvailable: frame.swarm_mode_available,
-    towerModeAvailable: frame.tower_mode_available,
-    goalModeAvailable: frame.goal_mode_available,
-    profileRevision: frame.profile_revision,
+    status: state.status,
+    compacting: state.compacting,
+    model: state.model,
+    thinking: state.thinking,
+    permissionMode: state.permission_mode,
+    planMode: state.plan_mode,
+    specMode: state.spec_mode,
+    specGoal: state.spec_goal,
+    swarmMode: state.swarm_mode,
+    helloWorldMode: state.hello_world_mode,
+    towerMode: state.tower_mode,
+    planModeAvailable: state.plan_mode_available,
+    swarmModeAvailable: state.swarm_mode_available,
+    towerModeAvailable: state.tower_mode_available,
+    goalModeAvailable: state.goal_mode_available,
+    profileRevision: state.profile_revision,
   };
 }
 
