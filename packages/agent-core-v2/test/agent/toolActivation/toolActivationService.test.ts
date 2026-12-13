@@ -16,6 +16,10 @@ import { createServices } from '#/_base/di/test';
 import { Emitter, Event } from '#/_base/event';
 import { IAgentProfileService, type ProfileData } from '#/agent/profile/profile';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
+import { IAgentStateService } from '#/agent/state/agentState';
+import { AgentStateService } from '#/agent/state/agentStateService';
+import { isToolActive } from '#/agent/toolPolicy/evaluate';
+import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
 import { AgentToolActivationService } from '#/agent/toolActivation/toolActivationService';
 import {
@@ -31,6 +35,7 @@ import {
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
 import { SELECT_TOOLS_TOOL_NAME } from '#/features/toolSelect/toolSelect';
+import { toolSelectKey } from '#/features/toolSelect/toolSelectOps';
 import { ISessionToolPolicyGate } from '#/session/sessionToolPolicyGate/sessionToolPolicyGate';
 import type { Environment, EnvironmentCapability } from '#/environment/environment';
 import type { AgentTool, ToolExecution } from '#/tool/toolContract';
@@ -158,6 +163,31 @@ describe('AgentToolActivationService', () => {
     },
   };
 
+  function toolPolicyStub(): Partial<IAgentToolPolicyService> {
+    return {
+      isToolActive: (name, source = 'builtin') =>
+        isToolActive({ disallowedTools: gateData.disabledTools }, name, source) &&
+        (name === SELECT_TOOLS_TOOL_NAME
+          ? isToolActive({ disallowedTools: profileData.disallowedTools }, name, source)
+          : isToolActive(
+              {
+                tools: profileData.activeToolNames,
+                disallowedTools: profileData.disallowedTools,
+              },
+              name,
+              source,
+            )),
+      isToolActiveForDisclosure: (name, source = 'builtin') =>
+        isToolActive(
+          {
+            disallowedTools: [...gateData.disabledTools, ...(profileData.disallowedTools ?? [])],
+          },
+          name,
+          source,
+        ),
+    };
+  }
+
   function createActivationHost() {
     disposables = new DisposableStore();
     const ix = createServices(disposables, {
@@ -170,6 +200,10 @@ describe('AgentToolActivationService', () => {
           subscribe: () => toDisposable(() => {}),
         });
         reg.definePartialInstance(IAgentEnvironmentService, environmentStub);
+        const agentState = new AgentStateService();
+        agentState.contributeState(toolSelectKey);
+        reg.defineInstance(IAgentStateService, agentState);
+        reg.definePartialInstance(IAgentToolPolicyService, toolPolicyStub());
         reg.defineInstance(ISessionToolPolicyGate, {
           _serviceBrand: undefined,
           get disabledTools() {
@@ -528,6 +562,8 @@ describe('AgentToolActivationService', () => {
         [IAgentProfileService, { data: () => profileData as ProfileData }],
         [IEventBus, { subscribe: () => toDisposable(() => {}) }],
         [IAgentEnvironmentService, { _serviceBrand: undefined, ...environmentStub }],
+        [IAgentStateService, new AgentStateService()],
+        [IAgentToolPolicyService, toolPolicyStub()],
         ...extra,
       ];
     }
