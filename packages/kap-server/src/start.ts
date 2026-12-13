@@ -50,6 +50,7 @@ import { createRemoteControlManager, RemoteControlDeviceClient } from '@moonshot
 import Fastify, { LogController, type FastifyInstance } from 'fastify';
 
 import { installErrorHandler } from './error-handler';
+import { trackHttpConnections } from './httpConnections';
 import { createInstanceRegistry, type InstanceRegistration } from './instanceRegistry';
 import { createAuthHook, defaultIsBypassed } from './middleware/auth';
 import { createHostCheck, isHostCheckDisabled, parseAllowedHosts } from './middleware/hostnames';
@@ -372,6 +373,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     genReqId: (req) => resolveRequestId(req.headers),
   }) as unknown as FastifyInstance;
   app.server.requestTimeout = 0;
+  const httpConnections = trackHttpConnections(app.server);
   registerRequestLogging(app);
   app.setValidatorCompiler(() => () => true);
   app.setSerializerCompiler(() => (data) => JSON.stringify(data));
@@ -764,12 +766,15 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     );
   });
 
-  app.addHook('onClose', async () => {
+  app.addHook('preClose', async () => {
     connectionRegistry.closeAll('server shutting down');
     wssV1.close();
     wssDebug?.close();
     for (const client of wssSuperagent.clients) client.terminate();
     wssSuperagent.close();
+    httpConnections.closeWhenIdle();
+  });
+  app.addHook('onClose', async () => {
     await broadcaster.close();
   });
 
