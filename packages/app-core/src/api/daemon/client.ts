@@ -37,6 +37,8 @@ import type {
   AppPluginSummary,
   AppPluginUpdateStatus,
   AppSession,
+  AppSessionProfileUpdate,
+  UpdateSessionInput,
   AppSessionRatingReport,
   AppSessionRatingOffer,
   AppToolCatalogEntry,
@@ -248,6 +250,7 @@ import {
   toWorktreeLookup,
 } from './mappers';
 import type {
+  WireAgentState,
   WireAuthResult,
   WireCapabilityStatus,
   WireCatalogProvider,
@@ -726,25 +729,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return toAppSession(data);
   }
 
-  async updateSession(
-    sessionId: string,
-    input: {
-      title?: string;
-      cwd?: string;
-      model?: string;
-      permissionMode?: string;
-      planMode?: boolean;
-      specMode?: boolean;
-      swarmMode?: boolean;
-      helloWorldMode?: boolean | { enabled: boolean; trigger?: 'manual' | 'task'; task?: string };
-      towerMode?: boolean;
-      towerBase?: string;
-      goalObjective?: string;
-      goalCompletionCriterion?: string;
-      goalControl?: 'pause' | 'resume' | 'cancel' | 'edit';
-      thinking?: string;
-    },
-  ): Promise<AppSession> {
+  async updateSession(sessionId: string, input: UpdateSessionInput): Promise<AppSessionProfileUpdate> {
     const body: Record<string, unknown> = {};
     if (input.title !== undefined) body['title'] = input.title;
     if (input.cwd !== undefined) body['metadata'] = { cwd: input.cwd };
@@ -763,11 +748,16 @@ export class DaemonKimiWebApi implements KimiWebApi {
     if (input.goalControl !== undefined) agentConfig['goal_control'] = input.goalControl;
     if (input.thinking !== undefined) agentConfig['thinking'] = input.thinking;
     if (Object.keys(agentConfig).length > 0) body['agent_config'] = agentConfig;
-    const data = await this.http.post<WireSession>(
+    const data = await this.http.post<WireSession | { session: WireSession; agent?: WireAgentState }>(
       `/sessions/${encodeURIComponent(sessionId)}/profile`,
       body,
     );
-    return toAppSession(data);
+    const wrapped = (data as { session?: WireSession }).session;
+    if (wrapped === undefined) return { session: toAppSession(data as WireSession) };
+    const profileData = data as { session: WireSession; agent?: WireAgentState };
+    return profileData.agent === undefined
+      ? { session: toAppSession(wrapped) }
+      : { session: toAppSession(wrapped), agent: toAppAgentState(profileData.agent) };
   }
 
   async evaluateSessionRating(sessionId: string, turnId: string): Promise<AppSessionRatingOffer | null> {

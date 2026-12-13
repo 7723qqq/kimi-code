@@ -752,6 +752,29 @@ export interface AppAgentState {
   swarmModeAvailable?: boolean;
   towerModeAvailable?: boolean;
   goalModeAvailable?: boolean;
+  profileRevision?: number;
+}
+
+export interface AppSessionProfileUpdate {
+  session: AppSession;
+  agent?: AppAgentState;
+}
+
+export interface UpdateSessionInput {
+  title?: string;
+  cwd?: string;
+  model?: string;
+  permissionMode?: string;
+  planMode?: boolean;
+  specMode?: boolean;
+  swarmMode?: boolean;
+  helloWorldMode?: boolean | { enabled: boolean; trigger?: 'manual' | 'task'; task?: string };
+  towerMode?: boolean;
+  towerBase?: string;
+  goalObjective?: string;
+  goalCompletionCriterion?: string;
+  goalControl?: 'pause' | 'resume' | 'cancel' | 'edit';
+  thinking?: string;
 }
 
 export interface AppAgentUsage {
@@ -1515,7 +1538,7 @@ export interface KimiWebApi {
   listSessionGroups(input?: ListSessionGroupsInput, options?: ReadRequestOptions): Promise<SessionGroupsPage>;
   createSession(input: { title?: string; cwd?: string; model?: string; workspaceId?: string; planMode?: boolean; worktree?: AppWorktreeSetupRequest }): Promise<AppSession>;
   getSession(sessionId: string, options?: ReadRequestOptions): Promise<AppSession>;
-  updateSession(sessionId: string, input: { title?: string; cwd?: string; model?: string; permissionMode?: string; planMode?: boolean; specMode?: boolean; swarmMode?: boolean; helloWorldMode?: boolean | { enabled: boolean; trigger?: 'manual' | 'task'; task?: string }; towerMode?: boolean; towerBase?: string; goalObjective?: string; goalCompletionCriterion?: string; goalControl?: 'pause' | 'resume' | 'cancel' | 'edit'; thinking?: string }): Promise<AppSession>;
+  updateSession(sessionId: string, input: UpdateSessionInput): Promise<AppSessionProfileUpdate>;
   evaluateSessionRating(sessionId: string, turnId: string): Promise<AppSessionRatingOffer | null>;
   reportSessionRating(sessionId: string, report: AppSessionRatingReport): Promise<void>;
   createFeedback(input: CreateFeedbackInput): Promise<{ feedback_id: number }>;

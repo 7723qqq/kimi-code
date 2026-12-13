@@ -543,8 +543,7 @@ interface WireAgentFrameBase {
   event_created_at: string;
 }
 
-export interface WireAgentStateFrame extends WireAgentFrameBase {
-  type: 'agent';
+export interface WireAgentState {
   status: 'idle' | 'running' | 'ended';
   compacting: boolean;
   model?: string;
@@ -563,6 +562,11 @@ export interface WireAgentStateFrame extends WireAgentFrameBase {
   swarm_mode_available: boolean;
   tower_mode_available: boolean;
   goal_mode_available: boolean;
+  profile_revision?: number;
+}
+
+export interface WireAgentStateFrame extends WireAgentFrameBase, WireAgentState {
+  type: 'agent';
 }
 
 export interface WireContextFrame extends WireAgentFrameBase {

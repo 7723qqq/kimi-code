@@ -65,7 +65,7 @@ import type {
   WireCapabilityInstallProgress,
   WireCapabilityStatus,
   WireCatalogProvider,
-  WireAgentStateFrame,
+  WireAgentState,
   WireMcpAuthBeginResult,
   WireMcpAuthStatus,
   WireMcpServerLocator,
@@ -759,6 +759,7 @@ export function toAppAgentState(frame: WireAgentStateFrame): AppAgentState {
     swarmModeAvailable: frame.swarm_mode_available,
     towerModeAvailable: frame.tower_mode_available,
     goalModeAvailable: frame.goal_mode_available,
+    profileRevision: frame.profile_revision,
   };
 }
 
