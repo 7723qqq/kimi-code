@@ -11,8 +11,7 @@ import { closeTrailingOpenToolExchange } from '#/agent/contextMemory/openToolExc
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { IAgentLoopService, type LoopErrorContext } from '#/agent/loop/loop';
 import { historyFromContextPreservingToolNotes } from '#/agent/loop/history';
-import { TurnStarted } from '#/agent/loop/turnEvents';
-import { TurnEnded } from '#/agent/loop/turnOps';
+import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
 import { AgentErrorEvent } from '#/agent/mcp/mcpEvents';
 import { IAgentProfileService, type ProfileModelContext } from '#/agent/profile/profile';
 import { agentContextOfScope, IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -162,10 +161,12 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         this.normalizeAfterReplay();
       }),
     );
-    this._register(this.eventBus.subscribe(TurnStarted, () => this.resetForTurn()));
     this._register(
-      this.eventBus.subscribe(TurnEnded, () => {
-        this.activeTurnId = undefined;
+      onCoreTurnLifecycle(this.eventBus, {
+        onStarted: () => this.resetForTurn(),
+        onEnded: () => {
+          this.activeTurnId = undefined;
+        },
       }),
     );
     this._register(
