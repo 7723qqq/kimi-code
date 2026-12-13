@@ -1874,6 +1874,7 @@ class LoopActor implements Loop {
             ? response.content.map((part) => (part.type === 'text' ? part.text : '')).join('')
             : response.content,
           isError: response.outcome.type === 'success' ? undefined : true,
+          durationMs: response.durationMs,
           stopTurn: response.stopTurn === true ? true : undefined,
           stopTurnReason: response.stopTurnReason,
         },

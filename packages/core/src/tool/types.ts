@@ -45,10 +45,11 @@ export interface ToolResult {
   readonly outcome: ToolOutcome;
   readonly stopTurn?: boolean;
   readonly stopTurnReason?: string;
+  readonly durationMs?: number;
 }
 
 export type ToolReturn =
-  | { readonly content: ContentPart[]; readonly outcome?: 'success'; readonly stopTurn?: boolean; readonly stopTurnReason?: string }
+  | { readonly content: ContentPart[]; readonly outcome?: 'success'; readonly stopTurn?: boolean; readonly stopTurnReason?: string; readonly durationMs?: number }
   | {
       readonly content: ContentPart[];
       readonly outcome: 'failed';
@@ -57,6 +58,7 @@ export type ToolReturn =
       readonly data?: unknown;
       readonly stopTurn?: boolean;
       readonly stopTurnReason?: string;
+      readonly durationMs?: number;
     };
 
 export interface ToolAcknowledgement {
@@ -160,7 +162,7 @@ export interface ToolExecuteContext<
 export interface ToolStoppingContext<TFields extends object = object, TPrepared = unknown>
   extends ToolView<TFields, TPrepared> {
   readonly reason: unknown;
-  readonly abandon: (result?: ToolReturn) => void;
+  readonly abandon: (result?: ToolReturn, durationMs?: number) => void;
 }
 
 export interface AfterExecuteHookContext<TArgs = unknown, TContext = unknown, TPrepared = unknown>

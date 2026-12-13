@@ -171,12 +171,15 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
           return legacyRejectedResult(context, text);
         }
         if (context.prepared?.kind === 'execute') context.prepared.result = hookContext.result;
-        return coreResultFromLegacy(
+        const replacement = coreResultFromLegacy(
           hookContext.result,
           context.call.id,
           hookContext.stopTurn === true,
           hookContext.stopTurnReason,
         );
+        return context.result.durationMs === undefined
+          ? replacement
+          : { ...replacement, durationMs: context.result.durationMs };
       },
     };
     const internalHook: AgentToolHook = {
