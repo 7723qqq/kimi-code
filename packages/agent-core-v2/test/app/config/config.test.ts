@@ -231,7 +231,7 @@ describe('Agent config', () => {
 
     expect(renderSnapshot(ctx.newEvents())).toMatchInlineSnapshot(`
       "[wire] config.update            { "agentId": "main", "profileName": "test-profile", "systemPrompt": "Profile system prompt.", "environmentDisclosure": { "cwd": "<cwd>" }, "agentsMdPaths": [], "disallowedTools": [], "time": "<time>" }
-      [emit] agent.status.updated     { "time": "<time>", "agentId": "main", "model": "mock-model", "maxContextTokens": 1000000 }
+      [emit] agent.status.updated     { "time": "<time>", "agentId": "main", "model": "mock-model", "persistent": false, "maxContextTokens": 1000000 }
       [wire] tools.set_active_tools   { "agentId": "main", "names": [ "Read" ], "time": "<time>" }"
     `);
   });

@@ -141,6 +141,7 @@ describe('session cron wire persistence', () => {
 
   it('activates effects once after restore and cleans them up on close', async () => {
     const ctx = await bootCronContext();
+    await ctx.open();
     const registry = ctx.get(IAgentToolRegistryService);
     let disposed = false;
     try {

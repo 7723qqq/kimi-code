@@ -495,7 +495,7 @@ describe('AgentContextMemoryService (wire-backed)', () => {
     expect(textOf(model[1]!)).toBe('tail');
   });
 
-  it('offloads an oversized content part on dispatch and rehydrates it byte-for-byte on replay', async () => {
+  it('offloads an oversized content part on dispatch and rehydrates it byte-for-byte on demand', async () => {
     const host = buildHost(KEY);
     const big = 'A'.repeat(200);
     const dataUri = `data:image/png;base64,${big}`;
@@ -524,14 +524,14 @@ describe('AgentContextMemoryService (wire-backed)', () => {
       testWireScope(SCOPE, REPLAY_KEY),
       records,
     );
-    expect(blob.loadCalls).toBeGreaterThanOrEqual(1);
+    expect(blob.loadCalls).toBe(0);
 
     const rebuilt = replay.agentState.get(contextMemoryKey);
-    expect(rebuilt).toEqual(live);
-    expect(mediaUrl(rebuilt[0]!)).toBe(dataUri);
+    expect(mediaUrl(rebuilt[0]!).startsWith(BLOBREF)).toBe(true);
+    expect(await blob.loadParts(rebuilt[0]!.content)).toEqual(live[0]!.content);
   });
 
-  it('settles an open step when blob rehydration replaces the folded context state', async () => {
+  it('keeps the folded state consistent when a replayed message still holds a blob reference', async () => {
     const host = buildHost(KEY);
     const big = 'A'.repeat(200);
 
@@ -554,7 +554,7 @@ describe('AgentContextMemoryService (wire-backed)', () => {
       testWireScope(SCOPE, REPLAY_KEY),
       records,
     );
-    expect(blob.loadCalls).toBeGreaterThanOrEqual(1);
+    expect(blob.loadCalls).toBe(0);
 
     await replay.dispatcher.dispatch(
       new ContextAppendMessage({ agentId: 'test-agent', message: userMessage('retry') }),

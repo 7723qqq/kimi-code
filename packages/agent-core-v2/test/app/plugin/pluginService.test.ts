@@ -663,8 +663,8 @@ describe('PluginService (plugin boundary)', () => {
       const svc = host.app.accessor.get(IPluginService);
       const listed = await svc.listPlugins();
       expect(listed.map((plugin) => plugin.id)).toEqual(['everywhere']);
-      await expect(svc.getPluginInfo({ id: 'desktop-only' })).resolves.toMatchObject({
-        id: 'desktop-only',
+      await expect(svc.getPluginInfo({ id: 'desktop-only' })).rejects.toMatchObject({
+        code: 'plugin.not_found',
       });
     } finally {
       host.dispose();

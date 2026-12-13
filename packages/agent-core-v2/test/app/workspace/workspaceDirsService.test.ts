@@ -364,7 +364,7 @@ describe('WorkspaceDirsService primary lifecycle', () => {
     const primary = createDirs(dirA, project.id, 'managed');
     await primary.ready;
     expect(primary.additionalDirs.map(normalize)).toEqual([normalize(dirB)]);
-    expect(primary.sessionInfo().ISessionProjectInfo).toEqual({ [project.id]: dirA });
+    expect(primary.sessionInfo().ISessionProjectInfo).toEqual({ [project.id]: normalize(dirA) });
 
     const member = createDirs(dirB, 'wd_other_000000000000');
     await member.ready;
@@ -414,7 +414,7 @@ describe('WorkspaceDirsService primary lifecycle', () => {
       await writeLocalConfig(dirB, []);
       await waitForAssertion(
         () => {
-          expect(dirs.additionalDirs).toEqual([dirA]);
+          expect(dirs.additionalDirs.map(normalize)).toEqual([normalize(dirA)]);
         },
         { timeout: 5_000 },
       );
@@ -432,7 +432,7 @@ describe('WorkspaceDirsService primary lifecycle', () => {
     expect(pinned.primary).toBe(dirC);
     expect(pinned.additionalDirs).toEqual([]);
     expect(pinned.sessionInfo().ISessionProjectInfo).toEqual({});
-    expect(following.primary).toBe(dirA);
+    expect(normalize(following.primary)).toBe(normalize(dirA));
     expect(following.additionalDirs.map(normalize)).toEqual([normalize(dirB)]);
 
     await workspaces.setPrimary(project.id, dirB);
