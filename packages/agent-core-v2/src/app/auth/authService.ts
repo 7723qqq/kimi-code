@@ -32,6 +32,7 @@ import { ILogService } from '#/_base/log/log';
 import { timeoutOutcome } from '#/_base/utils/promise';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
+import { readUserManagedConfigShape } from './managedConfigShape';
 import { IEventService } from '#/app/event/event';
 import {
   DEFAULT_MODEL_SECTION,
@@ -498,7 +499,7 @@ export class OAuthService extends Disposable implements IOAuthService {
       finish();
       throw error;
     }
-    const current = this.readUserConfigShape();
+    const current = readUserManagedConfigShape(this.config);
     const provider = current.providers[KIMI_CODE_PROVIDER_NAME];
     if (!isOAuthCatalogProvider(provider)) {
       return finish();
@@ -527,7 +528,7 @@ export class OAuthService extends Disposable implements IOAuthService {
       }
 
       await this.config.reload();
-      const fresh = this.readUserConfigShape();
+      const fresh = readUserManagedConfigShape(this.config);
       const freshProvider = fresh.providers[KIMI_CODE_PROVIDER_NAME];
       if (!isOAuthCatalogProvider(freshProvider)) {
         return finish();
@@ -594,24 +595,6 @@ export class OAuthService extends Disposable implements IOAuthService {
       this.events.publish(new ModelCatalogChanged({ payload: result }));
     }
     return result;
-  }
-
-  private readUserConfigShape(): ManagedKimiConfigShape {
-    const providers =
-      this.config.inspect<Record<string, ProviderConfig>>(PROVIDERS_SECTION).userValue ?? {};
-    const models = this.config.inspect<Record<string, ModelRecord>>(MODELS_SECTION).userValue ?? {};
-    const services =
-      this.config.inspect<ManagedKimiConfigShape['services']>(SERVICES_SECTION).userValue;
-    const defaultModel = this.config.inspect<string>(DEFAULT_MODEL_SECTION).userValue;
-    const thinking =
-      this.config.inspect<ManagedKimiConfigShape['thinking']>(THINKING_SECTION).userValue;
-    return {
-      providers: { ...providers } as ManagedKimiConfigShape['providers'],
-      models: { ...models } as ManagedKimiConfigShape['models'],
-      services: services === undefined ? undefined : { ...services },
-      defaultModel,
-      thinking: thinking === undefined ? undefined : { ...thinking },
-    };
   }
 
   getRegion(): KimiRegion {
@@ -750,7 +733,7 @@ export class OAuthService extends Disposable implements IOAuthService {
 
   private async deprovisionProvider(provider: string): Promise<void> {
     if (provider !== KIMI_CODE_PROVIDER_NAME) return;
-    const next = structuredClone(this.readUserConfigShape());
+    const next = structuredClone(readUserManagedConfigShape(this.config));
     const cleanup = clearManagedKimiCodeConfig(next);
     if (
       !cleanup.removedProvider &&

@@ -167,8 +167,9 @@ import {
 import { createKlient } from '@moonshot-ai/klient/memory';
 import { RemoteEnvironmentProviderFactory } from '@moonshot-ai/agent-core-v2/remote';
 
-import { KimiAuthFacade } from '#/auth';
 import { RegistryImportError } from '#/catalog';
+import { KimiAuthFacade } from '#/auth';
+import { engineAuthConfigStore } from '#/v2/auth-config-store';
 import { ensureConfigFile, HookDefSchema } from '#/config/index';
 import type { AgentContextData } from '#/context';
 import { ErrorCodes, isKimiErrorCode, KimiError, type KimiErrorCode } from '#/errors';
@@ -440,6 +441,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     this.auth = new KimiAuthFacade({
       homeDir: this.homeDir,
       configPath: this.configPath,
+      configStore: engineAuthConfigStore(this.configPath, () => this.app.accessor.get(IConfigService)),
       identity: this.identity,
       onRefresh: options.onOAuthRefresh,
       telemetry: this.telemetry,

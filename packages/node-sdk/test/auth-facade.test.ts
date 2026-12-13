@@ -3,7 +3,9 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { IConfigService } from '@moonshot-ai/agent-core-v2';
 import {
+  applyManagedKimiCodeLogoutConfig,
   FileTokenStorage,
   KIMI_CODE_OAUTH_KEY,
   BUSINESS_WORKSPACE_DISABLED_ERROR_CODE,
@@ -20,7 +22,12 @@ import {
   type TokenInfo,
 } from '@moonshot-ai/kimi-code-oauth';
 
+import { parse as parseToml } from 'smol-toml';
+
+import { ensureConfigFile } from '#/config/index';
 import { KimiAuthFacade } from '#/auth';
+import { SDKRpcClientV2 } from '#/sdk-rpc-client-v2';
+import { engineAuthConfigStore } from '#/v2/auth-config-store';
 import { createKimiHarness, ErrorCodes, type KimiHarness } from '#/index';
 import type { TelemetryClient } from '#/telemetry';
 
@@ -1209,5 +1216,226 @@ describe('KimiAuthFacade telemetry', () => {
       duration_ms: expect.any(Number),
       error_type: BUSINESS_WORKSPACE_DISABLED_ERROR_CODE,
     });
+  });
+});
+
+describe('KimiAuthFacade inside the harness', () => {
+  let homeDir: string;
+  let configPath: string;
+  let client: SDKRpcClientV2 | undefined;
+
+  const managedBaseUrl = 'https://api.example.test/coding/v1';
+  const oauthKey = resolveKimiCodeOAuthKey({ baseUrl: managedBaseUrl });
+  const managedProvider = [
+    `[providers."${KIMI_CODE_PROVIDER_NAME}"]`,
+    'type = "kimi"',
+    `base_url = "${managedBaseUrl}"`,
+    `oauth = { storage = "file", key = "${oauthKey}" }`,
+    '',
+    '[models."kimi-code/kimi-for-coding"]',
+    `provider = "${KIMI_CODE_PROVIDER_NAME}"`,
+    'model = "kimi-for-coding"',
+    'max_context_size = 262144',
+    '',
+  ];
+
+  const gateway = [
+    '[providers.gateway]',
+    'type = "openai"',
+    'base_url = "https://gateway.example.test/v1"',
+    '',
+    '[models.gateway-model]',
+    'provider = "gateway"',
+    'model = "gateway-model"',
+    '',
+  ];
+
+  async function seedToken(key: string): Promise<void> {
+    await new FileTokenStorage(join(homeDir, 'credentials')).save(
+      resolveKimiTokenStorageName({ providerName: KIMI_CODE_PROVIDER_NAME, oauthKey: key }),
+      {
+        accessToken: 'access',
+        refreshToken: 'refresh',
+        expiresAt: 0,
+        scope: '',
+        tokenType: 'Bearer',
+        expiresIn: 3600,
+      },
+    );
+  }
+
+  function stubManagedModels(): void {
+    setGlobal(
+      'fetch',
+      mock(async (input: unknown) =>
+        String(input).endsWith('/models')
+          ? new Response(
+              JSON.stringify({
+                data: [{ id: 'kimi-for-coding', limit: { context: 262144 }, reasoning: { type: 'both' } }],
+              }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } },
+            )
+          : new Response('not found', { status: 404 }),
+      ),
+    );
+  }
+
+  beforeEach(async () => {
+    homeDir = await mkdtemp(join(tmpdir(), 'kimi-auth-harness-'));
+    configPath = join(homeDir, 'config.toml');
+  });
+
+  afterEach(async () => {
+    restoreGlobals();
+    await client?.close().catch(() => {});
+    client = undefined;
+    await rm(homeDir, { recursive: true, force: true });
+  });
+
+  it('signs out when config.toml has entries only the engine accepts', async () => {
+    await writeFile(
+      configPath,
+      [
+        'default_model = "kimi-code/kimi-for-coding"',
+        '',
+        ...managedProvider,
+        '[providers.gateway]',
+        'type = "my-gateway"',
+        'base_url = "https://gateway.example.test/v1"',
+        '',
+        '[models.gateway-model]',
+        'provider = "gateway"',
+        'model = "gateway-model"',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+    client = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
+    try {
+      await client.auth.logout();
+
+      expect(parseToml(await readFile(configPath, 'utf8'))).toEqual({
+        providers: {
+          gateway: { type: 'my-gateway', base_url: 'https://gateway.example.test/v1' },
+        },
+        models: { 'gateway-model': { provider: 'gateway', model: 'gateway-model' } },
+      });
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('refuses to sign out over a config.toml section the engine rejects', async () => {
+    const text = [
+      ...managedProvider,
+      '[models.broken]',
+      'provider = "gateway"',
+      'model = "broken"',
+      'max_context_size = "large"',
+      '',
+    ].join('\n');
+    await writeFile(configPath, text, 'utf8');
+    client = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
+    try {
+      const logoutError: unknown = await client.auth.logout().then(
+        () => undefined,
+        (caught: unknown) => caught,
+      );
+      expect(String(logoutError)).toContain(`Cannot change settings while ${configPath.replaceAll('\\', '/')} is invalid`);
+      expect(await readFile(configPath, 'utf8')).toBe(text);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('keeps a section another writer changed while signing out', async () => {
+    await writeFile(configPath, [...managedProvider, ...gateway].join('\n'), 'utf8');
+    client = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
+    const config = () => client!.engineAccessor.get(IConfigService);
+    const store = engineAuthConfigStore(configPath, config);
+    try {
+      const shape = await store.read();
+      await config().replace('defaultModel', 'gateway-model');
+      applyManagedKimiCodeLogoutConfig(shape);
+      await store.write(shape);
+
+      expect(parseToml(await readFile(configPath, 'utf8'))).toEqual({
+        default_model: 'gateway-model',
+        providers: { gateway: { type: 'openai', base_url: 'https://gateway.example.test/v1' } },
+        models: { 'gateway-model': { provider: 'gateway', model: 'gateway-model' } },
+      });
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('refuses to write a config key it does not manage', async () => {
+    const text = managedProvider.join('\n');
+    await writeFile(configPath, text, 'utf8');
+    client = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
+    const store = engineAuthConfigStore(configPath, () => client!.engineAccessor.get(IConfigService));
+    try {
+      const shape = await store.read();
+      shape['hooks'] = [];
+
+      const writeError: unknown = await (async () => store.write(shape))().then(
+        () => undefined,
+        (caught: unknown) => caught,
+      );
+      expect(String(writeError)).toContain('hooks');
+      expect(await readFile(configPath, 'utf8')).toBe(text);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('keeps the comments of a fresh config.toml when signing in', async () => {
+    await ensureConfigFile(configPath);
+    const header = await readFile(configPath, 'utf8');
+    await seedToken(KIMI_CODE_OAUTH_KEY);
+    stubManagedModels();
+    client = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
+    try {
+      await client.auth.login();
+
+      const text = await readFile(configPath, 'utf8');
+      expect(text.startsWith(header)).toBe(true);
+      expect(parseToml(text)).toMatchObject({ default_model: 'kimi-code/kimi-for-coding' });
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('signs in again when config.toml has entries only the engine accepts', async () => {
+    await writeFile(
+      configPath,
+      [...managedProvider, ...gateway].join('\n'),
+      'utf8',
+    );
+    await seedToken(oauthKey);
+    stubManagedModels();
+    client = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
+    try {
+      await expect(client.auth.login()).resolves.toMatchObject({
+        ok: true,
+        defaultModel: 'kimi-code/kimi-for-coding',
+      });
+
+      const config = parseToml(await readFile(configPath, 'utf8'));
+      expect(config).toMatchObject({
+        default_model: 'kimi-code/kimi-for-coding',
+        providers: {
+          [KIMI_CODE_PROVIDER_NAME]: { type: 'kimi', base_url: managedBaseUrl },
+          gateway: { type: 'openai', base_url: 'https://gateway.example.test/v1' },
+        },
+        models: {
+          'kimi-code/kimi-for-coding': { provider: KIMI_CODE_PROVIDER_NAME, max_context_size: 262144 },
+          'gateway-model': { provider: 'gateway', model: 'gateway-model' },
+        },
+      });
+      expect(config['models']).not.toHaveProperty(['gateway-model', 'max_context_size']);
+    } finally {
+      await client.close();
+    }
   });
 });
