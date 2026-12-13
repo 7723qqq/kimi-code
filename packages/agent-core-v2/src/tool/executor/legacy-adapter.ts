@@ -45,6 +45,7 @@ export type LegacyToolAgentContext = Omit<
 export type LegacyToolPreparation =
   | {
       readonly kind: 'execute';
+      readonly tool?: LegacyExecutableTool<never>;
       readonly execution: RunnableToolExecution;
       readonly accesses?: ToolAccesses;
       readonly display?: ToolInputDisplay;
@@ -61,6 +62,7 @@ export type LegacyToolPreparation =
     }
   | {
       readonly kind: 'synthetic';
+      readonly tool?: LegacyExecutableTool<never>;
       result: ExecutableToolResult;
       readonly durationMs: 0;
     };
@@ -118,7 +120,7 @@ export class LegacyExecutableToolAdapter<Input = unknown>
       );
       return {
         type: 'synthetic',
-        prepared: { kind: 'synthetic', result, durationMs: 0 },
+        prepared: { kind: 'synthetic', tool: this.legacy, result, durationMs: 0 },
         result: { ...legacyResult(result, this.name), durationMs: 0 },
       };
     }
@@ -126,6 +128,7 @@ export class LegacyExecutableToolAdapter<Input = unknown>
       type: 'execute',
       prepared: {
         kind: 'execute',
+        tool: this.legacy,
         execution,
         accesses: execution.accesses,
         display: execution.display,
