@@ -39,10 +39,17 @@ import {
 function isAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
-    return true;
   } catch {
     return false;
   }
+  if (process.platform !== 'win32') return true;
+  const probe = Bun.spawnSync({
+    cmd: ['tasklist', '/FI', `PID eq ${pid}`, '/NH'],
+    stdin: 'ignore',
+    stdout: 'pipe',
+    stderr: 'ignore',
+  });
+  return probe.stdout.toString().includes(String(pid));
 }
 
 async function waitForDeath(pid: number, timeoutMs = 8_000): Promise<void> {
@@ -544,7 +551,7 @@ describe('shutdown of a process that is still starting', () => {
       releaseSpawn!();
       await expect(starting).rejects.toThrow(/shutting down/);
       await terminating;
-      await waitForDeath(pid, 2_000);
+      await waitForDeath(pid);
     } finally {
       if (isAlive(pid)) await child.kill('SIGKILL');
       await child.dispose();
