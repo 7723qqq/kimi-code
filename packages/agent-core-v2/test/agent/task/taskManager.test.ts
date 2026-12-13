@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, jest } from 'bun:test';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { PassThrough, Readable } from 'node:stream';
 import type { Writable } from 'node:stream';
@@ -39,7 +40,7 @@ async function removeSessionDir(dir: string): Promise<void> {
   while (sessionDirContexts.length > 0) {
     await sessionDirContexts.pop()?.dispose();
   }
-  await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  await removeDirectory(dir);
 }
 
 async function createAgentTaskService(

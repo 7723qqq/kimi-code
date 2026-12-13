@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 import { jest } from 'bun:test';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 
 import { join } from 'pathe';
@@ -647,7 +648,7 @@ describe('ToolManager SkillTool workspace refresh', () => {
       try {
         await ctx.dispose();
       } finally {
-        await rm(tmp, { recursive: true, force: true, maxRetries: 3, retryDelay: 10 });
+        await removeDirectory(tmp);
       }
     }
   });

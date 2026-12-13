@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createConnection, createServer, type Socket } from 'node:net';
@@ -393,7 +394,7 @@ describe.skipIf(binary === undefined)('openSuperAgentDaemon', () => {
         expect(gone).toBe(true);
       } finally {
         for (const handle of handles) await handle.close().catch(() => undefined);
-        rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+        await removeDirectory(dir);
       }
     },
     60_000,
@@ -428,7 +429,7 @@ describe.skipIf(binary === undefined)('openSuperAgentDaemon', () => {
         for (let attempt = 0; attempt < 60 && (await reachable(endpoint)); attempt += 1) {
           await pause(250);
         }
-        rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+        await removeDirectory(dir);
       }
     },
     60_000,

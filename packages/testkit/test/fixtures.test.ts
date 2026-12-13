@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { request as httpRequest } from 'node:http';
 import { existsSync, realpathSync } from 'node:fs';
@@ -19,7 +19,7 @@ import { describe, expect, it } from 'bun:test';
 import { TestkitError, WaitTimeoutError } from '#/errors';
 import { kimiConfigToml, mergeKimiConfig } from '#/fixtures/config';
 import { isolateProcessEnv, TEST_ENV_DEFAULTS, testEnv, UNIT_TEST_SWITCHES } from '#/fixtures/env';
-import { createTestHome, productRecords, PRODUCT_RECORD_MAX_BYTES, shortPathOf, UNUSUAL_PATH_PART } from '#/fixtures/home';
+import { createTestHome, productRecords, PRODUCT_RECORD_MAX_BYTES, removeDirectory, shortPathOf, UNUSUAL_PATH_PART, type TestHome } from '#/fixtures/home';
 import { fakeMcpServer, readMcpCalls, readMcpStarts, writeMcpConfig, type McpServerEntry } from '#/fixtures/mcp';
 import { startFakeMcpHttpServer } from '#/fixtures/mcp-http';
 import { BROKEN_DATA_URLS, dataUrl, mp4Header, ONE_PIXEL_PNG_BASE64, solidPng } from '#/fixtures/media';
@@ -255,6 +255,92 @@ describe('createTestHome', () => {
       await home.remove();
     }
   });
+});
+
+const CAN_HOLD_A_PATH = process.platform === 'darwin' || process.platform === 'win32';
+
+interface HeldPath {
+  readonly path: string;
+  release(): Promise<void>;
+}
+
+async function holdPathDeepIn(home: TestHome): Promise<HeldPath> {
+  const deep = join(home.home, 'AppData', 'Local', 'Vendor', 'User Data', 'Default', 'Cache');
+  await mkdir(deep, { recursive: true });
+  let released = false;
+  if (process.platform === 'win32') {
+    const holder = spawn(process.execPath, ['-e', "console.log('ready'); setInterval(() => {}, 60_000);"], { cwd: deep });
+    await new Promise<void>((resolve, reject) => {
+      holder.stdout?.on('data', (chunk: Buffer) => {
+        if (chunk.toString().includes('ready')) resolve();
+      });
+      holder.once('error', reject);
+    });
+    return {
+      path: deep,
+      release: async () => {
+        if (!released) {
+          holder.kill();
+          released = true;
+        }
+      },
+    };
+  }
+  const locked = join(deep, 'data_0');
+  await writeFile(locked, 'x');
+  execFileSync('chflags', ['uchg', locked]);
+  return {
+    path: locked,
+    release: async () => {
+      if (!released && existsSync(locked)) execFileSync('chflags', ['nouchg', locked]);
+      released = true;
+    },
+  };
+}
+
+describe('removeDirectory', () => {
+  it.skipIf(!CAN_HOLD_A_PATH)('gives up within seconds and names the path when something deep in the directory stays held', async () => {
+    const home = await createTestHome('testkit-remove');
+    const held = await holdPathDeepIn(home);
+    try {
+      const error: unknown = await removeDirectory(home.root).then(
+        () => undefined,
+        (caught: unknown) => caught,
+      );
+      expect(String(error)).toContain(home.root);
+    } finally {
+      await held.release();
+      await home.remove();
+    }
+  }, 20_000);
+
+  it.skipIf(!CAN_HOLD_A_PATH)('retries after failing on a held path and removes the directory once the path is released', async () => {
+    const home = await createTestHome('testkit-remove');
+    const held = await holdPathDeepIn(home);
+    const removal = removeDirectory(home.root);
+    try {
+      let settled = false;
+      void removal.then(
+        () => {
+          settled = true;
+        },
+        () => {
+          settled = true;
+        },
+      );
+      for (let i = 0; i < 60 && !settled; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(settled).toBe(false);
+      expect(existsSync(held.path)).toBe(true);
+      await held.release();
+      await removal;
+      expect(existsSync(home.root)).toBe(false);
+    } finally {
+      await held.release();
+      await home.remove();
+    }
+  }, 20_000);
 });
 
 describe('media fixtures', () => {

@@ -5,7 +5,8 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
+import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -276,7 +277,7 @@ async function makeRegistryHarness(initial: KimiConfig) {
 afterEach(async () => {
   for (const harness of registryHarnesses.splice(0)) {
     await harness.close();
-    await rm(harness.homeDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 });
+    await removeDirectory(harness.homeDir);
   }
   resetModelsDevUpstreamForTest();
   globalThis.fetch = originalFetch;
