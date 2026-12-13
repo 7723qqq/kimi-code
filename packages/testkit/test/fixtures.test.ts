@@ -19,7 +19,8 @@ import { describe, expect, it } from 'bun:test';
 import { TestkitError, WaitTimeoutError } from '#/errors';
 import { kimiConfigToml, mergeKimiConfig } from '#/fixtures/config';
 import { isolateProcessEnv, TEST_ENV_DEFAULTS, testEnv, UNIT_TEST_SWITCHES } from '#/fixtures/env';
-import { createTestHome, productRecords, PRODUCT_RECORD_MAX_BYTES, removeDirectory, shortPathOf, UNUSUAL_PATH_PART, type TestHome } from '#/fixtures/home';
+import { createGitRepository, gitOutput } from '#/fixtures/git';
+import { createTestHome, osHomeEnv, productRecords, PRODUCT_RECORD_MAX_BYTES, removeDirectory, shortPathOf, UNUSUAL_PATH_PART, type TestHome } from '#/fixtures/home';
 import { fakeMcpServer, readMcpCalls, readMcpStarts, writeMcpConfig, type McpServerEntry } from '#/fixtures/mcp';
 import { startFakeMcpHttpServer } from '#/fixtures/mcp-http';
 import { BROKEN_DATA_URLS, dataUrl, mp4Header, ONE_PIXEL_PNG_BASE64, solidPng } from '#/fixtures/media';
@@ -89,6 +90,63 @@ describe('testEnv', () => {
     });
     for (const name of switches) expect(productDefaults).not.toHaveProperty(name);
     expect(productDefaults['KIMI_DISABLE_TELEMETRY']).toBe('1');
+  });
+
+  it('drops inherited git variables and points git at the testkit configuration only', async () => {
+    const env = testEnv({
+      base: {
+        PATH: '/usr/bin',
+        GIT_DIR: '/work/repo/.git',
+        GIT_WORK_TREE: '/work/repo',
+        GIT_INDEX_FILE: '/work/repo/.git/index',
+        GIT_CONFIG_GLOBAL: '/home/dev/.gitconfig',
+        GIT_CONFIG_COUNT: '1',
+        GIT_CONFIG_KEY_0: 'commit.gpgsign',
+        GIT_CONFIG_VALUE_0: 'true',
+        GIT_CONFIG_PARAMETERS: "'commit.gpgsign'='true'",
+      },
+    });
+    expect(Object.keys(env).filter((name) => name.startsWith('GIT_')).toSorted()).toEqual(['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM']);
+    expect(env['GIT_CONFIG_NOSYSTEM']).toBe('1');
+    expect(await readFile(env['GIT_CONFIG_GLOBAL']!, 'utf8')).toBe('[core]\n\texcludesFile = /dev/null\n\tattributesFile = /dev/null\n');
+  });
+
+  it('keeps the developer git configuration and the enclosing repository away from test repositories', async () => {
+    const home = await createTestHome('testkit-git-isolation');
+    try {
+      const outer = join(home.root, 'outer');
+      await createGitRepository(outer, { files: { 'outer.txt': 'outer\n' } });
+      const outerRefs = gitOutput(outer, 'for-each-ref', '--format=%(refname) %(objectname)');
+      const hooks = join(home.home, 'hooks');
+      await mkdir(hooks);
+      await writeFile(join(hooks, 'pre-commit'), '#!/bin/sh\nexit 1\n');
+      await chmod(join(hooks, 'pre-commit'), 0o755);
+      await writeFile(
+        join(home.home, '.gitconfig'),
+        `[commit]\n\tgpgsign = true\n[tag]\n\tgpgsign = true\n[gpg]\n\tprogram = ${join(home.root, 'missing-signer').replaceAll('\\', '/')}\n[core]\n\thooksPath = ${hooks.replaceAll('\\', '/')}\n`,
+      );
+      await mkdir(join(home.home, '.config', 'git'), { recursive: true });
+      await writeFile(join(home.home, '.config', 'git', 'ignore'), 'ignored.txt\n');
+      const env = testEnv({
+        base: { ...process.env, ...osHomeEnv(home.home), GIT_DIR: join(outer, '.git'), GIT_INDEX_FILE: join(outer, '.git', 'index') },
+      });
+      const repo = home.workspace;
+      const git = (...args: string[]): string =>
+        execFileSync('git', ['-c', 'user.name=Probe', '-c', 'user.email=probe@example.com', ...args], { cwd: repo, env, encoding: 'utf8' }).trimEnd();
+
+      git('init', '-q', '-b', 'main');
+      await writeFile(join(repo, 'ignored.txt'), 'probe\n');
+      expect(git('status', '--porcelain', '--untracked-files=all')).toBe('?? ignored.txt');
+      git('add', 'ignored.txt');
+      git('commit', '-q', '-m', 'first');
+      git('tag', 'v1');
+
+      expect(git('log', '--format=%s')).toBe('first');
+      expect(git('tag', '--list')).toBe('v1');
+      expect(gitOutput(outer, 'for-each-ref', '--format=%(refname) %(objectname)')).toBe(outerRefs);
+    } finally {
+      await home.remove();
+    }
   });
 
   it('isolates process.env and restores it exactly', () => {
