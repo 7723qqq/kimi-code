@@ -5,7 +5,7 @@ import type {
   AppGoalQueueMoveDirection,
   AppUpcomingGoal,
 } from '@moonshot-ai/app-core/api';
-import { getKimiWebApi } from '../client/deps';
+import { getKimiWebApi, t } from '../client/deps';
 import { clientPinia } from './pinia';
 import { getGoalHooks, goalErrorMessage, goalStore } from './goal';
 import { permissionsStore } from './permissions';
@@ -22,7 +22,7 @@ export const useGoalQueueStore = defineStore('kimi.goalQueue', () => {
   function reportFailure(operation: string, sessionId: string, err: unknown): void {
     getGoalHooks()?.pushOperationFailure(operation, err, {
       sessionId,
-      message: goalErrorMessage(err),
+      message: goalErrorMessage(t, err),
     });
   }
 

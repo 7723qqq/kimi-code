@@ -92,7 +92,7 @@ function enabledFor(name: string): boolean {
 
 function displayLabel(name: string): string {
   const key = defaultToolLabelKey(name);
-  return key === undefined ? toolLabel(name) : t(key);
+  return key === undefined ? toolLabel(t, name) : t(key);
 }
 
 function setEnabled(name: string, enabled: boolean): void {

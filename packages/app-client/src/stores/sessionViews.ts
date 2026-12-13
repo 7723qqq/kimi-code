@@ -16,6 +16,7 @@ import {
 import type { PinnedEntry, Session, WorkspaceGroup } from '@moonshot-ai/app-core/client/types';
 import { createSessionRowMemo, createWorkspaceGroupMemo } from '@moonshot-ai/app-core/client';
 import { useHostProfile } from '@moonshot-ai/app-core';
+import type { Translator } from '@moonshot-ai/app-core/contracts';
 import { t } from '../client/deps';
 import { clientPinia } from './pinia';
 import { approvalsStore } from './approvals';
@@ -25,7 +26,7 @@ import { promptStore } from './prompt';
 import { sessionsStore } from './sessions';
 import { SESSIONS_INITIAL_PAGE_SIZE, workspacesStore } from './workspaces';
 
-export function formatTime(iso: string): string {
+export function formatTime(t: Translator, iso: string): string {
   try {
     const d = new Date(iso);
     const now = Date.now();
@@ -175,6 +176,17 @@ export const useSessionViewsStore = defineStore('kimi.sessionViews', () => {
     );
   }
 
+  function toSessionBase(s: AppSession) {
+    return {
+      id: s.id,
+      title: s.title,
+      time: formatTime(t, s.updatedAt),
+      busy: isMainTurnActive(s.id, s.mainTurnActive),
+      pendingInteraction: s.pendingInteraction,
+      lastTurnReason: s.lastTurnReason,
+    };
+  }
+
   const forViewRows = createSessionRowMemo();
   const flatRows = createSessionRowMemo();
   const pinnedRows = createSessionRowMemo();
@@ -232,12 +244,7 @@ export const useSessionViewsStore = defineStore('kimi.sessionViews', () => {
           const workspaceId = workspaceIdForSession(s);
           const ws = workspaceById.get(workspaceId);
           return {
-            id: s.id,
-            title: s.title,
-            time: formatTime(s.updatedAt),
-            busy: isMainTurnActive(s.id, s.mainTurnActive),
-            pendingInteraction: s.pendingInteraction,
-            lastTurnReason: s.lastTurnReason,
+            ...toSessionBase(s),
             lastPrompt: s.lastPrompt,
             workspaceId,
             workspaceName: ws?.name,
@@ -282,12 +289,7 @@ export const useSessionViewsStore = defineStore('kimi.sessionViews', () => {
         const workspaceId = workspaceIdForSession(s);
         const ws = workspaceById.get(workspaceId);
         return {
-          id: s.id,
-          title: s.title,
-          time: formatTime(s.updatedAt),
-          busy: isMainTurnActive(s.id, s.mainTurnActive),
-          pendingInteraction: s.pendingInteraction,
-          lastTurnReason: s.lastTurnReason,
+          ...toSessionBase(s),
           lastPrompt: s.lastPrompt,
           updatedAt: s.updatedAt,
           workspaceId,
@@ -322,12 +324,7 @@ export const useSessionViewsStore = defineStore('kimi.sessionViews', () => {
         continue;
       }
       const view: Session = {
-        id: s.id,
-        title: s.title,
-        time: formatTime(s.updatedAt),
-        busy: isMainTurnActive(s.id, s.mainTurnActive),
-        pendingInteraction: s.pendingInteraction,
-        lastTurnReason: s.lastTurnReason,
+        ...toSessionBase(s),
         updatedAt: s.updatedAt,
       };
       const list = byId.get(wid) ?? [];
@@ -377,12 +374,7 @@ export const useSessionViewsStore = defineStore('kimi.sessionViews', () => {
         const workspaceId = workspaceIdForSession(s);
         const ws = workspaceById.get(workspaceId);
         return {
-          id: s.id,
-          title: s.title,
-          time: formatTime(s.updatedAt),
-          busy: isMainTurnActive(s.id, s.mainTurnActive),
-          pendingInteraction: s.pendingInteraction,
-          lastTurnReason: s.lastTurnReason,
+          ...toSessionBase(s),
           updatedAt: s.updatedAt,
           workspaceId,
           workspaceName: ws?.name,
@@ -466,7 +458,7 @@ export const useSessionViewsStore = defineStore('kimi.sessionViews', () => {
     const toRow = (s: AppSession, doneAt?: string): Session => ({
       id: s.id,
       title: s.title,
-      time: formatTime(doneAt ?? s.updatedAt),
+      time: formatTime(t, doneAt ?? s.updatedAt),
       busy: doneAt === undefined && isMainTurnActive(s.id, s.mainTurnActive),
       pendingInteraction: doneAt === undefined ? s.pendingInteraction : undefined,
       lastTurnReason: doneAt === undefined ? s.lastTurnReason : undefined,

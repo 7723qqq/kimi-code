@@ -77,7 +77,8 @@
       "test/worktreeManageDialogs.test.ts",
       "test/worktreesPanel.test.ts",
       "test/todoStaticGlyph.test.ts",
-      "test/highlightedCodeCopy.test.ts"
+      "test/highlightedCodeCopy.test.ts",
+      "test/toolCardState.test.ts"
     ]
   }
 }
