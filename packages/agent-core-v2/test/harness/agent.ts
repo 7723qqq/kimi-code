@@ -75,10 +75,10 @@ import { type EnvironmentDisclosureSnapshot } from '#/app/agentProfileCatalog/ag
 import { type LogContext } from '#/_base/log/log';
 import { ILogOptions } from '#/_base/log/logConfig';
 import { type AgentModelInstanceOf } from '#/agent/agentContext/agentSpace';
-import { type ApprovalRequest } from '#/agent/interaction/approval';
-import { type ApprovalResponse } from '#/agent/interaction/approval';
-import { type QuestionResult } from '#/agent/interaction/question';
-import { type QuestionRequest } from '#/agent/interaction/question';
+import { type ApprovalRequest } from '#/features/interaction/approval';
+import { type ApprovalResponse } from '#/features/interaction/approval';
+import { type QuestionResult } from '#/features/interaction/question';
+import { type QuestionRequest } from '#/features/interaction/question';
 import { TurnPrompt } from '#/agent/loop/turnOps';
 import { type LogLevel } from '#/_base/log/log';
 import { promptMetadataTextFromContentParts } from '#/agent/prompt/promptMetadataText';
@@ -132,7 +132,7 @@ import {
   DEFAULT_PROVIDER_SECTION,
   MODELS_SECTION,
   PROVIDERS_SECTION,
-} from '#/app/kosongConfig/configSection';
+} from '#/features/providerCatalog/config/configSection';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { summarizeSkill, type SkillCatalog } from '#/features/skill/catalog/types';
 import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
@@ -223,9 +223,9 @@ import { IModelCatalog, type Model } from '#/llm-adapter/model/catalog';
 import {
   IProviderCatalogService,
   ProviderCatalogService,
-} from '#/provider-catalog/providerCatalogService';
-import type { Model as ProviderModel } from '#/provider-catalog/model/catalog';
-import type { Protocol as ProviderProtocol } from '#/provider-catalog/protocol/protocol';
+} from '#/features/providerCatalog/catalog/providerCatalogService';
+import type { Model as ProviderModel } from '#/features/providerCatalog/catalog/model/catalog';
+import type { Protocol as ProviderProtocol } from '#/features/providerCatalog/catalog/protocol/protocol';
 import {
   withLegacyLlmRequester,
   withMockProvider,

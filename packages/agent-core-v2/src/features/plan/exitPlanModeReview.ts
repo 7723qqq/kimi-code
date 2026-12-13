@@ -1,5 +1,5 @@
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
-import { PlanReviewDecision, reviewDecisionFromLabel } from '#/agent/interaction/reviewDecisions';
+import { PlanReviewDecision, reviewDecisionFromLabel } from '#/features/interaction/reviewDecisions';
 import type { ApprovalResponse, PermissionPolicyResolution } from '#/agent/permissionPolicy/types';
 import type { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
 import type {

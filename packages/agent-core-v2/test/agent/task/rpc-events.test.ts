@@ -19,7 +19,7 @@ import {
   SubagentTask,
   type SubagentHandle,
 } from '#/agent/tools/agent/subagent-task';
-import { QuestionBackgroundTask } from '#/agent/tools/ask-user-question/question-background-task';
+import { QuestionBackgroundTask } from '#/features/interaction/tools/ask-user-question/question-background-task';
 import { ProcessTask } from '#/agent/tools/os/bash/process-task';
 import { TaskOutputTool } from '#/agent/tools/task/task-output/taskOutputTool';
 import { TaskStopTool } from '#/agent/tools/task/task-stop/taskStopTool';

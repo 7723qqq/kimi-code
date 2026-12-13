@@ -11,7 +11,7 @@ import { Error2 } from '#/_base/errors/errors';
 import { IConfigService } from '#/app/config/config';
 import { ConfigErrors } from '#/app/config/errors';
 import { IFlagService } from '#/app/flag/flag';
-import { DEFAULT_MODEL_SECTION } from '#/app/kosongConfig/configSection';
+import { DEFAULT_MODEL_SECTION } from '#/features/providerCatalog/config/configSection';
 import { LifecycleScope } from '#/app/scopes';
 import {
   createOAuthCredentialProvider,

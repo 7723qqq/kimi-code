@@ -16,21 +16,7 @@ import { Error2, ErrorCodes, isError2 } from '#/errors';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import type { IHostProcess } from '#/os/interface/hostProcess';
 
-import {
-  IWorktreeService,
-  type CopyIncludedFilesInput,
-  type CreateWorktreeInput,
-  type CreateWorktreeOptions,
-  type CreatedWorktree,
-  type InspectWorktreeRemovalInput,
-  type KimiWorktree,
-  type RemoveWorktreeInput,
-  type WorktreeCheckout,
-  type WorktreeCreateEvent,
-  type WorktreeListing,
-  type WorktreeLocation,
-  type WorktreeRemovalCheck,
-} from './worktree';
+import type { IWorktreeService, CopyIncludedFilesInput, CreateWorktreeInput, CreateWorktreeOptions, CreatedWorktree, InspectWorktreeRemovalInput, KimiWorktree, RemoveWorktreeInput, WorktreeCheckout, WorktreeCreateEvent, WorktreeListing, WorktreeLocation, WorktreeRemovalCheck } from './worktree';
 import { canonicalPath, resolveWorktreeCheckout, worktreesDirFor } from './worktreeCheckout';
 import { copyIncludedFiles } from './worktreeInclude';
 import { generateWorktreeName, normalizeWorktreeName } from './worktreeName';

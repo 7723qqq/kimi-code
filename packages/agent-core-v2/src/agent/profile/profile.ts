@@ -7,7 +7,7 @@ import type {
   EnvironmentDisclosureSnapshot,
 } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import type { ErrorCode } from '#/errors';
-import type { ModelCapability } from '#/provider-catalog/capability';
+import type { ModelCapability } from '#/features/providerCatalog/catalog/capability';
 import type { ConfigUpdate, ProfileBind, ProfileUpdatePlan, ToolsSetActiveTools } from './profileOps';
 import type { InitializedLlmRequestPart } from '@moonshot-ai/core/llm/requester';
 import type { LlmModelSpec } from '@moonshot-ai/core/llm/request';

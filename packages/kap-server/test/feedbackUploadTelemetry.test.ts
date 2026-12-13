@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { Error2, ErrorCodes } from '@moonshot-ai/agent-core-v2';
-import { UploadPartHttpError, UploadPartMissingEtagError, UploadPartTimeoutError } from '@moonshot-ai/agent-core-v2/app/auth/feedback/upload';
+import { UploadPartHttpError, UploadPartMissingEtagError, UploadPartTimeoutError } from '@moonshot-ai/agent-core-v2/features/feedback/upload';
 import { describe, expect, it, jest, mock } from 'bun:test';
 
 import { advanceTimersByTimeAsync } from './helpers/waitFor';

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
 
 import { waitForAssertion } from '#test/helpers/waitFor';
 import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
-import { IKosongConfigService } from '#/app/kosongConfig/kosongConfig';
+import { IKosongConfigService } from '#/features/providerCatalog/config/kosongConfig';
 import { stubManagedPolicyService } from '../../app/managedPolicy/stubs';
 
 import {
@@ -86,7 +86,7 @@ import {
 import {
   cancelInteractionsForTurn,
   detachInteractionAgent,
-} from '#/agent/interaction/interactionWiring';
+} from '#/features/interaction/interactionWiring';
 import { interactions } from '#/human/interaction/facade';
 import { ensureMainAgent } from '#/session/agentLifecycle/mainAgent';
 import { getOrRestoreAgent } from '#/session/agentLifecycle/getOrRestoreAgent';
@@ -121,7 +121,7 @@ import { TurnStarted } from '#/agent/loop/turnEvents';
 import { IAgentPluginService } from '#/agent/plugin/agentPlugin';
 import { ILogService } from '#/_base/log/log';
 import { IPluginService } from '#/app/plugin/plugin';
-import { IProviderDiscoveryService } from '#/app/kosongConfig/discovery';
+import { IProviderDiscoveryService } from '#/features/providerCatalog/config/discovery';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { BlobStoreService } from '#/persistence/backends/node-fs/blobStoreService';

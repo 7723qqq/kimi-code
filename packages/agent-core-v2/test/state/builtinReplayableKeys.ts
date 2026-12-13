@@ -4,7 +4,7 @@ import {
   fullCompactionKey,
   fullCompactionWireRangesKey,
 } from '#/agent/fullCompaction/compactionOps';
-import { interruptionReminderKey } from '#/agent/interruptionReminder/interruptionReminderOps';
+import { interruptionReminderKey } from '#/features/interruptionReminder/interruptionReminderOps';
 import { llmRequestTraceKey } from '#/agent/loop/llmRequestOps';
 import { turnKey } from '#/agent/loop/turnOps';
 import { toolSelectKey } from '#/features/toolSelect/toolSelectOps';

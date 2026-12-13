@@ -3,7 +3,7 @@ import { IAgentReminderService } from '#/features/reminder/reminderService';
 
 import { isToolSelectAnnouncementDisclosure, LOADABLE_TOOLS_VARIANT, RETRIEVED_TOOLS_VARIANT } from './dynamicTools';
 import { IAgentToolSelectService } from './toolSelect';
-import { IAgentToolSelectAnnouncementsService } from './toolSelectAnnouncements';
+import type { IAgentToolSelectAnnouncementsService } from './toolSelectAnnouncements';
 
 export class AgentToolSelectAnnouncementsService
   extends Service

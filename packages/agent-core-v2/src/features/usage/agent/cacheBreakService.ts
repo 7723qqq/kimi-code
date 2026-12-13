@@ -6,13 +6,7 @@ import type { CacheBreakDetectedEvent } from '#/app/telemetry/events';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import type { TokenUsage } from '#human/llm/usage';
 
-import {
-  IAgentCacheBreakService,
-  type CacheBreakCause,
-  type CacheBreakObservation,
-  type CacheBreakObserveInput,
-  type CacheBreakSnapshot,
-} from './cacheBreak';
+import type { IAgentCacheBreakService, CacheBreakCause, CacheBreakObservation, CacheBreakObserveInput, CacheBreakSnapshot } from './cacheBreak';
 
 const CACHE_BREAK_MIN_DROP_TOKENS = 2000;
 const CACHE_BREAK_DROP_RATIO = 0.95;

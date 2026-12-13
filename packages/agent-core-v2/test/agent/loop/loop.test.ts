@@ -20,7 +20,7 @@ import { agentContextOf } from '#/agent/scopeContext/scopeContext';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IEventBus } from '#/app/event/eventBus';
-import { ProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import { ProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 import { IPluginService } from '#/app/plugin/plugin';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IAgentGoalService } from '#/features/goal/goalService';

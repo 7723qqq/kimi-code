@@ -7,8 +7,8 @@ import {
   ModelsSectionSchema,
   modelsFromToml,
   modelsToToml,
-} from '#/app/kosongConfig/configSection';
-import { kimiModelEnvOverlay, ENV_MODEL_ALIAS_KEY } from '#/app/kosongConfig/envOverlay';
+} from '#/features/providerCatalog/config/configSection';
+import { kimiModelEnvOverlay, ENV_MODEL_ALIAS_KEY } from '#/features/providerCatalog/config/envOverlay';
 import { ErrorCodes, Error2 } from '#/errors';
 import { type ModelRecord } from '#/llm-adapter/model/model';
 import { effectiveModelConfig } from '#/llm-adapter/model/model-auth';

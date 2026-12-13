@@ -44,7 +44,7 @@ import {
 } from './glob';
 import globDescription from './glob.md?raw';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import { IOAuthService } from '#/app/auth/auth';
+import { IOAuthService } from '#/features/auth/auth';
 import { registerAgentToolService } from '#/agent/toolRegistry/toolContribution';
 
 const VCS_DIRECTORIES_TO_EXCLUDE = ['.git', '.svn', '.hg', '.bzr', '.jj', '.sl'] as const;

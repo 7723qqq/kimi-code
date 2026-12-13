@@ -17,7 +17,7 @@ import {
 } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
-import { IProviderDiscoveryService } from '#/app/kosongConfig/discovery';
+import { IProviderDiscoveryService } from '#/features/providerCatalog/config/discovery';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import { IModelCatalog, type Model } from '#/llm-adapter/model/catalog';

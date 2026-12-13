@@ -42,7 +42,7 @@ import { IEnvironmentService, type EnvironmentResolver } from '#/app/environment
 import { ISessionEventBus } from '#/app/event/eventBus';
 import { EventBusService } from '#/app/event/eventBusService';
 import { IFlagService } from '#/app/flag/flag';
-import { IProviderDiscoveryService } from '#/app/kosongConfig/discovery';
+import { IProviderDiscoveryService } from '#/features/providerCatalog/config/discovery';
 import { createMcpOAuthStore } from '#/app/mcpConfig/oauthStore';
 import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { IPluginService } from '#/app/plugin/plugin';

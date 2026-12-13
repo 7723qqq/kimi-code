@@ -32,17 +32,17 @@
 #   lsp                      src/features/lsp/configSection.ts
 #   mcp                      src/app/mcpConfig/configSection.ts
 #   mergeAllAvailableSkills  src/features/skill/catalog/configSection.ts
-#   modelCatalog             src/app/kosongConfig/configSection.ts
-#   modelOverrides           src/app/kosongConfig/configSection.ts
-#   models                   src/app/kosongConfig/configSection.ts
+#   modelCatalog             src/features/providerCatalog/config/configSection.ts
+#   modelOverrides           src/features/providerCatalog/config/configSection.ts
+#   models                   src/features/providerCatalog/config/configSection.ts
 #   operationLog             src/features/operationLog/configSection.ts
 #   permission               src/agent/permissionRules/configSection.ts
 #   promptOptimizer          src/features/promptOptimizer/configSection.ts
-#   providers                src/app/kosongConfig/configSection.ts
+#   providers                src/features/providerCatalog/config/configSection.ts
 #   read                     src/agent/tools/os/read/configSection.ts
 #   sandbox                  src/workspace/sandbox/sandbox.ts
 #   secondaryModel           src/session/subagent/configSection.ts
-#   services                 src/app/auth/configSection.ts
+#   services                 src/features/web/config/configSection.ts
 #   skills                   src/features/skill/catalog/configSection.ts
 #   spec.run                 src/features/spec/configSection.ts
 #   subagent                 src/session/subagent/configSection.ts
@@ -50,14 +50,14 @@
 #   superagent               src/features/superAgent/configSection.ts
 #   swarm                    src/features/swarm/configSection.ts
 #   task                     src/agent/task/configSection.ts
-#   thinking                 src/app/kosongConfig/configSection.ts
+#   thinking                 src/features/providerCatalog/config/configSection.ts
 #   tokenCounting            src/features/tokenCounting/agent/configSection.ts
 #   tools                    src/agent/toolPolicy/configSection.ts
 #   watch                    src/app/watch/configSection.ts
 #   workspace                src/project/projectTrust/configSection.ts
 #   (overlay) githubEnvOverlay  src/agent/tools/github/envOverlay.ts
-#   (overlay) servicesCredentialEnvOverlay  src/app/auth/configSection.ts
-#   (overlay) kimiModelEnvOverlay  src/app/kosongConfig/envOverlay.ts
+#   (overlay) kimiModelEnvOverlay  src/features/providerCatalog/config/envOverlay.ts
+#   (overlay) servicesCredentialEnvOverlay  src/features/web/config/configSection.ts
 
 # ##########################################################################
 # advisor
@@ -364,7 +364,7 @@ merge_all_available_skills = true
 
 # ##########################################################################
 # modelCatalog (config.toml: model_catalog)
-#   owner: src/app/kosongConfig/configSection.ts
+#   owner: src/features/providerCatalog/config/configSection.ts
 #   scope: core
 # ##########################################################################
 
@@ -374,7 +374,7 @@ merge_all_available_skills = true
 
 # ##########################################################################
 # modelOverrides (config.toml: model_overrides)
-#   owner: src/app/kosongConfig/configSection.ts
+#   owner: src/features/providerCatalog/config/configSection.ts
 #   scope: core
 # ##########################################################################
 
@@ -386,7 +386,7 @@ merge_all_available_skills = true
 
 # ##########################################################################
 # models
-#   owner: src/app/kosongConfig/configSection.ts
+#   owner: src/features/providerCatalog/config/configSection.ts
 #   scope: core
 #   hooks: custom fromToml · custom toToml
 # ##########################################################################
@@ -479,7 +479,7 @@ timeout_ms = 180000
 
 # ##########################################################################
 # providers
-#   owner: src/app/kosongConfig/configSection.ts
+#   owner: src/features/providerCatalog/config/configSection.ts
 #   scope: core
 #   hooks: custom fromToml · custom toToml · stripEnv
 #   env:
@@ -543,7 +543,7 @@ mode = "off"
 
 # ##########################################################################
 # services
-#   owner: src/app/auth/configSection.ts
+#   owner: src/features/web/config/configSection.ts
 #   scope: core
 #   hooks: custom fromToml · custom toToml · stripEnv
 #   env:
@@ -739,7 +739,7 @@ timeout_ms = 7200000
 
 # ##########################################################################
 # thinking
-#   owner: src/app/kosongConfig/configSection.ts
+#   owner: src/features/providerCatalog/config/configSection.ts
 #   scope: core
 #   hooks: stripEnv
 #   env:

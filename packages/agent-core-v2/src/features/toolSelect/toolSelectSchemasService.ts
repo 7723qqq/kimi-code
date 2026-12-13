@@ -3,7 +3,7 @@ import { IAgentReminderService } from '#/features/reminder/reminderService';
 
 import { DYNAMIC_TOOL_SCHEMA_VARIANT } from './dynamicTools';
 import { IAgentToolSelectService } from './toolSelect';
-import { IAgentToolSelectSchemasService } from './toolSelectSchemas';
+import type { IAgentToolSelectSchemasService } from './toolSelectSchemas';
 
 export class AgentToolSelectSchemasService
   extends Service

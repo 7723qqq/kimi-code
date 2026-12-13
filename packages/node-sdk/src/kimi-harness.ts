@@ -1,4 +1,4 @@
-import type { FeedbackSubmitInput } from '@moonshot-ai/agent-core-v2/app/auth/feedback';
+import type { FeedbackSubmitInput } from '@moonshot-ai/agent-core-v2/features/feedback/feedback';
 import type { ServicesAccessor } from '@moonshot-ai/agent-core-v2';
 
 import type { KimiAuthFacade } from '#/auth';

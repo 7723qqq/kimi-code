@@ -22,7 +22,7 @@ import {
   type GoalJudgePhaseUpdate,
   type JudgeVerdict,
 } from '#/agent/goal/judge/goalJudgeService';
-import { GoalPauseReason } from '#/agent/interaction/engineMessages';
+import { GoalPauseReason } from '#/features/interaction/engineMessages';
 import { LOOP_CONTROL_SECTION, type LoopControl } from '#/agent/loop/configSection';
 import { LoopErrors } from '#/agent/loop/errors';
 import {

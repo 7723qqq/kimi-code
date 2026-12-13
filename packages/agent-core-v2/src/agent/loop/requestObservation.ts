@@ -26,7 +26,7 @@ import {
   errorDiagnostics,
   isLlmErrorMessage,
   isRetryableGenerateError,
-} from '#/provider-catalog/errors';
+} from '#/features/providerCatalog/catalog/errors';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
 import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
@@ -44,7 +44,7 @@ import {
 } from './llmRequestOps';
 import type { AgentLLMRequestLogFields, AgentLLMRequestSource } from '#/features/usage/agent/usage';
 import type { LoopLlmRunObservation, LoopLlmRunObserver, LoopRequestRuntime } from '@moonshot-ai/core/loop/index';
-import { requestModelOf, type RequestModel } from '#/provider-catalog/requester';
+import { requestModelOf, type RequestModel } from '#/features/providerCatalog/catalog/requester';
 import {
   agentLLMRequestLogFields,
   requestSourceOf,

@@ -30,7 +30,7 @@ import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 
 import {
-  IAgentWorkdirMoveService,
+  type IAgentWorkdirMoveService,
   WORKDIR_MOVED_REMINDER_VARIANT,
   type PreparedWorkdirRelocation,
   type PrepareWorkdirRelocationInput,

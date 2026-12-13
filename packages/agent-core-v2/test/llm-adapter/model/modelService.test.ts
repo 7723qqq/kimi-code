@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 
-import { modelsFromToml, modelsToToml } from '#/app/kosongConfig/configSection';
+import { modelsFromToml, modelsToToml } from '#/features/providerCatalog/config/configSection';
 import { type ModelRecord } from '#/llm-adapter/model/model';
 import { ModelService } from '#/llm-adapter/model/model-service';
 

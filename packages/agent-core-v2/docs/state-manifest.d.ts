@@ -63,7 +63,7 @@
 //     fullCompaction.wireRanges                       src/agent/fullCompaction/compactionOps.ts
 //     helloWorld                                      src/features/helloWorld/helloWorldOps.ts
 //     helloWorldRun                                   src/features/helloWorld/helloWorldOps.ts
-//     interruptionReminder                            src/agent/interruptionReminder/interruptionReminderOps.ts
+//     interruptionReminder                            src/features/interruptionReminder/interruptionReminderOps.ts
 //     llm.requestTrace                                src/agent/loop/llmRequestOps.ts
 //     llmRequester.emittedThinkingEffortWarnings      src/agent/loop/requestObservation.ts
 //     llmRequester.lastConfigLogSignature             src/agent/loop/requestObservation.ts
@@ -1453,15 +1453,6 @@ export interface AgentStateSnapshot {
   'fullCompaction.consecutiveOverflowCompactions': number;
   'fullCompaction.lastCompactedTokenCount': number | null;
   'fullCompaction.observedMaxContextTokensByModel': Map<string, number>;
-  // src/agent/interruptionReminder/interruptionReminderOps.ts
-  // replayable · durable · undoable — folds: InterruptionCancellationRequested, InterruptionReminderRecorded
-  'interruptionReminder': /* InterruptionReminderState — packages/agent-core-v2/src/agent/interruptionReminder/interruptionReminderOps.ts */ {
-    readonly pending: /* InterruptionReminderPending — packages/agent-core-v2/src/agent/interruptionReminder/interruptionReminderOps.ts */ {
-      readonly turnId: number;
-      readonly ownerPromptId?: string;
-    } | undefined;
-    readonly consumedTurnIds: readonly number[];
-  };
   // src/agent/loop/llmRequestOps.ts
   // replayable · durable — folds: LlmToolsSnapshot, LlmRequest
   'llm.requestTrace': /* LlmRequestTraceState — packages/agent-core-v2/src/agent/loop/llmRequestOps.ts */ {
@@ -1785,7 +1776,7 @@ export interface AgentStateSnapshot {
   'toolDedupe.callKeyByCallId': Map<string, string>;
   'toolDedupe.consecutiveCount': number;
   'toolDedupe.consecutiveKey': string | null;
-  'toolDedupe.handoffPhase': /* HandoffPhase — packages/agent-core-v2/src/agent/toolDedupe/toolDedupeService.ts */ 'idle' | 'pending' | 'active' | 'done';
+  'toolDedupe.handoffPhase': /* HandoffPhase — packages/agent-core-v2/src/agent/toolDedupe/toolDedupeService.ts */ 'idle' | 'active' | 'pending' | 'done';
   'toolDedupe.originalCallIndex': Map<string, number>;
   'toolDedupe.stepCalls': string[];
   'toolDedupe.syntheticCallIds': Set<string>;
@@ -1838,6 +1829,15 @@ export interface AgentStateSnapshot {
     }[];
     readonly waivers: readonly (/* HelloWorldRunItemId — packages/agent-core-v2/src/features/helloWorld/agent/helloWorld.ts */ 'requirements-approved' | 'design-written' | 'tasks-complete' | 'tests-green' | 'review-done' | 'docs-updated' | 'changeset-ready')[];
   } | null;
+  // src/features/interruptionReminder/interruptionReminderOps.ts
+  // replayable · durable · undoable — folds: InterruptionCancellationRequested, InterruptionReminderRecorded
+  'interruptionReminder': /* InterruptionReminderState — packages/agent-core-v2/src/features/interruptionReminder/interruptionReminderOps.ts */ {
+    readonly pending: /* InterruptionReminderPending — packages/agent-core-v2/src/features/interruptionReminder/interruptionReminderOps.ts */ {
+      readonly turnId: number;
+      readonly ownerPromptId?: string;
+    } | undefined;
+    readonly consumedTurnIds: readonly number[];
+  };
   // src/features/plan/injection/planModeInjection.ts
   'plan.wasActive': boolean;
   // src/features/plan/planOps.ts

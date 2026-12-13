@@ -41,7 +41,7 @@ import {
   normalizeAgentProfile,
   type AgentProfile,
 } from '#/app/agentProfileCatalog/agentProfileCatalog';
-import { IWebSearchProviderService } from '#/app/auth/webSearch/webSearch';
+import { IWebSearchProviderService } from '#/features/web/app/webSearch/webSearch';
 import { IConfigService } from '#/app/config/config';
 import { Event2 } from '#/app/event/event2';
 import { IEventBus } from '#/app/event/eventBus';

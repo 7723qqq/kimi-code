@@ -62,7 +62,7 @@ import { AgentErrorEvent } from '#/agent/mcp/mcpEvents';
 import { TurnEnded, type TurnReplyModel } from './turnOps';
 import type { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
 import { ErrorCodes, Error2, isError2, toKimiErrorPayload } from '#/errors';
-import { ChatProviderError, errorFromLlmMessage } from '#/provider-catalog/errors';
+import { ChatProviderError, errorFromLlmMessage } from '#/features/providerCatalog/catalog/errors';
 import type {
   AfterStepContext,
   AfterStepTool,

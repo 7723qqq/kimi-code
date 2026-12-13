@@ -47,7 +47,7 @@ import {
 } from './dynamicTools';
 import { rankToolsByQuery, type ToolSearchHit } from './toolRetriever';
 import {
-  IAgentToolSelectService,
+  type IAgentToolSelectService,
   SELECT_TOOLS_TOOL_NAME,
   type LoadToolsResult,
   type ShapedToolEntry,

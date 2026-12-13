@@ -4,7 +4,7 @@ import { toInputJsonSchema } from '#/tool/input-schema';
 import { RepoMutations } from '#/tool/toolContract';
 import type { ToolExecution } from '#/tool/toolContract';
 
-import { ISelectToolsTool, SelectToolsInputSchema, type SelectToolsInput } from './select-tools';
+import { type ISelectToolsTool, SelectToolsInputSchema, type SelectToolsInput } from './select-tools';
 
 const DESCRIPTION =
   'Load deferred tools by exact names. Call available tools directly. ' +

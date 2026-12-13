@@ -14,12 +14,7 @@ import {
 import { annotateBundledSkillParts, isSkillActivationPart } from '#human/agent/origin';
 import type { ContentPart } from '#human/llm/message';
 
-import {
-  IAgentTitlePromptSource,
-  type TitleDigestExcerpt,
-  type TitleDigestTurn,
-  type TitleTurnExcerpt,
-} from './agentTitlePromptSource';
+import type { IAgentTitlePromptSource, TitleDigestExcerpt, TitleDigestTurn, TitleTurnExcerpt } from './agentTitlePromptSource';
 
 export class AgentTitlePromptSourceService implements IAgentTitlePromptSource {
   declare readonly _serviceBrand: undefined;

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { SESSION_HEADER } from '#/provider-catalog/session-header';
+import { SESSION_HEADER } from '#/features/providerCatalog/catalog/session-header';
 
 import { createTestAgent } from '../../harness';
 

@@ -6,7 +6,7 @@ import { abortable, abortError, createDeadlineAbortSignal, type DeadlineAbortSig
 import { IAgentLoopService, type LoopSnapshot } from '#/agent/loop/loop';
 import { turnKey } from '#/agent/loop/turnOps';
 import { IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';
-import { errorFromLlmMessage } from '#/provider-catalog/errors';
+import { errorFromLlmMessage } from '#/features/providerCatalog/catalog/errors';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IFlagService } from '#/app/flag/flag';
 import type { PredictionGeneratedEvent } from '#/app/telemetry/events';

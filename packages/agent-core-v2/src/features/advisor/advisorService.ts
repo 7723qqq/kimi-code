@@ -35,10 +35,10 @@ import {
   ChatProviderError,
   CONTEXT_OVERFLOW_ERROR_CODE,
   isAbortError,
-} from '#/provider-catalog/errors';
-import type { Model } from '#/provider-catalog/model/catalog';
-import { resolveMaxOutputTokens } from '#/provider-catalog/model/completion-budget';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+} from '#/features/providerCatalog/catalog/errors';
+import type { Model } from '#/features/providerCatalog/catalog/model/catalog';
+import { resolveMaxOutputTokens } from '#/features/providerCatalog/catalog/model/completion-budget';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionUsageService } from '#/features/usage/session/sessionUsage';

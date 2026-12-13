@@ -4,7 +4,7 @@ import { DisposableStore, toDisposable } from '#/_base/di/lifecycle';
 import { createServices } from '#/_base/di/test';
 import type { TestInstantiationService } from '#/_base/di/test';
 import { UserCancellationError } from '#/_base/utils/abort';
-import { type ApprovalRequest, type ApprovalResponse } from '#/agent/interaction/approval';
+import { type ApprovalRequest, type ApprovalResponse } from '#/features/interaction/approval';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import type { PermissionMode, PermissionPolicyResult } from '#/agent/permissionPolicy/types';
 import {

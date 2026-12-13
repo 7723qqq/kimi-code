@@ -51,7 +51,7 @@ import {
 } from '#/agent/task/configSection';
 import { applyPrintModeConfigDefaults } from '#/agent/task/printDefaults';
 import { normalizeAgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';
-import { IOAuthService } from '#/app/auth/auth';
+import { IOAuthService } from '#/features/auth/auth';
 import {
   SERVICES_SECTION,
   WEB_FETCH_API_KEY_ENV,
@@ -59,10 +59,10 @@ import {
   WEB_SEARCH_API_KEY_ENV,
   WEB_SEARCH_BASE_URL_ENV,
   type ServicesConfig,
-} from '#/app/auth/configSection';
-import { IAuthLegacyService } from '#/app/authLegacy/authLegacy';
+} from '#/features/web/config/configSection';
+import { IAuthLegacyService } from '#/features/auth/authLegacy';
 import '#/features/skill/catalog/configSection';
-import { AuthLegacyService } from '#/app/authLegacy/authLegacyService';
+import { AuthLegacyService } from '#/features/auth/authLegacyService';
 import '#/agent/permissionMode/configSection';
 import '#/agent/media/configSection';
 import '#/features/tokenCounting/agent/configSection';
@@ -71,7 +71,7 @@ import {
   MODELS_SECTION,
   PROVIDERS_SECTION,
   THINKING_SECTION,
-} from '#/app/kosongConfig/configSection';
+} from '#/features/providerCatalog/config/configSection';
 import '#/agent/loop/configSection';
 import {
   DEFAULT_REQUEST_BYTE_BUDGET_BYTES,
@@ -96,7 +96,7 @@ import {
   setUnexpectedErrorHandler,
   toErrorPayload,
 } from '#/errors';
-import '#/app/kosongConfig/envOverlay';
+import '#/features/providerCatalog/config/envOverlay';
 import {
   DEFAULT_SWARM_TIMEOUT_MS,
   resolveSwarmTimeoutMs,

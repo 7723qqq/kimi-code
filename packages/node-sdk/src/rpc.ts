@@ -5,7 +5,7 @@ import type {
   FeedbackAvailability,
   FeedbackSubmitInput,
   FeedbackSubmitResult,
-} from '@moonshot-ai/agent-core-v2/app/auth/feedback';
+} from '@moonshot-ai/agent-core-v2/features/feedback/feedback';
 import type {
   HelloWorldModeTrigger,
   HelloWorldRunItemId,

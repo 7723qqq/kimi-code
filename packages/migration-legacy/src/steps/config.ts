@@ -9,14 +9,14 @@ import {
   ProviderConfigSchema,
   modelsFromToml,
   providersFromToml,
-} from '@moonshot-ai/agent-core-v2/app/kosongConfig/configSection';
+} from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/configSection';
 import { HookDefSchema } from '@moonshot-ai/agent-core-v2/features/externalHooks/configSection';
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
 import '@moonshot-ai/agent-core-v2/agent/loop/configSection';
 import '@moonshot-ai/agent-core-v2/agent/task/configSection';
 import '@moonshot-ai/agent-core-v2/agent/permissionMode/configSection';
 import '@moonshot-ai/agent-core-v2/app/mcpConfig/configSection';
-import '@moonshot-ai/agent-core-v2/app/auth/configSection';
+import '@moonshot-ai/agent-core-v2/features/web/config/configSection';
 import '@moonshot-ai/agent-core-v2/features/skill/catalog/configSection';
 import '@moonshot-ai/agent-core-v2/persistence/configSection';
 import '@moonshot-ai/agent-core-v2/agent/media/configSection';

@@ -410,12 +410,6 @@ packages/agent-core-v2/test/integration/conversation/randomSequences/runner.ts
 apps/desktop/tests/main/browser/browser-agent-tool.test.ts
 apps/desktop/tests/main/browser/browser-dialog-reminder.test.ts
 
-# Upstream #6173 feature files whose tokens this fork registers directly
-# instead of via contributeService feature wrappers: debug ledger/graph
-# services and the host-request-headers adapter.
-packages/agent-core-v2/src/features/debug/debugFeature.ts
-packages/agent-core-v2/src/features/providerCatalog/providerCatalogFeature.ts
-
 # Upstream #5984 session token estimation helpers and baseline files that
 # this fork carries at human/llm/tokens.ts, llm-adapter/contract/tokens.ts,
 # test/_base/utils/tokens.test.ts, and Bun test infrastructure instead.

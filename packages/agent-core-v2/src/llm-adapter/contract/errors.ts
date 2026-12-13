@@ -1,1 +1,1 @@
-export * from '#/provider-catalog/errors';
+export * from '#/features/providerCatalog/catalog/errors';

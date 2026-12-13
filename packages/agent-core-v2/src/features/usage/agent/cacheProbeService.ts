@@ -11,9 +11,9 @@ import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
 
-import { cacheProbeUsage, IAgentCacheProbeService } from './cacheProbe';
+import { cacheProbeUsage, type IAgentCacheProbeService } from './cacheProbe';
 import { type UsageRecordedContext } from './usage';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 export class AgentCacheProbeService extends Service implements IAgentCacheProbeService {
   declare readonly _serviceBrand: undefined;

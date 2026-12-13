@@ -1,4 +1,4 @@
-import type { AuthSummary } from '@moonshot-ai/agent-core-v2/app/authLegacy/authLegacy';
+import type { AuthSummary } from '@moonshot-ai/agent-core-v2/features/auth/authLegacy';
 import type { FileMeta } from '@moonshot-ai/agent-core-v2/app/file/fileService';
 /**
  * `DaemonClient` — wire-level test client for the kimi-code server.

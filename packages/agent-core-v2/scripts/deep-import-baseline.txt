@@ -61,10 +61,10 @@ apps/kimi-inspect/src/App.tsx app/sessionIndex/sessionIndex
 apps/kimi-inspect/src/App.tsx workspace/sessionLifecycle/sessionLifecycle
 apps/kimi-inspect/src/channel/channels.ts _base/di/instantiation
 apps/kimi-inspect/src/components/BashParserView.tsx app/bashParser/bashParser
-apps/kimi-inspect/src/components/ChatView.tsx agent/interaction/question
+apps/kimi-inspect/src/components/ChatView.tsx features/interaction/question
 apps/kimi-inspect/src/components/ChatView.tsx agent/loop/loop
-apps/kimi-inspect/src/components/DiInspectionView.tsx debug/debugCascade
-apps/kimi-inspect/src/components/DiInspectionView.tsx debug/debugLedger
+apps/kimi-inspect/src/components/DiInspectionView.tsx features/debug/debugCascade
+apps/kimi-inspect/src/components/DiInspectionView.tsx features/debug/debugLedger
 apps/kimi-inspect/src/components/DiInspectionView.tsx features/debugEvents/debugEvents
 apps/kimi-inspect/src/components/FsSuggestView.tsx app/workspace/workspace
 apps/kimi-inspect/src/components/Inspector.tsx session/sessionMetadata/sessionMetadata
@@ -91,7 +91,7 @@ apps/kimi-inspect/src/panels.ts agent/permissionRules/permissionRules
 apps/kimi-inspect/src/panels.ts agent/profile/profile
 apps/kimi-inspect/src/panels.ts agent/task/task
 apps/kimi-inspect/src/panels.ts agent/toolRegistry/toolRegistry
-apps/kimi-inspect/src/panels.ts app/auth/auth
+apps/kimi-inspect/src/panels.ts features/auth/auth
 apps/kimi-inspect/src/panels.ts app/config/config
 apps/kimi-inspect/src/panels.ts app/flag/flag
 apps/kimi-inspect/src/panels.ts features/plan/plan
@@ -142,7 +142,7 @@ packages/kap-server/src/protocol/workspace.ts _base/utils/isoDateTime
 packages/kap-server/src/protocol/ws-agent.ts _base/utils/isoDateTime
 packages/kap-server/src/protocol/ws-control.ts _base/utils/isoDateTime
 packages/kap-server/src/protocol/ws-task.ts _base/utils/isoDateTime
-packages/kap-server/src/routes/auth.ts app/authLegacy/authLegacy
+packages/kap-server/src/routes/auth.ts features/auth/authLegacy
 packages/kap-server/src/routes/cron.ts features/cron/internal/cron-expr
 packages/kap-server/src/routes/environment.ts remote
 packages/kap-server/src/routes/fs.ts _base/event
@@ -152,10 +152,10 @@ packages/kap-server/src/routes/fs.ts runtime/runtimeRegistry
 packages/kap-server/src/routes/fs.ts workspace/workspaceFs/fs
 packages/kap-server/src/routes/fs.ts workspace/workspaceFs/fsService
 packages/kap-server/src/routes/fs.ts workspace/workspaceGit/workspaceGitService
-packages/kap-server/src/routes/modelCatalog.ts app/kosongConfig/configSection
-packages/kap-server/src/routes/modelCatalog.ts app/kosongConfig/discovery
+packages/kap-server/src/routes/modelCatalog.ts features/providerCatalog/config/configSection
+packages/kap-server/src/routes/modelCatalog.ts features/providerCatalog/config/discovery
 packages/kap-server/src/routes/modelCatalog.ts llm-adapter/model/catalog
-packages/kap-server/src/routes/oauth.ts app/auth/oauthProtocol
+packages/kap-server/src/routes/oauth.ts features/auth/oauthProtocol
 packages/kap-server/src/routes/prompts.ts agent/contextMemory/hookParts
 packages/kap-server/src/routes/prompts.ts human/agent/origin
 packages/kap-server/src/routes/registerApiV1Routes.ts _base/di/fiber
@@ -178,22 +178,22 @@ packages/kap-server/src/services/conversation/conversationFeed.ts agent/profile/
 packages/kap-server/src/services/conversation/conversationFold.ts agent/contextMemory/hookParts
 packages/kap-server/src/services/conversation/conversationFold.ts human/agent/errors
 packages/kap-server/src/services/conversation/conversationFold.ts human/agent/origin
-packages/kap-server/src/services/hosts/hostProviders.ts app/kosongConfig/configSection
+packages/kap-server/src/services/hosts/hostProviders.ts features/providerCatalog/config/configSection
 packages/kap-server/src/services/transcript/coreEventMap.ts agent/contextMemory/hookParts
 packages/kap-server/src/services/transcript/coreEventMap.ts human/agent/origin
 packages/kap-server/src/services/transcript/transcriptService.ts features/tower/protocol/index
 packages/kap-server/src/start.ts remote
 packages/kap-server/src/transport/ws/debug/wsConnectionDebug.ts human/xstateInspection
 packages/kap-server/src/transport/ws/v1/taskState.ts agent/task/types
-packages/kap-server/test/auth.test.ts app/authLegacy/authLegacy
+packages/kap-server/test/auth.test.ts features/auth/authLegacy
 packages/kap-server/test/environment.test.ts package
 packages/kap-server/test/fs.test.ts environment/fakeEnvironment
 packages/kap-server/test/fs.test.ts os/backends/host/hostFsService
 packages/kap-server/test/fs.test.ts runtime/fakeRuntime
 packages/kap-server/test/meta.test.ts app/feature/featureManager
 packages/kap-server/test/meta.test.ts features/featureRegistry
-packages/kap-server/test/modelCatalogCatalog.test.ts app/kosongConfig/modelsDevUpstream
-packages/kap-server/test/oauthUsage.test.ts app/auth/oauthProtocol
+packages/kap-server/test/modelCatalogCatalog.test.ts features/providerCatalog/config/modelsDevUpstream
+packages/kap-server/test/oauthUsage.test.ts features/auth/oauthProtocol
 packages/kap-server/test/prompts.test.ts agent/environmentBinding/environmentBindingOps
 packages/kap-server/test/prompts.test.ts environment/fakeEnvironment
 packages/kap-server/test/rpc.test.ts environment/fakeEnvironment
@@ -229,7 +229,7 @@ packages/klient/examples/kimi-select-tools.ts llm-adapter/model/model-requester-
 packages/klient/examples/kimi-select-tools.ts llm-adapter/protocol/protocol
 packages/klient/examples/kimi-select-tools.ts llm-adapter/protocol/protocolAdapterRegistry
 packages/klient/examples/kosong-config-stress.ts app/config/config
-packages/klient/examples/kosong-config-stress.ts app/kosongConfig/kosongConfig
+packages/klient/examples/kosong-config-stress.ts features/providerCatalog/config/kosongConfig
 packages/klient/examples/model-requester-boundary.ts _base/errors/errors
 packages/klient/examples/model-requester-boundary.ts app/config/config
 packages/klient/examples/model-requester-boundary.ts human/credentials/credentials
@@ -265,7 +265,7 @@ packages/klient/src/transports/memory/serviceRegistry.ts agent/profile/profile
 packages/klient/src/transports/memory/serviceRegistry.ts agent/runtimeBinding/runtimeBinding
 packages/klient/src/transports/memory/serviceRegistry.ts agent/shellCommand/shellCommand
 packages/klient/src/transports/memory/serviceRegistry.ts agent/task/task
-packages/klient/src/transports/memory/serviceRegistry.ts app/auth/auth
+packages/klient/src/transports/memory/serviceRegistry.ts features/auth/auth
 packages/klient/src/transports/memory/serviceRegistry.ts app/bootstrap/bootstrap
 packages/klient/src/transports/memory/serviceRegistry.ts app/capability/capability
 packages/klient/src/transports/memory/serviceRegistry.ts app/config/config
@@ -273,8 +273,8 @@ packages/klient/src/transports/memory/serviceRegistry.ts app/event/event
 packages/klient/src/transports/memory/serviceRegistry.ts app/file/fileService
 packages/klient/src/transports/memory/serviceRegistry.ts app/flag/flag
 packages/klient/src/transports/memory/serviceRegistry.ts app/hostFolderBrowser/hostFolderBrowser
-packages/klient/src/transports/memory/serviceRegistry.ts app/kosongConfig/discovery
-packages/klient/src/transports/memory/serviceRegistry.ts app/kosongConfig/modelsDevImport
+packages/klient/src/transports/memory/serviceRegistry.ts features/providerCatalog/config/discovery
+packages/klient/src/transports/memory/serviceRegistry.ts features/providerCatalog/config/modelsDevImport
 packages/klient/src/transports/memory/serviceRegistry.ts app/mcpManagement/mcpManagement
 packages/klient/src/transports/memory/serviceRegistry.ts app/plugin/plugin
 packages/klient/src/transports/memory/serviceRegistry.ts app/sessionIndex/sessionIndex
@@ -296,7 +296,7 @@ packages/klient/test/helpers/conformance.ts _base/di/service
 packages/klient/test/helpers/conformance.ts agent/command/commandContribution
 packages/klient/test/helpers/conformance.ts agent/contextMemory/contextMemory
 packages/klient/test/helpers/conformance.ts app/feature/featureManager
-packages/klient/test/helpers/conformance.ts app/kosongConfig/modelsDevUpstream
+packages/klient/test/helpers/conformance.ts features/providerCatalog/config/modelsDevUpstream
 packages/klient/test/helpers/conformance.ts app/sessionManager/sessionLookup
 packages/klient/test/helpers/conformance.ts session/agentLifecycle/agentLifecycle
 packages/klient/test/helpers/conformance.ts wire/wire
@@ -307,11 +307,11 @@ packages/migration-legacy/src/sessions/workdir-bucket.ts _base/utils/workdir-slu
 packages/migration-legacy/src/steps/config.ts agent/loop/configSection
 packages/migration-legacy/src/steps/config.ts agent/permissionMode/configSection
 packages/migration-legacy/src/steps/config.ts agent/task/configSection
-packages/migration-legacy/src/steps/config.ts app/auth/configSection
+packages/migration-legacy/src/steps/config.ts features/web/config/configSection
 packages/migration-legacy/src/steps/config.ts app/config/configSectionContributions
 packages/migration-legacy/src/steps/config.ts app/config/toml
 packages/migration-legacy/src/steps/config.ts app/flag/flag
-packages/migration-legacy/src/steps/config.ts app/kosongConfig/configSection
+packages/migration-legacy/src/steps/config.ts features/providerCatalog/config/configSection
 packages/migration-legacy/src/steps/config.ts app/mcpConfig/configSection
 packages/migration-legacy/src/steps/config.ts features/externalHooks/configSection
 packages/migration-legacy/src/steps/config.ts features/skill/catalog/configSection
@@ -350,7 +350,7 @@ packages/node-sdk/test/export-session.test.ts wire/migration/migration
 packages/node-sdk/test/mcp-config.test.ts mcpCore/oauth/store
 packages/node-sdk/test/sdk-rpc-client-v2.test.ts _base/execEnv/environmentProbe
 packages/node-sdk/test/sdk-rpc-client-v2.test.ts agent/tools/fileReadSource
-packages/node-sdk/test/sdk-rpc-client-v2.test.ts app/kosongConfig/modelsDevUpstream
+packages/node-sdk/test/sdk-rpc-client-v2.test.ts features/providerCatalog/config/modelsDevUpstream
 packages/node-sdk/test/sdk-rpc-client-v2.test.ts environment/fakeEnvironment
 packages/node-sdk/test/sdk-rpc-client-v2.test.ts features/tower/protocol/store
 packages/node-sdk/test/sdk-rpc-client-v2.test.ts mcpCore/oauth/service
@@ -358,7 +358,7 @@ packages/node-sdk/test/sdk-rpc-client-v2.test.ts remote
 packages/remote-control/src/manager.ts human/xstate2
 packages/kap-server/src/routes/sessions.ts agent/loop/history
 packages/kap-server/src/services/conversation/conversationFold.ts agent/loop/turnOps
-packages/kap-server/src/services/feedback/feedbackService.ts app/auth/feedback/upload
+packages/kap-server/src/services/feedback/feedbackService.ts features/feedback/upload
 packages/kap-server/test/context.test.ts agent/loop/history
 packages/kap-server/test/context.test.ts llm-adapter/contract/tokens
 packages/migration-legacy/test/resume.integration.test.ts _base/utils/workdir-slug
@@ -386,9 +386,9 @@ packages/acp-server/test/replay.test.ts agent/contextMemory/hookParts
 #   * node-sdk/src/config/toml.ts is the SDK's copy of the v1 config layer and
 #     reads the same narrow config modules as kap-server/src/routes/config.ts
 #     and apps/kimi-code/src/cli/v2/validate-config.ts.
-packages/kap-server/src/protocol/rest-oauth.ts app/auth/oauthProtocol
+packages/kap-server/src/protocol/rest-oauth.ts features/auth/oauthProtocol
 packages/kap-server/src/services/feedback/feedbackService.ts _base/utils/proxy
-packages/kap-server/test/feedbackUploadTelemetry.test.ts app/auth/feedback/upload
+packages/kap-server/test/feedbackUploadTelemetry.test.ts features/feedback/upload
 apps/desktop/src/main/server/feedback-proxy.ts _base/utils/proxy
 apps/desktop/tests/main/server/feedback-proxy.test.ts _base/utils/proxy
 packages/node-sdk/src/config/toml.ts app/config/toml

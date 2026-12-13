@@ -26,7 +26,7 @@ import { AppendLogStore } from '#/persistence/backends/node-fs/appendLogStore';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import type { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
-import type { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import type { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
 import { SessionUsageService } from '#/features/usage/session/sessionUsageService';
 import { IEventDispatcher } from '#/state/eventDispatcher';

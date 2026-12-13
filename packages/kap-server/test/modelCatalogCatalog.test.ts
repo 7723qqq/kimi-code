@@ -7,7 +7,7 @@ import { IConfigService } from '@moonshot-ai/agent-core-v2';
 import {
   resetModelsDevUpstreamForTest,
   setModelsDevUpstreamForTest,
-} from '@moonshot-ai/agent-core-v2/app/kosongConfig/modelsDevUpstream';
+} from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/modelsDevUpstream';
 import { parse as parseToml } from 'smol-toml';
 
 import { type RunningServer, startServer } from '../src/start';
