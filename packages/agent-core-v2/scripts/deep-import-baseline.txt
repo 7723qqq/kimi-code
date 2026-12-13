@@ -337,7 +337,7 @@ packages/node-sdk/src/runtime.ts app/bootstrap/home
 packages/node-sdk/src/runtime.ts app/plugin/nodeFallback
 packages/node-sdk/src/sdk-rpc-client-v2.ts _base/utils/workdir-slug
 packages/node-sdk/src/sdk-rpc-client-v2.ts app/mcpConfig/configLoader
-packages/node-sdk/src/sdk-rpc-client-v2.ts features/tower/tools/status/statusReader
+packages/node-sdk/src/sdk-rpc-client-v2.ts features/tower/sandbox/ops/statusReader
 packages/node-sdk/src/sdk-rpc-client-v2.ts mcpCore/connection-manager
 packages/node-sdk/src/sdk-rpc-client-v2.ts persistence/interface/appendLogStore
 packages/node-sdk/src/sdk-rpc-client-v2.ts remote

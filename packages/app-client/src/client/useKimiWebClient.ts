@@ -2303,7 +2303,7 @@ function modeAvailability(
 
 const planModeAvailable = computed(() => modeAvailability('ExitPlanMode', 'planModeAvailable'));
 const swarmModeAvailable = computed(() => modeAvailability('AgentSwarm', 'swarmModeAvailable'));
-const towerModeAvailable = computed(() => modeAvailability('TowerInit', 'towerModeAvailable'));
+const towerModeAvailable = computed(() => modeAvailability('TowerExec', 'towerModeAvailable'));
 const goalModeAvailable = computed(() => modeAvailability('UpdateGoal', 'goalModeAvailable'));
 
 function clearDangerousBypassAuth(): void {

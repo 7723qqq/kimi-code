@@ -233,6 +233,7 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
     const toolName = call.name;
     const tool = this.registry.resolve(toolName);
     if (tool === undefined) {
+      if (this.executor.list().some((entry) => entry.name === toolName)) return undefined;
       return this.missingToolDescriber?.(toolName) ?? `Tool "${toolName}" not found`;
     }
     const source = this.registry.list().find((info) => info.name === toolName)?.source ?? 'builtin';

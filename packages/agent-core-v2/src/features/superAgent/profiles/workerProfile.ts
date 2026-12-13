@@ -54,18 +54,7 @@ export const SUPERAGENT_WORKER_EXCLUDED_TOOLS = [
   'CronCreate',
   'CronDelete',
   'CronList',
-  'TowerInit',
-  'TowerPlan',
-  'TowerSpawn',
-  'TowerMerge',
-  'TowerRebase',
-  'TowerTeardown',
-  'TowerSend',
-  'TowerInbox',
-  'TowerFinding',
-  'TowerReview',
-  'TowerMission',
-  'TowerStatus',
+  'TowerExec',
 ] as const;
 
 const WORKER_ROLE = [

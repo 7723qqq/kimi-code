@@ -8,8 +8,8 @@ pathIgnorePatterns = [
   # case, 198 cases: 214 s. The heavy job runs it with KIMI_TEST_HEAVY=1.
   "test/features/tower/store.test.ts",
   "test/features/tower/towerService.test.ts",
-  "test/features/tower/tools/spawnTool.test.ts",
-  "test/features/tower/tools/towerTools.test.ts",
+  "test/features/tower/sandbox/spawnOp.test.ts",
+  "test/features/tower/sandbox/ops.test.ts",
   "test/app/git/gitService.test.ts",
   "test/features/operationLog/operationProjection.test.ts",
   "test/features/operationLog/operationService.test.ts",

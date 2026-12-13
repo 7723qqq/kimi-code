@@ -3275,7 +3275,7 @@ key = "${titleOAuthRef.key}"
       );
       expect(body).toContain('Roster:\n  (none)');
       expect(body).toContain('Review gate:\n  M1 feat/build-engine — BLOCKED: not-completed');
-      expect(body).toContain('Inbox: 0 message(s)');
+      expect(body).toContain('Inbox: 0 unread / 0 total message(s)');
       expect(body).toContain('Concurrency: budget: ');
       expect(body).toContain('Recent activity:');
       expect(body).toContain(' tower init');

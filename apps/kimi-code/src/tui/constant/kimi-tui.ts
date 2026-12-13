@@ -36,7 +36,7 @@ export function getWorkspaceDirsUnavailableNotice(error: string): string {
   return t('tui.chrome.hints.workspaceDirsUnavailable', { error });
 }
 export const TOWER_TEARDOWN_PROMPT =
-  'Tear down the tower: call TowerTeardown and report what it did. It refuses to destroy dirty worktrees unless forced.';
+  'Tear down the tower: call tower.teardown() via TowerExec and report what it did. It refuses to destroy dirty worktrees unless forced.';
 export const EXIT_CONFIRM_WINDOW_MS = 1500;
 export const UNDO_LIMIT_STATUS_TURN_ID = 'undo-limit-status';
 export const MAX_AUTO_TITLE_ATTEMPTS = 3;

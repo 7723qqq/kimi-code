@@ -102,32 +102,13 @@ describe('TowerFeature — experimental flag gating', () => {
     }
     const agent = host.child(LifecycleScope.Agent, 'agent-1');
     const records = collectionViewOf(agent, AgentToolContribution).items;
-    expect(records.map((record) => record.options.name).toSorted()).toEqual(
-      [
-        'TowerComplete',
-        'TowerFinding',
-        'TowerInbox',
-        'TowerMission',
-        'TowerReview',
-        'TowerSend',
-        'TowerStatus',
-      ].toSorted(),
-    );
+    expect(records.map((record) => record.options.name).toSorted()).toEqual(['TowerExec']);
     expect(
       records
         .filter((record) => record.options.when !== undefined)
         .map((record) => record.options.name)
         .toSorted(),
-    ).toEqual(
-      [
-        'TowerFinding',
-        'TowerInbox',
-        'TowerMission',
-        'TowerReview',
-        'TowerSend',
-        'TowerStatus',
-      ].toSorted(),
-    );
+    ).toEqual(['TowerExec']);
     host.dispose();
   });
 
@@ -204,7 +185,9 @@ describe('TowerFeature — config-sourced flag assembly', () => {
         ),
     ).toHaveLength(1);
     const agent = host.child(LifecycleScope.Agent, 'agent-1');
-    expect(collectionViewOf(agent, AgentToolContribution).items).toHaveLength(7);
+    const records = collectionViewOf(agent, AgentToolContribution).items;
+    expect(records.map((record) => record.options.name)).toEqual(['TowerExec']);
+    expect(collectionViewOf(agent, AgentToolContribution).items).toHaveLength(1);
     host.dispose();
   });
 

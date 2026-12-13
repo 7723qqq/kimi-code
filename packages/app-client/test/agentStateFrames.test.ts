@@ -203,7 +203,7 @@ describe('agent state frames', () => {
 
     configStore().config = {
       ...configStore().config!,
-      tools: { disabled: ['ExitPlanMode', 'AgentSwarm', 'TowerSpawn', 'UpdateGoal'] },
+      tools: { disabled: ['ExitPlanMode', 'AgentSwarm', 'TowerExec', 'UpdateGoal'] },
     };
     expect(client.planModeAvailable.value).toBe(true);
     expect(client.swarmModeAvailable.value).toBe(true);
@@ -266,7 +266,7 @@ describe('agent state frames', () => {
 
     configStore().config = {
       ...configStore().config!,
-      tools: { disabled: ['ExitPlanMode', 'TowerSpawn'] },
+      tools: { disabled: ['ExitPlanMode', 'TowerExec'] },
     };
     expect(client.planModeAvailable.value).toBe(false);
     expect(client.swarmModeAvailable.value).toBe(true);

@@ -5,7 +5,6 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'bun:test';
 
 import type { ContextMessage } from '#/agent/contextMemory/types';
-import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { McpConnectionManager } from '#/mcpCore/connection-manager';
@@ -43,7 +42,7 @@ interface LlmCall {
   readonly history: readonly ContextMessage[];
 }
 
-interface DeferredToolsAgent {
+interface TowerAgent {
   readonly ctx: TestAgentContext;
   readonly cwd: string;
 }
@@ -66,17 +65,6 @@ function historyText(call: LlmCall): string {
     .join('\n');
 }
 
-function announcementNames(call: LlmCall, kind: 'added' | 'removed'): string[] {
-  const block = new RegExp(`<tools_${kind}>\\n([\\s\\S]*?)\\n</tools_${kind}>`).exec(
-    historyText(call),
-  )?.[1];
-  return block === undefined ? [] : block.split('\n').toSorted();
-}
-
-function schemaToolNames(call: LlmCall): string[] {
-  return call.history.flatMap((message) => (message.tools ?? []).map((tool) => tool.name));
-}
-
 function toolResultText(call: LlmCall, callId: string): string {
   const message = call.history.find(
     (entry) => entry.toolCallId === callId && entry.content.some((part) => part.type === 'text'),
@@ -85,17 +73,13 @@ function toolResultText(call: LlmCall, callId: string): string {
   return message!.content.map((part) => (part.type === 'text' ? part.text : '')).join('\n');
 }
 
-function selectToolsCall(id: string, names: readonly string[]) {
+function execCall(id: string, code: string) {
   return {
     type: 'function' as const,
     id,
-    name: 'select_tools',
-    arguments: JSON.stringify({ names }),
+    name: 'TowerExec',
+    arguments: JSON.stringify({ code }),
   };
-}
-
-function functionCall(id: string, name: string) {
-  return { type: 'function' as const, id, name, arguments: '{}' };
 }
 
 async function withTowerAgent(
@@ -103,9 +87,9 @@ async function withTowerAgent(
     readonly capabilities: typeof DYNAMIC_CAPABILITIES | typeof STATIC_CAPABILITIES;
     readonly enterBeforeLoopStart?: boolean;
   },
-  body: (agent: DeferredToolsAgent) => Promise<void>,
+  body: (agent: TowerAgent) => Promise<void>,
 ): Promise<void> {
-  const cwd = await mkdtemp(join(tmpdir(), 'tower-deferred-e2e-'));
+  const cwd = await mkdtemp(join(tmpdir(), 'tower-static-e2e-'));
   let ctx: TestAgentContext | undefined;
   try {
     ctx = createTestAgent(
@@ -136,13 +120,12 @@ async function withTowerAgent(
   }
 }
 
-describe('tower deferred tools end-to-end', () => {
-  it('session-start enter: a dynamically-loaded-tools model gets the tower tools as deferred loadables', async () => {
+describe('tower static tools end-to-end', () => {
+  it('session-start enter: a dynamically-loaded-tools model gets TowerExec inline without select_tools', async () => {
     await withTowerAgent(
       { capabilities: DYNAMIC_CAPABILITIES, enterBeforeLoopStart: true },
       async ({ ctx }) => {
-        ctx.mockNextResponse(selectToolsCall('call_select_1', ['TowerStatus']));
-        ctx.mockNextResponse(functionCall('call_status_1', 'TowerStatus'));
+        ctx.mockNextResponse(execCall('call_status_1', "console.log('tower-online');"));
         ctx.mockNextResponse({ type: 'text', text: 'done' });
         await ctx.rpc.prompt({ input: [{ type: 'text', text: 'check the tower' }] });
         await ctx.untilTurnEnd();
@@ -151,34 +134,24 @@ describe('tower deferred tools end-to-end', () => {
         expect(
           initial
             .filter((tool) => TOWER_MODE_TOOLS.includes(tool.name))
-            .map((tool) => tool.name)
-            .toSorted(),
-        ).toEqual([...SORTED_TOWER_MODE_TOOLS]);
-        expect(
-          initial
-            .filter((tool) => TOWER_MODE_TOOLS.includes(tool.name))
-            .every((tool) => tool.disclosure === 'deferred'),
+            .every((tool) => tool.disclosure === undefined),
         ).toBe(true);
 
         const calls = ctx.llmCalls as unknown as LlmCall[];
-        expect(calls).toHaveLength(3);
-        const [first, second, third] = calls;
-        expect(toolNames(first!)).toContain('select_tools');
-        expect(towerNamesIn(first!.tools)).toEqual([]);
-        const announced = announcementNames(first!, 'added');
-        for (const name of TOWER_MODE_TOOLS) expect(announced).toContain(name);
-
-        expect(schemaToolNames(second!)).toContain('TowerStatus');
-        expect(toolResultText(third!, 'call_status_1')).toContain('tower is not initialized');
+        expect(calls).toHaveLength(2);
+        const [first, second] = calls;
+        expect(towerNamesIn(first!.tools)).toEqual(['TowerExec']);
+        expect(historyText(first!)).not.toContain('<tools_added>');
+        expect(toolResultText(second!, 'call_status_1')).toContain('tower-online');
       },
     );
   });
 
-  it('session-start enter: a model without dynamic loading gets the tower tools inline and callable', async () => {
+  it('session-start enter: a model without dynamic loading gets TowerExec inline and callable', async () => {
     await withTowerAgent(
       { capabilities: STATIC_CAPABILITIES, enterBeforeLoopStart: true },
       async ({ ctx }) => {
-        ctx.mockNextResponse(functionCall('call_status_1', 'TowerStatus'));
+        ctx.mockNextResponse(execCall('call_status_1', 'return await tower.status();'));
         ctx.mockNextResponse({ type: 'text', text: 'done' });
         await ctx.rpc.prompt({ input: [{ type: 'text', text: 'check the tower' }] });
         await ctx.untilTurnEnd();
@@ -188,12 +161,12 @@ describe('tower deferred tools end-to-end', () => {
         const [first, second] = calls;
         expect(towerNamesIn(first!.tools)).toEqual([...SORTED_TOWER_MODE_TOOLS]);
         expect(toolNames(first!)).not.toContain('select_tools');
-        expect(toolResultText(second!, 'call_status_1')).toContain('tower is not initialized');
+        expect(toolResultText(second!, 'call_status_1')).toContain('"initialized": false');
       },
     );
   });
 
-  it('mid-session toggle: a dynamically-loaded-tools model gets delta announcements, loadable and stale-gated tools', async () => {
+  it('mid-session toggle: keeps TowerExec inline in request tools without <tools_added> or <tools_removed>', async () => {
     await withTowerAgent({ capabilities: DYNAMIC_CAPABILITIES }, async ({ ctx }) => {
       const tower = ctx.get(IAgentTowerService);
 
@@ -201,36 +174,74 @@ describe('tower deferred tools end-to-end', () => {
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'hello' }] });
       await ctx.untilTurnEnd();
       const before = (ctx.llmCalls as unknown as LlmCall[])[0]!;
-      expect(towerNamesIn(before.tools)).toEqual([]);
+      expect(toolNames(before)).toContain('TowerExec');
 
       await tower.enter();
 
-      ctx.mockNextResponse(selectToolsCall('call_select_1', ['TowerStatus']));
-      ctx.mockNextResponse(functionCall('call_status_1', 'TowerStatus'));
+      ctx.mockNextResponse(execCall('call_status_1', 'return await tower.status();'));
       ctx.mockNextResponse({ type: 'text', text: 'status reported' });
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'start tower work' }] });
       await ctx.untilTurnEnd();
 
-      const [addedWire, loadedWire, calledWire] = (
-        ctx.llmCalls as unknown as LlmCall[]
-      ).slice(1);
+      const [addedWire, calledWire] = (ctx.llmCalls as unknown as LlmCall[]).slice(1);
       expect(toolNames(addedWire!)).toEqual(toolNames(before));
-      expect(announcementNames(addedWire!, 'added')).toEqual([...SORTED_TOWER_MODE_TOOLS]);
-
-      expect(schemaToolNames(loadedWire!)).toContain('TowerStatus');
-      expect(toolResultText(calledWire!, 'call_status_1')).toContain('tower is not initialized');
+      expect(historyText(addedWire!)).not.toContain('<tools_added>');
+      expect(toolResultText(calledWire!, 'call_status_1')).toContain('"initialized": false');
 
       await tower.exit();
-      expect(ctx.get(IAgentToolRegistryService).resolve('TowerStatus')).toBeUndefined();
+      ctx.mockNextResponse(execCall('call_status_2', 'return await tower.status();'));
+      ctx.mockNextResponse({ type: 'text', text: 'understood' });
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'status again' }] });
+      await ctx.untilTurnEnd();
 
-      await tower.enter();
-      expect(towerNamesIn(ctx.get(IAgentToolRegistryService).list())).toEqual([
-        ...SORTED_TOWER_MODE_TOOLS,
-      ]);
+      const [removedWire, refusedWire] = (ctx.llmCalls as unknown as LlmCall[]).slice(3);
+      expect(toolNames(removedWire!)).toEqual(toolNames(before));
+      expect(historyText(removedWire!)).not.toContain('<tools_removed>');
+      expect(toolResultText(refusedWire!, 'call_status_2')).toContain('tower mode is not active');
     });
   });
 
-  it('mid-session toggle: a model without dynamic loading receives tower tools inline and removes them on exit', async () => {
+  it('model switch mid-tower: transitioning from static to dynamic keeps TowerExec inline and callable', async () => {
+    await withTowerAgent(
+      { capabilities: STATIC_CAPABILITIES, enterBeforeLoopStart: true },
+      async ({ ctx }) => {
+        const tower = ctx.get(IAgentTowerService);
+
+        ctx.mockNextResponse(execCall('call_1', "console.log('inline-before-toggle');"));
+        ctx.mockNextResponse({ type: 'text', text: 'ok' });
+        await ctx.rpc.prompt({ input: [{ type: 'text', text: 'check tower' }] });
+        await ctx.untilTurnEnd();
+        const beforeNames = toolNames((ctx.llmCalls as unknown as LlmCall[])[0]!);
+        expect(beforeNames).toContain('TowerExec');
+        expect(beforeNames).not.toContain('select_tools');
+
+        await tower.exit();
+        await tower.enter();
+        ctx.configure({
+          provider: { type: 'kimi', model: 'dynamic-after-switch' },
+          modelCapabilities: DYNAMIC_CAPABILITIES,
+        });
+
+        ctx.mockNextResponse(execCall('call_2', "console.log('inline-after-switch');"));
+        ctx.mockNextResponse({ type: 'text', text: 'ok' });
+        await ctx.rpc.prompt({ input: [{ type: 'text', text: 'continue tower work' }] });
+        await ctx.untilTurnEnd();
+
+        const [, resumedResult, afterSwitch, afterSwitchResult] =
+          ctx.llmCalls as unknown as LlmCall[];
+        for (const call of [resumedResult!, afterSwitch!, afterSwitchResult!]) {
+          expect(toolNames(call)).toContain('TowerExec');
+        }
+        expect(toolResultText(resumedResult!, 'call_1')).toContain('inline-before-toggle');
+        expect(toolResultText(afterSwitchResult!, 'call_2')).toContain('inline-after-switch');
+        expect(towerNamesIn(ctx.get(IAgentToolRegistryService).list())).toEqual([
+          ...SORTED_TOWER_MODE_TOOLS,
+        ]);
+      },
+    );
+  });
+
+  it('mid-session toggle without enter-on-start keeps request tools unchanged and sees no runtime-change blocks', async () => {
     await withTowerAgent({ capabilities: STATIC_CAPABILITIES }, async ({ ctx }) => {
       const tower = ctx.get(IAgentTowerService);
 
@@ -238,77 +249,35 @@ describe('tower deferred tools end-to-end', () => {
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'hello' }] });
       await ctx.untilTurnEnd();
       const before = (ctx.llmCalls as unknown as LlmCall[])[0]!;
-      expect(towerNamesIn(before.tools)).toEqual([]);
+      expect(toolNames(before)).toContain('TowerExec');
 
       await tower.enter();
-      ctx.mockNextResponse(functionCall('call_status_1', 'TowerStatus'));
       ctx.mockNextResponse({ type: 'text', text: 'noted' });
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'start tower work' }] });
       await ctx.untilTurnEnd();
 
       const addedWire = (ctx.llmCalls as unknown as LlmCall[])[1]!;
-      const calledWire = (ctx.llmCalls as unknown as LlmCall[])[2]!;
-      expect(towerNamesIn(addedWire.tools)).toEqual([...SORTED_TOWER_MODE_TOOLS]);
-      expect(toolResultText(calledWire, 'call_status_1')).toContain('tower is not initialized');
-      const addedText = historyText(addedWire);
-      expect(addedText).not.toContain('cannot load runtime tool additions');
+      expect(toolNames(addedWire)).toEqual(toolNames(before));
+      expect(historyText(addedWire)).not.toContain('<tools_added>');
 
       await tower.exit();
-      expect(ctx.get(IAgentToolRegistryService).resolve('TowerStatus')).toBeUndefined();
       ctx.mockNextResponse({ type: 'text', text: 'back to normal' });
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'stop tower work' }] });
       await ctx.untilTurnEnd();
 
       const calls = ctx.llmCalls as unknown as LlmCall[];
-      expect(calls).toHaveLength(4);
-      const removedWire = calls[3]!;
+      expect(calls).toHaveLength(3);
+      const removedWire = calls[2]!;
       expect(toolNames(removedWire)).toEqual(toolNames(before));
-      expect(towerNamesIn(removedWire.tools)).toEqual([]);
-      expect(historyText(removedWire)).not.toContain('cannot load runtime tool additions');
+      expect(historyText(removedWire)).not.toContain('<tools_removed>');
+
+      for (const call of calls) {
+        expect(toolNames(call)).toContain('TowerExec');
+      }
     });
   });
 
-  it('model switch mid-tower: transitioning from dynamic to non-dynamic re-exposes active tower tools inline', async () => {
-    await withTowerAgent({ capabilities: DYNAMIC_CAPABILITIES }, async ({ ctx }) => {
-      const tower = ctx.get(IAgentTowerService);
-
-      ctx.mockNextResponse({ type: 'text', text: 'plain turn' });
-      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'hello' }] });
-      await ctx.untilTurnEnd();
-
-      await tower.enter();
-      expect(
-        ctx
-          .get(IAgentToolRegistryService)
-          .list()
-          .filter((tool) => TOWER_MODE_TOOLS.includes(tool.name))
-          .every((tool) => tool.disclosure === 'deferred'),
-      ).toBe(true);
-
-      ctx.configure({
-        provider: { type: 'kimi', model: 'static-after-switch' },
-        modelCapabilities: STATIC_CAPABILITIES,
-      });
-      expect(
-        ctx
-          .get(IAgentToolRegistryService)
-          .list()
-          .filter((tool) => TOWER_MODE_TOOLS.includes(tool.name))
-          .every((tool) => tool.disclosure === 'inline'),
-      ).toBe(true);
-
-      ctx.mockNextResponse(functionCall('call_status_1', 'TowerStatus'));
-      ctx.mockNextResponse({ type: 'text', text: 'ok' });
-      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'check status after switch' }] });
-      await ctx.untilTurnEnd();
-
-      const calls = ctx.llmCalls as unknown as LlmCall[];
-      expect(towerNamesIn(calls[1]!.tools)).toEqual([...SORTED_TOWER_MODE_TOOLS]);
-      expect(toolResultText(calls[2]!, 'call_status_1')).toContain('tower is not initialized');
-    });
-  });
-
-  it('registers every tower mode tool through the shared contribution list', () => {
+  it('registers TowerExec through the shared contribution list', () => {
     expect(TOWER_TOOL_CONTRIBUTIONS.map((tool) => tool.name)).toEqual(
       expect.arrayContaining([...TOWER_MODE_TOOLS]),
     );

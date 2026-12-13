@@ -627,7 +627,7 @@ export function extractKeyArgumentDetail(
     Workflow: ['operation', 'name'],
     session_query: ['operation'],
     Skill: ['skill'],
-    TowerSpawn: ['name'],
+    TowerExec: ['code'],
   };
 
   // Glob: concatenate multiple args into a single summary so the header
