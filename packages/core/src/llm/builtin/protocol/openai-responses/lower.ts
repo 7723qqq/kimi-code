@@ -1,7 +1,7 @@
 import type OpenAI from 'openai';
 import { shake } from 'radashi';
 
-import type { ContentPart, Message, ToolDescription } from '@moonshot-ai/core/llm/message';
+import { extractText, type ContentPart, type Message, type ToolDescription } from '@moonshot-ai/core/llm/message';
 import type { LlmRecovery } from '#/llm/policy/recovery';
 import type { LlmRequest, LlmSampling, ResponseFormat, ThinkingRequestOptions } from '@moonshot-ai/core/llm/request';
 import type { LlmErrorMessage } from '@moonshot-ai/core/llm/response';
@@ -115,6 +115,16 @@ function contentPartsToOutputItems(parts: readonly ContentPart[]): NativePart[] 
   return items;
 }
 
+function hasMediaContentPart(parts: readonly ContentPart[]): boolean {
+  return parts.some(
+    (part) =>
+      part.type === 'image_url' ||
+      part.type === 'audio_url' ||
+      part.type === 'video_url' ||
+      part.type === 'document_url',
+  );
+}
+
 import type { OpenAIResponsesOptions } from './index';
 
 const OPENAI_RESPONSES_DEVELOPER_ROLE_FAMILIES = [
@@ -186,10 +196,13 @@ function groupAssistantParts(
 
 export function lowerMessage(message: Message, module: OpenAIResponsesModule): NativeMessage[] {
   if (message.role === 'tool') {
+    const conversion = module.options?.toolMessageConversion;
     const output =
-      module.options?.toolMessageConversion === 'extract_text'
+      conversion === 'extract_text'
         ? convertToolResultToPlainText(message)
-        : contentPartsToInputItems(message.content);
+        : conversion === 'keep_parts' || hasMediaContentPart(message.content)
+          ? contentPartsToInputItems(message.content)
+          : extractText(message, '\n');
     return [
       {
         call_id: message.toolCallId,

@@ -578,6 +578,7 @@ describe('OpenAI Responses Beta protocol & GPT-6 capability', () => {
         protocol: {
           name: 'openai_responses',
           stream: true,
+          options: { toolMessageConversion: 'keep_parts' },
         },
         endpoint: {
           baseUrl: 'https://gateway.example.test/v1',

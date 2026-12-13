@@ -2210,7 +2210,7 @@ describe('openai responses base', () => {
     expect(input[4]).toEqual({
       type: 'function_call_output',
       call_id: 'call',
-      output: [{ type: 'input_text', text: 'sunny' }],
+      output: 'sunny',
     });
     const bodyTools = body['tools'] as Record<string, unknown>[];
     expect(bodyTools[0]).toEqual({
