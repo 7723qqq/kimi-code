@@ -178,6 +178,10 @@ export interface LoopCancelTarget {
   readonly promptId?: string;
 }
 
+export interface LoopCancelOptions {
+  readonly continue?: boolean;
+}
+
 export type PromptState =
   | 'pending'
   | 'running'
@@ -328,7 +332,7 @@ export interface IAgentLoopService extends EffectiveProfileReader {
 
   steer(promptIds: readonly string[]): Promise<void>;
 
-  cancel(target?: LoopCancelTarget, reason?: unknown): boolean;
+  cancel(target?: LoopCancelTarget, reason?: unknown, options?: LoopCancelOptions): boolean;
 
   detachTool(task: LoopDetachedTask, text?: string): void;
 

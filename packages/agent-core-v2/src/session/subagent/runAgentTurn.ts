@@ -1,10 +1,12 @@
 import type { IDisposable } from '#/_base/di/lifecycle';
 import type { IAgentScopeHandle } from '#/_base/di/scope';
 import { codePointBoundaryStart } from '#/_base/text/code-points';
-import { linkAbortSignal, userCancellationReason } from '#/_base/utils/abort';
+import { userCancellationReason } from '#/_base/utils/abort';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentTaskService } from '#/agent/task/task';
+import { TaskTerminatedNotice } from '#/agent/task/taskOps';
+import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import {
   IAgentLoopService,
   isMaxStepsExceededError,
@@ -52,104 +54,168 @@ export async function runAgentTurn(
 ): Promise<AgentRunHandle> {
   options.signal.throwIfAborted();
   const loop = target.accessor.get(IAgentLoopService);
-  const { id } =
-    request.kind === 'prompt'
-      ? loop.submit(loopUserEntry({
-          message: { role: 'user', content: [{ type: 'text', text: request.prompt }] },
-          meta: { origin: originForRequest(request), tracked: true },
-        }))
-      : loop.submit(loopUserEntry({
-          message: { role: 'user', content: [] },
-          meta: { origin: { kind: 'retry' } },
-        }));
-  const output = collectRunOutput(target.accessor.get(IEventBus));
-  const turn = await loop.promptHandle(id)?.launched;
-  if (turn === undefined) {
+  const bus = target.accessor.get(IEventBus);
+  const output = collectRunOutput(bus);
+  let turn: Turn;
+  try {
+    const { id } =
+      request.kind === 'prompt'
+        ? loop.submit(loopUserEntry({
+            message: { role: 'user', content: [{ type: 'text', text: request.prompt }] },
+            meta: { origin: originForRequest(request), tracked: true },
+          }))
+        : loop.submit(loopUserEntry({
+            message: { role: 'user', content: [] },
+            meta: { origin: { kind: 'retry' } },
+          }));
+    const launched = await loop.promptHandle(id)?.launched;
+    if (launched === undefined) throw new Error2(ErrorCodes.INTERNAL, 'Agent turn could not be started');
+    turn = launched;
+  } catch (error) {
     output.dispose();
-    throw new Error2(ErrorCodes.INTERNAL, 'Agent turn could not be started');
+    throw error;
   }
   output.bind(turn.id);
 
   if (options.onReady !== undefined) {
-    void turn.ready.then(() => options.onReady?.()).catch(() => {});
+    void turn.ready.then(() => options.onReady?.()).catch(() => undefined);
   }
 
-  const completion = awaitRun(target, turn, options).finally(() => {
+  let firstResult: TurnResult | undefined;
+  void turn.result.then(
+    (result) => {
+      firstResult = result;
+    },
+    () => undefined,
+  );
+  const completion = watchRunCompletion(target, options.signal, () => firstResult).finally(() => {
     output.dispose();
   });
+  void completion.catch(() => undefined);
   return { agentId: target.id, turn, completion, partialOutput: () => output.text() };
 }
 
-async function awaitRun(
+function watchRunCompletion(
   target: IAgentScopeHandle,
-  turn: Turn,
-  options: RunAgentTurnOptions,
+  signal: AbortSignal,
+  initialResult: () => TurnResult | undefined,
 ): Promise<AgentRunCompletion> {
   const loop = target.accessor.get(IAgentLoopService);
-  return awaitRunCompletion(target, loop, turn.result, options);
+  const tasks = target.accessor.get(IAgentTaskService);
+  const bus = target.accessor.get(IEventBus);
+  return new Promise<AgentRunCompletion>((resolve) => {
+    const subscriptions: IDisposable[] = [];
+    let disposed = false;
+    let abortCleanup: Promise<void> | undefined;
+
+    const dispose = (): void => {
+      if (disposed) return;
+      disposed = true;
+      signal.removeEventListener('abort', onAbort);
+      for (const subscription of subscriptions.splice(0)) subscription.dispose();
+    };
+
+    const onAbort = (): void => {
+      const reason = signal.reason ?? userCancellationReason();
+      loop.cancel(undefined, reason, { continue: false });
+      abortCleanup ??= stopChildTasks(tasks, loop, reason);
+      void evaluate();
+    };
+
+    const evaluate = async (): Promise<void> => {
+      if (disposed) return;
+      try {
+        if (signal.aborted) {
+          const reason = signal.reason ?? userCancellationReason();
+          abortCleanup ??= stopChildTasks(tasks, loop, reason);
+          await abortCleanup;
+          await stopChildTasks(tasks, loop, reason);
+          await loop.settled().catch(() => undefined);
+          await stopChildTasks(tasks, loop, reason);
+          if (disposed) return;
+          dispose();
+          resolve(rejectedRun(reason));
+          return;
+        }
+        if (hasPendingWork(loop, tasks)) return;
+        const last = await loop.settled();
+        if (disposed) return;
+        if (signal.aborted) {
+          void evaluate();
+          return;
+        }
+        if (hasPendingWork(loop, tasks)) return;
+        const completion = summarizeRun(target, loop, initialResult() ?? last, last);
+        dispose();
+        resolve(completion);
+      } catch (error) {
+        if (disposed) return;
+        dispose();
+        resolve(rejectedRun(error));
+      }
+    };
+
+    subscriptions.push(
+      bus.subscribe(CoreLoopEvent, (envelope) => {
+        const event = envelope.event;
+        if (event.type === 'turn.ended' && event.continuation === 'turn') return;
+        if (event.type === 'prompt.canceled' && !event.canceled) return;
+        if (event.type !== 'turn.ended' && event.type !== 'prompt.canceled') return;
+        void evaluate();
+      }),
+      bus.subscribe(TaskTerminatedNotice, () => {
+        void evaluate();
+      }),
+      tasks.onDidChangeTask(() => {
+        void evaluate();
+      }),
+    );
+    if (signal.aborted) onAbort();
+    else signal.addEventListener('abort', onAbort, { once: true });
+
+    void evaluate();
+  });
 }
 
-async function awaitRunCompletion(
+async function rejectedRun(reason: unknown): Promise<AgentRunCompletion> {
+  if (reason instanceof Error) throw reason;
+  const controller = new AbortController();
+  controller.abort(reason);
+  controller.signal.throwIfAborted();
+  throw new Error('Agent turn failed');
+}
+
+function hasPendingWork(loop: IAgentLoopService, tasks: IAgentTaskService): boolean {
+  return (
+    loop.snapshot().hasPendingRequests ||
+    tasks.list(true).length > 0 ||
+    (tasks.hasPendingNotifications?.() ?? false)
+  );
+}
+
+function summarizeRun(
   target: IAgentScopeHandle,
   loop: IAgentLoopService,
-  initialResult: Promise<TurnResult | undefined>,
-  options: RunAgentTurnOptions,
-): Promise<AgentRunCompletion> {
-  const tasks = target.accessor.get(IAgentTaskService);
-  const controller = new AbortController();
-  const unlink = linkAbortSignal(options.signal, controller);
-  let abortCleanup: Promise<void> | undefined;
-  const onAbort = (): void => {
-    const reason = controller.signal.reason ?? userCancellationReason();
-    loop.cancel(undefined, reason);
-    abortCleanup ??= stopChildTasks(tasks, loop, reason);
-  };
-  controller.signal.addEventListener('abort', onAbort, { once: true });
-  try {
-    if (controller.signal.aborted) onAbort();
-    const first = await initialResult;
-    if (first === undefined) {
-      throw new Error2(ErrorCodes.INTERNAL, 'Agent turn could not be started');
-    }
-    if (controller.signal.aborted) await abortCleanup;
-    let lastResult = await awaitQuiescent(tasks, loop);
-    if (controller.signal.aborted) {
-      const reason = controller.signal.reason ?? userCancellationReason();
-      await abortCleanup;
-      await stopChildTasks(tasks, loop, reason);
-      lastResult = await awaitQuiescent(tasks, loop);
-      controller.signal.throwIfAborted();
-    }
-    const initial = classifyTurnResult(first);
-    const result = classifyTurnResult(lastResult ?? initial);
-    const summary = latestAssistantText(target.accessor.get(IAgentContextMemoryService).get());
-    const stopReason = result.stopReason;
-    if (summary.trim().length === 0) {
-      throw new Error2(
-        ErrorCodes.AGENT_NO_FINAL_MESSAGE,
-        noFinalMessageError(stopReason),
-        stopReason === undefined ? undefined : { details: { stopReason } },
-      );
-    }
-    const usage = target.accessor.get(ISessionUsageService)?.status(agentContextOf(target)).total;
-    return { summary, usage, stopReason };
-  } finally {
-    controller.signal.removeEventListener('abort', onAbort);
-    unlink();
-    if (controller.signal.aborted) onAbort();
+  first: TurnResult | undefined,
+  last: TurnResult | undefined,
+): AgentRunCompletion {
+  const initial = first ?? last;
+  if (initial === undefined) {
+    throw new Error2(ErrorCodes.INTERNAL, 'Agent turn could not be started');
   }
-}
-
-async function awaitQuiescent(
-  tasks: IAgentTaskService,
-  loop: IAgentLoopService,
-): Promise<TurnResult | undefined> {
-  for (;;) {
-    const result = await loop.settled();
-    const active = tasks.list(true);
-    if (active.length === 0) return result;
-    await Promise.all(active.map((task) => tasks.wait(task.taskId)));
+  const fallback = classifyTurnResult(initial);
+  const result = last === undefined ? fallback : classifyTurnResult(last);
+  const summary = latestAssistantText(target.accessor.get(IAgentContextMemoryService).get());
+  const stopReason = result.stopReason;
+  if (summary.trim().length === 0) {
+    throw new Error2(
+      ErrorCodes.AGENT_NO_FINAL_MESSAGE,
+      noFinalMessageError(stopReason),
+      stopReason === undefined ? undefined : { details: { stopReason } },
+    );
   }
+  const usage = target.accessor.get(ISessionUsageService)?.status(agentContextOf(target)).total;
+  return { summary, usage, stopReason };
 }
 
 async function stopChildTasks(

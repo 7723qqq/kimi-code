@@ -95,7 +95,7 @@ import { IAgentProfileService, type ApplyProfileOptions, type BindAgentInput, ty
 import type { LlmRequest, LlmRequestModel, ThinkingEffort } from "@moonshot-ai/core/llm/request";
 import { requesterContents, type InitializedLlmRequester, type InitializedLlmRequestPart, type LlmRequestPart } from "@moonshot-ai/core/llm/requester";
 import { createLlmRequesterExecution } from "@moonshot-ai/core/llm/policy/policy";
-import { IAgentLoopSeed, IAgentLoopService, type LoopCancelTarget, type LoopDetachedTask, type LoopErrorHandler, type LoopErrorHandlerRegistrationOptions, type LoopNotify, type LoopNotifyMessage, type LoopNotifyHandle, type LoopRequestContent, type LoopSnapshot, type LoopSubmitOptions, type LoopSubmitResult, type PromptHandle, type PromptLaunchResult, type PromptPayload, type PromptSubmitContext, type SteerResult, type TurnResult } from "./loop";
+import { IAgentLoopSeed, IAgentLoopService, type LoopCancelOptions, type LoopCancelTarget, type LoopDetachedTask, type LoopErrorHandler, type LoopErrorHandlerRegistrationOptions, type LoopNotify, type LoopNotifyMessage, type LoopNotifyHandle, type LoopRequestContent, type LoopSnapshot, type LoopSubmitOptions, type LoopSubmitResult, type PromptHandle, type PromptLaunchResult, type PromptPayload, type PromptSubmitContext, type SteerResult, type TurnResult } from "./loop";
 import { EMPTY_LOOP_PROMPT, contextFromHistoryEntry, historyFromContext, historyFromContextPreservingToolNotes } from "./history";
 import { createLoop, createMaxStepsHook, normalizeLlmOutcome, outcomeForError, pairedRequestMessages, type Loop, type LoopEmitted, type FullLoopLlmRequester, type LoopHooks, type MessageAppendingEvent, type TurnStartingEvent } from "@moonshot-ai/core/loop/index";
 
@@ -1496,10 +1496,10 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     return undefined;
   }
 
-  cancel(target?: LoopCancelTarget, reason?: unknown): boolean {
+  cancel(target?: LoopCancelTarget, reason?: unknown, options?: LoopCancelOptions): boolean {
     const cancellation = reason ?? userCancellationReason();
     if (target?.promptId !== undefined) {
-      if (this.prompts.activePrompt()?.id === target.promptId) return this.cancelActiveTurn(undefined, cancellation);
+      if (this.prompts.activePrompt()?.id === target.promptId) return this.cancelActiveTurn(undefined, cancellation, options);
       const handle = this.promptHandle(target.promptId);
       if (
         handle === undefined ||
@@ -1517,7 +1517,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       this.prompts.cancel(target.promptId);
       return true;
     }
-    return this.cancelActiveTurn(target?.turnId, cancellation);
+    return this.cancelActiveTurn(target?.turnId, cancellation, options);
   }
 
   detachTool(task: LoopDetachedTask, text?: string): void {
@@ -1605,7 +1605,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     if (loop.state.inbox.normal.length > 0 || loop.state.inbox.notify.length > 0) loop.start();
   }
 
-  private cancelActiveTurn(turnId: number | undefined, cancellation: unknown): boolean {
+  private cancelActiveTurn(turnId: number | undefined, cancellation: unknown, options?: LoopCancelOptions): boolean {
     const loop = this.loop;
     const activeTurnId = loop?.state.turn?.id;
     if (loop === undefined || activeTurnId === undefined || (turnId !== undefined && activeTurnId !== turnId)) return false;
@@ -1629,7 +1629,9 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       this.pendingSubmissions.some((entry) => entry.attributes?.origin?.kind === 'user') ||
       loop.state.inbox.normal.some((entry) => entry.attributes?.origin?.kind === 'user') ||
       loop.state.inbox.notify.some((entry) => entry.attributes?.origin?.kind === 'user');
-    loop.abort(cancellation, { continue: !isUserCancellation(cancellation) || hasUserContinuation });
+    loop.abort(cancellation, {
+      continue: options?.continue ?? (!isUserCancellation(cancellation) || hasUserContinuation),
+    });
     return true;
   }
 
