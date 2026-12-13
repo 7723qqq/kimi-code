@@ -36,6 +36,7 @@ import {
   resolveConfigPath,
   resolveKimiHome,
   resolveLoggingConfig,
+  type ClientKind,
   type ServiceClassRecipe,
   type Scope,
   type ScopeSeed,
@@ -154,6 +155,7 @@ export interface ServerStartOptions {
   readonly seeds?: ScopeSeed;
   readonly features?: readonly ServiceClassRecipe[];
   readonly hostIdentity: ServerHostIdentity;
+  readonly clientKind?: ClientKind;
   readonly pluginNodeRunner?: PluginNodeRunner;
   readonly skillDirs?: readonly string[];
   readonly webAssetsDir?: string;
@@ -265,6 +267,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
         replyStyleGuide: opts.hostIdentity.replyStyleGuide,
         uiCapabilities: [NOTIFY_USER_UI_CAPABILITY],
         pluginNodeRunner: opts.pluginNodeRunner,
+        clientKind: opts.clientKind,
       },
     },
     [...logSeed(logging), ...(opts.seeds ?? [])],
@@ -778,7 +781,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     await broadcaster.close();
   });
 
-  registerHostProxyRoutes(app, hostBridges);
+  registerHostProxyRoutes(app, hostBridges, opts.clientKind);
   app.get('/asyncapi.json', async (_req, reply) => {
     return reply
       .type('application/json')

@@ -12,6 +12,7 @@ import { Emitter, type Event } from '#/_base/event';
 import { TimeoutTimer } from '#/_base/utils/timer';
 import { normalizeDir } from '#/_base/utils/workdir-slug';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { parseClientKind, parseVisibility } from '#/app/clientKind/clientKind';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import {
   IFileSystemStorageService,
@@ -119,6 +120,16 @@ export class FileProjectPersistence extends Disposable implements IProjectPersis
         merged['kind'] = ws.kind;
         merged['created_at'] = new Date(ws.createdAt).toISOString();
         merged['last_opened_at'] = new Date(ws.lastOpenedAt).toISOString();
+        if (ws.clientKind !== undefined) {
+          merged['client_kind'] = ws.clientKind;
+        } else {
+          delete merged['client_kind'];
+        }
+        if (ws.visibility !== undefined) {
+          merged['visibility'] = [...ws.visibility];
+        } else {
+          delete merged['visibility'];
+        }
         record[ws.id] = merged as unknown as PersistedProjectEntry;
       }
       const nextFile: PersistedProjectsFile = {
@@ -278,6 +289,8 @@ function parseProjectsDocument(value: unknown): {
       additionalDirs: (entry.additional_dirs ?? []).map(normalizeDir),
       createdAt: parseTime(entry.created_at, now),
       lastOpenedAt: parseTime(entry.last_opened_at, now),
+      clientKind: parseClientKind((rawEntry as Record<string, unknown>)['client_kind']),
+      visibility: parseVisibility((rawEntry as Record<string, unknown>)['visibility']),
     });
   }
   return {

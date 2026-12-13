@@ -182,6 +182,9 @@ const workspaceStub: IProjectService = {
   setPrimary: async () => {
     throw new Error('not used in these tests');
   },
+  addVisibleClients: async () => {
+    throw new Error('not used in these tests');
+  },
   readProjectConfigDirs: async () => [],
   delete: async () => {},
   resolveImplicit: async () => {

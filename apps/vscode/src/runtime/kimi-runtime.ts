@@ -4,6 +4,7 @@ import {
 } from "@moonshot-ai/kimi-code-oauth";
 import {
   createKimiHarness,
+  type ClientKind,
   type KimiHarness,
   type Session,
   type SessionSummary,
@@ -32,6 +33,8 @@ import {
 import type { RuntimeBroadcast } from './session-runtime';
 import { startModelCatalogRefresh } from './model-catalog-refresh';
 import { SessionRuntime } from './session-runtime';
+
+const VSCODE_CLIENT_KIND = 'vscode' satisfies ClientKind;
 
 export interface KimiRuntimeOptions {
   readonly version: string;
@@ -105,6 +108,7 @@ export class KimiRuntime {
           platform: 'kimi_code_vscode',
         },
         uiMode: 'vscode',
+        clientKind: VSCODE_CLIENT_KIND,
         telemetry: {
           track,
           withContext: withTelemetryContext,

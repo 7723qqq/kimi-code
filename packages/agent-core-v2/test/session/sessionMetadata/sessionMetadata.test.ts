@@ -6,6 +6,7 @@ import { ServiceCollection } from '#/_base/di/serviceCollection';
 import { TestInstantiationService } from '#/_base/di/test';
 import { Emitter } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IEventService } from '#/app/event/event';
 import type { Event2 } from '#/app/event/event2';
 import { ISessionIndexMirror } from '#/app/sessionIndex/sessionIndex';
@@ -30,6 +31,7 @@ import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemet
 import { waitForAssertion, waitUntil } from '#test/helpers/waitFor';
 
 import { stubLog } from '../../_base/log/stubs';
+import { stubBootstrap } from '../../app/bootstrap/stubs';
 import { stubSessionIndexMirror } from '../../app/sessionIndex/stubs';
 
 const META_SCOPE = 'sessions/wd_test/s1/session-meta';
@@ -109,6 +111,7 @@ describe('SessionMetadata', () => {
     track2 = jest.fn();
     ix.stub(ITelemetryService, { ...noopTelemetryService, track2 } as ITelemetryService);
     ix.stub(ILogService, stubLog());
+    ix.stub(IBootstrapService, stubBootstrap());
     ix.stub(ISessionContext, makeContext());
     ix.stub(ISessionProjectInfo, {
       _serviceBrand: undefined,
@@ -152,6 +155,40 @@ describe('SessionMetadata', () => {
     await drained;
 
     expect(order).toEqual(['written', 'drained']);
+  });
+
+  it('writes clientKind and visibility on initial creation and mirrors them', async () => {
+    ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-home', {}, { clientKind: 'vscode' }));
+    const meta = ix.get(ISessionMetadata);
+    expect(await meta.read()).toMatchObject({
+      clientKind: 'vscode',
+      visibility: ['vscode'],
+    });
+    expect(mirror.recorded.at(-1)).toMatchObject({
+      clientKind: 'vscode',
+      visibility: ['vscode'],
+    });
+  });
+
+  it('does not backfill clientKind or visibility when reading or updating a legacy document', async () => {
+    ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-home', {}, { clientKind: 'cli' }));
+    const store = ix.get(IAtomicDocumentStore);
+    await store.set(META_SCOPE, 'state.json', {
+      id: 's1',
+      version: 2,
+      createdAt: 1700000000000,
+      updatedAt: 1700000000000,
+      archived: false,
+      agents: {},
+      custom: {},
+    });
+    const meta = ix.get(ISessionMetadata);
+    await meta.update({ title: 'legacy' });
+    const read = await meta.read();
+    expect(read.clientKind).toBeUndefined();
+    expect(read.visibility).toBeUndefined();
+    expect(mirror.recorded.at(-1)?.clientKind).toBeUndefined();
+    expect(mirror.recorded.at(-1)?.visibility).toBeUndefined();
   });
 
   it('drains the document that loading migrates for an older document', async () => {

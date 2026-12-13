@@ -1355,6 +1355,7 @@ function registerSessionExportServices(
     },
     touch: async () => undefined,
     setPrimary: async () => undefined,
+    addVisibleClients: async () => undefined,
     readProjectConfigDirs: async () => [],
     delete: async () => {},
     resolveImplicit: async () => {

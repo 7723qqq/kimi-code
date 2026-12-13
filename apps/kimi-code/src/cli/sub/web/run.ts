@@ -22,6 +22,7 @@ import chalk from 'chalk';
 
 import { resolvePluginNodeRunner } from '#/cli/plugin-node-runner';
 import {
+  CLI_CLIENT_KIND,
   CLI_SHUTDOWN_TIMEOUT_MS,
   CLI_USER_AGENT_PRODUCT,
   WEB_USER_AGENT_SUFFIX,
@@ -490,6 +491,7 @@ async function runServerInProcess(
     // Report the CLI's product version as `server_version` (/meta, web UI)
     // rather than kap-server's private package version.
     serverVersion: version,
+    clientKind: CLI_CLIENT_KIND,
     // The CLI's host identity: feeds the engine's bootstrap client identity
     // and the derived outbound headers (User-Agent + X-Msh-*), so web-UI
     // OAuth flows and model / WebSearch requests carry the CLI identity. The

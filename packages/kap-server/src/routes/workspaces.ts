@@ -16,8 +16,15 @@ import {
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
+import { requestClientKind } from '../lib/requestClientKind';
 import { requestLog } from '../lib/requestLog';
-import { defineRoute } from '../middleware/defineRoute';
+import {
+  defineRoute,
+  type DeleteRouteHost,
+  type GetRouteHost,
+  type PatchRouteHost,
+  type PostRouteHost,
+} from '../middleware/defineRoute';
 import { detailsSchema } from '../protocol/common';
 import { ErrorCode } from '../protocol/error-codes';
 import {
@@ -39,40 +46,7 @@ import {
 import type { Project as WorkspaceWire } from '../protocol/workspace';
 import { collectFromHosts, hostProjects, type HostSources } from '../services/hosts/hostFanout';
 
-interface WorkspaceRouteHost {
-  get(
-    path: string,
-    options: { preHandler: unknown[]; schema?: Record<string, unknown> } | undefined,
-    handler: (
-      req: { id: string; query?: unknown },
-      reply: { send(payload: unknown): unknown },
-    ) => Promise<void> | void,
-  ): unknown;
-  post(
-    path: string,
-    options: { preHandler: unknown[]; schema?: Record<string, unknown> },
-    handler: (
-      req: { id: string; body: unknown; params: unknown },
-      reply: { send(payload: unknown): unknown },
-    ) => Promise<void> | void,
-  ): unknown;
-  patch(
-    path: string,
-    options: { preHandler: unknown[]; schema?: Record<string, unknown> },
-    handler: (
-      req: { id: string; body: unknown; params: unknown },
-      reply: { send(payload: unknown): unknown },
-    ) => Promise<void> | void,
-  ): unknown;
-  delete(
-    path: string,
-    options: { preHandler: unknown[]; schema?: Record<string, unknown> } | undefined,
-    handler: (
-      req: { id: string; params: unknown },
-      reply: { send(payload: unknown): unknown },
-    ) => Promise<void> | void,
-  ): unknown;
-}
+type WorkspaceRouteHost = GetRouteHost & PostRouteHost & PatchRouteHost & DeleteRouteHost;
 
 export function registerWorkspacesRoutes(
   app: WorkspaceRouteHost,
@@ -173,6 +147,7 @@ export function registerWorkspacesRoutes(
         name: req.body.name,
         additionalDirs: additional.dirs,
         idempotencyKey: req.body.idempotency_key,
+        clientKind: requestClientKind(core, req),
       });
       reply.send(okEnvelope(await toWireWorkspace(core, ws), req.id));
     },

@@ -12,7 +12,7 @@ import {
   withTelemetryContext,
 } from '@moonshot-ai/kimi-telemetry';
 
-import { CLI_SHUTDOWN_TIMEOUT_MS, CLI_UI_MODE } from '#/constant/app';
+import { CLI_CLIENT_KIND, CLI_SHUTDOWN_TIMEOUT_MS, CLI_UI_MODE } from '#/constant/app';
 
 import { resolvePluginNodeRunner } from './plugin-node-runner';
 import {
@@ -36,6 +36,7 @@ interface TelemetryHarness {
 export function createCliHarness({ version, ...options }: CliHarnessOptions = {}): KimiHarness {
   return createKimiHarness({
     ...options,
+    clientKind: options.clientKind ?? CLI_CLIENT_KIND,
     identity: createKimiCodeHostIdentity(version),
     pluginNodeRunner: resolvePluginNodeRunner(),
   });

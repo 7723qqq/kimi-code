@@ -14,6 +14,7 @@ import { startBrowserTestEndpoint, type BrowserTestEndpoint } from './browser/br
 import type { DesktopBrowserHostClient } from './browser/host-client';
 import { startTelemetryInbox, type TelemetryInbox } from './diagnostics/inbox';
 import { wireDesktopTelemetry, type DesktopTelemetryIdentity } from './diagnostics/telemetry';
+import { DESKTOP_CLIENT_KIND } from '../shared/identity';
 
 export interface DesktopBackendAuth {
   readonly _serviceBrand: undefined;
@@ -137,6 +138,7 @@ export async function startDesktopBackend(options: DesktopBackendOptions = {}): 
       homeDir: options.homeDir ?? resolveKimiHome(),
       webAssetsDir: options.webAssetsDir,
       serverVersion: options.serverVersion,
+      clientKind: DESKTOP_CLIENT_KIND,
       env,
       logLevel: options.logLevel ?? 'silent',
       hostIdentity: {

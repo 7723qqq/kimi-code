@@ -1,5 +1,8 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 
+import type { ClientKind } from '@moonshot-ai/agent-core-v2';
+
+import { CALLER_CLIENT_KIND_HEADER } from '../../lib/requestClientKind';
 import type { HostBridgeManager } from './hostBridgeManager';
 import type { HostSession } from './hostSession';
 import type { SshKapBridge } from './sshKapBridge';
@@ -81,11 +84,12 @@ export async function hostGet<T>(
   path: string,
   query: HostQuery = {},
   timeoutMs?: number,
+  clientKind?: ClientKind,
 ): Promise<T> {
   const response = await session.request({
     method: 'GET',
     path: `${path}${queryString(query)}`,
-    headers: { accept: 'application/json' },
+    headers: { accept: 'application/json', [CALLER_CLIENT_KIND_HEADER]: clientKind },
     timeoutMs,
   });
   let body: { code?: number; msg?: string; data?: T };
@@ -103,8 +107,9 @@ export async function hostGet<T>(
 export async function hostProjects<T extends { readonly kind: string }>(
   session: HostSession,
   timeoutMs: number = HOST_PROJECTS_TIMEOUT_MS,
+  clientKind?: ClientKind,
 ): Promise<T[]> {
-  const data = await hostGet<{ items: T[] }>(session, '/api/v1/workspaces', {}, timeoutMs);
+  const data = await hostGet<{ items: T[] }>(session, '/api/v1/workspaces', {}, timeoutMs, clientKind);
   return data.items.filter((workspace) => workspace.kind === 'managed');
 }
 

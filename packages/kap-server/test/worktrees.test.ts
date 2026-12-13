@@ -8,6 +8,7 @@ import {
   IAgentEnvironmentBindingService,
   IAgentEnvironmentService,
   IAgentLoopService,
+  IProjectService,
   IProjectTrust,
   ISessionManager,
   IWorktreeService,
@@ -26,7 +27,15 @@ import {
 import { writeStoredWorktree } from '../src/services/worktrees/sessionWorktreeState';
 import { WorktreeCreation } from '../src/services/worktrees/worktreeSetup';
 import { commitAll, git, useHangingRemote } from './helpers/gitRepo';
-import { eventually, failMetadataWriteOnce, useWorktreeServer, withResolvers } from './helpers/worktreeServer';
+import { REMOTE_CONTROL_ACCESS_HEADER } from '@moonshot-ai/remote-control';
+import { authedFetch } from './helpers/auth';
+import {
+  eventually,
+  failMetadataWriteOnce,
+  useWorktreeServer,
+  withResolvers,
+  type Envelope,
+} from './helpers/worktreeServer';
 
 describe('server-v2 session worktrees', () => {
   const fixture = useWorktreeServer('worktrees');
@@ -125,6 +134,32 @@ describe('server-v2 session worktrees', () => {
       branch: worktree.branch,
       managed: true,
       missing: false,
+    });
+  });
+
+  it('records the request client kind on the implicit project created for a worktree session', async () => {
+    const { root } = await project('implicit-client-kind');
+    const res = await authedFetch(
+      fixture.server,
+      `http://127.0.0.1:${fixture.server.port}`,
+      '/api/v1/sessions',
+      {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-kimi-caller-client-kind': 'desktop',
+          [REMOTE_CONTROL_ACCESS_HEADER]: 'rc',
+        },
+        body: JSON.stringify({ workspace_root: root, worktree: { source_branch: 'main' } }),
+      },
+    );
+    const created = (await res.json()) as Envelope<Session>;
+    expect(created.code).toBe(0);
+    await settled(created.data.id);
+
+    expect(await fixture.server.core.accessor.get(IProjectService).get(created.data.workspace_id)).toMatchObject({
+      clientKind: 'desktop/rc',
+      visibility: ['desktop', 'cli'],
     });
   });
 

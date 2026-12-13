@@ -233,6 +233,7 @@ export class SessionManager implements ISessionManager {
       options.workspaceId === undefined
         ? { root: workDir }
         : { workspaceId: options.workspaceId, root: workDir },
+      options.clientKind,
     );
     try {
       if (!remote) {

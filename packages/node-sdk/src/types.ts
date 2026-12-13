@@ -1,4 +1,4 @@
-import type { HostUiCapability, PluginNodeRunner, ScopeSeed } from '@moonshot-ai/agent-core-v2';
+import type { ClientKind, HostUiCapability, PluginNodeRunner, ScopeSeed } from '@moonshot-ai/agent-core-v2';
 import type {
   ExportSessionManifest,
   ShellEnvironment,
@@ -30,6 +30,7 @@ export interface AgentEnvironmentBinding {
 }
 
 export type { EnvironmentStatus as SessionEnvironmentStatus } from '@moonshot-ai/agent-core-v2/environment/environment';
+export type { ClientKind, VisibilityClientKind } from '@moonshot-ai/agent-core-v2';
 
 export type SessionEnvironmentType = 'local' | 'ssh' | 'docker' | 'command';
 
@@ -344,6 +345,7 @@ export interface KimiHarnessOptions {
    * offer the dependent tool.
    */
   readonly uiCapabilities?: readonly HostUiCapability[];
+  readonly clientKind?: ClientKind;
   /**
    * How this host runs a plugin's `command: "node"` server under its own
    * runtime, when it implements the hidden `__plugin_run_node` entry: the

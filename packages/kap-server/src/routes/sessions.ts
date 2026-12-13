@@ -72,6 +72,7 @@ import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
 import { t } from '../i18n';
+import { requestClientKind } from '../lib/requestClientKind';
 import { requestLog } from '../lib/requestLog';
 import { defineRoute } from '../middleware/defineRoute';
 import { detailsSchema, sessionIdParamSchema } from '../protocol/common';
@@ -266,6 +267,8 @@ async function loadSessionSummary(
     archivedAt: meta.archivedAt,
     custom: meta.custom,
     lastTurnReason: meta.lastTurnReason,
+    clientKind: meta.clientKind,
+    visibility: meta.visibility,
   };
 }
 
@@ -359,9 +362,10 @@ export function registerSessionsRoutes(
       }
 
       try {
+        const clientKind = requestClientKind(core, req);
         const touched =
           workspaceId === undefined
-            ? await registry.resolveImplicit(workDir)
+            ? await registry.resolveImplicit(workDir, clientKind)
             : await registry.touch(workspaceId);
         if (touched === undefined) {
           throw new Error2(
@@ -387,6 +391,7 @@ export function registerSessionsRoutes(
           workDir,
           environmentId: LOCAL_ENVIRONMENT_ID,
           mainAgentBinding,
+          clientKind,
           prepare: async (session) => {
             if (Object.keys(custom).length > 0) {
               await session.accessor.get(ISessionMetadata).update({ custom });
@@ -814,6 +819,7 @@ export function registerSessionsRoutes(
             sourceSessionId: session_id,
             title: req.body.title,
             metadata: req.body.metadata,
+            clientKind: requestClientKind(core, req),
           });
           const session = toWireSession(
             { ...meta, workspaceId: lease.instance.program.workspaceId },
@@ -1226,7 +1232,7 @@ interface SessionActionExtra {
   readonly core: Scope;
   readonly conversations: ConversationService;
   readonly worktrees: SessionWorktreeService;
-  readonly req: { readonly id: string };
+  readonly req: { readonly id: string; readonly headers: Record<string, unknown> };
   readonly reply: { readonly send: (payload: unknown) => unknown };
 }
 
@@ -1289,6 +1295,7 @@ async function forkSessionAction(
       title: body.title,
       metadata: body.metadata,
       turnIndex: body.turn_index,
+      clientKind: requestClientKind(core, req),
     });
     const inherited = storedSessionWorktree(forked.custom);
     const meta =

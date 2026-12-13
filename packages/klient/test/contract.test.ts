@@ -14,6 +14,7 @@ import { promptPayloadSchema } from '../src/contract/agent/schemas.js';
 import { mcpServerAuthFlowHandleSchema } from '../src/contract/global/mcpManagement.js';
 import { pluginManifestSchema, pluginUpdateStatusSchema } from '../src/contract/global/plugins.js';
 import { createSessionOptionsSchema } from '../src/contract/session/lifecycle.js';
+import { sessionMetaPatchSchema, sessionMetaSchema } from '../src/contract/session/metadata.js';
 
 type McpTimeoutField = 'startupTimeoutMs' | 'toolTimeoutMs';
 
@@ -209,5 +210,30 @@ describe('agent tool.updated event contract', () => {
     expect(
       toolUpdatedEventSchema.safeParse({ ...update, output: { offset: '0', text: '' } }).success,
     ).toBe(false);
+  });
+});
+
+describe('clientKind and visibility contract validation', () => {
+  it('preserves clientKind and visibility on session metadata reads', () => {
+    const parsed = sessionMetaSchema.safeParse({
+      id: 's1',
+      createdAt: 1,
+      updatedAt: 2,
+      archived: false,
+      clientKind: 'acp',
+      visibility: ['cli', 'vscode', 'acp'],
+    });
+    expect(parsed.success).toBe(true);
+    expect(parsed.data).toMatchObject({ clientKind: 'acp', visibility: ['cli', 'vscode', 'acp'] });
+  });
+
+  it('strips clientKind and visibility from external metadata patches', () => {
+    const parsed = sessionMetaPatchSchema.safeParse({
+      title: 'renamed',
+      clientKind: 'desktop',
+      visibility: ['desktop'],
+    });
+    expect(parsed.success).toBe(true);
+    expect(parsed.data).toEqual({ title: 'renamed' });
   });
 });

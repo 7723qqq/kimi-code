@@ -9,6 +9,7 @@
 import type { SessionListQuery, SessionSummary } from '@moonshot-ai/agent-core-v2';
 import type { SessionMeta } from '@moonshot-ai/agent-core-v2';
 import type { Page } from '@moonshot-ai/agent-core-v2';
+import type { ClientKind } from '@moonshot-ai/agent-core-v2';
 import type { Project, ProjectUpdate } from '@moonshot-ai/agent-core-v2';
 import type {
   ConfigDiagnostic,
@@ -139,7 +140,7 @@ export interface GlobalSessionsFacade {
 export interface GlobalWorkspacesFacade {
   list(): Promise<readonly Project[]>;
   get(id: string): Promise<Project | undefined>;
-  resolveImplicit(dir: string): Promise<Project>;
+  resolveImplicit(dir: string, clientKind?: ClientKind): Promise<Project>;
   update(input: { id: string; patch: ProjectUpdate }): Promise<Project | undefined>;
   delete(id: string): Promise<void>;
 }
@@ -410,8 +411,8 @@ export function createGlobalFacade(
     workspaces: {
       list: () => call('workspaceService', 'list', []) as Promise<readonly Project[]>,
       get: (id) => call('workspaceService', 'get', [id]) as Promise<Project | undefined>,
-      resolveImplicit: (dir) =>
-        call('workspaceService', 'resolveImplicit', [dir]) as Promise<Project>,
+      resolveImplicit: (dir, clientKind) =>
+        call('workspaceService', 'resolveImplicit', [dir, clientKind]) as Promise<Project>,
       update: ({ id, patch }) =>
         call('workspaceService', 'update', [id, patch]) as Promise<Project | undefined>,
       delete: (id) => call('workspaceService', 'delete', [id]) as Promise<void>,
