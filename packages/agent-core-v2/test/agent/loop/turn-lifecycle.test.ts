@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentProfileService } from '#/agent/profile/profile';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
-import { ISessionUsageService } from '#/session/usage/sessionUsage';
+import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
 
 import {
   permissionModeServices,

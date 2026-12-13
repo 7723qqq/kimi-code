@@ -3,7 +3,7 @@ import type { IAgentScopeHandle } from '#/_base/di/scope';
 import type { Event } from '#/_base/event';
 import type { AgentContext } from '#/agent/agentContext/agentContext';
 import type { BindAgentInput, ProfileBindingSnapshot } from '#/agent/profile/profile';
-import type { ToolSelectModelState } from '#/agent/toolSelect/toolSelectOps';
+import type { ToolSelectModelState } from '#/features/toolSelect/toolSelectOps';
 import type { AgentMeta } from '#/session/sessionMetadata/sessionMetadata';
 import type { ToolDescription as Tool } from '@moonshot-ai/core/llm/message';
 

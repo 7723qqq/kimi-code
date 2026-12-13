@@ -8,12 +8,12 @@ import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle'
 import { IAgentProfileService } from '#/agent/profile/profile';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
-import { IAgentToolSelectService } from '#/agent/toolSelect/toolSelect';
-import { IAgentToolSelectAnnouncementsService } from '#/agent/toolSelect/toolSelectAnnouncements';
-import { IAgentToolSelectSchemasService } from '#/agent/toolSelect/toolSelectSchemas';
+import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';
+import { IAgentToolSelectAnnouncementsService } from '#/features/toolSelect/toolSelectAnnouncements';
+import { IAgentToolSelectSchemasService } from '#/features/toolSelect/toolSelectSchemas';
 import { type ExecutableTool } from '#/tool/toolContract';
 import { type ToolCall } from '#human/llm/message';
-import '#/agent/tools/select-tools/selectToolsTool';
+import '#/features/toolSelect/tools/select-tools/selectToolsTool';
 
 import { createTestAgent, openTestAgent, permissionModeServices } from '../../harness/agent';
 import { type GenerateCall } from '../../harness/snapshots';

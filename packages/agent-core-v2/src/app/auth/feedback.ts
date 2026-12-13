@@ -1,5 +1,5 @@
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
-import type { ShellEnvironment } from '#/app/sessionExport/sessionExport';
+import type { ShellEnvironment } from '#/features/sessionExport/sessionExport';
 
 import type { FeedbackCodebaseLimitExceeded } from './feedback/codebase/types';
 

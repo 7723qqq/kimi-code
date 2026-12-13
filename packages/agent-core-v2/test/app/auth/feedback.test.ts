@@ -11,7 +11,7 @@ import { FeedbackService } from '#/app/auth/feedbackService';
 import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import type { IConfigService } from '#/app/config/config';
 import type { IOAuthService } from '#/app/auth/auth';
-import type { ISessionExportService } from '#/app/sessionExport/sessionExport';
+import type { ISessionExportService } from '#/features/sessionExport/sessionExport';
 import type { IModelService, ModelRecord } from '#/llm-adapter/model/model';
 import type { IProviderService, ProviderConfig } from '#/llm-adapter/provider/provider';
 import { restoreGlobals, setGlobal } from '#test/helpers/stubs';

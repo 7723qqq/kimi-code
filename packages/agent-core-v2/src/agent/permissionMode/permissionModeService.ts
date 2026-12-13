@@ -14,7 +14,7 @@ import { WarningIssued, profileManagedFallbackWarningsKey } from "#/agent/profil
 import { IAgentReminderService } from "#/features/reminder/reminderService";
 import { IAgentScopeContext } from "#/agent/scopeContext/scopeContext";
 import { IAgentStateService } from "#/agent/state/agentState";
-import { AgentStatusUpdated } from "#/agent/usage/usageEvents";
+import { AgentStatusUpdated } from "#/features/usage/agent/usageEvents";
 import { LifecycleScope } from "#/app/scopes";
 import { ITelemetryService } from "#/app/telemetry/telemetry";
 import { MAIN_AGENT_ID } from "#/session/agentLifecycle/agentLifecycle";

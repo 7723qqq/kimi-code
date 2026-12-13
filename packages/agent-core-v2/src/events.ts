@@ -27,7 +27,7 @@ import type {
 } from '#/agent/task/types';
 import type { McpServerStatusEvent, ShellCompletedEvent, ShellOutputEvent, ShellStartedEvent, ToolCallDeltaEvent, ToolCallStartedEvent, ToolListUpdatedEvent, ToolProgressEvent } from '#/agent/toolExecutor/toolExecutorEvents';
 import type { ToolResultEventPayload } from '#/agent/toolExecutor/toolExecutorEvents';
-import type { AgentStatusUpdatedEvent } from '#/agent/usage/usageEvents';
+import type { AgentStatusUpdatedEvent } from '#/features/usage/agent/usageEvents';
 import type { CapabilityChangedEvent } from '#/app/capability/capabilityEvents';
 import type { ConfigChangedEvent, ConfigWarningEvent } from '#/app/config/configEvents';
 import type { ModelCatalogChangedEvent } from '#/app/kosongConfig/discovery';

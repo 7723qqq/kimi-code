@@ -11,7 +11,7 @@ import type { ContextMessage } from '#/agent/contextMemory/types';
 import type { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import type { IAgentStateService } from '#/agent/state/agentState';
 import type { Event2 } from '#/app/event/event2';
-import type { ISessionTokenCountingService } from '#/session/tokenCounting/sessionTokenCounting';
+import type { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
 import type { IEventDispatcher } from '#/state/eventDispatcher';
 
 function userMessage(text: string): ContextMessage {

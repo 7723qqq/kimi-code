@@ -39,8 +39,8 @@ import { emptyUsage, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { emptyUsage as emptyHumanUsage, usageFromCore } from '#human/llm/usage';
 import type { AssistantMessage, Message, UserMessage } from '@moonshot-ai/core/llm/message';
 import type { ContextMessage } from '#/agent/contextMemory/types';
-import type { CacheBreakObservation, CacheBreakObserveInput } from '#/agent/usage/cacheBreak';
-import type { CacheObservation } from '#/agent/usage/cacheObservation';
+import type { CacheBreakObservation, CacheBreakObserveInput } from '#/features/usage/agent/cacheBreak';
+import type { CacheObservation } from '#/features/usage/agent/cacheObservation';
 import { ContextSpliced } from '#/agent/contextMemory/contextEvents';
 import { contextFromHistoryEntry, EMPTY_LOOP_PROMPT } from './history';
 import {

@@ -30,7 +30,7 @@ import {
   TOKEN_COUNTING_SECTION,
   TOKEN_COUNTING_STRATEGY_ENV,
   type TokenCountingConfig,
-} from '#/agent/tokenCounting/configSection';import {
+} from '#/features/tokenCounting/agent/configSection';import {
   LOOP_CONTROL_SECTION,
   LOOP_MAX_ATTEMPTS_PER_STEP_ENV,
   LOOP_MAX_RETRIES_PER_STEP_ENV,
@@ -65,7 +65,7 @@ import '#/features/skill/catalog/configSection';
 import { AuthLegacyService } from '#/app/authLegacy/authLegacyService';
 import '#/agent/permissionMode/configSection';
 import '#/agent/media/configSection';
-import '#/agent/tokenCounting/configSection';
+import '#/features/tokenCounting/agent/configSection';
 import {
   DEFAULT_MODEL_SECTION,
   MODELS_SECTION,

@@ -41,7 +41,7 @@ import { resolveMaxOutputTokens } from '#/provider-catalog/model/completion-budg
 import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
-import { ISessionUsageService } from '#/session/usage/sessionUsage';
+import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
 import type { ToolUpdate } from '#/tool/toolContract';
 import type { ThinkingEffort } from '#human/llm/thinking';
 import { usageFromCore, type TokenUsage } from '#human/llm/usage';

@@ -38,8 +38,8 @@ import { IProjectLocalConfigService } from "#/app/projectLocalConfig/projectLoca
 import { IEventService } from "#/app/event/event";
 import { IFlagService } from "#/app/flag/flag";
 import { ISessionPresence, SESSION_PRESENCE_DIR } from "#/app/sessionPresence/sessionPresence";
-import { canonicalPath, resolveWorktreeCheckout, worktreesDirFor } from "#/app/worktree/worktreeCheckout";
-import { sessionWorktreeProperties, worktreeOriginOf, worktreeSessionProperties } from "#/app/worktree/worktreeTelemetry";
+import { canonicalPath, resolveWorktreeCheckout, worktreesDirFor } from "#/features/worktree/app/worktreeCheckout";
+import { sessionWorktreeProperties, worktreeOriginOf, worktreeSessionProperties } from "#/features/worktree/app/worktreeTelemetry";
 import { buildSessionSummary } from "#/app/sessionIndex/sessionIndexSource";
 import type { SessionEndedEvent, SessionStartedEvent, WorktreeResumeRelocatedEvent } from "#/app/telemetry/events";
 import { ITelemetryService } from "#/app/telemetry/telemetry";
@@ -76,7 +76,7 @@ import { SessionArchived, SessionDeleted, SessionRestored } from "./sessionLifec
 import { createScopedChildHandle, type ISessionScopeHandle } from "#/_base/di/scope";
 import { dropFileHistorySession, touchForkedFileHistory } from "#/features/fileHistory/fileHistoryRetention";
 import { EnvironmentSetBinding, type WorkdirMoveBaseline } from "#/agent/environmentBinding/environmentBindingOps";
-import { IAgentWorkdirMoveService, type PreparedWorkdirRelocation } from "#/agent/workdirMove/workdirMove";
+import { IAgentWorkdirMoveService, type PreparedWorkdirRelocation } from "#/features/worktree/agent/workdirMove";
 import { CHILD_SESSION_KIND, CHILD_SESSION_KIND_KEY, ISessionIndex, ISessionIndexMirror, PARENT_SESSION_ID_KEY } from "#/app/sessionIndex/sessionIndex";
 import { type AppendLogTruncation, IAppendLogStore } from "#/persistence/interface/appendLogStore";
 import { IAgentLifecycleService, MAIN_AGENT_ID } from "#/session/agentLifecycle/agentLifecycle";

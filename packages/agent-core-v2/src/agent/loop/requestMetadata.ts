@@ -1,7 +1,7 @@
 import type { IDisposable } from '#/_base/di/lifecycle';
 import { registerEvent2Class } from '#/app/event/event2';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
-import type { AgentLLMRequestSource } from '#/agent/usage/usage';
+import type { AgentLLMRequestSource } from '#/features/usage/agent/usage';
 import { TurnStepCompleted } from '#/agent/loop/turnEvents';
 import { TurnEnded, TurnPrompt } from '#/agent/loop/turnOps';
 import type { LlmResolver } from '@moonshot-ai/core/llm/policy/resolver';

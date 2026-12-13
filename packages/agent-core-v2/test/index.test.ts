@@ -11,7 +11,7 @@ import {
 } from '#/agent/contextMemory/contextEvents';
 import { TurnStepInterrupted } from '#/agent/loop/turnEvents';
 import { TurnStepRetrying } from '#/agent/loop/turnEvents';
-import { TokenCountingMeasured } from '#/agent/tokenCounting/tokenCountingOps';
+import { TokenCountingMeasured } from '#/features/tokenCounting/agent/tokenCountingOps';
 import { type Event2Class } from '#/app/event/event2';
 import { ToolsUpdateStore } from '#/features/todo/todoOps';
 import { getAgentProfileContributions } from '#/app/agentProfileCatalog/contribution';

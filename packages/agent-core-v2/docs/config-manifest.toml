@@ -51,7 +51,7 @@
 #   swarm                    src/features/swarm/configSection.ts
 #   task                     src/agent/task/configSection.ts
 #   thinking                 src/app/kosongConfig/configSection.ts
-#   tokenCounting            src/agent/tokenCounting/configSection.ts
+#   tokenCounting            src/features/tokenCounting/agent/configSection.ts
 #   tools                    src/agent/toolPolicy/configSection.ts
 #   watch                    src/app/watch/configSection.ts
 #   workspace                src/project/projectTrust/configSection.ts
@@ -149,7 +149,7 @@ manual_tick = false
 #   scope: core
 # ##########################################################################
 
-# default_permission_mode: "manual" | "auto" | "yolo"
+# default_permission_mode: "manual" | "auto" | "yolo" | "unrestricted"
 
 # ##########################################################################
 # defaultPlanMode (config.toml: default_plan_mode)
@@ -755,7 +755,7 @@ timeout_ms = 7200000
 
 # ##########################################################################
 # tokenCounting (config.toml: token_counting)
-#   owner: src/agent/tokenCounting/configSection.ts
+#   owner: src/features/tokenCounting/agent/configSection.ts
 #   scope: core
 #   hooks: stripEnv
 #   env:

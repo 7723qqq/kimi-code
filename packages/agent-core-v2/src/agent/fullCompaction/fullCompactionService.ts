@@ -16,7 +16,7 @@ import { AgentErrorEvent } from '#/agent/mcp/mcpEvents';
 import { IAgentProfileService, type ProfileModelContext } from '#/agent/profile/profile';
 import { agentContextOfScope, IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
-import { IAgentToolSelectService } from '#/agent/toolSelect/toolSelect';
+import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';
 import { IEventBus } from '#/app/event/eventBus';
 import type { Event2 } from '#/app/event/event2';
 import { LifecycleScope } from '#/app/scopes';
@@ -41,7 +41,7 @@ import {
 import { toLlmMessage, type Message } from '#/llm-adapter/contract/message';
 import type { LLMRequestTrace } from '#/llm-adapter/contract/request-trace';
 import { ISessionRunGate } from '#/session/sessionActivity/sessionRunGate';
-import { ISessionTokenCountingService } from '#/session/tokenCounting/sessionTokenCounting';
+import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { defineState } from '#/state/state';
 import { IWireService } from '#/wire/wire';

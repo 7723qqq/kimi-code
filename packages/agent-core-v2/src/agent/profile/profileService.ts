@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 
+import type { CollectionView } from "#/_base/di/collection";
 import { IInstantiationService } from "#/_base/di/instantiation";
 import { Disposable } from "#/_base/di/lifecycle";
 import { ScopeActivation, registerScopedService } from "#/_base/di/scope";
@@ -14,9 +15,9 @@ import { IAgentEnvironmentService } from "#/agent/environmentBinding/agentEnviro
 import { IAgentScopeContext } from "#/agent/scopeContext/scopeContext";
 import { IAgentStateService } from "#/agent/state/agentState";
 import { TOOLS_SECTION, type ToolsConfig } from "#/agent/toolPolicy/configSection";
-import { getAgentToolContributions } from "#/agent/toolRegistry/toolContribution";
+import { AgentToolContribution } from "#/agent/toolRegistry/toolContribution";
 import { IAgentToolRegistryService } from "#/agent/toolRegistry/toolRegistry";
-import { AgentStatusUpdated } from "#/agent/usage/usageEvents";
+import { AgentStatusUpdated } from "#/features/usage/agent/usageEvents";
 import { IAgentIdentity } from "#/app/agentIdentity/agentIdentity";
 import { DEFAULT_AGENT_PROFILE_NAME } from "#/app/agentProfileCatalog/agentProfileCatalog";
 import type { SystemPromptRenderResult } from "#/app/agentProfileCatalog/agentProfileCatalog";
@@ -159,6 +160,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     @ISessionToolPolicy private readonly sessionToolPolicy: ISessionToolPolicy,
     @ISessionToolPolicyGate private readonly toolPolicyGate: ISessionToolPolicyGate,
     @IAgentToolRegistryService private readonly toolRegistry: IAgentToolRegistryService,
+    @AgentToolContribution private readonly toolContributions: CollectionView<AgentToolContribution>,
     @IBuiltinAgentProfileLoader private readonly builtinProfiles: IBuiltinAgentProfileLoader,
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
     @IAgentStateService private readonly states: IAgentStateService,
@@ -1041,7 +1043,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
 
   private publishToolPatternWarnings(profile?: ResolvedAgentProfile): void {
     const known = new Set<string>();
-    for (const contribution of getAgentToolContributions()) known.add(contribution.options.name);
+    for (const contribution of this.toolContributions.items) known.add(contribution.options.name);
     for (const ref of this.toolRegistry.listReferences()) known.add(ref.name);
     for (const builtin of this.builtinProfiles.list()) {
       for (const name of literalToolNames([

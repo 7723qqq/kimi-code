@@ -8,7 +8,7 @@ import { AgentContextMemoryService } from '#/agent/contextMemory/contextMemorySe
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { IEventBus } from '#/app/event/eventBus';
 import { EventBusService } from '#/app/event/eventBusService';
-import { ISessionTokenCountingService } from '#/session/tokenCounting/sessionTokenCounting';
+import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
 
 import { registerTestAgentWire, registerTestEventDispatcher } from '../../wire/stubs';
 

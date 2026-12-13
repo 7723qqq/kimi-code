@@ -24,7 +24,7 @@ import type { ContextMessage } from '#/agent/contextMemory/types';
 import type { AgentContextData } from '#/agent/contextMemory/types';
 import type { LoopNotifyMessage, PromptLaunchResult, PromptPayload, SteerPayload, SteerResult } from '#/agent/loop/loop';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import type { AgentLLMRequestSource } from '#/agent/usage/usage';
+import type { AgentLLMRequestSource } from '#/features/usage/agent/usage';
 import { IEventService } from '#/app/event/event';
 import { IAgentPromptChannel } from '#/agent/loop/promptChannel';
 import type { PermissionData, PermissionMode } from '#/agent/permissionPolicy/types';
@@ -105,7 +105,7 @@ interface SetThinkingPayload { readonly level: string }
 interface StopTaskPayload { readonly taskId: string; readonly reason?: string }
 interface UndoHistoryPayload { readonly count: number }
 interface UnregisterToolPayload { readonly name: string }
-import { type UsageStatus } from '#/agent/usage/usage';
+import { type UsageStatus } from '#/features/usage/agent/usage';
 import { type PromptWithSkillsInput, type PromptWithSkillsResult, type SkillActivationInput } from '#/features/skill/skill';
 import { IAgentSkillService } from '#/features/skill/skillService';
 import { IAgentEnvironmentBindingSeed, IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
@@ -258,7 +258,7 @@ import {
 import { createOpenAIRequester } from '#/human/llm/requester/bases/openai/requester';
 import type { LlmRequester } from '#human/llm/requester/requester';
 import { type ThinkingEffort } from '#human/llm/thinking';
-import { type TokenUsage } from '#/agent/usage/usage';
+import { type TokenUsage } from '#/features/usage/agent/usage';
 
 import { stubAgentIdentity } from '../app/agentIdentity/stubs';
 import { stubClientIdentity } from '../app/bootstrap/stubs';

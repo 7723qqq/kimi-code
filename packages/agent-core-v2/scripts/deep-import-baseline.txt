@@ -220,7 +220,7 @@ packages/kap-server/test/v2Sessions.test.ts environment/fakeEnvironment
 packages/kap-server/test/workspaceFs.test.ts environment/fakeEnvironment
 packages/kap-server/test/workspaces.test.ts _base/utils/workdir-slug
 packages/kap-server/test/wsUpgradeAuth.test.ts human/xstate2
-packages/klient/examples/kimi-select-tools.ts agent/toolSelect/dynamicTools
+packages/klient/examples/kimi-select-tools.ts features/toolSelect/dynamicTools
 packages/klient/examples/kimi-select-tools.ts app/config/config
 packages/klient/examples/kimi-select-tools.ts human/credentials/credentials
 packages/klient/examples/kimi-select-tools.ts llm-adapter/contract/capability
@@ -287,9 +287,9 @@ packages/klient/src/transports/memory/serviceRegistry.ts llm-adapter/model/model
 packages/klient/src/transports/memory/serviceRegistry.ts llm-adapter/provider/provider
 packages/klient/src/transports/memory/serviceRegistry.ts session/sessionActivity/sessionActivity
 packages/klient/src/transports/memory/serviceRegistry.ts session/sessionMetadata/sessionMetadata
-packages/klient/src/transports/memory/serviceRegistry.ts session/sessionTitle/sessionTitle
-packages/klient/src/transports/memory/serviceRegistry.ts session/tokenCounting/sessionTokenCounting
-packages/klient/src/transports/memory/serviceRegistry.ts session/usage/sessionUsage
+packages/klient/src/transports/memory/serviceRegistry.ts features/sessionTitle/sessionTitle
+packages/klient/src/transports/memory/serviceRegistry.ts features/tokenCounting/session/sessionTokenCounting
+packages/klient/src/transports/memory/serviceRegistry.ts features/usage/session/sessionUsage
 packages/klient/src/transports/memory/serviceRegistry.ts workspace/workspaceInstance/workspaceInstanceManager
 packages/klient/test/e2e/invalid-input-matrix.test.ts llm-adapter/model/model
 packages/klient/test/helpers/conformance.ts _base/di/service
@@ -345,7 +345,7 @@ packages/node-sdk/src/sdk-rpc-client-v2.ts workspace/workspaceFs/fs
 packages/node-sdk/src/ssh-askpass.ts remote/askpass
 packages/node-sdk/src/v2/global-mcp.ts mcpCore/config-schema
 packages/node-sdk/src/v2/import-context.ts llm-adapter/contract/tokens
-packages/node-sdk/test/export-session.test.ts app/sessionExport/sessionExportService
+packages/node-sdk/test/export-session.test.ts features/sessionExport/sessionExportService
 packages/node-sdk/test/export-session.test.ts wire/migration/migration
 packages/node-sdk/test/mcp-config.test.ts mcpCore/oauth/store
 packages/node-sdk/test/sdk-rpc-client-v2.test.ts _base/execEnv/environmentProbe

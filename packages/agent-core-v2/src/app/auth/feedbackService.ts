@@ -23,7 +23,7 @@ import { IConfigService } from '#/app/config/config';
 import {
   ISessionExportService,
   type ExportSessionPreview,
-} from '#/app/sessionExport/sessionExport';
+} from '#/features/sessionExport/sessionExport';
 import { LifecycleScope } from '#/app/scopes';
 import { IModelService, type ModelRecord } from '#/llm-adapter/model/model';
 import {

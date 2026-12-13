@@ -14,7 +14,7 @@ import { type Turn } from '#/agent/loop/loop';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { AgentLoopService } from '#/agent/loop/loopService';
 import { TurnStarted, TurnStepCompleted } from '#/agent/loop/turnEvents';
-import type { CacheBreakObservation } from '#/agent/usage/cacheBreak';
+import type { CacheBreakObservation } from '#/features/usage/agent/cacheBreak';
 import { TurnEnded } from '#/agent/loop/turnOps';
 import { agentContextOf } from '#/agent/scopeContext/scopeContext';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';

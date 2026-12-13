@@ -15,7 +15,7 @@ import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { TOOLS_SECTION } from '#/agent/toolPolicy/configSection';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
-import { SELECT_TOOLS_TOOL_NAME } from '#/agent/toolSelect/toolSelect';
+import { SELECT_TOOLS_TOOL_NAME } from '#/features/toolSelect/toolSelect';
 import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
 import {
   DEFAULT_AGENT_PROFILE_NAME,
@@ -1380,6 +1380,32 @@ describe('AgentProfileService tool-pattern warnings', () => {
       true,
     );
     expect(messages.some((m) => m.includes('"*"') && m.includes('disallowedTools'))).toBe(true);
+  });
+
+  it('stays silent when a feature-contributed tool is disabled in global [tools] config', async () => {
+    ctx = createTestAgent(
+      { initialConfig: { tools: { disabled: [SELECT_TOOLS_TOOL_NAME] } } },
+      hostEnvironmentServices(homeDir),
+    );
+    await ctx.get(IAgentProfileService).bind({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
+
+    expect(toolPatternWarnings()).toEqual([]);
+  });
+
+  it('stays silent when an inactive feature-contributed tool is listed in profile disallowedTools', async () => {
+    ctx = createTestAgent(
+      { initialConfig: { tools: { disabled: [SELECT_TOOLS_TOOL_NAME] } } },
+      hostEnvironmentServices(homeDir),
+    );
+    await ctx.get(IAgentProfileService).applyProfile(
+      normalizeAgentProfile({
+        name: 'no-dynamic-tools',
+        disallowedTools: [SELECT_TOOLS_TOOL_NAME],
+        systemPrompt: () => 'static profile',
+      }),
+    );
+
+    expect(toolPatternWarnings()).toEqual([]);
   });
 });
 

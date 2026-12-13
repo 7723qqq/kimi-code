@@ -3,7 +3,7 @@ import { renderPrompt } from '#/_base/utils/render-prompt';
 import { isCompactionSummaryMessage } from '#/agent/contextMemory/compactionHandoff';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import type { ContextMessage } from '#/agent/contextMemory/types';
-import { planTailContract } from '#/agent/tokenCounting/tailAnchor';
+import { planTailContract } from '#/features/tokenCounting/agent/tailAnchor';
 import type { GoalSnapshot } from '#/features/goal/types';
 import type { IAgentReminderService } from '#/features/reminder/reminderService';
 import type { ContextInjectionContext, ContextInjectionResult } from '#/features/reminder/types';

@@ -97,12 +97,12 @@
 //   task.started                       task                                                                                             src/agent/task/taskOps.ts
 //   task.terminated                    task                                                                                             src/agent/task/taskOps.ts
 //   task.waitDelivered                 task.notificationDelivery                                                                        src/agent/task/taskOps.ts
-//   token_counting.measured            (none)                                                                                           src/agent/tokenCounting/tokenCountingOps.ts
-//   token_counting.rebased             (none)                                                                                           src/agent/tokenCounting/tokenCountingOps.ts
-//   token_counting.truncated           (none)                                                                                           src/agent/tokenCounting/tokenCountingOps.ts
-//   token_counting.turn_recorded       (none)                                                                                           src/agent/tokenCounting/tokenCountingOps.ts
-//   tool_select.initialized            toolSelect                                                                                       src/agent/toolSelect/toolSelectOps.ts
-//   tool_select.tools_changed          toolSelect                                                                                       src/agent/toolSelect/toolSelectOps.ts
+//   token_counting.measured            (none)                                                                                           src/features/tokenCounting/agent/tokenCountingOps.ts
+//   token_counting.rebased             (none)                                                                                           src/features/tokenCounting/agent/tokenCountingOps.ts
+//   token_counting.truncated           (none)                                                                                           src/features/tokenCounting/agent/tokenCountingOps.ts
+//   token_counting.turn_recorded       (none)                                                                                           src/features/tokenCounting/agent/tokenCountingOps.ts
+//   tool_select.initialized            toolSelect                                                                                       src/features/toolSelect/toolSelectOps.ts
+//   tool_select.tools_changed          toolSelect                                                                                       src/features/toolSelect/toolSelectOps.ts
 //   tools.register_user_tool           userTool                                                                                         src/agent/userTool/userToolOps.ts
 //   tools.reset_active_tools           profile.activeTools                                                                              src/agent/profile/profileOps.ts
 //   tools.set_active_tools             profile.activeTools                                                                              src/agent/profile/profileOps.ts
@@ -117,7 +117,7 @@
 //   turn.steer                         changeNotifier.snapshot, contextMemory, interruptionReminder, plan, spec, turn                   src/agent/loop/turnOps.ts
 //   turn.step.interrupted              (none)                                                                                           src/agent/loop/turnEvents.ts
 //   turn.step.retrying                 (none)                                                                                           src/agent/loop/turnEvents.ts
-//   usage.record                       (none)                                                                                           src/agent/usage/usageOps.ts
+//   usage.record                       (none)                                                                                           src/features/usage/agent/usageOps.ts
 
 /**
  * states: changeNotifier.snapshot
@@ -1086,7 +1086,7 @@ interface TaskWaitDeliveredPayload {
 
 /**
  * states: (none)
- * owner: src/agent/tokenCounting/tokenCountingOps.ts
+ * owner: src/features/tokenCounting/agent/tokenCountingOps.ts
  */
 interface TokenCountingMeasuredPayload {
   _name: 'token_counting.measured';
@@ -1097,7 +1097,7 @@ interface TokenCountingMeasuredPayload {
 
 /**
  * states: (none)
- * owner: src/agent/tokenCounting/tokenCountingOps.ts
+ * owner: src/features/tokenCounting/agent/tokenCountingOps.ts
  */
 interface TokenCountingRebasedPayload {
   _name: 'token_counting.rebased';
@@ -1109,7 +1109,7 @@ interface TokenCountingRebasedPayload {
 
 /**
  * states: (none)
- * owner: src/agent/tokenCounting/tokenCountingOps.ts
+ * owner: src/features/tokenCounting/agent/tokenCountingOps.ts
  */
 interface TokenCountingTruncatedPayload {
   _name: 'token_counting.truncated';
@@ -1120,7 +1120,7 @@ interface TokenCountingTruncatedPayload {
 
 /**
  * states: (none)
- * owner: src/agent/tokenCounting/tokenCountingOps.ts
+ * owner: src/features/tokenCounting/agent/tokenCountingOps.ts
  */
 interface TokenCountingTurnRecordedPayload {
   _name: 'token_counting.turn_recorded';
@@ -1132,7 +1132,7 @@ interface TokenCountingTurnRecordedPayload {
 
 /**
  * states: toolSelect
- * owner: src/agent/toolSelect/toolSelectOps.ts
+ * owner: src/features/toolSelect/toolSelectOps.ts
  */
 interface ToolSelectInitializedPayload {
   _name: 'tool_select.initialized';
@@ -1142,7 +1142,7 @@ interface ToolSelectInitializedPayload {
 
 /**
  * states: toolSelect
- * owner: src/agent/toolSelect/toolSelectOps.ts
+ * owner: src/features/toolSelect/toolSelectOps.ts
  */
 interface ToolSelectToolsChangedPayload {
   _name: 'tool_select.tools_changed';
@@ -1388,7 +1388,7 @@ interface TurnStepRetryingPayload {
 
 /**
  * states: (none)
- * owner: src/agent/usage/usageOps.ts
+ * owner: src/features/usage/agent/usageOps.ts
  */
 interface UsageRecordPayload {
   _name: 'usage.record';

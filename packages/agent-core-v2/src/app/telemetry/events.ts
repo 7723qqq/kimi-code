@@ -1,6 +1,6 @@
-import type { CacheBreakCause } from '#/agent/usage/cacheBreak';
+import type { CacheBreakCause } from '#/features/usage/agent/cacheBreak';
 import type { DegradedLocation } from '#/app/git/workTree';
-import type { CoreWorktreeErrorCode, UnpushedCommitsBucket, WorktreeOrigin } from '#/app/worktree/worktreeTelemetry';
+import type { CoreWorktreeErrorCode, UnpushedCommitsBucket, WorktreeOrigin } from '#/features/worktree/app/worktreeTelemetry';
 import type { TowerExitReason } from '#/features/tower/tower';
 import type {
   SessionCloseReason,

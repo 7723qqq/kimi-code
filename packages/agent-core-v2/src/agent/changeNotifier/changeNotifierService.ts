@@ -25,7 +25,7 @@ import { ISessionInstructionsProvider } from '#/session/sessionInstructions/inst
 import {
   globalAgentsMdPaths,
   isGlobalAgentsMdPath,
-} from '#/agent/workdirMove/workdirMoveReminder';
+} from '#/features/worktree/agent/workdirMoveReminder';
 import { ISessionToolPolicy } from '#/session/sessionToolPolicy/sessionToolPolicy';
 import { ISessionToolPolicyGate } from '#/session/sessionToolPolicyGate/sessionToolPolicyGate';
 import {

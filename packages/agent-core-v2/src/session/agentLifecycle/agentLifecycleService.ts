@@ -78,7 +78,7 @@ import {
   ToolSelectInitialized,
   ToolSelectToolsChanged,
   toolSelectKey,
-} from "#/agent/toolSelect/toolSelectOps";
+} from "#/features/toolSelect/toolSelectOps";
 let nextAgentId = 0;
 
 const REMOVE_PROMPT_QUIESCE_TIMEOUT_MS = 3_000;

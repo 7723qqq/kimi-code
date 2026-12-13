@@ -44,7 +44,7 @@ import type { BeforeToolExecuteEvent } from '#/agent/toolExecutor/toolHooks';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { WAIT_FOR_FLAG_ID } from '#/agent/tools/task/task-wait/flag';
-import { type UsageRecordedContext } from '#/agent/usage/usage';
+import { type UsageRecordedContext } from '#/features/usage/agent/usage';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
 import { registerEvent2Class } from '#/app/event/event2';
@@ -65,10 +65,10 @@ import {
 } from '#/session/agentLifecycle/agentLifecycle';
 import { subagentParentAgentId } from '#/session/agentLifecycle/subagentMetadata';
 import { Forked } from '#/session/agentLifecycle/forked';
-import { ISessionUsageService } from '#/session/usage/sessionUsage';
+import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import type { ExecutableToolResult } from '#/tool/toolContract';
-import { chargeableTokens } from '#/agent/usage/usage';
+import { chargeableTokens } from '#/features/usage/agent/usage';
 
 import type { GoalReasonInput, ResumeGoalInput } from './goal';
 import { IGoalDeadlineScheduler } from './goalDeadlineScheduler';

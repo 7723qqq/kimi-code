@@ -5,7 +5,7 @@ import { IAgentScopeContext } from "#/agent/scopeContext/scopeContext";
 import { TurnStarted } from "#/agent/loop/turnEvents";
 import { TurnEnded } from "#/agent/loop/turnOps";
 import { IAgentToolExecutorService } from "#/agent/toolExecutor/toolExecutor";
-import { SELECT_TOOLS_TOOL_NAME } from "#/agent/toolSelect/toolSelect";
+import { SELECT_TOOLS_TOOL_NAME } from "#/features/toolSelect/toolSelect";
 import { IConfigService } from "#/app/config/config";
 import { IEventBus } from "#/app/event/eventBus";
 import { LifecycleScope } from "#/app/scopes";

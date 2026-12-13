@@ -43,7 +43,7 @@ import * as sqliteKnowledge from '#/agent/knowledge/sqliteKnowledge';
 import { APIConnectionError, APIStatusError } from '#/llm-adapter/contract/errors';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
-import { ISessionUsageService } from '#/session/usage/sessionUsage';
+import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import type { ExecutableTool, RunnableToolExecution } from '#/tool/toolContract';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';

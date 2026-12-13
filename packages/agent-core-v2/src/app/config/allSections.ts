@@ -21,7 +21,7 @@ import '#/session/subagent/configSection';
 import '#/agent/toolPolicy/configSection';
 import '#/agent/permissionMode/configSection';
 import '#/app/auth/configSection';
-import '#/agent/tokenCounting/configSection';
+import '#/features/tokenCounting/agent/configSection';
 import '#/agent/media/configSection';
 import '#/agent/llmRequester/configSection';
 import '#/agent/tools/github/configSection';

@@ -10,7 +10,7 @@ import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { McpConnectionManager } from '#/mcpCore/connection-manager';
 import { ISessionMcpHandle } from '#/session/mcp/sessionMcpHandle';
-import { toolSelectKey } from '#/agent/toolSelect/toolSelectOps';
+import { toolSelectKey } from '#/features/toolSelect/toolSelectOps';
 import { IFlagService } from '#/app/flag/flag';
 import { IAgentTowerService, TOWER_FLAG_ID } from '#/features/tower/tower';
 import {
@@ -18,7 +18,7 @@ import {
   TOWER_TOOL_CONTRIBUTIONS,
 } from '#/features/tower/towerFeature';
 import { TOWER_MODE_TOOLS } from '#/features/tower/towerService';
-import '#/agent/tools/select-tools/selectToolsTool';
+import '#/features/toolSelect/tools/select-tools/selectToolsTool';
 
 import { appService, createTestAgent, sessionService, type TestAgentContext } from '../../harness';
 import { stubFlag } from '../../app/flag/stubs';

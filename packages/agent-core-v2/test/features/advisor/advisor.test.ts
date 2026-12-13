@@ -51,7 +51,7 @@ import type { Model } from '#/provider-catalog/model/catalog';
 import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
-import { ISessionUsageService } from '#/session/usage/sessionUsage';
+import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
 import type { RunnableToolExecution, ToolExecution } from '#/tool/toolContract';
 
 import { stubAgentContext } from '../../agent/agentContext/stubs';

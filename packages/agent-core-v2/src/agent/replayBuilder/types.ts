@@ -6,7 +6,7 @@ import type { PermissionData, PermissionMode } from '#/agent/permissionPolicy/ty
 import type { PermissionApprovalResultRecord } from '#/agent/permissionRules/permissionRules';
 import type { AgentConfigData, AgentConfigUpdateData } from '#/agent/profile/profile';
 import type { AgentTaskInfo } from '#/agent/task/task';
-import type { UsageStatus } from '#/agent/usage/usage';
+import type { UsageStatus } from '#/features/usage/agent/usage';
 import type { GoalChange, GoalSnapshot } from '#/features/goal/types';
 import type { PlanData } from '#/features/plan/plan';
 import type { SessionMeta } from '#/session/sessionMetadata/sessionMetadata';
