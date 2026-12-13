@@ -24,8 +24,8 @@ function isSourceFile(file) {
   );
 }
 
-function git(args) {
-  const result = spawnSync('git', args, { cwd: ROOT, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+function git(args, cwd = ROOT) {
+  const result = spawnSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
   if (result.status !== 0) return null;
   return result.stdout;
 }
@@ -325,12 +325,31 @@ function collectFilesFromArgs(args) {
   return files;
 }
 
-function stagedRanges(file) {
-  const staged = git(['diff', '--cached', '--name-only', '--', file]);
-  if (staged === null || staged.trim() === '') return null;
-  const diff = git(['diff', '--cached', '--unified=0', '--no-color', '--diff-filter=ACMRT', '--', file]);
-  if (diff === null) return null;
-  return addedLinesFromDiff(diff).get(file) ?? [];
+export function stagedFiles(collectedFiles, cwd = ROOT) {
+  const files = new Map();
+  if (collectedFiles.length === 0) return files;
+  const stagedOutput = git(['diff', '--cached', '--name-only', '-M', '--diff-filter=ACMRT', '-z', '--'], cwd);
+  if (stagedOutput === null) {
+    for (const file of collectedFiles) files.set(file, null);
+    return files;
+  }
+  const stagedSet = new Set(stagedOutput.split('\0').filter((path) => path !== ''));
+  const needsDiff = collectedFiles.some((file) => stagedSet.has(file));
+  let diffRanges = new Map();
+  if (needsDiff) {
+    const diff = git(['diff', '--cached', '-M', '--unified=0', '--no-color', '--diff-filter=ACMRT', '--'], cwd);
+    diffRanges = diff === null ? null : addedLinesFromDiff(diff);
+  }
+  for (const file of collectedFiles) {
+    if (!stagedSet.has(file)) {
+      files.set(file, null);
+    } else if (diffRanges === null) {
+      files.set(file, null);
+    } else {
+      files.set(file, diffRanges.get(file) ?? []);
+    }
+  }
+  return files;
 }
 
 function changedFiles(base) {
@@ -344,6 +363,7 @@ function changedFiles(base) {
   const mergeBase = mergeBaseOutput === undefined || mergeBaseOutput === '' ? resolvedBase : mergeBaseOutput;
   const diff = git([
     'diff',
+    '-M',
     '--unified=0',
     '--no-color',
     '--diff-filter=ACMRT',
@@ -412,7 +432,7 @@ export function main(args) {
 
   let files;
   try {
-    files = changed ? changedFiles(base) : new Map(collectFilesFromArgs(args).map((file) => [file, stagedRanges(file)]));
+    files = changed ? changedFiles(base) : stagedFiles(collectFilesFromArgs(args));
   } catch (error) {
     process.stderr.write(`✗ anti-shell: ${error.message}\n`);
     return 1;

@@ -1,6 +1,11 @@
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { expect, test } from 'bun:test';
 
-import { addedLinesFromDiff, findingKey, scanSource } from './anti-shell.mjs';
+import { addedLinesFromDiff, findingKey, scanSource, stagedFiles } from './anti-shell.mjs';
 
 function rulesOf(findings) {
   return findings.map((finding) => finding.rule).toSorted();
@@ -167,4 +172,37 @@ test('keys a finding by rule and normalized changed line, not its absolute line 
   const secondText = ['const a = 1;', 'const b = 2;', '// TODO:   finish'].join('\n');
   expect(findingKey(first, text)).toBe(findingKey(second, secondText));
   expect(findingKey(first, text)).not.toBe(findingKey(first, '// TODO:   other'));
+});
+
+test('stagedFiles pairs renames so existing lines in moved files are not treated as added', () => {
+  const repo = mkdtempSync(join(tmpdir(), 'anti-shell-rename-'));
+  try {
+    const runGit = (args) => {
+      const res = spawnSync('git', args, { cwd: repo, encoding: 'utf8' });
+      if (res.status !== 0) throw new Error(res.stderr || `git ${args.join(' ')} failed`);
+    };
+    runGit(['init', '-q']);
+    runGit(['config', 'user.email', 'test@example.invalid']);
+    runGit(['config', 'user.name', 'Test']);
+    mkdirSync(join(repo, 'src/old'), { recursive: true });
+    writeFileSync(
+      join(repo, 'src/old/events.ts'),
+      '/* oxlint-disable typescript-eslint/no-unsafe-declaration-merging */\nexport const a = 1;\nexport const b = 2;\nexport const c = 3;\nexport const d = 4;\nexport const e = 5;\n',
+    );
+    runGit(['add', 'src/old/events.ts']);
+    runGit(['commit', '-q', '-m', 'init']);
+
+    mkdirSync(join(repo, 'src/moved'), { recursive: true });
+    runGit(['mv', 'src/old/events.ts', 'src/moved/events.ts']);
+    writeFileSync(
+      join(repo, 'src/moved/events.ts'),
+      '/* oxlint-disable typescript-eslint/no-unsafe-declaration-merging */\nexport const a = 1;\nexport const b = 2;\nexport const c = 3;\nexport const d = 4;\nexport const e = 5;\n// TODO: new addition\n',
+    );
+    runGit(['add', 'src/moved/events.ts']);
+
+    const ranges = stagedFiles(['src/moved/events.ts'], repo);
+    expect(ranges.get('src/moved/events.ts')).toEqual([[7, 7]]);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
 });
