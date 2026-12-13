@@ -12,10 +12,14 @@ import {
  * keep it byte-identical to the v1 original.
  *
  * Import adaptations: errors come from the SDK's own `#/errors`, the hook
- * schema is defined locally, and `parsePattern` comes from agent-core-v2's
- * permission-rule matcher.
+ * schema is defined locally, and the permission rule schema comes from
+ * agent-core-v2's engine.
  */
-import { parsePattern } from '@moonshot-ai/agent-core-v2/agent/permissionRules/matchesRule';
+import {
+  PermissionRuleDecisionSchema,
+  PermissionRuleSchema,
+  PermissionRuleScopeSchema,
+} from '@moonshot-ai/agent-core-v2/agent/permissionRules/permissionRuleSchema';
 import { z } from 'zod';
 
 const HOOK_EVENT_TYPES = [
@@ -167,22 +171,7 @@ export type ThinkingConfig = z.infer<typeof ThinkingConfigSchema>;
 
 export const PermissionModeSchema = z.enum(['yolo', 'manual', 'auto', 'unrestricted']);
 
-export const PermissionRuleDecisionSchema = z.enum(['allow', 'deny', 'ask']);
-export const PermissionRuleScopeSchema = z.enum([
-  'turn-override',
-  'session-runtime',
-  'project',
-  'user',
-]);
-
-export const PermissionRuleSchema = z.object({
-  decision: PermissionRuleDecisionSchema,
-  scope: PermissionRuleScopeSchema.default('user'),
-  pattern: z.string().min(1).refine(isValidPermissionPattern, {
-    message: 'Invalid permission rule pattern',
-  }),
-  reason: z.string().optional(),
-});
+export { PermissionRuleDecisionSchema, PermissionRuleScopeSchema, PermissionRuleSchema };
 
 export const PermissionConfigSchema = z.object({
   rules: z.array(PermissionRuleSchema).optional(),
@@ -558,13 +547,4 @@ function missingModelContextSizeMessage(error: unknown): string | undefined {
     }
   }
   return undefined;
-}
-
-function isValidPermissionPattern(pattern: string): boolean {
-  try {
-    parsePattern(pattern);
-    return true;
-  } catch {
-    return false;
-  }
 }
