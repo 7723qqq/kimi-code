@@ -47,6 +47,7 @@ export type ThinkingEffort = 'off' | 'on' | (string & {});
 export interface ThinkingRequestOptions {
   readonly effort: ThinkingEffort;
   readonly keep?: string;
+  readonly persistent?: boolean;
 }
 
 export type JsonSchemaObject = Record<string, unknown>;

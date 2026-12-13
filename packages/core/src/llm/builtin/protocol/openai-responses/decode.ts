@@ -376,15 +376,17 @@ function replayOutputItem(value: RawObject, outputIndex: number): RawChunk[] {
 }
 
 function terminalEventType(status: string | undefined): string {
+  if (status === undefined || status === 'completed') return 'response.completed';
   if (status === 'failed') return 'response.failed';
   if (status === 'incomplete') return 'response.incomplete';
-  return 'response.completed';
+  if (status === 'cancelled') return 'response.cancelled';
+  failResponsesDecode('response.status', `has unsupported terminal status "${status ?? 'missing'}".`);
 }
 
 export function replay(response: RawResponse): RawChunk[] {
   const status = readStringField(response, 'status');
   const output =
-    status === 'failed'
+    status === 'failed' || status === 'cancelled'
       ? []
       : (readObjectArrayField(response, 'output') ?? []).flatMap((value, index) => replayOutputItem(value, index));
   return [...output, { type: terminalEventType(status), response }];
@@ -883,6 +885,13 @@ export function createDecoder(sink: DecodeSink): Decoder<RawChunk> {
         );
         return;
       }
+      case 'response.cancelled':
+        sink.onError({
+          kind: 'provider',
+          message: 'OpenAI Responses background response was cancelled.',
+          retryable: false,
+        });
+        return;
       case 'response.failed':
         sink.onError(failedResponseError(requireObjectField(event, 'response', type)));
         return;

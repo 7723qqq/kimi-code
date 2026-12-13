@@ -15,6 +15,8 @@ import {
 } from '#/_base/di/instantiation';
 import { LifecycleScope } from '#/app/scopes';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
+import { IFlagService } from '#/app/flag/flag';
+import { OPENAI_RESPONSES_BETA_FLAG_ID } from '#/app/flag/openaiResponsesBeta';
 import { Error2 } from '#/_base/errors/errors';
 import type { Event, IWaitUntil } from '#/_base/event';
 
@@ -239,6 +241,12 @@ export class ProviderCatalogService extends Disposable implements IProviderCatal
         this.catalog.stop();
       },
     });
+  }
+
+  private get responsesBetaEnabled(): boolean {
+    return this.instantiation?.invokeFunction((accessor) =>
+      accessor.get(IFlagService).enabled(OPENAI_RESPONSES_BETA_FLAG_ID),
+    ) ?? false;
   }
 
   protected get oauth(): IModelOAuthTokens {
@@ -776,7 +784,13 @@ export class ProviderCatalogService extends Disposable implements IProviderCatal
     part?: InitializedLlmRequestPart,
     execution: LlmRequesterExecution = createLlmRequesterExecution(),
   ): InitializedLlmRequester {
-    const route = routeFor(model, this.presets);
+    const persistentRequested = part?.model?.thinking?.persistent === true;
+    const route = routeFor(
+      model,
+      this.presets,
+      this.responsesBetaEnabled,
+      persistentRequested,
+    );
     const base = contentsOf(route.requester);
     const protocol = base.protocol;
     if (protocol?.base === undefined) throw new TypeError('requester protocol is not initialized');

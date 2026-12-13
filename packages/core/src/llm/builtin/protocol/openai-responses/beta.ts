@@ -1,91 +1,153 @@
 import type OpenAI from 'openai';
 
+import type { LlmRecovery } from '#/llm/policy/recovery';
 import { headersToRecord } from '#/llm/protocol/kit/http';
 import type { ProtocolReply } from '#/llm/protocol/protocol';
+import type { LlmRequest } from '#/llm/request';
+import type { LlmErrorMessage } from '#/llm/response';
 
 import { asRawObject, replay, type RawChunk, type RawResponse } from './decode';
 
-export interface OpenAIResponsesPersistentOptions {
-  readonly deadline?: string;
-  readonly clockTool?: boolean;
-}
-
 export interface OpenAIResponsesBetaOptions {
   readonly enabled?: boolean;
-  readonly persistent?: OpenAIResponsesPersistentOptions;
   readonly pollIntervalMs?: number;
   readonly onPoll?: () => void;
 }
 
-const DEFAULT_PERSISTENT_DEADLINE = '24h';
 const DEFAULT_POLL_INTERVAL_MS = 2000;
+const CANCEL_TIMEOUT_MS = 5000;
 const PENDING_RESPONSES_STATUSES = new Set(['queued', 'in_progress']);
+const TERMINAL_RESPONSES_STATUSES = new Set(['completed', 'failed', 'incomplete', 'cancelled']);
 
-function hasClockTool(tools: readonly Record<string, unknown>[]): boolean {
-  return tools.some((tool) => tool['type'] === 'clock');
+export const OPENAI_RESPONSES_BACKGROUND_RECOVERY_ID = 'openai_responses_background';
+
+const BACKGROUND_UNSUPPORTED_PATTERNS = [
+  /\bbackground\b[\s\S]{0,80}\b(?:not\s+available|isn'?t\s+available|unavailable|not\s+supported|isn'?t\s+supported|unsupported|not\s+allowed|disallowed|forbidden|prohibited|must\s+be\s+false|disabled)\b/i,
+  /\b(?:unsupported|unknown|invalid|unrecognized|unexpected|disallowed)\b[\s\S]{0,60}\bbackground\b/i,
+  /\b(?:omit|remove|drop|disable)\s+[`'"]?background[`'"]?/i,
+] as const;
+
+interface BackgroundRequestOptions {
+  readonly beta?: OpenAIResponsesBetaOptions;
+  readonly extras?: {
+    readonly background?: unknown;
+    readonly [key: string]: unknown;
+  };
 }
 
-function mergeClockTool(
-  rawTools: unknown,
-  fallbackTools: readonly Record<string, unknown>[],
-): readonly Record<string, unknown>[] {
-  const base = Array.isArray(rawTools)
-    ? rawTools.filter((item): item is Record<string, unknown> => asRawObject(item) !== null)
-    : [...fallbackTools];
-  if (hasClockTool(base)) return base;
-  return [...base, { type: 'clock' }];
+function isBackgroundParamError(rawError: unknown): boolean {
+  if (typeof rawError !== 'object' || rawError === null) return false;
+  const record = rawError as { readonly param?: unknown; readonly error?: unknown };
+  if (record.param === 'background') return true;
+  if (typeof record.error === 'object' && record.error !== null) {
+    return (record.error as { readonly param?: unknown }).param === 'background';
+  }
+  return false;
 }
+
+export function isOpenAIResponsesBackgroundUnsupportedError(
+  error: LlmErrorMessage,
+  rawError?: unknown,
+): boolean {
+  if (error.kind === 'status') {
+    if (error.statusCode !== 400 && error.statusCode !== 422) return false;
+    return (
+      BACKGROUND_UNSUPPORTED_PATTERNS.some((pattern) => pattern.test(error.message)) ||
+      isBackgroundParamError(rawError)
+    );
+  }
+  if (error.kind === 'provider') {
+    return BACKGROUND_UNSUPPORTED_PATTERNS.some((pattern) => pattern.test(error.message));
+  }
+  return false;
+}
+
+function sendsOpenAIResponsesBackground(request: LlmRequest): boolean {
+  const options = request.protocol.options as BackgroundRequestOptions | undefined;
+  if (options?.extras?.background === true) return true;
+  if (options?.extras?.background === false) return false;
+  if (options?.beta?.enabled !== true) return false;
+  return (
+    request.model.thinking?.persistent === true ||
+    request.model.thinking?.effort === 'persistent'
+  );
+}
+
+export function disableOpenAIResponsesBackground(request: LlmRequest): LlmRequest {
+  if (!sendsOpenAIResponsesBackground(request)) return request;
+  const options = (request.protocol.options ?? {}) as BackgroundRequestOptions;
+  let nextExtras = options.extras;
+  if (options.extras?.background === true) {
+    const { background: _omitted, ...restExtras } = options.extras;
+    nextExtras = restExtras;
+  }
+  const nextBeta =
+    options.beta?.enabled === true ? { ...options.beta, enabled: false } : options.beta;
+  return {
+    ...request,
+    protocol: {
+      ...request.protocol,
+      options: {
+        ...options,
+        ...(nextBeta !== undefined ? { beta: nextBeta } : {}),
+        ...(nextExtras !== undefined ? { extras: nextExtras } : {}),
+      },
+    },
+  };
+}
+
+export const openAIResponsesBackgroundRecovery: LlmRecovery = {
+  propose: ({ error, request, resolvedRequest, appliedRecoveries, rawError }) => {
+    if (
+      appliedRecoveries.some(
+        (entry) => entry.strategy === OPENAI_RESPONSES_BACKGROUND_RECOVERY_ID,
+      )
+    ) {
+      return;
+    }
+    const target = resolvedRequest ?? request;
+    if (!sendsOpenAIResponsesBackground(target)) return;
+    if (!isOpenAIResponsesBackgroundUnsupportedError(error, rawError)) return;
+    if (disableOpenAIResponsesBackground(request) === request) return;
+    return {
+      strategy: OPENAI_RESPONSES_BACKGROUND_RECOVERY_ID,
+      action: 'disable_background',
+      rewrite: disableOpenAIResponsesBackground,
+      reuse: { key: OPENAI_RESPONSES_BACKGROUND_RECOVERY_ID },
+    };
+  },
+};
 
 export function applyOpenAIResponsesBetaParams(
   params: Record<string, unknown>,
-  fallbackTools: readonly Record<string, unknown>[],
   beta: OpenAIResponsesBetaOptions | undefined,
 ): Record<string, unknown> {
-  if (beta?.enabled !== true) return params;
-
   const existingReasoning = asRawObject(params['reasoning']);
-  const existingExperimental =
-    existingReasoning === null ? null : asRawObject(existingReasoning['experimental']);
-  const existingPersistent =
-    existingExperimental === null ? null : asRawObject(existingExperimental['persistent']);
   const effortIsPersistent = existingReasoning?.['effort'] === 'persistent';
-  const optionPersistent = beta.persistent;
-  const isPersistent =
-    optionPersistent !== undefined || existingPersistent !== null || effortIsPersistent;
-
-  if (!isPersistent) {
-    return params;
+  const thinkingPersistent = existingReasoning?.['persistent'] === true;
+  if (beta?.enabled !== true) {
+    if (existingReasoning === null || (!effortIsPersistent && !thinkingPersistent)) return params;
+    const nextReasoning: Record<string, unknown> = { ...existingReasoning };
+    delete nextReasoning['persistent'];
+    if (effortIsPersistent) delete nextReasoning['effort'];
+    const nextParams: Record<string, unknown> = { ...params };
+    if (Object.keys(nextReasoning).length === 0) delete nextParams['reasoning'];
+    else nextParams['reasoning'] = nextReasoning;
+    return nextParams;
   }
 
-  const deadline =
-    optionPersistent?.deadline ??
-    (typeof existingPersistent?.['deadline'] === 'string' &&
-    existingPersistent['deadline'].length > 0
-      ? existingPersistent['deadline']
-      : DEFAULT_PERSISTENT_DEADLINE);
+  const isPersistent = effortIsPersistent || thinkingPersistent;
+  if (!isPersistent) return params;
 
   const nextReasoning: Record<string, unknown> = existingReasoning ? { ...existingReasoning } : {};
-  delete nextReasoning['effort'];
-  nextReasoning['experimental'] = {
-    ...existingExperimental,
-    persistent: {
-      ...existingPersistent,
-      deadline,
-    },
-  };
+  delete nextReasoning['persistent'];
+  if (nextReasoning['effort'] === 'persistent') delete nextReasoning['effort'];
 
-  const nextParams: Record<string, unknown> = {
+  return {
     ...params,
     background: params['background'] === false ? false : true,
     reasoning: nextReasoning,
   };
-  delete nextParams['truncation'];
-
-  if (optionPersistent?.clockTool !== false) {
-    nextParams['tools'] = mergeClockTool(nextParams['tools'], fallbackTools);
-  }
-
-  return nextParams;
 }
 
 export function isPendingResponsesStatus(status: unknown): boolean {
@@ -111,6 +173,32 @@ async function waitWithAbort(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+function abortAfterCancellationFailure(reason: unknown, cancellationError: unknown): Error {
+  const cause =
+    reason === undefined
+      ? cancellationError
+      : new AggregateError([reason, cancellationError], 'Abort and remote cancellation both failed.');
+  const error = new Error(
+    'The OpenAI Responses background request was aborted, but its remote response could not be cancelled.',
+    { cause },
+  );
+  error.name = 'AbortError';
+  return error;
+}
+
+async function cancelOpenAIResponsesAndAbort(
+  client: OpenAI,
+  responseId: string,
+  signal: AbortSignal,
+): Promise<never> {
+  try {
+    await client.responses.cancel(responseId, { timeout: CANCEL_TIMEOUT_MS });
+  } catch (error) {
+    throw abortAfterCancellationFailure(signal.reason, error);
+  }
+  throw signal.reason ?? new DOMException('The operation was aborted.', 'AbortError');
+}
+
 export async function pollOpenAIResponsesBackground(
   client: OpenAI,
   initial: RawResponse,
@@ -119,18 +207,33 @@ export async function pollOpenAIResponsesBackground(
 ): Promise<RawResponse> {
   let current = initial;
   const pollIntervalMs = options?.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
-  while (isPendingResponsesStatus(current['status'])) {
+  while (true) {
+    const status = current['status'];
+    if (typeof status !== 'string') {
+      throw new Error('OpenAI Responses background response is missing its status.');
+    }
+    if (!isPendingResponsesStatus(status)) {
+      if (!TERMINAL_RESPONSES_STATUSES.has(status)) {
+        throw new Error(`OpenAI Responses background response has unsupported status "${status}".`);
+      }
+      return current;
+    }
+
     const id = current['id'];
     if (typeof id !== 'string' || id.length === 0) {
-      break;
+      throw new Error('OpenAI Responses background response is pending without a response id.');
     }
     options?.onPoll?.();
-    await waitWithAbort(pollIntervalMs, signal);
-    current = (await client.responses.retrieve(id, undefined, {
-      signal,
-    })) as unknown as RawResponse;
+    try {
+      await waitWithAbort(pollIntervalMs, signal);
+      current = (await client.responses.retrieve(id, undefined, {
+        signal,
+      })) as unknown as RawResponse;
+    } catch (error) {
+      if (!signal.aborted) throw error;
+      return await cancelOpenAIResponsesAndAbort(client, id, signal);
+    }
   }
-  return current;
 }
 
 export async function sendOpenAIResponsesBeta(

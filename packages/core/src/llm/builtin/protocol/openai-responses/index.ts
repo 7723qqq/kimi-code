@@ -6,6 +6,7 @@ import { defineProtocol, type ToolMessageConversion } from '#/llm/protocol/proto
 
 import { decodeError } from '../openai/decode';
 import {
+  openAIResponsesBackgroundRecovery,
   sendOpenAIResponsesBeta,
   sendStreamOpenAIResponsesBeta,
   type OpenAIResponsesBetaOptions,
@@ -13,17 +14,20 @@ import {
 import { getOpenAIResponsesModelCapability } from './capability';
 import { createDecoder, replay, type RawChunk, type RawResponse } from './decode';
 import type { OpenAIResponsesExtraParams } from './extra-params';
-export type {
-  OpenAIResponsesBetaOptions,
-  OpenAIResponsesPersistentOptions,
-} from './beta';
 import {
   openAIResponsesPipeline,
+  openAIResponsesToolOutputRecovery,
   type NativeMessage,
   type NativeTool,
   type OpenAIResponsesParams,
   type Request,
 } from './lower';
+
+export {
+  openAIResponsesBackgroundRecovery,
+  type OpenAIResponsesBetaOptions,
+} from './beta';
+export { openAIResponsesToolOutputRecovery };
 
 export type {
   RawChunk as OpenAIResponsesRawChunk,

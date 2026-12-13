@@ -2,7 +2,9 @@ import type OpenAI from 'openai';
 import { shake } from 'radashi';
 
 import type { ContentPart, Message, ToolDescription } from '@moonshot-ai/core/llm/message';
-import type { LlmSampling, ResponseFormat, ThinkingRequestOptions } from '@moonshot-ai/core/llm/request';
+import type { LlmRecovery } from '#/llm/policy/recovery';
+import type { LlmRequest, LlmSampling, ResponseFormat, ThinkingRequestOptions } from '@moonshot-ai/core/llm/request';
+import type { LlmErrorMessage } from '@moonshot-ai/core/llm/response';
 import { mediaUrlOf } from '#/llm/protocol/kit/media';
 import { withExtras } from '#/llm/protocol/kit/params';
 import type { NativeModule, PipelineSpec } from '#/llm/protocol/pipeline';
@@ -25,7 +27,11 @@ export type NativeTool = Readonly<Record<string, unknown>>;
 
 export type OpenAIResponsesParams = {
   readonly prompt_cache_key?: string;
-  readonly reasoning?: { readonly effort?: string; readonly summary?: string };
+  readonly reasoning?: {
+    readonly effort?: string;
+    readonly summary?: string;
+    readonly persistent?: boolean;
+  };
   readonly include?: readonly string[];
   readonly text?: Record<string, unknown>;
   readonly max_output_tokens?: number;
@@ -180,13 +186,14 @@ function groupAssistantParts(
 
 export function lowerMessage(message: Message, module: OpenAIResponsesModule): NativeMessage[] {
   if (message.role === 'tool') {
+    const output =
+      module.options?.toolMessageConversion === 'extract_text'
+        ? convertToolResultToPlainText(message)
+        : contentPartsToInputItems(message.content);
     return [
       {
         call_id: message.toolCallId,
-        output:
-          module.options?.toolMessageConversion === 'extract_text'
-            ? convertToolResultToPlainText(message)
-            : contentPartsToInputItems(message.content),
+        output: Array.isArray(output) && output.length === 0 ? '' : output,
         type: 'function_call_output',
       },
     ];
@@ -310,10 +317,13 @@ function encodeThinking(
 ): Partial<OpenAIResponsesParams> | undefined {
   if (thinking === undefined) return undefined;
   const effort = resolveReasoningEffort(thinking, module.model.spec);
-  if (effort === undefined) return undefined;
+  if (effort === undefined && thinking.persistent !== true) return undefined;
   return {
-    reasoning: { effort, summary: 'auto' },
-    include: ['reasoning.encrypted_content'],
+    reasoning: {
+      ...(effort === undefined ? {} : { effort, summary: 'auto' }),
+      ...(thinking.persistent === true ? { persistent: true } : undefined),
+    },
+    ...(effort === undefined ? {} : { include: ['reasoning.encrypted_content'] }),
   };
 }
 
@@ -380,10 +390,7 @@ function flatten(
     module.options?.extras,
   );
   const beta: OpenAIResponsesBetaOptions | undefined = module.options?.beta;
-  const params =
-    beta?.enabled === true
-      ? applyOpenAIResponsesBetaParams(baseParams as Record<string, unknown>, native.tools, beta)
-      : baseParams;
+  const params = applyOpenAIResponsesBetaParams(baseParams as Record<string, unknown>, beta);
   return { params: params as unknown as Request['params'] };
 }
 
@@ -392,6 +399,67 @@ export const openAIResponsesMedia: MediaSupport = {
     image: { mimes: 'any', sources: ['url', 'inline', 'file'], inToolResult: 'native' },
     audio: { mimes: 'any', sources: ['url', 'inline', 'file'], inToolResult: 'native' },
     video: { mimes: 'any', sources: ['url', 'inline', 'file'], inToolResult: 'native' },
+  },
+};
+
+export const OPENAI_RESPONSES_TOOL_OUTPUT_RECOVERY_ID = 'openai_responses_tool_output';
+
+const TOOL_OUTPUT_VALIDATION_PATTERNS = [
+  /\binput(?:\/\d+|\[\d+\]|\.\d+)\/?\.?output\b/i,
+  /\bfunction_call_output\b[\s\S]{0,80}\boutput\b/i,
+] as const;
+
+export function isOpenAIResponsesToolOutputValidationError(error: LlmErrorMessage): boolean {
+  if (error.kind === 'status') {
+    if (error.statusCode !== 400 && error.statusCode !== 422) return false;
+    return TOOL_OUTPUT_VALIDATION_PATTERNS.some((pattern) => pattern.test(error.message));
+  }
+  if (error.kind === 'provider') {
+    return TOOL_OUTPUT_VALIDATION_PATTERNS.some((pattern) => pattern.test(error.message));
+  }
+  return false;
+}
+
+function usesStructuredToolOutput(request: LlmRequest): boolean {
+  const options = request.protocol.options as { readonly toolMessageConversion?: unknown } | undefined;
+  if (options?.toolMessageConversion === 'extract_text') return false;
+  return request.content.messages.some((message) => message.role === 'tool');
+}
+
+export function extractTextToolOutput(request: LlmRequest): LlmRequest {
+  if (!usesStructuredToolOutput(request)) return request;
+  const options = (request.protocol.options ?? {}) as Record<string, unknown>;
+  return {
+    ...request,
+    protocol: {
+      ...request.protocol,
+      options: {
+        ...options,
+        toolMessageConversion: 'extract_text',
+      },
+    },
+  };
+}
+
+export const openAIResponsesToolOutputRecovery: LlmRecovery = {
+  propose: ({ error, request, resolvedRequest, appliedRecoveries }) => {
+    if (
+      appliedRecoveries.some(
+        (entry) => entry.strategy === OPENAI_RESPONSES_TOOL_OUTPUT_RECOVERY_ID,
+      )
+    ) {
+      return;
+    }
+    const target = resolvedRequest ?? request;
+    if (!usesStructuredToolOutput(target)) return;
+    if (!isOpenAIResponsesToolOutputValidationError(error)) return;
+    if (extractTextToolOutput(request) === request) return;
+    return {
+      strategy: OPENAI_RESPONSES_TOOL_OUTPUT_RECOVERY_ID,
+      action: 'extract_text',
+      rewrite: extractTextToolOutput,
+      reuse: { key: OPENAI_RESPONSES_TOOL_OUTPUT_RECOVERY_ID },
+    };
   },
 };
 

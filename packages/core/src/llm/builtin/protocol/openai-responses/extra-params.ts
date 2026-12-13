@@ -1,13 +1,7 @@
-export interface OpenAIResponsesPersistentReasoning {
-  readonly deadline?: string;
-}
-
 export interface OpenAIResponsesReasoningExtraParams {
   readonly effort?: string;
   readonly summary?: 'auto' | 'concise' | 'detailed';
-  readonly experimental?: {
-    readonly persistent?: OpenAIResponsesPersistentReasoning;
-  };
+  readonly experimental?: Readonly<Record<string, unknown>>;
 }
 
 export interface OpenAIResponsesExtraParams {

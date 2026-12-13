@@ -36,6 +36,7 @@ import {
   vertexConnection,
 } from '../provider/provider-definition';
 import { OPENAI_RESPONSES_BETA_FLAG_ID } from './openaiResponsesBetaFlag';
+import { supportsOpenAIResponsesBackgroundEndpoint } from '#/provider-catalog/requester';
 import { IProtocolAdapterRegistry, type Protocol } from './protocol';
 import { getProtocolBase, listProtocolBases, type ProtocolBaseId } from './protocol-base';
 
@@ -125,9 +126,12 @@ function routeFor(
         toolMessageConversion === undefined
           ? custom?.trait
           : { ...custom?.trait, toolMessageConversion };
-      const defaultResponsesBase = responsesBetaEnabled
-        ? openAIResponsesBetaBase
-        : openAIResponsesBase;
+      const defaultResponsesBase =
+        responsesBetaEnabled &&
+        definition?.id !== 'bedrock' &&
+        supportsOpenAIResponsesBackgroundEndpoint(model)
+          ? openAIResponsesBetaBase
+          : openAIResponsesBase;
       return custom !== undefined
         ? {
             base: custom.base ?? defaultResponsesBase,

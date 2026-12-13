@@ -19,6 +19,7 @@ import {
   googleGenAIRequester,
   googleVertexRequester,
   openAIRequester,
+  openAIResponsesBetaRequester,
   openAIResponsesRequester,
 } from '@moonshot-ai/core/llm/builtin/provider/index';
 import { googleAIPlanProtocol } from '@moonshot-ai/core/llm/builtin/protocol/google-ai-plan/index';
@@ -48,6 +49,7 @@ export interface ProviderDefinition<N extends Protocol = Protocol> {
 export const coreProviderRequesters = {
   openAI: openAIRequester,
   openAIResponses: openAIResponsesRequester,
+  openAIResponsesBeta: openAIResponsesBetaRequester,
   anthropic: anthropicRequester,
   googleGenAI: googleGenAIRequester,
   googleVertex: googleVertexRequester,

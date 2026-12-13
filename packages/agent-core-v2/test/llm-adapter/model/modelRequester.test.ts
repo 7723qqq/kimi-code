@@ -873,7 +873,7 @@ describe('buildStreamTiming', () => {
           extraParams: {
             responses: {
               background: true,
-              reasoning: { experimental: { persistent: { deadline: '24h' } } },
+              reasoning: { experimental: { caller_extension: 'preserved' } },
             },
           },
         },
@@ -884,7 +884,7 @@ describe('buildStreamTiming', () => {
     expect(fake.calls[0]?.config.extraParams?.responses).toEqual({
       temperature: 0.2,
       background: true,
-      reasoning: { experimental: { persistent: { deadline: '24h' } } },
+      reasoning: { experimental: { caller_extension: 'preserved' } },
     });
   });
 });

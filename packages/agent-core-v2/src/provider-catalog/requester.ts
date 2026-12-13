@@ -39,7 +39,39 @@ function openAIReasoningKeyFor(model: Model): string | undefined {
   return model.providerOptions?.reasoningKey ?? model.reasoningKey;
 }
 
-export function routeFor(model: Model, presets: ProviderRequesterPresets): AdapterRoute {
+const UNSUPPORTED_RESPONSES_BETA_PROVIDERS = new Set(['opencode', 'openrouter']);
+const UNSUPPORTED_RESPONSES_BETA_DOMAINS = ['opencode.ai', 'openrouter.ai'] as const;
+
+function matchesDomain(hostname: string, domain: string): boolean {
+  return hostname === domain || hostname.endsWith(`.${domain}`);
+}
+
+export function supportsOpenAIResponsesBackgroundEndpoint(
+  model: {
+    readonly providerName?: string;
+    readonly endpoint?: { readonly baseUrl?: string };
+  },
+): boolean {
+  const providerName = model.providerName?.trim().toLowerCase();
+  if (providerName !== undefined && UNSUPPORTED_RESPONSES_BETA_PROVIDERS.has(providerName)) {
+    return false;
+  }
+  const baseUrl = model.endpoint?.baseUrl?.trim();
+  if (baseUrl === undefined || baseUrl.length === 0) return true;
+  try {
+    const hostname = new URL(baseUrl).hostname.toLowerCase();
+    return !UNSUPPORTED_RESPONSES_BETA_DOMAINS.some((domain) => matchesDomain(hostname, domain));
+  } catch {
+    return true;
+  }
+}
+
+export function routeFor(
+  model: Model,
+  presets: ProviderRequesterPresets,
+  responsesBetaEnabled = false,
+  persistentRequested = false,
+): AdapterRoute {
   const definition =
     model.providerType === undefined
       ? undefined
@@ -57,14 +89,24 @@ export function routeFor(model: Model, presets: ProviderRequesterPresets): Adapt
         },
         providerId: 'openai',
       };
-    case 'openai_responses':
+    case 'openai_responses': {
+      const useBeta =
+        (responsesBetaEnabled || persistentRequested) &&
+        presets.openAIResponsesBeta !== undefined &&
+        definition?.requester === undefined &&
+        definition?.id !== 'bedrock' &&
+        supportsOpenAIResponsesBackgroundEndpoint(model);
       return {
-        requester: definition?.requester ?? presets.openAIResponses,
+        requester:
+          definition?.requester ??
+          (useBeta ? presets.openAIResponsesBeta : presets.openAIResponses),
         options: {
           toolMessageConversion: model.providerOptions?.toolMessageConversion,
+          ...(useBeta ? { beta: { enabled: true } } : {}),
         },
         providerId: 'openai-responses',
       };
+    }
     case 'anthropic':
       return {
         requester: definition?.requester ?? presets.anthropic,
@@ -105,6 +147,7 @@ export function routeFor(model: Model, presets: ProviderRequesterPresets): Adapt
 export interface ProviderRequesterPresets {
   readonly openAI: LlmRequester<'protocol'>;
   readonly openAIResponses: LlmRequester<'protocol'>;
+  readonly openAIResponsesBeta?: LlmRequester<'protocol'>;
   readonly anthropic: LlmRequester<'protocol'>;
   readonly googleGenAI: LlmRequester<'protocol'>;
   readonly googleVertex: LlmRequester<'protocol'>;
