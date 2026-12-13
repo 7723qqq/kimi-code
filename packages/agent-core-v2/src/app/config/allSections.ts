@@ -33,3 +33,4 @@ import '#/features/promptOptimizer/configSection';
 import '#/features/spec/configSection';
 import '#/features/superAgent/configSection';
 import '#/session/subagent/backend/configSection';
+import '#/workspace/sandbox/sandboxPolicyService';
