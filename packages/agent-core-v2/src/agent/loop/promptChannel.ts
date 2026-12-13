@@ -3,6 +3,8 @@ import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { ILogService } from '#/_base/log/log';
 import { promptMetadataTextFromContentParts } from '#/agent/prompt/promptMetadataText';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { visibilityClientKind } from '#/app/clientKind/clientKind';
 import { IEventService } from '#/app/event/event';
 import { LifecycleScope } from '#/app/scopes';
 import { ErrorCodes, Error2 } from '#/errors';
@@ -40,6 +42,7 @@ export class AgentPromptChannel implements IAgentPromptChannel {
     @ISessionContext private readonly sessionContext: ISessionContext,
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @ILogService private readonly log: ILogService,
+    @IBootstrapService private readonly bootstrap: IBootstrapService,
   ) {}
 
   async submit(payload: PromptPayload): Promise<PromptLaunchResult | undefined> {
@@ -110,6 +113,7 @@ export class AgentPromptChannel implements IAgentPromptChannel {
         metadata: this.metadata,
         eventService: this.eventService,
         sessionId: this.sessionContext.sessionId,
+        clientKind: visibilityClientKind(this.bootstrap.clientKind),
       },
       text,
     );

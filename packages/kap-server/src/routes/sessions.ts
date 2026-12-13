@@ -2105,6 +2105,8 @@ export function toWireSession(
     usage: emptySessionUsage(),
     permission_rules: [],
     message_count: 0,
+    client_kind: fields.clientKind,
+    visibility: fields.visibility === undefined ? undefined : [...fields.visibility],
   };
 }
 

@@ -30,9 +30,11 @@ import {
   resumeSessionById,
   ITelemetryService,
   applyPromptMetadataUpdate,
+  visibilityClientKind,
   Error2,
   ErrorCodes,
   sessionMediaOriginalsDir,
+  type ClientKind,
   type ISessionScopeHandle,
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
@@ -55,6 +57,7 @@ import {
   environmentMediaTargets,
   type PromptMediaPreparation,
 } from '../lib/promptMedia';
+import { callerClientKind } from '../lib/requestClientKind';
 import { requestLog } from '../lib/requestLog';
 import { defineRoute, type RouteDefinition } from '../middleware/defineRoute';
 import { sessionIdParamSchema } from '../protocol/common';
@@ -260,11 +263,12 @@ export function registerPromptsRoutes(
         },
       };
       let reservation: PromptIdReservation | undefined;
+      const clientKind = callerClientKind(core, req.headers);
       try {
         reservation = reservePromptId(session_id, req.body.prompt_id);
         const held = directSteer
           ? undefined
-          : await holdSubmissionForWorktree(core, session_id, reservation.id, req.body);
+          : await holdSubmissionForWorktree(core, session_id, reservation.id, req.body, clientKind);
         if (held !== undefined) {
           reservation.submit();
           reply.send(okEnvelope(held, req.id));
@@ -279,7 +283,7 @@ export function registerPromptsRoutes(
           () => {
             reservation?.submit();
           },
-          { transcriptService },
+          { transcriptService, clientKind },
         );
         reply.send(okEnvelope(response, req.id));
       } catch (error) {
@@ -525,7 +529,7 @@ export async function runPromptSubmission(
   promptId: string,
   directSteer: boolean,
   onEnqueued: () => void = () => undefined,
-  options?: { readonly transcriptService?: TranscriptService },
+  options?: { readonly transcriptService?: TranscriptService; readonly clientKind?: ClientKind },
 ): Promise<unknown> {
   const skills = await skillsForCheckout(core, session_id, submission.skills);
   const body: PromptSubmission = skills === undefined ? submission : { ...submission, skills };
@@ -709,6 +713,10 @@ export async function runPromptSubmission(
           metadata: session.accessor.get(ISessionMetadata),
           eventService: core.accessor.get(IEventService),
           sessionId: session_id,
+          clientKind:
+            body.agent_id === undefined || body.agent_id === MAIN_AGENT_ID
+              ? visibilityClientKind(options?.clientKind ?? core.accessor.get(IBootstrapService).clientKind)
+              : undefined,
         },
         promptMetadataTextFromContentParts(parts, clientMetadata),
       );

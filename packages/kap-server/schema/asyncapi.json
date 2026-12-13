@@ -99,7 +99,8 @@
               "enum": [
                 "manual",
                 "yolo",
-                "auto"
+                "auto",
+                "unrestricted"
               ],
               "type": "string"
             },
@@ -949,7 +950,8 @@
                               "enum": [
                                 "manual",
                                 "yolo",
-                                "auto"
+                                "auto",
+                                "unrestricted"
                               ],
                               "type": "string"
                             },
@@ -987,6 +989,18 @@
                         },
                         "busy": {
                           "type": "boolean"
+                        },
+                        "client_kind": {
+                          "enum": [
+                            "desktop",
+                            "desktop/rc",
+                            "cli",
+                            "cli/web",
+                            "cli/rc",
+                            "vscode",
+                            "acp"
+                          ],
+                          "type": "string"
                         },
                         "created_at": {
                           "type": "string"
@@ -1201,6 +1215,18 @@
                             "context_tokens"
                           ],
                           "type": "object"
+                        },
+                        "visibility": {
+                          "items": {
+                            "enum": [
+                              "desktop",
+                              "cli",
+                              "vscode",
+                              "acp"
+                            ],
+                            "type": "string"
+                          },
+                          "type": "array"
                         },
                         "workspace_id": {
                           "pattern": "^wd_[a-z0-9._-]+_[0-9a-f]{12}$|^wm_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
@@ -1931,6 +1957,18 @@
                           },
                           "type": "array"
                         },
+                        "client_kind": {
+                          "enum": [
+                            "desktop",
+                            "desktop/rc",
+                            "cli",
+                            "cli/web",
+                            "cli/rc",
+                            "vscode",
+                            "acp"
+                          ],
+                          "type": "string"
+                        },
                         "created_at": {
                           "type": "string"
                         },
@@ -1964,6 +2002,18 @@
                           "maximum": 9007199254740991,
                           "minimum": 0,
                           "type": "integer"
+                        },
+                        "visibility": {
+                          "items": {
+                            "enum": [
+                              "desktop",
+                              "cli",
+                              "vscode",
+                              "acp"
+                            ],
+                            "type": "string"
+                          },
+                          "type": "array"
                         }
                       },
                       "required": [
@@ -1999,6 +2049,18 @@
                           },
                           "type": "array"
                         },
+                        "client_kind": {
+                          "enum": [
+                            "desktop",
+                            "desktop/rc",
+                            "cli",
+                            "cli/web",
+                            "cli/rc",
+                            "vscode",
+                            "acp"
+                          ],
+                          "type": "string"
+                        },
                         "created_at": {
                           "type": "string"
                         },
@@ -2032,6 +2094,18 @@
                           "maximum": 9007199254740991,
                           "minimum": 0,
                           "type": "integer"
+                        },
+                        "visibility": {
+                          "items": {
+                            "enum": [
+                              "desktop",
+                              "cli",
+                              "vscode",
+                              "acp"
+                            ],
+                            "type": "string"
+                          },
+                          "type": "array"
                         }
                       },
                       "required": [

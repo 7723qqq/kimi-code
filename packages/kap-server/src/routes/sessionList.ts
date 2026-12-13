@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import {
   EnvironmentError,
   IEnvironmentService,
-  parseClientKind,
+  isVisibleToClient,
   visibilityClientKind,
   ISessionIndex,
   ISessionIndexMirror,
@@ -21,6 +21,7 @@ import type { SessionWorktreeService } from '../services/worktrees/sessionWorktr
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
+import { callerClientKind } from '../lib/requestClientKind';
 import { defineRoute, type GetRouteHost, type PostRouteHost } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
 import {
@@ -350,7 +351,7 @@ async function listSessionsHere(
       }
 
       const { roots, registeredWorkspaceIds, visibleWorkspaceIds } =
-        await loadWorkspaceVisibility(core);
+        await loadWorkspaceVisibility(core, clientKind);
 
       let workspaceIds: string[] | undefined;
       if (query.workspaceFilter !== undefined) {
@@ -389,6 +390,7 @@ async function listSessionsHere(
       };
 
       const candidates = page.items.filter((summary) => {
+        if (!isVisibleToClient(summary.visibility, clientKind)) return false;
         if (cwdOf(summary) === undefined) return false;
         if (!query.includeSuperAgent && isSuperAgentSession(summary)) return false;
         if (query.archived === 'true' && !summary.archived) return false;
@@ -640,7 +642,8 @@ export function registerSessionListAndBatchRoutes(
     async (req, reply) => {
       const raw = req.query;
       const { hosts: includeHosts, include_superagent: includeSuperAgent, ...query } = raw;
-      const view = visibilityClientKind(parseClientKind(req.headers['x-kimi-caller-client-kind']));
+      const hostClientKind = callerClientKind(core, req.headers);
+      const view = visibilityClientKind(hostClientKind);
       const local = (next: Omit<ListSessionsQuery, 'hosts'>) =>
         listSessionsHere(
           core,
@@ -652,8 +655,8 @@ export function registerSessionListAndBatchRoutes(
         );
       const outcome = includeHosts === 'include' && hosts !== undefined
         ? query.view !== 'by_workspace' && query.page_size === undefined && query.page_token === undefined && query.page === undefined && query.before_id === undefined && query.after_id === undefined
-          ? await listAllSessionsAcrossHosts(query, hosts, local)
-          : await listSessionsAcrossHosts(query, hosts, local)
+          ? await listAllSessionsAcrossHosts(query, hosts, local, { clientKind: hostClientKind })
+          : await listSessionsAcrossHosts(query, hosts, local, { clientKind: hostClientKind })
         : await local(query);
       reply.send(outcome.ok ? okEnvelope(outcome.data, req.id) : errEnvelope(outcome.code, outcome.message, req.id));
     },

@@ -218,6 +218,28 @@ describe('sessions across hosts', () => {
     expect(requests.filter((path) => path.startsWith('/api/v1/sessions'))).toEqual([]);
   });
 
+  it('forwards the caller client kind to remote workspace and session queries', async () => {
+    const seenHeaders: Array<Record<string, unknown>> = [];
+    const session: HostSession = {
+      request: async (req: HostHttpRequest) => {
+        seenHeaders.push(req.headers);
+        const { pathname, query } = parseQuery(req.path);
+        const data = pathname === '/api/v1/workspaces' ? { items: projects } : serve(remote, query);
+        return { status: 200, headers: {}, body: Buffer.from(JSON.stringify({ code: 0, msg: 'success', data })) };
+      },
+      openWebSocket: () => { throw new Error('unexpected websocket'); },
+    };
+    const outcome = await listSessionsAcrossHosts(
+      { hosts: 'include', page_size: 5 } as ListSessionsQuery,
+      sourcesOf([{ id: 'dev', session }]),
+      localList(local),
+      'desktop',
+    );
+    expect(outcome.ok).toBe(true);
+    expect(seenHeaders).toHaveLength(2);
+    expect(seenHeaders.every((h) => h['x-kimi-caller-client-kind'] === 'desktop')).toBe(true);
+  });
+
   it('reports hosts that are offline or failing and still answers with the rest', async () => {
     const failing = { ...session, request: async () => { throw new Error('tunnel closed'); } };
     const unavailableHosts = sourcesOf([{ id: 'off', session: undefined }, { id: 'broken', session: failing }, { id: 'dev', session }]);

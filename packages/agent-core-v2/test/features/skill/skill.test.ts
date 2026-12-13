@@ -9,6 +9,7 @@ import {
 } from '#/_base/errors/unexpectedError';
 import type { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import type { IEventService } from '#/app/event/event';
 import type { ITelemetryService } from '#/app/telemetry/telemetry';
 import { InMemorySkillCatalog } from '#/features/skill/catalog/registry';
@@ -428,6 +429,7 @@ describe('AgentSkillService fire-and-forget', () => {
       { track2: () => undefined } as unknown as ITelemetryService,
       dispatcher as unknown as IEventDispatcher,
       { agentContext: { agentId: 'sub' } } as unknown as IAgentScopeContext,
+      { clientKind: undefined } as unknown as IBootstrapService,
     );
   }
 

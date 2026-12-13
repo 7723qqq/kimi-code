@@ -8,7 +8,7 @@ vi.stubGlobal('localStorage', {
   clear: () => memStorage.clear(),
 });
 
-import { useSessionMentions } from '@moonshot-ai/app-core';
+import { setServerHostProfile, useSessionMentions } from '@moonshot-ai/app-core';
 import type { AppSession, KimiWebApi } from '@moonshot-ai/app-core/api';
 import { serializeMention } from '@moonshot-ai/app-composer/model';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
@@ -104,13 +104,18 @@ describe('session mentions lab switch', () => {
   afterEach(() => {
     useSessionMentions().setSessionMentions(false);
     sessionsStore().setSessions([]);
+    setServerHostProfile(null);
     resetKimiClientDeps();
   });
 
   it('offers no sessions and skips the server search until the switch is on', async () => {
     const listSessions = vi.fn(async () => ({ items: [session('found')], hasMore: false, nextPageToken: null, total: 1 }));
     setKimiClientDeps({ api: () => ({ listSessions }) as unknown as KimiWebApi, t: (key) => key });
-    sessionsStore().setSessions([session('loaded')]);
+    setServerHostProfile('desktop');
+    sessionsStore().setSessions([
+      session('loaded', { clientKind: 'desktop', visibility: ['desktop', 'cli'] }),
+      session('hidden-cli', { clientKind: 'cli', visibility: ['cli'] }),
+    ]);
     const client = useKimiWebClient();
     const signal = new AbortController().signal;
 

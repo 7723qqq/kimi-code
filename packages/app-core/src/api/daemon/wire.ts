@@ -1,4 +1,6 @@
 
+import type { AppClientKind, AppVisibilityClientKind } from '../types';
+
 export interface WireEnvelope<T> {
   code: number;
   msg: string;
@@ -84,6 +86,8 @@ export interface WireSession {
   metadata?: Record<string, unknown>;
   git?: WireSessionGit;
   worktree?: WireSessionWorktree;
+  client_kind?: AppClientKind;
+  visibility?: readonly AppVisibilityClientKind[];
 }
 
 export interface WireWorktreeBase {
@@ -330,6 +334,8 @@ export interface WireWorkspace {
   last_opened_at?: string;
   session_count: number;
   host_id?: string;
+  client_kind?: AppClientKind;
+  visibility?: readonly AppVisibilityClientKind[];
 }
 
 export interface WireWorktreeManaged {

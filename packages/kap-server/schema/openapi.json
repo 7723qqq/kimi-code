@@ -6699,6 +6699,9 @@
             },
             "type": "array"
           },
+          "client_kind": {
+            "$ref": "#/components/schemas/SessionClientKind"
+          },
           "created_at": {},
           "host_id": {
             "type": "string"
@@ -6728,6 +6731,9 @@
             "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/SessionVisibility"
           }
         },
         "required": [
@@ -8659,7 +8665,8 @@
             "enum": [
               "manual",
               "yolo",
-              "auto"
+              "auto",
+              "unrestricted"
             ],
             "type": "string"
           },
@@ -9640,7 +9647,8 @@
                 "enum": [
                   "manual",
                   "yolo",
-                  "auto"
+                  "auto",
+                  "unrestricted"
                 ],
                 "type": "string"
               },
@@ -9676,6 +9684,9 @@
           "archived_at": {},
           "busy": {
             "type": "boolean"
+          },
+          "client_kind": {
+            "$ref": "#/components/schemas/SessionClientKind"
           },
           "created_at": {},
           "current_prompt_id": {
@@ -9891,6 +9902,9 @@
               "context_tokens"
             ],
             "type": "object"
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/SessionVisibility"
           },
           "workspace_id": {
             "pattern": "^wd_[a-z0-9._-]+_[0-9a-f]{12}$|^wm_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
@@ -10140,6 +10154,30 @@
           "message_count"
         ],
         "type": "object"
+      },
+      "SessionClientKind": {
+        "enum": [
+          "desktop",
+          "desktop/rc",
+          "cli",
+          "cli/web",
+          "cli/rc",
+          "vscode",
+          "acp"
+        ],
+        "type": "string"
+      },
+      "SessionVisibility": {
+        "items": {
+          "enum": [
+            "desktop",
+            "cli",
+            "vscode",
+            "acp"
+          ],
+          "type": "string"
+        },
+        "type": "array"
       },
       "SessionWorktreeHeldPromptFailure": {
         "additionalProperties": false,
@@ -18544,7 +18582,8 @@
                         "enum": [
                           "manual",
                           "yolo",
-                          "auto"
+                          "auto",
+                          "unrestricted"
                         ],
                         "type": "string"
                       },
@@ -23479,7 +23518,8 @@
                         "enum": [
                           "manual",
                           "yolo",
-                          "auto"
+                          "auto",
+                          "unrestricted"
                         ],
                         "type": "string"
                       },

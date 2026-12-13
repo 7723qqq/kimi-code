@@ -911,7 +911,7 @@ GET /api/v1/sessions response 200<code=0>.data: anyOf
 GET /api/v1/sessions response 200<code=0>.data<#0>.has_more: boolean
 GET /api/v1/sessions response 200<code=0>.data<#0>.items: array
 GET /api/v1/sessions response 200<code=0>.data<#0>.items[]: anyOf
-GET /api/v1/sessions response 200<code=0>.data<#0>.items[]<#0>: shape 5c55a325
+GET /api/v1/sessions response 200<code=0>.data<#0>.items[]<#0>: shape 9676c27a
 GET /api/v1/sessions response 200<code=0>.data<#0>.items[]<#1>.archived: boolean
 GET /api/v1/sessions response 200<code=0>.data<#0>.items[]<#1>.host_id: string optional
 GET /api/v1/sessions response 200<code=0>.data<#0>.items[]<#1>.id: string minLength=1
@@ -925,7 +925,7 @@ GET /api/v1/sessions response 200<code=0>.data<#1>.groups: array
 GET /api/v1/sessions response 200<code=0>.data<#1>.groups[].host_id: string optional
 GET /api/v1/sessions response 200<code=0>.data<#1>.groups[].sessions: array
 GET /api/v1/sessions response 200<code=0>.data<#1>.groups[].sessions[]: anyOf
-GET /api/v1/sessions response 200<code=0>.data<#1>.groups[].sessions[]<#0>: shape 5c55a325
+GET /api/v1/sessions response 200<code=0>.data<#1>.groups[].sessions[]<#0>: shape 9676c27a
 GET /api/v1/sessions response 200<code=0>.data<#1>.groups[].sessions[]<#1>.archived: boolean
 GET /api/v1/sessions response 200<code=0>.data<#1>.groups[].sessions[]<#1>.host_id: string optional
 GET /api/v1/sessions response 200<code=0>.data<#1>.groups[].sessions[]<#1>.id: string minLength=1
@@ -959,7 +959,7 @@ GET /api/v1/sessions response 200<code=50005>: object closed
 GET /api/v1/sessions/{session_id} param path:session_id: string minLength=1
 GET /api/v1/sessions/{session_id} param query:hosts: enum "include" optional
 GET /api/v1/sessions/{session_id} response 200: oneOf
-GET /api/v1/sessions/{session_id} response 200<code=0>: shape 955f9cf1
+GET /api/v1/sessions/{session_id} response 200<code=0>: shape 659f1458
 GET /api/v1/sessions/{session_id} response 200<code=40001>: shape d4845858
 GET /api/v1/sessions/{session_id} response 200<code=40401>: shape 2bda561c
 GET /api/v1/sessions/{session_id} response 200<code=40940>: shape b0ef3a47
@@ -1207,7 +1207,7 @@ GET /api/v1/sessions/{session_id}/children response 200: oneOf
 GET /api/v1/sessions/{session_id}/children response 200<code=0>.code: enum 0
 GET /api/v1/sessions/{session_id}/children response 200<code=0>.data.has_more: boolean
 GET /api/v1/sessions/{session_id}/children response 200<code=0>.data.items: array
-GET /api/v1/sessions/{session_id}/children response 200<code=0>.data.items[]: shape 5c55a325
+GET /api/v1/sessions/{session_id}/children response 200<code=0>.data.items[]: shape 9676c27a
 GET /api/v1/sessions/{session_id}/children response 200<code=0>.data: object closed
 GET /api/v1/sessions/{session_id}/children response 200<code=0>.details: any optional
 GET /api/v1/sessions/{session_id}/children response 200<code=0>.msg: string
@@ -1648,7 +1648,7 @@ GET /api/v1/sessions/{session_id}/operations response 200<code=40951>: shape a26
 GET /api/v1/sessions/{session_id}/operations: operation
 GET /api/v1/sessions/{session_id}/profile param path:session_id: string minLength=1
 GET /api/v1/sessions/{session_id}/profile response 200: oneOf
-GET /api/v1/sessions/{session_id}/profile response 200<code=0>: shape 955f9cf1
+GET /api/v1/sessions/{session_id}/profile response 200<code=0>: shape 659f1458
 GET /api/v1/sessions/{session_id}/profile response 200<code=40001>: shape d4845858
 GET /api/v1/sessions/{session_id}/profile response 200<code=40401>: shape 2bda561c
 GET /api/v1/sessions/{session_id}/profile: operation
@@ -2499,7 +2499,7 @@ GET /api/v1/ui-preferences: operation
 GET /api/v1/workspaces param query:hosts: enum "include" optional
 GET /api/v1/workspaces response 200.code: enum 0
 GET /api/v1/workspaces response 200.data.items: array
-GET /api/v1/workspaces response 200.data.items[]: shape c08414c4
+GET /api/v1/workspaces response 200.data.items[]: shape 6e2de805
 GET /api/v1/workspaces response 200.data.unavailable_hosts: array optional
 GET /api/v1/workspaces response 200.data.unavailable_hosts[]: string
 GET /api/v1/workspaces response 200.data: object closed
@@ -2845,7 +2845,7 @@ PATCH /api/v1/workspaces/{workspace_id} request.additional_dirs[]: string minLen
 PATCH /api/v1/workspaces/{workspace_id} request.name: string minLength=1 maxLength=100 optional
 PATCH /api/v1/workspaces/{workspace_id} request: object closed
 PATCH /api/v1/workspaces/{workspace_id} response 200: oneOf
-PATCH /api/v1/workspaces/{workspace_id} response 200<code=0>: shape a13c0463
+PATCH /api/v1/workspaces/{workspace_id} response 200<code=0>: shape b5d93f91
 PATCH /api/v1/workspaces/{workspace_id} response 200<code=40001>: shape d4845858
 PATCH /api/v1/workspaces/{workspace_id} response 200<code=40006>.code: enum 40006
 PATCH /api/v1/workspaces/{workspace_id} response 200<code=40006>.data: enum null nullable
@@ -3899,7 +3899,7 @@ POST /api/v1/sessions request.agent_config.hello_world_mode: anyOf optional
 POST /api/v1/sessions request.agent_config.hello_world_mode<#0>: boolean
 POST /api/v1/sessions request.agent_config.hello_world_mode<#1>: shape 8121d832
 POST /api/v1/sessions request.agent_config.model: string optional
-POST /api/v1/sessions request.agent_config.permission_mode: enum "auto"|"manual"|"yolo" optional
+POST /api/v1/sessions request.agent_config.permission_mode: enum "auto"|"manual"|"unrestricted"|"yolo" optional
 POST /api/v1/sessions request.agent_config.plan_mode: boolean optional
 POST /api/v1/sessions request.agent_config.profile: string minLength=1 optional
 POST /api/v1/sessions request.agent_config.spec_mode: boolean optional
@@ -3920,7 +3920,7 @@ POST /api/v1/sessions request.worktree.use_remote: boolean optional
 POST /api/v1/sessions request.worktree: object optional
 POST /api/v1/sessions request: object closed
 POST /api/v1/sessions response 200: oneOf
-POST /api/v1/sessions response 200<code=0>: shape 955f9cf1
+POST /api/v1/sessions response 200<code=0>: shape 659f1458
 POST /api/v1/sessions response 200<code=40001>: shape d4845858
 POST /api/v1/sessions response 200<code=40113>: shape ffc7e294
 POST /api/v1/sessions response 200<code=40409>: shape 197643f0
@@ -3976,7 +3976,7 @@ POST /api/v1/sessions/{session_id}/children request.metadata{*}: any optional
 POST /api/v1/sessions/{session_id}/children request.title: string minLength=1 optional
 POST /api/v1/sessions/{session_id}/children request: object closed
 POST /api/v1/sessions/{session_id}/children response 200: oneOf
-POST /api/v1/sessions/{session_id}/children response 200<code=0>: shape 955f9cf1
+POST /api/v1/sessions/{session_id}/children response 200<code=0>: shape 659f1458
 POST /api/v1/sessions/{session_id}/children response 200<code=40001>: shape d4845858
 POST /api/v1/sessions/{session_id}/children response 200<code=40401>: shape 2bda561c
 POST /api/v1/sessions/{session_id}/children response 200<code=40901>: shape e90ff74c
@@ -4202,7 +4202,7 @@ POST /api/v1/sessions/{session_id}/profile request.agent_config.hello_world_mode
 POST /api/v1/sessions/{session_id}/profile request.agent_config.hello_world_mode<#0>: boolean
 POST /api/v1/sessions/{session_id}/profile request.agent_config.hello_world_mode<#1>: shape 8121d832
 POST /api/v1/sessions/{session_id}/profile request.agent_config.model: string optional
-POST /api/v1/sessions/{session_id}/profile request.agent_config.permission_mode: enum "auto"|"manual"|"yolo" optional
+POST /api/v1/sessions/{session_id}/profile request.agent_config.permission_mode: enum "auto"|"manual"|"unrestricted"|"yolo" optional
 POST /api/v1/sessions/{session_id}/profile request.agent_config.plan_mode: boolean optional
 POST /api/v1/sessions/{session_id}/profile request.agent_config.profile: any optional
 POST /api/v1/sessions/{session_id}/profile request.agent_config.spec_mode: boolean optional
@@ -4227,7 +4227,7 @@ POST /api/v1/sessions/{session_id}/profile request.permission_rules[]: object
 POST /api/v1/sessions/{session_id}/profile request.title: string minLength=1 optional
 POST /api/v1/sessions/{session_id}/profile request: object closed
 POST /api/v1/sessions/{session_id}/profile response 200: oneOf
-POST /api/v1/sessions/{session_id}/profile response 200<code=0>: shape 955f9cf1
+POST /api/v1/sessions/{session_id}/profile response 200<code=0>: shape 659f1458
 POST /api/v1/sessions/{session_id}/profile response 200<code=40001>: shape d4845858
 POST /api/v1/sessions/{session_id}/profile response 200<code=40113>: shape ffc7e294
 POST /api/v1/sessions/{session_id}/profile response 200<code=40401>: shape 2bda561c
@@ -4295,7 +4295,7 @@ POST /api/v1/sessions/{session_id}/prompts request.goal_objective: string option
 POST /api/v1/sessions/{session_id}/prompts request.metadata: object optional
 POST /api/v1/sessions/{session_id}/prompts request.metadata{*}: any optional
 POST /api/v1/sessions/{session_id}/prompts request.model: string minLength=1 optional
-POST /api/v1/sessions/{session_id}/prompts request.permission_mode: enum "auto"|"manual"|"yolo" optional
+POST /api/v1/sessions/{session_id}/prompts request.permission_mode: enum "auto"|"manual"|"unrestricted"|"yolo" optional
 POST /api/v1/sessions/{session_id}/prompts request.plan_mode: boolean optional
 POST /api/v1/sessions/{session_id}/prompts request.profile: any optional
 POST /api/v1/sessions/{session_id}/prompts request.prompt_id: string minLength=1 optional
@@ -4522,7 +4522,7 @@ POST /api/v1/sessions/{session_id}/steer request.goal_objective: string optional
 POST /api/v1/sessions/{session_id}/steer request.metadata: object optional
 POST /api/v1/sessions/{session_id}/steer request.metadata{*}: any optional
 POST /api/v1/sessions/{session_id}/steer request.model: string minLength=1 optional
-POST /api/v1/sessions/{session_id}/steer request.permission_mode: enum "auto"|"manual"|"yolo" optional
+POST /api/v1/sessions/{session_id}/steer request.permission_mode: enum "auto"|"manual"|"unrestricted"|"yolo" optional
 POST /api/v1/sessions/{session_id}/steer request.plan_mode: boolean optional
 POST /api/v1/sessions/{session_id}/steer request.profile: any optional
 POST /api/v1/sessions/{session_id}/steer request.prompt_id: string minLength=1 optional
@@ -4577,7 +4577,7 @@ POST /api/v1/sessions/{session_id}/title/generate: operation
 POST /api/v1/sessions/{session_id}/worktree:cancel param path:session_id: string minLength=1
 POST /api/v1/sessions/{session_id}/worktree:cancel request: object closed
 POST /api/v1/sessions/{session_id}/worktree:cancel response 200: oneOf
-POST /api/v1/sessions/{session_id}/worktree:cancel response 200<code=0>: shape 955f9cf1
+POST /api/v1/sessions/{session_id}/worktree:cancel response 200<code=0>: shape 659f1458
 POST /api/v1/sessions/{session_id}/worktree:cancel response 200<code=40001>: shape a642160a
 POST /api/v1/sessions/{session_id}/worktree:cancel response 200<code=40401>: shape 2bda561c
 POST /api/v1/sessions/{session_id}/worktree:cancel response 200<code=40410>: shape 3fb7704d
@@ -4591,7 +4591,7 @@ POST /api/v1/sessions/{session_id}/worktree:cancel: operation
 POST /api/v1/sessions/{session_id}/worktree:recreate param path:session_id: string minLength=1
 POST /api/v1/sessions/{session_id}/worktree:recreate request: object closed
 POST /api/v1/sessions/{session_id}/worktree:recreate response 200: oneOf
-POST /api/v1/sessions/{session_id}/worktree:recreate response 200<code=0>: shape 955f9cf1
+POST /api/v1/sessions/{session_id}/worktree:recreate response 200<code=0>: shape 659f1458
 POST /api/v1/sessions/{session_id}/worktree:recreate response 200<code=40001>: shape a642160a
 POST /api/v1/sessions/{session_id}/worktree:recreate response 200<code=40401>: shape 2bda561c
 POST /api/v1/sessions/{session_id}/worktree:recreate response 200<code=40410>: shape 3fb7704d
@@ -4607,7 +4607,7 @@ POST /api/v1/sessions/{session_id}/worktree:retry request.include_local_changes:
 POST /api/v1/sessions/{session_id}/worktree:retry request.use_remote: boolean optional
 POST /api/v1/sessions/{session_id}/worktree:retry request: object closed
 POST /api/v1/sessions/{session_id}/worktree:retry response 200: oneOf
-POST /api/v1/sessions/{session_id}/worktree:retry response 200<code=0>: shape 955f9cf1
+POST /api/v1/sessions/{session_id}/worktree:retry response 200<code=0>: shape 659f1458
 POST /api/v1/sessions/{session_id}/worktree:retry response 200<code=40001>: shape a642160a
 POST /api/v1/sessions/{session_id}/worktree:retry response 200<code=40401>: shape 2bda561c
 POST /api/v1/sessions/{session_id}/worktree:retry response 200<code=40410>: shape 3fb7704d
@@ -4621,7 +4621,7 @@ POST /api/v1/sessions/{session_id}/worktree:retry: operation
 POST /api/v1/sessions/{session_id}/worktree:use_local param path:session_id: string minLength=1
 POST /api/v1/sessions/{session_id}/worktree:use_local request: object closed
 POST /api/v1/sessions/{session_id}/worktree:use_local response 200: oneOf
-POST /api/v1/sessions/{session_id}/worktree:use_local response 200<code=0>: shape 955f9cf1
+POST /api/v1/sessions/{session_id}/worktree:use_local response 200<code=0>: shape 659f1458
 POST /api/v1/sessions/{session_id}/worktree:use_local response 200<code=40001>: shape a642160a
 POST /api/v1/sessions/{session_id}/worktree:use_local response 200<code=40401>: shape 2bda561c
 POST /api/v1/sessions/{session_id}/worktree:use_local response 200<code=40410>: shape 3fb7704d
@@ -5080,7 +5080,7 @@ POST /api/v1/sessions/{session_id}:fork request.title: string minLength=1 option
 POST /api/v1/sessions/{session_id}:fork request.turn_index: integer minimum=0 maximum=9007199254740991 optional
 POST /api/v1/sessions/{session_id}:fork request: object closed optional
 POST /api/v1/sessions/{session_id}:fork response 200: oneOf
-POST /api/v1/sessions/{session_id}:fork response 200<code=0>: shape 955f9cf1
+POST /api/v1/sessions/{session_id}:fork response 200<code=0>: shape 659f1458
 POST /api/v1/sessions/{session_id}:fork response 200<code=40001>: shape d4845858
 POST /api/v1/sessions/{session_id}:fork response 200<code=40401>: shape 2bda561c
 POST /api/v1/sessions/{session_id}:fork response 200<code=40422>: shape 9c4557ff
@@ -5134,7 +5134,7 @@ POST /api/v1/sessions/{session_id}:move param path:session_id: string minLength=
 POST /api/v1/sessions/{session_id}:move request.work_dir: string minLength=1
 POST /api/v1/sessions/{session_id}:move request: object closed
 POST /api/v1/sessions/{session_id}:move response 200: oneOf
-POST /api/v1/sessions/{session_id}:move response 200<code=0>: shape 955f9cf1
+POST /api/v1/sessions/{session_id}:move response 200<code=0>: shape 659f1458
 POST /api/v1/sessions/{session_id}:move response 200<code=40001>: shape d4845858
 POST /api/v1/sessions/{session_id}:move response 200<code=40401>: shape 2bda561c
 POST /api/v1/sessions/{session_id}:move response 200<code=40422>: shape 9c4557ff
@@ -5157,7 +5157,7 @@ POST /api/v1/sessions/{session_id}:move response 200<code=50006>: shape 6026e49d
 POST /api/v1/sessions/{session_id}:move: operation
 POST /api/v1/sessions/{session_id}:reload param path:session_id: string minLength=1
 POST /api/v1/sessions/{session_id}:reload response 200: oneOf
-POST /api/v1/sessions/{session_id}:reload response 200<code=0>: shape 955f9cf1
+POST /api/v1/sessions/{session_id}:reload response 200<code=0>: shape 659f1458
 POST /api/v1/sessions/{session_id}:reload response 200<code=40001>: shape d4845858
 POST /api/v1/sessions/{session_id}:reload response 200<code=40401>: shape 2bda561c
 POST /api/v1/sessions/{session_id}:reload response 200<code=40422>: shape 9c4557ff
@@ -5180,7 +5180,7 @@ POST /api/v1/sessions/{session_id}:reload response 200<code=50006>: shape 6026e4
 POST /api/v1/sessions/{session_id}:reload: operation
 POST /api/v1/sessions/{session_id}:restore param path:session_id: string minLength=1
 POST /api/v1/sessions/{session_id}:restore response 200: oneOf
-POST /api/v1/sessions/{session_id}:restore response 200<code=0>: shape 955f9cf1
+POST /api/v1/sessions/{session_id}:restore response 200<code=0>: shape 659f1458
 POST /api/v1/sessions/{session_id}:restore response 200<code=40001>: shape d4845858
 POST /api/v1/sessions/{session_id}:restore response 200<code=40401>: shape 2bda561c
 POST /api/v1/sessions/{session_id}:restore response 200<code=40422>: shape 9c4557ff
@@ -5315,7 +5315,7 @@ POST /api/v1/sessions/{session_id}:wait response 200<code=0>.data.pending_intera
 POST /api/v1/sessions/{session_id}:wait response 200<code=0>.data.pending_interactions[]<#1>.session_id: string minLength=1
 POST /api/v1/sessions/{session_id}:wait response 200<code=0>.data.pending_interactions[]<#1>.tool_call_id: string minLength=1 optional
 POST /api/v1/sessions/{session_id}:wait response 200<code=0>.data.pending_interactions[]<#1>: object closed
-POST /api/v1/sessions/{session_id}:wait response 200<code=0>.data.session: shape 5c55a325
+POST /api/v1/sessions/{session_id}:wait response 200<code=0>.data.session: shape 9676c27a
 POST /api/v1/sessions/{session_id}:wait response 200<code=0>.data.timed_out: boolean
 POST /api/v1/sessions/{session_id}:wait response 200<code=0>.data: object closed
 POST /api/v1/sessions/{session_id}:wait response 200<code=0>.details: any optional
@@ -5672,7 +5672,7 @@ POST /api/v1/workspaces request.name: string minLength=1 maxLength=100 optional
 POST /api/v1/workspaces request.root: string minLength=1
 POST /api/v1/workspaces request: object closed
 POST /api/v1/workspaces response 200: oneOf
-POST /api/v1/workspaces response 200<code=0>: shape a13c0463
+POST /api/v1/workspaces response 200<code=0>: shape b5d93f91
 POST /api/v1/workspaces response 200<code=40001>: shape d4845858
 POST /api/v1/workspaces response 200<code=40006>.code: enum 40006
 POST /api/v1/workspaces response 200<code=40006>.data: enum null nullable
@@ -5708,7 +5708,7 @@ POST /api/v1/workspaces/{workspace_id}/primary param path:workspace_id: string p
 POST /api/v1/workspaces/{workspace_id}/primary request.path: string minLength=1
 POST /api/v1/workspaces/{workspace_id}/primary request: object closed
 POST /api/v1/workspaces/{workspace_id}/primary response 200: oneOf
-POST /api/v1/workspaces/{workspace_id}/primary response 200<code=0>: shape a13c0463
+POST /api/v1/workspaces/{workspace_id}/primary response 200<code=0>: shape b5d93f91
 POST /api/v1/workspaces/{workspace_id}/primary response 200<code=40001>: shape d4845858
 POST /api/v1/workspaces/{workspace_id}/primary response 200<code=40409>: shape 197643f0
 POST /api/v1/workspaces/{workspace_id}/primary response 200<code=40410>: shape 3fb7704d
@@ -5830,7 +5830,7 @@ POST /api/v1/worktrees:lookup response 200<code=0>.data.enclosing_repo_root: str
 POST /api/v1/worktrees:lookup response 200<code=0>.data.worktree.branch: string minLength=1 optional
 POST /api/v1/worktrees:lookup response 200<code=0>.data.worktree.repo_root: string minLength=1
 POST /api/v1/worktrees:lookup response 200<code=0>.data.worktree.session_count: integer minimum=0 maximum=9007199254740991
-POST /api/v1/worktrees:lookup response 200<code=0>.data.worktree.workspace: shape c08414c4 optional
+POST /api/v1/worktrees:lookup response 200<code=0>.data.worktree.workspace: shape 6e2de805 optional
 POST /api/v1/worktrees:lookup response 200<code=0>.data.worktree: object nullable closed
 POST /api/v1/worktrees:lookup response 200<code=0>.data: object closed
 POST /api/v1/worktrees:lookup response 200<code=0>.details: any optional
@@ -6086,7 +6086,7 @@ ws server message agent.goal_mode_available: boolean
 ws server message agent.hello_world_mode: boolean optional
 ws server message agent.missing_model: string optional
 ws server message agent.model: string optional
-ws server message agent.permission_mode: enum "auto"|"manual"|"yolo" optional
+ws server message agent.permission_mode: enum "auto"|"manual"|"unrestricted"|"yolo" optional
 ws server message agent.plan_mode: boolean
 ws server message agent.plan_mode_available: boolean
 ws server message agent.profile_revision: integer minimum=0 maximum=9007199254740991 optional
@@ -6361,7 +6361,7 @@ ws server message session_event.payload<event.session.created>.session.agent_con
 ws server message session_event.payload<event.session.created>.session.agent_config.hello_world_mode<#0>: boolean
 ws server message session_event.payload<event.session.created>.session.agent_config.hello_world_mode<#1>: shape 8121d832
 ws server message session_event.payload<event.session.created>.session.agent_config.model: string
-ws server message session_event.payload<event.session.created>.session.agent_config.permission_mode: enum "auto"|"manual"|"yolo" optional
+ws server message session_event.payload<event.session.created>.session.agent_config.permission_mode: enum "auto"|"manual"|"unrestricted"|"yolo" optional
 ws server message session_event.payload<event.session.created>.session.agent_config.plan_mode: boolean optional
 ws server message session_event.payload<event.session.created>.session.agent_config.spec_mode: boolean optional
 ws server message session_event.payload<event.session.created>.session.agent_config.swarm_mode: boolean optional
@@ -6372,6 +6372,7 @@ ws server message session_event.payload<event.session.created>.session.agent_con
 ws server message session_event.payload<event.session.created>.session.archived: boolean optional
 ws server message session_event.payload<event.session.created>.session.archived_at: string optional
 ws server message session_event.payload<event.session.created>.session.busy: boolean
+ws server message session_event.payload<event.session.created>.session.client_kind: enum "acp"|"cli"|"cli/rc"|"cli/web"|"desktop"|"desktop/rc"|"vscode" optional
 ws server message session_event.payload<event.session.created>.session.created_at: string
 ws server message session_event.payload<event.session.created>.session.current_prompt_id: string minLength=1 optional
 ws server message session_event.payload<event.session.created>.session.cwd: string
@@ -6413,6 +6414,8 @@ ws server message session_event.payload<event.session.created>.session.usage.out
 ws server message session_event.payload<event.session.created>.session.usage.total_cost_usd: number minimum=0 optional
 ws server message session_event.payload<event.session.created>.session.usage.turn_count: integer minimum=0 maximum=9007199254740991 optional
 ws server message session_event.payload<event.session.created>.session.usage: object
+ws server message session_event.payload<event.session.created>.session.visibility: array optional
+ws server message session_event.payload<event.session.created>.session.visibility[]: enum "acp"|"cli"|"desktop"|"vscode"
 ws server message session_event.payload<event.session.created>.session.workspace_id: string pattern="^wd_[a-z0-9._-]+_[0-9a-f]{12}$|^wm_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 ws server message session_event.payload<event.session.created>.session.workspace_root: string optional
 ws server message session_event.payload<event.session.created>.session.worktree.base.commit: string minLength=1 optional
@@ -6554,6 +6557,7 @@ ws server message session_event.payload<event.session.work_changed>: object
 ws server message session_event.payload<event.workspace.created>.type: const "event.workspace.created"
 ws server message session_event.payload<event.workspace.created>.workspace.additional_dirs: array
 ws server message session_event.payload<event.workspace.created>.workspace.additional_dirs[]: string
+ws server message session_event.payload<event.workspace.created>.workspace.client_kind: enum "acp"|"cli"|"cli/rc"|"cli/web"|"desktop"|"desktop/rc"|"vscode" optional
 ws server message session_event.payload<event.workspace.created>.workspace.created_at: string
 ws server message session_event.payload<event.workspace.created>.workspace.host_id: string optional
 ws server message session_event.payload<event.workspace.created>.workspace.id: string pattern="^wd_[a-z0-9._-]+_[0-9a-f]{12}$|^wm_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
@@ -6562,6 +6566,8 @@ ws server message session_event.payload<event.workspace.created>.workspace.last_
 ws server message session_event.payload<event.workspace.created>.workspace.name: string minLength=1 maxLength=100
 ws server message session_event.payload<event.workspace.created>.workspace.root: string minLength=1
 ws server message session_event.payload<event.workspace.created>.workspace.session_count: integer minimum=0 maximum=9007199254740991
+ws server message session_event.payload<event.workspace.created>.workspace.visibility: array optional
+ws server message session_event.payload<event.workspace.created>.workspace.visibility[]: enum "acp"|"cli"|"desktop"|"vscode"
 ws server message session_event.payload<event.workspace.created>.workspace: object
 ws server message session_event.payload<event.workspace.created>: object
 ws server message session_event.payload<event.workspace.deleted>.root: string minLength=1
@@ -6571,6 +6577,7 @@ ws server message session_event.payload<event.workspace.deleted>: object
 ws server message session_event.payload<event.workspace.updated>.type: const "event.workspace.updated"
 ws server message session_event.payload<event.workspace.updated>.workspace.additional_dirs: array
 ws server message session_event.payload<event.workspace.updated>.workspace.additional_dirs[]: string
+ws server message session_event.payload<event.workspace.updated>.workspace.client_kind: enum "acp"|"cli"|"cli/rc"|"cli/web"|"desktop"|"desktop/rc"|"vscode" optional
 ws server message session_event.payload<event.workspace.updated>.workspace.created_at: string
 ws server message session_event.payload<event.workspace.updated>.workspace.host_id: string optional
 ws server message session_event.payload<event.workspace.updated>.workspace.id: string pattern="^wd_[a-z0-9._-]+_[0-9a-f]{12}$|^wm_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
@@ -6579,6 +6586,8 @@ ws server message session_event.payload<event.workspace.updated>.workspace.last_
 ws server message session_event.payload<event.workspace.updated>.workspace.name: string minLength=1 maxLength=100
 ws server message session_event.payload<event.workspace.updated>.workspace.root: string minLength=1
 ws server message session_event.payload<event.workspace.updated>.workspace.session_count: integer minimum=0 maximum=9007199254740991
+ws server message session_event.payload<event.workspace.updated>.workspace.visibility: array optional
+ws server message session_event.payload<event.workspace.updated>.workspace.visibility[]: enum "acp"|"cli"|"desktop"|"vscode"
 ws server message session_event.payload<event.workspace.updated>.workspace: object
 ws server message session_event.payload<event.workspace.updated>: object
 ws server message session_event.payload<session.meta.updated>.patch: object optional
@@ -6986,23 +6995,23 @@ shape 545b41d4.promptIds[]: string
 shape 545b41d4.role: enum "user"
 shape 545b41d4.taskId: string minLength=1 optional
 shape 545b41d4.text: string
-shape 54e35e72.goal_completion_criterion: string optional
-shape 54e35e72.goal_control: enum "cancel"|"pause"|"resume" optional
-shape 54e35e72.goal_objective: string optional
-shape 54e35e72.hello_world_mode: anyOf optional
-shape 54e35e72.hello_world_mode<#0>: boolean
-shape 54e35e72.hello_world_mode<#1>: shape f86dd526
-shape 54e35e72.model: string
-shape 54e35e72.permission_mode: enum "auto"|"manual"|"yolo" optional
-shape 54e35e72.plan_mode: boolean optional
-shape 54e35e72.spec_mode: boolean optional
-shape 54e35e72.swarm_mode: boolean optional
-shape 54e35e72.thinking: string minLength=1 optional
-shape 54e35e72.tower_base: string minLength=1 optional
-shape 54e35e72.tower_mode: boolean optional
 shape 54fae70b.id: string minLength=1 optional
 shape 54fae70b.kind: enum "url"
 shape 54fae70b.url: string minLength=1
+shape 55259bce.goal_completion_criterion: string optional
+shape 55259bce.goal_control: enum "cancel"|"pause"|"resume" optional
+shape 55259bce.goal_objective: string optional
+shape 55259bce.hello_world_mode: anyOf optional
+shape 55259bce.hello_world_mode<#0>: boolean
+shape 55259bce.hello_world_mode<#1>: shape f86dd526
+shape 55259bce.model: string
+shape 55259bce.permission_mode: enum "auto"|"manual"|"unrestricted"|"yolo" optional
+shape 55259bce.plan_mode: boolean optional
+shape 55259bce.spec_mode: boolean optional
+shape 55259bce.swarm_mode: boolean optional
+shape 55259bce.thinking: string minLength=1 optional
+shape 55259bce.tower_base: string minLength=1 optional
+shape 55259bce.tower_mode: boolean optional
 shape 58732f86.code: enum 40948
 shape 58732f86.data: enum null nullable
 shape 58732f86.details: any optional
@@ -7016,36 +7025,6 @@ shape 5a5da7e1.request_id: string
 shape 5aeb7752.frameId: string minLength=1
 shape 5aeb7752.kind: enum "thinking"
 shape 5aeb7752.text: string
-shape 5c55a325.activity: enum "background"|"idle"|"turn" optional
-shape 5c55a325.agent_config: shape 54e35e72
-shape 5c55a325.archived: boolean optional
-shape 5c55a325.archived_at: any optional
-shape 5c55a325.busy: boolean
-shape 5c55a325.created_at: any
-shape 5c55a325.current_prompt_id: string minLength=1 optional
-shape 5c55a325.cwd: string
-shape 5c55a325.git.branch: string optional
-shape 5c55a325.git.pull_request: shape 1b0e86ef optional
-shape 5c55a325.git: object closed optional
-shape 5c55a325.host_id: string optional
-shape 5c55a325.id: string minLength=1
-shape 5c55a325.last_prompt: string optional
-shape 5c55a325.last_turn_outcome: enum "completed"|"failed"|"interrupted" optional
-shape 5c55a325.last_turn_reason: enum "cancelled"|"completed"|"failed" optional
-shape 5c55a325.main_turn_active: boolean optional
-shape 5c55a325.message_count: integer minimum=0 maximum=9007199254740991
-shape 5c55a325.metadata.cwd: string minLength=1
-shape 5c55a325.metadata: object
-shape 5c55a325.metadata{*}: any optional
-shape 5c55a325.pending_interaction: enum "approval"|"none"|"question" optional
-shape 5c55a325.permission_rules: array
-shape 5c55a325.permission_rules[]: shape 22fd3987
-shape 5c55a325.title: string
-shape 5c55a325.updated_at: any
-shape 5c55a325.usage: shape 888796cb
-shape 5c55a325.workspace_id: string pattern="^wd_[a-z0-9._-]+_[0-9a-f]{12}$|^wm_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
-shape 5c55a325.workspace_root: string optional
-shape 5c55a325.worktree: shape 8f0b0f10 optional
 shape 5cd46836.signature: string optional
 shape 5cd46836.thinking: string
 shape 5cd46836.type: enum "thinking"
@@ -7069,6 +7048,11 @@ shape 6367494b.data: enum null nullable
 shape 6367494b.details: any optional
 shape 6367494b.msg: string
 shape 6367494b.request_id: string
+shape 659f1458.code: enum 0
+shape 659f1458.data: shape 9676c27a
+shape 659f1458.details: any optional
+shape 659f1458.msg: string
+shape 659f1458.request_id: string
 shape 66b4a738.code: enum 0
 shape 66b4a738.data.deleted: enum true
 shape 66b4a738.data: object closed
@@ -7096,6 +7080,19 @@ shape 6d0937d3.data: shape dccd945f
 shape 6d0937d3.details: any optional
 shape 6d0937d3.msg: string
 shape 6d0937d3.request_id: string
+shape 6e2de805.additional_dirs: array
+shape 6e2de805.additional_dirs[]: string
+shape 6e2de805.client_kind: enum "acp"|"cli"|"cli/rc"|"cli/web"|"desktop"|"desktop/rc"|"vscode" optional
+shape 6e2de805.created_at: any
+shape 6e2de805.host_id: string optional
+shape 6e2de805.id: string pattern="^wd_[a-z0-9._-]+_[0-9a-f]{12}$|^wm_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+shape 6e2de805.kind: enum "implicit"|"managed"
+shape 6e2de805.last_opened_at: any
+shape 6e2de805.name: string minLength=1 maxLength=100
+shape 6e2de805.root: string minLength=1
+shape 6e2de805.session_count: integer minimum=0 maximum=9007199254740991
+shape 6e2de805.visibility: array optional
+shape 6e2de805.visibility[]: enum "acp"|"cli"|"desktop"|"vscode"
 shape 7363f20f.confirmationRequired: enum "stop-processes" optional
 shape 7363f20f.error: string optional
 shape 7363f20f.note: string optional
@@ -7233,11 +7230,39 @@ shape 9526339b.data: object closed
 shape 9526339b.details: any optional
 shape 9526339b.msg: string
 shape 9526339b.request_id: string
-shape 955f9cf1.code: enum 0
-shape 955f9cf1.data: shape 5c55a325
-shape 955f9cf1.details: any optional
-shape 955f9cf1.msg: string
-shape 955f9cf1.request_id: string
+shape 9676c27a.activity: enum "background"|"idle"|"turn" optional
+shape 9676c27a.agent_config: shape 55259bce
+shape 9676c27a.archived: boolean optional
+shape 9676c27a.archived_at: any optional
+shape 9676c27a.busy: boolean
+shape 9676c27a.client_kind: enum "acp"|"cli"|"cli/rc"|"cli/web"|"desktop"|"desktop/rc"|"vscode" optional
+shape 9676c27a.created_at: any
+shape 9676c27a.current_prompt_id: string minLength=1 optional
+shape 9676c27a.cwd: string
+shape 9676c27a.git.branch: string optional
+shape 9676c27a.git.pull_request: shape 1b0e86ef optional
+shape 9676c27a.git: object closed optional
+shape 9676c27a.host_id: string optional
+shape 9676c27a.id: string minLength=1
+shape 9676c27a.last_prompt: string optional
+shape 9676c27a.last_turn_outcome: enum "completed"|"failed"|"interrupted" optional
+shape 9676c27a.last_turn_reason: enum "cancelled"|"completed"|"failed" optional
+shape 9676c27a.main_turn_active: boolean optional
+shape 9676c27a.message_count: integer minimum=0 maximum=9007199254740991
+shape 9676c27a.metadata.cwd: string minLength=1
+shape 9676c27a.metadata: object
+shape 9676c27a.metadata{*}: any optional
+shape 9676c27a.pending_interaction: enum "approval"|"none"|"question" optional
+shape 9676c27a.permission_rules: array
+shape 9676c27a.permission_rules[]: shape 22fd3987
+shape 9676c27a.title: string
+shape 9676c27a.updated_at: any
+shape 9676c27a.usage: shape 888796cb
+shape 9676c27a.visibility: array optional
+shape 9676c27a.visibility[]: enum "acp"|"cli"|"desktop"|"vscode"
+shape 9676c27a.workspace_id: string pattern="^wd_[a-z0-9._-]+_[0-9a-f]{12}$|^wm_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+shape 9676c27a.workspace_root: string optional
+shape 9676c27a.worktree: shape 8f0b0f10 optional
 shape 9bd41b04.code: enum 40936
 shape 9bd41b04.data: enum null nullable
 shape 9bd41b04.details: any optional
@@ -7267,11 +7292,6 @@ shape 9fdd9a9f.data: enum null nullable
 shape 9fdd9a9f.details: any optional
 shape 9fdd9a9f.msg: string
 shape 9fdd9a9f.request_id: string
-shape a13c0463.code: enum 0
-shape a13c0463.data: shape c08414c4
-shape a13c0463.details: any optional
-shape a13c0463.msg: string
-shape a13c0463.request_id: string
 shape a1ffb7b0.child_count: integer minimum=0 maximum=9007199254740991 optional
 shape a1ffb7b0.etag: string optional
 shape a1ffb7b0.git_status: enum "added"|"clean"|"conflicted"|"deleted"|"ignored"|"modified"|"renamed"|"untracked" optional
@@ -7339,6 +7359,11 @@ shape b2ce4116.data: enum null nullable
 shape b2ce4116.details: any optional
 shape b2ce4116.msg: string
 shape b2ce4116.request_id: string
+shape b5d93f91.code: enum 0
+shape b5d93f91.data: shape 6e2de805
+shape b5d93f91.details: any optional
+shape b5d93f91.msg: string
+shape b5d93f91.request_id: string
 shape b64f394d.code: enum 40420
 shape b64f394d.data: enum null nullable
 shape b64f394d.details: any optional
@@ -7380,16 +7405,6 @@ shape c073cb9a.data: enum null nullable
 shape c073cb9a.details: any optional
 shape c073cb9a.msg: string
 shape c073cb9a.request_id: string
-shape c08414c4.additional_dirs: array
-shape c08414c4.additional_dirs[]: string
-shape c08414c4.created_at: any
-shape c08414c4.host_id: string optional
-shape c08414c4.id: string pattern="^wd_[a-z0-9._-]+_[0-9a-f]{12}$|^wm_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
-shape c08414c4.kind: enum "implicit"|"managed"
-shape c08414c4.last_opened_at: any
-shape c08414c4.name: string minLength=1 maxLength=100
-shape c08414c4.root: string minLength=1
-shape c08414c4.session_count: integer minimum=0 maximum=9007199254740991
 shape c3b3188f.code: enum 40912
 shape c3b3188f.data: enum null nullable
 shape c3b3188f.details: any optional

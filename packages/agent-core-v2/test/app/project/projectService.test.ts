@@ -1699,6 +1699,56 @@ describe('implicit project resolution', () => {
     expect(revived).toMatchObject({ clientKind: 'vscode', visibility: ['cli', 'vscode', 'acp'] });
   });
 
+  it('unions visibility across session index entries of the same implicit bucket when rebuilding', async () => {
+    const widenedDir = join(homeDir, 'widened-bucket');
+    const desktopDir = join(homeDir, 'desktop-bucket');
+    const widenedId = encodeWorkDirKey(widenedDir);
+    const desktopId = encodeWorkDirKey(desktopDir);
+    await seedSessionIndex([
+      {
+        sessionId: 's1',
+        sessionDir: join(homeDir, 'sessions', widenedId, 's1'),
+        workDir: widenedDir,
+        clientKind: 'cli',
+        visibility: ['cli', 'vscode', 'acp'],
+      },
+      {
+        sessionId: 's2',
+        sessionDir: join(homeDir, 'sessions', widenedId, 's2'),
+        workDir: widenedDir,
+        clientKind: 'cli',
+        visibility: ['cli', 'vscode', 'acp', 'desktop'],
+      },
+      {
+        sessionId: 's3',
+        sessionDir: join(homeDir, 'sessions', desktopId, 's3'),
+        workDir: desktopDir,
+        clientKind: 'cli',
+        visibility: ['cli', 'vscode', 'acp'],
+      },
+      {
+        sessionId: 's4',
+        sessionDir: join(homeDir, 'sessions', desktopId, 's4'),
+        workDir: desktopDir,
+        clientKind: 'desktop',
+      },
+    ]);
+
+    const service = build();
+    const list = await service.list();
+    expect(list.find((ws) => ws.id === widenedId)).toMatchObject({
+      clientKind: 'cli',
+      visibility: ['cli', 'vscode', 'acp', 'desktop'],
+    });
+    const desktopBucket = list.find((ws) => ws.id === desktopId);
+    expect(desktopBucket?.clientKind).toBe('cli');
+    expect(desktopBucket?.visibility).toBeUndefined();
+
+    await service.delete(widenedId);
+    const revived = await service.reviveImplicit(widenedId, widenedDir);
+    expect(revived).toMatchObject({ clientKind: 'cli', visibility: ['cli', 'vscode', 'acp', 'desktop'] });
+  });
+
   it('addVisibleClients only adds client kinds and leaves unrestricted projects untouched', async () => {
     const cliDir = join(homeDir, 'cli-widen');
     const openDir = join(homeDir, 'open-widen');
@@ -1818,6 +1868,27 @@ describe('implicit project resolution', () => {
     const desktopHost = build(new HostFileSystem(), undefined, osHome, 'desktop');
     const managed = await desktopHost.create({ root: rcDir, clientKind: 'desktop/rc' });
     expect(managed).toMatchObject({ clientKind: 'desktop/rc', visibility: ['desktop', 'cli'] });
+  });
+
+  it('widens an existing implicit project from session_index.jsonl during startup merge', async () => {
+    const dir = join(homeDir, 'heal-existing');
+    mkdirSync(dir);
+    const cli = build(new HostFileSystem(), undefined, osHome, 'cli');
+    const project = await cli.resolveImplicit(dir);
+    expect(project.visibility).toEqual(['cli']);
+    currentHost?.dispose();
+
+    await seedSessionIndex([
+      {
+        sessionId: 's-widened',
+        sessionDir: join(homeDir, 'sessions', project.id, 's-widened'),
+        workDir: dir,
+        clientKind: 'cli',
+        visibility: ['cli', 'desktop'],
+      },
+    ]);
+    const healed = await restart().get(project.id);
+    expect(healed?.visibility).toEqual(['cli', 'desktop']);
   });
 });
 

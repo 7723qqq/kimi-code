@@ -7,7 +7,7 @@ import {
 } from '@moonshot-ai/agent-core-v2/app/sessionLegacy/sessionProtocol';
 import { z } from 'zod';
 
-import { workspaceIdSchema } from './workspace';
+import { clientKindSchema, visibilityClientKindSchema, workspaceIdSchema } from './workspace';
 import { sessionWorktreeSchema, worktreeSetupRequestSchema } from './worktree';
 
 export const sessionUsageSchema = z.object({
@@ -81,6 +81,8 @@ export const sessionSchema = z.object({
   usage: sessionUsageSchema,
   permission_rules: z.array(permissionRuleSchema),
   message_count: z.number().int().nonnegative(),
+  client_kind: clientKindSchema.optional(),
+  visibility: z.array(visibilityClientKindSchema).optional(),
 });
 
 export type Session = z.infer<typeof sessionSchema>;

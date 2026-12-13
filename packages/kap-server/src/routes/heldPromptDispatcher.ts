@@ -9,7 +9,15 @@ import { runSkillActivation } from './skills';
 export function heldPromptDispatcher(core: Scope): HeldPromptDispatcher {
   return async (sessionId, held, request) => {
     if (request.route === 'prompts') {
-      await runPromptSubmission(core, sessionId, PromptSubmission.parse(request.body), held.prompt_id, false);
+      await runPromptSubmission(
+        core,
+        sessionId,
+        PromptSubmission.parse(request.body),
+        held.prompt_id,
+        false,
+        () => undefined,
+        { clientKind: request.client_kind },
+      );
       return;
     }
     await runSkillActivation(

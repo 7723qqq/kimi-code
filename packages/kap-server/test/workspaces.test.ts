@@ -3,7 +3,12 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 
-import { IAtomicDocumentStore, IProjectInstanceManager } from '@moonshot-ai/agent-core-v2';
+import {
+  IAtomicDocumentStore,
+  IProjectInstanceManager,
+  IProjectService,
+  ISessionManager,
+} from '@moonshot-ai/agent-core-v2';
 import { encodeWorkDirKey } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 
 import { type RunningServer, startServer } from '../src/start';
@@ -204,6 +209,36 @@ describe('server-v2 /api/v1/workspaces', () => {
       idempotency_key: 'route-key-2',
     });
     expect(again.body.data.id).toBe(retried.body.data.id);
+  });
+
+  it('filters workspaces and session_count by an explicit caller client kind header', async () => {
+    const cliDir = await mkdtemp(join(tmpdir(), 'kimi-ws-caller-cli-'));
+    const webDir = await mkdtemp(join(tmpdir(), 'kimi-ws-caller-web-'));
+    try {
+      const projects = server!.core.accessor.get(IProjectService);
+      const cliProject = await projects.create({ root: cliDir, clientKind: 'cli' });
+      const webProject = await projects.create({ root: webDir, clientKind: 'cli/web' });
+      const sessions = server!.core.accessor.get(ISessionManager);
+      await sessions.create({ workspaceId: cliProject.id, workDir: cliDir, clientKind: 'cli' });
+      await sessions.create({ workspaceId: webProject.id, workDir: webDir, clientKind: 'cli' });
+      await sessions.create({ workspaceId: webProject.id, workDir: webDir, clientKind: 'cli/web' });
+
+      const res = await fetch(`${base}/api/v1/workspaces`, {
+        headers: authHeaders(server as RunningServer, { 'x-kimi-caller-client-kind': 'desktop' }),
+      } as never);
+      const body = (await res.json()) as Envelope<ListWire>;
+      const ids = body.data.items.map((w) => w.id);
+      expect(ids).toContain(webProject.id);
+      expect(ids).not.toContain(cliProject.id);
+      expect(body.data.items.find((w) => w.id === webProject.id)?.session_count).toBe(1);
+
+      const all = await getJson<ListWire>('/api/v1/workspaces');
+      expect(all.body.data.items.find((w) => w.id === cliProject.id)?.session_count).toBe(1);
+      expect(all.body.data.items.find((w) => w.id === webProject.id)?.session_count).toBe(2);
+    } finally {
+      await rm(cliDir, { recursive: true, force: true });
+      await rm(webDir, { recursive: true, force: true });
+    }
   });
 
   it('rejects a relative root (40001)', async () => {

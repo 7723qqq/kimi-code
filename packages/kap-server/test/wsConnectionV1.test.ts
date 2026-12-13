@@ -4,6 +4,7 @@ import { Error2, ErrorCodes } from '@moonshot-ai/agent-core-v2';
 import type { WebSocket } from 'ws';
 
 import type { IConnectionRegistry } from '../src/transport/ws/connectionRegistry';
+import { HOST_BRIDGE_REMOTE_ADDRESS } from '../src/transport/jsonlRpcStream';
 import type { SessionEventBroadcaster } from '../src/transport/ws/v1/sessionEventBroadcaster';
 import type { TaskSource } from '../src/transport/ws/v1/taskRequests';
 import {
@@ -254,6 +255,15 @@ describe('WsConnectionV1 transcript subscriptions (subscribe)', () => {
   function controlFrame(type: string, payload: Record<string, unknown>): string {
     return JSON.stringify({ type, request_id: 'req-1', ...payload });
   }
+
+  it('marks only connections opened through the host bridge as bridged', () => {
+    const bridged = makeConn(new FakeSocket(), { remoteAddress: HOST_BRIDGE_REMOTE_ADDRESS });
+    const direct = makeConn(new FakeSocket(), { remoteAddress: '127.0.0.1' });
+    expect(bridged.viaHostBridge).toBe(true);
+    expect(direct.viaHostBridge).toBe(false);
+    bridged.close();
+    direct.close();
+  });
 
   it('sends the pending interactions of each accepted session right after the ack', async () => {
     const socket = new FakeSocket();

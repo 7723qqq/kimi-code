@@ -10,6 +10,8 @@ import type {
 import { IAgentLoopService, type PromptLaunchResult, type Turn } from '#/agent/loop/loop';
 import { loopUserEntry } from '#/agent/loop/userEntry';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { visibilityClientKind } from '#/app/clientKind/clientKind';
 import { IEventService } from '#/app/event/event';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { ErrorCodes, Error2 } from '#/errors';
@@ -69,6 +71,7 @@ export class AgentSkillService implements IAgentSkillService {
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
+    @IBootstrapService private readonly bootstrap: IBootstrapService,
   ) {}
 
   async activate(input: SkillActivationInput): Promise<PromptLaunchResult> {
@@ -135,6 +138,7 @@ export class AgentSkillService implements IAgentSkillService {
           metadata: this.metadata,
           eventService: this.eventService,
           sessionId: this.sessionContext.sessionId,
+          clientKind: visibilityClientKind(this.bootstrap.clientKind),
         },
         promptMetadataTextFromSkill(input),
       );
@@ -158,6 +162,7 @@ export class AgentSkillService implements IAgentSkillService {
           metadata: this.metadata,
           eventService: this.eventService,
           sessionId: this.sessionContext.sessionId,
+          clientKind: visibilityClientKind(this.bootstrap.clientKind),
         },
         promptMetadataTextFromBundledSkills(input),
       );

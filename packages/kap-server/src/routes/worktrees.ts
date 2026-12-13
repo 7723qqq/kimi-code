@@ -4,6 +4,7 @@ import {
   ISessionIndex,
   IProjectService,
   IWorktreeService,
+  visibilityClientKind,
   type CreatedWorktree,
   type KimiWorktree,
   type Scope,
@@ -13,6 +14,7 @@ import {
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
+import { callerClientKind } from '../lib/requestClientKind';
 import { requestLog } from '../lib/requestLog';
 import { defineRoute } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
@@ -35,13 +37,13 @@ import {
 import { sessionSchema } from '../protocol/session';
 import { isDirty, listLocalBranches } from '../services/worktrees/gitRefs';
 import type { SessionWorktreeService } from '../services/worktrees/sessionWorktreeService';
-import { workspaceRootOf } from '../services/workspaceVisibility';
+import { loadWorkspaceVisibility, workspaceRootOf } from '../services/workspaceVisibility';
 import { sendMappedError, sessionConflictErrors } from './sessionErrors';
 import { resolveSessionFactsAsync, toWireSession } from './sessions';
 import { toWireWorkspace } from './workspaces';
 
 type WorktreeRouteHandler = (
-  req: { id: string; query: unknown; body: unknown; params: unknown },
+  req: { id: string; query: unknown; body: unknown; params: unknown; headers: Record<string, unknown> },
   reply: { send(payload: unknown): unknown },
 ) => Promise<void> | void;
 
@@ -328,7 +330,17 @@ export function registerWorktreeRoutes(
       tags: ['worktrees'],
     },
     async (req, reply) => {
-      reply.send(okEnvelope(await worktrees.inventory.list(req.query.refresh === 'sizes'), req.id));
+      const clientKind = visibilityClientKind(callerClientKind(core, req.headers));
+      const { visibleWorkspaceIds } = await loadWorkspaceVisibility(core, clientKind);
+      reply.send(
+        okEnvelope(
+          await worktrees.inventory.list(req.query.refresh === 'sizes', {
+            clientKind,
+            visibleWorkspaceIds,
+          }),
+          req.id,
+        ),
+      );
     },
   );
   app.get(
@@ -351,7 +363,14 @@ export function registerWorktreeRoutes(
       tags: ['worktrees'],
     },
     async (req, reply) => {
-      reply.send(okEnvelope(await worktrees.inventory.inspect(req.body.paths), req.id));
+      const clientKind = visibilityClientKind(callerClientKind(core, req.headers));
+      const { visibleWorkspaceIds } = await loadWorkspaceVisibility(core, clientKind);
+      reply.send(
+        okEnvelope(
+          await worktrees.inventory.inspect(req.body.paths, { clientKind, visibleWorkspaceIds }),
+          req.id,
+        ),
+      );
     },
   );
   app.post(

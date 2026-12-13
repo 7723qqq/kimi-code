@@ -90,6 +90,10 @@ export interface ExternalSessionOwner {
   readonly pid: number;
 }
 
+export type AppClientKind = 'desktop' | 'desktop/rc' | 'cli' | 'cli/web' | 'cli/rc' | 'vscode' | 'acp';
+
+export type AppVisibilityClientKind = 'desktop' | 'cli' | 'vscode' | 'acp';
+
 export interface AppSession {
   id: string;
   title: string;
@@ -112,6 +116,8 @@ export interface AppSession {
   hostId?: string;
   externalOwner?: ExternalSessionOwner;
   worktree?: AppSessionWorktree;
+  clientKind?: AppClientKind;
+  visibility?: readonly AppVisibilityClientKind[];
 }
 
 export interface AppWorktreeBase {
@@ -462,6 +468,8 @@ export interface AppWorkspace {
   additionalDirs: string[];
   lastOpenedAt?: string;
   sessionCount: number;
+  clientKind?: AppClientKind;
+  visibility?: readonly AppVisibilityClientKind[];
 }
 
 export interface AppWorktreeManaged {

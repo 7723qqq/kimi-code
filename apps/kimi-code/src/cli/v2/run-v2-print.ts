@@ -56,6 +56,7 @@ import {
   resolveKimiHome,
   resolvePrintBackgroundMode,
   setClampedTimeout,
+  visibilityClientKind,
   type Error2,
   type Event2,
   type IAgentScopeHandle,
@@ -558,7 +559,11 @@ async function resolveNativeSession(
   }
 
   if (opts.continue) {
-    const [previous] = (await services.get(IProjectSessions).listForWorkdir(workDir, { limit: 1 })).items;
+    const [previous] = (
+      await services
+        .get(IProjectSessions)
+        .listForWorkdir(workDir, { limit: 1, visibility: visibilityClientKind(CLI_CLIENT_KIND) })
+    ).items;
     if (previous !== undefined) {
       const session = await resumeById(previous.id);
       const agentContext = await ensureMainAgent(session);

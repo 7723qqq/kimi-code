@@ -193,6 +193,13 @@ export function dedupeByRoot(byId: ReadonlyMap<string, Project>): Project[] {
   return [...byRoot.values(), ...rest];
 }
 
+export function sessionIndexLine(
+  line: SessionIndexLine,
+  projectRoot?: string,
+): SessionIndexLine {
+  return projectRoot === undefined ? line : { ...line, projectRoot };
+}
+
 export function isImplicitBucketSessionLine(line: SessionIndexLine): boolean {
   const segments = line.sessionDir.replaceAll('\\', '/').replace(/\/+$/, '').split('/');
   const bucket = segments.at(-2) ?? '';

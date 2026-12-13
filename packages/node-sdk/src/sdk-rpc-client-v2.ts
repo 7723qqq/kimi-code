@@ -1561,7 +1561,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
         for (const aliasId of await aliases.resolveAliasIds(workspace.id)) memberIds.add(aliasId);
       }
     }
-    const viewKind = visibilityClientKind(undefined);
+    const viewKind = visibilityClientKind(this.engineAccessor.get(IBootstrapService).clientKind);
     const visibility = input.sessionId === undefined ? viewKind : undefined;
     const toSummaries = (items: readonly V2SessionSummary[]): SessionSummary[] =>
       items.flatMap((item) => this.mapIndexSummary(item, workspacesById) ?? []);

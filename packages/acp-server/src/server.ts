@@ -56,7 +56,7 @@ import {
   type SetSessionModeRequest,
   type SetSessionModeResponse,
 } from '@agentclientprotocol/sdk';
-import { ErrorCodes, isError2, sameDir } from '@moonshot-ai/agent-core-v2';
+import { ErrorCodes, isError2, sameDir, type VisibilityClientKind } from '@moonshot-ai/agent-core-v2';
 import type {
   AgentHandle,
   Klient,
@@ -80,6 +80,7 @@ import { negotiateVersion } from './version';
  * branch key across the wire, mirrored from the klient facade's `NOT_FOUND`.
  */
 const SESSION_NOT_FOUND_CODE = 40404;
+const ACP_VISIBILITY_KIND = 'acp' satisfies VisibilityClientKind;
 
 /**
  * Safety deadline for the session-handover drain. The wait itself is driven by
@@ -335,7 +336,9 @@ export class AcpServer {
     const startCursor = params.cursor ?? undefined;
     if (cwd === undefined) {
       const page = await this.klient.global.sessions.list(
-        startCursor === undefined ? {} : { after: startCursor },
+        startCursor === undefined
+          ? { visibility: ACP_VISIBILITY_KIND }
+          : { after: startCursor, visibility: ACP_VISIBILITY_KIND },
       );
       return {
         sessions: page.items.map(sessionSummaryToSessionInfo),
@@ -346,7 +349,9 @@ export class AcpServer {
     let cursor = startCursor;
     for (let fetched = 0; fetched < SESSION_LIST_MAX_PAGES; fetched += 1) {
       const page = await this.klient.global.sessions.list(
-        cursor === undefined ? {} : { after: cursor },
+        cursor === undefined
+          ? { visibility: ACP_VISIBILITY_KIND }
+          : { after: cursor, visibility: ACP_VISIBILITY_KIND },
       );
       matches.push(...filterSessionSummariesByCwd(page.items, cwd));
       const next = page.nextCursor;
