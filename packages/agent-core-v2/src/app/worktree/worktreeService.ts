@@ -493,12 +493,18 @@ export class WorktreeService implements IWorktreeService {
     worktreeAdded: boolean,
   ): Promise<void> {
     const failures: string[] = [];
+    let removeFailure: string | undefined;
     const removeRegistration = async (): Promise<RunResult> => {
       const removed = await this.git(['worktree', 'remove', '--force', '--force', plan.path], plan.sourceRoot);
       if (worktreeAdded && removed.exitCode !== 0) {
-        failures.push(`could not deregister ${plan.path}: ${removed.stderr.trim()}`);
+        removeFailure = `could not deregister ${plan.path}: ${removed.stderr.trim()}`;
       }
       return removed;
+    };
+    const pruneRegistration = async (): Promise<void> => {
+      if (removeFailure === undefined) return;
+      const pruned = await this.git(['worktree', 'prune'], plan.sourceRoot);
+      if (pruned.exitCode === 0) removeFailure = undefined;
     };
     const deleteBranch = (): Promise<RunResult> =>
       this.git(['update-ref', '-d', `refs/heads/${plan.branch}`, plan.commit], plan.sourceRoot);
@@ -522,6 +528,7 @@ export class WorktreeService implements IWorktreeService {
           `could not remove ${plan.path}: ${error instanceof Error ? error.message : String(error)}`,
         );
       }
+      await pruneRegistration();
       if (needsBranchDelete) deleted = await deleteBranch();
     } else {
       const [, branchResult] = await Promise.all([removeRegistration(), deleteBranch()]);
@@ -533,6 +540,10 @@ export class WorktreeService implements IWorktreeService {
           `could not remove ${plan.path}: ${error instanceof Error ? error.message : String(error)}`,
         );
       }
+      await pruneRegistration();
+    }
+    if (removeFailure !== undefined) {
+      failures.push(removeFailure);
     }
     if (deleted !== undefined && deleted.exitCode !== 0) {
       failures.push(`could not delete branch ${plan.branch}: ${deleted.stderr.trim()}`);

@@ -821,6 +821,19 @@ describe('WorktreeService', () => {
       expect(branches(repo)).toEqual(['main']);
     });
 
+    it.skipIf(isWindows)('leaves no registration behind when git cannot remove the half-written worktree', async () => {
+      const hook = join(repo, '.git', 'hooks', 'post-checkout');
+      writeFileSync(hook, '#!/bin/sh\nrm -f .git\nexit 1\n');
+      chmodSync(hook, 0o755);
+
+      const error = await failure(create({ name: 'broken', branch: 'broken-branch' }));
+
+      expect(error.code).toBe('worktree.git_failed');
+      expect(existsSync(join(kimiDir(), 'broken'))).toBe(false);
+      expect(registeredPaths(repo)).toEqual([realRepo]);
+      expect(branches(repo)).toEqual(['main']);
+    });
+
     it('honors a cancel that lands after git worktree add finished', async () => {
       const controller = new AbortController();
 
@@ -1989,10 +2002,8 @@ describe('WorktreeService', () => {
       );
 
       expect(error.code).toBe('worktree.cancelled');
-      expect(error.message).toContain(
-        'Cleaning up after the failed worktree creation also failed',
-      );
-      expect(String(error.details?.['cleanupError'])).toContain('could not deregister');
+      expect(error.message).not.toContain('Cleaning up after the failed worktree creation also failed');
+      expect(registeredPaths(repo)).toEqual([realRepo]);
     }, 30_000);
 
     describe('rolls back a newly created branch when cancellation races update-ref completion', () => {
