@@ -104,6 +104,17 @@ const V2_RECORD_TYPES: ReadonlySet<string> = new Set([
   'spec_mode.cancel',
   'spec_mode.exit',
   'spec.revision',
+  'spec_run.preflight',
+  'spec_run.started',
+  'spec_run.turn_started',
+  'spec_run.submitted',
+  'spec_run.verified',
+  'spec_run.verification_errored',
+  'spec_run.recovered',
+  'spec_run.completed',
+  'spec_run.blocked',
+  'spec_run.resumed',
+  'spec_run.cancelled',
   'file_history.tracked',
   'file_history.checkpoint',
   'interruptionReminder.recorded',
@@ -371,19 +382,28 @@ describe('AgentRecords persistence metadata', () => {
     }
   });
 
-  it('heals an envelope-less stream on restore instead of rejecting it', async () => {
-    persistence.records.push({
-      type: 'context.append_message',
-      message: {
-        role: 'user',
-        content: [{ type: 'text', text: 'orphaned prompt' }],
-        toolCalls: [],
-        origin: { kind: 'user' },
-      },
-    });
-
-    expectResumeMatches = false;
+  async function restoreJournal(records: readonly WireRecord[]): Promise<void> {
+    await ctx.dispose();
+    persistence = new RecordingInMemoryWireRecordPersistence(records);
+    ctx = createTestAgent({ persistence, autoConfigure: false });
     await ctx.restorePersisted();
+    context = ctx.get(IAgentContextMemoryService);
+    tokenCounting = ctx.tokenCounting;
+  }
+
+  it('heals an envelope-less stream on restore instead of rejecting it', async () => {
+    expectResumeMatches = false;
+    await restoreJournal([
+      {
+        type: 'context.append_message',
+        message: {
+          role: 'user',
+          content: [{ type: 'text', text: 'orphaned prompt' }],
+          toolCalls: [],
+          origin: { kind: 'user' },
+        },
+      },
+    ]);
 
     expect(persistence.records.map((record) => record.type)).toEqual([
       'metadata',
@@ -397,7 +417,7 @@ describe('AgentRecords persistence metadata', () => {
   });
 
   it('restores existing metadata records without rewriting them', async () => {
-    persistence.records.push(
+    await restoreJournal([
       {
         type: 'metadata',
         protocol_version: WIRE_PROTOCOL_VERSION,
@@ -413,16 +433,15 @@ describe('AgentRecords persistence metadata', () => {
           origin: { kind: 'user' },
         },
       },
-    );
-
-    await ctx.restorePersisted();
+    ]);
 
     expect(persistence.rewrites).toEqual([]);
     expect(persistence.records.filter((record) => record.type === 'metadata')).toHaveLength(1);
   });
 
   it('keeps restore history stable after a consumer stops reading the journal early', async () => {
-    persistence.records.push(
+    await ctx.dispose();
+    persistence = new RecordingInMemoryWireRecordPersistence([
       { type: 'metadata', protocol_version: WIRE_PROTOCOL_VERSION, min_protocol_version: WIRE_MIN_READER_VERSION, created_at: 1 },
       ...['first', 'second'].map((text) => ({
         type: 'context.append_message',
@@ -433,18 +452,21 @@ describe('AgentRecords persistence metadata', () => {
           origin: { kind: 'user' },
         },
       })),
-    );
+    ]);
+    ctx = createTestAgent({ persistence, autoConfigure: false });
     for await (const record of ctx
       .get(IAppendLogStore)
       .read<WireRecord>('', AGENT_WIRE_RECORD_KEY)) {
       if (record.type === 'context.append_message') break;
     }
     await ctx.restorePersisted();
+    context = ctx.get(IAgentContextMemoryService);
+    tokenCounting = ctx.tokenCounting;
     expect(ctx.context.get()).toHaveLength(2);
   });
 
   it('rewrites migrated records to the current wire version after replay', async () => {
-    persistence.records.push(
+    await restoreJournal([
       {
         type: 'metadata',
         protocol_version: '1.0',
@@ -467,9 +489,7 @@ describe('AgentRecords persistence metadata', () => {
           ],
         },
       } as unknown as WireRecord,
-    );
-
-    await ctx.restorePersisted();
+    ]);
 
     expect(persistence.rewrites).toHaveLength(1);
     expect(persistence.records[0]).toMatchObject({
@@ -490,13 +510,15 @@ describe('AgentRecords persistence metadata', () => {
   });
 
   it('replays a newer wire version without rewriting its metadata', async () => {
-    persistence.records.push({
-      type: 'metadata',
-      protocol_version: '9.9',
-      created_at: 1,
-    });
-
-    await expect(ctx.restorePersisted()).resolves.toBeUndefined();
+    await expect(
+      restoreJournal([
+        {
+          type: 'metadata',
+          protocol_version: '9.9',
+          created_at: 1,
+        },
+      ]),
+    ).resolves.toBeUndefined();
     expect(persistence.records[0]).toMatchObject({
       type: 'metadata',
       protocol_version: '9.9',
@@ -504,18 +526,20 @@ describe('AgentRecords persistence metadata', () => {
   });
 
   it('rejects replaying records without a registered migration path', async () => {
-    persistence.records.push({
-      type: 'metadata',
-      protocol_version: '0.9',
-      created_at: 1,
-    });
-
     expectResumeMatches = false;
-    await expect(ctx.restorePersisted()).rejects.toThrow('Missing wire migration for version 0.9');
+    await expect(
+      restoreJournal([
+        {
+          type: 'metadata',
+          protocol_version: '0.9',
+          created_at: 1,
+        },
+      ]),
+    ).rejects.toThrow('Missing wire migration for version 0.9');
   });
 
   it('restores goal.* records during replay', async () => {
-    persistence.records.push(
+    await restoreJournal([
       { type: 'metadata', protocol_version: WIRE_PROTOCOL_VERSION, min_protocol_version: WIRE_MIN_READER_VERSION, created_at: 1 },
       {
         type: 'goal.create',
@@ -527,9 +551,8 @@ describe('AgentRecords persistence metadata', () => {
       { type: 'goal.update', tokensUsed: 5, wallClockMs: 0 },
       { type: 'goal.update', turnsUsed: 1 },
       { type: 'goal.update', status: 'blocked', reason: 'needs credentials', actor: 'model' },
-    );
+    ]);
 
-    await expect(ctx.restorePersisted()).resolves.toBeUndefined();
     expect(context.get()).toHaveLength(0);
     expect(ctx.get(IAgentGoalService).getGoal().goal).toMatchObject({
       goalId: 'g1',
@@ -553,7 +576,7 @@ describe('AgentRecords persistence metadata', () => {
   });
 
   it('restores forked records as fork boundaries that clear copied goals', async () => {
-    persistence.records.push(
+    await restoreJournal([
       { type: 'metadata', protocol_version: WIRE_PROTOCOL_VERSION, min_protocol_version: WIRE_MIN_READER_VERSION, created_at: 1 },
       {
         type: 'goal.create',
@@ -561,9 +584,8 @@ describe('AgentRecords persistence metadata', () => {
         objective: 'source work',
       },
       { type: 'forked', time: 2 },
-    );
+    ]);
 
-    await expect(ctx.restorePersisted()).resolves.toBeUndefined();
     expect(persistence.records.slice(0, 3).map((record) => record.type)).toEqual([
       'metadata',
       'goal.create',
@@ -579,7 +601,7 @@ describe('AgentRecords persistence metadata', () => {
   });
 
   it('keeps goals created after the forked boundary', async () => {
-    persistence.records.push(
+    await restoreJournal([
       { type: 'metadata', protocol_version: WIRE_PROTOCOL_VERSION, min_protocol_version: WIRE_MIN_READER_VERSION, created_at: 1 },
       {
         type: 'goal.create',
@@ -592,9 +614,8 @@ describe('AgentRecords persistence metadata', () => {
         goalId: 'fork-goal',
         objective: 'fork work',
       },
-    );
+    ]);
 
-    await expect(ctx.restorePersisted()).resolves.toBeUndefined();
     expect(ctx.get(IAgentGoalService).getGoal().goal).toMatchObject({
       goalId: 'fork-goal',
       objective: 'fork work',
@@ -606,12 +627,11 @@ describe('AgentRecords persistence metadata', () => {
   });
 
   it('does not add a fork-cleared reminder when a forked record has no copied goal', async () => {
-    persistence.records.push(
+    await restoreJournal([
       { type: 'metadata', protocol_version: WIRE_PROTOCOL_VERSION, min_protocol_version: WIRE_MIN_READER_VERSION, created_at: 1 },
       { type: 'forked', time: 2 },
-    );
+    ]);
 
-    await expect(ctx.restorePersisted()).resolves.toBeUndefined();
     expect(context.get()).toHaveLength(0);
   });
 

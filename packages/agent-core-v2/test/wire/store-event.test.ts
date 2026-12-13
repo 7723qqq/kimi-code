@@ -19,7 +19,7 @@ import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { defineState } from '#/state/state';
-import { WIRE_PROTOCOL_VERSION } from '#/wire/migration/migration';
+import { WIRE_MIN_READER_VERSION, WIRE_PROTOCOL_VERSION } from '#/wire/migration/migration';
 import { AGENT_WIRE_RECORD_KEY, type RecordDehydrator, type WireRecord } from '#/wire/record';
 import { IWireService } from '#/wire/wire';
 
@@ -180,6 +180,7 @@ describe('restore from a corrupted journal', () => {
       type: 'metadata',
       protocol_version: WIRE_PROTOCOL_VERSION,
       created_at: 1,
+      min_protocol_version: WIRE_MIN_READER_VERSION,
     });
     const note = (text: string): string =>
       JSON.stringify({ type: 'store-event.note.added', text, time: 2 });
