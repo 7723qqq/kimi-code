@@ -167,7 +167,15 @@ describe('AgentProfileService.bind', () => {
 
     await svc.bind({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
 
-    expect(svc.data().subagents).toEqual(['coder', 'explore', 'plan', 'code-reviewer']);
+    expect(svc.data().subagents).toEqual([
+      'coder',
+      'explore',
+      'plan',
+      'draft-reviewer',
+      'spec-verifier',
+      'goal-verifier',
+      'code-reviewer',
+    ]);
   });
 
   it('recomputes the bound subagent allowlist when the catalog gains a profile after bind', async () => {
@@ -176,7 +184,14 @@ describe('AgentProfileService.bind', () => {
     const svc = ctx.get(IAgentProfileService);
 
     await svc.bind({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
-    expect(svc.data().subagents).toEqual(['coder', 'explore', 'plan']);
+    expect(svc.data().subagents).toEqual([
+      'coder',
+      'explore',
+      'plan',
+      'draft-reviewer',
+      'spec-verifier',
+      'goal-verifier',
+    ]);
 
     ctx.get(IAgentProfileRegistry).register({
       sourceId: 'workspace',
@@ -195,7 +210,15 @@ describe('AgentProfileService.bind', () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     await ctx.get(IWireService).flush();
 
-    expect(svc.data().subagents).toEqual(['coder', 'explore', 'plan', 'code-reviewer']);
+    expect(svc.data().subagents).toEqual([
+      'coder',
+      'explore',
+      'plan',
+      'draft-reviewer',
+      'spec-verifier',
+      'goal-verifier',
+      'code-reviewer',
+    ]);
 
     const bindCount = persistence.records.filter((record) => record.type === 'profile.bind').length;
     await ctx.get(ISessionAgentProfileCatalog).reload();
@@ -1137,6 +1160,7 @@ describe('AgentToolPolicyService executor enforcement', () => {
     },
   ])('blocks a direct builtin call through $name', async ({ options, profile, disable }) => {
     ctx = createTestAgent(options, hostEnvironmentServices(homeDir));
+    await ctx.open();
     const profileService = ctx.get(IAgentProfileService);
     await profileService.bind({ profile, model: MOCK_MODEL });
     if (disable !== undefined) {
@@ -1156,6 +1180,7 @@ describe('AgentToolPolicyService executor enforcement', () => {
 
   it('blocks a direct MCP call by glob before execution', async () => {
     ctx = createTestAgent(hostEnvironmentServices(homeDir));
+    await ctx.open();
     await ctx.get(IAgentProfileService).bind({ profile: 'executor-deny-mcp', model: MOCK_MODEL });
     const probe = new PolicyProbeTool('mcp__blocked__write');
     ctx.get(IAgentToolRegistryService).register(probe, { source: 'mcp' });
@@ -1178,6 +1203,7 @@ describe('AgentToolPolicyService executor enforcement', () => {
         onDidChange: Event.None as Event<void>,
       } satisfies ISessionToolPolicyGate),
     );
+    await ctx.open();
     await ctx.get(IAgentProfileService).bind({
       profile: DEFAULT_AGENT_PROFILE_NAME,
       model: MOCK_MODEL,
@@ -1236,6 +1262,7 @@ describe('AgentToolPolicyService executor enforcement', () => {
 
   it('does not reject select_tools, the policy-gated disclosure loading entry', async () => {
     ctx = createTestAgent(hostEnvironmentServices(homeDir));
+    await ctx.open();
     await ctx
       .get(IAgentProfileService)
       .bind({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
@@ -1263,6 +1290,7 @@ describe('AgentToolPolicyService executor enforcement', () => {
     },
   ])('blocks select_tools through an explicit $name', async ({ options, disable }) => {
     ctx = createTestAgent(options, hostEnvironmentServices(homeDir));
+    await ctx.open();
     await ctx.get(IAgentProfileService).bind({
       profile: DEFAULT_AGENT_PROFILE_NAME,
       model: MOCK_MODEL,
