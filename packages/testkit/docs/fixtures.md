@@ -26,6 +26,9 @@ test('writes manual permissions to the test config', async ({ testHome }) => {
 
 `testHome.dataDir` 放 `config.toml` 和产品数据，`testHome.workspace` 放待处理的项目文件，`testHome.home` 可以作为被测程序的 `HOME`。夹具在用例结束时清理这三处目录。手动创建时，用 `createTestHome()` 取得同样的对象，在 `finally` 里执行 `await home.remove()`。[临时目录和配置用例](../test/fixtures.test.ts)
 
+用例失败、要附上产品留下的记录时，用 `await productRecords(home)`：它列出 `dataDir/logs/` 下的所有文件（名字是 `product-log-<相对路径>`），以及每个会话目录里的文件，例如 `wire.jsonl`、会话日志和 `state.json`（名字是 `product-session-<会话 ID 前 8 位>/<会话目录里的相对路径>`）。工作区文件的历史副本（`file-history`）、在线标记（`presence`）和会话索引不在其中。记录的 `path` 指向列出时复制出来的快照（在 `home.root/product-records/` 下），不是产品目录里的原文件：产品收尾时可能还在原子写入（先写 `state.json.tmp.*` 再改名），之后再去复制原文件会碰上它已经不在；列出时就已消失的文件直接跳过。超过 `PRODUCT_RECORD_MAX_BYTES`（16 MiB）的文件不附原文，换成一条写明路径和大小的说明。[实现](../src/fixtures/home.ts)
+
+
 只需要检查序列化结果时，可以对 `kimiConfigToml(config)` 返回的字符串做断言。需要测试损坏的配置时，用 `raw` 附加故意写坏的 TOML。覆盖已有配置用 `mergeKimiConfig(base, override)`。同名 provider 或 model 的配置项会整体替换，hooks 数组会依次拼接。[配置写入与合并](../src/fixtures/config.ts)
 
 需要真实的 git 仓库时，用 `await createGitRepository(dir, { files })`：它在 `dir` 初始化仓库，写入 `files`（相对路径到内容）并提交一次。要验证 worktree 相关的行为，用 `await createGitWorktree({ main, worktree }, { files })`：它在 `main` 建同样的仓库，再用 `git worktree add` 在 `worktree` 检出新分支。两者都调用系统的 `git`，提交身份和关闭签名用命令行参数指定，不改动全局 git 配置。断言 Bash 工具打印的工作目录时，用 `bashPathOf(path)` 把本机路径换成 Git Bash 的写法：Windows 上 `C:\Users\me\app` 写成 `/c/Users/me/app`，其他平台原样返回。[git 夹具](../src/fixtures/git.ts)

@@ -2,10 +2,10 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { request as httpRequest } from 'node:http';
 import { existsSync, realpathSync } from 'node:fs';
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import type { Readable } from 'node:stream';
 import { text } from 'node:stream/consumers';
 import { inflateSync } from 'node:zlib';
@@ -19,7 +19,7 @@ import { describe, expect, it } from 'bun:test';
 import { TestkitError, WaitTimeoutError } from '#/errors';
 import { kimiConfigToml, mergeKimiConfig } from '#/fixtures/config';
 import { isolateProcessEnv, TEST_ENV_DEFAULTS, testEnv, UNIT_TEST_SWITCHES } from '#/fixtures/env';
-import { createTestHome, shortPathOf, UNUSUAL_PATH_PART } from '#/fixtures/home';
+import { createTestHome, productRecords, PRODUCT_RECORD_MAX_BYTES, shortPathOf, UNUSUAL_PATH_PART } from '#/fixtures/home';
 import { fakeMcpServer, readMcpCalls, readMcpStarts, writeMcpConfig, type McpServerEntry } from '#/fixtures/mcp';
 import { startFakeMcpHttpServer } from '#/fixtures/mcp-http';
 import { BROKEN_DATA_URLS, dataUrl, mp4Header, ONE_PIXEL_PNG_BASE64, solidPng } from '#/fixtures/media';
@@ -175,6 +175,85 @@ describe('createTestHome', () => {
     }
     await home.remove();
     expect(existsSync(home.root)).toBe(false);
+  });
+
+  it('lists the logs and the files inside each session the product left in the data directory, named by a short session id', async () => {
+    const home = await createTestHome('testkit-records');
+    try {
+      expect(await productRecords(home)).toEqual([]);
+      const session = join(home.dataDir, 'sessions', 'wm_1', 'session_062f87fe-8ae5-4768-864b-3dbdca8414a1');
+      const written = [
+        join(home.dataDir, 'logs', 'kimi-code.log'),
+        join(home.dataDir, 'logs', 'incidents', 'incident.json'),
+        join(session, 'agents', 'main', 'wire.jsonl'),
+        join(session, 'agents', 'agent-1', 'wire.jsonl'),
+        join(session, 'logs', 'kimi-code.log'),
+        join(session, 'state.json'),
+        join(session, 'agents', 'main', 'file-history', 'blob@v1'),
+        join(session, 'presence', '1234.json'),
+        join(home.dataDir, 'sessions', '.index-cache', 'scan.json'),
+        join(home.dataDir, 'sessions', '.index-dirty', 'session_062f87fe-8ae5-4768-864b-3dbdca8414a1.1796292527341'),
+        join(home.dataDir, 'config.toml'),
+        join(home.dataDir, 'session_index.jsonl'),
+        join(home.dataDir, 'cache', 'query-store', 'cluster.meta.json'),
+      ];
+      for (const path of written) {
+        await mkdir(dirname(path), { recursive: true });
+        await writeFile(path, '{}\n');
+      }
+      const snapshots = join(home.root, 'product-records');
+      const sessionSnapshot = join(snapshots, 'sessions', 'wm_1', 'session_062f87fe-8ae5-4768-864b-3dbdca8414a1');
+      const records = await productRecords(home);
+      expect(records).toEqual([
+        { name: 'product-log-incidents/incident.json', path: join(snapshots, 'logs', 'incidents', 'incident.json') },
+        { name: 'product-log-kimi-code.log', path: join(snapshots, 'logs', 'kimi-code.log') },
+        { name: 'product-session-062f87fe/agents/agent-1/wire.jsonl', path: join(sessionSnapshot, 'agents', 'agent-1', 'wire.jsonl') },
+        { name: 'product-session-062f87fe/agents/main/wire.jsonl', path: join(sessionSnapshot, 'agents', 'main', 'wire.jsonl') },
+        { name: 'product-session-062f87fe/logs/kimi-code.log', path: join(sessionSnapshot, 'logs', 'kimi-code.log') },
+        { name: 'product-session-062f87fe/state.json', path: join(sessionSnapshot, 'state.json') },
+      ]);
+      for (const record of records) expect('path' in record && (await readFile(record.path, 'utf8'))).toBe('{}\n');
+    } finally {
+      await home.remove();
+    }
+  });
+
+  it('keeps what a product record held after the product replaces or removes the file', async () => {
+    const home = await createTestHome('testkit-records');
+    try {
+      const session = join(home.dataDir, 'sessions', 'wm_1', 'session_062f87fe-8ae5-4768-864b-3dbdca8414a1');
+      const state = join(session, 'state.json');
+      const pending = join(session, 'state.json.tmp.17372.a475e11a');
+      await mkdir(session, { recursive: true });
+      await writeFile(state, '{"turn":1}\n');
+      await writeFile(pending, '{"turn":2}\n');
+      const records = await productRecords(home);
+      await rename(pending, state);
+      const held = await Promise.all(records.map(async (record) => [record.name, 'path' in record ? await readFile(record.path, 'utf8') : record.body]));
+      expect(held).toEqual([
+        ['product-session-062f87fe/state.json', '{"turn":1}\n'],
+        ['product-session-062f87fe/state.json.tmp.17372.a475e11a', '{"turn":2}\n'],
+      ]);
+    } finally {
+      await home.remove();
+    }
+  });
+
+  it('names a product record over the size limit instead of attaching it', async () => {
+    const home = await createTestHome('testkit-records');
+    try {
+      const wire = join(home.dataDir, 'sessions', 'wm_1', 'session_062f87fe-8ae5-4768-864b-3dbdca8414a1', 'agents', 'main', 'wire.jsonl');
+      await mkdir(dirname(wire), { recursive: true });
+      await writeFile(wire, Buffer.alloc(PRODUCT_RECORD_MAX_BYTES + 1));
+      expect(await productRecords(home)).toEqual([
+        {
+          name: 'product-session-062f87fe/agents/main/wire.jsonl.too-large.txt',
+          body: `${wire} was not attached: it has ${PRODUCT_RECORD_MAX_BYTES + 1} bytes, over the limit of ${PRODUCT_RECORD_MAX_BYTES} bytes.`,
+        },
+      ]);
+    } finally {
+      await home.remove();
+    }
   });
 });
 
