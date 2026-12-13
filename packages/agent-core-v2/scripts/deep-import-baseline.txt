@@ -28,7 +28,18 @@
 #     performs (migration-legacy's config step derives its keep/drop sets from
 #     the flag and config-section registries) must keep the narrow imports —
 #     importing the root registers every section and flag, which changes the
-#     migration's output (see the reverted 2026-11 redirect batch).
+#     migration's output (see the reverted 2026-11 redirect batch). The list
+#     grows with every config section the engine registers, so it is one entry
+#     per section rather than one per import site;
+#   * a lazily-loaded module that must keep a narrow graph (apps/kimi-code's v2
+#     doctor validator imports the section registry and the all-sections barrel,
+#     not the engine root, so `kimi doctor` loads no DI container);
+#   * the SDK's v2 auth config store reads the managed-config shape directly so
+#     the published v2 surface stays entry-light, the same reason node-sdk/src/
+#     runtime.ts appears below. apps/kimi-code/test/cli/doctor.test.ts is the
+#     same shape on the test side: one of its cases asserts that `kimi doctor`
+#     never loads the engine root, so the expectation itself would become
+#     untestable through the public surface.
 #
 # Everything listed below is an accepted exception, reviewed at the time the
 # check was introduced. Shrink the list; do not grow it without recording why.
@@ -52,10 +63,13 @@
 apps/kimi-code/src/cli/commands.ts features/codeRuntime/codeShimSource
 apps/kimi-code/src/cli/main.ts features/codeRuntime/codeShimSource
 apps/kimi-code/src/cli/v2/run-v2-print.ts app/mcpConfig/configLoader
+apps/kimi-code/src/cli/v2/validate-config.ts app/config/allSections
 apps/kimi-code/src/cli/v2/validate-config.ts app/config/deprecations
+apps/kimi-code/src/cli/v2/validate-config.ts app/config/configService
 apps/kimi-code/src/cli/v2/validate-config.ts app/config/toml
 apps/kimi-code/src/constant/app.ts app/plugin/marketplace
 apps/kimi-code/src/utils/plugin-marketplace.ts app/plugin/marketplace
+apps/kimi-code/test/cli/doctor.test.ts features/featureRegistry
 apps/kimi-code/test/cli/v2-run-print.test.ts app/mcpConfig/configLoader
 apps/kimi-inspect/src/App.tsx app/sessionIndex/sessionIndex
 apps/kimi-inspect/src/App.tsx workspace/sessionLifecycle/sessionLifecycle
@@ -316,9 +330,36 @@ packages/migration-legacy/src/steps/config.ts app/mcpConfig/configSection
 packages/migration-legacy/src/steps/config.ts features/externalHooks/configSection
 packages/migration-legacy/src/steps/config.ts features/skill/catalog/configSection
 packages/migration-legacy/src/steps/config.ts persistence/configSection
+packages/migration-legacy/src/steps/config.ts agent/media/configSection
+packages/migration-legacy/src/steps/config.ts agent/permissionRules/configSection
+packages/migration-legacy/src/steps/config.ts features/tokenCounting/agent/configSection
+packages/migration-legacy/src/steps/config.ts agent/toolPolicy/configSection
+packages/migration-legacy/src/steps/config.ts agent/tools/os/read/configSection
+packages/migration-legacy/src/steps/config.ts agent/llmRequester/configSection
+packages/migration-legacy/src/steps/config.ts agent/tools/github/configSection
+packages/migration-legacy/src/steps/config.ts app/agentIdentity/configSection
+packages/migration-legacy/src/steps/config.ts app/hostsConfig/configSection
+packages/migration-legacy/src/steps/config.ts app/watch/configSection
+packages/migration-legacy/src/steps/config.ts features/advisor/configSection
+packages/migration-legacy/src/steps/config.ts features/cron/configSection
+packages/migration-legacy/src/steps/config.ts features/draftReview/configSection
+packages/migration-legacy/src/steps/config.ts features/lsp/configSection
+packages/migration-legacy/src/steps/config.ts features/operationLog/configSection
+packages/migration-legacy/src/steps/config.ts features/plan/configSection
+packages/migration-legacy/src/steps/config.ts features/promptOptimizer/configSection
+packages/migration-legacy/src/steps/config.ts features/spec/configSection
+packages/migration-legacy/src/steps/config.ts features/superAgent/configSection
+packages/migration-legacy/src/steps/config.ts features/swarm/configSection
+packages/migration-legacy/src/steps/config.ts project/projectAgentProfileLoader/configSection
+packages/migration-legacy/src/steps/config.ts project/projectTrust/configSection
+packages/migration-legacy/src/steps/config.ts remote/declaration/configSection
+packages/migration-legacy/src/steps/config.ts session/subagent/configSection
+packages/migration-legacy/src/steps/config.ts session/subagent/backend/configSection
+packages/migration-legacy/src/steps/config.ts workspace/sandbox/sandboxPolicyService
 packages/migration-legacy/src/steps/mcp.ts mcpCore/config-schema
 packages/migration-legacy/test/resume-contract.test.ts _base/utils/workdir-slug
 packages/migration-legacy/test/sessions/workdir-bucket.test.ts _base/utils/workdir-slug
+packages/migration-legacy/test/steps/sections-before-engine.ts app/config/configSectionContributions
 packages/migration-legacy/test/v2-session-scan.ts app/sessionIndex/sessionIndexSource
 packages/migration-legacy/test/v2-session-scan.ts persistence/backends/node-fs/atomicDocumentStore
 packages/migration-legacy/test/v2-session-scan.ts persistence/backends/node-fs/fileStorageService
@@ -343,6 +384,7 @@ packages/node-sdk/src/sdk-rpc-client-v2.ts persistence/interface/appendLogStore
 packages/node-sdk/src/sdk-rpc-client-v2.ts remote
 packages/node-sdk/src/sdk-rpc-client-v2.ts workspace/workspaceFs/fs
 packages/node-sdk/src/ssh-askpass.ts remote/askpass
+packages/node-sdk/src/v2/auth-config-store.ts features/auth/managedConfigShape
 packages/node-sdk/src/v2/global-mcp.ts mcpCore/config-schema
 packages/node-sdk/src/v2/import-context.ts llm-adapter/contract/tokens
 packages/node-sdk/test/export-session.test.ts features/sessionExport/sessionExportService
