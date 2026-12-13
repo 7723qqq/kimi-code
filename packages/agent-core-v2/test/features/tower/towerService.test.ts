@@ -304,7 +304,8 @@ describe('AgentTowerService', () => {
     policyInactiveTools = [];
     ix.stub(IAgentToolPolicyService, {
       isToolActive: (name: string) => !policyInactiveTools.includes(name),
-      isToolActiveForProfile: (_profile: unknown, name: string) => !policyInactiveTools.includes(name),
+      isToolActiveForProfile: (_profile: unknown, name: string) =>
+        !policyInactiveTools.includes(name),
     } as unknown as IAgentToolPolicyService);
     ix.stub(IAgentProfileService, {
       data: () => ({ profileName: undefined }),
@@ -347,7 +348,9 @@ describe('AgentTowerService', () => {
 
     await expect(tower.enter()).resolves.toEqual({ entered: false, reason: 'tools-disabled' });
     expect(tower.isActive).toBe(false);
-    expect(towerEnterFailureMessage({ entered: false, reason: 'tools-disabled' })).toContain('complete Tower tool set');
+    expect(towerEnterFailureMessage({ entered: false, reason: 'tools-disabled' })).toContain(
+      'complete Tower tool set',
+    );
   });
 
   it('reports toolsAvailable as false while the experiment is off or the feature is not assembled', () => {
@@ -2053,7 +2056,9 @@ describe('AgentTowerService', () => {
 
     await tower.enter();
     expect(registry.list().map((tool) => tool.name)).toEqual([...SORTED_TOWER_MODE_TOOLS]);
-    expect(registry.list().every((tool) => tool.source === 'builtin' && tool.disclosure === 'deferred')).toBe(true);
+    expect(
+      registry.list().every((tool) => tool.source === 'builtin' && tool.disclosure === 'deferred'),
+    ).toBe(true);
 
     await tower.exit();
     expect(registry.list()).toEqual([]);
@@ -3426,8 +3431,7 @@ describe('AgentTowerService', () => {
         const messages = drainWakeMessages();
         expect(messages).toHaveLength(1);
         const text = wakeText(messages[0]!);
-        expect(text).toContain('died (failed)');
-        expect(text).toContain('agent-w1');
+        expect(text).toContain('w1 M1 died (failed)');
 
         publishAsMain(
           ix,
@@ -4686,14 +4690,17 @@ describe('TowerModeInjection', () => {
     expect(text).not.toContain('see full instructions earlier');
   });
 
-  it('refreshes the full reminder after the long assistant-turn threshold', async () => {
+  it('refreshes the full reminder after five assistant turns across sparse reminders', async () => {
     await tower.enter();
 
     await injectDynamic(ctx);
-    for (let i = 0; i < 5; i += 1) {
-      appendAssistantTurn(ctx, context, `assistant ${String(i)}`);
+    for (let turn = 1; turn <= 5; turn += 1) {
+      appendAssistantTurn(ctx, context, `assistant ${String(turn)}`);
+      await injectDynamic(ctx);
+      if (turn === 2 || turn === 4) {
+        expect(lastTowerReminder(context)).toContain('Tower mode still active');
+      }
     }
-    await injectDynamic(ctx);
 
     const text = lastTowerReminder(context);
     expect(text).toContain('Tower mode is active');
