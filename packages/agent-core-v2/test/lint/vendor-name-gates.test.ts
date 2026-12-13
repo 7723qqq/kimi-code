@@ -14,10 +14,9 @@ interface GateHit {
 }
 
 const ADAPTER_LAYERS = new Set([
-  'kosong',
   'human',
   'llm-adapter',
-  'features/providerCatalog',
+  'features/providerCatalog/catalog',
 ]);
 
 function walk(dir: string): string[] {
