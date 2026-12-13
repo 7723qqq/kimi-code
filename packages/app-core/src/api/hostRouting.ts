@@ -503,9 +503,9 @@ export class HostRouter implements HostRoutingControls {
         const connection = host.api.connectEvents(
           this.hostHandlers(id, {
             ...handlers,
-            onConnectionChange: (connected) => {
+            onConnectionChange: (connected, hostId) => {
               if (connected && !localConnected) return;
-              handlers.onConnectionChange(connected);
+              handlers.onConnectionChange(connected, hostId);
             },
           }),
         );
@@ -589,7 +589,7 @@ export class HostRouter implements HostRoutingControls {
         if (!connected) stale = true;
         else if (stale) {
           stale = false;
-          handlers.onConnectionChange(true);
+          handlers.onConnectionChange(true, hostId);
         }
       },
     };
@@ -615,9 +615,9 @@ export class HostRouter implements HostRoutingControls {
         if (event.type === 'hostsChanged') this.applyHostRecords(event.hosts);
         else handlers.onEvent(event, meta);
       },
-      onConnectionChange: (connected) => {
+      onConnectionChange: (connected, hostId) => {
         if (connected) void this.refreshHosts().catch(() => undefined);
-        handlers.onConnectionChange(connected);
+        handlers.onConnectionChange(connected, hostId);
       },
     });
     return {
