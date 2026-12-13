@@ -76,6 +76,7 @@ import {
   DEFAULT_MAX_CHARS,
   DEFAULT_MAX_CHARS_LIMIT,
   IReadTool,
+  READ_TOOL_NAME,
   ReadInputSchema,
   TRANSCODE_MAX_BYTES,
   type ReadInput,
@@ -259,7 +260,7 @@ function notUtf8DecodableFileOutput(path: string): string {
 
 export class ReadTool implements IReadTool {
   declare readonly _serviceBrand: undefined;
-  readonly name = 'Read' as const;
+  readonly name = READ_TOOL_NAME;
   readonly sideEffect = ToolSideEffects.read;
   readonly repoMutation = RepoMutations.none;
   private forwardScan: ForwardScan | undefined;

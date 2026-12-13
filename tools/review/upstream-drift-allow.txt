@@ -4,7 +4,9 @@
 # branch dropped since the merge base, and a file upstream added after the fork
 # point that this branch never carried. The first is an error; the second is a
 # warning until it is triaged. One path per line; `#` starts a comment. Add an
-# entry only after confirming the omission was deliberate.
+# entry only after confirming the omission was deliberate. This list suppresses
+# path-level drift reports; it is not evidence for a new ledger closure or
+# approval to omit another obligation on the same path.
 
 # pnpm / Node toolchain retired in favour of Bun
 .npmrc
@@ -26,10 +28,15 @@ apps/kimi-code/scripts/native/build.mjs
 apps/kimi-code/src/native/module-hook.ts
 
 # Media reads folded into the Read tool (see .changeset/read-folds-in-media.md)
+packages/agent-core-v2/src/agent/media/flag.ts
 packages/agent-core-v2/src/agent/media/mediaTools.ts
 packages/agent-core-v2/src/agent/media/mediaToolsRegistrar.ts
+packages/agent-core-v2/src/agent/media/readMediaMode.ts
 packages/agent-core-v2/src/agent/media/registerMediaTools.ts
+packages/agent-core-v2/src/agent/tools/os/read/mergedDefinition.ts
+packages/agent-core-v2/src/agent/tools/os/read/read-merged.md
 packages/agent-core-v2/src/agent/tools/read-media-file/readMediaFileTool.ts
+packages/agent-core-v2/test/integration/media/read-media-merged.test.ts
 
 # WebP decodes through a Bun.Image PNG round trip instead of a WASM decoder,
 # so the jsquash bindings and their 179 KB of base64 are retired.
