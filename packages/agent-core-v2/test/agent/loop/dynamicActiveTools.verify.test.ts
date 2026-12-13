@@ -11,9 +11,10 @@ import { createTestAgent, type GenerateCall, type TestAgentContext } from '../..
 
 const agents: TestAgentContext[] = [];
 
-function newAgent(): TestAgentContext {
+async function newAgent(): Promise<TestAgentContext> {
   const agent = createTestAgent();
   agents.push(agent);
+  await agent.open();
   return agent;
 }
 
@@ -53,7 +54,7 @@ function stripWallTime(value: unknown): unknown {
 
 describe('dynamic active tools', () => {
   test('keeps turn and operation request tools frozen at the loop-start baseline', async () => {
-    const agent = newAgent();
+    const agent = await newAgent();
     const loop = agent.get(IAgentLoopService);
     const registry = agent.get(IAgentToolRegistryService);
     const userTools = agent.get(IAgentUserToolService);
@@ -102,7 +103,7 @@ describe('dynamic active tools', () => {
   });
 
   test('keeps the compaction-style operation request prefix-aligned with the turn request', async () => {
-    const agent = newAgent();
+    const agent = await newAgent();
     const loop = agent.get(IAgentLoopService);
     const lookupTool: ExecutableTool<{ query: string }> = {
       name: 'Lookup',

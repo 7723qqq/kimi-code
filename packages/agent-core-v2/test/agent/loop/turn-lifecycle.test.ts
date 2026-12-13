@@ -31,8 +31,9 @@ function rpcEvent(ctx: TestAgentContext, event: string): Record<string, unknown>
 describe('Agent loop — turn lifecycle', () => {
   let ctx: TestAgentContext;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     ctx = createLoopTestAgent();
+    await ctx.open();
   });
 
   afterEach(async () => {
@@ -59,6 +60,7 @@ describe('Agent loop — turn lifecycle', () => {
   it('continues across tool_use steps until end_turn', async () => {
     const echo = makeEchoTool();
     ctx = createLoopTestAgent(permissionModeServices('yolo'));
+    await ctx.open();
     ctx.get(IAgentToolRegistryService).register(echo);
     ctx.get(IAgentProfileService).update({ activeToolNames: ['echo'] });
 
@@ -142,6 +144,7 @@ describe('Agent loop — turn lifecycle', () => {
     ctx = createLoopTestAgent(permissionModeServices('yolo'), {
       initialConfig: { loopControl: { maxStepsPerTurn: 2 } },
     });
+    await ctx.open();
     ctx.get(IAgentToolRegistryService).register(echo);
     ctx.get(IAgentProfileService).update({ activeToolNames: ['echo'] });
 
@@ -166,6 +169,7 @@ describe('Agent loop — turn lifecycle', () => {
     ctx = createLoopTestAgent(permissionModeServices('yolo'), {
       initialConfig: { loopControl: { maxStepsPerTurn: 0 } },
     });
+    await ctx.open();
     ctx.get(IAgentToolRegistryService).register(echo);
     ctx.get(IAgentProfileService).update({ activeToolNames: ['echo'] });
 
@@ -218,6 +222,7 @@ describe('Agent loop — turn lifecycle', () => {
       { generate: requesterFromGenerateFn(generate) },
       permissionModeServices('yolo'),
     );
+    await ctx.open();
     ctx.get(IAgentToolRegistryService).register(echo);
     ctx.get(IAgentProfileService).update({ activeToolNames: ['echo'] });
 

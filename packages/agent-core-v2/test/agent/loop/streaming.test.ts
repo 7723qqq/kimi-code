@@ -20,8 +20,9 @@ function rpcEvents(ctx: TestAgentContext, event: string): Array<Record<string, u
 describe('Agent loop — streaming callbacks', () => {
   let ctx: TestAgentContext;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     ctx = createLoopTestAgent(permissionModeServices('yolo'));
+    await ctx.open();
   });
 
   afterEach(async () => {

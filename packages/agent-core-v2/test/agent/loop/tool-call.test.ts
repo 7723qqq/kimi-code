@@ -58,8 +58,9 @@ function makeTool(
 describe('Agent loop — tool-call behaviour', () => {
   let ctx: TestAgentContext;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     ctx = createLoopTestAgent(permissionModeServices('yolo'));
+    await ctx.open();
   });
 
   afterEach(async () => {
