@@ -54,6 +54,7 @@ describe('AgentTaskService Wire history', () => {
   beforeEach(async () => {
     sessionDir = await mkdtemp(join(tmpdir(), 'kimi-task-wire-history-'));
     ctx = createTestAgent(homeDirServices(sessionDir), taskServices());
+    await ctx.open();
   });
 
   afterEach(async () => {

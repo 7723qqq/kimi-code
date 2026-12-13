@@ -8,8 +8,9 @@ import { createTestAgent, type TestAgentContext } from '../../harness';
 describe('title excerpts over the real context memory', () => {
   let ctx: TestAgentContext;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     ctx = createTestAgent();
+    await ctx.open();
   });
 
   afterEach(async () => {

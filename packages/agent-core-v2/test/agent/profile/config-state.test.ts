@@ -337,7 +337,7 @@ describe('ConfigState prompt cache hint', () => {
   let profile: IAgentProfileService;
   let kimiConfig: TestKimiConfig;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     kimiConfig = {
       providers: {
         kimi: {
@@ -354,7 +354,7 @@ describe('ConfigState prompt cache hint', () => {
         },
       },
     };
-    ctx = createTestAgent(
+    ctx = await openTestAgent(
       configServices(() => kimiConfig),
       modelProviderOptionServices({ promptCacheKey: 'session-test' }),
     );

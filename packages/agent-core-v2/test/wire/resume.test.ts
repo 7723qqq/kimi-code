@@ -326,6 +326,7 @@ describe('Agent resume', () => {
             "agentId": "main",
             "maxContextTokens": 1000000,
             "model": "mock-model",
+            "persistent": false,
             "thinkingEffort": "off",
             "time": "<time>",
           },
