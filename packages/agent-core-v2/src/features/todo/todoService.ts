@@ -9,8 +9,8 @@ import {
   type AgentActorRestoreEvent,
 } from '#/agent/actorService/agentActorService';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
+import { onCoreTurnLifecycle, turnOutcomeReason } from '#/agent/loop/coreLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { TurnEnded } from '#/agent/loop/turnOps';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { registerEvent2Class } from '#/app/event/event2';
@@ -79,21 +79,26 @@ const todoReminder = fromCallback(
     const change = runtime.onDidChange(() => {
       updatedInTurn = true;
     });
-    const ended = bus.subscribe(TurnEnded, (event) => {
-      const progress = todoProgress(runtime.getState());
-      if (!(progress.total === 0 && !updatedInTurn)) {
-        telemetry.track2('todo_turn_ended', {
-          turn_id: event.turnId,
-          reason: event.reason,
-          item_count: progress.total,
-          open_count: progress.open,
-          updated_in_turn: updatedInTurn,
-        });
-      }
-      updatedInTurn = false;
+    const turnLifecycle = onCoreTurnLifecycle(bus, {
+      onStarted: () => {
+        updatedInTurn = false;
+      },
+      onEnded: (event) => {
+        const progress = todoProgress(runtime.getState());
+        if (!(progress.total === 0 && !updatedInTurn)) {
+          telemetry.track2('todo_turn_ended', {
+            turn_id: event.turnId,
+            reason: turnOutcomeReason(event.outcome),
+            item_count: progress.total,
+            open_count: progress.open,
+            updated_in_turn: updatedInTurn,
+          });
+        }
+        updatedInTurn = false;
+      },
     });
     return () => {
-      ended.dispose();
+      turnLifecycle.dispose();
       change.dispose();
       registration.dispose();
     };

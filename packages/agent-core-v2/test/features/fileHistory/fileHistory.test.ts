@@ -9,9 +9,7 @@ import { SyncDescriptor } from '#/_base/di/descriptors';
 import { popConstructionFrame, pushConstructionFrame } from '#/_base/di/fiber';
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { TestInstantiationService } from '#/_base/di/test';
-import { USER_PROMPT_ORIGIN } from '#/agent/contextMemory/types';
-import { TurnStarted } from '#/agent/loop/turnEvents';
-import { TurnEnded } from '#/agent/loop/turnOps';
+import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import type { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
@@ -211,14 +209,20 @@ describe('AgentFileHistoryService', () => {
 
   function startTurn(turnId: number): void {
     eventBus.publish(
-      new TurnStarted({ agentId: 'main', turnId, origin: USER_PROMPT_ORIGIN }),
+      new CoreLoopEvent({
+        agentId: 'main',
+        event: { type: 'step.started', turnId, step: 1, stepId: `step-${String(turnId)}` },
+      }),
       scopeCtx.agentContext,
     );
   }
 
   function endTurn(turnId: number): void {
     eventBus.publish(
-      new TurnEnded({ agentId: 'main', turnId, reason: 'completed' }),
+      new CoreLoopEvent({
+        agentId: 'main',
+        event: { type: 'turn.ended', turnId, outcome: { type: 'done' } },
+      }),
       scopeCtx.agentContext,
     );
   }

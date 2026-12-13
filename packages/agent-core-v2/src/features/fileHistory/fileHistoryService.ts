@@ -8,12 +8,11 @@ import {
   warnMissingFileCaptureOnce,
   type CapturedFileResult,
 } from '#/agent/fileCapture/fileCapture';
-import { TurnStarted } from '#/agent/loop/turnEvents';
-import { TurnEnded } from '#/agent/loop/turnOps';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import type { WillExecuteToolEvent } from '#/agent/toolExecutor/toolHooks';
+import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
 import { IEventBus } from '#/app/event/eventBus';
 import { IFlagService } from '#/app/flag/flag';
 import type { Environment, EnvironmentLease } from '#/environment/environment';
@@ -97,16 +96,16 @@ export class AgentFileHistoryService extends Service implements IAgentFileHistor
 
     this._register(toolExecutor.onWillExecuteTool((event) => this.onWillExecuteTool(event)));
     this._register(
-      eventBus.subscribe(TurnStarted, (event) => {
-        if (event.agentId !== this.agentCtx.agentId) return;
-        this.activeTurnId = event.turnId;
-      }),
-    );
-    this._register(
-      eventBus.subscribe(TurnEnded, (event) => {
-        if (event.agentId !== this.agentCtx.agentId) return;
-        if (this.activeTurnId === event.turnId) this.activeTurnId = undefined;
-        void this.enqueue(() => this.endCheckpoint(event.turnId));
+      onCoreTurnLifecycle(eventBus, {
+        onStarted: (turnId, envelope) => {
+          if (envelope.agentId !== this.agentCtx.agentId) return;
+          this.activeTurnId = turnId;
+        },
+        onEnded: (event, envelope) => {
+          if (envelope.agentId !== this.agentCtx.agentId) return;
+          if (this.activeTurnId === event.turnId) this.activeTurnId = undefined;
+          void this.enqueue(() => this.endCheckpoint(event.turnId));
+        },
       }),
     );
     this.effect(() => () => this.queue, 'fileHistory:drain');

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { KeyedResourceLeasePool } from '#/_base/lifecycle/keyedResource';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { TurnStarted } from '#/agent/loop/turnEvents';
+import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { TurnEnded } from '#/agent/loop/turnOps';
 import { IEventBus } from '#/app/event/eventBus';
 import type { TodoItem } from '#/features/todo/todoItem';
@@ -313,21 +313,21 @@ describe('AgentTodoService', () => {
       const todo = tracked.get(IAgentTodoService);
       const bus = tracked.get(IEventBus);
 
-      bus.publish(new TurnStarted({ agentId: 'main', turnId: 1, origin: { kind: 'user' } }));
+      bus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'step.started', turnId: 1, step: 1, stepId: 'step-1' } }));
       await todo.replace([
         todoItem('T1', 'parse config', 'done'),
         todoItem('T2', 'update callers', 'in_progress'),
       ]);
       appendAssistantTurns(tracked.context, 10);
       await runReminderStep(tracked.get(IAgentLoopService));
-      bus.publish(new TurnEnded({ agentId: 'main', turnId: 1, reason: 'completed' }));
-      bus.publish(new TurnStarted({ agentId: 'main', turnId: 2, origin: { kind: 'user' } }));
-      bus.publish(new TurnEnded({ agentId: 'main', turnId: 2, reason: 'cancelled' }));
-      bus.publish(new TurnStarted({ agentId: 'main', turnId: 3, origin: { kind: 'user' } }));
+      bus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId: 1, outcome: { type: 'done' } } }));
+      bus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'step.started', turnId: 2, step: 1, stepId: 'step-2' } }));
+      bus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId: 2, outcome: { type: 'aborted' } } }));
+      bus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'step.started', turnId: 3, step: 1, stepId: 'step-3' } }));
       await todo.replace([]);
-      bus.publish(new TurnEnded({ agentId: 'main', turnId: 3, reason: 'completed' }));
-      bus.publish(new TurnStarted({ agentId: 'main', turnId: 4, origin: { kind: 'user' } }));
-      bus.publish(new TurnEnded({ agentId: 'main', turnId: 4, reason: 'completed' }));
+      bus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId: 3, outcome: { type: 'done' } } }));
+      bus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'step.started', turnId: 4, step: 1, stepId: 'step-4' } }));
+      bus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId: 4, outcome: { type: 'done' } } }));
 
       const propertiesOf = (event: string) =>
         records.filter((record) => record.event === event).map((record) => record.properties);
