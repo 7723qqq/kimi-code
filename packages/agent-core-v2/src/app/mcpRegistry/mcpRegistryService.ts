@@ -1,5 +1,5 @@
 import { ScopeActivation, registerScopedService } from "#/_base/di/scope";
-import { canonicalProjectRoot } from "#/_base/utils/paths";
+import { canonicalPath, canonicalProjectRoot } from "#/_base/utils/paths";
 import { IBootstrapService } from "#/app/bootstrap/bootstrap";
 import { loadMcpServersDetailed, mergeMcpServerEntries } from "#/app/mcpConfig/configLoader";
 import { IMcpConfigStore } from "#/app/mcpConfig/configStore";
@@ -31,7 +31,7 @@ export class McpRegistryService implements IMcpRegistryService {
     const out: McpRegistryEntry[] = [];
     const policy = this.managedPolicy?.policy.mcp ?? {};
     const managedPath = this.managedPolicy?.mcpPath;
-    const dir = query.cwd === undefined ? undefined : await this.trustedProjectDir(canonicalProjectRoot(query.cwd));
+    const dir = query.cwd === undefined ? undefined : await this.trustedProjectDir(canonicalPath(query.cwd));
 
     if (dir === undefined) {
       const userServers: Record<string, McpServerConfig> = {};
@@ -119,11 +119,11 @@ export class McpRegistryService implements IMcpRegistryService {
   }
 
   private async trustedProjectDir(cwd: string): Promise<string | undefined> {
-    const own = this.trust.forRoot(cwd);
+    const own = this.trust.forRoot(canonicalProjectRoot(cwd));
     await own.refresh();
     if (own.isPersistedTrusted()) return cwd;
     const { root } = await this.projects.peekImplicit(cwd);
-    if (!(await this.trust.forRoot(root).refresh())) return undefined;
+    if (!(await this.trust.forRoot(canonicalProjectRoot(root)).refresh())) return undefined;
     return (await this.projects.projectDirAt({ root }, cwd)) ?? root;
   }
 }
