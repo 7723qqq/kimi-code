@@ -69,9 +69,11 @@ import {
 } from './protocol/index';
 import {
   collectTowerReconcileGaps,
+  isTowerAgentStoppedByUser,
   TOWER_RECONCILE_ALERT_LIMIT,
   TOWER_RECONCILE_SENDER,
   TOWER_RECONCILE_TICK_MS,
+  towerDeathWakeGap,
 } from './reconcileWatch';
 import { newTowerStore, runningTowerAgentIds } from './sandbox/ops/support';
 import {
@@ -746,18 +748,16 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
         (recorded) => recorded,
         () => undefined,
       );
-    if (entry === undefined) return;
-    if (entry.deathReason?.trim() === userCancellationReason().message) return;
+    if (entry === undefined || isTowerAgentStoppedByUser(entry)) return;
     if (this.wakeDisposed || !this.isActive) return;
     const missionId = entry.missionId ?? entry.reviewMissionId;
-    const label =
-      missionId === undefined ? entry.name.slice(0, 16) : `${entry.name.slice(0, 16)} ${missionId}`;
-    const status = entry.deathStatus ?? 'unknown';
+    const gap = towerDeathWakeGap(entry, missionId);
+    if (gap === undefined) return;
     this.enqueueInboxWake({
-      key: `reconcile:${entry.agentId}:${missionId ?? ''}:died:${entry.diedAt}`,
-      from: 'tower-reconcile',
-      subject: `${label} died (${status}) — inspect the transcript before resuming or replacing`,
-      ...(missionId === undefined ? {} : { missionId }),
+      key: `reconcile:${gap.key}`,
+      from: TOWER_RECONCILE_SENDER,
+      subject: gap.subject,
+      ...(gap.missionId === '' ? {} : { missionId: gap.missionId }),
     });
     this.scheduleInboxWake();
   }
