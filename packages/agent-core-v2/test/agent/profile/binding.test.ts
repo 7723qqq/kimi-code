@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, jest } from 'bun:test';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 
 import { join, normalize } from 'pathe';
@@ -128,6 +128,35 @@ describe('AgentProfileService.bind', () => {
     expect(svc.isRunnable()).toBe(true);
     expect(svc.getActiveToolNames()?.length).toBeGreaterThan(0);
     expect(svc.getSystemPrompt()).toContain('Kimi Code CLI');
+  });
+
+  it('keeps VCS metadata and node_modules collapsed and omits .DS_Store in the bound system prompt directory listing', async () => {
+    const workDir = await mkdtemp(join(tmpdir(), 'kimi-bind-work-'));
+    try {
+      await mkdir(join(workDir, '.git', 'objects'), { recursive: true });
+      await mkdir(join(workDir, 'node_modules', '.bin'), { recursive: true });
+      await mkdir(join(workDir, 'src'), { recursive: true });
+      await writeFile(join(workDir, 'src', 'index.ts'), 'export {};\n', 'utf-8');
+      await writeFile(join(workDir, 'src', '.DS_Store'), '', 'utf-8');
+      await writeFile(join(workDir, 'package.json'), '{"name":"example-app"}\n', 'utf-8');
+      await writeFile(join(workDir, '.DS_Store'), '', 'utf-8');
+
+      ctx = createTestAgent(hostEnvironmentServices(homeDir), { cwd: workDir });
+      const svc = ctx.get(IAgentProfileService);
+      await svc.bind({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
+
+      const prompt = svc.getSystemPrompt();
+      expect(prompt).toContain(
+        ['├── .git/', '├── node_modules/', '├── src/', '│   └── index.ts', '└── package.json'].join(
+          '\n',
+        ),
+      );
+      expect(prompt).not.toContain('objects/');
+      expect(prompt).not.toContain('.bin/');
+      expect(prompt).not.toContain('.DS_Store');
+    } finally {
+      await rm(workDir, { recursive: true, force: true });
+    }
   });
 
   it('notifies dispatch listeners when a bind lands', async () => {
