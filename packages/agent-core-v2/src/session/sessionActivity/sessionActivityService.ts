@@ -1,6 +1,7 @@
 import { Disposable, DisposableStore, toDisposable, type IDisposable } from '#/_base/di/lifecycle';
 import { ScopeActivation, registerScopedService, type IAgentScopeHandle } from '#/_base/di/scope';
 import { Emitter, type Event } from '#/_base/event';
+import { onCoreTurnLifecycle, turnOutcomeReason } from '#/agent/loop/coreLoopEvent';
 import {
   CompactionCancelled,
   CompactionCompleted,
@@ -8,8 +9,8 @@ import {
 } from '#/agent/fullCompaction/compactionOps';
 import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { TurnStarted, type TurnEndReason } from '#/agent/loop/turnEvents';
-import { TurnEnded, turnKey } from '#/agent/loop/turnOps';
+import type { TurnEndReason } from '#/agent/loop/turnEvents';
+import { turnKey } from '#/agent/loop/turnOps';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentTaskService } from '#/agent/task/task';
 import { TaskStarted, TaskTerminatedNotice } from '#/agent/task/taskOps';
@@ -126,23 +127,23 @@ export class SessionActivityView extends Disposable implements ISessionActivityV
     if (bus === undefined) return;
     const subscriptions = new DisposableStore();
     subscriptions.add(
-      bus.subscribe(TurnStarted, () =>
-        this.patchFold(handle.id, (fold) => ({
-          ...fold,
-          turnActive: true,
-          lastTurnReason: handle.id === MAIN_AGENT_ID ? undefined : fold.lastTurnReason,
-        })),
-      ),
-    );
-    subscriptions.add(
-      bus.subscribe(TurnEnded, (event) =>
-        this.patchFold(handle.id, (fold) => ({
-          ...fold,
-          turnActive: false,
-          lastTurnReason:
-            handle.id === MAIN_AGENT_ID ? mapTurnReason(event.reason) : fold.lastTurnReason,
-        })),
-      ),
+      onCoreTurnLifecycle(bus, {
+        onStarted: () =>
+          this.patchFold(handle.id, (fold) => ({
+            ...fold,
+            turnActive: true,
+            lastTurnReason: handle.id === MAIN_AGENT_ID ? undefined : fold.lastTurnReason,
+          })),
+        onEnded: (event) =>
+          this.patchFold(handle.id, (fold) => ({
+            ...fold,
+            turnActive: false,
+            lastTurnReason:
+              handle.id === MAIN_AGENT_ID
+                ? mapTurnReason(turnOutcomeReason(event.outcome))
+                : fold.lastTurnReason,
+          })),
+      }),
     );
     subscriptions.add(
       bus.subscribe(TaskStarted, (event) =>
