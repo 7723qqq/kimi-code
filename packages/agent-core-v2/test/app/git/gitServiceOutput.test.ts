@@ -77,7 +77,7 @@ describe('GitService bounded output', () => {
       if (args.includes('--is-inside-work-tree')) return { stdout: 'true\n' };
       if (args[0] === 'status') return { stdout: ' M big.txt\n' };
       if (args[0] === 'rev-parse') return { stdout: 'deadbeef\n' };
-      if (args[0] === 'diff') return { stdout: huge };
+      if (args[0] === 'diff' || args[0] === 'diff-index') return { stdout: huge };
       return { stdout: '' };
     });
     const service = serviceFor(process);
@@ -102,7 +102,7 @@ describe('GitService bounded output', () => {
       if (args.includes('--is-inside-work-tree')) return { stdout: 'true\n' };
       if (args[0] === 'status') return { stdout: `## main\0${records.join('')}` };
       if (args[0] === 'rev-parse') return { stdout: 'deadbeef\n' };
-      if (args[0] === 'diff') return { stdout: '1\t0\tbig.txt\n' };
+      if (args[0] === 'diff' || args[0] === 'diff-index') return { stdout: '1\t0\tbig.txt\n' };
       return { stdout: '' };
     });
     const service = serviceFor(process);
