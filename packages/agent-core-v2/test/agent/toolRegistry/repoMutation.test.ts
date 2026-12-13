@@ -85,6 +85,7 @@ describe('repoMutation declarations', () => {
         'SetGoalBudget',
         'Skill',
         'SnapshotList',
+        'SpecSubmitForReview',
         'TaskList',
         'TaskOutput',
         'TaskStop',

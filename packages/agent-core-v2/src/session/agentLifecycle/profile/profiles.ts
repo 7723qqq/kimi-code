@@ -41,6 +41,7 @@ const AGENT_TOOLS = [
   'EnterSpecMode',
   'ExitSpecMode',
   'SpecSubmitForReview',
+  'SpecRequestInstall',
   'CreateGoal',
   'GetGoal',
   'SetGoalBudget',
