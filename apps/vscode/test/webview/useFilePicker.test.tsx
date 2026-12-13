@@ -3,8 +3,7 @@ import { beforeEach, describe, expect, it, mock } from 'bun:test';
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
-import type { ReactNode } from 'react';
-
+import { useEffect, type ReactNode } from 'react';
 import { useFilePicker } from '@/components/inputarea/hooks/useFilePicker';
 import { useChatStore } from '@/stores';
 
@@ -179,10 +178,20 @@ describe('keyboard navigation', () => {
       { name: 'a.ts', path: 'a.ts', isDirectory: false },
       { name: 'b.ts', path: 'b.ts', isDirectory: false },
     ]);
-    const { result, rerender } = renderHook(({ token }) => useFilePicker(token, noop, noop, noop), {
-      initialProps: { token: at('a') as Token },
-      wrapper: createWrapper(),
-    });
+const committedPastEnd: Array<{ fileItems: number; selectedIndex: number }> = [];
+    const { result, rerender } = renderHook(
+      ({ token }) => {
+        const picker = useFilePicker(token, noop, noop, noop);
+        useEffect(() => {
+          const entries = picker.fileMenuHeaderCount + picker.fileItems.length;
+          if (picker.selectedIndex > Math.max(0, entries - 1)) {
+            committedPastEnd.push({ fileItems: picker.fileItems.length, selectedIndex: picker.selectedIndex });
+          }
+        });
+        return picker;
+      },
+      { initialProps: { token: at('a') as Token }, wrapper: createWrapper() },
+    );
     await waitFor(() => {
       expect(result.current.fileItems).toHaveLength(2);
     });
@@ -196,6 +205,7 @@ describe('keyboard navigation', () => {
       expect(result.current.fileItems).toHaveLength(1);
     });
     expect(result.current.selectedIndex).toBe(result.current.fileMenuHeaderCount);
+    expect(committedPastEnd).toEqual([]);
   });
 
   it('calls onPickMedia when Enter selects the media option', async () => {
