@@ -16,7 +16,6 @@ vi.mock('@moonshot-ai/app-markdown', async () => {
     }),
   };
 });
-
 const DAEMON_AT = '2026-01-01T00:00:00.000Z';
 const LOCAL_AT = '2026-01-01T00:00:30.000Z';
 
@@ -131,7 +130,7 @@ describe('ThinkingBlock live elapsed clock', () => {
   it('switches to the engine durationMs once streaming ends', async () => {
     const projector = createConversationProjector();
     const live = thinkingBlockOf([liveTurn([reasoning('r0', 'Done thinking', 'running')])], projector);
-    const state = shallowRef(live);
+    const state = shallowRef<Thinking>(live);
     const { host } = render(ThinkingBlock, () => ({
       text: state.value.thinking,
       streaming: state.value.streaming,
@@ -156,7 +155,7 @@ describe('ThinkingBlock live elapsed clock', () => {
   it('restarts from zero when a retry replaces the live reasoning item with the same id', async () => {
     const projector = createConversationProjector();
     const first = thinkingBlockOf([liveTurn([reasoning('s1:0', 'First attempt', 'running')])], projector);
-    const state = shallowRef(first);
+    const state = shallowRef<Thinking>(first);
     const { host } = render(ThinkingBlock, () => ({
       text: state.value.thinking,
       streaming: state.value.streaming,
