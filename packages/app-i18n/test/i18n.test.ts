@@ -90,6 +90,15 @@ describe('createKimiI18n', () => {
     expect(i18n.global.t('filePreview.copyCode')).toBe('Copy code');
   });
 
+  it('renders workspace section heading and unnamed workspace fallback in en and zh', () => {
+    const i18n = createKimiI18n({ locale: 'en' });
+    expect(i18n.global.t('account.workspaceSection')).toBe('Workspace');
+    expect(i18n.global.t('account.unnamedWorkspace')).toBe('Not set');
+    i18n.global.locale.value = 'zh';
+    expect(i18n.global.t('account.workspaceSection')).toBe('工作空间');
+    expect(i18n.global.t('account.unnamedWorkspace')).toBe('未设置');
+  });
+
   it('falls back to English for an unsupported locale', () => {
     const i18n = createKimiI18n({ locale: 'en' });
     i18n.global.locale.value = 'fr';

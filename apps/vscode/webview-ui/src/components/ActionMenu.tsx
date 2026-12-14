@@ -28,6 +28,14 @@ import type { ManagedWorkspaceItem } from "shared/types";
 const INLINE_WORKSPACE_THRESHOLD = 3;
 const COLLAPSED_INLINE_COUNT = 2;
 const EMPTY_WORKSPACES: readonly ManagedWorkspaceItem[] = [];
+const UNNAMED_BUSINESS_WORKSPACE_NAME = "Not set";
+
+function workspaceDisplayName(workspace: ManagedWorkspaceItem): string {
+  if (workspace.kind === "business" && workspace.name.trim().length === 0) {
+    return UNNAMED_BUSINESS_WORKSPACE_NAME;
+  }
+  return workspace.name;
+}
 
 interface ActionMenuProps {
   className?: string;
@@ -147,9 +155,10 @@ function WorkspaceRow({
   disabled: boolean;
   onSelect: (workspace: ManagedWorkspaceItem) => void;
 }) {
+  const displayName = workspaceDisplayName(workspace);
   const tooltip = workspace.disabled
-    ? t('actionMenu.workspaceDisabledNamed', { name: workspace.name })
-    : `${workspace.name} · ${subtitle}`;
+    ? t('actionMenu.workspaceDisabledNamed', { name: displayName })
+    : `${displayName} · ${subtitle}`;
 
   return (
     <MenuItem
@@ -159,11 +168,11 @@ function WorkspaceRow({
     >
       <IdentityAvatar
         src={workspace.kind === "personal" ? avatarSrc : undefined}
-        name={workspace.name}
+        name={displayName}
         shape={workspace.kind === "personal" ? "circle" : "square"}
       />
       <span className="flex-1 min-w-0 flex flex-col">
-        <span className="text-xs leading-[17px] text-foreground truncate">{workspace.name}</span>
+        <span className="text-xs leading-[17px] text-foreground truncate">{displayName}</span>
         <span className="text-[11px] leading-4 text-muted-foreground truncate">{subtitle}</span>
       </span>
       {(switching || workspace.current) && (
@@ -241,7 +250,7 @@ export function ActionMenu({ className, onAuthAction }: ActionMenuProps) {
   const filteredWorkspaces = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return workspaces;
-    return workspaces.filter((ws) => ws.name.toLowerCase().includes(q));
+    return workspaces.filter((ws) => workspaceDisplayName(ws).toLowerCase().includes(q));
   }, [workspaces, searchQuery]);
 
   const formatWorkspaceSubtitle = (ws: ManagedWorkspaceItem): string => {

@@ -1,5 +1,6 @@
 import {
   BusinessMembershipRevokedError,
+  formatBusinessWorkspaceName,
   OAuthWorkspaceSwitchError,
 } from '@moonshot-ai/kimi-code-oauth';
 import type { ManagedWorkspace } from '@moonshot-ai/kimi-code-sdk';
@@ -42,7 +43,7 @@ function hasBlockingPrompt(host: SlashCommandHost): boolean {
 }
 
 function workspaceSelectionLabel(workspace: ManagedWorkspace): string {
-  if (workspace.kind === 'business') return workspace.name;
+  if (workspace.kind === 'business') return formatBusinessWorkspaceName(workspace.name);
   return workspace.name.length > 0 && workspace.name !== 'Personal'
     ? t('tui.commands.workspace.personalWorkspaceSuffix', { name: workspace.name })
     : t('tui.commands.workspace.personalWorkspace');

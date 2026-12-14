@@ -36,6 +36,16 @@ function makeHost(
     session,
     harness: {
       createSession: jest.fn(async () => ({ id: 'ses-new', summary: { title: null } })),
+      auth: {
+        status: jest.fn(async () => ({ providers: [] })),
+        getAccountProfile: jest.fn(async () => ({
+          kind: 'error' as const,
+          status: 401,
+          message: 'not logged in',
+        })),
+        switchWorkspace: jest.fn(async () => ({ providerName: 'managed:kimi-code', ok: true as const })),
+        getCachedAccessToken: jest.fn(async () => undefined),
+      },
       getConfig: jest.fn(async () => ({
         defaultModel: options.defaultModel,
         models: {
@@ -243,4 +253,46 @@ describe('refreshConfigAfterLogin with a matching cloud rule', () => {
       });
     });
   });
+  it('returns "Not set" as displayName when switching to an unnamed business workspace without a profile', async () => {
+    const { host } = makeHost({ defaultModel: 'k2' });
+    const auth = {
+      status: jest.fn(async () => ({
+        providers: [{ providerName: 'managed:kimi-code', hasToken: true }],
+      })),
+      getAccountProfile: jest.fn(async () => ({
+        kind: 'error' as const,
+        status: 502,
+        message: 'Failed to fetch profile: HTTP 502',
+      })),
+      switchWorkspace: jest.fn(async () => ({
+        providerName: 'managed:kimi-code',
+        ok: true as const,
+        target: { kind: 'business' as const, businessId: 'biz-2' },
+      })),
+      getCachedAccessToken: jest.fn(async () => 'token'),
+    };
+    (host.harness as unknown as { auth: typeof auth }).auth = auth;
+
+    const authFlow = new AuthFlowController(host);
+    const switched = await authFlow.switchWorkspace(
+      { kind: 'business', businessId: 'biz-2' },
+      {
+        kind: 'business',
+        key: 'business:biz-2',
+        target: { kind: 'business', businessId: 'biz-2' },
+        businessId: 'biz-2',
+        name: '   ',
+        status: 'STATUS_ACTIVE',
+        kindLabel: 'Business workspace',
+        current: false,
+        disabled: false,
+        switchable: true,
+        roles: ['owner'],
+      },
+    );
+
+    expect(switched.displayName).toBe('Not set');
+    expect(authFlow.lastBusinessWorkspaceName()).toBeUndefined();
+  });
+
 });

@@ -13,6 +13,7 @@ import {
   formatQuotaLabel,
   formatResetAt,
   isRcLocation,
+  managedWorkspaceDisplayName,
   quotaUsageRows,
   resolveSubmenuPlacement,
   shouldShowUpgrade,
@@ -111,7 +112,9 @@ const workspaceSearchRef = ref<InstanceType<typeof MenuSearch> | null>(null);
 const filteredOverflowWorkspaces = computed<readonly ManagedWorkspace[]>(() => {
   const q = workspaceQuery.value.trim().toLowerCase();
   if (!q) return overflowWorkspaces.value;
-  return overflowWorkspaces.value.filter((entry) => entry.name.toLowerCase().includes(q));
+  return overflowWorkspaces.value.filter((entry) =>
+    managedWorkspaceDisplayName(entry, t).toLowerCase().includes(q),
+  );
 });
 
 function workspaceInitial(name: string): string {
@@ -128,12 +131,13 @@ function workspaceSubtitle(ws: ManagedWorkspace): string {
 }
 
 function workspaceTooltip(ws: ManagedWorkspace): string {
+  const name = managedWorkspaceDisplayName(ws, t);
   const kindText =
     ws.kind === 'personal' ? t('account.personalWorkspace') : t('account.businessWorkspace');
   if (ws.kind === 'business' && ws.disabled) {
-    return `${ws.name} · ${t('account.workspaceDisabledTitle')} (${t('account.workspaceDisabledHint')})`;
+    return `${name} · ${t('account.workspaceDisabledTitle')} (${t('account.workspaceDisabledHint')})`;
   }
-  return `${ws.name} · ${kindText}`;
+  return `${name} · ${kindText}`;
 }
 
 async function onSelectWorkspace(ws: ManagedWorkspace): Promise<void> {
@@ -153,7 +157,7 @@ async function onSelectWorkspace(ws: ManagedWorkspace): Promise<void> {
     toast({
       variant: 'success',
       position: 'bottom-right',
-      title: t('account.switchSuccessToast', { name: ws.name }),
+      title: t('account.switchSuccessToast', { name: managedWorkspaceDisplayName(ws, t) }),
     });
     if (outcome.warning) {
       client.notify({ severity: 'warning', title: outcome.warning });
@@ -533,7 +537,7 @@ async function onLogout(): Promise<void> {
               :key="ws.key"
               :workspace="ws"
               :avatar-src="userInfo?.avatar"
-              :initial="workspaceInitial(ws.name)"
+              :initial="workspaceInitial(managedWorkspaceDisplayName(ws, t))"
               :subtitle="workspaceSubtitle(ws)"
               :tooltip="workspaceTooltip(ws)"
               :disabled="ws.disabled || isSwitchingWorkspace"
@@ -705,7 +709,7 @@ async function onLogout(): Promise<void> {
                 role="button"
                 :workspace="ws"
                 :avatar-src="userInfo?.avatar"
-                :initial="workspaceInitial(ws.name)"
+                :initial="workspaceInitial(managedWorkspaceDisplayName(ws, t))"
                 :subtitle="workspaceSubtitle(ws)"
                 :tooltip="workspaceTooltip(ws)"
                 :disabled="ws.disabled || isSwitchingWorkspace"
