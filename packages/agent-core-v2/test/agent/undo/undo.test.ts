@@ -516,6 +516,11 @@ describe('AgentConversationUndoService', () => {
   it.each(['degraded', 'stripped'] as const)(
     'restores visible media after undoing the turn that triggered %s recovery',
     async (mode) => {
+      const inlineImageUrl = (label: string): string =>
+        `data:image/png;base64,${Buffer.concat([
+          Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+          Buffer.from(label),
+        ]).toString('base64')}`;
       const imageCounts: number[] = [];
       await setup({
         generate: requesterFromGenerateFn((_provider, _system, _tools, history) => {
@@ -526,7 +531,7 @@ describe('AgentConversationUndoService', () => {
           if (mode === 'degraded' && images.length > 3) {
             return Promise.reject(new APIRequestTooLargeError(413, 'Request Entity Too Large'));
           }
-          if (mode === 'stripped' && images.some((part) => part.imageUrl.url.endsWith('/1-0.png'))) {
+          if (mode === 'stripped' && images.some((part) => part.imageUrl.url === inlineImageUrl('1-0.png'))) {
             return Promise.reject(new APIStatusError(400, 'unsupported image format', false));
           }
           return Promise.resolve({
@@ -556,7 +561,7 @@ describe('AgentConversationUndoService', () => {
               { type: 'text', text: 'describe the images' },
               ...Array.from({ length: count }, (_, index) => ({
                 type: 'image_url' as const,
-                imageUrl: { url: `https://example.test/${imageCounts.length}-${index}.png` },
+                imageUrl: { url: inlineImageUrl(`${imageCounts.length}-${index}.png`) },
               })),
             ],
           },

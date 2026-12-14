@@ -142,6 +142,29 @@ pattern = "mcp__filesystem__write_file"
 
 For the full permission rule syntax, see [Configuration files](../configuration/config-files.md#permission).
 
+
+## Tool results and attachments
+
+MCP tool results follow three rules: **text and structured data** go directly to the model, **media and file attachments** keep their originals for on-demand reading, and **oversized output and errors** use file offloading and explicit error reporting so nothing is silently lost.
+
+### Text and structured data
+
+- **Full delivery**: Both text `content` and structured `structuredContent` are provided to the agent.
+- **Automatic deduplication**: The structured copy is omitted only when a text block already contains the exact same complete JSON value; text summaries and media never replace structured records.
+
+### Media and file attachments
+
+- **Originals preserved**: Attachments that cannot be delivered directly due to format or size limits are saved to the session's media storage. Embedded image, audio, and video originals are kept even when delivered unchanged, so later provider conversion or history reduction cannot lose them, and they are not evicted by the image cache.
+- **How they are read**: Originals have absolute paths and stable `kimi-file://` references. The agent passes a reference as `path` to `Read` or `ReadMediaFile` without needing workspace filesystem access, and pagination and forked sessions keep the reference valid.
+- **Format handling**: Text attachments such as CSV, HTML, JSON, and plain SVG use readable extensions; for binary formats `Read` cannot open, the error includes a server-local path when available for external converters that can access that filesystem.
+- **Image reuse**: For providers that support image uploads and file references, later model requests reuse a newly returned MCP image after its first upload.
+
+### Oversized output and errors
+
+- **Large lists offloaded to files**: Attachment paths and compression notes count toward the tool-output budget. Very long lists are saved to a text file, and a `kimi-file://` pointer remains visible for `Read` pagination even when the accompanying text is truncated.
+- **Cancellation and failures**: Canceling a tool call stops further attachment processing and signals active writes to stop; if decoding or saving fails, the result states clearly that the original could not be preserved while keeping other usable output.
+- **Resource links**: Non-image remote resource links are not downloaded automatically. Remote image links are downloaded locally before the model request, validated as images, and saved to the session's media storage; if an image cannot be downloaded or the current model does not support image input, the agent receives a text reference with the original URL instead.
+
 ## Security
 
 When connecting to external MCP servers, be aware of:
