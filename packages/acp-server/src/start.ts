@@ -37,6 +37,7 @@ import {
   type ScopeSeed,
   type ClientKind,
   sessionMediaOriginalsDir,
+  IImageLimitsService,
 } from '@moonshot-ai/agent-core-v2';
 import type { Klient } from '@moonshot-ai/klient';
 import { createKlient } from '@moonshot-ai/klient/memory';
@@ -54,7 +55,7 @@ import { AcpServer, type AcpServerOptions, createAcpAgentApp } from './server';
 
 const ACP_CLIENT_KIND = 'acp' satisfies ClientKind;
 
-export interface RunAcpServerOptions extends Omit<AcpServerOptions, 'resolveSessionMode'> {
+export interface RunAcpServerOptions extends Omit<AcpServerOptions, 'resolveSessionMode' | 'imageLimits'> {
   readonly homeDir?: string;
   readonly configPath?: string;
   readonly input?: NodeJS.ReadableStream;
@@ -156,6 +157,7 @@ export async function runAcpServerWithStream(
     terminalAuthEnv: opts.terminalAuthEnv,
     terminalAuthLegacyCommand: opts.terminalAuthLegacyCommand,
     slashCommands: opts.slashCommands,
+    imageLimits: core.accessor.get(IImageLimitsService),
     resolveSessionMode: (sessionId) => {
       const session = getLiveSessionById(core.accessor, sessionId);
       const main = session?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);

@@ -770,16 +770,16 @@ export * from '#/features/auth/authLegacyService';
 export * from '#/app/file/fileService';
 export * from '#/app/file/fileServiceImpl';
 export {
+  buildCompressedImageCaption,
   buildImageCompressionCaption,
   compressBase64ForModel,
   compressImageForModel,
   gateImageFormatParts,
   IMAGE_BYTE_BUDGET,
+  IMAGE_COMPRESSION_CAPTION_OPENING,
   MAX_IMAGE_DECODE_BYTES,
   MAX_IMAGE_EDGE_PX,
   READ_IMAGE_BYTE_BUDGET,
-  resolveMaxImageEdgePx,
-  resolveReadImageByteBudget,
 } from '#/agent/media/image-compress';
 export { providerImagePolicy, type ProviderImagePolicy } from '#human/llm/media/image-formats';
 export {
@@ -925,7 +925,8 @@ export * from '#/agent/media/videoUpload';
 export * from '#/agent/media/mediaResolver';
 export * from '#/agent/media/mediaResolverService';
 import '#/agent/media/configSection';
-export * from '#/agent/media/imageConfigBridge';
+export * from '#/agent/media/imageLimits';
+import '#/agent/media/imageLimitsService';
 import '#/agent/permissionMode/configSection';
 export * from '#/agent/permissionMode/permissionMode';
 export * from '#/agent/permissionMode/permissionModeService';

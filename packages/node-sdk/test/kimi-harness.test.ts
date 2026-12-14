@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 
-import { ImageLimits, KimiHarness, SDKRpcClientBase } from '#/index';
+import { KimiHarness, SDKRpcClientBase } from '#/index';
 
 import { recordingTelemetry } from './telemetry';
 
@@ -72,7 +72,7 @@ describe('KimiHarness capability facade', () => {
 
 describe('KimiHarness imageLimits', () => {
   it('a hand-built harness returns the injected ImageLimits as-is', () => {
-    const limits = new ImageLimits(process.env, { maxEdgePx: 900 });
+    const limits = { maxEdgePx: () => 900, readByteBudget: () => 256 * 1024 };
     const harness = new KimiHarness(new StubRpc().asRpc(), {
       homeDir: '/tmp/home',
       configPath: '/tmp/config.toml',

@@ -1,5 +1,7 @@
 import { describe, expect, it, mock, type Mock } from 'bun:test';
 
+import { stubImageLimits } from '../../media/stubs';
+
 import type { IFileEditService } from '#/app/edit/fileEdit';
 import { REMOTE_SHELL_PATH_BRIDGE } from '#/_base/execEnv/shellPathBridge';
 import { noopTelemetryService } from '#/app/telemetry/telemetry';
@@ -266,6 +268,7 @@ function toolCases(): readonly ToolCase[] {
             getMediaReadContext: () => ({
               capabilities: modelCapabilities(),
               inlineVideoSupported: false,
+              imageLimits: stubImageLimits(),
             }),
           },
           stubToolResultTruncationService(),

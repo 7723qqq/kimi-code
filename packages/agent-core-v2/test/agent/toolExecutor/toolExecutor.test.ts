@@ -7,6 +7,8 @@ import { PassThrough, Readable } from 'node:stream';
 
 import { Jimp } from 'jimp';
 
+import { stubImageLimits } from '../media/stubs';
+
 import { SyncDescriptor } from '#/_base/di/descriptors';
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices, TestInstantiationService } from '#/_base/di/test';
@@ -1709,6 +1711,7 @@ describe('truncation pipeline', () => {
         getMediaReadContext: () => ({
           capabilities: { image_in: true, video_in: true, audio_in: false, thinking: false, tool_use: true, max_context_tokens: 128_000 },
           inlineVideoSupported: false,
+          imageLimits: stubImageLimits(),
         }),
       },
       truncation,
@@ -2012,6 +2015,7 @@ describe('truncation pipeline', () => {
         getMediaReadContext: () => ({
           capabilities: { image_in: true, video_in: false, audio_in: false, thinking: false, tool_use: true, max_context_tokens: 128_000 },
           inlineVideoSupported: false,
+          imageLimits: stubImageLimits(),
         }),
       },
       truncation,

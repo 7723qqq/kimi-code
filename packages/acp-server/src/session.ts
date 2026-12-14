@@ -30,7 +30,7 @@ import type {
   ToolCallLocation,
 } from '@agentclientprotocol/sdk';
 import { RequestError } from '@agentclientprotocol/sdk';
-import type { ContextMessage } from '@moonshot-ai/agent-core-v2';
+import type { ContextMessage, IImageLimitsService } from '@moonshot-ai/agent-core-v2';
 import type {
   ToolCallDeltaEvent,
   ToolCallStartedEvent,
@@ -333,7 +333,8 @@ export class AcpSession {
      * reachable). Undefined / returning undefined → `persistOriginalImage`'s
      * shared temp-dir fallback applies.
      */
-    private readonly resolveOriginalsDir?: (sessionId: string) => string | undefined,
+    private readonly resolveOriginalsDir: ((sessionId: string) => string | undefined) | undefined,
+    private readonly imageLimits: IImageLimitsService,
     private readonly hostCommands: ReadonlyArray<AvailableCommand> | HostSlashCommandsSnapshot = [],
   ) {
     this.klient = klient;
@@ -643,6 +644,7 @@ export class AcpSession {
     try {
       content = await compressPromptImageParts(acpBlocksToContentParts(blocks), {
         originalsDir: this.resolveOriginalsDir?.(this.sessionId),
+        maxImageEdgePx: this.imageLimits.maxEdgePx(),
       });
     } finally {
       this.pendingPromptAborts.delete(pending);

@@ -1,3 +1,4 @@
+import type { IImageLimitsService } from '#/agent/media/imageLimits';
 import { detectFileType, sniffImageDimensions } from '#/agent/media/file-type';
 import {
   IMAGE_BYTE_BUDGET,
@@ -6,8 +7,6 @@ import {
   cropImageForModel,
   formatByteSize,
   isRecodableImage,
-  resolveMaxImageEdgePx,
-  resolveReadImageByteBudget,
   type ImageCropRegion,
 } from '#/agent/media/image-compress';
 import {
@@ -47,6 +46,7 @@ export interface MediaReadContext {
   readonly inlineVideoSupported: boolean;
   readonly providerType?: string;
   readonly telemetry?: ITelemetryService;
+  readonly imageLimits: IImageLimitsService;
 }
 
 interface ImageDelivery {
@@ -288,8 +288,8 @@ export async function executeMediaRead(
     }
 
     const imageDeliveryLimits = {
-      readByteBudget: resolveReadImageByteBudget(),
-      maxEdge: resolveMaxImageEdgePx(),
+      readByteBudget: ctx.imageLimits.readByteBudget(),
+      maxEdge: ctx.imageLimits.maxEdgePx(),
     };
     const fullResolutionByteLimit = Math.max(IMAGE_BYTE_BUDGET, imageDeliveryLimits.readByteBudget);
     if (
@@ -326,6 +326,7 @@ export async function executeMediaRead(
     if (fileType.kind === 'image') {
       if (args.region !== undefined) {
         const outcome = await cropImageForModel(data, fileType.mimeType, args.region, {
+          maxEdge: imageDeliveryLimits.maxEdge,
           skipResize: args.full_resolution === true,
           telemetry,
           telemetrySource,

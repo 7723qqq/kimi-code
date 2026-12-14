@@ -14,6 +14,7 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 import { createMcpAuthTool } from '#/agent/mcp/tools/auth';
 import { createMcpTool } from '#/agent/mcp/tools/mcp';
 import { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
+import { IImageLimitsService } from '#/agent/media/imageLimits';
 import { IAgentProfileService } from '#/agent/profile/profile';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
@@ -76,6 +77,7 @@ export class AgentMcpService extends Service implements IAgentMcpService {
     @IAgentProfileService private readonly profile: IAgentProfileService,
     @ISessionMediaStore private readonly attachmentStore: ISessionMediaStore,
     @IAgentEnvironmentService private readonly environment: IAgentEnvironmentService,
+    @IImageLimitsService private readonly imageLimits: IImageLimitsService,
   ) {
     super();
     this.register();
@@ -417,6 +419,7 @@ export class AgentMcpService extends Service implements IAgentMcpService {
             originals: () => environmentTempTarget(this.environment, 'original-images'),
             telemetry: this.telemetry,
             providerType: () => this.profile.getModelProviderType(),
+            maxImageEdgePx: () => this.imageLimits.maxEdgePx(),
             reconnect: (signal) => this.reconnectForToolCall(serverName, client, signal),
             isRemoved: () => this.mcpHandle.connectionManager.get(serverName)?.status === 'removed',
             onUnauthorized: (error, failedClient) =>

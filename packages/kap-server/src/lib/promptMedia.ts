@@ -216,6 +216,7 @@ export interface ResolvePromptMediaOptions {
   readonly resolveAttachmentsTarget?: () => Promise<PromptAttachmentsTarget | undefined>;
   readonly telemetry?: ITelemetryService;
   readonly providerType?: string;
+  readonly maxImageEdgePx: number;
 }
 
 export interface PromptAttachmentsTarget {
@@ -308,7 +309,7 @@ export async function resolvePromptMediaFiles(
   input: WireContent,
   store: IFileService,
   cacheDir: string,
-  options: ResolvePromptMediaOptions = {},
+  options: ResolvePromptMediaOptions,
 ): Promise<PromptMediaPreparation> {
   const ownedFileIds = new Set<string>();
   let discarded = false;
@@ -395,6 +396,7 @@ export async function resolvePromptMediaFiles(
         const compressed = await compressBase64ForModel(part.source.data, canonicalMime, {
           telemetry: options.telemetry,
           telemetrySource: 'prompt_inline',
+          maxEdge: options.maxImageEdgePx,
         });
         if (compressed.changed) {
           const originals = await resolveOriginals();
@@ -517,6 +519,7 @@ export async function resolvePromptMediaFiles(
         const compressed = await compressImageForModel(data, mediaType, {
           telemetry: options.telemetry,
           telemetrySource: 'prompt_file',
+          maxEdge: options.maxImageEdgePx,
         });
         if (compressed.changed) {
           content.push({
@@ -616,6 +619,7 @@ export async function resolvePromptMediaFiles(
         const compressed = await compressImageForModel(data, mediaType, {
           telemetry: options.telemetry,
           telemetrySource: 'prompt_file',
+          maxEdge: options.maxImageEdgePx,
         });
         if (compressed.changed) {
           const originals = await resolveOriginals();

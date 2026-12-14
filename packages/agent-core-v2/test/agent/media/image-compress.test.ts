@@ -14,11 +14,6 @@ import {
   gateImageFormatParts,
   IMAGE_BYTE_BUDGET,
   MAX_IMAGE_EDGE_PX,
-  READ_IMAGE_BYTE_BUDGET,
-  resolveMaxImageEdgePx,
-  resolveReadImageByteBudget,
-  setConfiguredMaxImageEdgePx,
-  setConfiguredReadImageByteBudget,
 } from '#/agent/media/image-compress';
 import {
   buildUnsupportedImageNotice,
@@ -1581,37 +1576,5 @@ describe('cropImageForModel — telemetry', () => {
       },
     );
     expect(budget.events[0]!.props['error_kind']).toBe('budget');
-  });
-});
-
-describe('image-compress config resolver seam', () => {
-  afterEach(() => {
-    setConfiguredMaxImageEdgePx(undefined);
-    setConfiguredReadImageByteBudget(undefined);
-  });
-
-  it('resolves the longest-edge ceiling from config, falling back to the built-in', () => {
-    expect(resolveMaxImageEdgePx()).toBe(MAX_IMAGE_EDGE_PX);
-    setConfiguredMaxImageEdgePx(1500);
-    expect(resolveMaxImageEdgePx()).toBe(1500);
-    setConfiguredMaxImageEdgePx(undefined);
-    expect(resolveMaxImageEdgePx()).toBe(MAX_IMAGE_EDGE_PX);
-  });
-
-  it('ignores non-positive-int configured ceilings', () => {
-    setConfiguredMaxImageEdgePx(0);
-    expect(resolveMaxImageEdgePx()).toBe(MAX_IMAGE_EDGE_PX);
-    setConfiguredMaxImageEdgePx(-5);
-    expect(resolveMaxImageEdgePx()).toBe(MAX_IMAGE_EDGE_PX);
-    setConfiguredMaxImageEdgePx(1.5);
-    expect(resolveMaxImageEdgePx()).toBe(MAX_IMAGE_EDGE_PX);
-  });
-
-  it('resolves the read-image byte budget from config, falling back to the built-in', () => {
-    expect(resolveReadImageByteBudget()).toBe(READ_IMAGE_BYTE_BUDGET);
-    setConfiguredReadImageByteBudget(128 * 1024);
-    expect(resolveReadImageByteBudget()).toBe(128 * 1024);
-    setConfiguredReadImageByteBudget(undefined);
-    expect(resolveReadImageByteBudget()).toBe(READ_IMAGE_BYTE_BUDGET);
   });
 });

@@ -22,6 +22,7 @@ import {
   getLiveSessionById,
   resumeSessionById,
   sessionMediaOriginalsDir,
+  IImageLimitsService,
   type ContentPart,
   type ISessionScopeHandle,
   type Scope,
@@ -412,6 +413,7 @@ export async function runSkillActivation(
               providerType: mainAgent.accessor
                 .get(IAgentProfileService)
                 .getModelProviderType(),
+              maxImageEdgePx: core.accessor.get(IImageLimitsService).maxEdgePx(),
               resolveOriginalsTarget: environmentMedia.resolveOriginalsTarget ?? (async () => ({
                 dir: sessionMediaOriginalsDir(sessionDir),
               })),

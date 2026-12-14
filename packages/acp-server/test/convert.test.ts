@@ -114,11 +114,10 @@ describe('compressPromptImageParts', () => {
   it('leaves format judgment to the engine: a format it cannot re-encode passes through', async () => {
     const heic = `data:image/heic;base64,${Buffer.alloc(32).toString('base64')}`;
     const alias = `data:IMAGE/PNG;base64,${solidPngBase64(8, 8)}`;
-    const out = await compressPromptImageParts([
-      { type: 'text', text: 'look' },
-      imagePart(heic),
-      imagePart(alias),
-    ]);
+    const out = await compressPromptImageParts(
+      [{ type: 'text', text: 'look' }, imagePart(heic), imagePart(alias)],
+      { maxImageEdgePx: 64 },
+    );
     expect(out).toEqual([{ type: 'text', text: 'look' }, imagePart(heic), imagePart(alias)]);
   });
 
