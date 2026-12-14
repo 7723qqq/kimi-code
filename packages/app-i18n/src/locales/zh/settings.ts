@@ -105,7 +105,6 @@ export default {
     promptPredictionHint: '回合完成后预测你接下来可能输入的内容，显示在输入框占位提示中，按 Tab 或右方向键填入',
     tower: 'Tower 多 Agent 协作模式',
     towerHint: '通过 /tower 协调多个 agent 共同推进同一目标，重启 Kimi Code 后生效',
-    towerPendingRestart: '重启 Kimi Code 后生效',
     allFlagsTitle: '全部实验特性',
     allFlagsHint: '当前 Kimi Code 实例暴露的、上方没有单独开关的全部特性。',
     promptOptimizerTitle: '提示词优化器（Ctrl+G）',
