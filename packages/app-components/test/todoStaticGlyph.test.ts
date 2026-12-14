@@ -36,8 +36,8 @@ afterEach(() => {
   resetKimiClientDeps();
 });
 
-describe('todo in-progress static glyph', () => {
-  it('renders inline TodoList in_progress as a static current dot without a spinner', async () => {
+describe('todo in-progress spinner', () => {
+  it('renders inline TodoList in_progress with a spinner', async () => {
     const tool: ToolCall = {
       id: 'call_todo_1',
       name: 'TodoList',
@@ -55,9 +55,9 @@ describe('todo in-progress static glyph', () => {
     await nextTick();
 
     expect(host.querySelector('.todo-row.s-done [data-icon="circle-check-filled"]')).not.toBeNull();
-    expect(host.querySelector('.todo-row.s-in_progress .status-glyph.s-current svg.sg-current')).not.toBeNull();
+    expect(host.querySelector('.todo-row.s-in_progress .status-glyph.s-run .ui-spinner')).not.toBeNull();
     expect(host.querySelector('.todo-row.s-pending [data-icon="circle-empty"]')).not.toBeNull();
-    expect(host.querySelectorAll('.ui-spinner')).toHaveLength(0);
+    expect(host.querySelectorAll('.ui-spinner')).toHaveLength(1);
   });
 
   it('renders a completed inline TodoList with every item checked and no spinner', async () => {
@@ -81,7 +81,7 @@ describe('todo in-progress static glyph', () => {
     expect(host.querySelectorAll('.ui-spinner')).toHaveLength(0);
   });
 
-  it('uses the same static current dot in the dock todo panel', async () => {
+  it('uses a spinner in the dock todo panel', async () => {
     const todos: TodoView[] = [
       { title: 'Locate files', status: 'done' },
       { title: 'Check protocol', status: 'in_progress' },
@@ -91,8 +91,8 @@ describe('todo in-progress static glyph', () => {
     await nextTick();
 
     expect(host.querySelector('.tc-row.s-done [data-icon="circle-check"]')).not.toBeNull();
-    expect(host.querySelector('.tc-row.s-in_progress .status-glyph.s-current svg.sg-current')).not.toBeNull();
-    expect(host.querySelectorAll('.ui-spinner')).toHaveLength(0);
+    expect(host.querySelector('.tc-row.s-in_progress .tc-spin.ui-spinner')).not.toBeNull();
+    expect(host.querySelectorAll('.ui-spinner')).toHaveLength(1);
   });
 
   it('keeps the animated spinner for explicit run glyphs', async () => {
