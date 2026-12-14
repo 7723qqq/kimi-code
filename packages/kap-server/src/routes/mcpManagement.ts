@@ -1,4 +1,3 @@
-import type { ServerResponse } from 'node:http';
 
 import {
   ErrorCodes,
@@ -14,6 +13,7 @@ import { z } from 'zod';
 import { defineRoute } from '../middleware/defineRoute';
 import { detailsSchema } from '../protocol/common';
 import { errEnvelope, okEnvelope } from '../protocol/envelope';
+import { withClientDisconnectSignal } from '../lib/clientDisconnect';
 import { ErrorCode } from '../protocol/error-codes';
 
 interface McpManagementRouteHost {
@@ -220,20 +220,13 @@ export function registerMcpAuthCompleteRoute(app: McpManagementRouteHost, core: 
       tags: ['mcp'],
     },
     async (req, reply) => {
-      const { raw } = reply as unknown as { raw: ServerResponse };
-      const disconnect = new AbortController();
-      const onClose = (): void => {
-        if (raw.writableFinished) return;
-        disconnect.abort();
-      };
-      raw.once('close', onClose);
       try {
-        await management().completeServerAuth(req.body, { signal: disconnect.signal });
+        await withClientDisconnectSignal(reply, (signal) =>
+          management().completeServerAuth(req.body, { signal }),
+        );
         reply.send(okEnvelope(null, req.id));
       } catch (error) {
         sendMappedError(reply, req.id, error);
-      } finally {
-        raw.off('close', onClose);
       }
     },
   );

@@ -37,6 +37,7 @@ import { registerGoalQueueRoutes } from './goalQueue';
 import { registerGuiStoreRoutes } from './guiStore';
 import { registerInteractionsRoutes } from './interactions';
 import { registerMcpRoutes } from './mcp';
+import { registerMcpEntriesRoutes } from './mcpEntries';
 import { registerMcpManagementRoutes } from './mcpManagement';
 import { registerHostsRoutes } from './hosts';
 import type { HostBridgeManager } from '../services/hosts/hostBridgeManager';
@@ -332,6 +333,7 @@ export async function registerApiV1Routes(
         opts.connectionRegistry,
       );
       registerMcpRoutes(apiV1 as unknown as Parameters<typeof registerMcpRoutes>[0], core);
+      registerMcpEntriesRoutes(apiV1 as unknown as Parameters<typeof registerMcpEntriesRoutes>[0], core);
       registerMcpManagementRoutes(
         apiV1 as unknown as Parameters<typeof registerMcpManagementRoutes>[0],
         core,

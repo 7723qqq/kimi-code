@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn, type Mock } from 'bun:test';
 import { mkdtempSync } from 'node:fs';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer as createHttpServer, type Server as HttpServer } from 'node:http';
 import { type AddressInfo as HttpAddress } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -9,6 +9,7 @@ import { type OAuthClientInformationFull } from '@modelcontextprotocol/sdk/share
 import { join } from 'pathe';
 
 import { DisposableStore } from '#/_base/di/lifecycle';
+import { waitForAssertion, waitUntil } from '#test/helpers/waitFor';
 import { createServices } from '#/_base/di/test';
 import { ILogService } from '#/_base/log/log';
 import { IAgentIdentity, type AgentIdentitySnapshot } from '#/app/agentIdentity/agentIdentity';
@@ -824,6 +825,40 @@ describe('McpManagementService', () => {
       expect(result.output).toContain('- echo: Echoes input text');
       expect(findContaining).not.toHaveBeenCalled();
       expect(acquire).not.toHaveBeenCalled();
+    }, 20000);
+
+    it('probeServer reports connected with the tool count', async () => {
+      const cwd = mkdtempSync(join(tmpdir(), 'kimi-mcp-management-probe-'));
+      tempDirs.push(cwd);
+
+      await expect(
+        management.probeServer({ name: 'stdio-probe', transport: 'stdio', ...mockStdioServer() }, { cwd }),
+      ).resolves.toEqual({ status: 'connected', toolCount: 4 });
+    }, 20000);
+
+    it('probeServer stops a hanging probe and its process when the signal aborts', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'kimi-mcp-management-abort-'));
+      tempDirs.push(dir);
+      const marker = join(dir, 'pid');
+      const controller = new AbortController();
+      const probe = management.probeServer(
+        {
+          name: 'hanging',
+          transport: 'stdio',
+          command: process.execPath,
+          args: [
+            '-e',
+            `require('node:fs').writeFileSync(${JSON.stringify(marker)}, String(process.pid)); setInterval(() => {}, 1000);`,
+          ],
+          startupTimeoutMs: 600_000,
+        },
+        { signal: controller.signal },
+      );
+      const pid = await waitUntil(async () => Number(await readFile(marker, 'utf8')), { timeout: 10_000 });
+      controller.abort();
+
+      await expect(probe).rejects.toMatchObject({ name: 'AbortError' });
+      await waitForAssertion(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: 10_000 });
     }, 20000);
 
     it('rejects an inline probe whose name disagrees with the server config', async () => {

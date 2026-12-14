@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { defineConfig } from 'tsdown';
 
 import { rawTextPlugin } from '../../build/raw-text-plugin.mjs';
+import { esmEntryAlias } from '../../build/esm-entry-alias.mjs';
 
 const require = createRequire(import.meta.url);
 const canvasShim = resolve(import.meta.dirname, '../../node_modules/linkedom/commonjs/canvas-shim.cjs');
@@ -31,6 +32,7 @@ export default defineConfig({
     ].join('\n'),
   },
   alias: {
+    ...esmEntryAlias,
     canvas: canvasShim,
     '@moonshot-ai/kimi-code-sdk': resolve(root, '../../packages/node-sdk/src/index.ts'),
     '@moonshot-ai/kimi-telemetry': resolve(root, '../../packages/telemetry/src/index.ts'),

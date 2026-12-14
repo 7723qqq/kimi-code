@@ -20,7 +20,7 @@ import { type IHostTimerHandle, IHostTimers } from "#/os/interface/hostTimers";
 import { AlreadyAuthorizedError, type BeginAuthorizationResult, type McpOAuthService, type McpOAuthTokenState } from "#/mcpCore/oauth/service";
 import { blockedErrorMessage, IManagedPolicyService, isMcpServerAllowedByPolicy } from "#/app/managedPolicy/managedPolicy";
 import { IMcpRegistryService, type McpRegistryEntry, type McpRegistryQuery } from "#/app/mcpRegistry/mcpRegistry";
-import { IMcpManagementService, type GlobalMcpServerConfig, type McpAuthStatusQuery, type McpManagedServer, type McpServerAuthBeginResult, type McpServerAuthFlowHandle, type McpServerAuthState, type McpServerAuthStatus, type McpServerDescriptor, type McpServerInspection, type McpServerLocator, type McpServerTestResult, type McpServerTestTarget } from "./mcpManagement";
+import { IMcpManagementService, type GlobalMcpServerConfig, type McpAuthStatusQuery, type McpManagedServer, type McpServerAuthBeginResult, type McpServerAuthFlowHandle, type McpServerAuthState, type McpServerAuthStatus, type McpServerDescriptor, type McpServerInspection, type McpServerLocator, type McpServerProbeResult, type McpServerTestResult, type McpServerTestTarget } from "./mcpManagement";
 
 const DEFAULT_AUTH_TIMEOUT_MS = 15 * 60_000;
 const AUTH_FLOW_IDLE_TIMEOUT_MS = 15 * 60_000;
@@ -159,10 +159,31 @@ export class McpManagementService extends Disposable implements IMcpManagementSe
     return { name: entry.name, ...entry.config };
   }
 
+  async probeServer(
+    server: GlobalMcpServerConfig,
+    options: { readonly cwd?: string; readonly signal?: AbortSignal } = {},
+  ): Promise<McpServerProbeResult> {
+    await this.waitForReadiness();
+    const policy = this.managedPolicy?.policy.mcp;
+    if (policy !== undefined && !isMcpServerAllowedByPolicy(policy, server.name, false)) {
+      throw new Error2(
+        ErrorCodes.REQUEST_INVALID,
+        blockedErrorMessage(`MCP server "${server.name}" cannot be tested`),
+      );
+    }
+    return this.withProbe(
+      server,
+      options.cwd,
+      (manager) => probeResult(server.name, manager),
+      options.signal,
+    );
+  }
+
   private async withProbe<T>(
     server: GlobalMcpServerConfig,
     cwd: string | undefined,
     inspect: (manager: McpConnectionManager) => T,
+    signal?: AbortSignal,
   ): Promise<T> {
     await this.waitForReadiness();
     const section = this.config.get<McpSection | undefined>(MCP_SECTION);
@@ -179,10 +200,17 @@ export class McpManagementService extends Disposable implements IMcpManagementSe
         toolTimeoutMs: section?.toolTimeoutMs,
       }),
     });
+    const abort = (): void => {
+      void manager.shutdown();
+    };
+    signal?.addEventListener('abort', abort, { once: true });
     try {
+      signal?.throwIfAborted();
       await manager.connectAll({ [server.name]: mcpConfigWithoutName(server) });
+      signal?.throwIfAborted();
       return inspect(manager);
     } finally {
+      signal?.removeEventListener('abort', abort);
       await manager.shutdown();
     }
   }
@@ -565,6 +593,20 @@ function configuredMcpAuthState(
     return 'not-applicable';
   }
   return undefined;
+}
+
+function probeResult(name: string, manager: McpConnectionManager): McpServerProbeResult {
+  const entry = manager.get(name);
+  if (entry?.status === 'connected') {
+    return { status: 'connected', toolCount: manager.resolved(name)?.rawTools.length ?? 0 };
+  }
+  if (entry?.status === 'needs-auth') {
+    return { status: 'needs-auth', ...(entry.error === undefined ? {} : { error: entry.error }) };
+  }
+  return {
+    status: 'failed',
+    error: entry?.error ?? `MCP server "${name}" finished with status ${entry?.status ?? 'unknown'}`,
+  };
 }
 
 function standaloneTestResult(name: string, manager: McpConnectionManager): McpServerTestResult {

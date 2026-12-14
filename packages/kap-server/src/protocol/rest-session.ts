@@ -44,7 +44,7 @@ export type CreateSessionRequest = z.infer<typeof createSessionRequestSchema>;
 export const createSessionResponseSchema = sessionSchema;
 export type CreateSessionResponse = z.infer<typeof createSessionResponseSchema>;
 
-const repeatedParam = <T extends z.ZodTypeAny>(item: T) =>
+export const repeatedParam = <T extends z.ZodTypeAny>(item: T) =>
   z.union([item, z.array(item).min(1)]).optional();
 
 export const sessionsSortSchema = z.enum([
