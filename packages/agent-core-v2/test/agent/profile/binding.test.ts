@@ -9,6 +9,7 @@ import { ServiceCollection } from '#/_base/di/serviceCollection';
 import { Emitter, Event } from '#/_base/event';
 import { IAgentAgentsMdReminderService } from '#/agent/agentsMdReminder/agentsMdReminder';
 import { IAgentChangeNotifierService } from '#/agent/changeNotifier/changeNotifier';
+import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentProfileService, type ResolvedAgentProfile } from '#/agent/profile/profile';
 import { ProfileBind } from '#/agent/profile/profileOps';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
@@ -24,6 +25,7 @@ import {
 import { IAgentProfileRegistry } from '#/app/agentProfileCatalog/agentProfileRegistry';
 import { BuiltinAgentProfileLoaderService } from '#/app/agentProfileCatalog/builtinAgentProfileLoaderService';
 import { registerAgentProfile } from '#/app/agentProfileCatalog/contribution';
+import { ORGANIZATION_INSTRUCTIONS_HINT } from '#/app/agentProfileCatalog/organizationInstructions';
 import { ConfigTarget, IConfigService } from '#/app/config/config';
 import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import {
@@ -33,6 +35,8 @@ import {
 import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionInstructionsProvider } from '#/session/sessionInstructions/instructionsProvider';
+import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
+import { ISessionSnapshotService } from '#/session/sessionSnapshot/sessionSnapshot';
 import { ISessionToolPolicy } from '#/session/sessionToolPolicy/sessionToolPolicy';
 import { ISessionToolPolicyGate } from '#/session/sessionToolPolicyGate/sessionToolPolicyGate';
 import type { ExecutableTool, ToolExecution, ToolResult, ToolSource } from '#/tool/toolContract';
@@ -128,6 +132,82 @@ describe('AgentProfileService.bind', () => {
     expect(svc.isRunnable()).toBe(true);
     expect(svc.getActiveToolNames()?.length).toBeGreaterThan(0);
     expect(svc.getSystemPrompt()).toContain('Kimi Code CLI');
+  });
+
+  it('injects session organization instructions on bind and re-render', async () => {
+    ctx = createTestAgent(hostEnvironmentServices(homeDir));
+    await ctx.get(ISessionSnapshotService).initializeOnce(
+      'organizationInstructions',
+      async () => 'ORGANIZATION',
+    );
+    const svc = ctx.get(IAgentProfileService);
+
+    await svc.bind({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
+    expect(svc.getSystemPrompt()).toContain(ORGANIZATION_INSTRUCTIONS_HINT);
+    expect(svc.getSystemPrompt()).toContain('ORGANIZATION');
+
+    await svc.bind({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
+    expect(svc.getSystemPrompt()).toContain(ORGANIZATION_INSTRUCTIONS_HINT);
+    expect(svc.getSystemPrompt().split(ORGANIZATION_INSTRUCTIONS_HINT)).toHaveLength(2);
+
+    const coder = ctx.get(ISessionAgentProfileCatalog).get('coder')!;
+    await svc.applyProfile(coder);
+    expect(svc.getSystemPrompt()).toContain(ORGANIZATION_INSTRUCTIONS_HINT);
+    expect(svc.getSystemPrompt()).toContain('ORGANIZATION');
+    expect(svc.getSystemPrompt().split(ORGANIZATION_INSTRUCTIONS_HINT)).toHaveLength(2);
+  });
+
+  it('restores session organization instructions and applies them to new child agents', async () => {
+    const persistence = new InMemoryWireRecordPersistence();
+    const documents = createAtomicDocumentStore();
+    ctx = createTestAgent(
+      { persistence },
+      appService(IAtomicDocumentStore, documents),
+      hostEnvironmentServices(homeDir),
+    );
+    await ctx.get(ISessionSnapshotService).initializeOnce(
+      'organizationInstructions',
+      async () => 'ORGANIZATION',
+    );
+    await ctx.get(IAgentProfileService).bind({
+      profile: DEFAULT_AGENT_PROFILE_NAME,
+      model: MOCK_MODEL,
+    });
+    await ctx.get(IWireService).flush();
+    await ctx.dispose();
+
+    ctx = createTestAgent(
+      { persistence },
+      appService(IAtomicDocumentStore, documents),
+      hostEnvironmentServices(homeDir),
+    );
+    await ctx.restorePersisted();
+
+    expect(ctx.get(IAgentProfileService).getSystemPrompt()).toContain('ORGANIZATION');
+
+    const childContext = await ctx.get(IAgentLifecycleService).create({
+      binding: { profile: 'coder', model: MOCK_MODEL },
+    });
+    const child = ctx.get(IAgentLifecycleService).handleOf(childContext.agentId)!;
+    expect(child.accessor.get(IAgentLoopService).getSystemPrompt()).toContain('ORGANIZATION');
+  });
+
+  it('omits organization instructions when the session snapshot is empty', async () => {
+    ctx = createTestAgent(hostEnvironmentServices(homeDir));
+    await ctx.get(ISessionSnapshotService).initializeOnce(
+      'organizationInstructions',
+      async () => null,
+    );
+    const lifecycle = ctx.get(IAgentLifecycleService);
+
+    const childContext = await lifecycle.create({
+      binding: { profile: 'coder', model: MOCK_MODEL },
+    });
+    const child = lifecycle.handleOf(childContext.agentId)!;
+
+    expect(child.accessor.get(IAgentLoopService).getSystemPrompt()).not.toContain(
+      ORGANIZATION_INSTRUCTIONS_HINT,
+    );
   });
 
   it('keeps VCS metadata and node_modules collapsed and omits .DS_Store in the bound system prompt directory listing', async () => {

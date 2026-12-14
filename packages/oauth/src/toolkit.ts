@@ -86,6 +86,7 @@ export interface KimiOAuthLoginOptions extends LoginOptions {
   readonly baseUrl?: string | undefined;
   readonly oauthRef?: KimiOAuthTokenRef | undefined;
   readonly oauthHost?: string | undefined;
+  readonly onTokenGranted?: () => void;
 }
 
 export interface KimiOAuthTokenRef {
@@ -244,6 +245,7 @@ export class KimiOAuthToolkit<TConfig = unknown> {
     } else {
       accessToken = await loginWithDevice();
     }
+    options.onTokenGranted?.();
 
     const shouldProvision = options.provisionConfig ?? this.configAdapter !== undefined;
     const configAdapter = this.configAdapter;

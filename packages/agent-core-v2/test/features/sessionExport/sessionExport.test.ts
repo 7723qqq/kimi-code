@@ -1425,6 +1425,7 @@ function stubSessionMetadata(meta: SessionMeta): ISessionMetadata {
     onDidChangeMetadata: noopEvent,
     read: async () => meta,
     update: async () => {},
+    updateSnapshot: async () => {},
     applyPromptMetadata: async () => false,
     addVisibleClients: async () => undefined,
     setTitle: async () => {},

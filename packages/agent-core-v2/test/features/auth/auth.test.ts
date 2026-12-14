@@ -1589,6 +1589,59 @@ describe('OAuthService', () => {
       error_type: BUSINESS_WORKSPACE_DISABLED_ERROR_CODE,
     });
   });
+  it('publishes an authenticated identity change after fast-path provisioning', async () => {
+    stubManagedModelsFetch();
+    toolkit.login.mockResolvedValue({ providerName: OAUTH_PROVIDER, ok: true });
+    const svc = createService();
+    const changed = jest.fn();
+    svc.onDidChangeIdentity(changed);
+    await svc.startLogin(OAUTH_PROVIDER);
+    expect(changed.mock.calls).toEqual([
+      [{ provider: OAUTH_PROVIDER, kind: 'logged_out' }],
+      [{ provider: OAUTH_PROVIDER, kind: 'authenticated' }],
+    ]);
+  });
+
+  it('clears the previous identity when login provisioning fails after token grant', async () => {
+    stubManagedModelsFetch();
+    toolkit.login.mockImplementation((_provider, options) => {
+      options.onDeviceCode(deviceAuth);
+      return Promise.resolve({ providerName: OAUTH_PROVIDER, ok: true });
+    });
+    providerSet.mockRejectedValue(new Error('config is read-only'));
+    const svc = createService();
+    const changed = jest.fn();
+    svc.onDidChangeIdentity(changed);
+    await svc.startLogin(OAUTH_PROVIDER);
+    await waitForAssertion(() => expect(svc.getFlow(OAUTH_PROVIDER)?.status).toBe('authenticated'));
+    expect(changed.mock.calls).toEqual([[{ provider: OAUTH_PROVIDER, kind: 'logged_out' }]]);
+  });
+
+  it('publishes a logged-out identity change after token removal', async () => {
+    const svc = createService();
+    const changed = jest.fn();
+    svc.onDidChangeIdentity(changed);
+    await svc.logout(OAUTH_PROVIDER);
+    expect(changed.mock.calls).toEqual([[{ provider: OAUTH_PROVIDER, kind: 'logged_out' }]]);
+  });
+
+  it('publishes an authenticated identity change after switchManagedWorkspace', async () => {
+    stubManagedModelsFetch();
+    toolkit.getCachedAccessToken.mockResolvedValue('switched-token');
+    toolkit.switchWorkspace.mockResolvedValue({
+      providerName: OAUTH_PROVIDER,
+      ok: true,
+      target: { kind: 'business', businessId: 'biz_1' },
+    });
+    const svc = createService();
+    const changed = jest.fn();
+    svc.onDidChangeIdentity(changed);
+    await svc.switchManagedWorkspace(
+      { kind: 'business', business_id: 'biz_1' },
+      OAUTH_PROVIDER,
+    );
+    expect(changed.mock.calls).toEqual([[{ provider: OAUTH_PROVIDER, kind: 'authenticated' }]]);
+  });
 });
 
 describe('WebSearchProviderService', () => {

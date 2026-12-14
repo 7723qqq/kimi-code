@@ -131,7 +131,9 @@ import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStor
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionWorkdir } from '#/session/workdir/workdir';
 import { IProjectTrust } from '#/project/projectTrust/projectTrust';
-import { ISessionMetadata, type AgentMeta } from '#/session/sessionMetadata/sessionMetadata';
+import { ISessionMetadata, type AgentMeta, type SessionMeta } from '#/session/sessionMetadata/sessionMetadata';
+import { ISessionSnapshotService } from '#/session/sessionSnapshot/sessionSnapshot';
+import { SessionSnapshotService } from '#/session/sessionSnapshot/sessionSnapshotService';
 import { createWireMetadataRecord, type WireRecord } from '#/wire/record';
 import { IWireService } from '#/wire/wire';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
@@ -330,16 +332,25 @@ describe('AgentLifecycleService', () => {
       onDidChange: () => ({ dispose: () => {} }),
       get: () => undefined,
     });
+    let sessionMeta: SessionMeta = { id: 'sess_test', createdAt: 0, updatedAt: 0, archived: false };
     ix.stub(ISessionMetadata, {
       _serviceBrand: undefined,
       ready: Promise.resolve(),
       onDidChangeMetadata: () => ({ dispose: () => {} }),
-      read: () => Promise.resolve({ id: 'sess_test', createdAt: 0, updatedAt: 0, archived: false }),
-      update: () => Promise.resolve(),
+      read: () => Promise.resolve(sessionMeta),
+      update: (patch) => {
+        sessionMeta = { ...sessionMeta, ...patch };
+        return Promise.resolve();
+      },
+      updateSnapshot: (snapshot) => {
+        sessionMeta = { ...sessionMeta, snapshot };
+        return Promise.resolve();
+      },
       setTitle: () => Promise.resolve(),
       setArchived: () => Promise.resolve(),
       registerAgent,
     });
+    ix.set(ISessionSnapshotService, new SyncDescriptor(SessionSnapshotService));
     ix.stub(IBootstrapService, {
       _serviceBrand: undefined,
       homeDir: '/tmp/kimi-agentLifecycle-home',

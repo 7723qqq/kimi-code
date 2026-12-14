@@ -27,6 +27,7 @@ import {
 import { declaredProviderCredential } from '@moonshot-ai/kimi-code-oauth/provider-credential';
 
 import { Disposable } from '#/_base/di/lifecycle';
+import { Emitter } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
 import { timeoutOutcome } from '#/_base/utils/promise';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
@@ -74,6 +75,7 @@ import {
   type IAuthSummaryService,
   IOAuthService,
   IOAuthToolkit,
+  type OAuthIdentityChange,
   type OAuthLoginOptions,
 } from './auth';
 import type {
@@ -116,6 +118,8 @@ interface FlowState {
 export class OAuthService extends Disposable implements IOAuthService {
   declare readonly _serviceBrand: undefined;
   private readonly flows = new Map<string, FlowState>();
+  private readonly identityChanges = this._register(new Emitter<OAuthIdentityChange>());
+  readonly onDidChangeIdentity = this.identityChanges.event;
 
   private refreshChain: Promise<unknown> = Promise.resolve();
 
@@ -135,6 +139,10 @@ export class OAuthService extends Disposable implements IOAuthService {
         this.invalidateFlows(event);
       }),
     );
+  }
+
+  notifyIdentityChanged(change: OAuthIdentityChange): void {
+    this.identityChanges.fire(change);
   }
 
   async startLogin(
@@ -286,6 +294,7 @@ export class OAuthService extends Disposable implements IOAuthService {
     }
     const result = await this.toolkit.logout(provider, oauthRef);
     this.abortExisting(provider);
+    this.notifyIdentityChanged({ provider, kind: 'logged_out' });
     await this.deprovisionProvider(provider);
     return { logged_out: true, provider: result.providerName };
   }
@@ -435,6 +444,7 @@ export class OAuthService extends Disposable implements IOAuthService {
         });
         warnings.push(`Failed to refresh model catalog: ${reason}`);
       }
+      this.notifyIdentityChanged({ provider, kind: 'authenticated' });
       if (!publishedCatalogInvalidation) {
         this.events.publish(
           new ModelCatalogChanged({
@@ -685,8 +695,11 @@ export class OAuthService extends Disposable implements IOAuthService {
 
   private async provisionAfterSuccess(state: FlowState): Promise<void> {
     try {
+      if (this.flows.get(state.provider) !== state) return;
+      this.notifyIdentityChanged({ provider: state.provider, kind: 'logged_out' });
       await this.provisionProvider(state.provider, state.oauthRef, state.loginBaseUrl);
       if (this.flows.get(state.provider) !== state) return;
+      this.notifyIdentityChanged({ provider: state.provider, kind: 'authenticated' });
       if (state.provider === KIMI_CODE_PROVIDER_NAME) {
         await this.refreshOAuthProviderModelsBestEffort(state.provider);
       }

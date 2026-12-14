@@ -12,6 +12,7 @@ import type { InstantiationService } from '#/_base/di/instantiationService';
 import { toDisposable } from '#/_base/di/lifecycle';
 import type { IAgentScopeHandle } from '#/_base/di/scope';
 import { drainSessionMetadataWrites } from '#/session/sessionMetadata/sessionMetadataService';
+import '#/session/sessionSnapshot/sessionSnapshotService';
 import { Emitter, Event, type IWaitUntil } from '#/_base/event';
 import type { Promisable, PromisifyMethods } from '#/_base/utils/types';
 import type { AgentContext } from '#/agent/agentContext/agentContext';

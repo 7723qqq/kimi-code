@@ -65,6 +65,7 @@ import type {
   SessionMetaPatch,
 } from '@moonshot-ai/agent-core-v2';
 import type { ISessionTitleService } from '@moonshot-ai/agent-core-v2';
+import type { SessionSnapshot } from '@moonshot-ai/agent-core-v2/session/sessionSnapshot/sessionSnapshot';
 import type { AuthStatus, IOAuthService } from '@moonshot-ai/agent-core-v2';
 import type { IBootstrapService } from '@moonshot-ai/agent-core-v2';
 import type {
@@ -286,6 +287,7 @@ import {
   sessionMetaPatchSchema,
   sessionMetaSchema,
   sessionMetadataChangedEventSchema,
+  sessionSnapshotSchema,
 } from '../src/contract/session/metadata.js';
 import {
   questionAnswersSchema,
@@ -515,6 +517,7 @@ const _envProps: _bootstrapStringProps = true;
 
 // session/metadata.ts
 const _sessionMeta: AssertWire<typeof sessionMetaSchema, SessionMeta> = true;
+const _sessionSnapshot: AssertWire<typeof sessionSnapshotSchema, SessionSnapshot> = true;
 const _agentMeta: AssertWire<typeof agentMetaSchema, AgentMeta> = true;
 const _sessionMetaPatch: AssertWire<typeof sessionMetaPatchSchema, SessionMetaPatch> = true;
 const _sessionMetadataChangedEvent: AssertWire<

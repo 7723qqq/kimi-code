@@ -6,6 +6,7 @@ import { IAgentIdentity } from "#/app/agentIdentity/agentIdentity";
 import { IBuiltinAgentProfileLoader } from "#/app/agentProfileCatalog/builtinAgentProfileLoader";
 import { IAgentProfileRegistry } from "#/app/agentProfileCatalog/agentProfileRegistry";
 import { IBootstrapService } from "#/app/bootstrap/bootstrap";
+import { IBusinessSystemPromptService } from "#/app/businessSystemPrompt/businessSystemPrompt";
 import type { ClientKind } from "#/app/clientKind/clientKind";
 import { IConfigService } from "#/app/config/config";
 import { IEventService } from "#/app/event/event";
@@ -87,6 +88,7 @@ export class ProjectInstanceManager implements IProjectInstanceManager {
     @IProjectPersistence private readonly workspaceStore: IProjectPersistence,
     @IProjectTrustStore private readonly trustStore: IProjectTrustStore,
     @IManagedPolicyService private readonly managedPolicy?: IManagedPolicyService,
+    @IBusinessSystemPromptService private readonly businessSystemPrompt?: IBusinessSystemPromptService,
   ) {
     this.workspaceStoreSubscription = this.workspaceStore.onDidChange(() => {
       for (const instance of this.instances.values()) {
@@ -308,6 +310,7 @@ export class ProjectInstanceManager implements IProjectInstanceManager {
           this.workspaces,
           input.onDispose,
           input.managedPluginAgentProfiles,
+          this.businessSystemPrompt,
         ),
       },
     );

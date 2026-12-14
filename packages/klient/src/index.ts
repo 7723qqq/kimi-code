@@ -118,6 +118,7 @@ export type {
   ReloadSummary,
 } from '@moonshot-ai/agent-core-v2';
 export type { AgentMeta, SessionMeta, SessionMetaPatch } from '@moonshot-ai/agent-core-v2';
+export type { SessionSnapshot } from '@moonshot-ai/agent-core-v2/session/sessionSnapshot/sessionSnapshot';
 export type {
   ApprovalRequest,
   ApprovalResponse,

@@ -14,7 +14,11 @@ import { promptPayloadSchema } from '../src/contract/agent/schemas.js';
 import { mcpServerAuthFlowHandleSchema } from '../src/contract/global/mcpManagement.js';
 import { pluginManifestSchema, pluginUpdateStatusSchema } from '../src/contract/global/plugins.js';
 import { createSessionOptionsSchema } from '../src/contract/session/lifecycle.js';
-import { sessionMetaPatchSchema, sessionMetaSchema } from '../src/contract/session/metadata.js';
+import {
+  sessionMetaPatchSchema,
+  sessionMetaSchema,
+  sessionMetadataChangedEventSchema,
+} from '../src/contract/session/metadata.js';
 
 type McpTimeoutField = 'startupTimeoutMs' | 'toolTimeoutMs';
 
@@ -236,4 +240,20 @@ describe('clientKind and visibility contract validation', () => {
     expect(parsed.success).toBe(true);
     expect(parsed.data).toEqual({ title: 'renamed' });
   });
+describe('session metadata contract validation', () => {
+  it('preserves session snapshots and snapshot change keys', () => {
+    const parsed = sessionMetaSchema.safeParse({
+      id: 's1',
+      createdAt: 1,
+      updatedAt: 1,
+      archived: false,
+      snapshot: { organizationInstructions: null },
+    });
+    expect(parsed.success).toBe(true);
+    expect(parsed.data?.snapshot).toEqual({ organizationInstructions: null });
+    expect(sessionMetaPatchSchema.parse({ snapshot: { organizationInstructions: 'RULE' } })).toEqual({});
+    expect(sessionMetadataChangedEventSchema.safeParse({ changed: ['snapshot'] }).success).toBe(true);
+  });
+});
+
 });

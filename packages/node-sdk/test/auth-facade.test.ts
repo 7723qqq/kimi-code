@@ -348,6 +348,15 @@ oauth = { storage = "file", key = "${oauthKey}", oauth_host = "${oauthHost}" }
           { status: 200, headers: { 'Content-Type': 'application/json' } },
         );
       }
+      if (url.endsWith('/client_configs')) {
+        return new Response(
+          JSON.stringify({
+            name: 'business_system_prompt',
+            config: { enabled: false, system_prompt: '' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
       if (url === `${baseUrl}/models`) {
         expect(new Headers(init?.headers).get('authorization')).toBe(
           'Bearer rotated-dev-access-token',
@@ -383,7 +392,11 @@ oauth = { storage = "file", key = "${oauthKey}", oauth_host = "${oauthHost}" }
       baseUrl,
       oauth: { storage: 'file', key: oauthKey, oauthHost },
     });
-    expect(fetchMock.mock.calls.map((call) => fetchInputUrl(call[0]))).toEqual([
+    expect(
+      fetchMock.mock.calls
+        .map((call) => fetchInputUrl(call[0]))
+        .filter((url) => !url.endsWith('/client_configs')),
+    ).toEqual([
       `${oauthHost}/api/oauth/token`,
       `${baseUrl}/models`,
     ]);
@@ -497,6 +510,15 @@ oauth = { storage = "file", key = "${globalKey}", oauth_host = "${globalOauthHos
           { status: 200, headers: { 'Content-Type': 'application/json' } },
         );
       }
+      if (url.endsWith('/client_configs')) {
+        return new Response(
+          JSON.stringify({
+            name: 'business_system_prompt',
+            config: { enabled: false, system_prompt: '' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
       if (url === 'https://api.kimi.com/coding/v1/models') {
         return new Response(
           JSON.stringify({
@@ -521,7 +543,11 @@ oauth = { storage = "file", key = "${globalKey}", oauth_host = "${globalOauthHos
     expect(provider?.oauth?.key).toBe(KIMI_CODE_OAUTH_KEY);
     // Back on the default hosts, the persisted oauth ref carries no host trace.
     expect(provider?.oauth?.oauthHost).toBeUndefined();
-    expect(fetchMock.mock.calls.map((call) => fetchInputUrl(call[0]))).toEqual([
+    expect(
+      fetchMock.mock.calls
+        .map((call) => fetchInputUrl(call[0]))
+        .filter((url) => !url.endsWith('/client_configs')),
+    ).toEqual([
       'https://auth.kimi.com/api/oauth/token',
       'https://api.kimi.com/coding/v1/models',
     ]);

@@ -1122,6 +1122,8 @@ describe('server-v2 /api/v1/sessions', () => {
       getManagedUserInfo: async () => ({ kind: 'error', message: 'unused' }),
       listManagedWorkspaces: () => Promise.resolve({ kind: 'ok' as const, workspaces: [] }),
       switchManagedWorkspace: () => Promise.resolve({ kind: 'error' as const, message: 'unused' }),
+      onDidChangeIdentity: () => ({ dispose: () => {} }),
+      notifyIdentityChanged: () => {},
       resolveTokenProvider: () => ({ getAccessToken: async () => 'test-token' }),
       getCachedAccessToken: async () => 'test-token',
       getRegion: () => 'mainland-cn',

@@ -30,6 +30,7 @@ import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
 import { defineState } from '#/state/state';
 
 import { isUntitled } from './promptMetadata';
+import type { SessionSnapshot } from '#/session/sessionSnapshot/sessionSnapshot';
 import {
   ISessionMetadata,
   SESSION_META_VERSION,
@@ -137,7 +138,10 @@ export class SessionMetadata extends Service implements ISessionMetadata {
   ): Promise<void> {
     return this.enqueueUpdate(async () => {
       if (!(await this.prepareWrite())) return;
-      await this.applyUpdate(patch, opts);
+      const { snapshot: _ignored, ...safePatch } = patch as SessionMetaPatch & {
+        readonly snapshot?: unknown;
+      };
+      await this.applyUpdate(safePatch, opts);
     });
   }
 
@@ -155,8 +159,15 @@ export class SessionMetadata extends Service implements ISessionMetadata {
     return !this.disposed;
   }
 
+  async updateSnapshot(snapshot: SessionSnapshot): Promise<void> {
+    return this.enqueueUpdate(async () => {
+      if (!(await this.prepareWrite())) return;
+      await this.applyUpdate({ snapshot }, { touchUpdatedAt: false });
+    });
+  }
+
   private async applyUpdate(
-    patch: SessionMetaPatch,
+    patch: SessionMetaPatch & { readonly snapshot?: SessionSnapshot },
     opts?: { readonly touchUpdatedAt?: boolean },
   ): Promise<boolean> {
     const lease = this.sessionLocks.lease(this.ctx.sessionId);

@@ -33,6 +33,7 @@ import { IAgentSwarmService, SWARM_MODE_ENV } from "#/features/swarm/agent/swarm
 import { IAgentToolPolicyService } from "#/agent/toolPolicy/toolPolicy";
 import { LifecycleScope } from "#/app/scopes";
 import { IBootstrapService } from "#/app/bootstrap/bootstrap";
+import { IBusinessSystemPromptService } from "#/app/businessSystemPrompt/businessSystemPrompt";
 import { initialVisibility, type ClientKind, type VisibilityClientKind } from "#/app/clientKind/clientKind";
 import { IConfigService } from "#/app/config/config";
 import { IProjectLocalConfigService } from "#/app/projectLocalConfig/projectLocalConfig";
@@ -58,6 +59,7 @@ import { ISessionSkillCatalogData } from "#/features/skill/session/skillCatalogD
 import { ISessionInstructionsProvider } from "#/session/sessionInstructions/instructionsProvider";
 import { ISessionMcpService, SessionMcpService } from "#/session/mcp/sessionMcpService";
 import { ISessionProjectInfo } from "#/session/projectInfo/projectInfo";
+import { ISessionSnapshotService } from "#/session/sessionSnapshot/sessionSnapshot";
 import { ISessionWorkdir } from "#/session/workdir/workdir";
 import { ISessionToolPolicy } from "#/session/sessionToolPolicy/sessionToolPolicy";
 import { ISessionNotify } from "#/features/notify/sessionNotify";
@@ -187,6 +189,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     @IProjectService private readonly projects: IProjectService,
     onDispose?: () => void,
     private readonly managedPluginAgentProfileLoader?: IPluginAgentProfileLoader,
+    @IBusinessSystemPromptService private readonly businessSystemPrompt?: IBusinessSystemPromptService,
   ) {
     super();
     if (onDispose !== undefined) this._register({ dispose: onDispose });
@@ -231,6 +234,10 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
           { touchUpdatedAt: false },
         );
       }
+      await handle.accessor.get(ISessionSnapshotService).initializeOnce(
+        'organizationInstructions',
+        async () => await this.businessSystemPrompt?.captureForNewSession() ?? null,
+      );
       const agents = handle.accessor.get(IAgentLifecycleService);
       const main =
         opts.mainAgentBinding !== undefined || opts.ensureMainAgent === true || environment !== undefined
@@ -1049,6 +1056,10 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       disabledMcpSources: opts?.disabledMcpSources,
     }, environment, await this.openWorkdir(environment, workDir, environment?.environmentId !== LOCAL_ENVIRONMENT_ID));
     try {
+      await handle.accessor.get(ISessionSnapshotService).initializeOnce(
+        'organizationInstructions',
+        async () => null,
+      );
       const agents = handle.accessor.get(IAgentLifecycleService);
       if (agents.get(MAIN_AGENT_ID) === undefined) {
         await agents.create({ agentId: MAIN_AGENT_ID, refreshActiveTools: true });
@@ -1351,6 +1362,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         environmentId: sourceMeta?.environmentId,
         environmentCwd: sourceMeta?.environmentCwd,
         custom: forkCustomMetadata(sourceMeta?.custom, opts.metadata),
+        snapshot: sourceMeta?.snapshot === undefined ? undefined : { ...sourceMeta.snapshot },
         lastPrompt: turnSlice === undefined ? sourceMeta?.lastPrompt : turnSlice.lastPrompt,
         lastTurnReason: sourceMeta?.lastTurnReason,
         clientKind,

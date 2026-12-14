@@ -34,6 +34,7 @@ export interface AgentProfileContext {
   readonly skills?: string;
   readonly skillActive?: boolean;
   readonly pluginSections?: string;
+  readonly organizationInstructions?: string;
   readonly modelAdaptation?: string;
   readonly modelName?: string;
   readonly productName?: string;

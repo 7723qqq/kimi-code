@@ -32,6 +32,7 @@ import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalo
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionInstructionsProvider } from '#/session/sessionInstructions/instructionsProvider';
 import { ISessionToolPolicy } from '#/session/sessionToolPolicy/sessionToolPolicy';
+import { ISessionSnapshotService } from '#/session/sessionSnapshot/sessionSnapshot';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { AGENT_WIRE_RECORD_KEY, type WireRecord } from '#/wire/record';
@@ -242,6 +243,12 @@ function buildHost(key: string): {
     setDisabledTools: () => Promise.resolve(),
     allowedTools: () => [],
     setAllowedTools: () => Promise.resolve(),
+  });
+  host.stub(ISessionSnapshotService, {
+    _serviceBrand: undefined,
+    ready: Promise.resolve(),
+    get: async () => undefined,
+    initializeOnce: async (_key, initializer) => initializer(),
   });
   host.stub(IProviderDiscoveryService, discovery);
   host.set(IAgentStateService, new AgentStateService());

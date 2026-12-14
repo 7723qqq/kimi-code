@@ -70,6 +70,8 @@ describe('server-v2 GET /api/v1/oauth/usage', () => {
       getManagedUserInfo: async () => ({ kind: 'error' as const, message: 'unused' }),
       listManagedWorkspaces: () => Promise.resolve({ kind: 'ok' as const, workspaces: [] }),
       switchManagedWorkspace: () => Promise.resolve({ kind: 'error' as const, message: 'unused' }),
+      onDidChangeIdentity: () => ({ dispose: () => {} }),
+      notifyIdentityChanged: () => {},
       resolveTokenProvider: () => undefined,
       getCachedAccessToken: async () => undefined,
       getRegion: () => 'mainland-cn',
@@ -198,6 +200,8 @@ describe('server-v2 GET /api/v1/oauth/userinfo', () => {
       getManagedUserInfo,
       listManagedWorkspaces: () => Promise.resolve({ kind: 'ok' as const, workspaces: [] }),
       switchManagedWorkspace: () => Promise.resolve({ kind: 'error' as const, message: 'unused' }),
+      onDidChangeIdentity: () => ({ dispose: () => {} }),
+      notifyIdentityChanged: () => {},
       resolveTokenProvider: () => undefined,
       getCachedAccessToken: async () => undefined,
       getRegion: () => 'mainland-cn',
@@ -331,6 +335,8 @@ describe('server-v2 /api/v1/oauth/workspaces and /switch', () => {
       getCachedAccessToken: () => Promise.resolve(''),
       getRegion: () => 'mainland-cn',
       getRegionAsync: () => Promise.resolve('mainland-cn'),
+      onDidChangeIdentity: overrides.onDidChangeIdentity ?? (() => ({ dispose: () => {} })),
+      notifyIdentityChanged: overrides.notifyIdentityChanged ?? (() => {}),
       ...overrides,
     };
   }

@@ -616,6 +616,7 @@ function sessionMetadataStub(agents: Readonly<Record<string, AgentMeta>>): ISess
       agents,
     }),
     update: async () => {},
+    updateSnapshot: async () => {},
     applyPromptMetadata: async () => false,
     addVisibleClients: async () => undefined,
     setTitle: async () => {},

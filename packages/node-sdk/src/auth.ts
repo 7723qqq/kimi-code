@@ -146,6 +146,12 @@ export class KimiAuthFacade {
         oauthHost: loginAuth.oauthHost,
         oauthRef: loginOptions.oauthRef ?? loginAuth.oauthRef,
         provisionConfig: true,
+        onTokenGranted: () => {
+          this.options.onIdentityChanged?.({
+            providerName,
+            kind: 'logged_out',
+          });
+        },
         onDeviceCode: async (auth) => {
           deviceFlowStarted = true;
           await onDeviceCode?.(auth);
@@ -297,6 +303,10 @@ export class KimiAuthFacade {
     if (result.provision !== undefined) {
       this.notifyConfigUpdated();
     }
+    this.options.onIdentityChanged?.({
+      providerName: result.providerName,
+      kind: 'authenticated',
+    });
     return {
       providerName: result.providerName,
       ok: true,

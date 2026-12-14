@@ -102,6 +102,8 @@ oauth = { storage = "file", key = "${ref.key}", oauth_host = "${oauthHost}" }
 function createTestOAuthService(accessToken: string): IOAuthService {
   return {
     _serviceBrand: undefined,
+    onDidChangeIdentity: () => ({ dispose: () => {} }),
+    notifyIdentityChanged: () => {},
     startLogin: () => Promise.reject(new Error('Unexpected OAuth login.')),
     getFlow: () => undefined,
     cancelLogin: () => Promise.reject(new Error('Unexpected OAuth cancellation.')),
@@ -735,6 +737,8 @@ default_model = "alternate"
 `);
     const oauth: IOAuthService = {
       _serviceBrand: undefined,
+      onDidChangeIdentity: () => ({ dispose: () => {} }),
+      notifyIdentityChanged: () => {},
       startLogin: async () => { throw new Error('Unexpected OAuth login.'); },
       getFlow: () => undefined,
       cancelLogin: async () => { throw new Error('Unexpected OAuth cancellation.'); },

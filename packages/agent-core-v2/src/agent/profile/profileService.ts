@@ -60,6 +60,7 @@ import { CompactionCompleted } from "#/agent/fullCompaction/compactionOps";
 import { MAIN_AGENT_ID } from "#/session/agentLifecycle/agentLifecycle";
 import { IProtocolAdapterRegistry } from "#/llm-adapter/protocol/protocol";
 import { ISessionAgentProfileCatalog } from "#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog";
+import { ISessionSnapshotService } from "#/session/sessionSnapshot/sessionSnapshot";
 import { renderAgentProfilePrompt, rootDelegationExtras, subagentAllowlistFor, withoutDelegatingTargets } from "#/app/agentProfileCatalog/profile-shared";
 import { DEFAULT_MODEL_SECTION, MODEL_OVERRIDES_SECTION, MODELS_SECTION, THINKING_SECTION } from "#/features/providerCatalog/config/configSection";
 import { fromLlmModelSpec, toLlmCapability, UNKNOWN_CAPABILITY, type ModelCapability } from "#/features/providerCatalog/catalog/capability";
@@ -174,6 +175,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     @IAssociativeMemoryService private readonly associativeMemory: IAssociativeMemoryService,
     @IManagedPolicyService private readonly managedPolicy: IManagedPolicyService,
     @IAgentPermissionModeService private readonly permissionMode: IAgentPermissionModeService,
+    @ISessionSnapshotService private readonly sessionSnapshots: ISessionSnapshotService,
   ) {
     super();
     this.register();
@@ -1095,6 +1097,8 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     options?: ApplyProfileOptions & { readonly pendingModelAlias?: string },
   ): Promise<SystemPromptContext> {
     await this.notify.ready;
+    const organizationInstructions =
+      (await this.sessionSnapshots.get('organizationInstructions')) ?? undefined;
     const preloadedAgentsMd = await this.workspaceInstructionsSnapshot();
     const fsAvailable = this.environment.isAvailable(['fs']);
     const lease = this.environment.acquire(fsAvailable ? ['fs'] : []);
@@ -1134,6 +1138,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
       shellPath: env.shellPath,
       skills,
       pluginSections,
+      organizationInstructions,
       skillActive: this.isToolActiveForProfile(profile, 'Skill'),
       productName: (await this.identity.resolved()).displayName,
       replyStyleGuide: this.bootstrap.args.replyStyleGuide,
