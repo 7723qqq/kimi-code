@@ -65,6 +65,7 @@ const KILL_GRACE_MS = 2_000;
 export const SSH_BOOTSTRAP_MAX_BYTES = 1024 * 1024;
 export const SSH_STDERR_TAIL_CHARS = 64 * 1024;
 const RECOVER_PROBE_TIMEOUT_MS = 3_000;
+const MAX_STDOUT_DIAGNOSTIC_CHARS = 2_048;
 const FAILURE_RECOVERY: Readonly<Record<HostConnectFailure, 'backoff' | 'wake' | 'manual'>> = {
   host_not_found: 'backoff',
   connection_refused: 'backoff',
@@ -179,9 +180,10 @@ interface SshResult {
 }
 
 function sshFailure(result: SshResult): HostConnectError {
+  const detail = result.stderr.trim() || result.stdout.trim().slice(-MAX_STDOUT_DIAGNOSTIC_CHARS);
   return new HostConnectError(
     classifySshFailure(result.stderr, result.code),
-    result.stderr.trim() || `ssh exited with code ${String(result.code)}`,
+    detail || `ssh exited with code ${String(result.code)}`,
     readVersionLine(result.stdout),
   );
 }
