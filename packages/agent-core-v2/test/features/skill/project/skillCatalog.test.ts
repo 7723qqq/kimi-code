@@ -37,6 +37,7 @@ import {
   isHiddenFromModel,
   MERGE_ALL_AVAILABLE_SKILLS_SECTION,
   SKILLS_SECTION,
+  type SkillsConfig,
 } from '#/features/skill/catalog/configSection';
 import { FileSkillDiscovery } from '#/features/skill/catalog/fileSkillDiscovery';
 import { InMemorySkillDiscovery } from '#/features/skill/catalog/inMemorySkillDiscovery';
@@ -139,6 +140,20 @@ const DIRECTORY_LINKS = await (async (): Promise<boolean> => {
   }
 })();
 
+const FILE_LINKS = await (async (): Promise<boolean> => {
+  const probe = await mkdtemp(join(tmpdir(), 'configured-skill-file-link-probe-'));
+  try {
+    const target = join(probe, 'target.md');
+    await writeFile(target, 'probe');
+    await symlink(target, join(probe, 'link.md'), 'file');
+    return true;
+  } catch {
+    return false;
+  } finally {
+    await rm(probe, { recursive: true, force: true });
+  }
+})();
+
 if (!DIRECTORY_LINKS) {
   console.info('Skipping configured skill symlink tests: directory links are unavailable');
 }
@@ -148,12 +163,14 @@ function configStub(): IConfigService & {
   setMergeAllAvailableSkills(value: boolean): void;
   setHiddenFromModel(names: readonly string[]): void;
   setSubSkills(names: readonly string[]): void;
+  setSkillsConfig(config: SkillsConfig): void;
   fireSectionChange(domain: string): void;
 } {
   let extraSkillDirs: readonly string[] = [];
   let mergeAllAvailableSkills = true;
   let hiddenFromModel: readonly string[] = [];
   let subSkills: readonly string[] = [];
+  let skillsConfig: SkillsConfig;
   const sectionChangeListeners: Array<(event: unknown) => void> = [];
   return {
     _serviceBrand: undefined,
@@ -167,7 +184,11 @@ function configStub(): IConfigService & {
       if (domain === EXTRA_SKILL_DIRS_SECTION) return [...extraSkillDirs];
       if (domain === MERGE_ALL_AVAILABLE_SKILLS_SECTION) return mergeAllAvailableSkills;
       if (domain === SKILLS_SECTION) {
-        return { hiddenFromModel: [...hiddenFromModel], subSkills: [...subSkills] };
+        return {
+          hiddenFromModel: [...hiddenFromModel],
+          subSkills: [...subSkills],
+          ...skillsConfig,
+        };
       }
       return undefined;
     },
@@ -194,6 +215,9 @@ function configStub(): IConfigService & {
     setSubSkills: (names: readonly string[]) => {
       subSkills = [...names];
     },
+    setSkillsConfig: (config: SkillsConfig) => {
+      skillsConfig = config;
+    },
     fireSectionChange: (domain: string) => {
       for (const listener of sectionChangeListeners) {
         listener({ domain, source: 'set', value: undefined, previousValue: undefined });
@@ -204,6 +228,7 @@ function configStub(): IConfigService & {
     setMergeAllAvailableSkills(value: boolean): void;
     setHiddenFromModel(names: readonly string[]): void;
     setSubSkills(names: readonly string[]): void;
+    setSkillsConfig(config: SkillsConfig): void;
     fireSectionChange(domain: string): void;
   };
 }
@@ -1602,6 +1627,256 @@ describe('WorkspaceSkillCatalogService', () => {
     } finally {
       host.dispose();
       await rm(workDir, { recursive: true, force: true });
+    }
+  });
+
+  it('applies skills.config overrides and re-merges when the skills section changes', async () => {
+    const store = new InMemorySkillDiscovery();
+    store.setUserSkills([
+      stubSkill('user-skill', { path: '/home/.agents/skills/user-skill/SKILL.md' }),
+    ]);
+    store.setProjectSkills([
+      stubSkill('project-skill', { path: '/work/.agents/skills/project-skill/SKILL.md' }),
+    ]);
+    const ws = workspaceContextStub('/work');
+    const { host, workspace, config } = makeHost(store, ws);
+    config.setSkillsConfig({ config: [{ name: 'user-skill', enabled: false }] });
+
+    try {
+      const catalog = workspace.accessor.get(IProjectSkillCatalog);
+      await catalog.load();
+      expect(catalog.catalog.getSkill('user-skill')).toBeUndefined();
+      expect(catalog.catalog.isDisabled('user-skill')).toBe(true);
+      expect(catalog.catalog.getSkill('project-skill')).toBeDefined();
+
+      config.setSkillsConfig({
+        config: [{ path: '/work/.agents/skills/project-skill/SKILL.md', enabled: false }],
+      });
+      const changed = new Promise<string>((resolve) => {
+        const listener = catalog.onDidChange((id) => {
+          if (id !== SKILLS_SECTION) return;
+          listener.dispose();
+          resolve(id);
+        });
+      });
+      config.fireSectionChange(SKILLS_SECTION);
+
+      expect(await changed).toBe(SKILLS_SECTION);
+      expect(catalog.catalog.getSkill('user-skill')).toBeDefined();
+      expect(catalog.catalog.getSkill('project-skill')).toBeUndefined();
+      expect(catalog.catalog.isDisabled('project-skill')).toBe(true);
+    } finally {
+      host.dispose();
+    }
+  });
+
+  it.skipIf(!DIRECTORY_LINKS)(
+    'matches configured skill paths through symlinked directories',
+    async () => {
+      const base = await realpath(await mkdtemp(join(tmpdir(), 'skill-symlink-config-')));
+      const realSkills = join(base, '.agents', 'skills');
+      const linkedSkills = join(base, 'linked-skills');
+      await mkdir(join(realSkills, 'review'), { recursive: true });
+      await writeFile(
+        join(realSkills, 'review', 'SKILL.md'),
+        '---\nname: review\ndescription: linked review\n---\n\nBody\n',
+      );
+      await symlink(realSkills, linkedSkills, 'junction');
+      const config = configStub();
+      config.setSkillsConfig({
+        config: [{ path: join(linkedSkills, 'review', 'SKILL.md'), enabled: false }],
+      });
+      const host = createScopedTestHost([
+        stubPair(IFlagService, stubFlag(true)),
+        stubPair(ISkillDiscovery, new FileSkillDiscovery(stubLog())),
+        stubPair(IBootstrapService, stubBootstrap('/home', {}, {}, '/os-home')),
+        stubPair(IConfigService, config),
+        stubPair(IPluginService, pluginStub()),
+        stubPair(ILogService, stubLog()),
+      ]);
+      const workspace = host.child('program', 'w1', [
+        stubPair(IProjectContext, workspaceContextStub(base)),
+        stubPair(IProjectDirs, workspaceDirsStub()),
+      ]);
+
+      try {
+        const catalog = workspace.accessor.get(IProjectSkillCatalog);
+        await catalog.load();
+        expect(catalog.catalog.getSkill('review')).toBeUndefined();
+        expect(catalog.catalog.isDisabled('review')).toBe(true);
+      } finally {
+        host.dispose();
+        await rm(base, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.skipIf(!DIRECTORY_LINKS)(
+    'disables skills whose directory is a symlink by either the advertised or target path',
+    async () => {
+      const base = await realpath(await mkdtemp(join(tmpdir(), 'skill-dir-symlink-')));
+      const sharedDirSkill = join(base, 'shared-dir-skill');
+      const skillsRoot = join(base, '.agents', 'skills');
+      await mkdir(sharedDirSkill, { recursive: true });
+      await mkdir(skillsRoot, { recursive: true });
+      await writeFile(
+        join(sharedDirSkill, 'SKILL.md'),
+        '---\nname: dir-skill\ndescription: dir symlink\n---\n\nBody\n',
+      );
+      await symlink(sharedDirSkill, join(skillsRoot, 'dir-skill'), 'junction');
+
+      const config = configStub();
+      const host = createScopedTestHost([
+        stubPair(IFlagService, stubFlag(true)),
+        stubPair(ISkillDiscovery, new FileSkillDiscovery(stubLog())),
+        stubPair(IBootstrapService, stubBootstrap('/home', {}, {}, '/os-home')),
+        stubPair(IConfigService, config),
+        stubPair(IPluginService, pluginStub()),
+        stubPair(ILogService, stubLog()),
+      ]);
+      const workspace = host.child('program', 'w1', [
+        stubPair(IProjectContext, workspaceContextStub(base)),
+        stubPair(IProjectDirs, workspaceDirsStub()),
+      ]);
+
+      try {
+        const catalog = workspace.accessor.get(IProjectSkillCatalog);
+        config.setSkillsConfig({
+          config: [{ path: join(skillsRoot, 'dir-skill', 'SKILL.md'), enabled: false }],
+        });
+        await catalog.load();
+        expect(catalog.catalog.getSkill('dir-skill')).toBeUndefined();
+        expect(
+          catalog.catalog.isDisabled('dir-skill', join(skillsRoot, 'dir-skill', 'SKILL.md')),
+        ).toBe(true);
+      } finally {
+        host.dispose();
+        await rm(base, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.skipIf(!FILE_LINKS)(
+    'disables skills whose SKILL.md file is a symlink by either the advertised or target path',
+    async () => {
+      const base = await realpath(await mkdtemp(join(tmpdir(), 'skill-file-symlink-')));
+      const sharedFileSkill = join(base, 'shared-file-skill.md');
+      const skillsRoot = join(base, '.agents', 'skills');
+      await mkdir(skillsRoot, { recursive: true });
+      await writeFile(
+        sharedFileSkill,
+        '---\nname: file-skill\ndescription: file symlink\n---\n\nBody\n',
+      );
+      await mkdir(join(skillsRoot, 'file-skill'));
+      await symlink(sharedFileSkill, join(skillsRoot, 'file-skill', 'SKILL.md'), 'file');
+
+      const config = configStub();
+      const host = createScopedTestHost([
+        stubPair(IFlagService, stubFlag(true)),
+        stubPair(ISkillDiscovery, new FileSkillDiscovery(stubLog())),
+        stubPair(IBootstrapService, stubBootstrap('/home', {}, {}, '/os-home')),
+        stubPair(IConfigService, config),
+        stubPair(IPluginService, pluginStub()),
+        stubPair(ILogService, stubLog()),
+      ]);
+      const workspace = host.child('program', 'w1', [
+        stubPair(IProjectContext, workspaceContextStub(base)),
+        stubPair(IProjectDirs, workspaceDirsStub()),
+      ]);
+
+      try {
+        const catalog = workspace.accessor.get(IProjectSkillCatalog);
+        config.setSkillsConfig({
+          config: [{ path: sharedFileSkill, enabled: false }],
+        });
+        await catalog.load();
+        expect(catalog.catalog.getSkill('file-skill')).toBeUndefined();
+        expect(catalog.catalog.isDisabled('file-skill', sharedFileSkill)).toBe(true);
+      } finally {
+        host.dispose();
+        await rm(base, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it('does not let a slower source-reload policy refresh overwrite a newer config change', async () => {
+    const store = new InMemorySkillDiscovery();
+    store.setUserSkills([stubSkill('review', { path: '/work/skills/review/SKILL.md' })]);
+    const ws = workspaceContextStub('/work');
+    const config = configStub();
+    config.setSkillsConfig({
+      config: [{ path: '/work/skills/review/SKILL.md', enabled: true }],
+    });
+    let gating = false;
+    let heldBatch: Array<{ path: string; resolve: (value: string) => void }> | undefined;
+    const batchStarted = deferred<void>();
+    const gatedFs = {
+      realpath: (filePath: string) => {
+        if (!gating) return Promise.resolve(filePath);
+        return new Promise<string>((resolve) => {
+          if (heldBatch === undefined) {
+            heldBatch = [];
+            batchStarted.resolve(undefined);
+          }
+          heldBatch.push({ path: filePath, resolve });
+        });
+      },
+    } as unknown as IHostFileSystem;
+    const host = createScopedTestHost([
+      stubPair(ISkillDiscovery, store),
+      stubPair(IFlagService, stubFlag(true)),
+      stubPair(IBootstrapService, stubBootstrap('/home', {}, {}, '/os-home')),
+      stubPair(IConfigService, config),
+      stubPair(IHostFileSystem, gatedFs),
+      stubPair(IPluginService, pluginStub()),
+    ]);
+    const workspace = host.child('program', 'w1', [
+      stubPair(IProjectContext, ws),
+      stubPair(IProjectDirs, workspaceDirsStub()),
+    ]);
+
+    try {
+      const catalog = workspace.accessor.get(IProjectSkillCatalog);
+      await catalog.load();
+      expect(catalog.catalog.getSkill('review')).toBeDefined();
+
+      gating = true;
+      const sourceReloaded = new Promise<void>((resolve) => {
+        const listener = catalog.onDidChange((id) => {
+          if (id !== 'user') return;
+          listener.dispose();
+          resolve();
+        });
+      });
+      store.setUserSkills([
+        stubSkill('review', { path: '/work/skills/review/SKILL.md', description: 'updated' }),
+      ]);
+      const reloadPromise = catalog.reloadSources(['user']);
+      await batchStarted.promise;
+
+      const configApplied = new Promise<void>((resolve) => {
+        const listener = catalog.onDidChange((id) => {
+          if (id !== SKILLS_SECTION) return;
+          listener.dispose();
+          resolve();
+        });
+      });
+      config.setSkillsConfig({ config: [{ name: 'review', enabled: false }] });
+      config.fireSectionChange(SKILLS_SECTION);
+
+      await new Promise<void>((resolve) => queueMicrotask(() => queueMicrotask(resolve)));
+      const batch = heldBatch ?? [];
+      heldBatch = undefined;
+      gating = false;
+      for (const pending of batch) pending.resolve(pending.path);
+
+      await Promise.all([reloadPromise, sourceReloaded, configApplied]);
+      expect(catalog.catalog.getSkill('review')).toBeUndefined();
+    } finally {
+      gating = false;
+      for (const pending of heldBatch ?? []) pending.resolve(pending.path);
+      heldBatch = undefined;
+      host.dispose();
     }
   });
 
