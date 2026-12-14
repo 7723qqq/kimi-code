@@ -3235,8 +3235,6 @@ export default {
       // utils/clipboard/clipboard-image.ts
       videoExceedsMaxSize: 'Video is {{size}} MB; maximum supported size is {{max}} MB.',
       clipboardImageReadFailed: 'Could not read the image from the clipboard: {{error}}',
-      // utils/process/fd-detect.ts
-      fdDownloadEmptyResponse: 'Failed to download fd: empty response body',
       // main.ts
       bunRuntimeRequired:
         '@moonshot-ai/kimi-code requires Bun >= 1.4.5. Install Bun: https://bun.sh',

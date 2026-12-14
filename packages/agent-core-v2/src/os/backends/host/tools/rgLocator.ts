@@ -1,8 +1,7 @@
-import { createHash } from 'node:crypto';
-import { randomUUID } from 'node:crypto';
-import { createWriteStream, existsSync } from 'node:fs';
-import { chmod, copyFile, mkdir, mkdtemp, rename, rm, stat } from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
+import { createWriteStream } from 'node:fs';
+import { copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { homedir, platform as hostPlatform, tmpdir } from 'node:os';
+import { delimiter } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
@@ -11,22 +10,41 @@ import {
   resolveKimiRegion,
   type KimiRegion,
 } from '@moonshot-ai/kimi-code-oauth';
-import { basename, join, dirname } from 'pathe';
-import { extract as extractTar } from 'tar';
-import { type Entry, fromBuffer as yauzlFromBuffer } from 'yauzl';
+import { dirname, join } from 'pathe';
 
 import { abortable } from '#/_base/utils/abort';
 import { ErrorCodes, Error2 } from '#/errors';
 import { LOCAL_ENVIRONMENT_ID, type Environment } from '#/environment/environment';
-import { getShareBinRgPath, isRemoteEnvironment, shareBinRgPath } from '#/environment/shareBinRg';
+import {
+  getShareBinRgPath,
+  isOpenHarmonyEnvironment,
+  isRemoteEnvironment,
+  shareBinRgPath,
+} from '#/environment/shareBinRg';
+
+import {
+  extractBinaryFromTarGz,
+  extractBinaryFromZip,
+  verifyBinaryArchiveChecksum,
+} from './binaryArchive';
+import {
+  markRemoteBinaryExecutable,
+  stageAndInstallBinary,
+  writeRemoteStagedBinary,
+} from './binaryInstall';
+import { hasOhosElfCodeSign, isElfBinary, selfSignOhosElf } from './ohosElfCodeSign';
 
 export { getShareBinRgPath } from '#/environment/shareBinRg';
 
 const RG_VERSION = '15.0.0';
+const OHOS_RG_VERSION = '15.1.0';
+const OHOS_RG_TARGET = 'aarch64-unknown-linux-ohos';
 const DOWNLOAD_TIMEOUT_MS = 600_000;
 const RG_ARCHIVE_SHA256: Record<string, string> = {
   'ripgrep-15.0.0-aarch64-apple-darwin.tar.gz':
     '98bb2e61e7277ba0ea72d2ae2592497fd8d2940934a16b122448d302a6637e3b',
+  'ripgrep-15.1.0-aarch64-unknown-linux-ohos.tar.gz':
+    '176387eba84133e3208c58099da3c0dbfb87c708fa47d952ffdb1553ab337569',
   'ripgrep-15.0.0-aarch64-pc-windows-msvc.zip':
     '572709c8770cb7f9385d725cb06d2bcd9537ec24d4dd17b1be1d65a876f8b591',
   'ripgrep-15.0.0-aarch64-unknown-linux-gnu.tar.gz':
@@ -98,18 +116,58 @@ export async function ensureRgPath(
   return options.signal === undefined ? resolution : abortable(resolution, options.signal);
 }
 
+const ohosRgSignings = new Map<string, Promise<RgResolution>>();
+
 async function resolveRgPath(
   probe: RgProbe,
   shareDir: string,
   options: EnsureRgPathOptions,
 ): Promise<RgResolution> {
   const existing = await findExistingRg(probe, shareDir, options.allowCachedFallback === true);
-  if (existing) return existing;
+  if (existing) return resolveExistingRg(existing, shareDir);
   throwIfAborted(options.signal);
   if (options.allowCachedFallback === true) {
     return downloadRgWithLock(probe, shareDir, options.resolveRegion);
   }
   throw new Error2(ErrorCodes.OS_FS_UNAVAILABLE, 'ripgrep (rg) is not available on PATH');
+}
+
+async function resolveExistingRg(existing: RgResolution, shareDir: string): Promise<RgResolution> {
+  const isOhosCandidate =
+    detectTarget() === OHOS_RG_TARGET &&
+    (existing.source === 'system-path' || existing.source === 'share-bin-cached');
+  if (!isOhosCandidate) return existing;
+  const bytes = await readFile(existing.path);
+  if (!isElfBinary(bytes) || hasOhosElfCodeSign(bytes)) return existing;
+  const binPath = join(shareDir, 'bin', rgBinaryName());
+  if (existing.source === 'system-path' && (await isSignedOhosElfFile(binPath))) {
+    return { path: binPath, source: 'share-bin-cached' };
+  }
+  let pending = ohosRgSignings.get(binPath);
+  if (pending === undefined) {
+    pending = (async (): Promise<RgResolution> => {
+      if (existing.source === 'system-path' && (await isSignedOhosElfFile(binPath))) {
+        return { path: binPath, source: 'share-bin-cached' };
+      }
+      await stageAndInstallBinary(join(shareDir, 'bin'), rgBinaryName(), (staged) =>
+        writeFile(staged, selfSignOhosElf(bytes)),
+      );
+      return { path: binPath, source: 'share-bin-cached' };
+    })().finally(() => {
+      ohosRgSignings.delete(binPath);
+    });
+    ohosRgSignings.set(binPath, pending);
+  }
+  return pending;
+}
+
+async function isSignedOhosElfFile(path: string): Promise<boolean> {
+  try {
+    const bytes = await readFile(path);
+    return isElfBinary(bytes) && hasOhosElfCodeSign(bytes);
+  } catch {
+    return false;
+  }
 }
 
 const remoteRgResolutions = new Map<string, Promise<RgResolution>>();
@@ -202,27 +260,17 @@ async function installRemoteRg(
     );
   }
   const binary = await downloadRgBinary(target, resolveRegion);
-  await fs.mkdir(binDir, { recursive: true });
-  const staged = `${binPath}.download-${randomUUID()}`;
-  try {
-    await fs.writeBytes(staged, binary);
-    if (typeof fs.rename === 'function') {
-      await fs.rename(staged, binPath);
-    } else {
-      await fs.writeBytes(binPath, binary);
-      await fs.remove(staged).catch(() => {});
-    }
-  } finally {
-    await fs.remove(staged).catch(() => {});
-  }
+  await writeRemoteStagedBinary(fs, binDir, binPath, binary);
   if (host.pathClass === 'win32') return;
-  const chmodRun = await probe.exec(['chmod', '755', binPath]).catch(() => ({ exitCode: -1 }));
-  if (chmodRun.exitCode !== 0) {
-    throw new Error2(
-      ErrorCodes.OS_FS_UNAVAILABLE,
-      `failed to mark ${binPath} executable on the target`,
-    );
-  }
+  await markRemoteRgExecutable(probe, binPath, host.osKind);
+}
+
+export async function markRemoteRgExecutable(
+  probe: RgProbe,
+  binPath: string,
+  osKind: string,
+): Promise<void> {
+  return markRemoteBinaryExecutable(probe, binPath, osKind);
 }
 
 export async function findExistingRg(
@@ -247,24 +295,24 @@ export async function findExistingRg(
   return undefined;
 }
 
-let downloadPromise: Promise<RgResolution> | undefined;
+const rgDownloads = new Map<string, Promise<RgResolution>>();
 async function downloadRgWithLock(
   probe: RgProbe,
   shareDir: string,
   resolveRegion: (() => KimiRegion | undefined) | undefined,
 ): Promise<RgResolution> {
-  if (downloadPromise !== undefined) return downloadPromise;
-  downloadPromise = (async () => {
-    try {
-      const existing = await findExistingRg(probe, shareDir, true);
-      if (existing) return existing;
-      const binPath = await downloadAndInstallRg(shareDir, resolveRegion);
-      return { path: binPath, source: 'share-bin-downloaded' };
-    } finally {
-      downloadPromise = undefined;
-    }
-  })();
-  return downloadPromise;
+  const existingDownload = rgDownloads.get(shareDir);
+  if (existingDownload !== undefined) return existingDownload;
+  const pending = (async (): Promise<RgResolution> => {
+    const existing = await findExistingRg(probe, shareDir, true);
+    if (existing) return resolveExistingRg(existing, shareDir);
+    const binPath = await downloadAndInstallRg(shareDir, resolveRegion);
+    return { path: binPath, source: 'share-bin-downloaded' };
+  })().finally(() => {
+    rgDownloads.delete(shareDir);
+  });
+  rgDownloads.set(shareDir, pending);
+  return pending;
 }
 
 function getVendorRgPath(_binName: string): string | undefined {
@@ -273,9 +321,8 @@ function getVendorRgPath(_binName: string): string | undefined {
 
 async function findRgOnPath(): Promise<string | undefined> {
   const pathEnv = process.env['PATH'] ?? '';
-  const sep = process.platform === 'win32' ? ';' : ':';
   const binName = rgBinaryName();
-  for (const dir of pathEnv.split(sep)) {
+  for (const dir of pathEnv.split(delimiter)) {
     if (dir === '') continue;
     const candidate = join(dir, binName);
     if (await isExecutableFile(candidate)) return candidate;
@@ -287,7 +334,7 @@ async function isExecutableFile(path: string): Promise<boolean> {
   try {
     const info = await stat(path);
     if (!info.isFile()) return false;
-    return process.platform === 'win32' || (info.mode & 0o111) !== 0;
+    return process.platform === 'win32' || hostPlatform() === 'win32' || (info.mode & 0o111) !== 0;
   } catch {
     return false;
   }
@@ -314,6 +361,7 @@ function rgTargetFor(osKind: string, osArch: string): string | undefined {
     return arch === 'x86_64' ? 'x86_64-unknown-linux-musl' : 'aarch64-unknown-linux-gnu';
   }
   if (osKind === 'Windows') return `${arch}-pc-windows-msvc`;
+  if (osKind === 'openharmony') return arch === 'aarch64' ? OHOS_RG_TARGET : undefined;
   return undefined;
 }
 
@@ -322,15 +370,18 @@ interface RgArchive {
   readonly expectedSha256: string;
   readonly url: string;
   readonly isWindows: boolean;
+  readonly extractedBinaryPath: string;
 }
 
 function rgArchiveForTarget(
   target: string,
   resolveRegion: (() => KimiRegion | undefined) | undefined,
 ): RgArchive {
+  const isOhos = target === OHOS_RG_TARGET;
   const isWindows = target.includes('windows');
   const archiveExt = isWindows ? 'zip' : 'tar.gz';
-  const archiveName = `ripgrep-${RG_VERSION}-${target}.${archiveExt}`;
+  const version = isOhos ? OHOS_RG_VERSION : RG_VERSION;
+  const archiveName = `ripgrep-${version}-${target}.${archiveExt}`;
   const expectedSha256 = RG_ARCHIVE_SHA256[archiveName];
   if (expectedSha256 === undefined) {
     throw new Error2(
@@ -339,7 +390,10 @@ function rgArchiveForTarget(
       { details: { archiveName } },
     );
   }
-  return { archiveName, expectedSha256, url: `${rgBaseUrl(resolveRegion)}/${archiveName}`, isWindows };
+  const binName = isWindows ? 'rg.exe' : 'rg';
+  const extractedBinaryPath = join(`ripgrep-${version}-${target}`, binName);
+  const url = `${rgBaseUrl(resolveRegion)}/${archiveName}`;
+  return { archiveName, expectedSha256, url, isWindows, extractedBinaryPath };
 }
 
 async function fetchRgArchive(archive: RgArchive, archivePath: string): Promise<void> {
@@ -365,31 +419,22 @@ async function fetchRgArchive(archive: RgArchive, archivePath: string): Promise<
   await verifyArchiveChecksum(archivePath, archive.archiveName, archive.expectedSha256);
 }
 
-async function extractRgArchive(archive: RgArchive, target: string, archivePath: string, tmp: string): Promise<string> {
+async function extractRgArchive(archive: RgArchive, archivePath: string, tmp: string): Promise<string> {
   const binName = archive.isWindows ? 'rg.exe' : 'rg';
   if (archive.isWindows) {
     const destination = join(tmp, binName);
     await extractRgFromZip(archivePath, destination);
     return destination;
   }
-  const extractDir = join(tmp, 'extract');
-  await mkdir(extractDir, { recursive: true });
-  await extractTar({
-    file: archivePath,
-    cwd: extractDir,
-    gzip: true,
-    filter: (entryPath: string) => entryPath.endsWith(`/${binName}`),
-  });
-  const extracted = join(extractDir, `ripgrep-${RG_VERSION}-${target}`, binName);
-  if (!existsSync(extracted)) {
-    throw new Error2(
-      ErrorCodes.OS_FS_UNAVAILABLE,
-      `Ripgrep archive did not contain expected binary at ${extracted}. ` +
-        'CDN content may have changed.',
-      { details: { path: extracted } },
-    );
-  }
-  return extracted;
+  return extractRgFromTarGz(archivePath, archive.extractedBinaryPath, join(tmp, 'extract'));
+}
+
+export async function extractRgFromTarGz(
+  archivePath: string,
+  relativeBinaryPath: string,
+  extractDir: string,
+): Promise<string> {
+  return extractBinaryFromTarGz(archivePath, relativeBinaryPath, extractDir, 'Ripgrep');
 }
 
 async function downloadAndInstallRg(
@@ -414,19 +459,17 @@ async function downloadAndInstallRg(
   try {
     const archivePath = join(tmp, archive.archiveName);
     await fetchRgArchive(archive, archivePath);
-    const extracted = await extractRgArchive(archive, target, archivePath, tmp);
+    const extracted = await extractRgArchive(archive, archivePath, tmp);
     if (archive.isWindows) {
       await copyFile(extracted, destination);
     } else {
-      const installDir = await mkdtemp(join(binDir, '.rg-install-'));
-      const staged = join(installDir, rgBinaryName());
-      try {
-        await copyFile(extracted, staged);
-        await chmod(staged, 0o755);
-        await rename(staged, destination);
-      } finally {
-        await rm(installDir, { recursive: true, force: true });
-      }
+      await stageAndInstallBinary(binDir, rgBinaryName(), async (staged) => {
+        if (target === OHOS_RG_TARGET) {
+          await writeFile(staged, selfSignOhosElf(await readFile(extracted)));
+        } else {
+          await copyFile(extracted, staged);
+        }
+      });
     }
     return destination;
   } finally {
@@ -443,8 +486,9 @@ async function downloadRgBinary(
   try {
     const archivePath = join(tmp, archive.archiveName);
     await fetchRgArchive(archive, archivePath);
-    const extracted = await extractRgArchive(archive, target, archivePath, tmp);
-    return await Bun.file(extracted).bytes();
+    const extracted = await extractRgArchive(archive, archivePath, tmp);
+    const bytes = await readFile(extracted);
+    return target === OHOS_RG_TARGET ? selfSignOhosElf(bytes) : bytes;
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }
@@ -455,114 +499,40 @@ export async function verifyArchiveChecksum(
   archiveName: string,
   expectedSha256: string,
 ): Promise<void> {
-  const archive = await Bun.file(archivePath).arrayBuffer();
-  const actualSha256 = createHash('sha256').update(new Uint8Array(archive)).digest('hex');
-  if (actualSha256 !== expectedSha256) {
-    throw new Error2(
-      ErrorCodes.OS_FS_UNAVAILABLE,
-      `Ripgrep archive checksum mismatch for ${archiveName}: expected ${expectedSha256}, ` +
-        `got ${actualSha256}. CDN content may have changed.`,
-      { details: { archiveName, expectedSha256, actualSha256 } },
-    );
-  }
+  return verifyBinaryArchiveChecksum(archivePath, archiveName, expectedSha256, 'Ripgrep');
 }
 
 export async function extractRgFromZip(archivePath: string, destination: string): Promise<void> {
-  const buf = Buffer.from(await Bun.file(archivePath).bytes());
-  const binName = 'rg.exe';
-  await new Promise<void>((resolve, reject) => {
-    yauzlFromBuffer(buf, { lazyEntries: true }, (openErr, zipfile) => {
-      if (openErr !== null || zipfile === undefined) {
-        reject(
-          new Error2(
-            ErrorCodes.OS_FS_UNAVAILABLE,
-            `Failed to open ripgrep archive: ${openErr?.message ?? 'unknown error'}`,
-            { cause: openErr ?? undefined },
-          ),
-        );
-        return;
-      }
-      let found = false;
-      const onEntry = (entry: Entry): void => {
-        if (basename(entry.fileName) !== binName) {
-          zipfile.readEntry();
-          return;
-        }
-        found = true;
-        zipfile.openReadStream(entry, (streamErr, stream) => {
-          if (streamErr !== null) {
-            reject(
-              new Error2(
-                ErrorCodes.OS_FS_UNAVAILABLE,
-                `Failed to read ${entry.fileName} from archive: ${streamErr.message}`,
-                { cause: streamErr },
-              ),
-            );
-            zipfile.close();
-            return;
-          }
-          const staging = `${destination}.partial-${String(process.pid)}-${String(Date.now())}`;
-          const out = createWriteStream(staging);
-          void (async () => {
-            try {
-              await pipeline(stream, out);
-              await chmod(staging, 0o755);
-              const destInfo = await stat(destination).catch(() => undefined);
-              if (destInfo?.isFile() === true) await chmod(destination, 0o644).catch(() => null);
-              await rename(staging, destination);
-              zipfile.close();
-              resolve();
-            } catch (error) {
-              await rm(staging, { force: true }).catch(() => null);
-              zipfile.close();
-              reject(
-                new Error2(
-                  ErrorCodes.OS_FS_UNAVAILABLE,
-                  error instanceof Error ? error.message : String(error),
-                  { cause: error },
-                ),
-              );
-            }
-          })();
-        });
-      };
-      zipfile.on('entry', onEntry);
-      zipfile.on('end', () => {
-        if (!found) {
-          reject(
-            new Error2(
-              ErrorCodes.OS_FS_UNAVAILABLE,
-              `Ripgrep archive did not contain expected binary '${binName}'. ` +
-                'CDN content may have changed.',
-              { details: { binary: binName } },
-            ),
-          );
-        }
-      });
-      zipfile.on('error', (err: Error) => {
-        reject(err);
-      });
-      zipfile.readEntry();
-    });
-  });
+  return extractBinaryFromZip(archivePath, 'rg.exe', destination, 'Ripgrep');
 }
 
 export function rgUnavailableMessage(cause: unknown, environment?: Environment): string {
   const detail =
     cause instanceof Error ? cause.message : typeof cause === 'string' ? cause : 'unknown error';
+  const isOhos = isOpenHarmonyEnvironment(environment);
+  const fixOptions = isOhos
+    ? '  OpenHarmony: install the HNP package or download rg from https://atomgit.com/OpenHarmonyPCDeveloper/ohos-ripgrep'
+    : `  macOS:   brew install ripgrep\n` +
+      `  Ubuntu:  sudo apt-get install ripgrep\n` +
+      `  Other:   https://github.com/BurntSushi/ripgrep#installation`;
+  const fallback = isOhos
+    ? 'Alternatively, drop an OpenHarmony rg binary'
+    : 'Alternatively, drop a static rg binary';
+  const selfSignNote = isOhos ? ' (unsigned binaries are self-signed automatically)' : '';
   if (isRemoteEnvironment(environment)) {
     const shareBin = shareBinRgPath(environment);
+    const remoteFallback = isOhos
+      ? `Alternatively, drop a signed OpenHarmony rg binary at ${shareBin} on the target (unsigned binaries are only self-signed locally)`
+      : `Alternatively, drop a static rg binary at ${shareBin} on the target`;
     return (
       `ripgrep (rg) is not available on environment "${environment.identity.environmentId}" and the automatic bootstrap failed.\n` +
       `\n` +
       `Error: ${detail}\n` +
       `\n` +
       `Fix options (install on the target):\n` +
-      `  macOS:   brew install ripgrep\n` +
-      `  Ubuntu:  sudo apt-get install ripgrep\n` +
-      `  Other:   https://github.com/BurntSushi/ripgrep#installation\n` +
+      `${fixOptions}\n` +
       `\n` +
-      `Alternatively, drop a static rg binary at ${shareBin} on the target`
+      remoteFallback
     );
   }
   const shareBin = getShareBinRgPath();
@@ -572,10 +542,8 @@ export function rgUnavailableMessage(cause: unknown, environment?: Environment):
     `Error: ${detail}\n` +
     `\n` +
     `Fix options:\n` +
-    `  macOS:   brew install ripgrep\n` +
-    `  Ubuntu:  sudo apt-get install ripgrep\n` +
-    `  Other:   https://github.com/BurntSushi/ripgrep#installation\n` +
+    `${fixOptions}\n` +
     `\n` +
-    `Alternatively, drop a static rg binary at ${shareBin}`
+    `${fallback} at ${shareBin}${selfSignNote}`
   );
 }

@@ -1,9 +1,13 @@
-import { afterEach, beforeEach, describe, expect, it, jest, spyOn } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, jest, mock, spyOn } from 'bun:test';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { win32 as win32Path } from 'node:path';
+import { dirname } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 
 import { isAbsolute, join, resolve } from 'pathe';
 import { relative } from 'pathe';
+import { create as createTar } from 'tar';
 
 import {
   ScopeActivation,
@@ -19,6 +23,8 @@ import { EnvironmentError } from '#/environment/environmentRegistry';
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import { ErrorCodes, Error2 } from '#/errors';
 import { walkDirectoryTree } from '#/os/backends/host/hostFsService';
+import * as binaryArchive from '#/os/backends/host/tools/binaryArchive';
+import { hasOhosElfCodeSign } from '#/os/backends/host/tools/ohosElfCodeSign';
 import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import { type HostDirEntry, IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { HostFsError } from '#/os/interface/hostFsErrors';
@@ -30,7 +36,8 @@ import { WorkspaceFsService } from '#/project/projectFs/fsService';
 import { IProjectGitService } from '#/project/projectGit/projectGit';
 import { WorkspaceGitService } from '#/project/projectGit/projectGitService';
 
-import { advanceTimersByTimeAsync } from '../../helpers/waitFor';
+import { advanceTimersByTimeAsync, waitForAssertion } from '../../helpers/waitFor';
+import { asGlobalFetch } from '../../helpers/stubs';
 
 const WORK_DIR = '/repo';
 
@@ -415,10 +422,14 @@ beforeEach(() => {
 });
 
 let host: ReturnType<typeof createScopedTestHost> | undefined;
+const savedGlobalFetch = globalThis.fetch;
 
 afterEach(() => {
+  jest.useRealTimers();
+  globalThis.fetch = savedGlobalFetch;
   host?.dispose();
   host = undefined;
+  mock.restore();
 });
 
 function defaultGitStub(): IGitService {
@@ -510,12 +521,19 @@ function makeRemoteSession(
   environmentId = 'ssh-dev',
   homeDir = '/home/target',
   hostFs?: IHostFileSystem,
+  target: {
+    readonly osKind?: string;
+    readonly osArch?: string;
+    readonly fs?: IHostFileSystem;
+    readonly runner?: IHostProcessService;
+  } = {},
 ): IProjectFsService {
   const environment = new FakeEnvironment(
     { environmentId, generation: 'test' },
-    { capabilities: ['process'], host: { homeDir } },
+    { capabilities: ['process'], host: { homeDir, osKind: target.osKind, osArch: target.osArch } },
   );
-  Object.defineProperty(environment, 'process', { value: fakeRunner(handler) });
+  Object.defineProperty(environment, 'process', { value: target.runner ?? fakeRunner(handler) });
+  if (target.fs !== undefined) Object.defineProperty(environment, 'fs', { value: target.fs });
   const resolver = resolverFor(environment);
   const service = new WorkspaceFsService(
     IWorkspaceContext(),
@@ -532,6 +550,52 @@ function makeRemoteSession(
     writable: true,
   });
   return service;
+}
+
+async function buildUnsignedOhosFdArchive(fixtureDir: string): Promise<Buffer> {
+  const shstr = Buffer.from('\0.text\0.shstrtab\0', 'utf8');
+  const payload = Buffer.from('ohos fd fixture');
+  const shstrOffset = 64 + payload.length;
+  const shoff = shstrOffset + shstr.length;
+  const elf = Buffer.alloc(shoff + 3 * 64);
+  elf.writeUInt32LE(0x464c457f, 0);
+  elf.writeUInt8(2, 4);
+  elf.writeUInt8(1, 5);
+  elf.writeBigUInt64LE(BigInt(shoff), 40);
+  elf.writeUInt16LE(64, 58);
+  elf.writeUInt16LE(3, 60);
+  elf.writeUInt16LE(2, 62);
+  payload.copy(elf, 64);
+  shstr.copy(elf, shstrOffset);
+  elf.writeUInt32LE(7, shoff + 128);
+  elf.writeUInt32LE(3, shoff + 132);
+  elf.writeBigUInt64LE(BigInt(shstrOffset), shoff + 152);
+  elf.writeBigUInt64LE(BigInt(shstr.length), shoff + 160);
+  const packageDir = 'fd-v10.4.2-aarch64-unknown-linux-ohos';
+  const binFile = join(fixtureDir, packageDir, 'fd');
+  mkdirSync(dirname(binFile), { recursive: true });
+  writeFileSync(binFile, elf, { mode: 0o755 });
+  const chunks: Buffer[] = [];
+  for await (const chunk of createTar({ gzip: true, cwd: fixtureDir, portable: true }, [
+    packageDir,
+  ])) {
+    chunks.push(Buffer.from(chunk));
+  }
+  return Buffer.concat(chunks);
+}
+
+function archiveResponse(archive: Buffer): Response {
+  return {
+    ok: true,
+    status: 200,
+    statusText: 'OK',
+    body: new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(archive));
+        controller.close();
+      },
+    }),
+  } as unknown as Response;
 }
 
 function makeRemoteWalkSession(backend: IHostFileSystem): IProjectFsService {
@@ -1762,6 +1826,371 @@ describe('WorkspaceFsService.suggest', () => {
       show_hidden: false,
     });
     expect(withIgnored.items.map((i) => i.path)).toEqual(['src/ignored-long.ts', 'ignored.ts']);
+  });
+
+  it('does not attempt an fd download on non-OpenHarmony targets when fd is missing', async () => {
+    const fetchMock = mock();
+    globalThis.fetch = asGlobalFetch(fetchMock);
+    const fs = makeSession({ 'src/foo.ts': '' }, rgMissingHandler);
+    Object.defineProperty(fs, 'fdResolution', { value: undefined });
+
+    const result = await fs.suggest({
+      query: 'foo',
+      limit: 50,
+      follow_gitignore: true,
+      show_hidden: false,
+    });
+
+    expect(result.items.map((item) => item.path)).toEqual(['src/foo.ts']);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('bootstraps a self-signed fd on an OpenHarmony target when fd is missing', async () => {
+    const fixtureDir = mkdtempSync(join(tmpdir(), 'kimi-fs-ohos-fd-'));
+    const checksumSpy = spyOn(binaryArchive, 'verifyBinaryArchiveChecksum').mockResolvedValue();
+    try {
+      const archive = await buildUnsignedOhosFdArchive(fixtureDir);
+      const fetchMock = mock().mockResolvedValue(archiveResponse(archive));
+      globalThis.fetch = asGlobalFetch(fetchMock);
+
+      const remoteBin = '/home/target/.kimi-code/bin/fd';
+      let installed = false;
+      let fdSearches = 0;
+      const writeBytes = mock(async (_path: string, _data: Uint8Array) => {});
+      const remoteFs = {
+        mkdir: mock(async () => {}),
+        writeBytes,
+        rename: mock(async () => {
+          installed = true;
+        }),
+        remove: mock(async () => {}),
+      } as unknown as IHostFileSystem;
+      const fs = makeRemoteSession(
+        { 'src/ohos-app.ts': '' },
+        (args) => {
+          if (args[0] === '/system/bin/chmod') return { stdout: '', exitCode: 0 };
+          if (installed && args[0] === remoteBin && args[1] === '--version') {
+            return { stdout: 'fd 10.4.2', exitCode: 0 };
+          }
+          if (installed && args[0] === remoteBin) {
+            fdSearches += 1;
+            return { stdout: 'src/ohos-app.ts\n', exitCode: 0 };
+          }
+          return { stdout: '', exitCode: 1 };
+        },
+        [],
+        'ssh-ohos',
+        '/home/target',
+        undefined,
+        { osKind: 'openharmony', osArch: 'arm64', fs: remoteFs },
+      );
+      Object.defineProperty(fs, 'fdResolution', { value: undefined });
+      const request = { query: 'ohos', limit: 20, follow_gitignore: false, show_hidden: false };
+
+      const result = await fs.suggest(request);
+
+      expect(result.items.map((item) => item.path)).toEqual(['src/ohos-app.ts']);
+      expect(fdSearches).toBe(0);
+      await waitForAssertion(() => {
+        expect(Reflect.get(fs, 'fdResolution')).not.toBeUndefined();
+      });
+      const bootstrapped = await fs.suggest(request);
+      expect(bootstrapped.items.map((item) => item.path)).toEqual(['src/ohos-app.ts']);
+      expect(fdSearches).toBeGreaterThan(0);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringMatching(
+          /^https:\/\/code\.kimi\.(?:com|ai)\/kimi-code\/fd\/fd-v10\.4\.2-aarch64-unknown-linux-ohos\.tar\.gz$/,
+        ),
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      );
+      const written = (writeBytes.mock.calls[0] as unknown as [string, Uint8Array])[1];
+      expect(hasOhosElfCodeSign(written)).toBe(true);
+    } finally {
+      checksumSpy.mockRestore();
+      rmSync(fixtureDir, { recursive: true, force: true });
+    }
+  });
+
+  it('bootstraps a self-signed fd for a local OpenHarmony environment', async () => {
+    const fixtureDir = mkdtempSync(join(tmpdir(), 'kimi-fs-local-ohos-fd-'));
+    const shareDir = join(fixtureDir, 'home');
+    const installedFd = join(shareDir, 'bin', 'fd');
+    const savedHome = process.env['KIMI_CODE_HOME'];
+    const savedPlatform = process.platform;
+    const savedArch = process.arch;
+    process.env['KIMI_CODE_HOME'] = shareDir;
+    Object.defineProperty(process, 'platform', { value: 'openharmony' });
+    Object.defineProperty(process, 'arch', { value: 'arm64' });
+    const checksumSpy = spyOn(binaryArchive, 'verifyBinaryArchiveChecksum').mockResolvedValue();
+    try {
+      const archive = await buildUnsignedOhosFdArchive(fixtureDir);
+      const fetchMock = mock().mockResolvedValue(archiveResponse(archive));
+      globalThis.fetch = asGlobalFetch(fetchMock);
+
+      const environment = new FakeEnvironment(
+        { environmentId: 'local', generation: 'local-ohos' },
+        {
+          capabilities: ['process'],
+          host: { osKind: 'openharmony', osArch: 'arm64', homeDir: shareDir },
+        },
+      );
+      let fdSearches = 0;
+      const runner = fakeRunner((args) => {
+        if (!existsSync(installedFd)) return { stdout: '', exitCode: 1 };
+        if (!hasOhosElfCodeSign(readFileSync(installedFd))) return { stdout: '', exitCode: 126 };
+        if (args[0] === installedFd && args[1] === '--version') {
+          return { stdout: 'fd 10.4.2', exitCode: 0 };
+        }
+        if (args[0] === installedFd) {
+          fdSearches += 1;
+          return { stdout: 'src/local-ohos.ts\n', exitCode: 0 };
+        }
+        return { stdout: '', exitCode: 1 };
+      });
+      Object.defineProperty(environment, 'process', { value: runner });
+      host = createScopedTestHost([]);
+      host.app.instantiation.provide(IEnvironmentService, resolverFor(environment));
+      const workspace = host.child('program', 'w1', [
+        stubPair(IProjectContext, IWorkspaceContext()),
+        stubPair(IProjectDirs, IWorkspaceDirs()),
+        stubPair(IHostFileSystem, fakeFs({ 'src/local-ohos.ts': '' })),
+        stubPair(IHostProcessService, runner),
+        stubPair(ITelemetryService, telemetryStub([])),
+        stubPair(IProjectGitService, workspaceGitStub(defaultGitStub())),
+      ]);
+      const fs = workspace.accessor.get(IProjectFsService);
+      const request = { query: 'local-ohos', limit: 20, follow_gitignore: false, show_hidden: false };
+
+      const result = await fs.suggest(request);
+
+      expect(result.items.map((item) => item.path)).toEqual(['src/local-ohos.ts']);
+      expect(fdSearches).toBe(0);
+      await waitForAssertion(() => {
+        expect(Reflect.get(fs, 'fdResolution')).not.toBeUndefined();
+      });
+      const bootstrapped = await fs.suggest(request);
+      expect(bootstrapped.items.map((item) => item.path)).toEqual(['src/local-ohos.ts']);
+      expect(fdSearches).toBeGreaterThan(0);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(hasOhosElfCodeSign(readFileSync(installedFd))).toBe(true);
+    } finally {
+      checksumSpy.mockRestore();
+      if (savedHome === undefined) delete process.env['KIMI_CODE_HOME'];
+      else process.env['KIMI_CODE_HOME'] = savedHome;
+      Object.defineProperty(process, 'platform', { value: savedPlatform });
+      Object.defineProperty(process, 'arch', { value: savedArch });
+      rmSync(fixtureDir, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps an in-flight OpenHarmony fd bootstrap alive across keystroke cancellations', async () => {
+    const fixtureDir = mkdtempSync(join(tmpdir(), 'kimi-fs-ohos-fd-abort-'));
+    const checksumSpy = spyOn(binaryArchive, 'verifyBinaryArchiveChecksum').mockResolvedValue();
+    try {
+      const archive = await buildUnsignedOhosFdArchive(fixtureDir);
+      let releaseArchive!: (response: Response) => void;
+      const archiveReady = new Promise<Response>((resolvePromise) => {
+        releaseArchive = resolvePromise;
+      });
+      let markDownloadStarted!: () => void;
+      const downloadStarted = new Promise<void>((resolvePromise) => {
+        markDownloadStarted = resolvePromise;
+      });
+      const fetchMock = mock(async () => {
+        markDownloadStarted();
+        return archiveReady;
+      });
+      globalThis.fetch = asGlobalFetch(fetchMock);
+
+      const remoteBin = '/home/target/.kimi-code/bin/fd';
+      let installed = false;
+      let chmodCalls = 0;
+      let versionProbes = 0;
+      const runner: IHostProcessService = {
+        _serviceBrand: undefined,
+        spawn: async (command, args) => {
+          const full = [command, ...(args ?? [])];
+          if (full[1] === '--version') versionProbes += 1;
+          if (full[0] === 'fd' && full[1] === '--version' && versionProbes === 1) {
+            const stdout = new Readable({ read() {} });
+            let resolveExit!: (code: number) => void;
+            const exited = new Promise<number>((resolvePromise) => {
+              resolveExit = resolvePromise;
+            });
+            return {
+              _serviceBrand: undefined,
+              stdin: new Writable({
+                write(_c, _e, cb) {
+                  cb();
+                },
+              }),
+              stdout,
+              stderr: Readable.from(['']),
+              pid: 1,
+              exitCode: null,
+              wait: () => exited,
+              kill: () => {
+                stdout.push(null);
+                resolveExit(-1);
+                return Promise.resolve();
+              },
+              dispose: () => undefined,
+            };
+          }
+          let exitCode = 1;
+          let stdout = '';
+          if (full[0] === '/system/bin/chmod' && full[2] === remoteBin) {
+            chmodCalls += 1;
+            exitCode = 0;
+          } else if (installed && full[0] === remoteBin && full[1] === '--version') {
+            exitCode = 0;
+            stdout = 'fd 10.4.2';
+          } else if (installed && full[0] === remoteBin) {
+            exitCode = 0;
+            stdout = 'src/ohos-app.ts\n';
+          } else if (full[0] === 'rg' && full[1] === '--version') {
+            exitCode = 0;
+            stdout = 'ripgrep 15.1.0';
+          } else if (full[0] === 'rg' && full.includes('--files')) {
+            exitCode = 0;
+            stdout = 'src/ohos-from-rg.ts\n';
+          }
+          return fakeProcess(stdout, '', exitCode);
+        },
+      };
+      const remoteFs = {
+        mkdir: mock(async () => {}),
+        writeBytes: mock(async (_path: string, _data: Uint8Array) => {}),
+        rename: mock(async () => {
+          installed = true;
+        }),
+        remove: mock(async () => {}),
+      } as unknown as IHostFileSystem;
+      const fs = makeRemoteSession({}, rgMissingHandler, [], 'ssh-ohos', '/home/target', undefined, {
+        osKind: 'openharmony',
+        osArch: 'arm64',
+        fs: remoteFs,
+        runner,
+      });
+      Object.defineProperty(fs, 'fdResolution', { value: undefined });
+      const request = { query: 'ohos', limit: 20, follow_gitignore: false, show_hidden: false };
+
+      const collectFinal = async (signal?: AbortSignal) => {
+        for await (const event of fs.suggestStream!(request, signal)) {
+          if (event.phase === 'final') return event.response;
+        }
+        throw new Error('missing final suggest event');
+      };
+      const firstController = new AbortController();
+      const first = collectFinal(firstController.signal);
+      const second = collectFinal();
+      await downloadStarted;
+      const probesBeforeDownloadFinished = versionProbes;
+      const third = collectFinal();
+      firstController.abort();
+      await expect(first).rejects.toMatchObject({ name: 'AbortError' });
+
+      const [secondResult, thirdResult] = await Promise.all([second, third]);
+      expect(secondResult.items.map((item) => item.path)).toEqual(['src/ohos-from-rg.ts']);
+      expect(thirdResult.items.map((item) => item.path)).toEqual(['src/ohos-from-rg.ts']);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      releaseArchive(archiveResponse(archive));
+      await waitForAssertion(() => {
+        expect(Reflect.get(fs, 'fdResolution')).not.toBeUndefined();
+      });
+      const bootstrapped = await collectFinal();
+      expect(bootstrapped.items.map((item) => item.path)).toEqual(['src/ohos-app.ts']);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(chmodCalls).toBe(1);
+      expect(versionProbes).toBe(probesBeforeDownloadFinished + 1);
+    } finally {
+      checksumSpy.mockRestore();
+      rmSync(fixtureDir, { recursive: true, force: true });
+    }
+  });
+
+  it('serves rg fallback while an OpenHarmony fd download outlives the suggest deadline', async () => {
+    jest.useFakeTimers();
+    const fixtureDir = mkdtempSync(join(tmpdir(), 'kimi-fs-ohos-fd-deadline-'));
+    const checksumSpy = spyOn(binaryArchive, 'verifyBinaryArchiveChecksum').mockResolvedValue();
+    try {
+      const archive = await buildUnsignedOhosFdArchive(fixtureDir);
+      let releaseArchive!: (response: Response) => void;
+      const archiveReady = new Promise<Response>((resolvePromise) => {
+        releaseArchive = resolvePromise;
+      });
+      let markDownloadStarted!: () => void;
+      const downloadStarted = new Promise<void>((resolvePromise) => {
+        markDownloadStarted = resolvePromise;
+      });
+      const fetchMock = mock(async () => {
+        markDownloadStarted();
+        return archiveReady;
+      });
+      globalThis.fetch = asGlobalFetch(fetchMock);
+
+      const remoteBin = '/home/target/.kimi-code/bin/fd';
+      let installed = false;
+      const runner = fakeRunner((args) => {
+        if (args[0] === 'chmod' || args[0] === '/system/bin/chmod') return { stdout: '', exitCode: 0 };
+        if (installed && args[0] === remoteBin && args[1] === '--version') {
+          return { stdout: 'fd 10.4.2', exitCode: 0 };
+        }
+        if (installed && args[0] === remoteBin) return { stdout: 'src/from-fd.ts\n', exitCode: 0 };
+        if (args[0] === 'rg' && args[1] === '--version') return { stdout: 'ripgrep 15.1.0', exitCode: 0 };
+        if (args[0] === 'rg' && args.includes('--files')) return { stdout: 'src/from-rg.ts\n', exitCode: 0 };
+        return { stdout: '', exitCode: 1 };
+      });
+      const remoteFs = {
+        mkdir: mock(async () => {}),
+        writeBytes: mock(async (_path: string, _data: Uint8Array) => {}),
+        rename: mock(async () => {
+          installed = true;
+        }),
+        remove: mock(async () => {}),
+      } as unknown as IHostFileSystem;
+      const fs = makeRemoteSession({}, rgMissingHandler, [], 'ssh-ohos-deadline', '/home/target', undefined, {
+        osKind: 'openharmony',
+        osArch: 'arm64',
+        fs: remoteFs,
+        runner,
+      });
+      Object.defineProperty(fs, 'fdResolution', { value: undefined });
+      const request = { query: 'from', limit: 20, follow_gitignore: false, show_hidden: false };
+      const collectFinal = async () => {
+        for await (const event of fs.suggestStream!(request)) {
+          if (event.phase === 'final') return event.response;
+        }
+        throw new Error('missing final suggest event');
+      };
+
+      const suggestPending = fs.suggest(request);
+      const streamPending = collectFinal();
+      await downloadStarted;
+      const [suggestResult, streamResult] = await Promise.all([suggestPending, streamPending]);
+      await advanceTimersByTimeAsync((ms) => {
+        jest.advanceTimersByTime(ms);
+      }, 15_000);
+      jest.useRealTimers();
+
+      expect(suggestResult.items.map((item) => item.path)).toEqual(['src/from-rg.ts']);
+      expect(streamResult.items.map((item) => item.path)).toEqual(['src/from-rg.ts']);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      releaseArchive(archiveResponse(archive));
+      await waitForAssertion(() => {
+        expect(Reflect.get(fs, 'fdResolution')).not.toBeUndefined();
+      });
+      const afterDownload = await fs.suggest(request);
+      expect(afterDownload.items.map((item) => item.path)).toEqual(['src/from-fd.ts']);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+      checksumSpy.mockRestore();
+      rmSync(fixtureDir, { recursive: true, force: true });
+    }
   });
 
   it('hides dot entries in the fallback walk unless show_hidden is set', async () => {

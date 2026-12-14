@@ -3091,8 +3091,6 @@ export default {
       // utils/clipboard/clipboard-image.ts
       videoExceedsMaxSize: '视频为 {{size}} MB，超出支持的最大大小 {{max}} MB。',
       clipboardImageReadFailed: '无法从剪切板读取图片：{{error}}',
-      // utils/process/fd-detect.ts
-      fdDownloadEmptyResponse: '下载 fd 失败：响应体为空',
       // main.ts
       bunRuntimeRequired: '@moonshot-ai/kimi-code 需要 Bun >= 1.4.5。请前往 https://bun.sh 安装',
     },
