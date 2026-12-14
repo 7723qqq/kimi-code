@@ -25,6 +25,7 @@ export interface LlmGenerateControl {
   readonly signal: AbortSignal;
   readonly onEvent?: (event: LlmGenerateEvent) => void;
   readonly onToolCallEnd?: (index?: number | string) => void;
+  readonly onEncoded?: (request: unknown) => void;
 }
 
 function moduleOf(request: LlmRequest): LlmModule {
@@ -227,6 +228,7 @@ export async function generate(
     log.info({ ...failure }, 'llm encode failed');
     return failure;
   }
+  control.onEncoded?.(encodedRequest);
   let streamStarted = false;
   let sink: EventSink | undefined;
   const attempt = new AbortController();

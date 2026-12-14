@@ -39,6 +39,15 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for more.
      core idea and a diagram of the resulting structure, then the key decisions and where to start reading.
      Pair diagrams and tables with sentences that explain why. -->
 
+## Scope and Module Evidence
+
+<!-- Required for ports, migrations, path replacements, or work that discovers a missing dependency.
+     Start with the agreed scope (issue, spec, or exact upstream revision) and follow
+     CONVENTIONS.md → Scope and module completeness. One row per obligation:
+     | Original obligation | Live owner and production wiring / consumers | Verification | Status / approval |
+     Name unimplemented or unverified obligations. For a deviation, link its exact approval;
+     neither a previous exception nor an allowlist entry counts. Otherwise write N/A with the reason. -->
+
 ## Behavior Changes and Affected Users
 
 <!-- List every observable behavior this PR changes, one row each, including behavior you

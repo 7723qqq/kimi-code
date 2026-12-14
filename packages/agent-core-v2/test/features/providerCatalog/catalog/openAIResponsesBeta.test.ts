@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 
+import { openAIResponsesToolOutputRecovery } from '@moonshot-ai/core/llm/builtin/protocol/openai-responses/index';
+import { kimiResponsesRequester } from '@moonshot-ai/core/llm/builtin/provider/index';
 import { contentsOf } from '@moonshot-ai/core/llm/requester';
 import { coreProviderRequesters } from '#/features/providerCatalog/catalog/provider/provider-definition';
 import { ProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
@@ -62,12 +64,15 @@ describe('OpenAI Responses beta requester routing', () => {
     },
   );
 
-  it('does not replace provider-specific Responses requesters', () => {
-    const route = routeFor(model('kimi'), coreProviderRequesters, true);
+  it('keeps the Kimi Responses requester and its tool-output recovery', () => {
+    const kimiModel = model('kimi');
+    const route = routeFor(kimiModel, coreProviderRequesters, true);
+    const requester = new ProviderCatalogService().createRequester(kimiModel);
 
     expect(route.providerId).toBe('openai-responses');
-    expect(route.requester).not.toBe(coreProviderRequesters.openAIResponsesBeta);
+    expect(route.requester).toBe(kimiResponsesRequester);
     expect(route.options).not.toHaveProperty('beta');
+    expect(contentsOf(requester).policy?.recoveries).toContain(openAIResponsesToolOutputRecovery);
   });
 
   it('does not enable the Responses beta route for Bedrock', () => {

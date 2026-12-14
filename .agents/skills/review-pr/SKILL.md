@@ -116,6 +116,7 @@ disable-model-invocation: true
 | Root Cause | 根本原因 |
 | Tests | 测试 |
 | Code Changes | 代码变更 |
+| Scope and Module Evidence | 范围与模块证据 |
 | Behavior Changes and Affected Users | 行为变化与受影响人群 |
 | How This Was Verified | 怎么验证的 |
 | Checklist | 检查清单 |
@@ -151,6 +152,12 @@ disable-model-invocation: true
 - 可视化大纲（diff 块、调用树、文件树）是否准确、有帮助？
 - 方案是否合理？有没有更简单的替代？
 - 有没有作者漏掉的边界情况？
+
+### 范围与模块证据
+
+- 先从批准的原始 issue、spec 或上游 revision 独立列出义务，再对照作者的表和 diff；即使写了 `N/A`，也从实际改动判断是否适用。
+- 顺着生产入口查注册、调用方、生命周期及失败/兼容路径，核实测试真正走这条路径。只有符号、文件路径或通过一条无关探针，不算等价。阻塞把缺项、静默降级或未经验证的接线当作完成；独立且已批准的批次可以合入，但不得替未完成的依赖结案。
+- 对漏搬、扩边界或放宽门禁，核对当前改动的维护者明确批准和精确范围；同一文件过往的豁免不授权新的行为。不得用台账 verdict 或 CI 绿替代这轮检查。
 
 ### 行为变化与受影响人群
 

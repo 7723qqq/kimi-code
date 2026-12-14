@@ -3,15 +3,22 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 import {
-  applyProbeOutcome,
+  assertLedgerClosure,
+  closureRowsToCheck,
   collectReleaseCoverage,
+  commitFilesForClosure,
   ensureReleaseTags,
+  hasMappedEvidence,
   isExecutableProbe,
+  isPortVerdict,
   LEDGER_VERDICTS,
   listCommitFiles,
+  listIndexFiles,
   listReleaseOnlyCommits,
+  listTreeFiles,
   loadForkState,
   mergeReleaseTags,
+  parseTsvLedger,
   readTsvLedger,
   releasePrOf,
   releaseRowFromCommit,
@@ -57,6 +64,57 @@ function git(args) {
 
 function today() {
   return new Date().toISOString().slice(0, 10);
+}
+
+function checkClosure(row, currentFiles, fetchMissing = false) {
+  assertLedgerClosure(row, () => commitFilesForClosure(ROOT, row.sha, fetchMissing), currentFiles);
+}
+
+function checkChangedClosures(base, fetchMissing) {
+  const resolvedBase = git(['rev-parse', '--verify', '--end-of-options', `${base}^{commit}`]).trim();
+  const files = listTreeFiles(ROOT);
+  let checked = 0;
+  let failures = 0;
+  const ledgers = [
+    { path: '.upstream/ledger.tsv', columns: COLUMNS },
+    { path: '.upstream/release-ledger.tsv', columns: RELEASE_LEDGER_COLUMNS },
+  ].map(({ path, columns }) => ({
+    path,
+    before: parseTsvLedger(git(['show', `${resolvedBase}:${path}`]), path, columns),
+    after: parseTsvLedger(git(['show', `HEAD:${path}`]), path, columns),
+  }));
+  const approvalHistory = ledgers.flatMap(({ before }) => before);
+  for (const { path, before, after } of ledgers) {
+    let rows;
+    try {
+      rows = closureRowsToCheck(before, after, files, approvalHistory);
+    } catch (error) {
+      failures += 1;
+      process.stderr.write(`${path}: ${error.message}\n`);
+      continue;
+    }
+    for (const row of rows) {
+      checked += 1;
+      try {
+        checkClosure(row, files, fetchMissing);
+      } catch (error) {
+        failures += 1;
+        process.stderr.write(`${path} ${row.sha} ${row.verdict}: ${error.message}\n`);
+      }
+    }
+  }
+  process.stdout.write(`check-closures: ${checked} new or changed closure verdicts, ${failures} failed\n`);
+  if (failures > 0) process.exitCode = 1;
+}
+
+function verifyFileEvidence(row, fork) {
+  try {
+    if (!hasMappedEvidence(row)) return runFileCompletenessProbe(ROOT, row.sha, fork);
+    checkClosure(row, fork.files);
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, detail: error.message };
+  }
 }
 
 function emptyLedger() {
@@ -278,19 +336,6 @@ function releaseVerify(rows) {
   let historical = 0;
   let skipped = 0;
   let probeFailures = 0;
-  const completeness = new Map();
-  const completenessOf = (sha) => {
-    if (!completeness.has(sha)) {
-      try {
-        completeness.set(sha, runFileCompletenessProbe(ROOT, sha, fork));
-      } catch (error) {
-        const detail = error instanceof Error ? error.message : String(error);
-        completeness.set(sha, { ok: false, detail, never: [], total: 0 });
-      }
-    }
-    return completeness.get(sha);
-  };
-
   for (const commit of coverage.missing) {
     const label = `#${releasePrOf(commit.subject)} ${commit.sha.slice(0, 10)}`;
     const detail = `release-only commit reachable from ${commit.tags.join(',')} has no row in .upstream/ledger.tsv or .upstream/release-ledger.tsv`;
@@ -321,28 +366,13 @@ function releaseVerify(rows) {
       continue;
     }
     passes += 1;
-    const held = row.verdict !== 'pending' && row.verdict !== 'in_progress';
-    if (held) {
-      process.stdout.write(`PASS ${label} ${outcome.detail} (verdict held: ${row.verdict})\n`);
-      continue;
-    }
-    const complete = completenessOf(row.sha);
-    if (!complete.ok) {
-      process.stdout.write(`PASS ${label} ${outcome.detail} (verdict held: ${complete.detail})\n`);
-      continue;
-    }
-    const promoted = applyProbeOutcome(row, complete, outcome.detail, today());
-    process.stdout.write(
-      `PASS ${label} ${outcome.detail}${promoted ? ` (closed as ${row.verdict})` : ''}\n`,
-    );
+    process.stdout.write(`PASS ${label} ${outcome.detail} (verdict unchanged: ${row.verdict})\n`);
   }
 
-  const closedRows = rows.filter(
-    (row) => row.verdict === 'ported' || row.verdict === 'equivalent',
-  );
+  const closedRows = rows.filter((row) => isPortVerdict(row.verdict));
   let completeRows = 0;
   for (const row of closedRows) {
-    const result = completenessOf(row.sha);
+    const result = verifyFileEvidence(row, fork);
     if (result.ok) {
       completeRows += 1;
       continue;
@@ -379,7 +409,6 @@ function releaseVerify(rows) {
     process.stdout.write(`PASS ${label} ${outcome.detail}\n`);
   }
 
-  saveReleaseLedger(rows);
   process.stdout.write(
     `release-ledger: ${String(commits.length)} release-only commits over ${String(RELEASE_VERSIONS.length)} tags, ${String(rows.length)} rows, ${String(coverage.tracked.length)} tracked by the main ledger\n`,
   );
@@ -389,30 +418,13 @@ function releaseVerify(rows) {
   if (failures.length > 0) process.exit(1);
 }
 
-/**
- * Run every executable probe, then hold every closed verdict to the files its
- * PR touched.
- *
- * A probe answers one question about one symbol. It cannot tell "the PR landed"
- * from "this symbol existed before the PR", which is how a single-symbol probe
- * closed rows whose PRs were never ported. So a `ported` or `equivalent` row
- * now also has to account for every file of its PR: one this fork never carried
- * at all fails the run.
- *
- * A malformed probe fails its own row and the run continues. It used to abort
- * the whole verification, which meant one bad probe left every later row
- * unchecked and the ledger unsaved — the gate looked like it had run.
- */
+/** Check live probes and recorded file evidence without advancing a verdict. */
 function verify(rows, onlyBatch) {
   const inScope = (row) => onlyBatch === undefined || row.cluster === onlyBatch;
   const probeRows = rows.filter((row) => inScope(row) && isExecutableProbe(row.probe));
-  const closedRows = rows.filter(
-    (row) => inScope(row) && (row.verdict === 'ported' || row.verdict === 'equivalent'),
-  );
+  const closedRows = rows.filter((row) => inScope(row) && isPortVerdict(row.verdict));
 
-  // An unanswerable gate must not run. Without a merge base there is no file
-  // evidence, so no probe may close an open row and nothing is saved; a save
-  // here would persist promotions the run could not justify.
+  // The historical file audit cannot distinguish omissions from later removals without a merge base.
   const fork = loadForkState(ROOT);
   if (fork === null) {
     process.stdout.write(
@@ -427,19 +439,6 @@ function verify(rows, onlyBatch) {
   let historical = 0;
   let skipped = 0;
   let passes = 0;
-  const completeness = new Map();
-  const completenessOf = (row) => {
-    if (!completeness.has(row.sha)) {
-      try {
-        completeness.set(row.sha, runFileCompletenessProbe(ROOT, row.sha, fork));
-      } catch (error) {
-        const detail = error instanceof Error ? error.message : String(error);
-        completeness.set(row.sha, { ok: false, detail, never: [], total: 0 });
-      }
-    }
-    return completeness.get(row.sha);
-  };
-
   for (const row of probeRows) {
     const isHistorical = row.probe.startsWith('historical:');
     if (isHistorical) historical += 1;
@@ -450,10 +449,6 @@ function verify(rows, onlyBatch) {
       outcome = { ok: false, detail: error instanceof Error ? error.message : String(error) };
     }
     const label = `#${row.pr} ${row.cluster}${isHistorical ? ' [historical]' : ''}`;
-    // Only an open row can be closed by a probe. `partial`, `blocked` and
-    // `not-applicable` already carry a reviewed verdict with evidence, so a
-    // passing probe is printed but never written over them.
-    const held = row.verdict !== 'pending' && row.verdict !== 'in_progress';
     if (outcome.skipped) {
       // A runner mismatch is not a verdict on the port: Vitest-only suites and
       // bunfig-excluded files are printed and counted apart from pass/fail.
@@ -468,33 +463,12 @@ function verify(rows, onlyBatch) {
       continue;
     }
     passes += 1;
-    if (held) {
-      process.stdout.write(`PASS ${label} ${outcome.detail} (verdict held: ${row.verdict})\n`);
-      continue;
-    }
-    const complete = completenessOf(row);
-    if (complete !== null && !complete.ok) {
-      // The probe passing is not enough to close a row whose PR is not in the
-      // tree, so the verdict stays where it is and the gap is named.
-      process.stdout.write(
-        `PASS ${label} ${outcome.detail} (verdict held: ${complete.detail})\n`,
-      );
-      continue;
-    }
-    const promoted = applyProbeOutcome(
-      row,
-      complete ?? { ok: true },
-      outcome.detail,
-      today(),
-    );
-    process.stdout.write(
-      `PASS ${label} ${outcome.detail}${promoted ? ` (closed as ${row.verdict})` : ''}\n`,
-    );
+    process.stdout.write(`PASS ${label} ${outcome.detail} (verdict unchanged: ${row.verdict})\n`);
   }
 
   let complete = 0;
   for (const row of closedRows) {
-    const result = completenessOf(row);
+    const result = verifyFileEvidence(row, fork);
     if (result.ok) {
       complete += 1;
       continue;
@@ -507,7 +481,6 @@ function verify(rows, onlyBatch) {
     `completeness: ${String(closedRows.length)} closed rows, ${String(complete)} carry every file of their PR\n`,
   );
 
-  saveLedger(rows);
   process.stdout.write(
     `verify: ${String(passes)} probes pass (${String(historical)} of them historical), ${String(skipped)} skipped, ${String(probeFailures)} probe fail, ${String(failures.length - probeFailures)} completeness fail\n`,
   );
@@ -584,31 +557,8 @@ function report(rows) {
   else process.stdout.write('STATUS: clear\n');
 }
 
-/**
- * The file-completeness answer a `ported`/`equivalent` closure needs, computed
- * only after the verdict's own validation has passed.
- *
- * `--set` used to write a closed verdict without ever asking whether the fork
- * carries the PR's files, so a row could read `ported` while whole files were
- * never carried; `--verify` caught that later, if it ran at all. The write path
- * now asks the same question, and an unanswerable one (no merge base) refuses
- * the closure instead of reading as a pass.
- */
-function closureCompleteness(sha, verdict) {
-  if (verdict !== 'ported' && verdict !== 'equivalent') return;
-  return () => {
-    const fork = loadForkState(ROOT);
-    if (fork === null) {
-      fail(
-        `cannot close ${sha} as ${verdict}: no merge base with upstream/main, so file completeness cannot be answered`,
-      );
-    }
-    try {
-      return runFileCompletenessProbe(ROOT, sha, fork);
-    } catch (error) {
-      fail(`cannot close ${sha} as ${verdict}: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  };
+function checkClosureBeforeWrite(row) {
+  checkClosure(row, row.verdict === 'not-applicable' ? new Set() : listIndexFiles(ROOT));
 }
 
 function setRow(rows, sha, verdict, options) {
@@ -659,8 +609,7 @@ function setBatch(rows, batch) {
   const affected = rows.filter((row) => row.cluster === batch);
   if (affected.length === 0) fail(`no rows in ${batch}`);
   const unfinished = affected.filter(
-    (row) =>
-      row.verdict === 'pending' || row.verdict === 'in_progress' || row.verdict === 'partial',
+    (row) => !isPortVerdict(row.verdict) && row.verdict !== 'not-applicable',
   );
   if (unfinished.length > 0) fail(`${batch} still has ${unfinished.length} unfinished rows`);
   for (const row of affected) {
@@ -689,9 +638,11 @@ function usage() {
       'usage: bun scripts/upstream-ledger.mjs <command>',
       '',
       '  --refresh                  fetch upstream and add open commits as pending rows',
-      '  --verify [--batch B4]      run every executable probe and the per-PR file completeness gate',
+      '  --verify [--batch B4]       check probes and file evidence without changing verdicts',
       '  --release-refresh          fetch upstream main and any missing release tags, then add pending rows',
-      '  --release-verify           fail when a release tag commit has no row in either ledger; run its probes',
+      '  --release-verify           verify release coverage and probes without changing verdicts',
+      '  --check-closures <base> [--fetch-missing]',
+      '                            check both committed ledgers against the base; fetch missing upstream objects only if requested',
       '  --files <sha|pr>           list what one PR did to each file and what the fork carries',
       '  --report                   batch x verdict matrix, plus remaining count',
       '  --set <sha> <verdict> --evidence <text> [--approved-by <who>]',
@@ -717,6 +668,18 @@ function main() {
     usage();
     return;
   }
+  if (command === '--check-closures') {
+    const [, base, flag, extra] = argv;
+    if (!base || (flag !== undefined && flag !== '--fetch-missing') || extra !== undefined) {
+      fail('--check-closures needs <base> [--fetch-missing]');
+    }
+    try {
+      checkChangedClosures(base, flag === '--fetch-missing');
+    } catch (error) {
+      fail(error.message);
+    }
+    return;
+  }
   const rows = loadLedger();
   const readOption = (name) => {
     const index = argv.indexOf(name);
@@ -738,10 +701,12 @@ function main() {
     const sha = argv[1];
     const verdict = argv[2];
     if (!sha || !verdict) fail('--release-set needs <sha> <verdict>');
-    releaseSetRow(loadReleaseLedger(), sha, verdict, {
+    const releaseRows = loadReleaseLedger();
+    releaseSetRow(releaseRows, sha, verdict, {
       evidence: readOption('--evidence'),
       approvedBy: readOption('--approved-by'),
-      completeness: closureCompleteness(sha, verdict),
+      approvalHistory: [...rows, ...releaseRows],
+      checkClosure: checkClosureBeforeWrite,
     });
     return;
   }
@@ -775,7 +740,8 @@ function main() {
     setRow(rows, sha, verdict, {
       evidence: readOption('--evidence'),
       approvedBy: readOption('--approved-by'),
-      completeness: closureCompleteness(sha, verdict),
+      approvalHistory: [...rows, ...loadReleaseLedger()],
+      checkClosure: checkClosureBeforeWrite,
     });
     return;
   }

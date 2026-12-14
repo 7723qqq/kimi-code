@@ -199,6 +199,11 @@ jobs:
           key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
 
       - run: bun install --frozen-lockfile
+      - name: Check upstream ledger closures
+        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000')
+        env:
+          LEDGER_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: bun scripts/upstream-ledger.mjs --check-closures "$LEDGER_BASE" --fetch-missing
       - run: bun run check:lint
       - run: bun scripts/checks/anti-shell.mjs --changed origin/main
       - run: bun test scripts/checks/*.test.mjs

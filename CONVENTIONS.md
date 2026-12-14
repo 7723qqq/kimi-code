@@ -24,6 +24,13 @@
 - Run batches in parallel only when they have disjoint ownership and no producer/consumer, shared-contract, or migration dependency, because disjoint file lists alone do not make changes independent.
 - Land shared contracts, ownership primitives, composition roots, and gate infrastructure before their consumers, because dependent batches cannot be verified against a moving foundation.
 
+### Scope and module completeness
+
+- For a port, migration, path replacement, or change that discovers a missing dependency, establish the scope from the approved issue, spec, request, or exact upstream revision before editing. Inventory the required responsibilities, production entry points and registrations, consumers, and failure or compatibility behavior. Update that inventory from the source contract, not from what the current diff happens to implement.
+- Deliver each responsibility at its intended owner and verify it through the real production path. Reuse is valid only if the named replacement preserves the full contract, including its callers, registration, lifecycle, and failure behavior. A moved symbol, an import that compiles, a green unrelated test, or a mocked-out registration is not proof. Cover the normal path and the affected failure or compatibility path; where possible show the guard fails with the implementation or wiring removed.
+- If a required module is absent, implement and wire it, or leave the dependent work explicitly incomplete with the missing obligation and blocker. Do not count placeholders, silent fallbacks, reduced behavior, or an unverified substitute as completion. Continue independently scoped work; do not drop an obligation, weaken a gate, move a responsibility across a boundary, or expand the batch without explicit approval of that exact change before implementing it. An earlier exception applies only to the obligations and scope it approved.
+- In a PR, record the source of the agreed scope and map each obligation to its live owner, production wiring and consumers, and verification. Link the explicit approval for any deviation; a waiver is not equivalent implementation. Require independent review of the current diff, including edits to these rules, gates, or allowlists. Do not reuse an earlier approval after the obligations or their implementation change. An ordinary fix that does not trigger this section does not need a module inventory.
+
 ---
 
 ## Code Style
@@ -235,7 +242,7 @@ The manifests under `packages/agent-core-v2/docs/` (`config-manifest.toml`, `wir
 
 ### Ports and refactors carry the old path's feature inventory
 
-When a change replaces or bypasses an existing path, require a list of what the old path did — env vars honored, fallbacks, accepted inputs — and where each item lives in the new path. A silently dropped item is a regression, not a cleanup.
+Apply [Scope and module completeness](#scope-and-module-completeness) from the original contract, independently of the author's inventory. Block missing obligations, unproven replacement wiring, and unapproved scope changes; a green CI result does not establish semantic equivalence.
 
 ### Silent failure outranks a crash
 

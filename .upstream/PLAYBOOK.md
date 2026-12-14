@@ -167,5 +167,5 @@
 4. 读本地同类实现，判断是"原样搬""需翻译"还是"已经等价"
 5. 改代码，同时补测试（测试用 `bun:test`）
 6. 跑 `design.md` 的 Gate
-7. `bun scripts/upstream-ledger.mjs --probe <sha> <probe>` 记探针，再 `--verify` 推进判定
+7. 按 `CONVENTIONS.md` 的范围与模块完整性规则记录接线和行为证据；`--probe` 记探针，`--verify` 只校验证据，再用 `--set` 写判定（命令见 `DEVELOP.md` → Upstream Gap Tracking）。
 8. 提交并推送；本表若有新形态，先补行

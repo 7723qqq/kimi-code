@@ -5,8 +5,9 @@ import { dirname, join } from 'node:path';
 import { afterAll, describe, expect, test } from 'bun:test';
 
 import {
-  applyProbeOutcome,
+  assertLedgerClosure,
   classifyCommitFiles,
+  closureRowsToCheck,
   escapeTestNamePattern,
   isExecutableProbe,
   isVitestSuite,
@@ -99,38 +100,6 @@ test('a historical probe must wrap an executable probe', () => {
   expect(() => runProbe(ROOT, 'manual:not executable')).toThrow('not an executable probe');
 });
 
-// The data-loss bug: a passing probe used to write its output over the
-// evidence of every row it touched, so one full `--verify` replaced the prose
-// of 220 rows with strings like `1 pass`.
-test('a passing probe never rewrites the evidence of a closed row', () => {
-  const row = { verdict: 'ported', evidence: 'the port narrative', updated: '2026-11-01' };
-
-  const changed = applyProbeOutcome(row, { ok: true }, '1 pass', '2026-12-02');
-
-  expect(changed).toBe(false);
-  expect(row).toEqual({
-    verdict: 'ported',
-    evidence: 'the port narrative',
-    updated: '2026-11-01',
-  });
-});
-
-// A `not-applicable` row's probe usually asserts why it does not apply, so a
-// passing `absent:` probe confirms the reason rather than the port. Promoting
-// it to `ported` inverted eight of these rows and erased their evidence.
-test('a passing probe never promotes a not-applicable row', () => {
-  const row = { verdict: 'not-applicable', evidence: 'the fork has no jscpd', updated: '2026-11-01' };
-
-  const changed = applyProbeOutcome(row, { ok: true }, 'absent', '2026-12-02');
-
-  expect(changed).toBe(false);
-  expect(row).toEqual({
-    verdict: 'not-applicable',
-    evidence: 'the fork has no jscpd',
-    updated: '2026-11-01',
-  });
-});
-
 // The probe runner defects the M40 replay proved: Bun 1.4.4 matches the leaf
 // test name, not a `describe > test` path; `--test-name-pattern` is a regex;
 // and a package's bunfig exclusions or a Vitest-only suite must not read as a
@@ -210,14 +179,72 @@ test('a test probe with two test: halves joined by ; is rejected at write time',
   expect(joinedProbe.stderr.toString()).toContain('one probe per row');
 });
 
-test('a passing probe closes a pending row only when the PR files are accounted for', () => {
-  const incomplete = { verdict: 'pending', evidence: '-', updated: '2026-11-01' };
-  expect(applyProbeOutcome(incomplete, { ok: false }, '1 pass', '2026-12-02')).toBe(false);
-  expect(incomplete.verdict).toBe('pending');
+describe('current checkout evidence', () => {
+  const upstream = () => [
+    { status: 'A', path: 'src/missing.ts' },
+    { status: 'M', path: 'src/consumer.ts' },
+    { status: 'A', path: '.changeset/upstream.md' },
+  ];
+  const forkFiles = new Set(['src/consumer.ts', 'src/existing.ts']);
+  const decision = {
+    sha: '1'.repeat(40),
+    batch_done: 'no',
+    verdict: 'equivalent',
+    probe: 'test:test/wiring.test.ts#production routing',
+    approved_by: 'https://github.com/example/project/pull/42#pullrequestreview-1000',
+    evidence: 'mapped: {"summary":"production routing and failure evidence","paths":{"src/missing.ts":"src/existing.ts"}}',
+  };
 
-  const complete = { verdict: 'pending', evidence: '-', updated: '2026-11-01' };
-  expect(applyProbeOutcome(complete, { ok: true }, '1 pass', '2026-12-02')).toBe(true);
-  expect(complete).toEqual({ verdict: 'ported', evidence: '1 pass', updated: '2026-12-02' });
+  test('moving code can account for a missing path, but ported cannot use the same map', () => {
+    expect(() => assertLedgerClosure(decision, upstream, forkFiles)).not.toThrow();
+    expect(() => assertLedgerClosure({ ...decision, verdict: 'ported' }, upstream, forkFiles))
+      .toThrow('requires an equivalent verdict');
+  });
+
+  test('a mapping covers only its exact obligation, not a different module or later change', () => {
+    const nextUpstream = () => [...upstream(), { status: 'M', path: 'src/new-registration.ts' }];
+    expect(() => assertLedgerClosure(decision, nextUpstream, forkFiles))
+      .toThrow('src/new-registration.ts');
+  });
+
+  test('an unwired missing file cannot be replaced by a reference to a nonexistent path', () => {
+    expect(() => assertLedgerClosure(decision, upstream, new Set(['src/consumer.ts'])))
+      .toThrow('missing upstream path and a tracked replacement');
+  });
+
+  test('a waiver needs a current approval link rather than an author name', () => {
+    const unapproved = { ...decision, approved_by: 'prior audit' };
+    expect(() => assertLedgerClosure(unapproved, upstream, forkFiles)).toThrow('approval link');
+    expect(() => assertLedgerClosure({ ...unapproved, verdict: 'not-applicable' }, upstream, forkFiles))
+      .toThrow('approval link');
+  });
+
+  test('a subsequent patch cannot redirect the approved mapping with the same approval', () => {
+    const redirected = { ...decision, evidence: decision.evidence.replace('src/existing.ts', 'src/other.ts') };
+    expect(() => closureRowsToCheck([decision], [redirected], forkFiles)).toThrow('new approval link');
+
+    const renewed = { ...redirected, approved_by: decision.approved_by.replace('1000', '1001') };
+    expect(closureRowsToCheck([decision], [renewed], forkFiles)).toEqual([renewed]);
+  });
+
+  test('an earlier approval cannot close another upstream revision, even from the other ledger', () => {
+    const next = { ...decision, sha: '2'.repeat(40) };
+    expect(() => closureRowsToCheck([], [next], forkFiles, [decision])).toThrow('different upstream commit');
+    expect(closureRowsToCheck([], [decision, next], forkFiles)).toEqual([decision, next]);
+  });
+
+  test('removing a recorded replacement rechecks the obligation without editing the ledger', () => {
+    expect(closureRowsToCheck([decision], [decision], forkFiles)).toEqual([]);
+    expect(closureRowsToCheck([decision], [decision], new Set(['src/consumer.ts']))).toEqual([decision]);
+  });
+
+  test('unfinished ledger obligations cannot disappear or be marked complete', () => {
+    const blocked = { ...decision, verdict: 'blocked' };
+    expect(() => closureRowsToCheck([blocked], [], forkFiles)).toThrow('ledger row removed');
+    expect(() => closureRowsToCheck([blocked], [blocked, blocked], forkFiles)).toThrow('duplicate ledger row');
+    const batchDone = { ...blocked, batch_done: 'yes' };
+    expect(() => closureRowsToCheck([blocked], [batchDone], forkFiles)).toThrow('cannot be marked batch_done');
+  });
 });
 
 /**

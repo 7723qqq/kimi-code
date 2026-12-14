@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { createControlledPromise } from '@antfu/utils';
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 
 import { KeyedResourceLeasePool } from '#/_base/lifecycle/keyedResource';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
@@ -6,17 +7,22 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { TurnEnded } from '#/agent/loop/turnOps';
 import { IEventBus } from '#/app/event/eventBus';
+import { ITelemetryService } from '#/app/telemetry/telemetry';
 import type { TodoItem } from '#/features/todo/todoItem';
 import { TODO_LIST_REMINDER_VARIANT } from '#/features/todo/todoListReminder';
 import { TodoUpdated } from '#/features/todo/todoOps';
 import { IAgentTodoService } from '#/features/todo/todoService';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import type { WireRecord } from '#/wire/record';
+import type { LlmRequestContent, LlmRequestControl, LlmRequester } from '#human/llm/requester/requester';
 
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
 import {
+  createScriptedGenerate,
   createTestAgent,
   InMemoryWireRecordPersistence,
+  llmGenerateServices,
+  openTestAgent,
   type TestAgentContext,
 } from '../../harness';
 
@@ -329,6 +335,36 @@ describe('AgentTodoService', () => {
       bus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'step.started', turnId: 4, step: 1, stepId: 'step-4' } }));
       bus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId: 4, outcome: { type: 'done' } } }));
 
+      bus.publish(
+        new CoreLoopEvent({
+          agentId: 'main',
+          event: { type: 'turn.started', turnId: 5, trigger: 'normal' },
+        }),
+      );
+      await todo.replace([todoItem('T1', 'blocked edit', 'pending')]);
+      bus.publish(
+        new CoreLoopEvent({
+          agentId: 'main',
+          event: {
+            type: 'turn.ended',
+            turnId: 5,
+            outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'prompt', reason: 'blocked' } },
+          },
+        }),
+      );
+      bus.publish(
+        new CoreLoopEvent({
+          agentId: 'main',
+          event: { type: 'step.started', turnId: 6, step: 1, stepId: 'step-6' },
+        }),
+      );
+      bus.publish(
+        new CoreLoopEvent({
+          agentId: 'main',
+          event: { type: 'turn.ended', turnId: 6, outcome: { type: 'failed', error: new Error('provider down') } },
+        }),
+      );
+
       const propertiesOf = (event: string) =>
         records.filter((record) => record.event === event).map((record) => record.properties);
       expect(propertiesOf('todo_reminder_shown')).toEqual([
@@ -356,9 +392,134 @@ describe('AgentTodoService', () => {
           open_count: 0,
           updated_in_turn: true,
         }),
+        expect.objectContaining({
+          turn_id: 6,
+          reason: 'failed',
+          item_count: 1,
+          open_count: 1,
+          updated_in_turn: false,
+        }),
       ]);
     } finally {
       await tracked.dispose();
+    }
+  });
+});
+
+describe('AgentTodoService turn lifecycle (engine)', () => {
+  it('resets per-turn edit tracking on core step start and skips gate-blocked turns', async () => {
+    const scripted = createScriptedGenerate();
+    const holds: Array<{
+      readonly text: string;
+      readonly reached: ReturnType<typeof createControlledPromise<void>>;
+      readonly released: ReturnType<typeof createControlledPromise<void>>;
+    }> = [];
+    const scheduleHold = (text: string) => {
+      const reached = createControlledPromise<void>();
+      const released = createControlledPromise<void>();
+      holds.push({ text, reached, released });
+      return {
+        reached,
+        release: () => released.resolve(),
+      };
+    };
+
+    const requester: LlmRequester = {
+      async generate(config, content: LlmRequestContent, control: LlmRequestControl) {
+        const nextHold = holds.shift();
+        if (nextHold !== undefined) {
+          control.onEvent?.({ type: 'llm.streaming.headers', headers: {} });
+          control.onEvent?.({ type: 'llm.streaming.part', part: { type: 'text', text: nextHold.text } });
+          nextHold.reached.resolve();
+          await Promise.race([
+            nextHold.released,
+            new Promise<void>((resolve) => {
+              if (control.signal.aborted) {
+                resolve();
+                return;
+              }
+              control.signal.addEventListener('abort', () => resolve(), { once: true });
+            }),
+          ]);
+          if (control.signal.aborted) {
+            throw control.signal.reason;
+          }
+          scripted.mockNextResponse({ type: 'text', text: nextHold.text });
+        }
+        await scripted.requester.generate(config, content, control);
+      },
+    };
+
+    const agent = await openTestAgent(llmGenerateServices(requester));
+    try {
+      const todo = agent.get(IAgentTodoService);
+      const loop = agent.get(IAgentLoopService);
+      const track2 = spyOn(agent.get(ITelemetryService), 'track2');
+      const endedEvents = () =>
+        track2.mock.calls
+          .filter(([event]) => event === 'todo_turn_ended')
+          .map(([, properties]) => properties);
+
+      const editHold = scheduleHold('Edited todos.');
+      await agent.rpc.prompt({ input: [{ type: 'text', text: 'track work' }] });
+      await editHold.reached;
+      await todo.replace([todoItem('T1', 'write tests', 'in_progress')]);
+      editHold.release();
+      await agent.untilTurnEnd();
+
+      const cancelHold = scheduleHold('Streaming before cancel.');
+      await agent.rpc.prompt({ input: [{ type: 'text', text: 'cancel me' }] });
+      await cancelHold.reached;
+      expect(loop.cancel()).toBe(true);
+      await agent.untilTurnEnd();
+
+      const gate = loop.hooks.onBeforeSubmitPrompt.register('test-block-todo-turn', async (ctx, next) => {
+        ctx.block = true;
+        await next();
+      });
+      try {
+        await todo.replace([todoItem('T1', 'write tests', 'done')]);
+        await expect(
+          loop.submit({ input: [{ type: 'text', text: 'blocked' }], promptId: 'blocked-todo' }),
+        ).resolves.toBeUndefined();
+        await expect(loop.promptHandle('blocked-todo')!.completion).resolves.toMatchObject({
+          state: 'blocked',
+        });
+      } finally {
+        gate.dispose();
+      }
+      expect(endedEvents()).toHaveLength(2);
+
+      scripted.mockNextResponse({ type: 'text', text: 'Final answer.' });
+      await agent.rpc.prompt({ input: [{ type: 'text', text: 'finish' }] });
+      await agent.untilTurnEnd();
+
+      expect(endedEvents()).toEqual([
+        expect.objectContaining({
+          turn_id: 0,
+          reason: 'completed',
+          item_count: 1,
+          open_count: 1,
+          updated_in_turn: true,
+        }),
+        expect.objectContaining({
+          turn_id: 1,
+          reason: 'cancelled',
+          item_count: 1,
+          open_count: 1,
+          updated_in_turn: false,
+        }),
+        expect.objectContaining({
+          turn_id: 3,
+          reason: 'completed',
+          item_count: 1,
+          open_count: 0,
+          updated_in_turn: false,
+        }),
+      ]);
+      await agent.expectResumeMatches();
+    } finally {
+      await agent.dispose();
     }
   });
 });

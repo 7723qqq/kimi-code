@@ -10,6 +10,7 @@ export interface LlmRecoveryContext {
   readonly error: LlmErrorMessage;
   readonly request: LlmRequest;
   readonly resolvedRequest?: LlmRequest;
+  readonly encodedRequest?: unknown;
   readonly appliedRecoveries: readonly LlmRecoveryRecord[];
   readonly endpoint?: LlmEndpoint;
   readonly rawError?: unknown;
@@ -27,6 +28,7 @@ export interface LlmRecoveryProposal {
 export type LlmRecoveryEntry = LlmRecoveryProposal & LlmRecoveryRecord & {
   readonly reuse?: {
     readonly key: string;
+    readonly when?: 'success';
   };
 };
 

@@ -11,6 +11,7 @@ import {
   createRecoveryMemory,
   proposeFirst,
   type LlmRecovery,
+  type LlmRecoveryEntry,
   type LlmRecoveryMemory,
   type LlmRecoveryRecord,
 } from './recovery';
@@ -260,6 +261,7 @@ async function runAttempts(
   const { signal, onEvent } = control;
   const policy = request.policy ?? {};
   const ledger = createRecoveryLedger(recoveries.read(request));
+  const confirmOnSuccess: LlmRecoveryEntry[] = [];
   let attempt = 1;
   const maxAttempts = resolveMaxAttempts(policy.retry);
 
@@ -310,19 +312,25 @@ async function runAttempts(
       },
       'llm attempt',
     );
+    let encodedRequest: unknown;
     const result = await settleLlmRequest(resolvedRequest, {
       signal,
       onEvent,
+      onEncoded: (value) => {
+        encodedRequest = value;
+      },
     });
-    if (result.type === 'done' || result.type === 'aborted') {
+    if (result.type === 'done') {
+      for (const entry of confirmOnSuccess) recoveries.record(request, entry);
       return result;
     }
-
+    if (result.type === 'aborted') return result;
 
     const proposal = await proposeFirst(listOf(policy.recoveries), {
       error: result.error,
       request: recoveryRequest,
       resolvedRequest,
+      encodedRequest,
       appliedRecoveries: ledger.applied,
       endpoint: recoveryRequest.endpoint,
       rawError: result.rawError,
@@ -331,7 +339,8 @@ async function runAttempts(
     if (proposal !== undefined) {
       proposal.beforeNextAttempt?.();
       ledger.record(proposal);
-      recoveries.record(request, proposal);
+      if (proposal.reuse?.when === 'success') confirmOnSuccess.push(proposal);
+      else recoveries.record(request, proposal);
       attempt = 1;
       const retry: LlmRunEvent = {
         type: 'llm.retry',

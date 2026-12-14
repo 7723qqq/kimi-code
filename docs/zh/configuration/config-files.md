@@ -155,7 +155,7 @@ timeout = 5
 | `oauth` | `table` | 否 | OAuth 凭据引用（`storage`、`key`，以及可选的 `oauth_host`），由登录流程自动注入，通常无需手写 |
 | `env` | `table<string, string>` | 否 | 供应商凭证的备用来源，见 `env` 子表 |
 | `custom_headers` | `table<string, string>` | 否 | 每次请求附加的自定义 HTTP 头 |
-| `tool_message_conversion` | `string` | 否 | 工具结果的上线格式：`extract_text` 把工具结果压成纯文本，`keep_parts` 保留结构化内容块。默认由协议决定（`openai_responses` 发结构化内容块，`openai` 发纯文本）；当上游只接受其中一种形状时用这个键对齐 |
+| `tool_message_conversion` | `string` | 否 | 发送给供应商的工具结果格式。`extract_text` 发送纯文本；`keep_parts` 发送结构化内容块。默认情况下，`openai_responses` 用纯文本发送仅含文字的结果，用结构化内容块发送含媒体的结果。如果供应商拒绝结构化格式，Kimi Code CLI 会改用纯文本重试，并在工具结果中注明媒体已省略。`openai` 默认发送纯文本。 |
 | `source` | `table` | 否 | 从自定义 registry 导入的供应商的记账信息（registry 地址等），由 CLI 写入，不应手动编辑 |
 
 **`env` 子表**：可以把供应商惯用的键名（如 `KIMI_API_KEY`）写在 `[providers.<name>.env]` 里，作为 `api_key` / `base_url` 的备用来源。这个子表**只在配置文件里读取**，不会修改 shell 环境：

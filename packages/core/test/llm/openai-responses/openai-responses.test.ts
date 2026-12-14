@@ -9,12 +9,16 @@ import {
   isOpenAIResponsesToolOutputValidationError,
   lowerMessage,
 } from '#/llm/builtin/protocol/openai-responses/lower';
+import { kimiResponsesRequester } from '#/llm/builtin/provider/kimi/index';
 import {
   openAIResponsesBetaRequester,
   openAIResponsesRequester,
 } from '#/llm/builtin/provider/openai';
 import { createLlmRequesterExecution } from '#/llm/policy/policy';
 import { createRequester } from '#/llm/requester';
+import { createLoop, type LoopToolContext } from '#/loop/create-loop';
+import { ToolExecutor } from '#/tool/tool-executor';
+import { createUserMessage } from '@moonshot-ai/core/llm/message';
 import type { LlmModule } from '#/llm/protocol/protocol';
 import { createDecoder, replay } from '#/llm/builtin/protocol/openai-responses/decode';
 import {
@@ -24,9 +28,14 @@ import {
 import type { OpenAIResponsesOptions } from '#/llm/builtin/protocol/openai-responses/index';
 
 import {
+  doneOutcome,
+  jsonResponse,
+  requestJson,
   runDecodeFixtures,
   runEncodeFixtures,
   runTransportFixtures,
+  sseResponse,
+  testModule,
 } from '../harness';
 import { openAIResponsesDecodeFixtures } from './fixtures/decode';
 import { openAIResponsesEncodeFixtures } from './fixtures/encode';
@@ -635,6 +644,249 @@ describe('OpenAI Responses Beta protocol & GPT-6 capability', () => {
         statusCode: 400,
         message: 'Validation failed: input/0/content: must be string',
         retryable: false,
+        requestId: null,
+        retryAfterMs: null,
+        headers: null,
+      }),
+    ).toBe(false);
+  });
+});
+
+describe('OpenAI Responses tool output validation at the SDK boundary', () => {
+  const message =
+    'Upstream request failed: [validation_error] Validation failed: input/13/output: must be string; input/13/output: must be array; input/13/output: must match a schema in anyOf';
+  const error = { code: 'validation_error', message };
+  const imageUrl = 'data:image/png;base64,BBBB';
+  const { model, profile, content } = testModule({
+    messages: [
+      ...Array.from({ length: 11 }, () => ({
+        role: 'user' as const,
+        content: [{ type: 'text' as const, text: 'Earlier context' }],
+      })),
+      { role: 'user', content: [{ type: 'text', text: 'Inspect the image' }] },
+      {
+        role: 'assistant',
+        content: [],
+        toolCalls: [{ type: 'function', id: 'call_1', name: 'Read', arguments: '{}' }],
+      },
+      {
+        role: 'tool',
+        toolCallId: 'call_1',
+        content: [
+          { type: 'text', text: 'ok' },
+          { type: 'image_url', imageUrl: { url: imageUrl } },
+        ],
+      },
+    ],
+  });
+
+  const streamedCall = {
+    type: 'response.output_item.done',
+    output_index: 1,
+    item: {
+      type: 'function_call',
+      id: 'item_partial',
+      call_id: 'call_partial',
+      name: 'Read',
+      arguments: '{}',
+    },
+  };
+  const finish = { type: 'response.completed', response: { id: 'resp_ok', status: 'completed' } };
+
+  function gateway(replies: readonly (() => Response)[], preset = openAIResponsesRequester) {
+    const inputs: (readonly unknown[])[] = [];
+    const fetch = async (input: string | URL | Request, init?: RequestInit) => {
+      const { body } = await requestJson(input, init);
+      const { input: items } = body as { input: readonly unknown[] };
+      const reply = replies[inputs.length];
+      inputs.push(items);
+      return reply === undefined
+        ? sseResponse([{ type: 'response.output_text.delta', delta: 'Tool output accepted' }, finish])
+        : reply();
+    };
+    const requester = createRequester()
+      .with(preset)
+      .with({
+        protocol: { name: 'openai_responses' },
+        endpoint: {
+          baseUrl: 'https://gateway.example.test/v1',
+          credentials: { resolve: () => ({ apiKey: 'test-key' }) },
+          fetch,
+        },
+        model,
+        policy: { retry: { maxAttemptsPerStep: 1 } },
+      });
+    return { inputs, requester };
+  }
+
+  it.each([
+    {
+      name: 'HTTP 400 with a top-level message',
+      preset: openAIResponsesRequester,
+      rejection: () => jsonResponse(error, { status: 400 }),
+    },
+    {
+      name: 'HTTP 422 with a plain-text body',
+      preset: openAIResponsesRequester,
+      rejection: () => new Response(message, { status: 422 }),
+    },
+    {
+      name: 'HTTP 502 wrapping a validation error',
+      preset: openAIResponsesRequester,
+      rejection: () => jsonResponse({ error: { message } }, { status: 502 }),
+    },
+    {
+      name: 'SSE error event after a partial reply',
+      preset: openAIResponsesRequester,
+      rejection: () =>
+        sseResponse([
+          { type: 'response.output_text.delta', delta: 'Discarded partial reply' },
+          streamedCall,
+          { type: 'error', ...error },
+        ]),
+    },
+    {
+      name: 'SSE error envelope thrown by the SDK',
+      preset: openAIResponsesRequester,
+      rejection: () => sseResponse([{ error }]),
+    },
+    {
+      name: 'SSE response.failed',
+      preset: openAIResponsesBetaRequester,
+      rejection: () =>
+        sseResponse([{ type: 'response.failed', response: { status: 'failed', error } }]),
+    },
+    {
+      name: 'Kimi Responses HTTP 400',
+      preset: kimiResponsesRequester,
+      rejection: () => jsonResponse({ error }, { status: 400 }),
+    },
+  ])('retries $name with plain tool output and remembers the conversion', async ({ preset, rejection }) => {
+    const { inputs, requester } = gateway([rejection], preset);
+    const control = { signal: new AbortController().signal };
+    const toolOutput = { type: 'function_call_output', call_id: 'call_1' };
+    const extractedOutput = {
+      ...toolOutput,
+      output: 'ok\n(image omitted: tool result converted to plain text)',
+    };
+
+    const first = doneOutcome(await requester.generate({ profile, content }, control));
+    expect(first.message.content).toEqual([{ type: 'text', text: 'Tool output accepted' }]);
+    expect(first.message.toolCalls).toEqual([]);
+    expect(inputs.map((items) => items[13])).toEqual([
+      {
+        ...toolOutput,
+        output: [
+          { type: 'input_text', text: 'ok' },
+          { type: 'input_image', image_url: imageUrl },
+        ],
+      },
+      extractedOutput,
+    ]);
+
+    expect((await requester.generate({ profile, content }, control)).type).toBe('done');
+    expect(inputs).toHaveLength(3);
+    expect(inputs[2]?.[13]).toEqual(extractedOutput);
+  });
+
+  it('leaves media alone when the reported index points to a string tool result', async () => {
+    const { inputs, requester } = gateway([() => jsonResponse({ error }, { status: 400 })]);
+    const mixed = {
+      messages: [
+        ...content.messages.slice(0, -1),
+        { role: 'tool' as const, toolCallId: 'call_1', content: [{ type: 'text' as const, text: 'ok' }] },
+        {
+          role: 'assistant' as const,
+          content: [],
+          toolCalls: [{ type: 'function' as const, id: 'call_2', name: 'Read', arguments: '{}' }],
+        },
+        {
+          role: 'tool' as const,
+          toolCallId: 'call_2',
+          content: [{ type: 'image_url' as const, imageUrl: { url: imageUrl } }],
+        },
+      ],
+    };
+    const result = await requester.generate(
+      { profile, content: mixed },
+      { signal: new AbortController().signal },
+    );
+    expect(result.type).toBe('failed');
+    expect(inputs).toHaveLength(1);
+    expect(inputs[0]?.[13]).toEqual({ type: 'function_call_output', call_id: 'call_1', output: 'ok' });
+    expect(inputs[0]?.[15]).toEqual({
+      type: 'function_call_output',
+      call_id: 'call_2',
+      output: [{ type: 'input_image', image_url: imageUrl }],
+    });
+  });
+
+  it('does not remember plain tool output if the retry fails', async () => {
+    const { inputs, requester } = gateway([
+      () => jsonResponse({ error }, { status: 400 }),
+      () => jsonResponse({ message: 'Gateway unavailable' }, { status: 502 }),
+    ]);
+    const control = { signal: new AbortController().signal };
+    expect((await requester.generate({ profile, content }, control)).type).toBe('failed');
+    expect((await requester.generate({ profile, content }, control)).type).toBe('done');
+    expect(inputs).toHaveLength(3);
+    expect(inputs[1]?.[13]).toMatchObject({ output: expect.any(String) });
+    expect(inputs[2]?.[13]).toEqual(inputs[0]?.[13]);
+  });
+
+  it('executes a tool call only once when it is replayed after a failed SSE attempt', async () => {
+    const { inputs, requester } = gateway([
+      () => sseResponse([streamedCall, { type: 'error', ...error }]),
+      () => sseResponse([streamedCall, finish]),
+    ]);
+    const tool = { name: 'Read', description: 'Read a fixture', parameters: { type: 'object' } };
+    let executions = 0;
+    const executor = new ToolExecutor<LoopToolContext>([{
+      ...tool,
+      execute: () => {
+        executions += 1;
+        return Promise.resolve({ content: [{ type: 'text', text: 'fixture' }] });
+      },
+    }]);
+    const loop = createLoop({
+      requester,
+      executor,
+      input: { messages: [...content.messages], profile: { tools: [tool] } },
+    });
+    expect((await loop.runTurn(createUserMessage('Continue'))).type).toBe('done');
+    expect(inputs).toHaveLength(3);
+    expect(inputs[1]?.[13]).toMatchObject({ output: expect.any(String) });
+    expect(executions).toBe(1);
+  });
+
+  it('does not retry when extract_text already sent plain tool output', async () => {
+    const { inputs, requester } = gateway([() => jsonResponse({ error }, { status: 400 })]);
+    const outcome = await requester.generate(
+      { profile, content, protocol: { options: { toolMessageConversion: 'extract_text' } } },
+      { signal: new AbortController().signal },
+    );
+    expect(outcome.type).toBe('failed');
+    expect(inputs).toHaveLength(1);
+    expect(inputs[0]?.[13]).toMatchObject({ output: expect.any(String) });
+  });
+
+  it.each([
+    [401, 'auth'],
+    [429, 'rate_limit'],
+  ] as const)('does not convert tool outputs for HTTP %i (%s)', async (statusCode, kind) => {
+    const { inputs, requester } = gateway([() => jsonResponse(error, { status: statusCode })]);
+    const outcome = await requester.generate({ profile, content }, { signal: new AbortController().signal });
+    expect(outcome).toMatchObject({ type: 'failed', error: { kind, statusCode } });
+    expect(inputs).toHaveLength(1);
+  });
+
+  it.each([502, undefined])('does not convert tool outputs for an unrelated status error (%s)', (statusCode) => {
+    expect(
+      isOpenAIResponsesToolOutputValidationError({
+        kind: 'status',
+        statusCode,
+        message: 'Gateway unavailable while handling input/13/output',
+        retryable: true,
         requestId: null,
         retryAfterMs: null,
         headers: null,

@@ -12,7 +12,7 @@ import {
   type OpenAIResponsesBetaOptions,
 } from './beta';
 import { getOpenAIResponsesModelCapability } from './capability';
-import { createDecoder, replay, type RawChunk, type RawResponse } from './decode';
+import { asRawObject, createDecoder, replay, type RawChunk, type RawResponse } from './decode';
 import type { OpenAIResponsesExtraParams } from './extra-params';
 import {
   openAIResponsesPipeline,
@@ -49,8 +49,36 @@ export interface OpenAIResponsesOptions {
   readonly beta?: OpenAIResponsesBetaOptions;
 }
 
+class OpenAIResponsesClient extends OpenAI {
+  protected override makeStatusError(
+    status: number,
+    error: object,
+    message: string | undefined,
+    headers: Headers,
+  ) {
+    const body = asRawObject(error);
+    if (body !== null && !Object.hasOwn(body, 'error') && typeof body['message'] === 'string') {
+      const code = body['code'];
+      const type = body['type'];
+      return super.makeStatusError(
+        status,
+        {
+          error: {
+            message: body['message'],
+            code: typeof code === 'string' ? code : undefined,
+            type: typeof type === 'string' ? type : undefined,
+          },
+        },
+        message,
+        headers,
+      );
+    }
+    return super.makeStatusError(status, error, message, headers);
+  }
+}
+
 function createClient(endpoint: ResolvedEndpoint): OpenAI {
-  return new OpenAI({
+  return new OpenAIResponsesClient({
     apiKey: endpoint.apiKey ?? 'unused',
     baseURL: endpoint.baseUrl,
     defaultHeaders: endpoint.headers,

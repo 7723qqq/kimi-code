@@ -105,6 +105,7 @@ export function emptyResponseError(
 export interface LlmSettleControl {
   readonly signal: AbortSignal;
   readonly onEvent?: (event: LlmDeltaEvent | LlmNoticeEvent) => void;
+  readonly onEncoded?: (request: unknown) => void;
 }
 
 export async function settleLlmRequest(
@@ -258,6 +259,7 @@ export async function settleLlmRequest(
     const result = await generate(request, {
       signal,
       onEvent: handle,
+      onEncoded: control.onEncoded,
       onToolCallEnd: (index) => {
         const toolCall = inner.toolCallEnd(index);
         if (toolCall !== undefined) {

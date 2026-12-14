@@ -16,6 +16,7 @@ import { sanitizeOpenAIResponsesCallId } from '../tool-call-id';
 import { convertToolResultToPlainText } from '../tool-result-text';
 import type { ResponsesInputContentItem, ResponsesInputItem } from './contract';
 import { asRawObject } from './decode';
+import type { OpenAIResponsesOptions } from './index';
 import { openAIResponsesModelLegality } from './legalize';
 import { applyOpenAIResponsesBetaParams, type OpenAIResponsesBetaOptions } from './beta';
 
@@ -115,7 +116,12 @@ function contentPartsToOutputItems(parts: readonly ContentPart[]): NativePart[] 
   return items;
 }
 
-function hasMediaContentPart(parts: readonly ContentPart[]): boolean {
+function toolOutputUsesParts(
+  parts: readonly ContentPart[],
+  conversion: OpenAIResponsesOptions['toolMessageConversion'],
+): boolean {
+  if (conversion === 'keep_parts') return true;
+  if (conversion === 'extract_text') return false;
   return parts.some(
     (part) =>
       part.type === 'image_url' ||
@@ -124,8 +130,6 @@ function hasMediaContentPart(parts: readonly ContentPart[]): boolean {
       part.type === 'document_url',
   );
 }
-
-import type { OpenAIResponsesOptions } from './index';
 
 const OPENAI_RESPONSES_DEVELOPER_ROLE_FAMILIES = [
   'gpt-4.1',
@@ -200,7 +204,7 @@ export function lowerMessage(message: Message, module: OpenAIResponsesModule): N
     const output =
       conversion === 'extract_text'
         ? convertToolResultToPlainText(message)
-        : conversion === 'keep_parts' || hasMediaContentPart(message.content)
+        : toolOutputUsesParts(message.content, conversion)
           ? contentPartsToInputItems(message.content)
           : extractText(message, '\n');
     return [
@@ -417,26 +421,50 @@ export const openAIResponsesMedia: MediaSupport = {
 
 export const OPENAI_RESPONSES_TOOL_OUTPUT_RECOVERY_ID = 'openai_responses_tool_output';
 
-const TOOL_OUTPUT_VALIDATION_PATTERNS = [
-  /\binput(?:\/\d+|\[\d+\]|\.\d+)\/?\.?output\b/i,
-  /\bfunction_call_output\b[\s\S]{0,80}\boutput\b/i,
-] as const;
+const TOOL_OUTPUT_PATH = /\binput(?:\/(\d+)|\[(\d+)\]|\.(\d+))[/.]output\b/gi;
+const NAMED_TOOL_OUTPUT_PATH = /\bfunction_call_output\b[\s\S]{0,80}\boutput\b/i;
 
-export function isOpenAIResponsesToolOutputValidationError(error: LlmErrorMessage): boolean {
-  if (error.kind === 'status') {
-    if (error.statusCode !== 400 && error.statusCode !== 422) return false;
-    return TOOL_OUTPUT_VALIDATION_PATTERNS.some((pattern) => pattern.test(error.message));
+export function isOpenAIResponsesToolOutputValidationError(
+  error: LlmErrorMessage,
+  message = error.message,
+): boolean {
+  if (error.kind !== 'status' && error.kind !== 'provider') return false;
+  if (message.search(TOOL_OUTPUT_PATH) === -1 && !NAMED_TOOL_OUTPUT_PATH.test(message)) return false;
+  if (error.kind === 'provider') return true;
+  const status = error.statusCode;
+  if (status === 400 || status === 422) return true;
+  if (status !== undefined && (status < 500 || status >= 600)) return false;
+  return (
+    error.code === 'validation_error' ||
+    /\[validation_error\]|\bvalidation failed:|\bmust be (?:a )?(?:string|array)\b/i.test(message)
+  );
+}
+
+function isStructuredToolOutputItem(value: unknown): boolean {
+  const item = asRawObject(value);
+  return item?.['type'] === 'function_call_output' && Array.isArray(item['output']);
+}
+
+function rejectedToolOutputUsesParts(encodedRequest: unknown, message: string): boolean {
+  const input = asRawObject(asRawObject(encodedRequest)?.['params'])?.['input'];
+  if (!Array.isArray(input)) return false;
+
+  let hasIndexedItem = false;
+  for (const match of message.matchAll(TOOL_OUTPUT_PATH)) {
+    const index = Number(match[1] ?? match[2] ?? match[3]);
+    const item: unknown = input[index];
+    if (item === undefined) continue;
+    hasIndexedItem = true;
+    if (isStructuredToolOutputItem(item)) return true;
   }
-  if (error.kind === 'provider') {
-    return TOOL_OUTPUT_VALIDATION_PATTERNS.some((pattern) => pattern.test(error.message));
-  }
-  return false;
+  return !hasIndexedItem && input.some(isStructuredToolOutputItem);
 }
 
 function usesStructuredToolOutput(request: LlmRequest): boolean {
-  const options = request.protocol.options as { readonly toolMessageConversion?: unknown } | undefined;
-  if (options?.toolMessageConversion === 'extract_text') return false;
-  return request.content.messages.some((message) => message.role === 'tool');
+  const options = request.protocol.options as OpenAIResponsesOptions | undefined;
+  return request.content.messages.some(
+    (message) => message.role === 'tool' && toolOutputUsesParts(message.content, options?.toolMessageConversion),
+  );
 }
 
 export function extractTextToolOutput(request: LlmRequest): LlmRequest {
@@ -455,7 +483,7 @@ export function extractTextToolOutput(request: LlmRequest): LlmRequest {
 }
 
 export const openAIResponsesToolOutputRecovery: LlmRecovery = {
-  propose: ({ error, request, resolvedRequest, appliedRecoveries }) => {
+  propose: ({ error, request, encodedRequest, appliedRecoveries, rawError }) => {
     if (
       appliedRecoveries.some(
         (entry) => entry.strategy === OPENAI_RESPONSES_TOOL_OUTPUT_RECOVERY_ID,
@@ -463,15 +491,15 @@ export const openAIResponsesToolOutputRecovery: LlmRecovery = {
     ) {
       return;
     }
-    const target = resolvedRequest ?? request;
-    if (!usesStructuredToolOutput(target)) return;
-    if (!isOpenAIResponsesToolOutputValidationError(error)) return;
+    const message = error.message || (rawError instanceof Error ? rawError.message : '');
+    if (!isOpenAIResponsesToolOutputValidationError(error, message)) return;
+    if (!rejectedToolOutputUsesParts(encodedRequest, message)) return;
     if (extractTextToolOutput(request) === request) return;
     return {
       strategy: OPENAI_RESPONSES_TOOL_OUTPUT_RECOVERY_ID,
       action: 'extract_text',
       rewrite: extractTextToolOutput,
-      reuse: { key: OPENAI_RESPONSES_TOOL_OUTPUT_RECOVERY_ID },
+      reuse: { key: OPENAI_RESPONSES_TOOL_OUTPUT_RECOVERY_ID, when: 'success' },
     };
   },
 };

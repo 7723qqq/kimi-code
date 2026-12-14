@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, posix } from 'node:path';
 
@@ -10,6 +10,7 @@ import { popConstructionFrame, pushConstructionFrame } from '#/_base/di/fiber';
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { TestInstantiationService } from '#/_base/di/test';
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
+import { IAgentLoopService } from '#/agent/loop/loop';
 import type { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
@@ -713,6 +714,96 @@ describe('file history through real scripted turns', () => {
       ]);
     } finally {
       await ctx.dispose();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('AgentFileHistoryService turn lifecycle (engine)', () => {
+  it('attributes checkpoints to the active core turn across steps and skips gate-blocked turns', async () => {
+    const dir = await realpath(await mkdtemp(join(tmpdir(), 'file-history-engine-')));
+    const agent = await openTestAgent();
+    try {
+      const notes = join(dir, 'notes.txt');
+      const created = join(dir, 'created.txt');
+      const notesKey = notes.replaceAll('\\', '/');
+      const createdKey = created.replaceAll('\\', '/');
+      await writeFile(notes, 'alpha\nbeta\n');
+      await agent.rpc.setPermission({ mode: 'yolo' });
+      const service = agent.get(IAgentFileHistoryService);
+      const loop = agent.get(IAgentLoopService);
+
+      agent.mockNextResponse({
+        type: 'function',
+        id: 'call_read_fh',
+        name: 'Read',
+        arguments: JSON.stringify({ path: notes }),
+      });
+      agent.mockNextResponse({
+        type: 'function',
+        id: 'call_edit_fh',
+        name: 'Edit',
+        arguments: JSON.stringify({ path: notes, old_string: 'beta', new_string: 'gamma' }),
+      });
+      agent.mockNextResponse({ type: 'text', text: 'Edited notes.' });
+      await agent.rpc.prompt({ input: [{ type: 'text', text: 'Read then edit notes' }] });
+      await agent.untilTurnEnd();
+      await service.settled();
+
+      expect(service.history().checkpoints.map((c) => ({ turnId: c.turnId, phase: c.phase }))).toEqual([
+        { turnId: 0, phase: 'start' },
+        { turnId: 0, phase: 'end' },
+      ]);
+      expect(await service.changes(0)).toEqual([
+        { path: notesKey, status: 'modified', additions: 1, deletions: 1 },
+      ]);
+
+      const gate = loop.hooks.onBeforeSubmitPrompt.register('test-block-file-history', async (ctx, next) => {
+        ctx.block = true;
+        await next();
+      });
+      try {
+        await expect(
+          loop.submit({ input: [{ type: 'text', text: 'blocked' }], promptId: 'blocked-fh' }),
+        ).resolves.toBeUndefined();
+        await expect(loop.promptHandle('blocked-fh')!.completion).resolves.toMatchObject({
+          state: 'blocked',
+        });
+      } finally {
+        gate.dispose();
+      }
+      await service.settled();
+      expect(service.history().checkpoints.some((c) => c.turnId === 1)).toBe(false);
+
+      agent.mockNextResponse({
+        type: 'function',
+        id: 'call_write_fh',
+        name: 'Write',
+        arguments: JSON.stringify({ path: created, content: 'fresh\n' }),
+      });
+      agent.mockNextResponse({ type: 'text', text: 'Created file.' });
+      await agent.rpc.prompt({ input: [{ type: 'text', text: 'Create a file' }] });
+      await agent.untilTurnEnd();
+      await service.settled();
+
+      expect(
+        service.history().checkpoints.some(
+          (c) => c.turnId === 2 && c.phase === 'start' && c.entries[createdKey] !== undefined,
+        ),
+      ).toBe(true);
+      expect(service.history().checkpoints.some((c) => c.turnId === 2 && c.phase === 'end')).toBe(true);
+      expect(await service.changes(2)).toEqual([
+        { path: createdKey, status: 'added', additions: 1, deletions: 0 },
+      ]);
+      expect((await service.contentAt(0, notes))?.content).toBe('alpha\nbeta\n');
+      expect((await service.contentAt(0, notes, 'end'))?.content).toBe('alpha\ngamma\n');
+      expect(await service.turnRecorded(0)).toBe(true);
+      expect(await service.turnRecorded(1)).toBe(false);
+      expect(await service.turnRecorded(2)).toBe(true);
+
+      await agent.expectResumeMatches();
+    } finally {
+      await agent.dispose();
       await rm(dir, { recursive: true, force: true });
     }
   });
