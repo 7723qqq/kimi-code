@@ -76,21 +76,37 @@ async function runExecServerSmoke() {
   const send = (message) => child.stdin.write(`${JSON.stringify(message)}\n`);
 
   try {
-    send({ method: 'initialize', id: 1, params: { clientName: 'native-smoke', clientVersion: expectedVersion } });
+    send({
+      method: 'initialize',
+      id: 1,
+      params: { clientName: 'native-smoke', clientVersion: expectedVersion },
+    });
     const initialize = await nextFrame();
     const handshakeMs = performance.now() - startedAt;
     const result = initialize.result ?? {};
     if (initialize.id !== 1 || result.executorVersion !== expectedVersion) {
-      fail(`exec-server handshake mismatch: expected executorVersion ${expectedVersion}, got ${JSON.stringify(initialize)}`);
+      fail(
+        `exec-server handshake mismatch: expected executorVersion ${expectedVersion}, got ${JSON.stringify(initialize)}`,
+      );
     }
     const expectedOsKind =
-      process.platform === 'darwin' ? 'macOS' : process.platform === 'linux' ? 'Linux' : process.platform === 'win32' ? 'Windows' : process.platform;
+      process.platform === 'darwin'
+        ? 'macOS'
+        : process.platform === 'linux'
+          ? 'Linux'
+          : process.platform === 'win32'
+            ? 'Windows'
+            : process.platform;
     if (result.environment?.osKind !== expectedOsKind) {
-      fail(`exec-server reported osKind ${JSON.stringify(result.environment?.osKind)}, expected ${expectedOsKind}`);
+      fail(
+        `exec-server reported osKind ${JSON.stringify(result.environment?.osKind)}, expected ${expectedOsKind}`,
+      );
     }
     const expectedPathClass = process.platform === 'win32' ? 'win32' : 'posix';
     if (result.environment?.pathClass !== expectedPathClass) {
-      fail(`exec-server reported pathClass ${JSON.stringify(result.environment?.pathClass)}, expected ${expectedPathClass}`);
+      fail(
+        `exec-server reported pathClass ${JSON.stringify(result.environment?.pathClass)}, expected ${expectedPathClass}`,
+      );
     }
     const hostRoot = process.platform === 'win32' ? `${process.env.SystemDrive ?? 'C:'}\\` : '/';
     send({ method: 'fs/getMetadata', id: 2, params: { path: hostRoot } });
@@ -152,7 +168,9 @@ async function runSshAskpassSmoke() {
       timeout: 30_000,
     });
     if (stdout !== `${secret}\n`) {
-      fail(`ssh askpass smoke printed ${JSON.stringify(stdout)}, expected ${JSON.stringify(`${secret}\n`)}`);
+      fail(
+        `ssh askpass smoke printed ${JSON.stringify(stdout)}, expected ${JSON.stringify(`${secret}\n`)}`,
+      );
     }
     console.log('ssh askpass smoke passed');
   } catch (error) {
@@ -205,7 +223,7 @@ try {
     KIMI_CODE_NATIVE_ASSET_SMOKE: '1',
   });
   assertIncludes(nativeAssetOutput, `Native asset smoke passed: ${target}`, 'native asset smoke');
-  assertIncludes(nativeAssetOutput, 'MiniDb worker build passed', 'MiniDb worker smoke');
+  assertIncludes(nativeAssetOutput, 'SQLite native smoke passed:', 'SQLite native smoke');
 } finally {
   await rm(smokeHome, { recursive: true, force: true });
 }

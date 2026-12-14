@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { getLocale, setLocale } from '@moonshot-ai/kimi-i18n';
-import { LockFile } from '@moonshot-ai/minidb';
 
+import { LockFile } from '#/_base/lockfile/lockfile';
 import { legacyProjectIdFromCwd, projectIdFromCwd } from '#/app/memory/memoryPaths';
 import { MemoryRepo } from '#/app/memory/memoryRepo';
 import { MemoryTool, type MemoryToolInput } from '#/app/memory/tools/memoryTool';
@@ -127,7 +127,9 @@ describe('memory tool audit loop', () => {
         expect(reverted.isError).toBeFalsy();
         const after = await repo.logCommits(10);
         expect(after.some((c) => c.message.startsWith('Revert'))).toBe(true);
-        expect(await readFile(join(homeDir, 'memory', 'note.md'), 'utf-8').catch(() => null)).toBeNull();
+        expect(
+          await readFile(join(homeDir, 'memory', 'note.md'), 'utf-8').catch(() => null),
+        ).toBeNull();
       });
 
       it('labels a new entry as remember and an overwrite as update', async () => {

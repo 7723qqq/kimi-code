@@ -266,7 +266,8 @@ export default {
     workspaceNotFound: '未找到工作区',
     workspaceNotFoundAction: '请检查工作区路径或打开已有的工作区。',
     workspacePrimaryImmutable: '主目录无法更改',
-    workspacePrimaryImmutableAction: '只有托管项目可以更换主目录；请为该文件夹新建或打开另一个项目。',
+    workspacePrimaryImmutableAction:
+      '只有托管项目可以更换主目录；请为该文件夹新建或打开另一个项目。',
     // worktree.*
     worktreeNotGitRepo: '不是 Git 仓库',
     worktreeNotGitRepoAction: '请在 Git 仓库内运行。',
@@ -440,8 +441,7 @@ export default {
       commandDescription: '内部命令：复用或启动后台服务器，并把 stdio 桥接到它的 socket。',
       probeDescription: '只报告宿主协议和版本。',
       lockTimeout: '等待 {{path}} 超时',
-      versionMismatchBusy:
-        '版本 {{version}} 的 kimi 服务器仍在本机执行任务；请等它结束后重试',
+      versionMismatchBusy: '版本 {{version}} 的 kimi 服务器仍在本机执行任务；请等它结束后重试',
       previousServerStuck: '上一个 kimi 服务器未及时退出',
       startTimeout: 'kimi 服务器未能启动；请查看 {{path}}',
       spawnFailed: '无法启动 kimi 服务器；请查看 {{path}}',
@@ -653,7 +653,8 @@ export default {
       updateDownloadManual: '该阶段用于响应用户主动发起的升级',
       acpRegion: '与 --login 搭配使用的登录区域："mainland-cn"（kimi.com）或 "global"（kimi.ai）。',
       loginRegion: '登录区域："mainland-cn"（kimi.com）或 "global"（kimi.ai）。',
-      loginProvider: '登录方式："kimi"（默认）、"google" / "gemini"、"google-ai-plan" 或 "antigravity"。',
+      loginProvider:
+        '登录方式："kimi"（默认）、"google" / "gemini"、"google-ai-plan" 或 "antigravity"。',
       sessionListCwd: '列出该工作目录下的会话。默认为当前目录。',
       sessionListAll: '列出所有工作区中的会话。',
       sessionListArchived: '包含已归档的会话。',
@@ -1108,13 +1109,10 @@ export default {
       runningInProcess: 'SuperAgent 正在当前会话内运行。',
       inProcessNoEngine: '当前宿主没有进程内引擎；可以改用 `kimi web` 作为可选宿主。',
       inProcessDisabled: '当前会话未启用 superagent 实验特性。',
-      inProcessRestart:
-        'superagent 实验特性是在本次会话启动之后才打开的；重启 Kimi Code 后生效。',
+      inProcessRestart: 'superagent 实验特性是在本次会话启动之后才打开的；重启 Kimi Code 后生效。',
       inProcessStartFailed: '进程内运行时启动失败：{{error}}',
-      inProcessWorkspaceMismatch:
-        '进程内运行时会挂到 {{root}}，它不是当前会话所在的项目。',
-      inProcessLocked:
-        '另一个宿主持有该项目的 SuperAgent 存储锁，运行时由正在运行的服务接管。',
+      inProcessWorkspaceMismatch: '进程内运行时会挂到 {{root}}，它不是当前会话所在的项目。',
+      inProcessLocked: '另一个宿主持有该项目的 SuperAgent 存储锁，运行时由正在运行的服务接管。',
       inProcessUnavailable: '进程内 SuperAgent：{{reason}}',
       regionAttention: 'SuperAgent：{{count}} 项需要你',
       regionWorking: 'SuperAgent：{{count}} 项进行中',
@@ -1246,7 +1244,8 @@ export default {
         policyOnly: '请先打开策略页签。',
         healthOk: '正常',
         healthErrors: '{{count}} 个错误',
-        ticketCounts: '{{open}} 进行中 · {{review}} 待复核 · {{attention}} 待回答 · {{working}} 执行中',
+        ticketCounts:
+          '{{open}} 进行中 · {{review}} 待复核 · {{attention}} 待回答 · {{working}} 执行中',
         sourceFailures: '{{count}} 次失败',
         attentionMark: '等待回答',
         noStatus: '暂无状态信息。',
@@ -1279,7 +1278,8 @@ export default {
         title: '切换工作区',
         noMatches: '无匹配项',
         fallbackWorkspaceName: '你的业务工作区',
-        revokedMessage: '你已被移出 {{workspace}}。运行 /login 登录其他工作区，或联系工作区管理员。',
+        revokedMessage:
+          '你已被移出 {{workspace}}。运行 /login 登录其他工作区，或联系工作区管理员。',
       },
       plugins: {
         installUsage: '用法：/plugins install <local-path-or-zip-url>',
@@ -2398,8 +2398,10 @@ export default {
       objectiveTooLong: '目标描述过长（最多 {{max}} 个字符）。请通过文件路径引用详细内容。',
       objectiveTooLongLive:
         '目标描述过长（{{length}}/{{max}} 个字符）；请将长内容写入文件并引用文件路径。',
-      completionCriterionEmpty: '请在 `--done` 后提供完成标准，例如：`/goal 实现功能 X --done 测试套件全部通过`。',
-      completionCriterionTooLong: '完成标准过长（最多 {{max}} 个字符）。请通过文件路径引用详细内容。',
+      completionCriterionEmpty:
+        '请在 `--done` 后提供完成标准，例如：`/goal 实现功能 X --done 测试套件全部通过`。',
+      completionCriterionTooLong:
+        '完成标准过长（最多 {{max}} 个字符）。请通过文件路径引用详细内容。',
       goalQueueCriterionLabel: '完成标准（可选）',
       provideNextObjective:
         '请提供下一个目标描述，例如：`/goal next 实现功能 X`，或使用 `/goal next manage`。',
@@ -2842,7 +2844,8 @@ export default {
       feedbackLogsOnly: '当前会话日志',
       feedbackLogsOnlyDesc: '随反馈上传下方列出的文件',
       feedbackLogsAndCodebase: '会话日志 + 项目代码',
-      feedbackLogsAndCodebaseDesc: '额外上传此工作区的源文件以帮助复现问题；密钥、依赖与构建产物会被排除。',
+      feedbackLogsAndCodebaseDesc:
+        '额外上传此工作区的源文件以帮助复现问题；密钥、依赖与构建产物会被排除。',
       shareDiagnosticInfo: '选择随反馈提交的内容',
       feedbackAlwaysIncluded:
         '反馈中始终包含你的备注、会话 ID、模型、CLI 版本、操作系统与 shell。请在下方选择是否附加诊断信息。',
@@ -3076,15 +3079,8 @@ export default {
       mainError: '错误：{{message}}',
       // feedback/codebase/packager.ts
       emptyFeedbackArchive: '无法打包空的反馈归档。',
-      // native/minidb-worker.ts
-      minidbWorkerRuntimeNotConfigured: 'MiniDb worker 运行时未配置',
       // native/smoke.ts
-      minidbWorkerSearchResultIncorrect: 'MiniDb worker 构建的文本索引返回了错误的搜索结果',
       nativeManifestNotAvailable: '原生资源清单不可用。',
-      // main.ts / native worker install
-      nativeWorkerInstallFailed:
-        '原生 worker "{{worker}}" 安装失败（{{code}}）；其索引已降级为回退实现。',
-      nativeWorkerAssetMissing: '此构建中缺少原生 worker "{{worker}}"；其索引已降级为回退实现。',
       // utils/clipboard/clipboard-text.ts
       clipboardUnavailable: '剪贴板不可用',
       clipboardUnavailableTermux: '剪贴板不可用：请安装 Termux:API 应用与 `termux-api` 包',
@@ -3754,7 +3750,8 @@ export default {
       configSecondaryModelSaveFailed: '保存辅助模型失败：{{error}}',
       configSecondaryModelSet: '辅助模型已设置为 {{model}}。新生成的子代理将默认使用它。',
       configAdvisorSaveFailed: '保存顾问设置失败：{{error}}',
-      configAdvisorSet: '顾问模式已开启：{{model}}（{{effort}}）。主模型可通过 advisor 工具向其咨询。',
+      configAdvisorSet:
+        '顾问模式已开启：{{model}}（{{effort}}）。主模型可通过 advisor 工具向其咨询。',
       configAdvisorDisabled: '顾问模式已关闭。',
       configAdvisorStatusOn: '顾问模式已开启：{{model}}（{{effort}}）。',
       configAdvisorStatusOff: '顾问模式已关闭。',
@@ -4244,4 +4241,3 @@ export default {
     },
   },
 } as const satisfies LocaleMessages;
-

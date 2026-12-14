@@ -4,18 +4,12 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import {
-  getTextBuildWorkerRuntimeState,
-  resetTextBuildWorkerRuntime,
-} from '@moonshot-ai/minidb/worker-runtime';
-
 import { getBunEmbeddedAssetSource } from '#/native/bun-assets';
-import { installMinidbTextBuildWorker } from '#/native/minidb-worker';
 import {
   getEmbeddedNativeAssetManifest,
-  getMinidbTextBuildWorkerFile,
   getNativeCacheBase,
   getNativePackageRoot,
+  getNativeRuntimeFile,
   NATIVE_ASSET_MANIFEST_VERSION,
   validateNativeAssetManifest,
   type NativeAssetManifest,
@@ -43,7 +37,7 @@ function fakeManifest(
     };
   });
   const manifestKey = 'native/test-target/manifest.json';
-  const workerAssetKey = 'native/test-target/runtime/minidb-text-build-worker';
+  const runtimeAssetKey = 'native/test-target/runtime/superagent-host';
   const manifest: NativeAssetManifest = {
     version: NATIVE_ASSET_MANIFEST_VERSION,
     target: 'test-target',
@@ -59,11 +53,11 @@ function fakeManifest(
         ? []
         : [
             {
-              key: 'minidb-text-build-worker',
-              assetKey: workerAssetKey,
-              relativePath: 'runtime/minidb/text-build-worker.mjs',
+              key: 'superagent-host',
+              assetKey: runtimeAssetKey,
+              relativePath: 'runtime/superagent-host/kimi-superagent-host',
               sha256: sha256(workerContent),
-              mode: 0o644,
+              mode: 0o755,
             },
           ],
   };
@@ -73,7 +67,9 @@ function fakeManifest(
       ([relativePath, content]) =>
         [`native/test-target/${relativePath}`, Buffer.from(content)] as const,
     ),
-    ...(workerContent === undefined ? [] : [[workerAssetKey, Buffer.from(workerContent)] as const]),
+    ...(workerContent === undefined
+      ? []
+      : [[runtimeAssetKey, Buffer.from(workerContent)] as const]),
   ]);
   return {
     manifest,
@@ -98,10 +94,6 @@ function sourceForManifest(manifest: unknown): NativeAssetSource {
     },
   };
 }
-
-afterEach(() => {
-  resetTextBuildWorkerRuntime();
-});
 
 describe('native assets', () => {
   it('uses KIMI_CODE_CACHE_DIR as the native cache base when present', () => {
@@ -177,16 +169,16 @@ describe('native assets', () => {
     }
   });
 
-  it('extracts, reuses, and repairs the runtime worker in the unified cache tree', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'kimi-native-worker-'));
+  it('extracts, reuses, and repairs a runtime file in the unified cache tree', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kimi-native-runtime-'));
     try {
-      const worker = 'export const worker = true;\n';
+      const runtimeBytes = '#!/bin/sh\necho ok\n';
       const { manifest, source } = fakeManifest(
         { 'node_modules/fake-native/package.json': '{"main":"index.js"}' },
-        worker,
+        runtimeBytes,
       );
       const options = { cacheBase: dir, manifest, source, version: 'test' };
-      const first = getMinidbTextBuildWorkerFile(options);
+      const first = getNativeRuntimeFile('superagent-host', options);
       const packageRoot = getNativePackageRoot('fake-native', options);
       expect(first).toBe(
         join(
@@ -196,58 +188,50 @@ describe('native assets', () => {
           'test-target',
           sha256(JSON.stringify(validateNativeAssetManifest(manifest))),
           'runtime',
-          'minidb',
-          'text-build-worker.mjs',
+          'superagent-host',
+          'kimi-superagent-host',
         ),
       );
       expect(packageRoot?.startsWith(join(dir, 'native', 'test', 'test-target'))).toBe(true);
-      expect(getMinidbTextBuildWorkerFile(options)).toBe(first);
+      expect(getNativeRuntimeFile('superagent-host', options)).toBe(first);
 
       writeFileSync(first!, 'corrupt');
-      expect(getMinidbTextBuildWorkerFile(options)).toBe(first);
-      expect(readFileSync(first!, 'utf-8')).toBe(worker);
-
-      const installed = installMinidbTextBuildWorker(options);
-      expect(installed).toMatchObject({ status: 'installed', assetSha256: sha256(worker) });
-      expect(getTextBuildWorkerRuntimeState()).toMatchObject({
-        configured: true,
-        entry: { kind: 'packaged', path: first },
-      });
+      expect(getNativeRuntimeFile('superagent-host', options)).toBe(first);
+      expect(readFileSync(first!, 'utf-8')).toBe(runtimeBytes);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });
 
-  it('reports missing and corrupt runtime worker assets without configuring MiniDb', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'kimi-native-worker-fail-'));
+  it('throws on corrupt runtime file assets without returning stale paths', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kimi-native-runtime-fail-'));
     try {
       const missing = fakeManifest({});
       expect(
-        installMinidbTextBuildWorker({
+        getNativeRuntimeFile('superagent-host', {
           cacheBase: dir,
           manifest: missing.manifest,
           source: missing.source,
           version: 'test',
         }),
-      ).toEqual({ status: 'asset-missing' });
+      ).toBeNull();
 
-      const corrupt = fakeManifest({}, 'worker');
+      const corrupt = fakeManifest({}, 'runtime');
       const corruptSource: NativeAssetSource = {
         getAssetKeys: () => corrupt.source.getAssetKeys(),
         getRawAsset: (key) =>
-          key.endsWith('/runtime/minidb-text-build-worker')
+          key.endsWith('/runtime/superagent-host')
             ? Buffer.from('wrong')
             : corrupt.source.getRawAsset(key),
       };
-      expect(
-        installMinidbTextBuildWorker({
+      expect(() =>
+        getNativeRuntimeFile('superagent-host', {
           cacheBase: dir,
           manifest: corrupt.manifest,
           source: corruptSource,
           version: 'test',
         }),
-      ).toMatchObject({ status: 'failed', errorCode: 'Error' });
-      expect(getTextBuildWorkerRuntimeState()).toEqual({ configured: false });
+      ).toThrow();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -272,14 +256,14 @@ describe('native assets', () => {
         },
       };
 
-      const workerPath = getMinidbTextBuildWorkerFile({
+      const workerPath = getNativeRuntimeFile('superagent-host', {
         cacheBase: dir,
         manifest,
         source: counting,
         version: 'test',
       });
       expect(workerPath).not.toBeNull();
-      expect(reads).toEqual(['native/test-target/runtime/minidb-text-build-worker']);
+      expect(reads).toEqual(['native/test-target/runtime/superagent-host']);
 
       reads.length = 0;
       const packageRoot = getNativePackageRoot('fake-native', {

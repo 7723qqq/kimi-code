@@ -7,7 +7,6 @@ import { join as joinPosix } from 'pathe';
 import { KIMI_BUILD_INFO } from '#/cli/build-info';
 
 import {
-  MINIDB_TEXT_BUILD_WORKER_ASSET,
   NATIVE_ASSET_MANIFEST_VERSION as MANIFEST_VERSION,
   buildManifestKey,
   isManifestVersionSupported,
@@ -356,10 +355,6 @@ export function getNativeRuntimeFile(key: string, options: NativeAssetOptions = 
 
   const cacheRoot = extractNativeAssetFiles(source, manifest, options, [file]);
   return resolveAssetPath(cacheRoot, file.relativePath);
-}
-
-export function getMinidbTextBuildWorkerFile(options: NativeAssetOptions = {}): string | null {
-  return getNativeRuntimeFile(MINIDB_TEXT_BUILD_WORKER_ASSET.key, options);
 }
 
 export function getNativePackageRoot(

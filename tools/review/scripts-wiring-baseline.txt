@@ -39,8 +39,6 @@ packages/klient/package.json:docker:e2e
 packages/klient/package.json:smoke:boundary
 packages/klient/package.json:smoke:select-tools
 packages/klient/package.json:stress:kosong-config
-packages/minidb/package.json:bench:cluster
-packages/minidb/package.json:bench:open
 packages/agent-core-v2/package.json:gen:contract-types
 
 # Manual refresh of the reviewed KAP API contract goldens; invoked by test/apiSurface.contract.test.ts diagnostics.

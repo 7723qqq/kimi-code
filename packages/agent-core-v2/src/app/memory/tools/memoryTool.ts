@@ -1,10 +1,10 @@
 import { t } from '@moonshot-ai/kimi-i18n';
-import { LockFile } from '@moonshot-ai/minidb';
 import { dirname, join } from 'pathe';
 import { z } from 'zod';
 
 import { createDecorator } from '#/_base/di/instantiation';
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
+import { LockFile } from '#/_base/lockfile/lockfile';
 import { ILogService } from '#/_base/log/log';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { registerAgentToolService } from '#/agent/toolRegistry/toolContribution';

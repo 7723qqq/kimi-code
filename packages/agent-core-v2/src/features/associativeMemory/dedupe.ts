@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { tokenize } from '@moonshot-ai/minidb';
+
+import { tokenize } from '#/_base/textIndex/tokenize';
 
 export function noteTerms(text: string): readonly string[] {
   return [...new Set(tokenize(text).map((term) => term.toLowerCase()))].sort();

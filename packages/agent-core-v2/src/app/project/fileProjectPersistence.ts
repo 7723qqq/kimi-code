@@ -1,18 +1,17 @@
 import { createHash } from 'node:crypto';
 import { mkdir, stat } from 'node:fs/promises';
 
-import { LockFile } from '@moonshot-ai/minidb';
 import { dirname, join, normalize } from 'pathe';
-
-import { LifecycleScope } from '#/app/scopes';
 
 import { Disposable, toDisposable } from '#/_base/di/lifecycle';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { Emitter, type Event } from '#/_base/event';
+import { LockFile } from '#/_base/lockfile/lockfile';
 import { TimeoutTimer } from '#/_base/utils/timer';
 import { normalizeDir } from '#/_base/utils/workdir-slug';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { parseClientKind, parseVisibility } from '#/app/clientKind/clientKind';
+import { LifecycleScope } from '#/app/scopes';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import {
   IFileSystemStorageService,
@@ -55,7 +54,9 @@ export class FileProjectPersistence extends Disposable implements IProjectPersis
   private readonly watchDebounce = this._register(new TimeoutTimer());
   private readonly watchReady: Promise<void>;
   private migration: Promise<void> | undefined;
-  private catalogCache: { readonly version: string; readonly catalog: WorkspaceCatalog } | undefined;
+  private catalogCache:
+    | { readonly version: string; readonly catalog: WorkspaceCatalog }
+    | undefined;
   private readonly catalogLock: LockFile;
   private readonly catalogLockPath: string;
 
@@ -424,6 +425,3 @@ registerScopedService(
   ScopeActivation.OnScopeCreated,
   'workspace',
 );
-
-
-

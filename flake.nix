@@ -173,7 +173,6 @@
         ./packages/klient
         ./packages/kosong
         ./packages/migration-legacy
-        ./packages/minidb
         ./packages/node-sdk
         ./packages/oauth
         ./packages/pi-tui

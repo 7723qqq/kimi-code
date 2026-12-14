@@ -1,5 +1,4 @@
-import { tokenize } from '@moonshot-ai/minidb';
-
+import { tokenize } from '#/_base/textIndex/tokenize';
 import { Error2 } from '#/errors';
 
 import { SessionSearchCursor } from './cursor';

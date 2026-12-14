@@ -1,16 +1,12 @@
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-
-import { MiniDb } from '@moonshot-ai/minidb';
+import { DatabaseSync } from 'node:sqlite';
 
 import { t } from '#/i18n';
 
-import {
-  getEmbeddedNativeAssetManifest,
-  getNativeCacheBase,
-  getNativePackageRoot,
-} from './native-assets';
+import { getEmbeddedNativeAssetManifest, getNativePackageRoot } from './native-assets';
 import { nativeAssetSmokeRequested } from './smoke-gate';
 
 const smokePackages = ['@mariozechner/clipboard', '@moonshot-ai/pi-tui'];
@@ -38,45 +34,28 @@ function smokePiTuiNativeLoad(): void {
   }
 }
 
-async function smokeMinidbWorker(): Promise<void> {
-  const cacheBase = getNativeCacheBase();
-  mkdirSync(cacheBase, { recursive: true });
-  const dir = mkdtempSync(join(cacheBase, 'minidb-smoke-'));
-  let db: MiniDb<Record<string, unknown>> | null = null;
+function smokeSqlite(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'kimi-sqlite-smoke-'));
+  let db: DatabaseSync | null = null;
   try {
-    db = await MiniDb.open<Record<string, unknown>>({ dir, valueCodec: 'json' });
-    const total = 4_200;
-    for (let base = 0; base < total; base += 500) {
-      await db.batch(
-        Array.from({ length: Math.min(500, total - base) }, (_, offset) => {
-          const id = base + offset;
-          return {
-            op: 'set' as const,
-            key: `doc-${id}`,
-            value: { text: `worker searchable document ${id}` },
-          };
-        }),
-      );
+    db = new DatabaseSync(join(dir, 'smoke.sqlite'));
+    db.exec('PRAGMA journal_mode = WAL; CREATE TABLE t (id TEXT PRIMARY KEY, body TEXT);');
+    db.prepare('INSERT INTO t (id, body) VALUES (?, ?)').run('row-1', 'sqlite ok');
+    const row = db.prepare('SELECT body FROM t WHERE id = ?').get('row-1') as
+      | { body?: string }
+      | undefined;
+    if (row?.body !== 'sqlite ok') {
+      throw new Error(`Unexpected SQLite smoke result: ${JSON.stringify(row)}`);
     }
-    await db.createTextIndex('smoke', { fields: ['text'] });
-    if (db.stats.textWorkerBuilds < 1) {
-      throw new Error(`MiniDb worker did not run: ${JSON.stringify(db.stats)}`);
-    }
-    if (db.stats.textWorkerFallbacks !== 0) {
-      throw new Error(
-        `MiniDb worker unexpectedly fell back: ${db.stats.lastTextWorkerFallback ?? 'unknown'}`,
-      );
-    }
-    if (!db.search('smoke', 'searchable').some((hit) => hit.key === 'doc-0')) {
-      throw new Error(t('tui.statusMessages.minidbWorkerSearchResultIncorrect'));
-    }
+    const versionRow = db.prepare('SELECT sqlite_version() AS v').get() as { v?: string };
+    return versionRow.v ?? 'unknown';
   } finally {
-    await db?.close().catch(() => {});
+    db?.close();
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
-async function runSmoke(): Promise<void> {
+function runSmoke(): void {
   const manifest = getEmbeddedNativeAssetManifest();
   if (manifest === null) throw new Error(t('tui.statusMessages.nativeManifestNotAvailable'));
   for (const packageName of smokePackages) {
@@ -85,21 +64,20 @@ async function runSmoke(): Promise<void> {
     }
   }
   smokePiTuiNativeLoad();
-  await smokeMinidbWorker();
+  const sqliteVersion = smokeSqlite();
   process.stdout.write(
-    `Native asset smoke passed: ${manifest.target}; MiniDb worker build passed\n`,
+    `Native asset smoke passed: ${manifest.target}; SQLite native smoke passed: ${sqliteVersion}\n`,
   );
 }
 
 export function runNativeAssetSmokeIfRequested(): boolean {
   if (!nativeAssetSmokeRequested()) return false;
-  void runSmoke().then(
-    () => process.exit(0),
-    (error: unknown) => {
-      const message = error instanceof Error ? error.message : String(error);
-      process.stderr.write(`Native asset smoke failed: ${message}\n`);
-      process.exit(1);
-    },
-  );
-  return true;
+  try {
+    runSmoke();
+    process.exit(0);
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : String(error);
+    process.stderr.write(`Native asset smoke failed: ${message}\n`);
+    process.exit(1);
+  }
 }

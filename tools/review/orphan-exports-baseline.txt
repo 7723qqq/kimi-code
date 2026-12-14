@@ -31,7 +31,6 @@ createScopedTestHost  packages/agent-core-v2/src/_base/di/test.ts
 createToolSelectMessageResolver  packages/agent-core-v2/src/human/tool-select/resolver.ts
 createToolSelectPlugin  packages/agent-core-v2/src/human/tool-select/plugin.ts
 createToolSelectState  packages/agent-core-v2/src/human/tool-select/state.ts
-decodeBatchOps  packages/minidb/src/codec.ts
 deferTool  packages/agent-core-v2/src/human/tool-select/tool.ts
 deleteImported  apps/vis/server/src/lib/import-store.ts
 dispatchTools  packages/agent-core-v2/src/human/agent/machine.ts
@@ -53,16 +52,12 @@ isSandboxBackendAvailable  packages/agent-core-v2/src/workspace/sandbox/sandbox.
 loadAgentsMd  packages/agent-core-v2/src/agent/profile/context.ts
 makeSessionContext  packages/agent-core-v2/src/session/sessionContext/sessionContext.ts
 matchMediaPathTagText  packages/transcript/src/contract/mediaRef.ts
-ngramTerm  packages/minidb/src/trigram.ts
 normalizeAppleTerminalInput  packages/pi-tui/src/terminal.ts
 openSessionStore  packages/agent-core-v2/src/human/persist/open.ts
 overrideAgentToolService  packages/agent-core-v2/src/agent/toolRegistry/toolContribution.ts
 peekRecommendedEffortConfig  apps/kimi-code/src/utils/recommended-effort-config.ts
 pickForegroundTask  apps/kimi-code/src/tui/utils/foreground-task.ts
-readCompoundIndexImage  packages/minidb/src/gen-codec.ts
-readSecondaryIndexImage  packages/minidb/src/gen-codec.ts
 readStdinText  apps/kimi-code/src/utils/process/stdin.ts
-readTextDocsImage  packages/minidb/src/gen-codec.ts
 reduceContextTranscript  packages/agent-core-v2/src/agent/contextMemory/contextTranscript.ts
 refreshCacheHintConfigInBackground  apps/kimi-code/src/utils/cache-hint-config.ts
 renderDiffLines  apps/kimi-code/src/tui/components/media/diff-preview.ts
@@ -77,14 +72,12 @@ resetModelSwitchConfirmConfigCache  apps/kimi-code/src/utils/model-switch-confir
 resetModelsDevUpstreamForTest  packages/agent-core-v2/src/features/providerCatalog/config/modelsDevUpstream.ts
 resetRecommendedEffortConfigCache  apps/kimi-code/src/utils/recommended-effort-config.ts
 resetSurveyPopupConfigCache  apps/kimi-code/src/utils/survey-popup-config.ts
-resetTextBuildWorkerRuntime  packages/minidb/src/worker-runtime.ts
 resetUnexpectedErrorHandler  packages/agent-core-v2/src/_base/errors/unexpectedError.ts
 runCommandAsync  apps/kimi-code/src/utils/clipboard/clipboard-common.ts
 setModelsDevUpstreamForTest  packages/agent-core-v2/src/features/providerCatalog/config/modelsDevUpstream.ts
 setRenderCacheEnabled  apps/kimi-code/src/tui/utils/render-cache.ts
 stagedExeFileName  apps/kimi-code/src/cli/update/native-stage.ts
 stubPair  packages/agent-core-v2/src/_base/di/test.ts
-verifyFileIntegritySync  packages/minidb/src/gen-codec.ts
 writeAudit  packages/agent-core-v2/src/features/associativeMemory/audit.ts
 
 # Offline recall evaluation API: consumed by eval.gate.test.ts and eval.bench.ts,

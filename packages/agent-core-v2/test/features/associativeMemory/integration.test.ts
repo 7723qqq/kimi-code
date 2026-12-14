@@ -15,12 +15,14 @@ interface Harness {
 
 describe('associative memory integration', () => {
   let homeDir: string;
+  const createdServices: AssociativeMemoryService[] = [];
 
   beforeEach(async () => {
     homeDir = await fsp.mkdtemp(join(os.tmpdir(), 'associative-memory-int-'));
   });
 
   afterEach(async () => {
+    for (const service of createdServices.splice(0)) service.dispose();
     await fsp.rm(homeDir, { recursive: true, force: true });
   });
 
@@ -43,6 +45,7 @@ describe('associative memory integration', () => {
         return now;
       }
     })();
+    createdServices.push(service);
     return {
       service,
       setNow(value: number) {

@@ -160,15 +160,7 @@ packages/migration-legacy/src/session-index.ts  1
 packages/migration-legacy/src/sessions/index.ts  2
 packages/migration-legacy/src/sessions/migrate-one.ts  5
 packages/migration-legacy/src/sessions/source.ts  1
-packages/minidb/src/cluster/index.ts  1
 # Best-effort recovery only, as the comments in the source say; on-disk state is consistent regardless.
-packages/minidb/src/compaction.ts  2
-packages/minidb/src/generation-builder.ts  1
-packages/minidb/src/generation-loader.ts  2
-packages/minidb/src/lifecycle.ts  2
-packages/minidb/src/lockfile.ts  1
-packages/minidb/src/text-postings.ts  1
-packages/minidb/src/worker/text-build.ts  1
 packages/node-sdk/src/logging/formatter.ts  1
 packages/node-sdk/src/logging/logger.ts  1
 packages/node-sdk/src/logging/sinks.ts  2

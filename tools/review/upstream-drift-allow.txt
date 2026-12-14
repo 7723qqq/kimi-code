@@ -60,7 +60,6 @@ packages/klient/vitest.config.ts
 packages/klient/test/e2e/legacy/report/vitest-reporter.ts
 packages/kosong/vitest.config.ts
 packages/migration-legacy/vitest.config.ts
-packages/minidb/vitest.config.ts
 packages/node-sdk/vitest.config.ts
 packages/oauth/vitest.config.ts
 packages/product/vitest.config.ts
@@ -206,8 +205,6 @@ apps/kimi-code/AGENTS.md
 docs/AGENTS.md
 # The fork keeps package guidance in DEVELOP.md and uses Bun, not pnpm/Vitest.
 packages/klient/AGENTS.md
-# The fork keeps package guidance in DEVELOP.md and uses Bun, not pnpm.
-packages/minidb/AGENTS.md
 # The fork keeps the pi-tui sync contract in packages/pi-tui/UPSTREAM.md.
 packages/pi-tui/AGENTS.md
 # Renamed to searchService.e2e.test.ts in this fork.

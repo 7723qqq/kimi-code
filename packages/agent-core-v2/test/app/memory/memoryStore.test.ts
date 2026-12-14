@@ -124,15 +124,15 @@ describe('MemoryStore', () => {
   it('never deletes user data when the store is corrupt and degrades with a clear error', async () => {
     const storeDir = join(homeDir, 'store', 'memory');
     await fsp.mkdir(storeDir, { recursive: true });
-    const corruptSidecar = '{ not valid json';
-    await fsp.writeFile(join(storeDir, 'db.indexes.json'), corruptSidecar);
+    const corruptDb = '{ not valid sqlite';
+    await fsp.writeFile(join(storeDir, 'memory.sqlite'), corruptDb);
 
     const store = build();
     await expect(store.get('global/alpha.md')).rejects.toThrow(/failed to open/);
     await expect(store.put(entry('global/alpha.md', 'body'))).rejects.toThrow(/failed to open/);
 
-    expect(await fsp.readFile(join(storeDir, 'db.indexes.json'), 'utf8')).toBe(corruptSidecar);
-    expect(await fsp.readdir(storeDir)).toContain('db.indexes.json');
+    expect(await fsp.readFile(join(storeDir, 'memory.sqlite'), 'utf8')).toBe(corruptDb);
+    expect(await fsp.readdir(storeDir)).toContain('memory.sqlite');
   });
 
   it('skips an entry whose stat fails and still indexes the rest of the tree', async () => {

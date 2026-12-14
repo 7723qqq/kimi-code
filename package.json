@@ -57,7 +57,6 @@
     "upstream:drift": "bun scripts/upstream-drift.ts",
     "test:watch": "bun scripts/run-tests.mjs --watch",
     "test:coverage": "bun scripts/run-tests.mjs --coverage --coverage-reporter=lcov",
-    "test:minidb": "cd packages/minidb && bun run test",
     "test:heavy": "bun scripts/run-test-heavy.mjs",
     "test:timings": "bun scripts/run-tests.mjs --timings=test-timings.jsonl",
     "build:docs": "cd docs && bun run build",
@@ -152,10 +151,6 @@
     "ws": ">=8.21.0",
     "zod": "catalog:"
   },
-  "patchedDependencies": {
-    "markstream-vue@2.0.19": "patches/markstream-vue@2.0.19.patch",
-    "chokidar@4.0.3": "patches/chokidar@4.0.3.patch"
-  },
   "simple-git-hooks": {
     "pre-commit": "bunx lint-staged --concurrent false"
   },
@@ -167,6 +162,10 @@
     ]
   },
   "packageManager": "bun@1.4.5",
+  "patchedDependencies": {
+    "markstream-vue@2.0.19": "patches/markstream-vue@2.0.19.patch",
+    "chokidar@4.0.3": "patches/chokidar@4.0.3.patch"
+  },
   "trustedDependencies": [
     "esbuild",
     "protobufjs",

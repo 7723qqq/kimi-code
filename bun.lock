@@ -106,7 +106,6 @@
         "@moonshot-ai/kimi-code-sdk": "workspace:^",
         "@moonshot-ai/kimi-telemetry": "workspace:^",
         "@moonshot-ai/migration-legacy": "workspace:^",
-        "@moonshot-ai/minidb": "workspace:^",
         "@moonshot-ai/pi-tui": "workspace:^",
         "@moonshot-ai/remote-control": "workspace:^",
         "@moonshot-ai/session-import": "workspace:^",
@@ -277,7 +276,6 @@
         "@moonshot-ai/core": "workspace:^",
         "@moonshot-ai/kimi-code-oauth": "workspace:^",
         "@moonshot-ai/kimi-i18n": "workspace:^",
-        "@moonshot-ai/minidb": "workspace:^",
         "@moonshot-ai/runtime-shared": "workspace:^",
         "@moonshot-ai/tree-sitter-bash": "workspace:^",
         "@mozilla/readability": "^0.6.0",
@@ -537,7 +535,6 @@
         "@moonshot-ai/kimi-code-product": "workspace:^",
         "@moonshot-ai/kimi-i18n": "workspace:^",
         "@moonshot-ai/migration-legacy": "workspace:^",
-        "@moonshot-ai/minidb": "workspace:*",
         "@moonshot-ai/remote-control": "workspace:^",
         "@moonshot-ai/runtime-shared": "workspace:^",
         "@moonshot-ai/session-import": "workspace:^",
@@ -599,10 +596,6 @@
         "smol-toml": "catalog:",
         "zod": "catalog:",
       },
-    },
-    "packages/minidb": {
-      "name": "@moonshot-ai/minidb",
-      "version": "0.2.0",
     },
     "packages/node-sdk": {
       "name": "@moonshot-ai/kimi-code-sdk",
@@ -1409,8 +1402,6 @@
     "@moonshot-ai/kosong": ["@moonshot-ai/kosong@workspace:packages/kosong"],
 
     "@moonshot-ai/migration-legacy": ["@moonshot-ai/migration-legacy@workspace:packages/migration-legacy"],
-
-    "@moonshot-ai/minidb": ["@moonshot-ai/minidb@workspace:packages/minidb"],
 
     "@moonshot-ai/pi-tui": ["@moonshot-ai/pi-tui@workspace:packages/pi-tui"],
 

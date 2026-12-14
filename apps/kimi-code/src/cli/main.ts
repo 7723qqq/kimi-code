@@ -18,11 +18,14 @@ import { isProxyConfigured, resolveKimiHome } from '@moonshot-ai/kimi-code-sdk/r
 import { installCrashHandlers, shutdownTelemetry, track } from '@moonshot-ai/kimi-telemetry';
 import { takeProgramResumeToken } from '@moonshot-ai/pi-tui/program-resume';
 
-import { createProgram } from './commands';
 import { t } from '#/i18n';
 import type { MigrateCommandOptions } from '#/migration/command';
 
-
+import { CLI_SHUTDOWN_TIMEOUT_MS, CLI_UI_MODE, PROCESS_NAME } from '../constant/app';
+import { cleanupStaleNativeCacheForCurrent } from '../native/native-assets';
+import { nativeAssetSmokeRequested } from '../native/smoke-gate';
+import { startupTrace } from '../utils/startup-trace';
+import { createProgram } from './commands';
 import { runExecServerCommand } from './exec-server';
 import { finalizeHeadlessRun } from './headless-exit';
 import type { CLIOptions } from './options';
@@ -30,12 +33,6 @@ import { OptionConflictError, validateOptions } from './options';
 import { maybeRelaunchWithStagedNativeUpdate } from './update/native-swap';
 import { detectNativeInstall } from './update/source';
 import { getVersion } from './version';
-import { CLI_SHUTDOWN_TIMEOUT_MS, CLI_UI_MODE, PROCESS_NAME } from '../constant/app';
-import { installMinidbTextBuildWorker } from '../native/minidb-worker';
-import type { MinidbTextBuildWorkerInstallStatus } from '../native/minidb-worker';
-import { cleanupStaleNativeCacheForCurrent } from '../native/native-assets';
-import { nativeAssetSmokeRequested } from '../native/smoke-gate';
-import { startupTrace } from '../utils/startup-trace';
 
 // Entry-layer modules stay free of the engine, the TUI, the SDK root index,
 // and the zod schema stack: command implementations load on dispatch via
@@ -86,16 +83,14 @@ export async function handleMainCommand(
   }
   const { runUpdatePreflight } = await import('./update/preflight');
   const preflightResult =
-    forcedResult === 'skip-passive'
-      ? 'continue'
-      : await runUpdatePreflight(version, updateOptions);
+    forcedResult === 'skip-passive' ? 'continue' : await runUpdatePreflight(version, updateOptions);
   startupTrace('preflight:end');
   if (preflightResult === 'exit') {
     process.exit(0);
   }
 
   if (validated.uiMode === 'print') {
-    ensureNativeWorkersInstalled();
+    scheduleNativeCacheCleanup();
     const { runPrompt } = await import('./run-prompt');
     await runPrompt(validated.options, version);
     return { headlessCompleted: true };
@@ -103,10 +98,9 @@ export async function handleMainCommand(
 
   startupTrace('runShell:begin');
   const { runShell } = await import('./run-shell');
-  const warnings =
-    startupWarnings.length > 0 ? startupWarnings : ensureNativeWorkersInstalled();
+  scheduleNativeCacheCleanup();
   await runShell(validated.options, version, {
-    startupWarnings: warnings,
+    startupWarnings,
     ...(programResumeToken === undefined ? {} : { programResumeToken }),
   });
   return { headlessCompleted: false };
@@ -136,11 +130,7 @@ async function handleMigrateCommand(
 
 export async function handleUpgradeCommand(version: string, yes: boolean): Promise<void> {
   const [{ createTelemetryHarness }, { initializeCliTelemetry }, { handleUpgrade }] =
-    await Promise.all([
-      import('./harness'),
-      import('./telemetry'),
-      import('./sub/upgrade'),
-    ]);
+    await Promise.all([import('./harness'), import('./telemetry'), import('./sub/upgrade')]);
   const { harness, telemetryBootstrap } = createTelemetryHarness({ version });
   let exitCode = 1;
   try {
@@ -174,7 +164,7 @@ const MIGRATE_CLI_OPTIONS: CLIOptions = {
   skillsDirs: [],
   agent: undefined,
   agentFiles: [],
-    environment: undefined,
+  environment: undefined,
 };
 
 export function main(): void {
@@ -210,62 +200,11 @@ export function main(): void {
     });
 }
 
-/** Names the worker whose embedded native asset could not be installed, so the
- *  startup notice says which index is degraded instead of only logging it. */
-export interface WorkerInstallDescriptor {
-  readonly label: string;
-  readonly status: MinidbTextBuildWorkerInstallStatus;
-}
+let nativeCacheCleanupScheduled = false;
 
-/**
- * Turn worker-install outcomes into user-visible startup warnings.
- *
- * The install status is the only diagnostic the startup path has for a missing
- * or corrupt native asset, and its previous sole consumer (`startupTrace`) is a
- * no-op unless `KIMI_STARTUP_TRACE` is set. `installed` and `not-packaged` (a
- * source/non-native run) are normal states and produce nothing.
- */
-export function workerInstallWarnings(
-  installs: readonly WorkerInstallDescriptor[],
-): readonly string[] {
-  const warnings: string[] = [];
-  for (const install of installs) {
-    if (install.status.status === 'failed') {
-      warnings.push(
-        t('tui.statusMessages.nativeWorkerInstallFailed', {
-          worker: install.label,
-          code: install.status.errorCode,
-        }),
-      );
-      continue;
-    }
-    if (install.status.status === 'asset-missing') {
-      warnings.push(t('tui.statusMessages.nativeWorkerAssetMissing', { worker: install.label }));
-    }
-  }
-  return warnings;
-}
-
-let cachedWorkerWarnings: readonly string[] | undefined;
-
-function ensureNativeWorkersInstalled(): readonly string[] {
-  if (cachedWorkerWarnings !== undefined) return cachedWorkerWarnings;
-
-  // Best-effort worker installation. Diagnostics are trace-only and avoid
-  // exposing the user's cache path; failure keeps MiniDb's bounded inline mode.
-  const workerInstall = installMinidbTextBuildWorker();
-  startupTrace(
-    workerInstall.status === 'installed'
-      ? `minidb-worker:installed basename=${workerInstall.basename} sha256=${workerInstall.assetSha256}`
-      : workerInstall.status === 'failed'
-        ? `minidb-worker:failed code=${workerInstall.errorCode} sha256=${workerInstall.assetSha256 ?? 'unknown'}`
-        : `minidb-worker:${workerInstall.status}`,
-  );
-  // Degraded workers are reported through the TUI startup notice; the tracer
-  // lines above stay as the debug-only record.
-  cachedWorkerWarnings = workerInstallWarnings([
-    { label: 'minidb-text-build', status: workerInstall },
-  ]);
+function scheduleNativeCacheCleanup(): void {
+  if (nativeCacheCleanupScheduled) return;
+  nativeCacheCleanupScheduled = true;
 
   // Start the background cleanup of stale native cache. Fire-and-forget; must not block startup or throw.
   queueMicrotask(() => {
@@ -275,8 +214,6 @@ function ensureNativeWorkersInstalled(): readonly string[] {
       // ignore: cache GC must never affect process startup
     }
   });
-
-  return cachedWorkerWarnings;
 }
 
 async function bootstrap(): Promise<void> {
@@ -300,7 +237,7 @@ async function bootstrap(): Promise<void> {
   // The smoke module pulls the native search/index stack; only pay for it
   // when the smoke gate (the single owner of the trigger) says it will run.
   if (nativeAssetSmokeRequested()) {
-    ensureNativeWorkersInstalled();
+    scheduleNativeCacheCleanup();
     const { runNativeAssetSmokeIfRequested } = await import('../native/smoke');
     if (runNativeAssetSmokeIfRequested()) return;
   }
