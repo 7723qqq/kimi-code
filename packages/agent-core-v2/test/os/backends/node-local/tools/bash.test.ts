@@ -31,6 +31,7 @@ import type { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { type BashInput, BashInputSchema } from '#/agent/tools/os/bash/bash';
 import { BashTool } from '#/agent/tools/os/bash/bashTool';
 import { ProcessTask } from '#/agent/tools/os/bash/process-task';
+import { BashParserService } from '#/app/bashParser/bashParserService';
 import type { IConfigService } from '#/app/config/config';
 import type { IFlagService } from '#/app/flag/flag';
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
@@ -52,6 +53,7 @@ import type {
   ExecutableToolResult,
   ToolExecution,
 } from '#/tool/toolContract';
+import { isConcurrencySafe } from '#/tool/toolContract';
 import { waitForAssertion } from '#test/helpers/waitFor';
 
 import { stubAgentEnvironment } from '../../../../environment/stubs';
@@ -884,6 +886,71 @@ function bashTool(
 }
 
 describe('BashTool', () => {
+  describe('concurrency safety', () => {
+    function classifiedSafety(command: string, env: IHostEnvironment = createTestEnv()): boolean {
+      const { service } = createFakeTaskService();
+      const backend = Object.assign(
+        new FakeEnvironment(
+          { environmentId: 'local', generation: 'test' },
+          { capabilities: ['process'], pathClass: env.pathClass },
+        ),
+        { host: env },
+      );
+      const ctx = createTestCtx();
+      const environment = stubAgentEnvironment(backend, { workDir: ctx.cwd });
+      const tool = new BashTool(
+        environment,
+        ctx,
+        IProjectContext(ctx.cwd),
+        service,
+        stubToolPolicy(),
+        stubConfig(),
+        undefined,
+        new BashParserService(),
+      );
+      const execution = tool.resolveExecution({ command });
+      if (!('execute' in execution)) throw new Error('expected runnable execution');
+      return isConcurrencySafe(execution);
+    }
+
+    it.each([
+      'ls',
+      'ls -la src',
+      'cat package.json',
+      'sed -n "1,5p" package.json',
+      'git status',
+      'git diff --stat',
+      'ls && cat package.json',
+    ])('marks AST-proven read-only command %j as concurrency-safe', (command) => {
+      expect(classifiedSafety(command)).toBe(true);
+    });
+
+    it.each([
+      'npm test',
+      'node script.js',
+      'echo hi > out.txt',
+      'cat a.txt > b.txt',
+      'rm -f a.txt',
+      'ls &',
+      'cat $(whoami)',
+      'git commit -m "wip"',
+    ])('marks non-read-only command %j as an exclusive barrier', (command) => {
+      expect(classifiedSafety(command)).toBe(false);
+    });
+
+    it('falls back to exclusive when no bash parser is provided', () => {
+      const { runner } = createTestRunner(processWithOutput());
+      const execution = bashTool(runner).resolveExecution({ command: 'ls' });
+      if (!('execute' in execution)) throw new Error('expected runnable execution');
+      expect(isConcurrencySafe(execution)).toBe(false);
+    });
+
+    it('treats risky Windows UNC path arguments as exclusive on win32 only', () => {
+      expect(classifiedSafety('cat //server/share/a.txt', windowsBashEnv)).toBe(false);
+      expect(classifiedSafety('cat //server/share/a.txt', createTestEnv())).toBe(true);
+    });
+  });
+
   it('exposes current metadata and schema', () => {
     const { runner } = createTestRunner(processWithOutput());
     const tool = bashTool(runner);
@@ -1332,6 +1399,42 @@ describe('BashTool', () => {
       expect(proc.stdin.end).toHaveBeenCalled();
     });
     controller.abort();
+    const result = await running;
+
+    expect(proc.kill).toHaveBeenCalledWith('SIGTERM');
+    expect(result).toMatchObject({ isError: true });
+    expect(result.output).toContain('Interrupted by user');
+  });
+
+  it('kills a command that was still starting when the user stopped it before reporting the stop', async () => {
+    let resolveWait: (code: number) => void = () => {};
+    const waitPromise = new Promise<number>((resolve) => {
+      resolveWait = resolve;
+    });
+    const proc = processWithOutput({
+      wait: async () => waitPromise,
+      kill: async () => {
+        resolveWait(143);
+      },
+    });
+    let finishStarting: (started: IHostProcess) => void = () => {};
+    const { runner, exec } = createTestRunner(
+      mock(
+        () =>
+          new Promise<IHostProcess>((resolve) => {
+            finishStarting = resolve;
+          }),
+      ),
+    );
+    const controller = new AbortController();
+    const tool = bashTool(runner);
+
+    const running = executeTool(tool, context({ command: 'sleep 20' }, controller.signal));
+    await waitForAssertion(() => {
+      expect(exec).toHaveBeenCalled();
+    });
+    controller.abort();
+    finishStarting(proc);
     const result = await running;
 
     expect(proc.kill).toHaveBeenCalledWith('SIGTERM');

@@ -8,7 +8,9 @@ import {
 import { resolveAgentTaskConfig } from '#/agent/task/configSection';
 import { IAgentTaskService } from '#/agent/task/task';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
+import { analyzeBashReadOnly } from '#/agent/permissionPolicy/policies/bash-read-only';
 import { registerAgentToolService } from '#/agent/toolRegistry/toolContribution';
+import { IBashParserService } from '#/app/bashParser/bashParser';
 import { IConfigService } from '#/app/config/config';
 import { IFlagService } from '#/app/flag/flag';
 import { EnvironmentWorkspaceView } from '#/environment/environmentWorkspaceView';
@@ -37,6 +39,8 @@ import {
 import { type BashInput, BashInputSchema, DEFAULT_BACKGROUND_TIMEOUT_S, IBashTool } from './bash';
 import bashDescriptionTemplate from './bash.md?raw';
 import { ProcessTask } from './process-task';
+
+const READ_ONLY_PARSE_OPTIONS = { timeoutMs: 500, maxNodes: 10_000 } as const;
 
 const BACKGROUND_GUIDANCE =
   'For long-running builds, tests, watchers, or servers that the conversation should not wait on, set `run_in_background=true` with a short `description`; the call returns a task ID. Set `disable_timeout=true` only when the task should run without a timeout. You are notified when it completes. Continue independent work; wait only if the next step needs its result. Use `TaskOutput` for a non-blocking snapshot and `TaskStop` only to cancel.';
@@ -67,6 +71,7 @@ export class BashTool implements IBashTool {
     @IAgentToolPolicyService private readonly toolPolicy: IAgentToolPolicyService,
     @IConfigService private readonly config: IConfigService,
     @IFlagService private readonly flags?: IFlagService,
+    @IBashParserService private readonly bashParser?: IBashParserService,
   ) {
     this.results = new ShellToolResults(this.tasks, () => this.allowBackground());
   }
@@ -113,6 +118,7 @@ export class BashTool implements IBashTool {
       description: args.run_in_background
         ? `Starting background: ${preview}`
         : `Running: ${preview}`,
+      concurrencySafe: this.isConcurrencySafe(args.command),
       display: {
         kind: 'command',
         command: args.command,
@@ -132,6 +138,19 @@ export class BashTool implements IBashTool {
           expectedGeneration,
         ),
     };
+  }
+
+  private isConcurrencySafe(command: string): boolean {
+    if (this.bashParser === undefined) return false;
+    const readOnly = analyzeBashReadOnly(this.bashParser.parse(command, READ_ONLY_PARSE_OPTIONS));
+    if (readOnly.rejection !== undefined) return false;
+    if (readOnly.hasRiskyWindowsArg !== true) return true;
+    try {
+      return this.environment.inspect().host?.pathClass !== 'win32';
+    } catch (error) {
+      void error;
+      return false;
+    }
   }
 
   private reviewedGeneration(): string | undefined {
