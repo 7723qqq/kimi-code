@@ -441,3 +441,30 @@ packages/kap-server/src/protocol/worktree.ts _base/utils/isoDateTime
 packages/kap-server/src/services/worktrees/command.ts environment/programPath
 packages/kap-server/src/services/conversation/conversationFeed.ts agent/mcp/mcpEvents
 packages/kap-server/src/services/conversation/conversationFeed.ts agent/profile/profileOps
+
+# The SDK's published lite entry (node-sdk/src/lite.ts) is the same entry-light
+# surface shape as runtime.ts above: it must not route through the engine root,
+# so every export reaches the owning module directly. lite-main-entry.test.ts
+# asserts the engine still registers in root order when the main entry loads.
+packages/node-sdk/src/lite.ts _base/execEnv/environmentProbe
+packages/node-sdk/src/lite.ts _base/execEnv/shellPayload
+packages/node-sdk/src/lite.ts _base/execEnv/shellProvision
+packages/node-sdk/src/lite.ts _base/utils/workdir-slug
+packages/node-sdk/src/lite.ts agent/contextMemory/hookParts
+packages/node-sdk/src/lite.ts agent/media/image-compress
+packages/node-sdk/src/lite.ts agent/media/image-format-policy
+packages/node-sdk/src/lite.ts agent/media/image-originals
+packages/node-sdk/src/lite.ts agent/media/mediaRef
+packages/node-sdk/src/lite.ts agent/tools/os/powershell/powershell
+packages/node-sdk/src/lite.ts app/bootstrap/bootstrap
+packages/node-sdk/src/lite.ts app/plugin/availability
+packages/node-sdk/src/lite.ts app/plugin/marketplace
+packages/node-sdk/src/lite.ts app/plugin/nodeFallback
+packages/node-sdk/src/lite.ts human/agent/origin
+packages/node-sdk/src/lite.ts human/llm/thinking-tags
+packages/node-sdk/src/lite.ts project/projectAgentProfileLoader/internal/agentFile
+packages/node-sdk/src/lite.ts project/projectAgentProfileLoader/internal/paths
+packages/node-sdk/test/lite-main-entry.test.ts _base/di/scope
+packages/node-sdk/test/lite-main-entry.test.ts app/config/configSectionContributions
+packages/node-sdk/test/lite-main-entry.test.ts app/event/event2
+packages/node-sdk/test/lite-main-entry.test.ts features/providerCatalog/catalog/provider/provider-definition

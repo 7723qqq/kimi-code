@@ -34,7 +34,6 @@ import {
   modelKey,
   type LlmCredentialProvider,
   type LlmEndpoint,
-  type LlmModelSpec,
   type ModelCapability,
 } from '@moonshot-ai/core/llm/request';
 import { createBedrockTokenProvider } from '@moonshot-ai/core/llm/builtin/provider/bedrock/credentials';
@@ -96,14 +95,7 @@ import type {
   ModelsChangedEvent,
   ModelsSection,
 } from './model/model';
-import {
-  deriveProviderId,
-  nonEmpty,
-  resolveEndpointBaseUrl,
-  resolveModelAuthMaterial,
-  resolveModelProtocol,
-  withAnthropicProfile,
-} from './model/model-auth';
+import { effectiveModelConfig, deriveProviderId, nonEmpty, resolveEndpointBaseUrl, resolveModelAuthMaterial, resolveModelProtocol, withAnthropicProfile } from './model/model-auth';
 import { IModelOAuthTokens } from './model/model-oauth';
 import type { ResolvedModelAuthMaterial } from './model/model.types';
 
@@ -879,36 +871,13 @@ function stripTrailingV1(baseUrl: string): string {
   return baseUrl.replace(/\/v1\/?$/, '');
 }
 
-function specOf(definition: CatalogModel): LlmModelSpec {
-  if (definition.spec !== undefined) return definition.spec;
-  return {
-    name: definition.name ?? definition.model,
-    provider: definition.provider,
-    capability: definition.capability,
-    maxContextSize: definition.maxContextSize,
-    maxInputSize: definition.maxInputSize,
-  } as LlmModelSpec;
-}
-
 function effectiveRecordOf(definition: CatalogModel): ModelRecord {
-  const raw = rawRecordOf(definition);
-  const { overrides, ...base } = raw;
-  const spec = specOf(definition);
+  const effective = effectiveModelConfig(rawRecordOf(definition));
   return {
-    ...base,
-    capabilities: overrides?.capabilities ?? raw.capabilities,
-    maxContextSize: spec.maxContextSize,
-    maxInputSize: spec.maxInputSize,
-    maxOutputSize: definition.maxOutputSize,
-    displayName: definition.displayName,
-    reasoningKey: definition.reasoningKey,
-    adaptiveThinking: spec.thinking?.adaptiveThinking,
-    supportEfforts:
-      spec.thinking?.supportEfforts === undefined
-        ? undefined
-        : [...spec.thinking.supportEfforts],
-    defaultEffort: spec.thinking?.defaultEffort,
-    offEffort: spec.thinking?.offEffort,
+    ...effective,
+    maxOutputSize: definition.maxOutputSize ?? effective.maxOutputSize,
+    displayName: definition.displayName ?? effective.displayName,
+    reasoningKey: definition.reasoningKey ?? effective.reasoningKey,
   };
 }
 

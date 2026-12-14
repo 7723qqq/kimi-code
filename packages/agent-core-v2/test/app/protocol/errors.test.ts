@@ -116,19 +116,18 @@ describe('translateProviderError', () => {
     expect(translateProviderError(undefined).code).toBe('internal');
   });
 
-  describe('message sanitization', () => {
-    it('extracts the <title> from an nginx 413 HTML body and strips CR', () => {
+  describe('message preservation', () => {
+    it('keeps an nginx 413 HTML body intact', () => {
       const error = translateProviderError(new APIStatusError(413, NGINX_413_HTML, false));
       expect(error.code).toBe('provider.api_error');
-      expect(error.message).toBe('413 Request Entity Too Large');
+      expect(error.message).toBe(NGINX_413_HTML);
       expect(error.details).toMatchObject({ statusCode: 413 });
     });
 
-    it('extracts the <title> from other nginx HTML error pages', () => {
-      const html =
-        '<html>\r\n<head><title>502 Bad Gateway</title></head>\r\n' +
+    it('keeps other nginx HTML error pages intact', () => {
+      const html = '<html>\r\n<head><title>502 Bad Gateway</title></head>\r\n' +
         '<body><center><h1>502 Bad Gateway</h1></center></body></html>';
-      expect(translateProviderError(new APIStatusError(502, html, true)).message).toBe('502 Bad Gateway');
+      expect(translateProviderError(new APIStatusError(502, html, true)).message).toBe(html);
     });
 
     it('leaves a plain-text message unchanged', () => {
@@ -137,15 +136,15 @@ describe('translateProviderError', () => {
       );
     });
 
-    it('strips carriage returns from a non-HTML message', () => {
+    it('keeps carriage returns from the backend message', () => {
       expect(translateProviderError(new APIStatusError(500, 'line1\r\nline2\r', true)).message).toBe(
-        'line1\nline2',
+        'line1\r\nline2\r',
       );
     });
 
-    it('falls back to the original message when the <title> is empty', () => {
+    it('keeps a message with an empty <title> intact', () => {
       const html = '<html><head><title>   </title></head><body>x</body></html>';
-      expect(translateProviderError(new APIStatusError(500, html, true)).message).toContain('<html>');
+      expect(translateProviderError(new APIStatusError(500, html, true)).message).toBe(html);
     });
 
     it('does not affect 429 / 401 code mapping, only the message', () => {

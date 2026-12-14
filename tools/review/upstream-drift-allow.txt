@@ -423,3 +423,9 @@ scripts/vitest-timings.json
 # identity + telemetry suites).
 apps/kimi-code/src/cli/sub/command-harness.ts
 packages/node-sdk/test/auth.test.ts
+
+# Upstream #6006 only updated the provider-catalog import in this test; the
+# resume-twin harness it exercises was adjudicated not-applicable in #5932
+# because this fork's harness uses the scripted-generate model instead of the
+# testkit model/resume-twin surface.
+packages/agent-core-v2/test/harness/resume-twin.test.ts

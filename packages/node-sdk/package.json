@@ -34,6 +34,10 @@
       "types": "./src/index.ts",
       "default": "./src/index.ts"
     },
+    "./lite": {
+      "types": "./src/lite.ts",
+      "default": "./src/lite.ts"
+    },
     "./catalog": {
       "types": "./src/catalog.ts",
       "default": "./src/catalog.ts"
@@ -77,6 +81,11 @@
         "types": "./dist/index.d.mts",
         "import": "./dist/index.mjs",
         "default": "./dist/index.mjs"
+      },
+      "./lite": {
+        "types": "./dist/lite.d.mts",
+        "import": "./dist/lite.mjs",
+        "default": "./dist/lite.mjs"
       }
     },
     "access": "public",

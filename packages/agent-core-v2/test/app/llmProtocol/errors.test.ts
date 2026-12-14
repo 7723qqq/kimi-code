@@ -199,7 +199,7 @@ describe('isRetryableGenerateError', () => {
   ])('does not retry deterministic provider validation error: %s', (message) => {
     expect(
       isRetryableGenerateError(
-        new ChatProviderError(message, 'provider.api_error', undefined, false),
+        new ChatProviderError(message, 'provider.api_error', undefined, undefined, false),
       ),
     ).toBe(false);
   });
@@ -306,6 +306,7 @@ describe('isImageFormatError', () => {
         new ChatProviderError(
           'Unsupported media type for base64 image: image/avif',
           'provider.api_error',
+          undefined,
           undefined,
           false,
         ),
