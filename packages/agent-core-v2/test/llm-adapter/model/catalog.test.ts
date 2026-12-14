@@ -6,8 +6,8 @@ import { isError2 } from '#/_base/errors/errors';
 import { ILogService } from '#/_base/log/log';
 import { IConfigService } from '#/app/config/config';
 import { ConfigErrors } from '#/app/config/errors';
-import { DEFAULT_MODEL_SECTION } from '#/app/kosongConfig/configSection';
-import { HostRequestHeadersAdapter } from '#/app/kosongConfig/hostRequestHeadersAdapter';
+import { DEFAULT_MODEL_SECTION } from '#/features/providerCatalog/config/configSection';
+import { HostRequestHeadersAdapter } from '#/features/providerCatalog/config/hostRequestHeadersAdapter';
 import { UNKNOWN_CAPABILITY, isUnknownCapability } from '#/llm-adapter/contract/capability';
 import {
   globalDefaultForProvider,

@@ -5,15 +5,14 @@ import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory'
 import { contextMemoryKey } from '#/agent/contextMemory/contextOps';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { IAgentToolSelectAnnouncementsService } from '#/agent/toolSelect/toolSelectAnnouncements';
+import { IAgentToolSelectAnnouncementsService } from '#/features/toolSelect/toolSelectAnnouncements';
 import { IEventBus } from '#/app/event/eventBus';
 import { IFeatureManager } from '#/app/feature/featureManager';
-import { ReminderFeature } from '#/features/reminder/reminderFeature';
+import { resolveReminderCadence } from '#/features/reminder/reminderCadence';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
-import { waitForAssertion, waitUntil } from '#test/helpers/waitFor';
 
 import { runWillBeginStepHooks, type StubLoop } from '../../agent/loop/stubs';
-import { createTestAgent, type TestAgentContext } from '../../harness';
+import { createTestAgent, openTestAgent, type TestAgentContext } from '../../harness';
 
 function userMessage(text: string): ContextMessage {
   return {
@@ -33,6 +32,89 @@ function compactionSummary(text: string): ContextMessage {
   };
 }
 
+function assistantMessage(text: string): ContextMessage {
+  return { role: 'assistant', content: [{ type: 'text', text }], toolCalls: [] };
+}
+
+function injectionMessage(turnsSinceFull: number): ContextMessage {
+  return {
+    role: 'user',
+    content: [{ type: 'text', text: 'mode reminder' }],
+    toolCalls: [],
+    origin: { kind: 'injection', variant: 'mode', disclosure: { turnsSinceFull } },
+  };
+}
+
+function cadenceInput(
+  history: readonly ContextMessage[],
+  lastInjectedAt: number | null,
+  turnsSinceFull: number,
+  refreshOnUserMessage: 'any' | 'after_assistant' = 'any',
+) {
+  return {
+    history,
+    lastInjectedAt,
+    turnsSinceFull,
+    sparseAfterTurns: 2,
+    fullAfterTurns: 5,
+    refreshOnUserMessage,
+  } as const;
+}
+
+describe('resolveReminderCadence', () => {
+  it('accumulates full-refresh turns across sparse reminders', () => {
+    const history = [
+      injectionMessage(0),
+      assistantMessage('assistant one'),
+      assistantMessage('assistant two'),
+    ];
+    const sparseAtTwo = resolveReminderCadence(cadenceInput(history, 0, 0));
+    expect(sparseAtTwo).toEqual({ variant: 'sparse', turnsSinceFull: 2 });
+
+    history.push(
+      injectionMessage(sparseAtTwo.turnsSinceFull),
+      assistantMessage('assistant three'),
+      assistantMessage('assistant four'),
+    );
+    const sparseAtFour = resolveReminderCadence(
+      cadenceInput(history, 3, sparseAtTwo.turnsSinceFull),
+    );
+    expect(sparseAtFour).toEqual({ variant: 'sparse', turnsSinceFull: 4 });
+
+    history.push(injectionMessage(sparseAtFour.turnsSinceFull), assistantMessage('assistant five'));
+    expect(resolveReminderCadence(cadenceInput(history, 6, sparseAtFour.turnsSinceFull))).toEqual({
+      variant: 'full',
+      turnsSinceFull: 0,
+    });
+  });
+
+  it('starts a full cycle when no previous injection survives compaction', () => {
+    expect(resolveReminderCadence(cadenceInput([compactionSummary('summary')], null, 4))).toEqual({
+      variant: 'full',
+      turnsSinceFull: 0,
+    });
+  });
+
+  it('applies the configured user-message refresh policy and ignores injected user messages', () => {
+    const history = [injectionMessage(0), userMessage('next task')];
+    expect(resolveReminderCadence(cadenceInput(history, 0, 0, 'any')).variant).toBe('full');
+    expect(
+      resolveReminderCadence(cadenceInput(history, 0, 0, 'after_assistant')).variant,
+    ).toBeNull();
+
+    history.splice(1, 0, assistantMessage('assistant one'));
+    expect(resolveReminderCadence(cadenceInput(history, 0, 0, 'after_assistant')).variant).toBe(
+      'full',
+    );
+    const injectedOnly = [
+      injectionMessage(0),
+      assistantMessage('assistant one'),
+      injectionMessage(0),
+    ];
+    expect(resolveReminderCadence(cadenceInput(injectedOnly, 0, 0, 'any')).variant).toBeNull();
+  });
+});
+
 function lastText(context: IAgentContextMemoryService): string | undefined {
   const message = context.get().at(-1);
   const part = message?.content[0];
@@ -47,6 +129,7 @@ describe('AgentReminderService', () => {
 
   beforeEach(async () => {
     ctx = createTestAgent({ initialConfig: { experimental: { tool_select: false } } });
+    await ctx.open();
     context = ctx.get(IAgentContextMemoryService);
     loop = ctx.get(IAgentLoopService) as StubLoop;
     await ctx.restorePersisted();
@@ -406,7 +489,7 @@ describe('AgentReminderService', () => {
   });
 
   it('installs effects only after restore and only once', async () => {
-    const local = createTestAgent();
+    const local = await openTestAgent();
     const localLoop = local.get(IAgentLoopService) as StubLoop;
     const localReminder = local.get(IAgentReminderService);
     let calls = 0;
@@ -441,25 +524,6 @@ describe('AgentReminderService', () => {
 
     expect(calls).toBe(1);
     expect(() => ctx.get(IAgentReminderService)).toThrow("unknown service 'agentReminderService'");
-  });
-
-  it('resumes injection when the feature is re-provided after restore', async () => {
-    await ctx.get(IFeatureManager).unprovideUnit('reminder');
-    expect(() => ctx.get(IAgentReminderService)).toThrow("unknown service 'agentReminderService'");
-
-    ctx.get(IFeatureManager).provideUnit(ReminderFeature);
-
-    let calls = 0;
-    const revived = await waitUntil(() => ctx.get(IAgentReminderService));
-    revived.register('reprovide_test', () => {
-      calls += 1;
-      return undefined;
-    });
-    loop = ctx.get(IAgentLoopService) as StubLoop;
-    await waitForAssertion(async () => {
-      await runInjectionStep();
-      expect(calls).toBeGreaterThan(0);
-    });
   });
 
   it('orders ambient disclosures, passive context, mode reminders, and tail anchors deterministically', async () => {

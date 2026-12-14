@@ -2,7 +2,7 @@ import { createDecorator } from '#/_base/di/instantiation';
 import { Disposable, toDisposable } from '#/_base/di/lifecycle';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { ILogService } from '#/_base/log/log';
-import { IWebSearchProviderService } from '#/app/auth/webSearch/webSearch';
+import { IWebSearchProviderService } from '#/features/web/app/webSearch/webSearch';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { LifecycleScope } from '#/app/scopes';
 import type { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';

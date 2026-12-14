@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
@@ -47,6 +47,12 @@ export async function createGitWorktree(
 
 async function git(cwd: string, ...args: readonly string[]): Promise<void> {
   await execFileAsync('git', [...args], { cwd });
+}
+
+export function gitOutput(dir: string, ...args: readonly string[]): string {
+  return execFileSync('git', [...COMMIT_SETTINGS, ...args], { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] })
+    .toString()
+    .trimEnd();
 }
 
 export function bashPathOf(nativePath: string, platform: NodeJS.Platform = process.platform): string {

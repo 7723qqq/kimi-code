@@ -3,8 +3,8 @@ import { z } from 'zod';
 
 import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { parseDaemonFileUrl } from '#/agent/media/mediaRef';
-import type { CacheBreakObservation } from '#/agent/usage/cacheBreak';
-import type { CacheObservation } from '#/agent/usage/cacheObservation';
+import type { CacheBreakObservation } from '#/features/usage/agent/cacheBreak';
+import type { CacheObservation } from '#/features/usage/agent/cacheObservation';
 import { AgentEvent2, registerEvent2Class } from '#/app/event/event2';
 import { annotateBundledSkillParts, isSkillActivationPart } from '#human/agent/origin';
 import type { FinishReason } from '@moonshot-ai/core/llm/response';
@@ -15,7 +15,7 @@ export type {
   CacheBreakCause,
   CacheBreakObservation,
   CacheBreakSnapshot,
-} from '#/agent/usage/cacheBreak';
+} from '#/features/usage/agent/cacheBreak';
 
 export type TurnEndReason = 'completed' | 'cancelled' | 'failed' | 'blocked';
 

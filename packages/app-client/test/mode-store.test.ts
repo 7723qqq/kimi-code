@@ -228,4 +228,39 @@ describe('mode store resetMode', () => {
       goalMode: false,
     });
   });
+
+  it('clears mutually exclusive UI mode flags across tower, spec, helloWorld, and swarm', async () => {
+    const store = modeStore();
+    const persist = vi.fn().mockResolvedValue(true);
+    setModeHooks({ persistSessionProfile: persist });
+
+    await store.setTowerMode(true, 'main');
+    expect(store.draftModes.towerMode).toBe(true);
+    expect(store.draftModes.towerBase).toBe('main');
+
+    await store.setSpecMode(true);
+    expect(store.draftModes.specMode).toBe(true);
+    expect(store.draftModes.towerMode).toBe(false);
+    expect(store.draftModes.towerBase).toBeUndefined();
+
+    await store.setHelloWorldMode(true);
+    expect(store.draftModes.helloWorldMode).toBe(true);
+    expect(store.draftModes.specMode).toBe(false);
+
+    sessionsStore().setActiveSessionId('sess_mx');
+    await store.setSpecMode(true);
+    expect(store.specModeBySession.sess_mx).toBe(true);
+
+    await store.setTowerMode(true);
+    expect(store.towerModeBySession.sess_mx).toBe(true);
+    expect(store.specModeBySession.sess_mx).toBe(false);
+
+    await store.setHelloWorldMode(true);
+    expect(store.helloWorldModeBySession.sess_mx).toBe(true);
+    expect(store.towerModeBySession.sess_mx).toBe(false);
+
+    await store.setSpecMode(true);
+    expect(store.specModeBySession.sess_mx).toBe(true);
+    expect(store.helloWorldModeBySession.sess_mx).toBe(false);
+  });
 });

@@ -28,6 +28,7 @@ import {
   WIRE_PROTOCOL_VERSION,
 } from '#/wire/migration/migration';
 import { AGENT_WIRE_RECORD_KEY, type WireRecord } from '#/wire/record';
+import { IWireService } from '#/wire/wire';
 
 import {
   attachTodoService,
@@ -251,6 +252,7 @@ describe('wire.jsonl round-trip', () => {
     await seed.close();
 
     const legacy = makeContainer(storage, 'legacy');
+    await legacy.ix.get(IWireService).open();
     await legacy.dispatcher.restore();
 
     expect(legacy.agentState.get(compatCounterKey)).toEqual({ value: 7 });

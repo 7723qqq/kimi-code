@@ -5,8 +5,18 @@ import { ILogService } from '#/_base/log/log';
 import { LifecycleScope } from '#/app/scopes';
 import { Error2, ErrorCodes } from '#/errors';
 import { ISessionIndexMirror } from '#/app/sessionIndex/sessionIndex';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import {
+  initialVisibility,
+  parseClientKind,
+  parseVisibility,
+  type VisibilityClientKind,
+} from '#/app/clientKind/clientKind';
+import { IProjectService } from '#/app/project/project';
+import { sessionIndexLine } from '#/app/project/projectAlias';
 import { LOCAL_ENVIRONMENT_ID, type EnvironmentBinding } from '#/environment/environment';
 import { buildSessionSummary } from '#/app/sessionIndex/sessionIndexSource';
+import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { ISessionLockService } from '#/persistence/interface/sessionLock';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
@@ -66,6 +76,9 @@ export class SessionMetadata extends Service implements ISessionMetadata {
     @ISessionLockService private readonly sessionLocks: ISessionLockService,
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @ISessionProjectInfo private readonly workspaceInfo: ISessionProjectInfo,
+    @IBootstrapService private readonly bootstrap: IBootstrapService,
+    @IProjectService private readonly projects: IProjectService,
+    @IAppendLogStore private readonly appendLogStore: IAppendLogStore,
   ) {
     super();
     this._register({
@@ -197,6 +210,48 @@ export class SessionMetadata extends Service implements ISessionMetadata {
     });
   }
 
+  async addVisibleClients(
+    clientKinds: readonly VisibilityClientKind[],
+  ): Promise<readonly VisibilityClientKind[] | undefined> {
+    return this.enqueueUpdate(async () => {
+      if (clientKinds.length === 0) return undefined;
+      if (!(await this.prepareWrite())) return undefined;
+      await this.projects.addVisibleClients(this.ctx.workspaceId, clientKinds);
+      const current = this.data.visibility;
+      if (current === undefined) return undefined;
+      const merged = [...new Set([...current, ...clientKinds])];
+      if (merged.length === current.length) return undefined;
+      const lease = this.sessionLocks.lease(this.ctx.sessionId);
+      try {
+        this.data = { ...this.data, visibility: merged };
+        await this.store.set(this.scope, META_KEY, encodeSessionMeta(this.data));
+        if (this.disposed) return undefined;
+        this.mirrorToReadModel();
+        const workDir = this.data.cwd ?? this.ctx.cwd;
+        const projectRoot = (await this.projects.get(this.ctx.workspaceId))?.root ?? workDir;
+        this.appendLogStore.append(
+          '',
+          'session_index.jsonl',
+          sessionIndexLine(
+            {
+              sessionId: this.ctx.sessionId,
+              sessionDir: this.ctx.sessionDir,
+              workDir,
+              clientKind: this.data.clientKind,
+              visibility: merged,
+            },
+            projectRoot,
+          ),
+        );
+        await this.appendLogStore.flush();
+        this._onDidChangeMetadata.fire({ changed: ['visibility'] });
+        return merged;
+      } finally {
+        lease.release();
+      }
+    });
+  }
+
   async setArchived(archived: boolean): Promise<void> {
     await this.update(
       archived
@@ -279,6 +334,8 @@ export class SessionMetadata extends Service implements ISessionMetadata {
           archivedAt: this.data.archivedAt,
           custom: this.data.custom,
           lastTurnReason: this.data.lastTurnReason,
+          clientKind: this.data.clientKind,
+          visibility: this.data.visibility,
         }),
       );
     } catch (error) {
@@ -310,6 +367,8 @@ export class SessionMetadata extends Service implements ISessionMetadata {
       return;
     }
     const now = Date.now();
+    const clientKind = this.ctx.clientKind ?? this.bootstrap.clientKind;
+    const visibility = initialVisibility(clientKind);
     this.data = {
       id: this.ctx.sessionId,
       version: SESSION_META_VERSION,
@@ -319,6 +378,8 @@ export class SessionMetadata extends Service implements ISessionMetadata {
       archived: false,
       agents: {},
       custom: {},
+      clientKind,
+      visibility,
     };
     if (this.sessionLocks.tryHold(this.ctx.sessionId)) {
       await this.store.set(this.scope, META_KEY, encodeSessionMeta(this.data));
@@ -373,6 +434,8 @@ export function normalizeSessionMeta(raw: SessionMeta, sessionId: string): Sessi
     createdAt: toEpochMs(legacyCreatedAt),
     updatedAt: toEpochMs(legacyUpdatedAt),
     archived: clean.archived === true,
+    clientKind: parseClientKind(clean.clientKind),
+    visibility: parseVisibility(clean.visibility),
   });
 }
 

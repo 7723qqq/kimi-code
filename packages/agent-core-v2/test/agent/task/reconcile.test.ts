@@ -9,7 +9,7 @@ import { IEventBus } from '#/app/event/eventBus';
 
 import {
   taskServices,
-  createTestAgent,
+  openTestAgent,
   homeDirServices,
   type TestAgentContext,
 } from '../../harness';
@@ -53,8 +53,8 @@ describe('AgentTaskService — loadFromDisk + reconcile', () => {
     let ctx: TestAgentContext;
     let background: TaskServiceTestManager;
 
-    beforeEach(() => {
-      ctx = createTestAgent(taskServices());
+    beforeEach(async () => {
+      ctx = await openTestAgent(taskServices());
       background = ctx.get(IAgentTaskService) as TaskServiceTestManager;
     });
 
@@ -78,8 +78,8 @@ describe('AgentTaskService — loadFromDisk + reconcile', () => {
     let background: TaskServiceTestManager;
     let emittedEvents: unknown[];
 
-    beforeEach(() => {
-      ctx = createTestAgent(homeDirServices(sessionDir), taskServices());
+    beforeEach(async () => {
+      ctx = await openTestAgent(homeDirServices(sessionDir), taskServices());
       background = ctx.get(IAgentTaskService) as TaskServiceTestManager;
       emittedEvents = [];
       const events = ctx.get(IEventBus);

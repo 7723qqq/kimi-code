@@ -8,7 +8,7 @@ import * as zlib from 'node:zlib';
 import {
   exportSessionDirectory,
   type ExportSessionDirectorySummary,
-} from '@moonshot-ai/agent-core-v2/app/sessionExport/sessionExportService';
+} from '@moonshot-ai/agent-core-v2/features/sessionExport/sessionExportService';
 import { WIRE_PROTOCOL_VERSION } from '@moonshot-ai/agent-core-v2/wire/migration/migration';
 
 import { createKimiHarness, type KimiError, type KimiHarness, resolveGlobalLogPath } from '#/index';

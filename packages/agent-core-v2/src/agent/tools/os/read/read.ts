@@ -3,6 +3,8 @@ import { z } from 'zod';
 import { createDecorator } from '#/_base/di/instantiation';
 import { type AgentTool } from '#/tool/toolContract';
 
+export const READ_TOOL_NAME = 'Read';
+
 export const DEFAULT_MAX_CHARS = 100_000;
 export const DEFAULT_MAX_CHARS_LIMIT = 500_000;
 
@@ -12,12 +14,7 @@ export const ReadInputSchema = z.object({
   path: z
     .string()
     .describe(
-      'Path to a file or a kimi-file:// attachment reference in the current session. Text files ' +
-        'are read as text; image and video files are sent to the model as multimodal content ' +
-        '(requires a model with the matching vision capability). Relative filesystem paths ' +
-        'resolve against the working directory; a path outside the working directory must be ' +
-        'absolute. Directories are not supported; use `ls` via Bash for a known directory, or ' +
-        'Glob for pattern search.',
+      'File path or current-session kimi-file:// attachment. Relative paths resolve from the working directory. Use absolute paths outside it. Directories are not supported.',
     ),
   line_offset: z
     .number()
@@ -53,8 +50,7 @@ export const ReadInputSchema = z.object({
     .optional()
     .describe(
       'Images only: view just this rectangle of the image (original-image pixel coordinates). ' +
-        'Use after a downsampled full view to inspect fine detail — a region within the size ' +
-        'limits is delivered at full fidelity.',
+        'Use after a downsampled view to inspect fine detail. A large crop may also be downsampled; check its reported dimensions.',
     ),
   full_resolution: z
     .boolean()

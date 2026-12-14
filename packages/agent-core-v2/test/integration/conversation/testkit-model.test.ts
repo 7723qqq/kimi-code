@@ -1,15 +1,25 @@
 import { afterEach, expect, test } from 'bun:test';
 
-import { createTestAgent, type TestAgentContext } from '../../harness';
+import { IAgentUserToolService } from '#/agent/userTool/userTool';
+
+import { openTestAgent, type TestAgentContext } from '../../harness';
 
 interface ModelMessage {
   readonly role: string;
   readonly text: string;
 }
 
+interface ModelTool {
+  readonly name: string;
+  readonly parameters?: Record<string, unknown>;
+}
+
 interface ModelRequest {
   readonly state: string;
-  readonly view: { readonly messages: readonly ModelMessage[] };
+  readonly view: {
+    readonly messages: readonly ModelMessage[];
+    readonly tools: readonly ModelTool[];
+  };
   texts(role: string): readonly string[];
 }
 
@@ -45,7 +55,7 @@ afterEach(async () => {
 async function testkitAgent(): Promise<{ agent: TestAgentContext; model: FakeModel }> {
   const model = await startFakeModel();
   models.push(model);
-  const agent = createTestAgent({
+  const agent = await openTestAgent({
     model: { baseUrl: model.baseUrl, apiKey: 'test-key', model: 'testkit-model' },
   });
   agents.push(agent);
@@ -85,6 +95,39 @@ test('holds the provider stream at a named point until the test releases it', as
   await agent.rpc.prompt({ input: [{ type: 'text', text: 'Again' }] });
   expect(await agent.untilTurnEnd()).toContainEqual(completed);
   expect(model.requests('main')[1]!.texts('assistant')).toEqual(['Hello']);
+  model.verify();
+});
+
+test('sends an object parameter schema for empty and untyped user tools', async () => {
+  const { agent, model } = await testkitAgent();
+  agent.get(IAgentUserToolService).register({
+    name: 'EmptyUserTool',
+    description: 'Tool with an empty parameter schema',
+    parameters: {},
+  });
+  agent.get(IAgentUserToolService).register({
+    name: 'UnionUserTool',
+    description: 'Tool with a top-level union parameter schema',
+    parameters: {
+      anyOf: [
+        { type: 'object', properties: { host: { type: 'string' } }, required: ['host'] },
+        { type: 'object', properties: { container: { type: 'string' } }, required: ['container'] },
+      ],
+    },
+  });
+  model.script(say('done'));
+
+  await agent.rpc.prompt({ input: [{ type: 'text', text: 'hi' }] });
+  expect(await agent.untilTurnEnd()).toContainEqual(completed);
+
+  const sent = model.requests('main')[0]!.view.tools;
+  expect(sent.find((tool) => tool.name === 'EmptyUserTool')?.parameters).toEqual({
+    type: 'object',
+    properties: {},
+  });
+  expect(sent.find((tool) => tool.name === 'UnionUserTool')?.parameters).toMatchObject({
+    type: 'object',
+  });
   model.verify();
 });
 

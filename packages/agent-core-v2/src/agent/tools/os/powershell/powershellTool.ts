@@ -2,7 +2,11 @@ import { access } from 'node:fs/promises';
 import { homedir } from 'node:os';
 
 import { renderPrompt } from '#/_base/utils/render-prompt';
-import { acquireOrWhenReady, IAgentEnvironmentService, pinnedGeneration } from '#/agent/environmentBinding/agentEnvironment';
+import {
+  acquireOrWhenReady,
+  IAgentEnvironmentService,
+  pinnedGeneration,
+} from '#/agent/environmentBinding/agentEnvironment';
 import { resolveAgentTaskConfig } from '#/agent/task/configSection';
 import { IAgentTaskService } from '#/agent/task/task';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
@@ -55,29 +59,6 @@ export interface PowerShellToolOverrides {
   readonly resolveExecutable?: (deps: PowerShellResolveDeps) => Promise<PowerShellExecutable>;
 }
 
-function renderPowerShellDescription(): string {
-  return renderPrompt(powerShellDescriptionTemplate, {
-    DEFAULT_TIMEOUT_S,
-    DEFAULT_BACKGROUND_TIMEOUT_S,
-    MAX_TIMEOUT_S,
-    MAX_BACKGROUND_TIMEOUT_S,
-  });
-}
-
-function withoutBackgroundDescription(description: string): string {
-  return description.replace(
-    /\r?\n\r?\nIf `run_in_background=true`,[\s\S]*?point them to the background-task panel\./,
-    '\n\nBackground execution is disabled for this agent. Do not set `run_in_background=true`.',
-  );
-}
-
-function withoutAutoBackgroundOnTimeout(description: string): string {
-  return description.replace(
-    'a foreground call that hits its timeout is moved to the background instead of being killed.',
-    'a foreground call that hits its timeout is killed.',
-  );
-}
-
 export class PowerShellTool implements IPowerShellTool {
   declare readonly _serviceBrand: undefined;
   readonly name = 'PowerShell' as const;
@@ -120,10 +101,20 @@ export class PowerShellTool implements IPowerShellTool {
   }
 
   get description(): string {
-    const rendered = renderPowerShellDescription();
-    if (!this.allowBackground()) return withoutBackgroundDescription(rendered);
-    if (!this.autoBackgroundOnTimeout()) return withoutAutoBackgroundOnTimeout(rendered);
-    return rendered;
+    const allowBackground = this.allowBackground();
+    return renderPrompt(powerShellDescriptionTemplate, {
+      DEFAULT_TIMEOUT_S,
+      MAX_TIMEOUT_S,
+      TIMEOUT_GUIDANCE:
+        allowBackground && this.autoBackgroundOnTimeout()
+          ? 'A foreground call that hits its timeout is moved to the background instead of being killed.'
+          : 'A foreground call that hits its timeout is killed.',
+      BACKGROUND_GUIDANCE: allowBackground
+        ? 'For independent work set `run_in_background=true` with a short `description`. ' +
+          `Background timeout: ${String(DEFAULT_BACKGROUND_TIMEOUT_S)}s by default, maximum ${String(MAX_BACKGROUND_TIMEOUT_S)}s. ` +
+          'Set `disable_timeout=true` only for tasks that need no deadline. Keep the task ID. You will be notified on completion; do not poll. Use TaskOutput for a snapshot and TaskStop only to cancel.'
+        : 'Background execution is disabled for this agent. Do not set `run_in_background=true`.',
+    });
   }
 
   resolveExecution(args: PowerShellInput): ToolExecution {
@@ -142,7 +133,14 @@ export class PowerShellTool implements IPowerShellTool {
       approvalRule: literalRulePattern(this.name, args.command),
       matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, args.command),
       execute: ({ signal, onUpdate, onForegroundTaskStart, toolCallId }) =>
-        this.execution(args, signal, toolCallId, onUpdate, onForegroundTaskStart, expectedGeneration),
+        this.execution(
+          args,
+          signal,
+          toolCallId,
+          onUpdate,
+          onForegroundTaskStart,
+          expectedGeneration,
+        ),
     };
   }
 
@@ -213,9 +211,15 @@ export class PowerShellTool implements IPowerShellTool {
     const startsInBackground = args.run_in_background === true;
     const foregroundTimeoutMs = normalizeTimeoutMs(args.timeout, false);
     const lease = await acquireOrWhenReady(this.environment, ['process']);
-    if (expectedGeneration !== undefined && lease.environment.identity.generation !== expectedGeneration) {
+    if (
+      expectedGeneration !== undefined &&
+      lease.environment.identity.generation !== expectedGeneration
+    ) {
       lease.dispose();
-      return { isError: true, output: 'Environment changed before execution. Retry the tool call.' };
+      return {
+        isError: true,
+        output: 'Environment changed before execution. Retry the tool call.',
+      };
     }
     const view = new EnvironmentWorkspaceView(lease.environment, this.workspaceCtx);
     const effectiveCwd = view.resolve(args.cwd ?? view.workDir);

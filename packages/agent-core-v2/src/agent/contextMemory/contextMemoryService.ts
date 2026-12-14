@@ -5,7 +5,7 @@ import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import type { Event2 } from '#/app/event/event2';
 import { LifecycleScope } from '#/app/scopes';
-import { ISessionTokenCountingService } from '#/session/tokenCounting/sessionTokenCounting';
+import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 
 import { buildContextCompactionShape, type TokenEstimate } from './compactionHandoff';

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 
-import { dehydrateLoopJournalRecord } from '#/agent/loop/journal';
+import { dehydrateLoopJournalRecord } from '#/wire/dehydrate';
 import { IWireService } from '#/wire/wire';
 import type { WireRecord } from '#/wire/record';
 import {

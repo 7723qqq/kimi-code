@@ -265,6 +265,25 @@ describe('FooterComponent', () => {
     expect(footer.render(120).join('\n')).toContain('thinking: max');
   });
 
+  it('shows the Pro label while persistent mode is on', () => {
+    const effortModel: ModelAlias = {
+      provider: 'managed:kimi-code',
+      model: 'kimi-k2',
+      maxContextSize: 262144,
+      supportEfforts: ['low', 'high', 'xhigh', 'max'],
+      defaultEffort: 'high',
+    };
+    const state: AppState = {
+      ...appState,
+      thinkingEffort: 'max',
+      persistent: true,
+      availableModels: { 'kimi-k2': effortModel },
+    };
+    const footer = new FooterComponent(state);
+
+    expect(footer.render(120).join('\n')).toContain('thinking: Max Pro');
+  });
+
   it('routes clicks on the model name and effort suffix separately', () => {
     const effortModel: ModelAlias = {
       provider: 'managed:kimi-code',
@@ -355,8 +374,54 @@ describe('FooterComponent', () => {
     expect(runningLine).toContain('spec-goal:verifying 2');
     expect(runningLine).not.toContain('spec:implement');
 
+    const implementing = new FooterComponent({
+      ...appState,
+      specMode: true,
+      specStage: 'implement',
+      specGoal: { phase: 'implementing', round: 3 },
+    });
+    expect(stripAnsi(lineAt(implementing.render(160), 0))).toContain('spec-goal:implementing 3');
+
     const authoring = new FooterComponent({ ...appState, specMode: true, specStage: 'tasks' });
     expect(stripAnsi(lineAt(authoring.render(160), 0))).toContain('spec:tasks');
+  });
+
+  it('shows the verifying segment in the goal badge while a judge review runs', () => {
+    const goal: AppState['goal'] = {
+      goalId: 'g1',
+      objective: 'Ship feature X',
+      status: 'active',
+      createdAt: 0,
+      updatedAt: 0,
+      turnsUsed: 2,
+      tokensUsed: 1234,
+      inputTokensUsed: 0,
+      outputTokensUsed: 0,
+      wallClockMs: 61000,
+      budget: {
+        tokenBudget: null,
+        turnBudget: null,
+        wallClockBudgetMs: null,
+        remainingTokens: null,
+        remainingTurns: null,
+        remainingWallClockMs: null,
+        tokenBudgetReached: false,
+        turnBudgetReached: false,
+        wallClockBudgetReached: false,
+        overBudget: false,
+        inputTokensUsed: 0,
+        outputTokensUsed: 0,
+      },
+    };
+    const verifying = new FooterComponent({
+      ...appState,
+      goal,
+      goalJudge: { phase: 'started', mode: 'checkin', path: 'transcript' },
+    });
+    expect(stripAnsi(lineAt(verifying.render(160), 0))).toContain('verifying');
+
+    const idle = new FooterComponent({ ...appState, goal });
+    expect(stripAnsi(lineAt(idle.render(160), 0))).not.toContain('verifying');
   });
 });
 

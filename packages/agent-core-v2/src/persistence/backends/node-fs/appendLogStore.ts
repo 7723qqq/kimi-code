@@ -20,8 +20,8 @@ export class AppendLogStore extends CoreAppendLogStore implements IAppendLogStor
     super(storage, {
       logger: {
         warn: (...args: LogArgs) => {
-          if (args.length === 1) logger.warn(args[0]);
-          else logger.warn(args[1], args[0]);
+          if (args.length === 1) logger?.warn(args[0]);
+          else logger?.warn(args[1], args[0]);
         },
       },
       createStorageError: (code, message, options) => new StorageError(code, message, options),

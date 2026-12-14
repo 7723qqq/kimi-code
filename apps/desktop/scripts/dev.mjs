@@ -5,9 +5,12 @@ import { fileURLToPath } from 'node:url';
 import electron from 'electron';
 import { createServer } from 'vite';
 
+import { startPluginMarketplaceServer } from '../../kimi-code/scripts/dev-plugin-marketplace-server.mjs';
 import { closeDevServer } from './dev-shutdown.mjs';
 
 const desktopDir = fileURLToPath(new URL('..', import.meta.url));
+const MARKETPLACE_ENV = 'KIMI_CODE_PLUGIN_MARKETPLACE_URL';
+const EXTERNAL_MARKETPLACE_ENV = 'KIMI_CODE_DEV_MARKETPLACE_URL';
 
 function run(cmd, args, extraEnv) {
   return new Promise((resolvePromise, reject) => {
@@ -24,6 +27,19 @@ function run(cmd, args, extraEnv) {
   });
 }
 
+let marketplaceServer;
+const childEnv = { ...process.env };
+const externalUrl = process.env[EXTERNAL_MARKETPLACE_ENV]?.trim();
+if (externalUrl !== undefined && externalUrl.length > 0) {
+  childEnv[MARKETPLACE_ENV] = externalUrl;
+  process.stdout.write(`[dev] using external plugin marketplace: ${externalUrl}\n`);
+} else if (process.env['KIMI_CODE_DEV_MARKETPLACE'] !== '0' && !process.env[MARKETPLACE_ENV]?.trim()) {
+  marketplaceServer = await startPluginMarketplaceServer();
+  childEnv[MARKETPLACE_ENV] = marketplaceServer.marketplaceUrl;
+  childEnv['KIMI_CODE_PLUGIN_MARKETPLACE_FROM_DEV_SERVER'] = '1';
+  process.stdout.write(`[dev] plugin marketplace dev server: ${marketplaceServer.marketplaceUrl}\n`);
+}
+
 const server = await createServer({
   configFile: fileURLToPath(new URL('../vite.renderer.config.ts', import.meta.url)),
 });
@@ -35,7 +51,7 @@ const devUrl = `http://127.0.0.1:${port}/`;
 process.stdout.write(`[dev] renderer dev server: ${devUrl}\n`);
 
 async function shutdown(code) {
-  await closeDevServer(server);
+  await Promise.allSettled([closeDevServer(server), marketplaceServer?.close()]);
   process.exit(code);
 }
 
@@ -52,7 +68,7 @@ const electronArgs = [...extraArgs, '.'];
 const electronChild = spawn(electron, electronArgs, {
   cwd: desktopDir,
   stdio: 'inherit',
-  env: { ...process.env, KIMI_RENDERER_DEV_URL: devUrl },
+  env: { ...childEnv, KIMI_RENDERER_DEV_URL: devUrl },
 });
 electronChild.on('exit', (code) => void shutdown(code ?? 0));
 

@@ -9,16 +9,43 @@ import {
   ProviderConfigSchema,
   modelsFromToml,
   providersFromToml,
-} from '@moonshot-ai/agent-core-v2/app/kosongConfig/configSection';
+} from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/configSection';
 import { HookDefSchema } from '@moonshot-ai/agent-core-v2/features/externalHooks/configSection';
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
 import '@moonshot-ai/agent-core-v2/agent/loop/configSection';
 import '@moonshot-ai/agent-core-v2/agent/task/configSection';
 import '@moonshot-ai/agent-core-v2/agent/permissionMode/configSection';
 import '@moonshot-ai/agent-core-v2/app/mcpConfig/configSection';
-import '@moonshot-ai/agent-core-v2/app/auth/configSection';
+import '@moonshot-ai/agent-core-v2/features/web/config/configSection';
 import '@moonshot-ai/agent-core-v2/features/skill/catalog/configSection';
 import '@moonshot-ai/agent-core-v2/persistence/configSection';
+import '@moonshot-ai/agent-core-v2/agent/media/configSection';
+import '@moonshot-ai/agent-core-v2/agent/permissionRules/configSection';
+import '@moonshot-ai/agent-core-v2/features/tokenCounting/agent/configSection';
+import '@moonshot-ai/agent-core-v2/agent/toolPolicy/configSection';
+import '@moonshot-ai/agent-core-v2/agent/tools/os/read/configSection';
+import '@moonshot-ai/agent-core-v2/app/agentIdentity/configSection';
+import '@moonshot-ai/agent-core-v2/app/flag/flag';
+import '@moonshot-ai/agent-core-v2/app/hostsConfig/configSection';
+import '@moonshot-ai/agent-core-v2/app/watch/configSection';
+import '@moonshot-ai/agent-core-v2/features/cron/configSection';
+import '@moonshot-ai/agent-core-v2/features/plan/configSection';
+import '@moonshot-ai/agent-core-v2/features/swarm/configSection';
+import '@moonshot-ai/agent-core-v2/project/projectAgentProfileLoader/configSection';
+import '@moonshot-ai/agent-core-v2/project/projectTrust/configSection';
+import '@moonshot-ai/agent-core-v2/remote/declaration/configSection';
+import '@moonshot-ai/agent-core-v2/session/subagent/configSection';
+import '@moonshot-ai/agent-core-v2/agent/llmRequester/configSection';
+import '@moonshot-ai/agent-core-v2/agent/tools/github/configSection';
+import '@moonshot-ai/agent-core-v2/features/advisor/configSection';
+import '@moonshot-ai/agent-core-v2/features/draftReview/configSection';
+import '@moonshot-ai/agent-core-v2/features/lsp/configSection';
+import '@moonshot-ai/agent-core-v2/features/operationLog/configSection';
+import '@moonshot-ai/agent-core-v2/features/promptOptimizer/configSection';
+import '@moonshot-ai/agent-core-v2/features/spec/configSection';
+import '@moonshot-ai/agent-core-v2/features/superAgent/configSection';
+import '@moonshot-ai/agent-core-v2/session/subagent/backend/configSection';
+import '@moonshot-ai/agent-core-v2/workspace/sandbox/sandboxPolicyService';
 
 import { atomicWrite } from '../atomic-write.js';
 import { targetConfigFile, targetTuiFile, siblingConfigToml, siblingTuiToml } from '../paths.js';

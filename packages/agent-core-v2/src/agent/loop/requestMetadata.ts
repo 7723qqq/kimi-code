@@ -1,6 +1,7 @@
+import type { IDisposable } from '#/_base/di/lifecycle';
 import { registerEvent2Class } from '#/app/event/event2';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
-import type { AgentLLMRequestSource } from '#/agent/usage/usage';
+import type { AgentLLMRequestSource } from '#/features/usage/agent/usage';
 import { TurnStepCompleted } from '#/agent/loop/turnEvents';
 import { TurnEnded, TurnPrompt } from '#/agent/loop/turnOps';
 import type { LlmResolver } from '@moonshot-ai/core/llm/policy/resolver';
@@ -154,6 +155,7 @@ interface AttributionState {
 
 export class RequestMetadataTracker {
   private state: AttributionState = {};
+  private readonly attachment: IDisposable | undefined;
   readonly ready: Promise<unknown>;
 
   constructor(
@@ -228,14 +230,12 @@ export class RequestMetadataTracker {
         return state;
       },
     };
-    if (dispatcher.restorePhase === 'new') {
-      dispatcher.attach(participant);
-      this.ready = Promise.resolve();
-    } else if (dispatcher.restorePhase !== 'failed') {
-      this.ready = dispatcher.attachLate(participant).catch(() => {});
-    } else {
-      this.ready = Promise.resolve();
-    }
+    this.attachment = dispatcher.restorePhase === 'failed' ? undefined : dispatcher.attach(participant);
+    this.ready = Promise.resolve();
+  }
+
+  dispose(): void {
+    this.attachment?.dispose();
   }
 
   resolve(source: AgentLLMRequestSource | undefined): RequestMetadata {

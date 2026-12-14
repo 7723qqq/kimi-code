@@ -1,5 +1,6 @@
 import { IconAlertCircle, IconRefresh } from '@tabler/icons-react';
 
+import { t } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { useChatStore } from '@/stores';
@@ -34,7 +35,7 @@ export function InlineError({ error }: InlineErrorProps) {
           disabled={isStreaming}
         >
           <IconRefresh className="size-3.5 mr-1" />
-          Retry
+          {t('common.retry')}
         </Button>
       </div>
       {showDetail && (

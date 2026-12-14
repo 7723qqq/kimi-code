@@ -70,11 +70,10 @@ function fakeProcessTask(): AgentTask {
   };
 }
 
-type RestoreHook = IEventDispatcher['hooks']['onDidRestore'];
-
 const noopBlob: IAgentBlobService = {
   _serviceBrand: undefined,
-  offloadParts: async (parts) => parts,
+  dehydrateParts: (parts) => ({ parts, blobs: [] }),
+  writeBlobs: async () => {},
   loadParts: async (parts) => parts,
   isBlobRef: () => false,
 };
@@ -1087,12 +1086,10 @@ describe('AgentTaskService', () => {
       'output.log',
       new TextEncoder().encode('legacy output'),
     );
-    let restoreHook!: RestoreHook;
     const mainIx = buildAgentIx('main', docs, bytes);
     const main = mainIx.get(IAgentTaskService);
-    restoreHook = mainIx.get(IEventDispatcher).hooks.onDidRestore;
 
-    await restoreHook.run({});
+    await mainIx.get(IEventDispatcher).restore();
 
     expect(main.list(false)).toEqual([
       expect.objectContaining({ taskId, description: 'legacy task', status: 'completed' }),
@@ -1124,12 +1121,10 @@ describe('AgentTaskService', () => {
       status: 'completed',
       detached: true,
     });
-    let restoreHook!: RestoreHook;
     const subIx = buildAgentIx('agent-1', docs, bytes);
     const subagent = subIx.get(IAgentTaskService);
-    restoreHook = subIx.get(IEventDispatcher).hooks.onDidRestore;
 
-    await restoreHook.run({});
+    await subIx.get(IEventDispatcher).restore();
 
     expect(subagent.list(false)).toEqual([]);
   });

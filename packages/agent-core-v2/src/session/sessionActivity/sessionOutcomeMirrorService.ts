@@ -1,7 +1,7 @@
 import { Disposable, DisposableStore } from '#/_base/di/lifecycle';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { ILogService } from '#/_base/log/log';
-import { TurnStarted } from '#/agent/loop/turnEvents';
+import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
 import { TurnEnded, turnKey } from '#/agent/loop/turnOps';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { ContextUndone } from '#/agent/undo/undoService';
@@ -21,6 +21,7 @@ export class SessionOutcomeMirror extends Disposable implements ISessionOutcomeM
   private lastPersistedTurnId: number | undefined;
   private adopted = false;
   private turnStartedHere = false;
+  private activeTurnId: number | undefined;
   private mainSubscription: DisposableStore | undefined;
   private readonly metadataReady: Promise<void>;
 
@@ -68,31 +69,31 @@ export class SessionOutcomeMirror extends Disposable implements ISessionOutcomeM
     const agentStates = handle?.accessor.get(IAgentStateService) as IAgentStateService | undefined;
     if (dispatcher !== undefined && agentStates !== undefined) {
       subscription.add(
-        dispatcher.hooks.onDidRestore.register('session-outcome-mirror', async (_ctx, next) => {
-          await next();
-          await this.reconcileAfterRestore(agentStates);
-        }),
+        dispatcher.afterRestore('session-outcome-mirror', () => this.reconcileAfterRestore(agentStates)),
       );
     }
     subscription.add(
-      bus.subscribe(TurnEnded, (event) => {
-        if (event.reason === 'completed') {
-          this.write('completed', { turnId: event.turnId });
-          return;
-        }
-        if (event.reason === 'failed' || event.reason === 'blocked') {
-          this.write('failed', { turnId: event.turnId });
-          return;
-        }
-        if (event.reason === 'cancelled' && event.interruptReason === 'user_cancelled') {
-          this.write('cancelled', { turnId: event.turnId });
-        }
+      onCoreTurnLifecycle(bus, {
+        onStarted: (turnId) => {
+          this.turnStartedHere = true;
+          this.activeTurnId = turnId;
+          this.write(undefined);
+        },
       }),
     );
     subscription.add(
-      bus.subscribe(TurnStarted, () => {
-        this.turnStartedHere = true;
-        this.write(undefined);
+      bus.subscribe(TurnEnded, (event) => {
+        if (event.agentId !== MAIN_AGENT_ID || event.turnId !== this.activeTurnId) return;
+        this.activeTurnId = undefined;
+        const outcome =
+          event.reason === 'completed'
+            ? 'completed'
+            : event.reason === 'cancelled'
+              ? event.interruptReason === 'user_cancelled'
+                ? 'cancelled'
+                : undefined
+              : 'failed';
+        if (outcome !== undefined) this.write(outcome, { turnId: event.turnId });
       }),
     );
     subscription.add(

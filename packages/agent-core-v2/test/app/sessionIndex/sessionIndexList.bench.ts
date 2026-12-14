@@ -20,7 +20,9 @@ import { FileSessionIndex } from "#/app/sessionIndex/sessionIndexService";
 import { ITelemetryService, noopTelemetryService } from "#/app/telemetry/telemetry";
 import { JsonAtomicDocumentStore } from "#/persistence/backends/node-fs/atomicDocumentStore";
 import { FileStorageService } from "#/persistence/backends/node-fs/fileStorageService";
+import { SessionLockService } from "#/persistence/backends/node-fs/sessionLockService";
 import { DATABASE_SECTION } from "#/persistence/configSection";
+import { ISessionLockService } from "#/persistence/interface/sessionLock";
 import { IAtomicDocumentStore } from "#/persistence/interface/atomicDocumentStore";
 import { IQueryStore } from "#/persistence/interface/queryStore";
 import { IFileSystemStorageService } from "#/persistence/interface/storage";
@@ -72,6 +74,7 @@ const host = createScopedTestHost([
   stubPair(IAtomicDocumentStore, new JsonAtomicDocumentStore(fileStorage)),
   stubPair(IBootstrapService, stubBootstrap(homeDir)),
   stubPair(IQueryStore, stubQueryStore()),
+  stubPair(ISessionLockService, new SessionLockService(stubBootstrap(homeDir), stubLog())),
   stubPair(ISessionIndexMirror, stubSessionIndexMirror()),
   stubPair(IConfigService, stubConfigService({ [DATABASE_SECTION]: { base: false } })),
   stubPair(ITelemetryService, noopTelemetryService),

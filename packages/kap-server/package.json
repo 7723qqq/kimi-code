@@ -13,10 +13,6 @@
       "types": "./src/contract.ts",
       "default": "./src/contract.ts"
     },
-    "./search-worker-runtime": {
-      "types": "./src/search/worker/runtime.ts",
-      "default": "./src/search/worker/runtime.ts"
-    },
     "./protocol/*": {
       "types": "./src/protocol/*.ts",
       "default": "./src/protocol/*.ts"
@@ -27,7 +23,6 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "bun ../../scripts/run-package-tests.mjs --root=test --test-timeout=1000",
     "schema:refresh": "bun scripts/refresh-schema.mjs",
-    "test:bench": "bun test --isolate ./test/search/searchService.bench.ts",
     "clean": "bun -e \"import { rmSync } from 'node:fs'; rmSync('dist', { recursive: true, force: true })\""
   },
   "dependencies": {

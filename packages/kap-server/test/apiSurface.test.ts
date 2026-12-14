@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,7 +11,7 @@ import { HOST_API_LEVEL, startServer, type RunningServer } from '../src';
 import { authHeaders } from './helpers/auth';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 
-const HOST_CONTRACT = { apiLevel: 1, digest: '2d8ffbd6b5be1e0a136bccd88ca728c9a5d5f31528e2a8706613bc3a5d7e0264' };
+const HOST_CONTRACT = { apiLevel: 1, digest: '22d66ca8af91ae7afa9f9fbc9d4de2f9a748d4150c8f9ae23b435f18607ada2d' };
 
 const DEBUG_ROUTES = [
   'GET /api/v1/debug/channels',
@@ -80,7 +81,7 @@ describe('KAP API contract', () => {
     try {
       await server?.close();
     } finally {
-      if (home !== undefined) await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+      if (home !== undefined) await removeDirectory(home);
     }
   });
 

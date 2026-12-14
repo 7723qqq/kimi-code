@@ -103,6 +103,7 @@ export function makeStartupInput(): KimiTUIStartupInput {
 export function makeSession(overrides: Record<string, unknown> = {}) {
   let model = 'k2';
   let thinkingEffort = 'off';
+  let persistent = false;
   return {
     id: 'ses-1',
     model: 'k2',
@@ -118,6 +119,7 @@ export function makeSession(overrides: Record<string, unknown> = {}) {
     getStatus: mock(async () => ({
       model,
       thinkingEffort,
+      persistent,
       permission: 'manual',
       planMode: false,
       contextTokens: 0,
@@ -132,6 +134,9 @@ export function makeSession(overrides: Record<string, unknown> = {}) {
     }),
     setThinking: mock(async (effort: string) => {
       thinkingEffort = effort;
+    }),
+    setPersistent: mock(async (next: boolean) => {
+      persistent = next;
     }),
     setPermission: mock(async () => {}),
     setPlanMode: mock(async () => {}),
@@ -234,6 +239,7 @@ export function makeHarness(session = makeSession(), overrides: Record<string, u
     }),
     getExperimentalFeatures: mock(async () => []),
     onConfigSectionChanged: mock(() => () => {}),
+    onConfigDiagnosticsChanged: mock(() => () => {}),
     auth: {
       status: mock(async () => ({
         providers: [{ providerName: 'managed:kimi-code', hasToken: true }],

@@ -4,7 +4,7 @@ import { createDecorator } from '#/_base/di/instantiation';
 import { type AgentTool } from '#/tool/toolContract';
 
 export const GrepInputSchema = z.object({
-  pattern: z.string().describe('Regular expression to search for.'),
+  pattern: z.string().describe('Ripgrep regular expression. Escape metacharacters for literal text, e.g. `foo\\(` to match `foo(`.'),
   path: z
     .string()
     .optional()

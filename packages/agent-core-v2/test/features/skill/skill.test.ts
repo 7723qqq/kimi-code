@@ -9,19 +9,18 @@ import {
 } from '#/_base/errors/unexpectedError';
 import type { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import type { IEventService } from '#/app/event/event';
 import type { ITelemetryService } from '#/app/telemetry/telemetry';
 import { InMemorySkillCatalog } from '#/features/skill/catalog/registry';
+import { SkillDisablePolicy } from '#/features/skill/catalog/skillDisablePolicy';
 import { summarizeSkill } from '#/features/skill/catalog/types';
 import type { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import { AgentSkillService, IAgentSkillService } from '#/features/skill/skillService';
 import {
   ISkillTool,
-  MAX_SKILL_QUERY_DEPTH,
-  NestedSkillTooDeepError,
   SkillToolInputSchema,
 } from '#/features/skill/tools/skill';
-import { SkillTool } from '#/features/skill/tools/skillTool';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import type { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
@@ -31,7 +30,7 @@ import type { LlmRequester } from '#human/llm/requester/requester';
 import { waitForAssertion } from '#test/helpers/waitFor';
 
 import {
-  createTestAgent,
+  openTestAgent,
   InMemoryWireRecordPersistence,
   skillServices,
   type TestAgentContext,
@@ -64,7 +63,7 @@ describe('AgentSkillService', () => {
   });
 
   it('activate prompts with the rendered skill for a known skill', async () => {
-    ctx = createTestAgent(skillServices(catalogWithCommit()));
+    ctx = await openTestAgent(skillServices(catalogWithCommit()));
     ctx.mockNextResponse({ type: 'text', text: 'done' });
 
     const launched = await ctx.get(IAgentSkillService).activate({ name: 'commit' });
@@ -80,11 +79,25 @@ describe('AgentSkillService', () => {
   });
 
   it('activate throws for an unknown skill', async () => {
-    ctx = createTestAgent(skillServices(catalogWithCommit()));
+    ctx = await openTestAgent(skillServices(catalogWithCommit()));
 
     await expect(ctx.get(IAgentSkillService).activate({ name: 'missing' })).rejects.toThrow(
       /not found/i,
     );
+  });
+
+  it('activate rejects a disabled skill without launching a turn', async () => {
+    const skills = new InMemorySkillCatalog(
+      new SkillDisablePolicy({ config: [{ name: 'commit', enabled: false }] }),
+    );
+    skills.register(COMMIT_SKILL);
+    ctx = await openTestAgent(skillServices(skills));
+
+    await expect(ctx.get(IAgentSkillService).activate({ name: 'commit' })).rejects.toThrow(
+      'Skill "commit" is disabled',
+    );
+    expect(ctx.llmCalls).toHaveLength(0);
+    expect(ctx.context.history()).toHaveLength(0);
   });
 
   it('activate waits for the catalog to be ready before resolving', async () => {
@@ -93,7 +106,7 @@ describe('AgentSkillService', () => {
       resolveReady = resolve;
     });
     const skills = catalogWithCommit();
-    ctx = createTestAgent(
+    ctx = await openTestAgent(
       skillServices({
         _serviceBrand: undefined,
         catalog: skills,
@@ -130,9 +143,9 @@ describe('SkillTool', () => {
   let ctx: TestAgentContext;
   let skills: InMemorySkillCatalog;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     skills = catalogWithCommit();
-    ctx = createTestAgent(skillServices(skills));
+    ctx = await openTestAgent(skillServices(skills));
   });
 
   afterEach(async () => {
@@ -148,13 +161,8 @@ describe('SkillTool', () => {
     };
   }
 
-  function makeTool(depth?: number): SkillTool {
-    const tool = ctx.get(ISkillTool) as SkillTool;
-    return depth === undefined ? tool : tool.withInitialQueryDepth(depth);
-  }
-
   it('exposes metadata and schema for model-invoked skills', () => {
-    const tool = makeTool();
+    const tool = ctx.get(ISkillTool);
 
     expect(tool.name).toBe('Skill');
     expect(tool.parameters).toMatchObject({
@@ -179,7 +187,7 @@ describe('SkillTool', () => {
     );
 
     const result = await executeTool(
-      makeTool(),
+      ctx.get(ISkillTool),
       toolContext({ skill: 'rename-session', args: 'Tokenizer Myths' }),
     );
     const part = result.delivery?.message.content[0];
@@ -193,7 +201,7 @@ describe('SkillTool', () => {
   });
 
   it('returns a tool error when the skill is unknown', async () => {
-    const result = await executeTool(makeTool(), toolContext({ skill: 'missing' }));
+    const result = await executeTool(ctx.get(ISkillTool), toolContext({ skill: 'missing' }));
 
     expect(result).toMatchObject({
       isError: true,
@@ -201,10 +209,30 @@ describe('SkillTool', () => {
     });
   });
 
+  it('returns a tool error when the skill is disabled by config', async () => {
+    const disabled = new InMemorySkillCatalog(
+      new SkillDisablePolicy({ config: [{ name: 'commit', enabled: false }] }),
+    );
+    disabled.register(COMMIT_SKILL);
+    await ctx.dispose();
+    ctx = await openTestAgent(skillServices(disabled));
+
+    const result = await executeTool(
+      ctx.get(ISkillTool),
+      toolContext({ skill: 'commit' }),
+    );
+
+    expect(result).toMatchObject({
+      isError: true,
+      output: 'Skill "commit" is disabled.',
+    });
+    expect(ctx.context.history()).toHaveLength(0);
+  });
+
   it('rejects skills that disable model invocation', async () => {
     skills.register(stubSkill('private', { metadata: { disableModelInvocation: true } }));
 
-    const result = await executeTool(makeTool(), toolContext({ skill: 'private' }));
+    const result = await executeTool(ctx.get(ISkillTool), toolContext({ skill: 'private' }));
 
     expect(result).toMatchObject({
       isError: true,
@@ -215,7 +243,7 @@ describe('SkillTool', () => {
   it('rejects non-inline skill types in the current v1 runtime', async () => {
     skills.register(stubSkill('flow-only', { metadata: { type: 'flow' } }));
 
-    const result = await executeTool(makeTool(), toolContext({ skill: 'flow-only' }));
+    const result = await executeTool(ctx.get(ISkillTool), toolContext({ skill: 'flow-only' }));
 
     expect(result).toMatchObject({
       isError: true,
@@ -230,7 +258,7 @@ describe('SkillTool', () => {
     skills.register(stubSkill('oversized', { content: skillContent }));
 
     const result = await executeTool(
-      makeTool(),
+      ctx.get(ISkillTool),
       toolContext({ skill: 'oversized', args: 'src/app.ts' }),
     );
 
@@ -269,27 +297,6 @@ describe('SkillTool', () => {
     expect(new TextDecoder().decode(saved)).toBe(renderedSkillContent);
   });
 
-  it('honors initialQueryDepth as an alias for queryDepth', async () => {
-    const nested = await executeTool(makeTool(2), toolContext({ skill: 'commit' }));
-    const root = await executeTool(makeTool(0), toolContext({ skill: 'commit' }));
-
-    expect(ctx.context.get()).toHaveLength(0);
-    expect(nested.delivery?.message.origin).toMatchObject({
-      kind: 'skill_activation',
-      trigger: 'nested-skill',
-    });
-    expect(root.delivery?.message.origin).toMatchObject({
-      kind: 'skill_activation',
-      trigger: 'model-tool',
-    });
-  });
-
-  it('throws a structured recursion error when nested skill invocation is too deep', async () => {
-    await expect(
-      executeTool(makeTool(MAX_SKILL_QUERY_DEPTH), toolContext({ skill: 'commit' })),
-    ).rejects.toBeInstanceOf(NestedSkillTooDeepError);
-    expect(ctx.context.get()).toHaveLength(0);
-  });
 });
 
 describe('AgentSkillService busy delivery (harness)', () => {
@@ -333,7 +340,7 @@ describe('AgentSkillService busy delivery (harness)', () => {
     };
 
     const persistence = new InMemoryWireRecordPersistence();
-    ctx = createTestAgent(skillServices(catalog), { generate, persistence });
+    ctx = await openTestAgent(skillServices(catalog), { generate, persistence });
 
     const promptPromise = ctx.rpc.prompt({ input: [{ type: 'text', text: 'start' }] });
     await waitForAssertion(() => {
@@ -388,7 +395,7 @@ describe('AgentSkillService busy delivery (harness)', () => {
         control.onEvent?.({ type: 'llm.done' });
       },
     };
-    ctx = createTestAgent(skillServices(catalog), { generate });
+    ctx = await openTestAgent(skillServices(catalog), { generate });
     const promptPromise = ctx.rpc.prompt({ input: [{ type: 'text', text: 'start' }] });
     await waitForAssertion(() => { expect(generateCalls).toBe(1); });
     const service = ctx.get(IAgentSkillService);
@@ -397,7 +404,7 @@ describe('AgentSkillService busy delivery (harness)', () => {
     await service.activate({ name: 'tower', args: 'two' });
     await service.activate({ name: 'tower', args: 'three' });
 
-    expect(service.modelToolContext()).toEqual({ queryDepth: 1, workspaceDir: undefined });
+    expect(service.modelToolContext()).toEqual({ workspaceDir: undefined });
     gate.resolve();
     await promptPromise;
     await ctx.untilTurnEnd();
@@ -422,6 +429,7 @@ describe('AgentSkillService fire-and-forget', () => {
       { track2: () => undefined } as unknown as ITelemetryService,
       dispatcher as unknown as IEventDispatcher,
       { agentContext: { agentId: 'sub' } } as unknown as IAgentScopeContext,
+      { clientKind: undefined } as unknown as IBootstrapService,
     );
   }
 

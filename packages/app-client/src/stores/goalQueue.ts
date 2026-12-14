@@ -5,7 +5,7 @@ import type {
   AppGoalQueueMoveDirection,
   AppUpcomingGoal,
 } from '@moonshot-ai/app-core/api';
-import { getKimiWebApi } from '../client/deps';
+import { getKimiWebApi, t } from '../client/deps';
 import { clientPinia } from './pinia';
 import { getGoalHooks, goalErrorMessage, goalStore } from './goal';
 import { permissionsStore } from './permissions';
@@ -22,7 +22,7 @@ export const useGoalQueueStore = defineStore('kimi.goalQueue', () => {
   function reportFailure(operation: string, sessionId: string, err: unknown): void {
     getGoalHooks()?.pushOperationFailure(operation, err, {
       sessionId,
-      message: goalErrorMessage(err),
+      message: goalErrorMessage(t, err),
     });
   }
 
@@ -39,9 +39,16 @@ export const useGoalQueueStore = defineStore('kimi.goalQueue', () => {
     }
   }
 
-  async function append(sessionId: string, objective: string): Promise<boolean> {
+  async function append(
+    sessionId: string,
+    objective: string,
+    completionCriterion?: string,
+  ): Promise<boolean> {
     try {
-      setQueue(sessionId, await getKimiWebApi().appendSessionGoalQueueItem(sessionId, objective));
+      setQueue(
+        sessionId,
+        await getKimiWebApi().appendSessionGoalQueueItem(sessionId, objective, completionCriterion),
+      );
       return true;
     } catch (error) {
       reportFailure('appendGoalQueue', sessionId, error);
@@ -49,11 +56,21 @@ export const useGoalQueueStore = defineStore('kimi.goalQueue', () => {
     }
   }
 
-  async function update(sessionId: string, goalId: string, objective: string): Promise<boolean> {
+  async function update(
+    sessionId: string,
+    goalId: string,
+    objective: string,
+    completionCriterion?: string,
+  ): Promise<boolean> {
     try {
       setQueue(
         sessionId,
-        await getKimiWebApi().updateSessionGoalQueueItem(sessionId, goalId, objective),
+        await getKimiWebApi().updateSessionGoalQueueItem(
+          sessionId,
+          goalId,
+          objective,
+          completionCriterion,
+        ),
       );
       return true;
     } catch (error) {
@@ -156,7 +173,8 @@ export const useGoalQueueStore = defineStore('kimi.goalQueue', () => {
         if (!confirmed) return;
       }
       if (!isReadyForPromotion(sessionId)) return;
-      if (!(await goalStore().createGoalObjective(sessionId, next.objective))) return;
+      if (!(await goalStore().createGoalObjective(sessionId, next.objective, next.completionCriterion)))
+        return;
       if (!isReadyForPromotion(sessionId)) {
         goalStore().controlGoal('cancel');
         return;
@@ -176,8 +194,12 @@ export const useGoalQueueStore = defineStore('kimi.goalQueue', () => {
     }
   }
 
-  async function queueNext(sessionId: string, objective: string): Promise<void> {
-    if (!(await append(sessionId, objective))) return;
+  async function queueNext(
+    sessionId: string,
+    objective: string,
+    completionCriterion?: string,
+  ): Promise<void> {
+    if (!(await append(sessionId, objective, completionCriterion))) return;
     if (goalStore().goalBySession[sessionId] !== undefined) return;
     requestPromotion(sessionId);
     await promoteIfRequested(sessionId);

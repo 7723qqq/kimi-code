@@ -5,16 +5,29 @@ import { headersToRecord, requestIdFromHeader } from '#/llm/protocol/kit/http';
 import { defineProtocol, type ToolMessageConversion } from '#/llm/protocol/protocol';
 
 import { decodeError } from '../openai/decode';
+import {
+  openAIResponsesBackgroundRecovery,
+  sendOpenAIResponsesBeta,
+  sendStreamOpenAIResponsesBeta,
+  type OpenAIResponsesBetaOptions,
+} from './beta';
 import { getOpenAIResponsesModelCapability } from './capability';
-import { createDecoder, replay, type RawChunk, type RawResponse } from './decode';
+import { asRawObject, createDecoder, replay, type RawChunk, type RawResponse } from './decode';
 import type { OpenAIResponsesExtraParams } from './extra-params';
 import {
   openAIResponsesPipeline,
+  openAIResponsesToolOutputRecovery,
   type NativeMessage,
   type NativeTool,
   type OpenAIResponsesParams,
   type Request,
 } from './lower';
+
+export {
+  openAIResponsesBackgroundRecovery,
+  type OpenAIResponsesBetaOptions,
+} from './beta';
+export { openAIResponsesToolOutputRecovery };
 
 export type {
   RawChunk as OpenAIResponsesRawChunk,
@@ -33,10 +46,39 @@ export {
 export interface OpenAIResponsesOptions {
   readonly extras?: OpenAIResponsesExtraParams;
   readonly toolMessageConversion?: ToolMessageConversion;
+  readonly beta?: OpenAIResponsesBetaOptions;
+}
+
+class OpenAIResponsesClient extends OpenAI {
+  protected override makeStatusError(
+    status: number,
+    error: object,
+    message: string | undefined,
+    headers: Headers,
+  ) {
+    const body = asRawObject(error);
+    if (body !== null && !Object.hasOwn(body, 'error') && typeof body['message'] === 'string') {
+      const code = body['code'];
+      const type = body['type'];
+      return super.makeStatusError(
+        status,
+        {
+          error: {
+            message: body['message'],
+            code: typeof code === 'string' ? code : undefined,
+            type: typeof type === 'string' ? type : undefined,
+          },
+        },
+        message,
+        headers,
+      );
+    }
+    return super.makeStatusError(status, error, message, headers);
+  }
 }
 
 function createClient(endpoint: ResolvedEndpoint): OpenAI {
-  return new OpenAI({
+  return new OpenAIResponsesClient({
     apiKey: endpoint.apiKey ?? 'unused',
     baseURL: endpoint.baseUrl,
     defaultHeaders: endpoint.headers,
@@ -78,3 +120,28 @@ export const openAIResponsesProtocol = defineProtocol<
   requestId: requestIdFromHeader('x-request-id'),
   decodeError,
 });
+
+export function createOpenAIResponsesBetaProtocol(
+  beta: OpenAIResponsesBetaOptions = { enabled: true },
+) {
+  const effectiveBeta: OpenAIResponsesBetaOptions = { enabled: true, ...beta };
+  if (effectiveBeta.enabled !== true) {
+    return openAIResponsesProtocol;
+  }
+  return openAIResponsesProtocol.with({
+    send: (client, request, signal) =>
+      sendOpenAIResponsesBeta(
+        client,
+        request.params as unknown as Record<string, unknown>,
+        signal,
+        effectiveBeta,
+      ),
+    sendStream: (client, request, signal) =>
+      sendStreamOpenAIResponsesBeta(
+        client,
+        request.params as unknown as Record<string, unknown>,
+        signal,
+        effectiveBeta,
+      ),
+  });
+}

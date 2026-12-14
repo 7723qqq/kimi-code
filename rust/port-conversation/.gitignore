@@ -1,0 +1,8 @@
+target/
+index.cjs
+*.node
+pkg/
+.rust-anything/
+*.so
+*.pyd
+__pycache__/

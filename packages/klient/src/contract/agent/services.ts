@@ -87,6 +87,7 @@ export const agentProfileContract = {
   getModel: { input: z.tuple([]), output: z.string() },
   setModel: { input: z.tuple([z.string()]), output: setModelResultSchema },
   setThinking: { input: z.tuple([z.string()]), output: noResult },
+  setPersistent: { input: z.tuple([z.boolean()]), output: noResult },
   getEffectiveThinkingLevel: { input: z.tuple([]), output: z.string() },
 } satisfies ServiceContract;
 

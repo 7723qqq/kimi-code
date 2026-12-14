@@ -32,6 +32,7 @@ function mutex(spec: IAgentSpecService): IAgentModeMutexService {
     _serviceBrand: undefined,
     activeMode: () => active,
     activeModes: () => (active === null ? [] : [active]),
+    beforeTowerEnter: async () => {},
     switchTo: async (target) => {
       if (target === 'spec') await spec.enter();
       active = target;
@@ -56,6 +57,7 @@ function specService(): IAgentSpecService {
     }),
     exit: mock(() => {
       active = null;
+      return Promise.resolve();
     }),
     clear: mock(() => Promise.resolve()),
     recordRevision: mock(() => Promise.resolve()),

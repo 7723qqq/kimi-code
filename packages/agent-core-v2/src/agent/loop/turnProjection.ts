@@ -39,8 +39,8 @@ import { emptyUsage, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { emptyUsage as emptyHumanUsage, usageFromCore } from '#human/llm/usage';
 import type { AssistantMessage, Message, UserMessage } from '@moonshot-ai/core/llm/message';
 import type { ContextMessage } from '#/agent/contextMemory/types';
-import type { CacheBreakObservation, CacheBreakObserveInput } from '#/agent/usage/cacheBreak';
-import type { CacheObservation } from '#/agent/usage/cacheObservation';
+import type { CacheBreakObservation, CacheBreakObserveInput } from '#/features/usage/agent/cacheBreak';
+import type { CacheObservation } from '#/features/usage/agent/cacheObservation';
 import { ContextSpliced } from '#/agent/contextMemory/contextEvents';
 import { contextFromHistoryEntry, EMPTY_LOOP_PROMPT } from './history';
 import {
@@ -62,7 +62,7 @@ import { AgentErrorEvent } from '#/agent/mcp/mcpEvents';
 import { TurnEnded, type TurnReplyModel } from './turnOps';
 import type { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
 import { ErrorCodes, Error2, isError2, toKimiErrorPayload } from '#/errors';
-import { ChatProviderError, errorFromLlmMessage } from '#/provider-catalog/errors';
+import { ChatProviderError, errorFromLlmMessage } from '#/features/providerCatalog/catalog/errors';
 import type {
   AfterStepContext,
   AfterStepTool,
@@ -455,9 +455,8 @@ export class AgentTurnProjection {
       case 'tool.ended': {
         const handler = event.taskId === undefined ? undefined : toolExecutor.handler(event.taskId);
         const snapshot = handler?.snapshot();
-        const prepared = snapshot?.prepared;
-        const preparedResult = prepared?.kind === 'execute' || prepared?.kind === 'synthetic' ? prepared.result : undefined;
-        const result = preparedResult ?? event.result;
+        const settled = snapshot?.result === undefined ? undefined : snapshot.prepared;
+        const result = settled?.kind === 'execute' || settled?.kind === 'synthetic' ? settled.result : undefined;
         const stop = result as { stopTurn?: boolean; stopTurnReason?: string } | undefined;
         const toolMessage = event.outcome.message;
         return {
@@ -472,10 +471,7 @@ export class AgentTurnProjection {
             ) as never,
             isError: event.outcome.type === 'succeeded' ? result?.isError : true,
             note: result?.note,
-            durationMs:
-              event.detached || event.outcome.type === 'aborted'
-                ? undefined
-                : prepared?.durationMs,
+            durationMs: toolMessage.attributes?.durationMs,
             stopTurn: stop?.stopTurn,
             stopTurnReason: stop?.stopTurnReason,
           },

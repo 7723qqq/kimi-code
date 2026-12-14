@@ -24,7 +24,7 @@ import {
   type CoreBehaviorContractId,
 } from '../../../packages/agent-core-v2/src/app/agentProfileCatalog/behaviorContract';
 import {
-  DEEPSEEK_ADAPTATION_SOURCE_ID,
+  curatedAdaptationSourceId,
   loadCuratedAdaptation,
 } from '../../../packages/agent-core-v2/src/app/agentProfileCatalog/modelAdaptations';
 import { renderSystemPromptResult } from '../../../packages/agent-core-v2/src/app/agentProfileCatalog/profile-shared';
@@ -339,12 +339,14 @@ export async function renderProfile(input: RenderProfileInput): Promise<Rendered
 
   const agentsMdChars = (fixture.agentsMd ?? '').length;
   const readOnly = input.readOnly === true;
+  const adaptationSourceId =
+    adaptation === undefined ? undefined : curatedAdaptationSourceId(input.model);
   return {
     profile: input.profile,
     model: input.model,
     readOnly,
     system: rendered.text,
-    ...(adaptation === undefined ? {} : { reminderSourceId: DEEPSEEK_ADAPTATION_SOURCE_ID }),
+    ...(adaptationSourceId === undefined ? {} : { reminderSourceId: adaptationSourceId }),
     contractDelivery: rendered.contractDelivery ?? [],
     valueDelivery: rendered.valueDelivery ?? [],
     warnings: rendered.warnings ?? [],

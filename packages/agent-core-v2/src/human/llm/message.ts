@@ -14,11 +14,14 @@ export type TextPartMeta = {
   [key: string]: unknown;
 };
 
+export type PassthroughFields = Record<string, Record<string, unknown>>;
+
 export interface TextPart {
   type: 'text';
   text: string;
   meta?: TextPartMeta;
   blockIndex?: number;
+  passthrough?: PassthroughFields;
 }
 
 export interface ThinkPart {
@@ -29,7 +32,9 @@ export interface ThinkPart {
   detailsIndex?: number;
   hidden?: boolean;
   reasoningKey?: string;
+  meta?: TextPartMeta;
   blockIndex?: number;
+  passthrough?: PassthroughFields;
 }
 
 export interface ImageDimensions {
@@ -91,6 +96,8 @@ export interface ToolCall {
   id: string;
   name: string;
   arguments: string | null;
+  argumentsError?: string;
+  passthrough?: PassthroughFields;
   extras?: Record<string, unknown>;
   rawId?: string;
   blockIndex?: number;
@@ -183,7 +190,10 @@ export function mergeInPlace(target: StreamedMessagePart, source: StreamedMessag
     ) {
       return false;
     }
+    if (target.meta?.['phase'] !== source.meta?.['phase']) return false;
+    if (target.meta?.['itemId'] !== source.meta?.['itemId']) return false;
     target.text += source.text;
+    target.meta ??= source.meta;
     return true;
   }
 
@@ -200,10 +210,13 @@ export function mergeInPlace(target: StreamedMessagePart, source: StreamedMessag
     if (target.reasoningKey !== source.reasoningKey) {
       return false;
     }
+    if (target.meta?.['phase'] !== source.meta?.['phase']) return false;
+    if (target.meta?.['itemId'] !== source.meta?.['itemId']) return false;
     target.think += source.think;
     if (source.encrypted !== undefined) {
       target.encrypted = source.encrypted;
     }
+    target.meta ??= source.meta;
     return true;
   }
 

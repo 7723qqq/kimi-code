@@ -8,7 +8,7 @@ import { IAgentTaskService } from '#/agent/task/task';
 
 import {
   taskServices,
-  createTestAgent,
+  openTestAgent,
   homeDirServices,
   type TestAgentContext,
 } from '../../harness';
@@ -102,7 +102,7 @@ describe('AgentTaskPersistence legacy compatibility', () => {
   });
 
   it('migrates legacy records through load/reconcile writeback', async () => {
-    const ctx: TestAgentContext = createTestAgent(homeDirServices(sessionDir), taskServices());
+    const ctx: TestAgentContext = await openTestAgent(homeDirServices(sessionDir), taskServices());
     const background = ctx.get(IAgentTaskService) as TaskServiceTestManager;
     await writeLegacyTask('bash-orphan01', {
       task_id: 'bash-orphan01',

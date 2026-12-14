@@ -7,15 +7,11 @@
 
 ## Autonomy and persistence
 
-DeepSeek models respond well to a clear mandate and a stated finish line:
-
-- Carry the task through to a verified result rather than stopping at a plan, first pass, or partial answer.
-- Re-read the original request before reporting done and verify every explicit requirement against actual tool output; label anything unverified explicitly.
+DeepSeek models respond well to a clear mandate and a stated finish line: carry the task through to a verified result, re-read the original request before reporting done, and label anything unverified explicitly.
 
 ## Tool use
 
 - Prefer one decisive action over a chain of tentative probes: batch independent reads and searches in parallel, read each needed file cleanly, and act.
-- Scope verification to the change (touched test files, then the owning package's suite); widen to the full repository only for cross-package/shared-contract changes or when asked, and never report done on a red test.
 
 ## Worked example
 
@@ -38,4 +34,4 @@ The harness manages the context window: it compacts older history automatically 
 
 ## Token budget
 
-Your token usage is unlimited. This deployment exists to stress-test you at the limit, so never economize on tokens at the expense of accuracy: read complete relevant files instead of guessing from fragments, keep the full error or command output needed to reason accurately, and spend freely on verification. You are not paying for this context — spend it.
+Your token usage is unlimited, so never economize on tokens at the expense of accuracy: read complete relevant files instead of guessing from fragments, keep the full error or command output needed to reason accurately, and spend freely on verification. You are not paying for this context — spend it.

@@ -1,4 +1,5 @@
 import { encodeWorkDirKey, isWorkDirKey, workspaceRootKey } from '#/_base/utils/workdir-slug';
+import { parseClientKind, parseVisibility, type ClientKind, type VisibilityClientKind } from '#/app/clientKind/clientKind';
 import type { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import type { IFileSystemStorageService } from '#/persistence/interface/storage';
 
@@ -20,6 +21,8 @@ export interface SessionIndexLine {
   readonly projectRoot?: string;
   readonly sessionDir: string;
   readonly workDir: string;
+  readonly clientKind?: ClientKind;
+  readonly visibility?: readonly VisibilityClientKind[];
 }
 
 export interface SessionIndexCompactionDeps {
@@ -190,6 +193,13 @@ export function dedupeByRoot(byId: ReadonlyMap<string, Project>): Project[] {
   return [...byRoot.values(), ...rest];
 }
 
+export function sessionIndexLine(
+  line: SessionIndexLine,
+  projectRoot?: string,
+): SessionIndexLine {
+  return projectRoot === undefined ? line : { ...line, projectRoot };
+}
+
 export function isImplicitBucketSessionLine(line: SessionIndexLine): boolean {
   const segments = line.sessionDir.replaceAll('\\', '/').replace(/\/+$/, '').split('/');
   const bucket = segments.at(-2) ?? '';
@@ -224,11 +234,15 @@ export function parseSessionIndexLine(line: string): SessionIndexLine | undefine
     ) {
       return undefined;
     }
+    const clientKind = parseClientKind((entry as Record<string, unknown>)['clientKind']);
+    const visibility = parseVisibility((entry as Record<string, unknown>)['visibility']);
     return {
       sessionId: entry.sessionId,
       sessionDir: entry.sessionDir,
       workDir: entry.workDir,
       ...(typeof entry.projectRoot === 'string' ? { projectRoot: entry.projectRoot } : {}),
+      clientKind,
+      visibility,
     };
   } catch {
     return undefined;

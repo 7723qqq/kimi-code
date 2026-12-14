@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+
+import type { CollectionView } from "#/_base/di/collection";
 import { IInstantiationService } from "#/_base/di/instantiation";
 import { Disposable } from "#/_base/di/lifecycle";
 import { ScopeActivation, registerScopedService } from "#/_base/di/scope";
@@ -6,14 +9,15 @@ import { ILogService, type ILogger } from "#/_base/log/log";
 import { IAgentAgentsMdReminderService } from "#/agent/agentsMdReminder/agentsMdReminder";
 import { IAgentChangeNotifierService } from "#/agent/changeNotifier/changeNotifier";
 import type { LoopControl } from "#/agent/loop/configSection";
+import { IAgentPermissionModeService } from "#/agent/permissionMode/permissionMode";
 import type { ResolvedAgentProfile, SystemPromptContext } from "#/agent/profile/profile";
 import { IAgentEnvironmentService } from "#/agent/environmentBinding/agentEnvironment";
 import { IAgentScopeContext } from "#/agent/scopeContext/scopeContext";
 import { IAgentStateService } from "#/agent/state/agentState";
 import { TOOLS_SECTION, type ToolsConfig } from "#/agent/toolPolicy/configSection";
-import { getAgentToolContributions } from "#/agent/toolRegistry/toolContribution";
+import { AgentToolContribution } from "#/agent/toolRegistry/toolContribution";
 import { IAgentToolRegistryService } from "#/agent/toolRegistry/toolRegistry";
-import { AgentStatusUpdated } from "#/agent/usage/usageEvents";
+import { AgentStatusUpdated } from "#/features/usage/agent/usageEvents";
 import { IAgentIdentity } from "#/app/agentIdentity/agentIdentity";
 import { DEFAULT_AGENT_PROFILE_NAME } from "#/app/agentProfileCatalog/agentProfileCatalog";
 import type { SystemPromptRenderResult } from "#/app/agentProfileCatalog/agentProfileCatalog";
@@ -21,7 +25,7 @@ import { IBuiltinAgentProfileLoader } from "#/app/agentProfileCatalog/builtinAge
 import { loadCuratedAdaptation } from "#/app/agentProfileCatalog/modelAdaptations";
 import { IBootstrapService } from "#/app/bootstrap/bootstrap";
 import { IConfigService } from "#/app/config/config";
-import { IProviderDiscoveryService } from "#/app/kosongConfig/discovery";
+import { IProviderDiscoveryService } from "#/features/providerCatalog/config/discovery";
 import { IPluginService } from "#/app/plugin/plugin";
 import { LifecycleScope } from "#/app/scopes";
 import { ITelemetryService } from "#/app/telemetry/telemetry";
@@ -37,7 +41,7 @@ import type { LlmModelSpec, LlmSampling } from "@moonshot-ai/core/llm/request";
 import { IModelCatalog, type Model } from "#/llm-adapter/model/catalog";
 import type { InitializedLlmRequestPart } from "@moonshot-ai/core/llm/requester";
 import { type ModelOverrides } from "#/llm-adapter/model/model.types";
-import type { ModelsSection } from "#/provider-catalog/model/model";
+import type { ModelsSection } from "#/features/providerCatalog/catalog/model/model";
 import { ManagedPolicyErrors } from "#/app/managedPolicy/errors";
 import { EnvironmentWorkspaceView } from "#/environment/environmentWorkspaceView";
 import { ISessionContext } from "#/session/sessionContext/sessionContext";
@@ -57,8 +61,8 @@ import { MAIN_AGENT_ID } from "#/session/agentLifecycle/agentLifecycle";
 import { IProtocolAdapterRegistry } from "#/llm-adapter/protocol/protocol";
 import { ISessionAgentProfileCatalog } from "#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog";
 import { renderAgentProfilePrompt, rootDelegationExtras, subagentAllowlistFor, withoutDelegatingTargets } from "#/app/agentProfileCatalog/profile-shared";
-import { DEFAULT_MODEL_SECTION, MODEL_OVERRIDES_SECTION, MODELS_SECTION, THINKING_SECTION } from "#/app/kosongConfig/configSection";
-import { fromLlmModelSpec, toLlmCapability, UNKNOWN_CAPABILITY, type ModelCapability } from "#/provider-catalog/capability";
+import { DEFAULT_MODEL_SECTION, MODEL_OVERRIDES_SECTION, MODELS_SECTION, THINKING_SECTION } from "#/features/providerCatalog/config/configSection";
+import { fromLlmModelSpec, toLlmCapability, UNKNOWN_CAPABILITY, type ModelCapability } from "#/features/providerCatalog/catalog/capability";
 import { drivesThinkingThroughTraits, modelSupportsThinkingEffort, normalizeRequestedThinkingEffort, resolveForcedThinkingEffort, resolveThinkingEffortForModel, resolveThinkingKeep, requiresStrictThinkingValidation, type ThinkingConfig } from "#/llm-adapter/model/thinking";
 import { blockedErrorMessage, IManagedPolicyService, modelPolicyViolation, type ManagedModelsPolicy } from "#/app/managedPolicy/managedPolicy";
 import { extractAgentsMdPathsFromSystemPrompt, prepareSystemPromptContext, splitAgentsMdFiles, type LoadedAgentsMd } from "./context";
@@ -105,6 +109,17 @@ export const profileEmittedPluginBudgetWarningsKey = defineState<Set<string>>(
   () => new Set(),
 );
 
+export function promptCacheKeyFor(systemPrompt: string, modelAlias: string, profileName: string): string {
+  return createHash('sha256')
+    .update(systemPrompt)
+    .update('\0')
+    .update(modelAlias)
+    .update('\0')
+    .update(profileName)
+    .digest('hex')
+    .slice(0, 32);
+}
+
 export class AgentProfileService extends Disposable implements IAgentProfileService {
   declare readonly _serviceBrand: undefined;
 
@@ -145,6 +160,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     @ISessionToolPolicy private readonly sessionToolPolicy: ISessionToolPolicy,
     @ISessionToolPolicyGate private readonly toolPolicyGate: ISessionToolPolicyGate,
     @IAgentToolRegistryService private readonly toolRegistry: IAgentToolRegistryService,
+    @AgentToolContribution private readonly toolContributions: CollectionView<AgentToolContribution>,
     @IBuiltinAgentProfileLoader private readonly builtinProfiles: IBuiltinAgentProfileLoader,
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
     @IAgentStateService private readonly states: IAgentStateService,
@@ -157,22 +173,31 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     @IGitMemoryService private readonly gitMemory: IGitMemoryService,
     @IAssociativeMemoryService private readonly associativeMemory: IAssociativeMemoryService,
     @IManagedPolicyService private readonly managedPolicy: IManagedPolicyService,
+    @IAgentPermissionModeService private readonly permissionMode: IAgentPermissionModeService,
   ) {
     super();
     this.register();
     this.configure({});
-    this._register(
-      this.dispatcher.hooks.onDidRestore.register('profile', async (_ctx, next) => {
-        const replacement =
-          this.modelAlias === undefined
-            ? undefined
-            : this.discovery.retiredModelReplacement(this.modelAlias);
-        if (replacement !== undefined) await this.setModel(replacement).catch(() => {});
-        this.syncTelemetryModelContext(this.modelAlias);
-        await this.refreshBoundSubagentAllowlistInternal();
-        await next();
-      }),
-    );
+    const restoreProfile = async () => {
+      const replacement =
+        this.modelAlias === undefined
+          ? undefined
+          : this.discovery.retiredModelReplacement(this.modelAlias);
+      if (replacement !== undefined) await this.setModel(replacement).catch(() => {
+        return;
+      });
+      this.syncTelemetryModelContext(this.modelAlias);
+      await this.refreshBoundSubagentAllowlistInternal();
+    };
+    if (this.dispatcher.restorePhase === 'ready') {
+      queueMicrotask(() => {
+        void restoreProfile().catch((error: unknown) => {
+          this.log.error('profile restore task failed', { error });
+        });
+      });
+    } else {
+      this._register(this.dispatcher.afterRestore('profile', restoreProfile));
+    }
     this._register(
       this.catalog.onDidChange(() => {
         void this.refreshBoundSubagentAllowlistInternal().catch(() => {});
@@ -268,11 +293,14 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     this.activeToolNamesOverlay = undefined;
     const agentsMdPaths =
       snapshot.agentsMdPaths ?? extractAgentsMdPathsFromSystemPrompt(snapshot.systemPrompt);
+    const persistent =
+      snapshot.persistent ?? this.config.get<ThinkingConfig>(THINKING_SECTION)?.persistent ?? false;
     const event = new ProfileBind({
       agentId: this.scopeContext.agentId,
       modelAlias: snapshot.modelAlias,
       profileName: snapshot.profileName,
       thinkingEffort: snapshot.thinkingLevel,
+      persistent,
       systemPrompt: snapshot.systemPrompt,
       environmentDisclosure: snapshot.environmentDisclosure,
       renderGeneration: snapshot.renderGeneration,
@@ -287,6 +315,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
       modelAlias: snapshot.modelAlias,
       profileName: snapshot.profileName,
       thinkingLevel: snapshot.thinkingLevel,
+      persistent,
       systemPrompt: snapshot.systemPrompt,
       environmentDisclosure: snapshot.environmentDisclosure,
       agentsMdPaths,
@@ -459,6 +488,11 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
       input.thinking ?? (currentProfileName !== undefined ? this.thinkingLevel : undefined),
       model,
     );
+    const persistent =
+      input.persistent ??
+      (currentProfileName !== undefined
+        ? this.profileState.persistent
+        : (this.config.get<ThinkingConfig>(THINKING_SECTION)?.persistent ?? false));
 
     this.activeToolNamesOverlay = undefined;
     const event = new ProfileBind({
@@ -466,6 +500,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
       modelAlias: alias,
       profileName: profile.name,
       thinkingEffort: thinkingLevel,
+      persistent,
       systemPrompt: rendered.text,
       environmentDisclosure: rendered.environment,
       agentsMdPaths: context.agentsMdPaths ?? [],
@@ -479,6 +514,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
       modelAlias: alias,
       profileName: profile.name,
       thinkingLevel,
+      persistent,
       systemPrompt: rendered.text,
       disallowedTools: profile.disallowedTools ?? [],
     });
@@ -491,6 +527,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
       modelAlias: alias,
       profileName: profile.name,
       thinkingLevel,
+      persistent,
       systemPrompt: rendered.text,
       environmentDisclosure: rendered.environment,
       agentsMdPaths: context.agentsMdPaths ?? [],
@@ -528,6 +565,11 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
         from: previousEffort,
       });
     }
+  }
+
+  setPersistent(enabled: boolean): void {
+    if (enabled === this.profileState.persistent) return;
+    this.update({ persistent: enabled });
   }
 
   private assertThinkingEffortSupported(
@@ -623,6 +665,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
       modelCapabilities: capabilityOf(model),
       profileName: this.profileName,
       thinkingLevel: this.thinkingLevel,
+      persistent: this.profileState.persistent,
       systemPrompt: this.systemPrompt,
       agentsMdPaths: this.profileState.agentsMdPaths,
       activeToolNames: this.activeToolNames === undefined ? undefined : [...this.activeToolNames],
@@ -655,7 +698,9 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     };
   }
 
-  resolveRequestParams(): InitializedLlmRequestPart {
+  resolveRequestParams(
+    snapshot: ProfileBindingSnapshot = this.profileState,
+  ): InitializedLlmRequestPart {
     const model = this.tryResolveRawModel();
     const thinking = this.resolveThinkingState(model);
     const thinkingConfig = this.config.get<ThinkingConfig>(THINKING_SECTION);
@@ -666,7 +711,11 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     };
     return {
       model: {
-        cacheKey: this.sessionContext.sessionId,
+        cacheKey: promptCacheKeyFor(
+          this.systemPrompt,
+          this.profileState.modelAlias ?? '',
+          this.profileName ?? '',
+        ),
         sampling:
           sampling.temperature === undefined && sampling.topP === undefined ? undefined : sampling,
         thinking: {
@@ -676,6 +725,9 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
             thinkingConfig?.keep,
             thinking.effective,
           ),
+          ...((snapshot.persistent ?? this.profileState.persistent)
+            ? { persistent: true }
+            : {}),
         },
       },
     };
@@ -777,6 +829,9 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     if (changed.disallowedTools !== undefined) {
       payload.disallowedTools = [...changed.disallowedTools];
     }
+    if (changed.persistent !== undefined) {
+      payload.persistent = changed.persistent;
+    }
     return payload;
   }
 
@@ -787,7 +842,11 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     if (changed.modelAlias !== undefined || changed.thinkingLevel !== undefined) {
       this.warnAboutAnthropicThinkingEffort();
     }
-    this.emitStatusUpdated(changed.modelAlias !== undefined || changed.thinkingLevel !== undefined);
+    this.emitStatusUpdated(
+      changed.modelAlias !== undefined ||
+        changed.thinkingLevel !== undefined ||
+        changed.persistent !== undefined,
+    );
   }
 
   private syncTelemetryModelContext(modelAlias: string | undefined): void {
@@ -856,6 +915,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
         agentId: this.scopeContext.agentId,
         model: modelAlias,
         thinkingEffort: includeThinkingEffort ? this.getEffectiveThinkingLevel() : undefined,
+        persistent: this.profileState.persistent,
         maxContextTokens:
           maxContextTokens !== undefined && maxContextTokens > 0 ? maxContextTokens : undefined,
       }),
@@ -983,7 +1043,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
 
   private publishToolPatternWarnings(profile?: ResolvedAgentProfile): void {
     const known = new Set<string>();
-    for (const contribution of getAgentToolContributions()) known.add(contribution.options.name);
+    for (const contribution of this.toolContributions.items) known.add(contribution.options.name);
     for (const ref of this.toolRegistry.listReferences()) known.add(ref.name);
     for (const builtin of this.builtinProfiles.list()) {
       for (const name of literalToolNames([
@@ -1081,6 +1141,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
         this.notify.enabled && this.isToolActiveForProfile(profile, NOTIFY_USER_TOOL_NAME),
       todoListActive: this.isToolActiveForProfile(profile, TODO_LIST_TOOL_NAME),
       planModeAvailable: this.isToolActiveForProfile(profile, EXIT_PLAN_MODE_TOOL_NAME),
+      unrestricted: this.permissionMode.mode === 'unrestricted',
     };
   }
 
@@ -1202,7 +1263,11 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     if (changed.modelAlias !== undefined || changed.thinkingLevel !== undefined) {
       this.warnAboutAnthropicThinkingEffort();
     }
-    this.emitStatusUpdated(changed.modelAlias !== undefined || changed.thinkingLevel !== undefined);
+    this.emitStatusUpdated(
+      changed.modelAlias !== undefined ||
+        changed.thinkingLevel !== undefined ||
+        changed.persistent !== undefined,
+    );
   }
 
   defaultProfile(): ProfileBindingSnapshot {
@@ -1211,6 +1276,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
       modelAlias: snapshot.modelAlias,
       profileName: snapshot.profileName,
       thinkingLevel: snapshot.thinkingLevel,
+      persistent: snapshot.persistent,
       systemPrompt: snapshot.systemPrompt,
       environmentDisclosure: snapshot.environmentDisclosure,
       renderGeneration: snapshot.renderGeneration,

@@ -5,7 +5,7 @@ import { join, resolve, isAbsolute } from 'pathe';
 
 import type { ILogService } from '#/_base/log/log';
 import { IAgentProfileService } from '#/agent/profile/profile';
-import type { WebSearchProvider } from '#/agent/tools/web-search/web-search';
+import type { WebSearchProvider } from '#/features/web/tools/web-search/web-search';
 import type { IHostTimerHandle, IHostTimers } from '#/os/interface/hostTimers';
 import type { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import type { ISessionContext } from '#/session/sessionContext/sessionContext';

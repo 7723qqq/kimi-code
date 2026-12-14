@@ -9,7 +9,7 @@ const NullableId = Type.Union([Id, Type.Null()]);
 const UiStateFields = {
   turnId: NullableId, panelVisible: Type.Boolean(), activeTabId: NullableId, tabs: Type.Array(UiTab),
   workspaceRoot: Type.Optional(Type.Union([Type.String({ maxLength: 4096 }), Type.Null()])),
-  permissionMode: Type.Optional(Type.Enum(['manual', 'auto', 'yolo'])),
+  permissionMode: Type.Optional(Type.Enum(['manual', 'auto', 'yolo', 'unrestricted'])),
   controlledController: Type.Optional(BrowserControllerSchema),
 };
 const UiState = Type.Union([

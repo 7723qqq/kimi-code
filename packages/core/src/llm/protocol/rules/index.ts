@@ -4,6 +4,7 @@ import { applyPatterns, type Pattern } from '../pattern';
 import type { PassContext, PassRunner } from '../pipeline';
 import type { LlmModule } from '../protocol';
 import { legalizeMedia, relocateToolMedia, type MediaSupport } from './media';
+import { cleanMessages } from './structure';
 import { legalizeModel, type ModelLegality } from './model';
 import { legalizeToolCallIds, type ToolCallIdPolicy } from './tool-call-ids';
 import { legalizeTools } from './tools';
@@ -15,6 +16,8 @@ export type PatternSet<TOptions> = (
 
 export interface LegalizeSpec<TOptions> {
   readonly media: MediaSupport;
+  readonly preserveSignedBlankText?: boolean;
+  readonly replaysPassthrough?: boolean;
   readonly toolCallId?: ToolCallIdPolicy;
   readonly patterns?: PatternSet<TOptions>;
   readonly thinkingHistory?: PatternSet<TOptions>;
@@ -33,7 +36,15 @@ export function legalize<TOptions>(
   const relocated = pass.messages('relocate-tool-media', mediaLegal, (messages) =>
     relocateToolMedia(messages, spec.media),
   );
-  const idsLegal = pass.messages('legalize-tool-call-ids', relocated, (messages) =>
+  const structuralLegal = pass.messages('legalize-structure', relocated, (messages, ctx) =>
+    cleanMessages(
+      messages,
+      ctx.report,
+      spec.preserveSignedBlankText === true,
+      spec.replaysPassthrough === true ? input.passthroughKey : null,
+    ),
+  );
+  const idsLegal = pass.messages('legalize-tool-call-ids', structuralLegal, (messages) =>
     legalizeToolCallIds(messages, spec.toolCallId),
   );
   const patternsLegal = pass.messages('legalize-patterns', idsLegal, (messages, ctx) => {

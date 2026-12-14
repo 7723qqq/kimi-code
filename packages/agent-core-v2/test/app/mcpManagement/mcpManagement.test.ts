@@ -39,6 +39,7 @@ import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import type { ProjectInstance } from '#/project/projectInstance/projectInstance';
 import { IProjectInstanceManager } from '#/project/projectInstance/projectInstanceManager';
+import { IProjectService } from '#/app/project/project';
 import { IEnvironmentService, type EnvironmentResolver } from '#/app/environment/environment';
 import {
   IProjectTrustStore,
@@ -225,7 +226,7 @@ describe('McpManagementService', () => {
         });
         reg.definePartialInstance(IProjectTrustStore, {
           forRoot: () =>
-            ({ refresh: async () => trusted }) as unknown as ReturnType<
+            ({ refresh: async () => trusted, isPersistedTrusted: () => trusted }) as unknown as ReturnType<
               IProjectTrustStore['forRoot']
             >,
         });
@@ -249,6 +250,10 @@ describe('McpManagementService', () => {
           acquireWhenReady: async () => ({ environment, track: (resource) => resource, dispose: () => {} }),
         });
         reg.definePartialInstance(IProjectInstanceManager, { findContaining, acquire });
+        reg.definePartialInstance(IProjectService, {
+          peekImplicit: (async (dir: string) => ({ root: dir })) as unknown as IProjectService['peekImplicit'],
+          projectDirAt: async (project: { root: string }) => project.root,
+        });
         reg.defineInstance(ILogService, stubLog());
         reg.defineInstance(IHostTimers, timers);
         reg.define(IMcpManagementService, McpManagementService);

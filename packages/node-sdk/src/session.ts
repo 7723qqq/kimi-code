@@ -381,6 +381,11 @@ export class Session {
     await this.rpc.setThinking({ sessionId: this.id, effort: normalized });
   }
 
+  async setPersistent(persistent: boolean): Promise<void> {
+    this.ensureOpen();
+    await this.rpc.setPersistent({ sessionId: this.id, persistent });
+  }
+
   async setPermission(mode: PermissionMode): Promise<void> {
     this.ensureOpen();
     if (!isPermissionMode(mode)) {

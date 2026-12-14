@@ -3,6 +3,8 @@ import { defineStore } from 'pinia';
 import type { AppSession } from '@moonshot-ai/app-core/api';
 import {
   basename,
+  filterListedSessions,
+  isVisibleToClient,
   STORAGE_KEYS,
   loadUnread,
   parsePinnedEntryKey,
@@ -13,6 +15,8 @@ import {
 } from '@moonshot-ai/app-core/lib';
 import type { PinnedEntry, Session, WorkspaceGroup } from '@moonshot-ai/app-core/client/types';
 import { createSessionRowMemo, createWorkspaceGroupMemo } from '@moonshot-ai/app-core/client';
+import { useHostProfile } from '@moonshot-ai/app-core';
+import type { Translator } from '@moonshot-ai/app-core/contracts';
 import { t } from '../client/deps';
 import { clientPinia } from './pinia';
 import { approvalsStore } from './approvals';
@@ -22,7 +26,7 @@ import { promptStore } from './prompt';
 import { sessionsStore } from './sessions';
 import { SESSIONS_INITIAL_PAGE_SIZE, workspacesStore } from './workspaces';
 
-export function formatTime(iso: string): string {
+export function formatTime(t: Translator, iso: string): string {
   try {
     const d = new Date(iso);
     const now = Date.now();
@@ -172,6 +176,17 @@ export const useSessionViewsStore = defineStore('kimi.sessionViews', () => {
     );
   }
 
+  function toSessionBase(s: AppSession) {
+    return {
+      id: s.id,
+      title: s.title,
+      time: formatTime(t, s.updatedAt),
+      busy: isMainTurnActive(s.id, s.mainTurnActive),
+      pendingInteraction: s.pendingInteraction,
+      lastTurnReason: s.lastTurnReason,
+    };
+  }
+
   const forViewRows = createSessionRowMemo();
   const flatRows = createSessionRowMemo();
   const pinnedRows = createSessionRowMemo();
@@ -201,11 +216,15 @@ export const useSessionViewsStore = defineStore('kimi.sessionViews', () => {
     return out;
   });
 
+  const listedSessions = computed<readonly AppSession[]>(() =>
+    filterListedSessions(sessionsStore().sessions, useHostProfile().visibilityKind.value),
+  );
+
   const attentionByWorkspace = computed<Record<string, number>>(() => {
     const out: Record<string, number> = {};
     const perSession = attentionBySession.value;
     const { visibleWorkspaceIds, workspaceIdForSession } = workspacesStore();
-    for (const s of sessionsStore().sessions) {
+    for (const s of listedSessions.value) {
       const count = perSession[s.id] ?? 0;
       if (count <= 0) continue;
       const wid = workspaceIdForSession(s);
@@ -219,18 +238,13 @@ export const useSessionViewsStore = defineStore('kimi.sessionViews', () => {
     void sessionTimeClock.value;
     const { visibleWorkspaceIds, workspaceById, workspaceIdForSession } = workspacesStore();
     return forViewRows(
-      sessionsStore().sessions
+      listedSessions.value
         .filter((s) => !s.parentSessionId && visibleWorkspaceIds.has(workspaceIdForSession(s)))
         .map((s) => {
           const workspaceId = workspaceIdForSession(s);
           const ws = workspaceById.get(workspaceId);
           return {
-            id: s.id,
-            title: s.title,
-            time: formatTime(s.updatedAt),
-            busy: isMainTurnActive(s.id, s.mainTurnActive),
-            pendingInteraction: s.pendingInteraction,
-            lastTurnReason: s.lastTurnReason,
+            ...toSessionBase(s),
             lastPrompt: s.lastPrompt,
             workspaceId,
             workspaceName: ws?.name,
@@ -248,7 +262,7 @@ export const useSessionViewsStore = defineStore('kimi.sessionViews', () => {
       new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
     const frontier = flatSessionsFrontier.value;
     const rows: AppSession[] = [];
-    for (const s of sessionsStore().sessions) {
+    for (const s of listedSessions.value) {
       if (
         s.parentSessionId ||
         s.archived ||
@@ -275,12 +289,7 @@ export const useSessionViewsStore = defineStore('kimi.sessionViews', () => {
         const workspaceId = workspaceIdForSession(s);
         const ws = workspaceById.get(workspaceId);
         return {
-          id: s.id,
-          title: s.title,
-          time: formatTime(s.updatedAt),
-          busy: isMainTurnActive(s.id, s.mainTurnActive),
-          pendingInteraction: s.pendingInteraction,
-          lastTurnReason: s.lastTurnReason,
+          ...toSessionBase(s),
           lastPrompt: s.lastPrompt,
           updatedAt: s.updatedAt,
           workspaceId,
@@ -304,7 +313,7 @@ export const useSessionViewsStore = defineStore('kimi.sessionViews', () => {
     const pinnedSet = new Set(sessionsStore().pinnedSessionIds);
     const byId = new Map<string, Session[]>();
     const pinnedCountByWorkspace = new Map<string, number>();
-    for (const s of sessionsStore().sessions.toSorted(
+    for (const s of listedSessions.value.toSorted(
       (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
     )) {
       if (s.parentSessionId) continue;
@@ -315,12 +324,7 @@ export const useSessionViewsStore = defineStore('kimi.sessionViews', () => {
         continue;
       }
       const view: Session = {
-        id: s.id,
-        title: s.title,
-        time: formatTime(s.updatedAt),
-        busy: isMainTurnActive(s.id, s.mainTurnActive),
-        pendingInteraction: s.pendingInteraction,
-        lastTurnReason: s.lastTurnReason,
+        ...toSessionBase(s),
         updatedAt: s.updatedAt,
       };
       const list = byId.get(wid) ?? [];
@@ -360,7 +364,7 @@ export const useSessionViewsStore = defineStore('kimi.sessionViews', () => {
   const pinnedSessions = computed<Session[]>(() => {
     void sessionTimeClock.value;
     const { visibleWorkspaceIds, workspaceById, workspaceIdForSession } = workspacesStore();
-    const candidates = sessionsStore().sessions.filter(
+    const candidates = listedSessions.value.filter(
       (s) =>
         !s.parentSessionId && !s.archived && visibleWorkspaceIds.has(workspaceIdForSession(s)),
     );
@@ -370,12 +374,7 @@ export const useSessionViewsStore = defineStore('kimi.sessionViews', () => {
         const workspaceId = workspaceIdForSession(s);
         const ws = workspaceById.get(workspaceId);
         return {
-          id: s.id,
-          title: s.title,
-          time: formatTime(s.updatedAt),
-          busy: isMainTurnActive(s.id, s.mainTurnActive),
-          pendingInteraction: s.pendingInteraction,
-          lastTurnReason: s.lastTurnReason,
+          ...toSessionBase(s),
           updatedAt: s.updatedAt,
           workspaceId,
           workspaceName: ws?.name,
@@ -459,7 +458,7 @@ export const useSessionViewsStore = defineStore('kimi.sessionViews', () => {
     const toRow = (s: AppSession, doneAt?: string): Session => ({
       id: s.id,
       title: s.title,
-      time: formatTime(doneAt ?? s.updatedAt),
+      time: formatTime(t, doneAt ?? s.updatedAt),
       busy: doneAt === undefined && isMainTurnActive(s.id, s.mainTurnActive),
       pendingInteraction: doneAt === undefined ? s.pendingInteraction : undefined,
       lastTurnReason: doneAt === undefined ? s.lastTurnReason : undefined,
@@ -472,12 +471,16 @@ export const useSessionViewsStore = defineStore('kimi.sessionViews', () => {
       cwdLabel: s.cwd ? basename(s.cwd) : '-',
       pullRequest: s.pullRequest,
     });
-    const open = sessionsStore().sessions
+    const open = listedSessions.value
       .filter(
         (s) => !s.parentSessionId && !s.archived && workspacesStore().workspaceIdForSession(s) === workspaceId,
       )
-      .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
-    const done = doneSessions.filter((s) => workspacesStore().workspaceIdForSession(s) === workspaceId);
+      .toSorted((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+    const done = doneSessions.filter(
+      (s) =>
+        isVisibleToClient(s.visibility, useHostProfile().visibilityKind.value) &&
+        workspacesStore().workspaceIdForSession(s) === workspaceId,
+    );
     return [
       ...open.map((s) => toRow(s)),
       ...done.map((s) => toRow(s, s.updatedAt)),

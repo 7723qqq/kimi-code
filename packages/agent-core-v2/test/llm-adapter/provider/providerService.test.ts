@@ -4,7 +4,7 @@ import {
   ProvidersSectionSchema,
   providersFromToml,
   providersToToml,
-} from '#/app/kosongConfig/configSection';
+} from '#/features/providerCatalog/config/configSection';
 import { type ProviderConfig } from '#/llm-adapter/provider/provider';
 import { ProviderService } from '#/llm-adapter/provider/provider-service';
 

@@ -5,6 +5,7 @@ export type ReverseRpcModalOwner = 'approval' | 'question';
 export interface ReverseRpcModalUIHooks {
   readonly showApprovalPanel: (payload: ApprovalPanelData) => void;
   readonly hideApprovalPanel: () => void;
+  readonly teardownApprovalPanel?: () => void;
   readonly showQuestionDialog: (payload: QuestionPanelData) => void;
   readonly hideQuestionDialog: () => void;
 }
@@ -62,6 +63,10 @@ export class ReverseRpcModalCoordinator {
     const active = this.active;
     this.active = null;
     this.queued.length = 0;
+    if (active?.owner === 'approval' && this.hooks.teardownApprovalPanel !== undefined) {
+      this.hooks.teardownApprovalPanel();
+      return;
+    }
     active?.hide();
   }
 

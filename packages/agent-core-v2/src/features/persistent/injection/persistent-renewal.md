@@ -1,0 +1,1 @@
+The persistent deadline has been extended to ${deadline}. Rely on this deadline over any earlier persistent deadline. Keep working autonomously toward the request: do not end the turn to report interim progress. As the deadline approaches, converge: finish verification, summarize what changed and what remains, and end the turn.

@@ -5,7 +5,7 @@ import type {
   FeedbackAvailability,
   FeedbackSubmitInput,
   FeedbackSubmitResult,
-} from '@moonshot-ai/agent-core-v2/app/auth/feedback';
+} from '@moonshot-ai/agent-core-v2/features/feedback/feedback';
 import type {
   HelloWorldModeTrigger,
   HelloWorldRunItemId,
@@ -171,6 +171,10 @@ export interface SetSessionModelRpcResult {
 
 export interface SetSessionThinkingRpcInput extends SessionIdRpcInput {
   readonly effort: string;
+}
+
+export interface SetSessionPersistentRpcInput extends SessionIdRpcInput {
+  readonly persistent: boolean;
 }
 
 export interface SetSessionPermissionRpcInput extends SessionIdRpcInput {
@@ -501,6 +505,8 @@ export abstract class SDKRpcClientBase {
   abstract setModel(input: SetSessionModelRpcInput): Promise<SetSessionModelRpcResult>;
 
   abstract setThinking(input: SetSessionThinkingRpcInput): Promise<void>;
+
+  abstract setPersistent(input: SetSessionPersistentRpcInput): Promise<void>;
 
   abstract setPermission(input: SetSessionPermissionRpcInput): Promise<void>;
 

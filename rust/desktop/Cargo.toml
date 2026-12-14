@@ -1,0 +1,18 @@
+[package]
+name = "kimi-desktop"
+version = "0.1.0"
+edition = "2021"
+description = "Kimi Code desktop — full GPUI native frontend over the KAP backend"
+publish = false
+
+[dependencies]
+gpui-kit.workspace = true
+gpui-webview.workspace = true
+wry.workspace = true
+serde_json.workspace = true
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls", "json"] }
+portable-pty = "0.9"
+alacritty_terminal = "0.26"
+getrandom = "0.3"
+sha2 = "0.10"
+conversation-rs = { path = "../port-conversation" }

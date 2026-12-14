@@ -4,7 +4,7 @@ import { IAgentTaskService } from '#/agent/task/task';
 import { PARTIAL_OUTPUT_NOTICE, SubagentTask } from '#/agent/tools/agent/subagent-task';
 import { IHostTimers, type IHostTimerHandle } from '#/os/interface/hostTimers';
 
-import { appService, createTestAgent, type TestAgentContext } from '../../harness';
+import { appService, openTestAgent, type TestAgentContext } from '../../harness';
 
 interface FakeHostTimerHandle extends IHostTimerHandle {
   readonly id: number;
@@ -95,9 +95,9 @@ describe('SubagentTask — timeoutMs', () => {
   let background: IAgentTaskService;
   let timers: FakeHostTimers;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     timers = createFakeHostTimers();
-    ctx = createTestAgent(appService(IHostTimers, timers));
+    ctx = await openTestAgent(appService(IHostTimers, timers));
     background = ctx.get(IAgentTaskService);
   });
 

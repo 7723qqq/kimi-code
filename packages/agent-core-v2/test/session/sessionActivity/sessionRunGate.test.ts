@@ -105,7 +105,11 @@ describe('SessionRunGateService', () => {
 
   function gate(agents: IAgentLifecycleService = agentsOf('main')): SessionRunGateService {
     return disposables.add(
-      new SessionRunGateService(sessionContextStub, serviceA, log, agents, activity.view),
+      new SessionRunGateService(sessionContextStub, serviceA, log, agents, activity.view, {
+        _serviceBrand: undefined,
+        suspend: () => ({ dispose: () => undefined }),
+        assertAdmits: () => undefined,
+      }),
     );
   }
 

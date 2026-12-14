@@ -331,7 +331,7 @@ export function readStatusModelContext(agent: IAgentScopeHandle): {
     capabilities === undefined
       ? 0
       : capabilities.max_input_tokens ?? capabilities.max_context_tokens;
-  if (maxContextTokens === 0 && agent.id === MAIN_AGENT_ID) {
+  if (maxContextTokens === 0) {
     maxContextTokens = defaultModelContextTokens(agent) ?? 0;
   }
   return { modelAlias, maxContextTokens };

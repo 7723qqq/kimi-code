@@ -8,6 +8,8 @@ import { defineState } from '#/state/state';
 
 import AUTO_MODE_ENTER_REMINDER from './permission-mode-auto-enter-reminder.md?raw';
 import AUTO_MODE_EXIT_REMINDER from './permission-mode-auto-exit-reminder.md?raw';
+import UNRESTRICTED_MODE_ENTER_REMINDER from './permission-mode-unrestricted-enter-reminder.md?raw';
+import UNRESTRICTED_MODE_EXIT_REMINDER from './permission-mode-unrestricted-exit-reminder.md?raw';
 
 const PERMISSION_MODE_INJECTION_VARIANT = 'permission_mode';
 
@@ -41,11 +43,14 @@ export class PermissionModeInjection extends Service {
     const currentMode = this.permissionMode.mode;
     const previousMode = this.lastMode;
     if (currentMode === previousMode) {
+      if (currentMode === 'unrestricted') return UNRESTRICTED_MODE_ENTER_REMINDER;
       if (injectedPositions.length > 0 || currentMode !== 'auto') return undefined;
       return AUTO_MODE_ENTER_REMINDER;
     }
     this.lastMode = currentMode;
+    if (currentMode === 'unrestricted') return UNRESTRICTED_MODE_ENTER_REMINDER;
     if (currentMode === 'auto') return AUTO_MODE_ENTER_REMINDER;
+    if (previousMode === 'unrestricted') return UNRESTRICTED_MODE_EXIT_REMINDER;
     if (previousMode === 'auto') return AUTO_MODE_EXIT_REMINDER;
     return undefined;
   }

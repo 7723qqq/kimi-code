@@ -17,7 +17,7 @@ function makeHost(mermaid: 'off' | 'final') {
         editorCommand: null,
         notifications: { enabled: true, condition: 'unfocused' as const },
         upgrade: { autoInstall: true },
-        markdown: { mermaid },
+        markdown: { mermaid, tool_results: 'markdown' as const },
       },
       theme: { palette: darkColors },
       transcriptContainer: { invalidate: mock() },
@@ -40,9 +40,11 @@ describe('mermaid preference commands', () => {
     await applyMermaidPreferenceChoice(host, false);
 
     expect(mocks.saveTuiConfig).toHaveBeenCalledWith(
-      expect.objectContaining({ markdown: { mermaid: 'off' } }),
+      expect.objectContaining({ markdown: { mermaid: 'off', tool_results: 'markdown' } }),
     );
-    expect(host.setAppState).toHaveBeenCalledWith({ markdown: { mermaid: 'off' } });
+    expect(host.setAppState).toHaveBeenCalledWith({
+      markdown: { mermaid: 'off', tool_results: 'markdown' },
+    });
     expect(getMarkdownMermaidMode()).toBe('off');
     expect(host.state.transcriptContainer.invalidate).toHaveBeenCalled();
     expect(host.state.ui.requestRender).toHaveBeenCalledWith(true);
@@ -56,7 +58,7 @@ describe('mermaid preference commands', () => {
     await applyMermaidPreferenceChoice(host, true);
 
     expect(mocks.saveTuiConfig).toHaveBeenCalledWith(
-      expect.objectContaining({ markdown: { mermaid: 'final' } }),
+      expect.objectContaining({ markdown: { mermaid: 'final', tool_results: 'markdown' } }),
     );
     expect(getMarkdownMermaidMode()).toBe('final');
     expect(host.showStatus).toHaveBeenCalledWith('Mermaid diagrams enabled.');

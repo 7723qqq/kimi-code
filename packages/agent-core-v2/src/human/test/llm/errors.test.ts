@@ -1,26 +1,58 @@
 import { describe, expect, it, mock } from 'bun:test';
 
+import { APIError as RawAnthropicAPIError } from '@anthropic-ai/sdk';
+import { ApiError as RawGoogleApiError } from '@google/genai';
+import { decodeError as decodeAnthropicError } from '@moonshot-ai/core/llm/builtin/protocol/anthropic/decode';
+import { decodeError as decodeGoogleError } from '@moonshot-ai/core/llm/builtin/protocol/google-genai/decode';
+import { decodeError as decodeOpenAIError } from '@moonshot-ai/core/llm/builtin/protocol/openai/decode';
 import {
   APIConnectionError as RawOpenAISDKConnectionError,
   APIConnectionTimeoutError as RawOpenAISDKConnectionTimeoutError,
   APIError as RawOpenAISDKAPIError,
   OpenAIError as RawOpenAISDKError,
 } from 'openai';
-import { APIError as RawAnthropicAPIError } from '@anthropic-ai/sdk';
-import { ApiError as RawGoogleApiError } from '@google/genai';
 
 import { classifyKimiQuotaError } from '#/llm-kimi/errors';
 import { kimiConnection, kimiOpenAITrait } from '#/llm-kimi/trait';
 import { UNKNOWN_CAPABILITY } from '#/llm/capability';
+import {
+  isAbortError,
+  toLlmErrorMessage,
+  toLlmTransportErrorMessage,
+  type LlmRemoteErrorMessage,
+} from '#/llm/errors';
 import { createAssistantMessage, createUserMessage, type Message } from '#/llm/message';
 import type { LlmModel } from '#/llm/model';
-import { convertGoogleGenAIError } from '#/llm/requester/bases/google-genai/format';
 import { createGoogleGenAIRequester } from '#/llm/requester/bases/google-genai/requester';
-import { convertAnthropicError } from '#/llm/requester/bases/anthropic/format';
-import { convertOpenAIError } from '#/llm/requester/bases/openai/format';
 import { createOpenAIRequester } from '#/llm/requester/bases/openai/requester';
 import type { LlmRequester, LlmRequestEvent } from '#/llm/requester/requester';
 
+function convertOpenAIError(
+  error: unknown,
+  classifyError?: (error: unknown) => LlmRemoteErrorMessage | undefined,
+  source?: 'stream',
+): LlmRemoteErrorMessage {
+  if (isAbortError(error)) return toLlmErrorMessage(error);
+  return classifyError?.(error) ?? (decodeOpenAIError(error, source) as LlmRemoteErrorMessage);
+}
+
+function convertGoogleGenAIError(
+  error: unknown,
+  classifyError?: (error: unknown) => LlmRemoteErrorMessage | undefined,
+  source?: 'stream',
+): LlmRemoteErrorMessage {
+  if (isAbortError(error)) return toLlmErrorMessage(error);
+  return classifyError?.(error) ?? (decodeGoogleError(error, source) as LlmRemoteErrorMessage);
+}
+
+function convertAnthropicError(
+  error: unknown,
+  classifyError?: (error: unknown) => LlmRemoteErrorMessage | undefined,
+  source?: 'stream',
+): LlmRemoteErrorMessage {
+  if (isAbortError(error)) return toLlmErrorMessage(error);
+  return classifyError?.(error) ?? (decodeAnthropicError(error, source) as LlmRemoteErrorMessage);
+}
 const model: LlmModel = {
   provider: 'test',
   model: 'test-model',
@@ -57,6 +89,28 @@ describe('convertOpenAIError', () => {
     expect(
       convertOpenAIError(new RawOpenAISDKConnectionError({ message: 'connection refused' })),
     ).toEqual({ kind: 'connection', message: 'connection refused', retryable: true });
+  });
+
+  it('shows a Bun ECONNRESET socket failure without the fetch verbose hint', () => {
+    const cause = Object.assign(
+      new TypeError(
+        'ECONNRESET: The socket connection was closed unexpectedly. For more information, pass `verbose: true` in the second argument to fetch()',
+      ),
+      { code: 'ECONNRESET' },
+    );
+    expect(
+      convertOpenAIError(new RawOpenAISDKConnectionError({ message: cause.message, cause })),
+    ).toEqual({
+      kind: 'connection',
+      message: 'ECONNRESET: The socket connection was closed unexpectedly.',
+      retryable: true,
+      code: 'ECONNRESET',
+    });
+    expect(toLlmTransportErrorMessage('ECONNRESET')).toEqual({
+      kind: 'connection',
+      message: 'ECONNRESET',
+      retryable: true,
+    });
   });
 
   it('maps 429 to rate_limit with retry-after', () => {
@@ -355,7 +409,8 @@ describe('requester error conversion', () => {
   ] as const)(
     'classifies a mid-stream failure (status %s, code %s) as %s',
     async (status, code, kind, retryable) => {
-      const body = code === undefined ? { message: 'stream failure' } : { message: 'stream failure', code };
+      const body =
+        code === undefined ? { message: 'stream failure' } : { message: 'stream failure', code };
       const requester = createOpenAIRequester({
         clientFactory: throwingStreamClient(
           new RawOpenAISDKAPIError(status, body, 'stream failure', new Headers()),
@@ -474,7 +529,9 @@ describe('stream-source error classification', () => {
   it('keeps an initial HTTP 429 as the status while a stream business 429 drops it', () => {
     const rawError = () =>
       new RawGoogleApiError({
-        message: JSON.stringify({ error: { code: 429, message: 'quota', status: 'RESOURCE_EXHAUSTED' } }),
+        message: JSON.stringify({
+          error: { code: 429, message: 'quota', status: 'RESOURCE_EXHAUSTED' },
+        }),
         status: 429,
       });
 

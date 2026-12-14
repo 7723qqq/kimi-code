@@ -1,7 +1,10 @@
 import { describe, expect, it, mock } from 'bun:test';
 import { PassThrough, Readable, type Writable } from 'node:stream';
 
-import { resetUnexpectedErrorHandler, setUnexpectedErrorHandler } from '#/_base/errors/unexpectedError';
+import {
+  resetUnexpectedErrorHandler,
+  setUnexpectedErrorHandler,
+} from '#/_base/errors/unexpectedError';
 import { shellPayloadExePath, shellPayloadPinOf } from '#/_base/execEnv/shellPayload';
 import type { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import type { IAgentTaskService, RegisterAgentTaskOptions } from '#/agent/task/task';
@@ -21,10 +24,10 @@ import {
 import { PowerShellTool } from '#/agent/tools/os/powershell/powershellTool';
 import type { IConfigService } from '#/app/config/config';
 import type { IFlagService } from '#/app/flag/flag';
+import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import { OPERATION_LOG_FLAG_ID } from '#/features/operationLog/flag';
 import type { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
-import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import { type ISessionContext, makeSessionContext } from '#/session/sessionContext/sessionContext';
 import type { ExecutableToolResult, ExecutableToolContext } from '#/tool/toolContract';
 import { IProjectContext } from '#test/session/workspaceContext/stub-workspace-context';
@@ -353,6 +356,9 @@ describe('PowerShellTool', () => {
     expect(result.output).toContain('Background execution is not available');
     expect(spawn).not.toHaveBeenCalled();
     expect(tool.description).toContain('Background execution is disabled');
+    expect(tool.description).toContain('hits its timeout is killed');
+    expect(tool.description).not.toContain('moved to the background');
+    expect(tool.description).not.toContain('TaskOutput');
   });
 
   it('spawns the resolved executable with encoded args and returns clean UTF-8 output', async () => {
@@ -475,7 +481,11 @@ describe('PowerShellTool environment binding', () => {
     const reviewed = environmentFor('gen-one', processService);
     const replacement = environmentFor('gen-two', processService);
     let acquired = reviewed;
-    const tool = toolWithEnvironment(spawn, () => reviewed, () => acquired);
+    const tool = toolWithEnvironment(
+      spawn,
+      () => reviewed,
+      () => acquired,
+    );
 
     const execution = tool.resolveExecution({ command: 'Get-Date' });
     if (execution.isError === true) throw new Error('unexpected error result');

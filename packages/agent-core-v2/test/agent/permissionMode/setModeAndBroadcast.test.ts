@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
-import { createTestAgent, telemetryServices, type TestAgentContext } from '../../harness';
+import { openTestAgent, telemetryServices, type TestAgentContext } from '../../harness';
 
 describe('setModeAndBroadcast', () => {
   let ctx: TestAgentContext;
@@ -19,7 +19,7 @@ describe('setModeAndBroadcast', () => {
 
   it('applies the mode to the agent and tracks the afk toggle', async () => {
     records = [];
-    ctx = createTestAgent(telemetryServices(recordingTelemetry(records)));
+    ctx = await openTestAgent(telemetryServices(recordingTelemetry(records)));
 
     await ctx.rpc.setPermission({ mode: 'auto' });
 
@@ -39,7 +39,7 @@ describe('setModeAndBroadcast', () => {
 
   it('tracks the yolo toggle on enter and exit', async () => {
     records = [];
-    ctx = createTestAgent(telemetryServices(recordingTelemetry(records)));
+    ctx = await openTestAgent(telemetryServices(recordingTelemetry(records)));
 
     await ctx.rpc.setPermission({ mode: 'yolo' });
     await ctx.rpc.setPermission({ mode: 'manual' });

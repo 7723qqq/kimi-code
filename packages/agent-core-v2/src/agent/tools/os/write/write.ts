@@ -12,7 +12,7 @@ export const WriteInputSchema = z.object({
   content: z
     .string()
     .describe(
-      'Raw full file content to write exactly as provided. This does not use the Read/Edit text view.',
+      'Raw text: the complete file for overwrite, or just the new suffix for append. Do not include Read line numbers or status text.',
     ),
   mode: z
     .enum(['overwrite', 'append'])

@@ -10,9 +10,41 @@ export const DEEP_LINK_SCHEME = 'kimi-code';
 
 const SESSION_PATH = /^\/([A-Za-z0-9_-]{1,128})$/;
 
+const KNOWN_SETTINGS_TABS = new Set([
+  'general',
+  'account',
+  'agent',
+  'mcp',
+  'providers',
+  'hosts',
+  'remoteControl',
+  'browser',
+  'worktrees',
+  'plugins',
+  'superagent',
+  'shortcuts',
+  'advanced',
+  'lab',
+  'archived',
+]);
+
 function deepLinkSessionId(parsed: URL): string | null {
   if (parsed.search !== '' || parsed.hash !== '' || parsed.username !== '' || parsed.password !== '') return null;
   return SESSION_PATH.exec(parsed.pathname)?.[1] ?? null;
+}
+
+function deepLinkSettingsTab(parsed: URL): string | null {
+  if (parsed.search !== '' || parsed.hash !== '' || parsed.username !== '' || parsed.password !== '') return null;
+  const host = parsed.host.toLowerCase();
+  if (host === 'plugins') {
+    return parsed.pathname === '' || parsed.pathname === '/' ? 'plugins' : null;
+  }
+  if (host === 'settings') {
+    const match = /^\/([A-Za-z]+)$/.exec(parsed.pathname);
+    const tab = match?.[1];
+    return tab !== undefined && KNOWN_SETTINGS_TABS.has(tab) ? tab : null;
+  }
+  return null;
 }
 
 export function isKnownDeepLink(url: string): boolean {
@@ -20,6 +52,9 @@ export function isKnownDeepLink(url: string): boolean {
     const parsed = new URL(url);
     if (parsed.protocol === `${DEEP_LINK_SCHEME}:` && parsed.host.toLowerCase() === 'sessions') {
       return deepLinkSessionId(parsed) !== null;
+    }
+    if (deepLinkSettingsTab(parsed) !== null && parsed.protocol === `${DEEP_LINK_SCHEME}:`) {
+      return true;
     }
     if (parsed.protocol === `${DEEP_LINK_SCHEME}:` && parsed.host.toLowerCase() === 'open') {
       const root = parsed.searchParams.get('root');
@@ -81,6 +116,7 @@ export function handleDeepLink(
   notifyAuth?: () => void,
   openWorkspace?: (root: string) => void,
   openSession?: (sessionId: string) => void,
+  openSettings?: (tab: string) => void,
 ): void {
   if (!isKnownDeepLink(url)) {
     log.warn(`[kimi-desktop] ignoring unknown deep link: ${redactUrlForLog(url)}`);
@@ -89,7 +125,10 @@ export function handleDeepLink(
   showMainWindow();
   const parsed = new URL(url);
   const host = parsed.host.toLowerCase();
-  if (host === 'sessions') {
+  const settingsTab = deepLinkSettingsTab(parsed);
+  if (settingsTab !== null) {
+    openSettings?.(settingsTab);
+  } else if (host === 'sessions') {
     openSession?.(deepLinkSessionId(parsed)!);
   } else if (host === 'open') {
     openWorkspace?.(parsed.searchParams.get('root')!);

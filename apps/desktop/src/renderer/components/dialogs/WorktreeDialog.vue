@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { WorkspaceView } from '@moonshot-ai/app-core/client/types';
-import type { AppWorktree, AppWorktreeRemovalCheck } from '@moonshot-ai/app-core/api';
+import type { AppWorktreeManaged, AppWorktreeRemovalCheck } from '@moonshot-ai/app-core/api';
 import { Banner, Button, Checkbox, Dialog, EmptyState, Input, Spinner } from '@moonshot-ai/app-ui';
 
 import { useWorktrees } from '@moonshot-ai/app-client/composables';
@@ -63,7 +63,7 @@ async function create(): Promise<void> {
   }
 }
 
-async function inspectRemoval(worktree: AppWorktree): Promise<void> {
+async function inspectRemoval(worktree: AppWorktreeManaged): Promise<void> {
   if (props.workspace === null) return;
   pendingRemoval.value = await worktrees.inspectRemoval(props.workspace.id, {
     path: worktree.path,
@@ -93,7 +93,7 @@ async function confirmRemoval(): Promise<void> {
   }
 }
 
-async function openSession(worktree: AppWorktree): Promise<void> {
+async function openSession(worktree: AppWorktreeManaged): Promise<void> {
   actionBusy.value = true;
   try {
     const created = await worktrees.openSessionAt(
@@ -108,7 +108,7 @@ async function openSession(worktree: AppWorktree): Promise<void> {
   }
 }
 
-async function moveSession(worktree: AppWorktree): Promise<void> {
+async function moveSession(worktree: AppWorktreeManaged): Promise<void> {
   if (props.activeSessionId === null) return;
   actionBusy.value = true;
   try {

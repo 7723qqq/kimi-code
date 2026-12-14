@@ -99,6 +99,7 @@ export const TOOL_KINDS: readonly ToolKind[] = [
   { events: ['search'], verbKey: 'search', presentKey: 'searching', pastKey: 'search', names: 'subject' },
   { events: ['fetch'], verbKey: 'fetch', presentKey: 'fetching', pastKey: 'fetch', names: 'subject' },
   { events: ['webSearch'], verbKey: 'webSearch', presentKey: 'webSearching', pastKey: 'webSearch', names: 'subject' },
+  { events: ['github'], verbKey: 'github', presentKey: 'browsingGitHub', pastKey: 'github', names: 'subject' },
   { events: ['skill'], verbKey: 'skill', presentKey: 'loadingSkill', pastKey: 'skill', names: 'subject' },
   { events: ['todo'], verbKey: 'todo', presentKey: 'updatingTodos', pastKey: 'todos', names: 'subject' },
   { events: ['command'], verbKey: 'command', presentKey: 'runningCommand', pastKey: 'command', names: 'subject' },

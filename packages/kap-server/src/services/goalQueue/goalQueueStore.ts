@@ -12,6 +12,7 @@ export const MAX_GOAL_QUEUE_OBJECTIVE_LENGTH = 4000;
 export interface UpcomingGoal {
   readonly id: string;
   readonly objective: string;
+  readonly completionCriterion?: string;
   readonly createdAt: string;
   readonly updatedAt: string;
 }
@@ -39,13 +40,20 @@ export async function readGoalQueue(sessionDir: string): Promise<GoalQueueSnapsh
 
 export async function appendGoalQueueItem(
   sessionDir: string,
-  input: { readonly objective: string },
+  input: { readonly objective: string; readonly completionCriterion?: string },
 ): Promise<GoalQueueSnapshot> {
   const objective = normalizeObjective(input.objective);
+  const completionCriterion = normalizeCriterion(input.completionCriterion);
   const snapshot = await withQueueMutationLock(sessionDir, async () => {
     const state = await readQueueFile(sessionDir);
     const now = new Date().toISOString();
-    const goal: UpcomingGoal = { id: randomUUID(), objective, createdAt: now, updatedAt: now };
+    const goal: UpcomingGoal = {
+      id: randomUUID(),
+      objective,
+      ...(completionCriterion !== undefined ? { completionCriterion } : {}),
+      createdAt: now,
+      updatedAt: now,
+    };
     const next: GoalQueueFile = { version: GOAL_QUEUE_VERSION, goals: [...state.goals, goal] };
     await writeQueueFile(sessionDir, next);
     return toSnapshot(next);
@@ -55,9 +63,14 @@ export async function appendGoalQueueItem(
 
 export async function updateGoalQueueItem(
   sessionDir: string,
-  input: { readonly goalId: string; readonly objective: string },
+  input: {
+    readonly goalId: string;
+    readonly objective: string;
+    readonly completionCriterion?: string;
+  },
 ): Promise<GoalQueueSnapshot> {
   const objective = normalizeObjective(input.objective);
+  const completionCriterion = normalizeCriterion(input.completionCriterion);
   const snapshot = await withQueueMutationLock(sessionDir, async () => {
     const state = await readQueueFile(sessionDir);
     const index = findGoalIndex(state, input.goalId);
@@ -66,7 +79,19 @@ export async function updateGoalQueueItem(
       throw new Error2(ErrorCodes.GOAL_NOT_FOUND, `Queued goal ${input.goalId} does not exist`);
     }
     const goals = [...state.goals];
-    goals[index] = { ...current, objective, updatedAt: timestampAfter(current.updatedAt) };
+    goals[index] = {
+      id: current.id,
+      objective,
+      ...(input.completionCriterion !== undefined
+        ? completionCriterion !== undefined
+          ? { completionCriterion }
+          : {}
+        : current.completionCriterion !== undefined
+          ? { completionCriterion: current.completionCriterion }
+          : {}),
+      createdAt: current.createdAt,
+      updatedAt: timestampAfter(current.updatedAt),
+    };
     const next: GoalQueueFile = { version: GOAL_QUEUE_VERSION, goals };
     await writeQueueFile(sessionDir, next);
     return toSnapshot(next);
@@ -94,12 +119,19 @@ export async function restoreGoalQueueItem(
   goal: UpcomingGoal,
 ): Promise<GoalQueueSnapshot> {
   const objective = normalizeObjective(goal.objective);
+  const completionCriterion = normalizeCriterion(goal.completionCriterion);
   const snapshot = await withQueueMutationLock(sessionDir, async () => {
     const state = await readQueueFile(sessionDir);
     if (state.goals.some((item) => item.id === goal.id)) {
       return toSnapshot(state);
     }
-    const restored: UpcomingGoal = { ...goal, objective };
+    const restored: UpcomingGoal = {
+      id: goal.id,
+      objective,
+      ...(completionCriterion !== undefined ? { completionCriterion } : {}),
+      createdAt: goal.createdAt,
+      updatedAt: goal.updatedAt,
+    };
     const next: GoalQueueFile = { version: GOAL_QUEUE_VERSION, goals: [restored, ...state.goals] };
     await writeQueueFile(sessionDir, next);
     return toSnapshot(next);
@@ -225,11 +257,24 @@ function findGoalIndex(file: GoalQueueFile, goalId: string): number {
   return index;
 }
 
+function normalizeCriterion(value: string | undefined): string | undefined {
+  const criterion = value?.trim();
+  if (criterion === undefined || criterion.length === 0) return undefined;
+  if (criterion.length > MAX_GOAL_QUEUE_OBJECTIVE_LENGTH) {
+    throw new Error2(
+      ErrorCodes.GOAL_OBJECTIVE_TOO_LONG,
+      `Queued goal completion criterion must be at most ${MAX_GOAL_QUEUE_OBJECTIVE_LENGTH} characters`,
+    );
+  }
+  return criterion;
+}
+
 function isUpcomingGoal(value: unknown): value is UpcomingGoal {
   if (!isRecord(value)) return false;
   return (
     isNonEmptyString(value['id']) &&
     isNonEmptyString(value['objective']) &&
+    (value['completionCriterion'] === undefined || isNonEmptyString(value['completionCriterion'])) &&
     isNonEmptyString(value['createdAt']) &&
     isNonEmptyString(value['updatedAt'])
   );

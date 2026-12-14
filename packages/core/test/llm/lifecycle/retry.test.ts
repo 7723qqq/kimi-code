@@ -317,7 +317,7 @@ describe('LLM retry boundaries', () => {
     );
   });
 
-  it('includes valid parameter names in the retry reminder and falls back cleanly instead of failing the turn', async () => {
+  it('passes schema-invalid tool calls through without retrying', async () => {
     const encodedRequests: unknown[] = [];
     let sends = 0;
     const invalidReadStream = () => ({
@@ -373,25 +373,10 @@ describe('LLM retry boundaries', () => {
       policy: { retry: { maxAttemptsPerStep: 10 } },
     });
 
-    expect(sends).toBe(3);
-    expect(doneOutcome(result.outcome).message.toolCalls).toEqual([
-      {
-        type: 'function',
-        id: 'call_read_1',
-        name: 'Read',
-        arguments: '{"path":"a.ts","offset":10}',
-      },
-    ]);
-    const retries = result.events.filter((event) => event.type === 'llm.retry');
-    expect(retries).toHaveLength(2);
-    expect(retries[0]).toMatchObject({ reason: 'invalid_tool_arguments' });
-    const retryRequest = encodedRequests[1] as {
-      params: { messages: Array<{ role: string; content: string }> };
-    };
-    const reminder = retryRequest.params.messages.at(-1);
-    expect(reminder?.role).toBe('user');
-    expect(reminder?.content).toContain('<system-reminder>');
-    expect(reminder?.content).toContain('valid parameters: path, line_offset');
-    expect(reminder?.content).toContain('{"path":"a.ts","offset":10}');
+    expect(sends).toBe(1);
+    const [call] = doneOutcome(result.outcome).message.toolCalls;
+    expect(call?.arguments).toBe('{"path":"a.ts","offset":10}');
+    expect(call?.argumentsError).toBeUndefined();
+    expect(result.events.some((event) => event.type === 'llm.retry')).toBe(false);
   });
 });

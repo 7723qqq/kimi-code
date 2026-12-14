@@ -15,6 +15,7 @@ import {
   drainLogCloses,
   logSeed,
   resolveLoggingConfig,
+  type ClientKind,
 } from '@moonshot-ai/agent-core-v2';
 
 /** Shared host identity for klient test engines (bootstrap requires one). */
@@ -29,11 +30,16 @@ export interface TestEngine {
   readonly app: ReturnType<typeof bootstrap>['app'];
 }
 
-export async function makeEngine(prefix = 'klient-test-engine-'): Promise<TestEngine> {
+export async function makeEngine(prefix = 'klient-test-engine-', surface?: ClientKind): Promise<TestEngine> {
   const homeDir = await mkdtemp(join(tmpdir(), prefix));
-  const { app } = bootstrap({ homeDir, clientIdentity: TEST_CLIENT_IDENTITY }, [
-    ...logSeed(resolveLoggingConfig({ homeDir, env: process.env })),
-  ]);
+  const { app } = bootstrap(
+    {
+      homeDir,
+      clientIdentity: TEST_CLIENT_IDENTITY,
+      args: surface === undefined ? {} : { clientKind: surface },
+    },
+    [...logSeed(resolveLoggingConfig({ homeDir, env: process.env }))],
+  );
   return { homeDir, app };
 }
 

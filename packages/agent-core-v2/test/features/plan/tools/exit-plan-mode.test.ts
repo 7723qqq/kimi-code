@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 import { describe, expect, it, jest, mock } from 'bun:test';
 
 import type { IAgentPlanService, PlanData } from '#/features/plan/plan';
@@ -132,6 +134,7 @@ describe('ExitPlanMode review display', () => {
       kind: 'plan_review',
       plan: '# Plan',
       path: '/tmp/kimi-plan.md',
+      draftSha256: createHash('sha256').update('# Plan').digest('hex'),
       preflight: { ok: true, summary: 'ready', findings: [] },
     });
   });
@@ -143,6 +146,7 @@ describe('ExitPlanMode review display', () => {
       kind: 'plan_review',
       plan: '# Plan',
       path: '/tmp/kimi-plan.md',
+      draftSha256: createHash('sha256').update('# Plan').digest('hex'),
       preflight: { ok: true, summary: 'ready', findings: [] },
       options,
     });
@@ -158,16 +162,24 @@ describe('ExitPlanMode review display', () => {
     expect(recordRevision).toHaveBeenCalledTimes(1);
   });
 
-  it('still builds the review display when revision recording fails', async () => {
+  it('fails closed instead of building the review display when revision recording fails', async () => {
     const recordRevision = jest.fn(async () => {
       throw new Error('disk full');
     });
     const service: IAgentPlanService = { ...planService(), recordRevision };
 
     const display = await reviewDisplay(service, {});
+    const result = await executeTool(new ExitPlanModeTool(service, draftReviewStub()), {
+      turnId: 7,
+      toolCallId: 'call_exit_revision_fails',
+      args: {},
+      signal,
+    });
 
-    expect(recordRevision).toHaveBeenCalledTimes(1);
-    expect(display?.kind).toBe('plan_review');
+    expect(recordRevision).toHaveBeenCalledTimes(2);
+    expect(display).toBeUndefined();
+    expect(result.isError).toBe(true);
+    expect(result.output).toContain('Failed to record the plan revision');
   });
 
   it('skips revision recording when the plan content is empty', async () => {

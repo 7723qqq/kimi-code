@@ -4,7 +4,11 @@ import type { TraitContext } from '#/llm/protocol/base';
 import type { ThinkingStrategy } from '#/llm/protocol/thinking';
 import type { ToolCallIdPolicy, ToolMessageConversion } from '#/llm/requester/requester';
 
-import type { OpenAIRawChunk, OpenAIRawUsage, OpenAIWireMessage } from './contract';
+import type {
+  OpenAIRawChunk,
+  OpenAIRawUsage,
+  OpenAIWireMessage,
+} from '@moonshot-ai/core/llm/builtin/protocol/openai/contract';
 
 export interface OpenAITrait {
   readonly reasoningKey?: string;

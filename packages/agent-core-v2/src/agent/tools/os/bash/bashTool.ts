@@ -1,24 +1,24 @@
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { renderPrompt } from '#/_base/utils/render-prompt';
+import {
+  acquireOrWhenReady,
+  IAgentEnvironmentService,
+  pinnedGeneration,
+} from '#/agent/environmentBinding/agentEnvironment';
 import { resolveAgentTaskConfig } from '#/agent/task/configSection';
 import { IAgentTaskService } from '#/agent/task/task';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { registerAgentToolService } from '#/agent/toolRegistry/toolContribution';
 import { IConfigService } from '#/app/config/config';
 import { IFlagService } from '#/app/flag/flag';
+import { EnvironmentWorkspaceView } from '#/environment/environmentWorkspaceView';
+import { OPERATION_LOG_FLAG_ID } from '#/features/operationLog/flag';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { ToolOutputAccumulator } from '#/tool/output-accumulator';
 import { literalRulePattern, matchesGlobRuleSubject } from '#/tool/rule-match';
-import {
-  acquireOrWhenReady,
-  IAgentEnvironmentService,
-  pinnedGeneration,
-} from '#/agent/environmentBinding/agentEnvironment';
-import { EnvironmentWorkspaceView } from '#/environment/environmentWorkspaceView';
-import { OPERATION_LOG_FLAG_ID } from '#/features/operationLog/flag';
 import {
   DEFAULT_TOOL_RESULT_MAX_CHARS,
   ToolSideEffects,
@@ -39,7 +39,7 @@ import bashDescriptionTemplate from './bash.md?raw';
 import { ProcessTask } from './process-task';
 
 const BACKGROUND_GUIDANCE =
-  'For long-running builds, tests, watchers, or servers that the conversation should not wait on, set `run_in_background=true` with a short `description`; the call returns a task ID. Set `disable_timeout=true` only when the task should run without a timeout. You are notified automatically when the task completes, so return control to the user instead of waiting on it. Use `TaskOutput` only for a non-blocking snapshot, and `TaskStop` only to cancel.';
+  'For long-running builds, tests, watchers, or servers that the conversation should not wait on, set `run_in_background=true` with a short `description`; the call returns a task ID. Set `disable_timeout=true` only when the task should run without a timeout. You are notified when it completes. Continue independent work; wait only if the next step needs its result. Use `TaskOutput` for a non-blocking snapshot and `TaskStop` only to cancel.';
 
 const NO_BACKGROUND_GUIDANCE =
   'Background execution is disabled for this agent. Do not set `run_in_background=true`.';
@@ -123,7 +123,14 @@ export class BashTool implements IBashTool {
       approvalRule: literalRulePattern(this.name, args.command),
       matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, args.command),
       execute: ({ signal, onUpdate, onForegroundTaskStart, toolCallId }) =>
-        this.execution(args, signal, toolCallId, onUpdate, onForegroundTaskStart, expectedGeneration),
+        this.execution(
+          args,
+          signal,
+          toolCallId,
+          onUpdate,
+          onForegroundTaskStart,
+          expectedGeneration,
+        ),
     };
   }
 
@@ -163,7 +170,10 @@ export class BashTool implements IBashTool {
       KIMI_CODE_WORKSPACE_ID: this.ctx.workspaceId,
     };
 
-    return processService.spawn(env.shellPath, ['-c', shellCommand], { cwd: effectiveCwd, env: noninteractiveEnv });
+    return processService.spawn(env.shellPath, ['-c', shellCommand], {
+      cwd: effectiveCwd,
+      env: noninteractiveEnv,
+    });
   }
 
   private async execution(
@@ -180,13 +190,20 @@ export class BashTool implements IBashTool {
     const startsInBackground = args.run_in_background === true;
     const foregroundTimeoutMs = normalizeTimeoutMs(args.timeout, false);
     const lease = await acquireOrWhenReady(this.environment, ['process']);
-    if (expectedGeneration !== undefined && lease.environment.identity.generation !== expectedGeneration) {
+    if (
+      expectedGeneration !== undefined &&
+      lease.environment.identity.generation !== expectedGeneration
+    ) {
       lease.dispose();
-      return { isError: true, output: 'Environment changed before execution. Retry the tool call.' };
+      return {
+        isError: true,
+        output: 'Environment changed before execution. Retry the tool call.',
+      };
     }
     const view = new EnvironmentWorkspaceView(lease.environment, this.workspaceCtx);
     const env = view.host;
-    const command = env.osKind === 'Windows' ? rewriteWindowsNullRedirect(args.command) : args.command;
+    const command =
+      env.osKind === 'Windows' ? rewriteWindowsNullRedirect(args.command) : args.command;
     const description = startsInBackground
       ? args.description!.trim()
       : foregroundDescription('Bash', args.command, args.description);
@@ -199,7 +216,10 @@ export class BashTool implements IBashTool {
     const builder = new ToolOutputAccumulator();
     let proc: IHostProcess;
     try {
-      proc = lease.track(await this.spawn(lease.environment.process!, view, args.cwd, command), this.ctx.sessionId);
+      proc = lease.track(
+        await this.spawn(lease.environment.process!, view, args.cwd, command),
+        this.ctx.sessionId,
+      );
     } catch (error) {
       lease.dispose();
       return {

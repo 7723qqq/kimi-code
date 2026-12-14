@@ -56,6 +56,7 @@ import {
   resolveKimiHome,
   resolvePrintBackgroundMode,
   setClampedTimeout,
+  visibilityClientKind,
   type Error2,
   type Event2,
   type IAgentScopeHandle,
@@ -100,6 +101,7 @@ import {
 } from '@moonshot-ai/kimi-telemetry';
 
 import {
+  CLI_CLIENT_KIND,
   CLI_SHUTDOWN_TIMEOUT_MS,
   CLI_USER_AGENT_PRODUCT,
   PROMPT_CLEANUP_TIMEOUT_MS,
@@ -182,6 +184,7 @@ export async function runV2Print(
   const client = new SDKRpcClientV2({
     homeDir,
     identity: createKimiCodeHostIdentity(version),
+    clientKind: CLI_CLIENT_KIND,
     nonInteractive: true,
     ...launchPaths,
   });
@@ -289,6 +292,11 @@ export async function runV2Print(
     }
 
     if (opts.worktree !== undefined) {
+      const available = await client.resolveWorkLocation(workDir).then(
+        (location) => location.isGitRepo,
+        () => false,
+      );
+      telemetryService?.track2('worktree_entry_selected', { source: 'cli_flag', available });
       const prepared = await prepareLaunchWorktree(
         client,
         { name: opts.worktree, base: opts.worktreeBase },
@@ -551,7 +559,11 @@ async function resolveNativeSession(
   }
 
   if (opts.continue) {
-    const [previous] = (await services.get(IProjectSessions).listForWorkdir(workDir, { limit: 1 })).items;
+    const [previous] = (
+      await services
+        .get(IProjectSessions)
+        .listForWorkdir(workDir, { limit: 1, visibility: visibilityClientKind(CLI_CLIENT_KIND) })
+    ).items;
     if (previous !== undefined) {
       const session = await resumeById(previous.id);
       const agentContext = await ensureMainAgent(session);
@@ -796,6 +808,9 @@ async function ensureNativeGoal(
   await goalService.createGoal({
     objective: goal.objective,
     replace: goal.replace,
+    ...(goal.completionCriterion !== undefined
+      ? { completionCriterion: goal.completionCriterion }
+      : {}),
   });
 }
 

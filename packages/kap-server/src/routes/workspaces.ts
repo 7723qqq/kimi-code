@@ -3,21 +3,33 @@ import { isAbsolute, join, normalize, resolve } from 'node:path';
 import {
   IBootstrapService,
   IHostFileSystem,
+  IProjectAliases,
   IProjectInstanceManager,
   IProjectService,
   IProjectSessions,
   IProjectTrust,
   IProjectTrustStore,
+  ISessionIndex,
+  isVisibleToClient,
+  visibilityClientKind,
   type Scope,
   type Project,
+  type VisibilityClientKind,
   normalizeDir,
   workspaceRootKey,
 } from '@moonshot-ai/agent-core-v2';
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
+import { callerClientKind, requestClientKind } from '../lib/requestClientKind';
 import { requestLog } from '../lib/requestLog';
-import { defineRoute } from '../middleware/defineRoute';
+import {
+  defineRoute,
+  type DeleteRouteHost,
+  type GetRouteHost,
+  type PatchRouteHost,
+  type PostRouteHost,
+} from '../middleware/defineRoute';
 import { detailsSchema } from '../protocol/common';
 import { ErrorCode } from '../protocol/error-codes';
 import {
@@ -39,40 +51,7 @@ import {
 import type { Project as WorkspaceWire } from '../protocol/workspace';
 import { collectFromHosts, hostProjects, type HostSources } from '../services/hosts/hostFanout';
 
-interface WorkspaceRouteHost {
-  get(
-    path: string,
-    options: { preHandler: unknown[]; schema?: Record<string, unknown> } | undefined,
-    handler: (
-      req: { id: string; query?: unknown },
-      reply: { send(payload: unknown): unknown },
-    ) => Promise<void> | void,
-  ): unknown;
-  post(
-    path: string,
-    options: { preHandler: unknown[]; schema?: Record<string, unknown> },
-    handler: (
-      req: { id: string; body: unknown; params: unknown },
-      reply: { send(payload: unknown): unknown },
-    ) => Promise<void> | void,
-  ): unknown;
-  patch(
-    path: string,
-    options: { preHandler: unknown[]; schema?: Record<string, unknown> },
-    handler: (
-      req: { id: string; body: unknown; params: unknown },
-      reply: { send(payload: unknown): unknown },
-    ) => Promise<void> | void,
-  ): unknown;
-  delete(
-    path: string,
-    options: { preHandler: unknown[]; schema?: Record<string, unknown> } | undefined,
-    handler: (
-      req: { id: string; params: unknown },
-      reply: { send(payload: unknown): unknown },
-    ) => Promise<void> | void,
-  ): unknown;
-}
+type WorkspaceRouteHost = GetRouteHost & PostRouteHost & PatchRouteHost & DeleteRouteHost;
 
 export function registerWorkspacesRoutes(
   app: WorkspaceRouteHost,
@@ -93,17 +72,24 @@ export function registerWorkspacesRoutes(
       tags: ['workspaces'],
     },
     async (req, reply) => {
-      const items = await core.accessor.get(IProjectService).list();
-      const projected = await Promise.all(items.map((ws) => toWireWorkspace(core, ws)));
+      const hostClientKind = core.accessor.get(IBootstrapService).clientKind;
+      const clientKind = visibilityClientKind(callerClientKind(core, req.headers));
+      const items = (await core.accessor.get(IProjectService).list()).filter((ws) =>
+        isVisibleToClient(ws.visibility, clientKind),
+      );
+      const projected = await Promise.all(items.map((ws) => toWireWorkspace(core, ws, clientKind)));
       if (
         (req.query as { readonly hosts?: string }).hosts === 'include' &&
         hosts !== undefined
       ) {
-        const remote = await collectFromHosts(hosts, hostProjects);
+        const remote = await collectFromHosts(hosts, (session) =>
+          hostProjects<WorkspaceWire>(session, undefined, hostClientKind),
+        );
+        const visibleRemote = remote.items.filter((ws) => isVisibleToClient(ws.visibility, clientKind));
         reply.send(
           okEnvelope(
             {
-              items: [...projected, ...remote.items],
+              items: [...projected, ...visibleRemote],
               unavailable_hosts: remote.unavailable,
             },
             req.id,
@@ -173,6 +159,7 @@ export function registerWorkspacesRoutes(
         name: req.body.name,
         additionalDirs: additional.dirs,
         idempotencyKey: req.body.idempotency_key,
+        clientKind: requestClientKind(core, req),
       });
       reply.send(okEnvelope(await toWireWorkspace(core, ws), req.id));
     },
@@ -617,8 +604,23 @@ async function resolveTrust(
   return core.accessor.get(IProjectTrustStore).forRoots([ws.root, ...ws.additionalDirs]);
 }
 
-export async function toWireWorkspace(core: Scope, ws: Project): Promise<WorkspaceWire> {
-  const sessionCount = await core.accessor.get(IProjectSessions).count(ws.id);
+export async function toWireWorkspace(
+  core: Scope,
+  ws: Project,
+  clientKind: VisibilityClientKind | undefined = visibilityClientKind(
+    core.accessor.get(IBootstrapService).clientKind,
+  ),
+): Promise<WorkspaceWire> {
+  let sessionCount: number;
+  if (clientKind === undefined) {
+    sessionCount = await core.accessor.get(IProjectSessions).count(ws.id);
+  } else {
+    const workspaceIds = await core.accessor.get(IProjectAliases).resolveAliasIds(ws.id);
+    const page = await core.accessor
+      .get(ISessionIndex)
+      .listRecent({ workspaceIds, includeArchived: true });
+    sessionCount = page.items.filter((summary) => isVisibleToClient(summary.visibility, clientKind)).length;
+  }
   return {
     id: ws.id,
     root: ws.root,
@@ -628,6 +630,8 @@ export async function toWireWorkspace(core: Scope, ws: Project): Promise<Workspa
     created_at: new Date(ws.createdAt).toISOString(),
     last_opened_at: new Date(ws.lastOpenedAt).toISOString(),
     session_count: sessionCount,
+    client_kind: ws.clientKind,
+    visibility: ws.visibility === undefined ? undefined : [...ws.visibility],
   };
 }
 

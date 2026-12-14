@@ -14,6 +14,7 @@ import { ISessionIndexMirror } from '#/app/sessionIndex/sessionIndex';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { reloadOnStale } from '#/app/sessionManager/sessionLookup';
 import { SessionManager } from '#/app/sessionManager/sessionManagerService';
+import { type ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
@@ -61,6 +62,7 @@ function makeSessionManager(
     readonly config?: IConfigService;
     readonly hostFs?: IHostFileSystem;
     readonly locks?: InMemorySessionLockService;
+    readonly telemetry?: ITelemetryService;
   } = {},
 ): SessionManager {
   const log = { _serviceBrand: undefined, warn: () => {}, info: () => {}, error: () => {} } as unknown as ILogService;
@@ -93,6 +95,7 @@ function makeSessionManager(
     undefined as never,
     undefined as never,
     undefined as never,
+    overrides.telemetry ?? noopTelemetryService,
   );
 }
 
@@ -1064,6 +1067,71 @@ describe('SessionManager creation environment', () => {
     expect(moves).toEqual([{ sessionId: 'session-1', workDir: 'C:/repo/wt', environmentCwd: 'C:/repo/wt' }]);
   });
 
+  it('records rejected_cross_project without leaking paths when moving a session into another project', async () => {
+    const tracked: { event: string; context: Record<string, unknown>; properties: Record<string, unknown> }[] = [];
+    const scoped = {
+      ...noopTelemetryService,
+      track2: (event: string, properties?: Record<string, unknown>) => {
+        tracked.push({ event, context: { session_id: 'session-1' }, properties: { ...properties } });
+      },
+    } as ITelemetryService;
+    const telemetry: ITelemetryService = {
+      ...noopTelemetryService,
+      withContext: () => scoped,
+    };
+    const own = {
+      id: 'workspace-own',
+      root: '/secret/own-repo',
+      environments: registry,
+      program: { sessionControllerGeneration: 'gen', createSessionController: () => controller('session-1').service },
+    } as unknown as ProjectInstance;
+    const other = { id: 'workspace-other', root: '/secret/other-repo' } as unknown as ProjectInstance;
+    const projects = {
+      acquire: async (query: { root?: string }) => ({
+        instance: query.root === '/secret/other-repo/wt' ? other : own,
+        dispose: () => {},
+      }),
+      get: () => own,
+    } as unknown as IProjectInstanceManager;
+    manager = makeSessionManager(
+      projects,
+      {
+        get: async () => ({
+          id: 'session-1',
+          workspaceId: 'workspace-own',
+          cwd: '/secret/own-repo',
+          createdAt: 1,
+          updatedAt: 1,
+          archived: false,
+        }),
+      } as unknown as ISessionIndex,
+      {
+        telemetry,
+        hostFs: {
+          _serviceBrand: undefined,
+          stat: async () => ({ isFile: false, isDirectory: true, size: 0 }),
+          lstat: async () => {
+            throw new Error('ENOENT');
+          },
+          realpath: async (path: string) => path,
+        } as unknown as IHostFileSystem,
+      },
+    );
+
+    await expect(
+      manager.move({ sessionId: 'session-1', workDir: '/secret/other-repo/wt' }),
+    ).rejects.toMatchObject({ code: ErrorCodes.REQUEST_INVALID });
+
+    expect(tracked).toEqual([
+      {
+        event: 'worktree_resume_relocated',
+        context: { session_id: 'session-1' },
+        properties: { outcome: 'rejected_cross_project' },
+      },
+    ]);
+    expect(JSON.stringify(tracked)).not.toContain('/secret/');
+  });
+
   it('binds a new session to the configured default environment and cwd', async () => {
     const { options } = setup(configWith({
       default: 'sandbox',
@@ -1367,9 +1435,10 @@ describe('SessionManager move', () => {
       docs,
       storage,
       mirror,
+      noopTelemetryService,
     );
 
-    const moved = await manager.move('session-1', { workspaceId: 'ws-destination', root: '/dst' });
+    const moved = await manager.moveToProject('session-1', { workspaceId: 'ws-destination', root: '/dst' });
 
     expect(moved).toBe(targetHandle);
     expect(appended).toHaveLength(1);

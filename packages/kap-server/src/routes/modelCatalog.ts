@@ -22,8 +22,8 @@ import {
   DEFAULT_PROVIDER_SECTION,
   MODELS_SECTION,
   PROVIDERS_SECTION,
-} from '@moonshot-ai/agent-core-v2/app/kosongConfig/configSection';
-import { refreshProviderModelsResponseSchema } from '@moonshot-ai/agent-core-v2/app/kosongConfig/discovery';
+} from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/configSection';
+import { refreshProviderModelsResponseSchema } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/discovery';
 import { setDefaultModelResponseSchema } from '@moonshot-ai/agent-core-v2/llm-adapter/model/catalog';
 import { reconcileProviderCredentialUpdate } from '@moonshot-ai/kimi-code-oauth/provider-credential';
 import { z } from 'zod';

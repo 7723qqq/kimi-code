@@ -1,5 +1,6 @@
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import type { Event } from '#/_base/event';
+import type { ClientKind } from '#/app/clientKind/clientKind';
 
 import type { ProjectInstance, WorkspaceInstanceSnapshot } from '../../project/projectInstance/projectInstance';
 
@@ -24,7 +25,7 @@ export interface WorkspaceInstanceLease {
 export interface IProjectInstanceManager {
   readonly _serviceBrand: undefined;
   readonly onDidChange: Event<WorkspaceInstanceChange>;
-  acquire(ref: WorkspaceInstanceRef): Promise<WorkspaceInstanceLease>;
+  acquire(ref: WorkspaceInstanceRef, clientKind?: ClientKind): Promise<WorkspaceInstanceLease>;
   get(workspaceId: string): ProjectInstance | undefined;
   findByRoot(root: string): ProjectInstance | undefined;
   findContaining(cwd: string): ProjectInstance | undefined;

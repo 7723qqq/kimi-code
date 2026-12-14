@@ -3,7 +3,7 @@ import { createApp, h, nextTick, type App, type Ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSkill } from '@moonshot-ai/app-core/api';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
+import { resetKimiClientDeps, setKimiClientDeps } from '@moonshot-ai/app-client/client';
 import { useInlineSlashTrigger } from '@moonshot-ai/app-client/composables';
 import { liveComposerEditorFor, runComposerMenuEdit, type ComposerEditorApi } from '@moonshot-ai/app-composer/runtime';
 import Composer from '../src/composer/Composer.vue';
@@ -23,6 +23,8 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
     useKimiWebClient: () => ({
       activeSessionId: clientState.activeSessionId!,
       activeWorkspaceId: vue.ref('ws-1'),
+      visibleWorkspace: vue.ref(null),
+      activeSessionEnvironment: vue.ref('local'),
       activity: vue.ref('idle'),
       working: vue.ref(false),
       isStartingFirstPrompt: vue.ref(false),
@@ -58,6 +60,22 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
       setThinking: vi.fn<() => void>(),
       setPermission: vi.fn<() => void>(),
       selectModel: vi.fn<() => void>(),
+      compaction: vue.ref(null),
+      config: vue.ref(null),
+      goalModeAvailable: vue.ref(true),
+      planModeAvailable: vue.ref(true),
+      swarmModeAvailable: vue.ref(true),
+      towerModeAvailable: vue.ref(true),
+      promptPredictionHasTurn: vue.ref(false),
+      promptPredictionPending: vue.ref(false),
+      sessionMentionsAvailable: vue.ref(false),
+      sessionLinkTitle: vi.fn<() => undefined>(() => undefined),
+      loadSessionLinkTitle: vi.fn<() => Promise<undefined>>(async () => undefined),
+      optimizePrompt: vi.fn<() => Promise<null>>(async () => null),
+      refreshAllProviders: vi.fn<() => Promise<void>>(async () => undefined),
+      setSessionModel: vi.fn<() => Promise<void>>(async () => undefined),
+      turns: vue.ref([]),
+      updateConfig: vi.fn<() => Promise<true>>(async () => true),
     }),
   };
 });
@@ -65,7 +83,7 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
 
 const SKILLS: AppSkill[] = [
   { name: 'review', description: 'Review code changes', path: '/skills/review/SKILL.md', source: 'project' },
-  { name: 'release-notes', description: 'Draft release notes', path: '/skills/release-notes/SKILL.md', source: 'project' },
+  { name: 'release-notes', description: 'Draft release notes', path: '/skills/release-notes/SKILL.md', source: 'user' },
 ];
 
 let app: App | undefined;
@@ -144,16 +162,22 @@ beforeEach(() => {
     configurable: true,
     value: () => ({ font: '', measureText: (text: string) => ({ width: text.length * 8 }) }),
   });
-  vi.stubGlobal('matchMedia', (query: string) => ({
+  const matchMediaStub = (query: string): MediaQueryList => ({
     matches: mobileViewport && query.includes('max-width'),
     media: query,
+    onchange: null,
     addEventListener: vi.fn<() => void>(),
     removeEventListener: vi.fn<() => void>(),
-  }));
+    addListener: vi.fn<() => void>(),
+    removeListener: vi.fn<() => void>(),
+    dispatchEvent: vi.fn<() => boolean>(() => false),
+  });
+  vi.stubGlobal('matchMedia', matchMediaStub);
+  Object.defineProperty(window, 'matchMedia', { configurable: true, value: matchMediaStub });
   currentSid = `sess-inline-${++sessionSeq}`;
   clientState.activeSessionId!.value = currentSid;
   clientState.skills!.value = [...SKILLS];
-  initClientApi({} as never);
+  setKimiClientDeps({ api: () => ({} as never), t: (key) => key });
   useInlineSlashTrigger().setInlineSlashTrigger(true);
   host = document.createElement('div');
   document.body.append(host);
@@ -169,7 +193,7 @@ afterEach(() => {
   });
   useInlineSlashTrigger().setInlineSlashTrigger(true);
   vi.unstubAllGlobals();
-  resetClientApi();
+  resetKimiClientDeps();
 });
 
 describe('Composer inline slash menu', () => {

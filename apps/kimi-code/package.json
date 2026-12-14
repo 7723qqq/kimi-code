@@ -52,7 +52,7 @@
     "provenance": true
   },
   "scripts": {
-    "build": "tsdown && tsdown --config tsdown.dist-worker.config.ts && bun scripts/copy-native-assets.mjs && bun scripts/check-web-assets.mjs",
+    "build": "tsdown && bun scripts/copy-native-assets.mjs && bun scripts/check-web-assets.mjs",
     "prebuild": "bun scripts/build-vis-asset.mjs",
     "catalog:update": "bun scripts/update-catalog.mjs --out dist/built-in-catalog.json",
     "smoke": "bun scripts/smoke.mjs",

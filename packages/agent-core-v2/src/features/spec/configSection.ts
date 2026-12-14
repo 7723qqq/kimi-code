@@ -6,7 +6,7 @@ import { registerConfigSection } from '#/app/config/configSectionContributions';
 export const SPEC_RUN_SECTION = 'spec.run';
 
 export const DEFAULT_SPEC_RUN_CONFIG = {
-  maxTurns: 0,
+  maxTurns: 100,
   maxVerificationRounds: 12,
   verifierTimeoutMs: 30 * 60 * 1000,
   maxConsecutiveVerifierErrors: 3,

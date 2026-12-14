@@ -1,7 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
 import { promises as fsp } from 'node:fs';
 import os from 'node:os';
 import { join } from 'node:path';
+
 
 import {
   ScopeActivation,
@@ -19,16 +20,15 @@ import {
   SessionIndexMirror,
 } from '#/app/sessionIndex/sessionIndexMirrorService';
 import {
+  SESSION_COLLECTION,
   SESSION_INDEX_MANIFEST,
-  sessionCollection,
-  sessionCountersCollection,
-  type SessionProjectCounts,
+  SESSION_INDEX_SCHEMA_VERSION,
 } from '#/app/sessionIndex/sessionIndexModel';
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 import {
   drainQueryStoreDisposals,
-  MiniDbQueryStore,
-} from '#/persistence/backends/minidb/miniDbQueryStore';
+  SqliteQueryStore,
+} from '#/persistence/backends/sqlite/sqliteQueryStore';
 import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';
 import { DATABASE_SECTION } from '#/persistence/configSection';
 import { IQueryStore } from '#/persistence/interface/queryStore';
@@ -40,6 +40,18 @@ import { stubConfigService } from '../config/stubs';
 import { recordingTelemetry, type TelemetryRecord } from '../telemetry/stubs';
 
 const WORKSPACE = 'wd_test';
+
+const realSetImmediate = setImmediate;
+
+async function advanceFakeTimers(ms: number): Promise<void> {
+  for (let elapsed = 0; elapsed < ms; elapsed += 1) {
+    jest.advanceTimersByTime(1);
+    await new Promise<void>((resolve) => realSetImmediate(resolve));
+  }
+  jest.advanceTimersByTime(0);
+  for (let i = 0; i < 300; i += 1) await new Promise<void>((resolve) => realSetImmediate(resolve));
+}
+
 const GENERATION = 1;
 
 function summary(id: string, overrides: Record<string, unknown> = {}) {
@@ -71,7 +83,7 @@ describe('SessionIndexMirror', () => {
     registerScopedService(
       LifecycleScope.App,
       IQueryStore,
-      MiniDbQueryStore,
+      SqliteQueryStore,
       ScopeActivation.OnDemand,
       'storage',
     );
@@ -79,6 +91,7 @@ describe('SessionIndexMirror', () => {
   });
 
   afterEach(async () => {
+    jest.useRealTimers();
     disposeHost?.();
     disposeHost = undefined;
     await drainSessionIndexMirror();
@@ -87,17 +100,25 @@ describe('SessionIndexMirror', () => {
   });
 
   async function publishGeneration(): Promise<void> {
-    await queryStore.setCheckpoint(SESSION_INDEX_MANIFEST, { seq: GENERATION });
+    await queryStore.setCheckpoint(SESSION_INDEX_MANIFEST, {
+      seq: GENERATION,
+      schemaVersion: SESSION_INDEX_SCHEMA_VERSION,
+    });
+  }
+
+  function fakeFlushTimers(): void {
+    jest.useFakeTimers();
   }
 
   function build(
     baseEnabled = true,
     telemetry: ITelemetryService = noopTelemetryService,
+    log: ILogService = stubLog(),
   ): ISessionIndexMirror {
     const host = createScopedTestHost([
       stubPair(IBootstrapService, stubBootstrap(homeDir)),
       stubPair(IFileSystemStorageService, new FileStorageService(homeDir)),
-      stubPair(ILogService, stubLog()),
+      stubPair(ILogService, log),
       stubPair(IConfigService, stubConfigService({ [DATABASE_SECTION]: { base: baseEnabled } })),
       stubPair(ITelemetryService, telemetry),
     ]);
@@ -109,7 +130,7 @@ describe('SessionIndexMirror', () => {
     return mirror;
   }
 
-  it('coalesces updates per session and drains summaries with counters', async () => {
+  it('coalesces updates per session and drains summaries', async () => {
     build();
     await publishGeneration();
 
@@ -127,38 +148,27 @@ describe('SessionIndexMirror', () => {
     expect(mirror.pending()).toEqual([]);
 
     const stored = await queryStore.getMany<{ title?: string; archived: boolean }>(
-      sessionCollection(GENERATION),
+      SESSION_COLLECTION,
       ['a', 'b'],
     );
     expect(stored.get('a')).toMatchObject({ title: 'latest', archived: false });
     expect(stored.get('b')).toMatchObject({ archived: true });
 
-    const counters = await queryStore.getMany<SessionProjectCounts>(
-      sessionCountersCollection(GENERATION),
-      [WORKSPACE],
-    );
-    expect(counters.get(WORKSPACE)).toEqual({ active: 1, archived: 1 });
+    expect(await queryStore.count(SESSION_COLLECTION, { archived: false })).toBe(1);
+    expect(await queryStore.count(SESSION_COLLECTION, { archived: true })).toBe(1);
+    expect(await queryStore.count(SESSION_COLLECTION)).toBe(2);
   });
 
   it('tracks archive transitions against the stored summary', async () => {
     build();
     await publishGeneration();
-    await queryStore.put(sessionCollection(GENERATION), 'a', summary('a'), {
-      columns: { updatedAt: 2 },
-    });
-    await queryStore.put(sessionCountersCollection(GENERATION), WORKSPACE, {
-      active: 1,
-      archived: 0,
-    } satisfies SessionProjectCounts);
+    await queryStore.put(SESSION_COLLECTION, 'a', summary('a'));
 
     mirror.record(summary('a', { archived: true, updatedAt: 9 }));
     await mirror.drain();
 
-    const counters = await queryStore.getMany<SessionProjectCounts>(
-      sessionCountersCollection(GENERATION),
-      [WORKSPACE],
-    );
-    expect(counters.get(WORKSPACE)).toEqual({ active: 0, archived: 1 });
+    expect(await queryStore.count(SESSION_COLLECTION, { archived: false })).toBe(0);
+    expect(await queryStore.count(SESSION_COLLECTION, { archived: true })).toBe(1);
   });
 
   it('is a no-op when the read model is disabled', async () => {
@@ -217,6 +227,78 @@ describe('SessionIndexMirror', () => {
     mirror.record(summary('a'));
     await mirror.drain();
     expect(mirror.pending().map((s) => s.id)).toEqual(['a']);
+    await queryStore.setCheckpoint(SESSION_INDEX_MANIFEST, {
+      seq: GENERATION,
+      schemaVersion: SESSION_INDEX_SCHEMA_VERSION + 1,
+    });
+    await mirror.drain();
+    expect(mirror.pending().map((s) => s.id)).toEqual(['a']);
+    expect(await queryStore.get(SESSION_COLLECTION, 'a')).toBeUndefined();
+  });
+
+  it.each([
+    { stuckOn: 'no generation is published', failingStore: false },
+    { stuckOn: 'the store keeps failing', failingStore: true },
+  ])('stops reading the query store once disposed with entries still queued because $stuckOn', async ({ failingStore }) => {
+    fakeFlushTimers();
+    try {
+      build();
+      if (failingStore) {
+        await publishGeneration();
+        queryStore.batch = async () => {
+          throw new Error('injected flush failure');
+        };
+      }
+      mirror.record(summary('a'));
+      await mirror.drain();
+      expect(mirror.pending().map((s) => s.id)).toEqual(['a']);
+
+      disposeHost?.();
+      disposeHost = undefined;
+      await drainSessionIndexMirror();
+      await drainQueryStoreDisposals();
+
+      let readsAfterClose = 0;
+      const realGetCheckpoint = queryStore.getCheckpoint.bind(queryStore);
+      queryStore.getCheckpoint = async (source: string) => {
+        readsAfterClose += 1;
+        return realGetCheckpoint(source);
+      };
+      await advanceFakeTimers(1_000);
+      expect(readsAfterClose).toBe(0);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('stops retrying a failing store after giving up until the next record', async () => {
+    fakeFlushTimers();
+    const warnings: string[] = [];
+    build(true, noopTelemetryService, {
+      ...stubLog(),
+      warn: (message) => {
+        warnings.push(message);
+      },
+    });
+    await publishGeneration();
+    let attempts = 0;
+    queryStore.batch = async () => {
+      attempts += 1;
+      throw new Error('injected flush failure');
+    };
+
+    mirror.record(summary('a'));
+    await advanceFakeTimers(20_000);
+    expect(attempts).toBe(5);
+
+    mirror.record(summary('b'));
+    await advanceFakeTimers(20_000);
+    expect(attempts).toBe(6);
+    expect(mirror.pending().map((s) => s.id)).toEqual(['a', 'b']);
+    expect(warnings.filter((message) => message.includes('session index mirror'))).toEqual([
+      'failed to flush session index mirror chunk',
+      'session index mirror giving up until the next record; reconciliation will heal',
+    ]);
   });
 
   it('retries a failed flush instead of dropping entries', async () => {
@@ -239,7 +321,7 @@ describe('SessionIndexMirror', () => {
 
     await mirror.drain();
     expect(mirror.pending()).toEqual([]);
-    expect(await queryStore.get(sessionCollection(GENERATION), 'a')).toMatchObject({
+    expect(await queryStore.get(SESSION_COLLECTION, 'a')).toMatchObject({
       id: 'a',
     });
   });
@@ -276,9 +358,11 @@ describe('SessionIndexMirror', () => {
     expect(giveUps()).toHaveLength(2);
   });
 
-  it('tracks the give-up event when unpublished flushes precede a throwing one', async () => {
+  it('counts only store errors toward giving up, not flushes before a generation is published', async () => {
     const records: TelemetryRecord[] = [];
     build(true, recordingTelemetry(records));
+    const giveUps = (): TelemetryRecord[] =>
+      records.filter((record) => record.event === 'session_index_mirror_give_up');
 
     mirror.record(summary('a'));
     for (let i = 0; i < 5; i++) await mirror.drain();
@@ -288,12 +372,14 @@ describe('SessionIndexMirror', () => {
     queryStore.batch = async () => {
       throw new Error('injected flush failure');
     };
+    for (let i = 0; i < 4; i++) await mirror.drain();
+    expect(giveUps()).toEqual([]);
+
     for (let i = 0; i < 3; i++) await mirror.drain();
-    const giveUps = records.filter((record) => record.event === 'session_index_mirror_give_up');
-    expect(giveUps).toHaveLength(1);
-    expect(giveUps[0]?.properties).toMatchObject({
+    expect(giveUps()).toHaveLength(1);
+    expect(giveUps()[0]?.properties).toMatchObject({
       pending_count: 1,
-      consecutive_failures: 6,
+      consecutive_failures: 5,
     });
   });
 });

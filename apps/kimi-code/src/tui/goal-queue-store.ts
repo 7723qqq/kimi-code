@@ -13,6 +13,7 @@ const MAX_GOAL_OBJECTIVE_LENGTH = 4000;
 export interface UpcomingGoal {
   readonly id: string;
   readonly objective: string;
+  readonly completionCriterion?: string;
   readonly createdAt: string;
   readonly updatedAt: string;
 }
@@ -44,15 +45,17 @@ export async function readGoalQueue(session: GoalQueueSession): Promise<GoalQueu
 
 export async function appendGoalQueueItem(
   session: GoalQueueSession,
-  input: { readonly objective: string },
+  input: { readonly objective: string; readonly completionCriterion?: string },
 ): Promise<GoalQueueSnapshot> {
   const objective = normalizeObjective(input.objective);
+  const completionCriterion = normalizeCriterion(input.completionCriterion);
   return withQueueMutationLock(session, async () => {
     const state = await readQueueFile(session);
     const now = new Date().toISOString();
     const goal: UpcomingGoal = {
       id: randomUUID(),
       objective,
+      ...(completionCriterion !== undefined ? { completionCriterion } : {}),
       createdAt: now,
       updatedAt: now,
     };
@@ -64,17 +67,35 @@ export async function appendGoalQueueItem(
 
 export async function updateGoalQueueItem(
   session: GoalQueueSession,
-  input: { readonly goalId: string; readonly objective: string },
+  input: {
+    readonly goalId: string;
+    readonly objective: string;
+    readonly completionCriterion?: string;
+  },
 ): Promise<GoalQueueSnapshot> {
   const objective = normalizeObjective(input.objective);
+  const completionCriterion =
+    input.completionCriterion === undefined
+      ? undefined
+      : normalizeCriterion(input.completionCriterion);
   return withQueueMutationLock(session, async () => {
     const state = await readQueueFile(session);
     const index = findGoalIndex(state, input.goalId);
     const current = state.goals[index]!;
     const updatedAt = timestampAfter(current.updatedAt);
-    const goals = state.goals.map((goal, goalIndex) =>
-      goalIndex === index ? { ...goal, objective, updatedAt } : goal,
-    );
+    const goals = state.goals.map((goal, goalIndex) => {
+      if (goalIndex !== index) return goal;
+      if (input.completionCriterion === undefined) return { ...goal, objective, updatedAt };
+      if (completionCriterion === undefined) {
+        return {
+          id: goal.id,
+          objective,
+          createdAt: goal.createdAt,
+          updatedAt,
+        };
+      }
+      return { ...goal, objective, completionCriterion, updatedAt };
+    });
     const next: GoalQueueFile = { version: GOAL_QUEUE_VERSION, goals };
     await writeQueueFile(session, next);
     return toSnapshot(next);
@@ -243,11 +264,24 @@ function findGoalIndex(file: GoalQueueFile, goalId: string): number {
   return index;
 }
 
+function normalizeCriterion(value: string | undefined): string | undefined {
+  const criterion = value?.trim();
+  if (criterion === undefined || criterion.length === 0) return undefined;
+  if (criterion.length > MAX_GOAL_OBJECTIVE_LENGTH) {
+    throw new KimiError(
+      ErrorCodes.GOAL_OBJECTIVE_TOO_LONG,
+      t('tui.messages.goalQueueCriterionTooLong', { max: MAX_GOAL_OBJECTIVE_LENGTH }),
+    );
+  }
+  return criterion;
+}
+
 function isUpcomingGoal(value: unknown): value is UpcomingGoal {
   if (!isRecord(value)) return false;
   return (
     isNonEmptyString(value['id']) &&
     isNonEmptyString(value['objective']) &&
+    (value['completionCriterion'] === undefined || isNonEmptyString(value['completionCriterion'])) &&
     isNonEmptyString(value['createdAt']) &&
     isNonEmptyString(value['updatedAt'])
   );

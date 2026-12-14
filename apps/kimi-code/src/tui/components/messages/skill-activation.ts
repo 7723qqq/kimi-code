@@ -51,7 +51,7 @@ export class SkillActivationComponent extends Container {
 
   /** Whether the model (rather than the user's `/skill`) loaded this skill. */
   get loadedByModel(): boolean {
-    return this.trigger === 'model-tool' || this.trigger === 'nested-skill';
+    return this.trigger === 'model-tool';
   }
 
   override invalidate(): void {

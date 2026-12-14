@@ -166,7 +166,7 @@ auto_install = false
       await handleReloadTuiCommand(host);
       expect(mermaidWhenThemeApplied).toBe('off');
       expect(host.setAppState).toHaveBeenCalledWith(
-        expect.objectContaining({ markdown: { mermaid: 'off' } }),
+        expect.objectContaining({ markdown: { mermaid: 'off', tool_results: 'markdown' } }),
       );
     } finally {
       setMarkdownMermaidMode('final');

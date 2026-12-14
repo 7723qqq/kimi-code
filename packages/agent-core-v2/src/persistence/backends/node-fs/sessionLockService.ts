@@ -78,13 +78,14 @@ export class SessionLockService extends SessionLockHolds {
     return holder;
   }
 
-  protected publish(sessionId: string): string {
+  protected publish(sessionId: string, required = false): string {
     const token = `${process.pid}:${randomUUID()}`;
-    if (this.disabled) return token;
+    if (this.disabled && !required) return token;
     let outcome: ClaimOutcome;
     try {
       outcome = this.claim(this.lockPath(sessionId), token);
     } catch (error) {
+      if (required) throw error;
       this.log.warn('session lock unavailable; continuing without lock', {
         sessionId,
         error: error instanceof Error ? error.message : String(error),

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Badge, Button, Icon, Link, Spinner } from '@moonshot-ai/app-ui';
+import { Badge, Button, Icon, Link, Spinner, Switch } from '@moonshot-ai/app-ui';
 import type { AppPluginCapabilities } from '@moonshot-ai/app-core/api';
 import type {
   McpAuthorizationTarget,
@@ -16,6 +16,8 @@ const props = withDefaults(defineProps<{
   loading?: boolean;
   error?: string;
   pluginId?: string;
+  managed?: boolean;
+  mcpBusy?: Readonly<Record<string, boolean>>;
   authorization?: Readonly<Record<string, McpAuthorizationViewState>>;
   authorizationError?: string;
 }>(), {
@@ -23,6 +25,8 @@ const props = withDefaults(defineProps<{
   loading: false,
   error: undefined,
   pluginId: undefined,
+  managed: false,
+  mcpBusy: () => ({}),
   authorization: () => ({}),
   authorizationError: undefined,
 });
@@ -33,6 +37,7 @@ const emit = defineEmits<{
   reset: [target: McpAuthorizationTarget];
   retry: [];
   retryCapabilities: [];
+  toggleMcp: [payload: { serverName: string; enabled: boolean }];
 }>();
 
 const { t } = useI18n();
@@ -89,6 +94,12 @@ function authorize(server: McpServer): void {
 }
 
 const resetTarget = ref<McpServer>();
+
+function formatCommandLine(server: McpServer): string | undefined {
+  if (server.transport !== 'stdio' || server.command === undefined) return undefined;
+  const parts = [server.command, ...(server.args ?? [])];
+  return parts.join(' ');
+}
 
 function reset(server: McpServer): void {
   resetTarget.value = server;
@@ -149,8 +160,34 @@ function confirmReset(): void {
               </Badge>
             </div>
             <span v-if="server.description" class="plugin-capabilities__description">{{ server.description }}</span>
-            <template v-if="authVisible(server)">
-              <div class="plugin-capabilities__actions">
+            <div
+              v-if="
+                formatCommandLine(server) ||
+                server.url ||
+                server.cwd ||
+                (server.envKeys?.length ?? 0) > 0 ||
+                (server.headerKeys?.length ?? 0) > 0
+              "
+              class="plugin-capabilities__transport"
+            >
+              <span v-if="formatCommandLine(server)" class="plugin-capabilities__transport-line">
+                {{ t('settings.plugins.mcpTransportStdio', { command: formatCommandLine(server)! }) }}
+              </span>
+              <span v-if="server.url" class="plugin-capabilities__transport-line">
+                {{ t('settings.plugins.mcpTransportUrl', { url: server.url }) }}
+              </span>
+              <span v-if="server.cwd" class="plugin-capabilities__transport-line">
+                {{ t('settings.plugins.mcpCwd', { cwd: server.cwd }) }}
+              </span>
+              <span v-if="server.envKeys?.length" class="plugin-capabilities__transport-line">
+                {{ t('settings.plugins.mcpEnvKeys', { keys: server.envKeys.join(', ') }) }}
+              </span>
+              <span v-if="server.headerKeys?.length" class="plugin-capabilities__transport-line">
+                {{ t('settings.plugins.mcpHeaderKeys', { keys: server.headerKeys.join(', ') }) }}
+              </span>
+            </div>
+            <div v-if="pluginId !== undefined || authVisible(server)" class="plugin-capabilities__controls">
+              <div v-if="authVisible(server)" class="plugin-capabilities__actions">
                 <template v-if="authState(server)?.status === 'oauth-authorized'">
                   <template v-if="authState(server)?.phase === 'idle'">
                     <Button size="xs" variant="secondary" @click="reset(server)">
@@ -199,7 +236,14 @@ function confirmReset(): void {
                   </Button>
                 </template>
               </div>
-            </template>
+              <Switch
+                v-if="pluginId !== undefined"
+                :model-value="server.enabled"
+                :disabled="managed || mcpBusy?.[server.name] === true"
+                :aria-label="t('settings.plugins.mcpToggleLabel', { name: server.displayName ?? server.name })"
+                @update:model-value="emit('toggleMcp', { serverName: server.name, enabled: $event })"
+              />
+            </div>
             <p
               v-if="authState(server)?.error !== undefined"
               class="plugin-capabilities__error plugin-capabilities__authorization-error"
@@ -331,13 +375,36 @@ function confirmReset(): void {
   overflow-wrap: anywhere;
 }
 
-.plugin-capabilities__actions {
+.plugin-capabilities__transport {
+  grid-column: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  color: var(--color-text-faint);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: var(--leading-relaxed);
+}
+
+.plugin-capabilities__transport-line {
+  overflow-wrap: anywhere;
+}
+
+.plugin-capabilities__controls {
   display: flex;
   grid-column: 3;
   grid-row: 1 / span 2;
   align-items: center;
   align-self: start;
   justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.plugin-capabilities__actions {
+  display: flex;
+  align-items: center;
   flex-wrap: wrap;
   gap: var(--space-2);
 }

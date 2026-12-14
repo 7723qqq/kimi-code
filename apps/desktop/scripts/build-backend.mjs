@@ -1,11 +1,10 @@
-import { copyFileSync, existsSync, mkdirSync, rmSync } from 'node:fs';
+import { mkdirSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 const root = resolve(import.meta.dirname, '..');
 const outDir = join(root, 'build', 'backend');
 const bundlePath = join(outDir, 'entry.js');
 const executablePath = join(outDir, process.platform === 'win32' ? 'kimi-desktop-backend.exe' : 'kimi-desktop-backend');
-const searchWorker = join(root, 'out', 'search-worker.mjs');
 
 const rawText = {
   name: 'raw-text',
@@ -45,5 +44,4 @@ const compiled = Bun.spawnSync(
   { cwd: root, stdout: 'inherit', stderr: 'inherit' },
 );
 if (compiled.exitCode !== 0) process.exit(compiled.exitCode ?? 1);
-if (existsSync(searchWorker)) copyFileSync(searchWorker, join(outDir, 'search-worker.mjs'));
 console.log(`[backend] ${executablePath}`);

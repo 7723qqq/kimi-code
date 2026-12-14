@@ -38,6 +38,20 @@ const version = computed(() =>
               >
                 {{ t('settings.plugins.managed') }}
               </Badge>
+              <Badge
+                v-if="row.installedPlugin?.state === 'error' || row.installedPlugin?.hasErrors"
+                size="sm"
+                variant="danger"
+              >
+                {{ t('settings.plugins.loadErrorBadge') }}
+              </Badge>
+              <Badge
+                v-if="row.updateStatus?.updateAvailable"
+                size="sm"
+                variant="info"
+              >
+                {{ t('settings.plugins.updateBadge', { version: row.updateStatus.displayVersion }) }}
+              </Badge>
               <span v-if="version" class="plugin-row__version">{{ version }}</span>
             </span>
             <span

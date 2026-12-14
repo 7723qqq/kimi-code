@@ -4,10 +4,10 @@ import {
   fullCompactionKey,
   fullCompactionWireRangesKey,
 } from '#/agent/fullCompaction/compactionOps';
-import { interruptionReminderKey } from '#/agent/interruptionReminder/interruptionReminderOps';
+import { interruptionReminderKey } from '#/features/interruptionReminder/interruptionReminderOps';
 import { llmRequestTraceKey } from '#/agent/loop/llmRequestOps';
 import { turnKey } from '#/agent/loop/turnOps';
-import { toolSelectKey } from '#/agent/toolSelect/toolSelectOps';
+import { toolSelectKey } from '#/features/toolSelect/toolSelectOps';
 import { mcpDiscoveryKey } from '#/agent/mcp/mcpDiscoveryOps';
 import { mcpFailureKey } from '#/agent/mcp/mcpFailureOps';
 import { microCompactionKey } from '#/agent/microCompaction/microCompactionOps';
@@ -19,7 +19,7 @@ import { permissionRulesKey } from '#/agent/permissionRules/permissionRulesOps';
 import { pluginSessionStartSnapshotKey } from '#/agent/plugin/agentPluginOps';
 import { profileActiveToolsKey, profileKey } from '#/agent/profile/profileOps';
 import { environmentBindingKey } from '#/agent/environmentBinding/environmentBindingOps';
-import { workdirMoveStateKey } from '#/agent/workdirMove/workdirMoveOps';
+import { workdirMoveStateKey } from '#/features/worktree/agent/workdirMoveOps';
 import { taskKey } from '#/agent/task/taskOps';
 import { taskNotificationDeliveryKey } from '#/agent/task/taskService';
 import { userToolKey } from '#/agent/userTool/userToolOps';

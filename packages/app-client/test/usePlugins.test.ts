@@ -10,6 +10,10 @@ const apiMock = {
   setPluginEnabled: vi.fn(),
   getPluginInfo: vi.fn(),
   previewPlugin: vi.fn(),
+  setPluginMcpServerEnabled: vi.fn(),
+  reloadPlugins: vi.fn(),
+  checkPluginUpdates: vi.fn(),
+  listPluginCommands: vi.fn(),
   getCapability: vi.fn(),
   listCapabilities: vi.fn(),
   installCapability: vi.fn(),
@@ -23,6 +27,7 @@ import {
   usePlugins,
   __resetPluginsForTests,
   __setSettleTimersForTests,
+  canUpdateCustomPlugin,
   pluginRowShowsInstall,
   handlePluginsShelfEvent,
   type PluginViewModel,
@@ -121,6 +126,7 @@ describe('usePlugins', () => {
     apiMock.listPluginMarketplace.mockResolvedValue([]);
     apiMock.listPlugins.mockResolvedValue([]);
     apiMock.listCapabilities.mockResolvedValue([]);
+    apiMock.listPluginCommands.mockResolvedValue([]);
   });
 
   it('loads the marketplace and groups by tier', async () => {
@@ -2112,5 +2118,194 @@ describe('pluginRowShowsInstall', () => {
     row.capability = undefined;
     row.capabilityUnavailable = true;
     expect(pluginRowShowsInstall(row)).toBe(false);
+  });
+});
+
+describe('usePlugins extended management actions', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetState();
+    __resetPluginsForTests();
+    apiMock.listPluginMarketplace.mockResolvedValue([]);
+    apiMock.listPlugins.mockResolvedValue([]);
+    apiMock.listCapabilities.mockResolvedValue([]);
+    apiMock.listPluginCommands.mockResolvedValue([]);
+  });
+
+  it('loads plugin commands during refresh', async () => {
+    apiMock.listPluginCommands.mockResolvedValue([
+      { name: 'greet', pluginId: 'hello', description: 'Greet user' },
+    ]);
+    const { pluginCommands, refresh } = usePlugins();
+
+    await refresh();
+    await Promise.resolve();
+
+    expect(apiMock.listPluginCommands).toHaveBeenCalledTimes(1);
+    expect(pluginCommands.value).toHaveLength(1);
+    expect(pluginCommands.value[0]?.name).toBe('greet');
+  });
+
+  it('forwards custom marketplaceSource to list, preview, and install and resets cleanly', async () => {
+    apiMock.listPluginMarketplace.mockResolvedValue([entryVercel]);
+    apiMock.previewPlugin.mockResolvedValue({ skills: [], mcpServers: [] });
+    apiMock.installPlugin.mockResolvedValue({ id: 'vercel-plugin', enabled: true, version: '2.0.0' });
+    const {
+      state,
+      officialRows,
+      setMarketplaceSource,
+      loadPluginCapabilities,
+      installRow,
+    } = usePlugins();
+
+    await setMarketplaceSource('https://custom.market/index.json');
+    expect(state.marketplaceSource).toBe('https://custom.market/index.json');
+    expect(apiMock.listPluginMarketplace).toHaveBeenCalledWith('https://custom.market/index.json');
+
+    await loadPluginCapabilities(officialRows.value[0]!, 'marketplace');
+    expect(apiMock.previewPlugin).toHaveBeenCalledWith({
+      marketplaceId: 'vercel-plugin',
+      expectedVersion: '2.0.0',
+      expectedSha256: 'a'.repeat(64),
+      marketplaceSource: 'https://custom.market/index.json',
+      locale: 'en',
+    });
+
+    await installRow(officialRows.value[0]!);
+    expect(apiMock.installPlugin).toHaveBeenCalledWith({
+      marketplaceId: 'vercel-plugin',
+      expectedVersion: '2.0.0',
+      expectedSha256: 'a'.repeat(64),
+      marketplaceSource: 'https://custom.market/index.json',
+    });
+
+    await setMarketplaceSource(null);
+    expect(state.marketplaceSource).toBeNull();
+    expect(apiMock.listPluginMarketplace).toHaveBeenLastCalledWith();
+  });
+
+  it('reloads plugins and records the reload summary', async () => {
+    apiMock.reloadPlugins.mockResolvedValue({ added: ['p1'], removed: [], errors: [] });
+    const { state, reload } = usePlugins();
+
+    const summary = await reload();
+
+    expect(summary).toEqual({ added: ['p1'], removed: [], errors: [] });
+    expect(state.lastReloadSummary).toEqual({ added: ['p1'], removed: [], errors: [] });
+    expect(apiMock.listPlugins).toHaveBeenCalledTimes(1);
+  });
+
+  it('checks plugin updates and reflects GitHub update status on rows', async () => {
+    apiMock.listPlugins.mockResolvedValue([
+      {
+        id: 'gh-plugin',
+        displayName: 'GH Plugin',
+        enabled: true,
+        state: 'ok',
+        skillCount: 1,
+        mcpServerCount: 0,
+        enabledMcpServerCount: 0,
+        hookCount: 0,
+        commandCount: 0,
+        hasErrors: false,
+        source: 'github',
+        origin: 'custom',
+        installedAt: '2026-01-01T00:00:00.000Z',
+        version: 'v1.0.0',
+      },
+    ]);
+    apiMock.checkPluginUpdates.mockResolvedValue([
+      {
+        id: 'gh-plugin',
+        source: 'github',
+        current: { kind: 'tag', value: 'v1.0.0' },
+        latest: { kind: 'tag', value: 'v1.1.0' },
+        displayVersion: 'v1.1.0',
+        updateAvailable: true,
+      },
+    ]);
+    const { installedRows, refresh, checkUpdates } = usePlugins();
+    await refresh();
+
+    expect(installedRows.value[0]?.updateAvailable).toBe(false);
+    await checkUpdates();
+
+    expect(installedRows.value[0]?.updateAvailable).toBe(true);
+    expect(installedRows.value[0]?.updateStatus?.displayVersion).toBe('v1.1.0');
+  });
+
+  it('toggles individual plugin MCP servers and captures errors', async () => {
+    apiMock.setPluginMcpServerEnabled.mockResolvedValueOnce({ ok: true });
+    const { state, setMcpServerEnabled } = usePlugins();
+
+    const ok = await setMcpServerEnabled('gh-plugin', 'srv', false);
+    expect(ok).toBe(true);
+    expect(apiMock.setPluginMcpServerEnabled).toHaveBeenCalledWith('gh-plugin', 'srv', false);
+
+    apiMock.setPluginMcpServerEnabled.mockRejectedValueOnce(new Error('not found'));
+    const failed = await setMcpServerEnabled('gh-plugin', 'srv', true);
+    expect(failed).toBe(false);
+    expect(state.rowErrors['gh-plugin']).toBe('not found');
+  });
+
+  it('offers in-place update for custom GitHub plugins when updateStatus reports an update', async () => {
+    apiMock.listPlugins.mockResolvedValue([
+      {
+        id: 'gh-plugin',
+        displayName: 'GH Plugin',
+        enabled: true,
+        state: 'ok',
+        skillCount: 0,
+        mcpServerCount: 0,
+        enabledMcpServerCount: 0,
+        hookCount: 0,
+        commandCount: 0,
+        hasErrors: false,
+        source: 'github',
+        originalSource: 'https://github.com/octo/gh-plugin',
+        origin: 'custom',
+        installedAt: '2026-01-01T00:00:00.000Z',
+        version: 'v1.0.0',
+      },
+    ]);
+    apiMock.checkPluginUpdates.mockResolvedValue([
+      {
+        id: 'gh-plugin',
+        source: 'github',
+        latest: { kind: 'tag', value: 'v1.2.0' },
+        displayVersion: 'v1.2.0',
+        updateAvailable: true,
+      },
+    ]);
+    apiMock.installPlugin.mockResolvedValue({
+      id: 'gh-plugin',
+      displayName: 'GH Plugin',
+      enabled: true,
+      state: 'ok',
+      skillCount: 0,
+      mcpServerCount: 0,
+      enabledMcpServerCount: 0,
+      hookCount: 0,
+      commandCount: 0,
+      hasErrors: false,
+      source: 'github',
+      originalSource: 'https://github.com/octo/gh-plugin',
+      origin: 'custom',
+      installedAt: '2026-01-01T00:00:00.000Z',
+      version: 'v1.2.0',
+    });
+
+    const { installedRows, refresh, checkUpdates, installRow } = usePlugins();
+    await refresh();
+    expect(canUpdateCustomPlugin(installedRows.value[0]!)).toBe(false);
+    expect(pluginRowShowsInstall(installedRows.value[0]!)).toBe(false);
+
+    await checkUpdates();
+    expect(canUpdateCustomPlugin(installedRows.value[0]!)).toBe(true);
+    expect(pluginRowShowsInstall(installedRows.value[0]!)).toBe(true);
+
+    const outcome = await installRow(installedRows.value[0]!);
+    expect(outcome).toBe('installed');
+    expect(apiMock.installPlugin).toHaveBeenCalledWith('https://github.com/octo/gh-plugin');
   });
 });

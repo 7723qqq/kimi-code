@@ -1,8 +1,8 @@
 export * from './events';
 
 export * from '#/agent/fullCompaction/types';
-export * from '#/agent/interaction/approval';
-export * from '#/agent/interaction/question';
+export * from '#/features/interaction/approval';
+export * from '#/features/interaction/question';
 export {
   type PermissionData,
   type PermissionMode,
@@ -12,8 +12,8 @@ export * from '#/agent/task/types';
 export * from '#/agent/loop/turnEvents';
 export * from '#/agent/loop/turnOps';
 export * from '#/agent/mcp/mcpEvents';
-export * from '#/agent/usage/usageEvents';
-export * from '#/agent/usage/usageOps';
+export * from '#/features/usage/agent/usageEvents';
+export * from '#/features/usage/agent/usageOps';
 
 export * from '#/app/capability/types';
 export * from '#/app/config/toml';

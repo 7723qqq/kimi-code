@@ -6,10 +6,13 @@ import type { AppSession, AppWorkspace, FsBrowseResult, ReadRequestOptions } fro
 import { isDaemonApiError, isDaemonNetworkError } from '@moonshot-ai/app-core/api';
 import type { WorkspaceView } from '@moonshot-ai/app-core/client/types';
 import { createRowMemo, errorInfo } from '@moonshot-ai/app-core/client';
+import { useHostProfile } from '@moonshot-ai/app-core';
 import {
   buildWorkspaceRecencyKeys,
   currentActivityKeys,
+  filterListedSessions,
   followUiPreferences,
+  isVisibleToClient,
   loadActiveWorkspace,
   loadHiddenWorkspaceIds,
   loadPinnedWorkspaces,
@@ -36,6 +39,7 @@ import {
   saveWorkspaceOrder,
   saveWorkspaceRecencyFloor,
   saveWorkspaceSort,
+  sessionWorkingDirectory,
   sortByWorkspaceOrder,
   sortWorkspacesByRecent,
   STORAGE_KEYS,
@@ -48,6 +52,8 @@ import {
   type WorkspaceSortMode,
 } from '@moonshot-ai/app-core/lib';
 import { getDeviceApi, getKimiWebApi, t } from '../client/deps';
+import { toast } from '../client/toast';
+import { WORKTREE_RESULT_TOAST_MS, askExistingWorktreeProject } from '../composables/worktreeProjectPrompt';
 import { track } from '../contracts';
 import { sessionsStore } from './sessions';
 import { pinnedOrderStore } from './pinnedOrder';
@@ -76,6 +82,14 @@ export type WorkspaceTrustResult =
   | { status: 'success'; trusted: boolean }
   | { status: 'error'; error: WorkspaceTrustError }
   | { status: 'aborted' };
+
+// Mirrors the app-core WorktreeLookup contract (api types/client lookupWorktree are landing in the app-core hunks of #5091); switch to the api import once they land.
+interface WorktreeLookup {
+  repoRoot: string;
+  branch?: string;
+  workspace?: AppWorkspace;
+  sessionCount: number;
+}
 
 function toWorkspaceTrustError(operation: 'read' | 'write', error: unknown): WorkspaceTrustError {
   const result: WorkspaceTrustError = {
@@ -210,6 +224,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
   const trustInflight = new Map<string, { signal?: AbortSignal; promise: Promise<WorkspaceTrustResult> }>();
   const trustErrorNotificationSignatures = new Map<string, Set<string>>();
   let createAttempt: { fingerprint: string; idempotencyKey: string } | undefined;
+  let addWorkspaceCancelled = false;
 
   function trustErrorSignature(error: WorkspaceTrustError): string {
     const cause = errorInfo(error.cause);
@@ -278,7 +293,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
   const mergedWorkspaces = computed<AppWorkspace[]>(() =>
     mergeWorkspaces({
       workspaces: workspaces.value,
-      sessions: sessionsStore().sessions,
+      sessions: filterListedSessions(sessionsStore().sessions, useHostProfile().visibilityKind.value),
       hiddenWorkspaceIds: hiddenWorkspaceIds.value,
       sessionsHasMoreByWorkspace: sessionsHasMoreByWorkspace.value,
     }),
@@ -291,15 +306,18 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
   const workspaceViewRows = createRowMemo<WorkspaceView>((view) => view.id);
 
   const workspacesView = computed<WorkspaceView[]>(() => {
-    const views = mergedWorkspaces.value.map((w) => ({
-      id: w.id,
-      name: w.name,
-      root: w.root,
-      hostId: w.hostId,
-      shortPath: w.hostId === undefined ? shortenHome(w.root, fsHome.value) : nativePath(w.root),
-      additionalDirs: w.additionalDirs,
-      sessionCount: w.sessionCount,
-    }));
+    const kind = useHostProfile().visibilityKind.value;
+    const views = mergedWorkspaces.value
+      .filter((w) => isVisibleToClient(w.visibility, kind))
+      .map((w) => ({
+        id: w.id,
+        name: w.name,
+        root: w.root,
+        hostId: w.hostId,
+        shortPath: w.hostId === undefined ? shortenHome(w.root, fsHome.value) : nativePath(w.root),
+        additionalDirs: w.additionalDirs,
+        sessionCount: w.sessionCount,
+      }));
     if (workspaceSortMode.value === 'recent') {
       return workspaceViewRows(sortWorkspacesByRecent(views, workspaceRecencyKeys.value));
     }
@@ -329,7 +347,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
 
   function sessionPanelRoots(session: AppSession): PanelRoots {
     const id = workspaceIdForSession(session);
-    return panelRoots(session, workspaces.value.find((w) => w.id === id));
+    return panelRoots({ cwd: sessionWorkingDirectory(session) }, workspaces.value.find((w) => w.id === id));
   }
 
   const activePanelRoots = computed<PanelRoots>(() => {
@@ -810,9 +828,56 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     return existing;
   }
 
+  async function resolveWorktreeProject(root: string): Promise<AppWorkspace | 'proceed' | 'cancelled'> {
+    const rootKey = workspaceRootKey(root);
+    if (mergedWorkspaces.value.some((workspace) => workspace.hostId === undefined && workspaceRootKey(workspace.root) === rootKey)) {
+      return 'proceed';
+    }
+    const api = getKimiWebApi() as { lookupWorktree?: (path: string) => Promise<WorktreeLookup | null> };
+    if (api.lookupWorktree === undefined) return 'proceed';
+    let lookup: WorktreeLookup | null;
+    try {
+      lookup = await api.lookupWorktree(root);
+    } catch {
+      return 'proceed';
+    }
+    const existing = lookup?.workspace;
+    if (lookup === null || existing === undefined || workspaceRootKey(existing.root) === rootKey) return 'proceed';
+    const project = workspaceById.value.get(existing.id)?.name ?? existing.name;
+    const choice = await askExistingWorktreeProject({
+      project,
+      sessionCount: lookup.sessionCount,
+      ...(lookup.branch === undefined ? {} : { branch: lookup.branch }),
+    });
+    if (choice === 'create') return 'proceed';
+    if (choice === 'dismiss') return 'cancelled';
+    upsertWorkspacePreserveOrder(existing);
+    openWorkspaceDraft(existing.id, { entry: 'workspace' });
+    toast({
+      layout: 'bar',
+      mode: 'replace',
+      title: t('worktreeManage.switchedToProject', { project: workspaceById.value.get(existing.id)?.name ?? project }),
+      duration: WORKTREE_RESULT_TOAST_MS,
+    });
+    return existing;
+  }
+
+  function takeAddWorkspaceCancelled(): boolean {
+    const cancelled = addWorkspaceCancelled;
+    addWorkspaceCancelled = false;
+    return cancelled;
+  }
+
   async function addWorkspaceByPath(root: string): Promise<boolean> {
     const trimmed = stripSurroundingQuotes(root);
     if (!trimmed) return false;
+    addWorkspaceCancelled = false;
+    const resolution = await resolveWorktreeProject(trimmed);
+    if (resolution === 'cancelled') {
+      addWorkspaceCancelled = true;
+      return false;
+    }
+    if (resolution !== 'proceed') return true;
     const fingerprint = JSON.stringify({ paths: [trimmed], name: null });
     const attempt =
       createAttempt?.fingerprint === fingerprint
@@ -867,6 +932,11 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
   }): Promise<AppWorkspace | undefined> {
     const [root, ...additionalDirs] = input.paths;
     if (root === undefined) return undefined;
+    if (input.hostId === undefined) {
+      const resolution = await resolveWorktreeProject(root);
+      if (resolution === 'cancelled') return undefined;
+      if (resolution !== 'proceed') return resolution;
+    }
     const fingerprint = JSON.stringify({ paths: input.paths, name: input.name ?? null, hostId: input.hostId ?? null });
     const attempt =
       createAttempt?.fingerprint === fingerprint
@@ -1154,6 +1224,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     removeWorkspaceMessage,
     openMostRecentWorkspaceByRoot,
     addWorkspaceByPath,
+    takeAddWorkspaceCancelled,
     browseFs,
     searchFs,
     getFsHome,

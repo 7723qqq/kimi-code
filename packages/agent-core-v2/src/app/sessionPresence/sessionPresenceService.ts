@@ -16,7 +16,7 @@ import { workspaceRootKey } from '#/_base/utils/workdir-slug';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { LifecycleScope } from '#/app/scopes';
 import { ISessionIndex, type SessionSummary } from '#/app/sessionIndex/sessionIndex';
-import { canonicalPath } from '#/app/worktree/worktreeCheckout';
+import { canonicalPath } from '#/features/worktree/app/worktreeCheckout';
 import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { projectPersistenceScope, sessionDirOf } from '#/project/sessionLifecycle/internal/addressing';
@@ -116,13 +116,15 @@ export class SessionPresenceService extends Disposable implements ISessionPresen
       }
       return isUnder(canonical, roots);
     };
+    const excludedIds = new Set(options.excludeSessionIds);
+    if (options.excludeSessionId !== undefined) excludedIds.add(options.excludeSessionId);
     const openSessionIds: string[] = [];
     let closedSessionCount = 0;
     const { items } = await this.index.listRecent({ includeArchived: true });
     for (const summary of items) {
       if (summary.environmentId !== undefined && summary.environmentId !== LOCAL_ENVIRONMENT_ID) continue;
       if (summary.cwd === undefined || !(await under(summary.cwd))) continue;
-      const excluded = summary.id === options.excludeSessionId;
+      const excluded = excludedIds.has(summary.id);
       if (this.hasLiveMarker(summary, excluded)) openSessionIds.push(summary.id);
       else if (!excluded) closedSessionCount += 1;
     }
@@ -221,6 +223,6 @@ registerScopedService(
   LifecycleScope.App,
   ISessionPresence,
   SessionPresenceService,
-  ScopeActivation.OnDemand,
+  ScopeActivation.OnScopeCreated,
   'sessionPresence',
 );

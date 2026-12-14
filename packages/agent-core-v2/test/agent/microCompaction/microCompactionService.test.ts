@@ -34,7 +34,7 @@ import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { OrderedHookSlot } from '#/hooks';
 import { IHostClock } from '#/os/interface/hostClock';
 import { IEventDispatcher } from '#/state/eventDispatcher';
-import { ISessionTokenCountingService } from '#/session/tokenCounting/sessionTokenCounting';
+import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
 import { type WireRecord } from '#/wire/record';
 import { IWireService } from '#/wire/wire';
 

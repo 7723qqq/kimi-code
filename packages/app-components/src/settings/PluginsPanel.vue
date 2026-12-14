@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { computed, inject, nextTick, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import {
   Button,
@@ -12,10 +12,15 @@ import {
 } from '@moonshot-ai/app-ui';
 import {
   CUSTOM_INSTALL_ROW_ID,
+  useMcpAuthorization,
   usePlugins,
   type PluginViewModel,
 } from '@moonshot-ai/app-client/composables';
-import { connectEventsIfNeeded } from '@moonshot-ai/app-client/client';
+import { PickPluginPathKey } from '@moonshot-ai/app-client/contracts';
+import {
+  connectEventsIfNeeded,
+  toast,
+} from '@moonshot-ai/app-client/client';
 import { hostsStore } from '@moonshot-ai/app-client/stores';
 import PluginDetails from './PluginDetails.vue';
 import PluginRow from './PluginRow.vue';
@@ -33,10 +38,17 @@ const {
   installedRows,
   installedGroups,
   refresh,
+  setMarketplaceSource,
+  reload,
+  checkUpdates,
   installSource,
   clearRowErrors,
   busyKey,
 } = usePlugins({ locale });
+
+const { authorizePlugin } = useMcpAuthorization();
+
+const QUOTA_CONSUMING_PLUGIN_IDS = new Set(['kimi-datasource']);
 
 const {
   webBridgeGuideOpen,
@@ -63,6 +75,8 @@ const selectedRowId = ref<string | null>(null);
 const search = ref('');
 const customOpen = ref(false);
 const customSource = ref('');
+const sourceOpen = ref(false);
+const sourceInput = ref('');
 const panelRef = ref<HTMLElement | null>(null);
 let detailsReturnRowId: string | null = null;
 
@@ -112,17 +126,105 @@ const installedSections = computed(() => [
 
 const customBusy = computed(() => state.busy[busyKey(CUSTOM_INSTALL_ROW_ID, 'install')] === true);
 const customError = computed(() => pluginErrorMessage(state.rowErrors[CUSTOM_INSTALL_ROW_ID], t));
+const pickPluginPath = inject(PickPluginPathKey, undefined);
+
+async function browseCustomFolder(): Promise<void> {
+  const picked = await pickPluginPath?.('directory');
+  if (picked) customSource.value = picked;
+}
+
+async function browseMarketplaceSource(): Promise<void> {
+  const picked = await pickPluginPath?.('file');
+  if (picked) sourceInput.value = picked;
+}
 
 async function submitCustom(): Promise<void> {
   const source = customSource.value.trim();
   if (source === '' || customBusy.value) return;
-  await installSource(source);
+  const installedPlugin = await installSource(source);
   if (state.rowErrors[CUSTOM_INSTALL_ROW_ID] === undefined) {
+    if (installedPlugin !== undefined) {
+      if (QUOTA_CONSUMING_PLUGIN_IDS.has(installedPlugin.id)) {
+        toast({
+          variant: 'info',
+          title: t('settings.plugins.quotaNotice', { name: installedPlugin.displayName }),
+        });
+      }
+      void authorizePlugin(installedPlugin.id);
+    }
     customSource.value = '';
     customOpen.value = false;
     activeView.value = 'installed';
     selectedRowId.value = null;
   }
+}
+
+function openCustomDialog(): void {
+  state.rowErrors[CUSTOM_INSTALL_ROW_ID] = undefined;
+  customOpen.value = true;
+}
+
+function openSourceDialog(): void {
+  sourceInput.value = state.marketplaceSource ?? '';
+  sourceOpen.value = true;
+}
+
+async function submitSource(): Promise<void> {
+  if (state.loading) return;
+  await setMarketplaceSource?.(sourceInput.value);
+  sourceOpen.value = false;
+}
+
+async function resetSource(): Promise<void> {
+  if (state.loading) return;
+  sourceInput.value = '';
+  await setMarketplaceSource?.(null);
+  sourceOpen.value = false;
+}
+
+async function runReload(): Promise<void> {
+  const summary = await reload?.();
+  if (summary === undefined) return;
+  if (summary.errors.length > 0) {
+    toast({
+      variant: 'danger',
+      title: t('settings.plugins.reloadErrors', { count: summary.errors.length }),
+      message: summary.errors.map((err) => `${err.id}: ${err.message}`).join('; '),
+    });
+    return;
+  }
+  toast({
+    variant: 'success',
+    title: t('settings.plugins.reloadSuccess', {
+      added: summary.added.length,
+      removed: summary.removed.length,
+    }),
+  });
+}
+
+async function runCheckUpdates(): Promise<void> {
+  const updates = await checkUpdates?.();
+  if (updates === undefined) return;
+  const available = updates.filter((item) => item.updateAvailable);
+  if (available.length > 0) {
+    toast({
+      variant: 'info',
+      title: t('settings.plugins.updatesFound', { count: available.length }),
+    });
+    return;
+  }
+  const failed = updates.filter((item) => item.checkFailed === true);
+  if (failed.length > 0) {
+    toast({
+      variant: 'danger',
+      title: t('settings.plugins.updatesCheckError', { message: failed[0]?.errorMessage ?? '' }),
+    });
+    return;
+  }
+  toast({
+    variant: 'success',
+    title: t('settings.plugins.updatesUpToDate'),
+  });
 }
 
 async function openDetails(row: PluginViewModel): Promise<void> {
@@ -179,11 +281,49 @@ async function closeDetails(): Promise<void> {
               :aria-label="t('settings.plugins.searchPlaceholder')"
             />
           </div>
-          <Button size="sm" variant="ghost" @click="customOpen = true">
+          <Button
+            v-if="activeView === 'marketplace'"
+            size="sm"
+            variant="ghost"
+            :disabled="state.loading"
+            @click="openSourceDialog"
+          >
+            <Icon name="globe" size="md" />
+            {{ t('settings.plugins.marketplaceSourceTitle') }}
+          </Button>
+          <template v-else>
+            <Button
+              size="sm"
+              variant="ghost"
+              :loading="state.checkingUpdates"
+              :disabled="installedRows.length === 0 || state.loading || state.reloading"
+              @click="runCheckUpdates"
+            >
+              <Icon name="download" size="md" />
+              {{ state.checkingUpdates ? t('settings.plugins.checkingUpdates') : t('settings.plugins.checkUpdates') }}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              :loading="state.reloading"
+              :disabled="state.loading"
+              @click="runReload"
+            >
+              <Icon name="refresh" size="md" />
+              {{ state.reloading ? t('settings.plugins.reloading') : t('settings.plugins.reload') }}
+            </Button>
+          </template>
+          <Button size="sm" variant="ghost" @click="openCustomDialog">
             <Icon name="plus" size="md" />
             {{ t('settings.plugins.customInstall') }}
           </Button>
         </div>
+      </div>
+      <div v-if="activeView === 'marketplace' && state.marketplaceSource" class="pp-notice" role="status">
+        <span class="pp-source-active">{{ t('settings.plugins.marketplaceSourceActive', { source: state.marketplaceSource }) }}</span>
+        <Button size="sm" variant="ghost" :disabled="state.loading" @click="resetSource">
+          {{ t('settings.plugins.marketplaceSourceReset') }}
+        </Button>
       </div>
       <Dialog
         v-if="customOpen"
@@ -197,13 +337,27 @@ async function closeDetails(): Promise<void> {
         @close="customOpen = false"
       >
         <form id="plugin-custom-install-form" class="pp-custom-form" @submit.prevent="submitCustom">
-          <Input
-            v-model="customSource"
-            :disabled="customBusy"
-            :placeholder="t('settings.plugins.customInstallPlaceholder')"
-            :aria-label="t('settings.plugins.customInstall')"
-          />
+          <div class="pp-input-row">
+            <Input
+              v-model="customSource"
+              :disabled="customBusy"
+              :placeholder="t('settings.plugins.customInstallPlaceholder')"
+              :aria-label="t('settings.plugins.customInstall')"
+            />
+            <Button
+              v-if="pickPluginPath"
+              size="sm"
+              variant="secondary"
+              :disabled="customBusy"
+              @click="browseCustomFolder"
+            >
+              {{ t('settings.plugins.browseFolder') }}
+            </Button>
+          </div>
           <p class="pp-custom-hint">{{ t('settings.plugins.customInstallHint') }}</p>
+          <p class="pp-custom-hint">
+            {{ t('settings.plugins.trustConfirmCustomMessage', { source: customSource.trim() || t('settings.plugins.customInstallPlaceholder') }) }}
+          </p>
           <p v-if="customError" class="pp-error" role="alert">{{ customError }}</p>
         </form>
         <template #foot>
@@ -218,6 +372,59 @@ async function closeDetails(): Promise<void> {
             :disabled="customSource.trim() === ''"
           >
             {{ t('settings.plugins.install') }}
+          </Button>
+        </template>
+      </Dialog>
+      <Dialog
+        v-if="sourceOpen"
+        :open="true"
+        :title="t('settings.plugins.marketplaceSourceTitle')"
+        size="md"
+        initial-focus="input"
+        :close-on-overlay="!state.loading"
+        :close-on-esc="!state.loading"
+        :hide-close="state.loading"
+        @close="sourceOpen = false"
+      >
+        <form id="plugin-marketplace-source-form" class="pp-custom-form" @submit.prevent="submitSource">
+          <div class="pp-input-row">
+            <Input
+              v-model="sourceInput"
+              :disabled="state.loading"
+              :placeholder="t('settings.plugins.marketplaceSourcePlaceholder')"
+              :aria-label="t('settings.plugins.marketplaceSourceTitle')"
+            />
+            <Button
+              v-if="pickPluginPath"
+              size="sm"
+              variant="secondary"
+              :disabled="state.loading"
+              @click="browseMarketplaceSource"
+            >
+              {{ t('settings.plugins.browseFile') }}
+            </Button>
+          </div>
+          <p class="pp-custom-hint">{{ t('settings.plugins.marketplaceSourceHint') }}</p>
+        </form>
+        <template #foot>
+          <Button variant="secondary" :disabled="state.loading" @click="sourceOpen = false">
+            {{ t('common.cancel') }}
+          </Button>
+          <Button
+            v-if="state.marketplaceSource"
+            variant="ghost"
+            :disabled="state.loading"
+            @click="resetSource"
+          >
+            {{ t('settings.plugins.marketplaceSourceReset') }}
+          </Button>
+          <Button
+            variant="primary"
+            type="submit"
+            form="plugin-marketplace-source-form"
+            :loading="state.loading"
+          >
+            {{ t('settings.plugins.apply') }}
           </Button>
         </template>
       </Dialog>
@@ -379,6 +586,17 @@ async function closeDetails(): Promise<void> {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
+}
+
+.pp-input-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.pp-input-row > :first-child {
+  flex: 1;
+  min-width: 0;
 }
 
 .pp-custom-hint,

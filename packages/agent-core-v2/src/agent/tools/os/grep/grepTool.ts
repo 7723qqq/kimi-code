@@ -1,7 +1,7 @@
 import { normalize } from 'pathe';
 
 import { registerAgentToolService } from '#/agent/toolRegistry/toolContribution';
-import { IOAuthService } from '#/app/auth/auth';
+import { IOAuthService } from '#/features/auth/auth';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import {

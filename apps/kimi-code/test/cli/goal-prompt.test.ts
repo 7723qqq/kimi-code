@@ -41,6 +41,15 @@ describe('parseHeadlessGoalCreate', () => {
     expect(result).toEqual({ objective: 'Ship feature X', replace: false });
   });
 
+  it('parses a trailing --done completion criterion', () => {
+    const result = parseHeadlessGoalCreate('/goal Ship feature X --done the test suite passes');
+    expect(result).toEqual({
+      objective: 'Ship feature X',
+      replace: false,
+      completionCriterion: 'the test suite passes',
+    });
+  });
+
   it('returns undefined for non-goal prompts and non-create subcommands', () => {
     expect(parseHeadlessGoalCreate('say hello')).toBeUndefined();
     expect(parseHeadlessGoalCreate('/goal status')).toBeUndefined();

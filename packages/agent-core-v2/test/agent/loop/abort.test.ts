@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IEventBus } from '#/app/event/eventBus';
-import { ISessionUsageService } from '#/session/usage/sessionUsage';
+import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
 import type { ExecutableTool, ExecutableToolResult, ToolExecution } from '#/tool/toolContract';
 
 import {
@@ -53,8 +53,9 @@ function makeAbortAwareTool(
 describe('Agent loop — abort handling', () => {
   let ctx: TestAgentContext;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     ctx = createLoopTestAgent();
+    await ctx.open();
   });
 
   afterEach(async () => {
@@ -116,6 +117,7 @@ describe('Agent loop — abort handling', () => {
       { generate: requesterFromGenerateFn(generate) },
       permissionModeServices('yolo'),
     );
+    await ctx.open();
     registerTool(ctx, echo);
     registerTool(ctx, hang);
 
@@ -140,6 +142,7 @@ describe('Agent loop — abort handling', () => {
       if (starts === 1) started.resolve();
     });
     ctx = createLoopTestAgent(permissionModeServices('yolo'));
+    await ctx.open();
     registerTool(ctx, work);
 
     ctx.mockNextResponse(
@@ -167,6 +170,7 @@ describe('Agent loop — abort handling', () => {
     const started = deferredVoid();
     const hang = makeAbortAwareTool('hang', () => started.resolve());
     ctx = createLoopTestAgent(permissionModeServices('yolo'));
+    await ctx.open();
     registerTool(ctx, hang);
 
     ctx.mockNextResponse({ type: 'function', id: 'tc-1', name: 'hang', arguments: '{}' });

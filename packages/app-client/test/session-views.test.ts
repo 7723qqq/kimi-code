@@ -9,6 +9,7 @@ vi.stubGlobal('localStorage', {
 });
 
 import type { AppApprovalRequest, AppQuestionRequest, AppSession } from '@moonshot-ai/app-core/api';
+import { setServerHostProfile } from '@moonshot-ai/app-core';
 import { STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
 import { approvalsStore } from '../src/stores/approvals';
 import { hostsStore } from '../src/stores/hosts';
@@ -106,6 +107,7 @@ function resetStores(): void {
   views.sessionTimeClock = 0;
   hostsStore().byId = {};
   hostsStore().loaded = false;
+  setServerHostProfile(null);
 }
 
 beforeEach(() => {
@@ -137,6 +139,48 @@ describe('isMainTurnActive', () => {
   });
 });
 
+describe('client visibility filtering', () => {
+  it('keeps non-desktop sessions out of sidebar views on a desktop host until widened, and shows all on cli', () => {
+    seedWorkspaces();
+    setServerHostProfile('desktop');
+    const hidden: AppSession = {
+      ...sessionRow('s-hidden', { updatedAt: T3 }),
+      clientKind: 'cli',
+      visibility: ['cli', 'vscode', 'acp'],
+    };
+    const own = sessionRow('s-own', { updatedAt: T2 });
+    sessionsStore().setSessions([hidden, own]);
+    sessionsStore().pinSession('s-hidden');
+
+    const views = sessionViewsStore();
+    expect(views.sessionsForView.map((s) => s.id)).toEqual(['s-own']);
+    expect(views.flatSessionsAll.map((s) => s.id)).toEqual(['s-own']);
+    expect(views.pinnedSessions).toEqual([]);
+    const groupA = views.workspaceGroups.find((g) => g.workspace.id === 'ws-a');
+    expect(groupA?.sessions.map((s) => s.id)).toEqual(['s-own']);
+    expect(groupA?.pinnedCount).toBe(0);
+    expect(views.recentSessionsForWorkspace('ws-a', 10, []).map((s) => s.id)).not.toContain('s-hidden');
+
+    sessionsStore().setSessions([
+      { ...hidden, visibility: ['cli', 'vscode', 'acp', 'desktop'] },
+      own,
+    ]);
+    expect(views.sessionsForView.map((s) => s.id)).toContain('s-hidden');
+    expect(views.pinnedSessions.map((s) => s.id)).toEqual(['s-hidden']);
+
+    setServerHostProfile('cli');
+    const vscodeOnly: AppSession = {
+      ...sessionRow('s-vscode', { updatedAt: T3 }),
+      clientKind: 'vscode',
+      visibility: ['vscode'],
+    };
+    sessionsStore().setSessions([hidden, own, vscodeOnly]);
+    expect(views.sessionsForView.map((s) => s.id)).toContain('s-hidden');
+    expect(views.sessionsForView.map((s) => s.id)).not.toContain('s-vscode');
+    expect(views.pinnedSessions.map((s) => s.id)).toEqual(['s-hidden']);
+  });
+});
+
 describe('sessionsForView', () => {
   it('maps pooled sessions of visible workspaces and drops children and hidden workspaces', () => {
     seedWorkspaces();
@@ -157,7 +201,7 @@ describe('sessionsForView', () => {
       workspaceName: 'Alpha',
       busy: false,
       pendingInteraction: 'none',
-      time: formatTime(T1),
+      time: formatTime((key) => key, T1),
     });
     expect(rows[1]).toMatchObject({ id: 's2', workspaceId: 'ws-b', workspaceName: 'Beta' });
   });
@@ -417,7 +461,7 @@ describe('recentSessionsForWorkspace', () => {
       busy: false,
       pendingInteraction: undefined,
       lastTurnReason: undefined,
-      time: formatTime(T1),
+      time: formatTime((key) => key, T1),
     });
   });
 
@@ -813,9 +857,9 @@ describe('view identity stability', () => {
 
 describe('formatTime', () => {
   it('formats relative buckets', () => {
-    expect(formatTime(new Date(Date.now() - 30_000).toISOString())).toBe('sessions.justNow');
-    expect(formatTime(new Date(Date.now() - 50 * 60_000).toISOString())).toBe('50m');
-    expect(formatTime(new Date(Date.now() - 2 * 3_600_000).toISOString())).toBe('2h');
-    expect(formatTime(new Date(Date.now() - 3 * 86_400_000).toISOString())).toBe('3d');
+    expect(formatTime((key) => key, new Date(Date.now() - 30_000).toISOString())).toBe('sessions.justNow');
+    expect(formatTime((key) => key, new Date(Date.now() - 50 * 60_000).toISOString())).toBe('50m');
+    expect(formatTime((key) => key, new Date(Date.now() - 2 * 3_600_000).toISOString())).toBe('2h');
+    expect(formatTime((key) => key, new Date(Date.now() - 3 * 86_400_000).toISOString())).toBe('3d');
   });
 });

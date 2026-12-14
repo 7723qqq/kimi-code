@@ -21,7 +21,7 @@ import type {
   ToolDidExecuteContext,
   ToolExecutionOutcome,
 } from '#/agent/toolExecutor/toolHooks';
-import { AgentStatusUpdated } from '#/agent/usage/usageEvents';
+import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import { IEventBus } from '#/app/event/eventBus';
 import { EventBusService } from '#/app/event/eventBusService';
 import { ITelemetryService } from '#/app/telemetry/telemetry';

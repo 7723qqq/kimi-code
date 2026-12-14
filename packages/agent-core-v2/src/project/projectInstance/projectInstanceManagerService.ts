@@ -6,6 +6,7 @@ import { IAgentIdentity } from "#/app/agentIdentity/agentIdentity";
 import { IBuiltinAgentProfileLoader } from "#/app/agentProfileCatalog/builtinAgentProfileLoader";
 import { IAgentProfileRegistry } from "#/app/agentProfileCatalog/agentProfileRegistry";
 import { IBootstrapService } from "#/app/bootstrap/bootstrap";
+import type { ClientKind } from "#/app/clientKind/clientKind";
 import { IConfigService } from "#/app/config/config";
 import { IEventService } from "#/app/event/event";
 import { IFlagService } from "#/app/flag/flag";
@@ -136,14 +137,14 @@ export class ProjectInstanceManager implements IProjectInstanceManager {
     return { workspaces: this.list().map((instance) => instance.snapshot()) };
   }
 
-  acquire(ref: WorkspaceInstanceRef): Promise<WorkspaceInstanceLease> {
+  acquire(ref: WorkspaceInstanceRef, clientKind?: ClientKind): Promise<WorkspaceInstanceLease> {
     if (this.disposing) return Promise.reject(new Error('workspace instance manager is disposing'));
     const key = 'workspaceId' in ref
       ? `id:${ref.workspaceId}`
       : `root:${ref.root.replace(/[\\/]$/, '')}`;
     let request = this.requests.get(key);
     if (request === undefined) {
-      const pending: Promise<Project> = this.resolveWorkspace(ref).finally(() => {
+      const pending: Promise<Project> = this.resolveWorkspace(ref, clientKind).finally(() => {
         if (this.requests.get(key) === pending) this.requests.delete(key);
       });
       this.requests.set(key, pending);
@@ -152,13 +153,13 @@ export class ProjectInstanceManager implements IProjectInstanceManager {
     return request.then((workspace) => this.acquireWorkspace(workspace));
   }
 
-  private async resolveWorkspace(ref: WorkspaceInstanceRef): Promise<Project> {
+  private async resolveWorkspace(ref: WorkspaceInstanceRef, clientKind?: ClientKind): Promise<Project> {
     let workspace: Project | undefined;
     if ('workspaceId' in ref) {
       workspace = await this.workspaces.get(ref.workspaceId);
-      if (workspace === undefined && ref.root !== undefined) workspace = await this.workspaces.resolveImplicit(ref.root);
+      if (workspace === undefined && ref.root !== undefined) workspace = await this.workspaces.resolveImplicit(ref.root, clientKind);
     } else {
-      workspace = await this.workspaces.resolveImplicit(ref.root);
+      workspace = await this.workspaces.resolveImplicit(ref.root, clientKind);
     }
     if (workspace === undefined) throw new Error2(ErrorCodes.WORKSPACE_NOT_FOUND, `workspace ${'workspaceId' in ref ? ref.workspaceId : ref.root} does not exist`);
     return workspace;
@@ -304,6 +305,7 @@ export class ProjectInstanceManager implements IProjectInstanceManager {
           this.environments,
           input.trust,
           input.acquireWorkdir,
+          this.workspaces,
           input.onDispose,
           input.managedPluginAgentProfiles,
         ),

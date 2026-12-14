@@ -1,5 +1,5 @@
 export const TOWER_TEARDOWN_PROMPT =
-  'Tear down the tower: call TowerTeardown and report what it did. It refuses to destroy dirty worktrees unless forced.';
+  'Tear down the tower: call tower.teardown() via TowerExec and report what it did. It refuses to destroy dirty worktrees unless forced.';
 
 let towerWriteSeq = 0;
 

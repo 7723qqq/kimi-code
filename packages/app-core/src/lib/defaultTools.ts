@@ -1,20 +1,6 @@
 import type { AppToolsConfig } from '../api/types';
 
-export const TOWER_MODE_TOOL_NAMES = [
-  'TowerComplete',
-  'TowerFinding',
-  'TowerInbox',
-  'TowerInit',
-  'TowerMerge',
-  'TowerMission',
-  'TowerPlan',
-  'TowerRebase',
-  'TowerReview',
-  'TowerSend',
-  'TowerSpawn',
-  'TowerStatus',
-  'TowerTeardown',
-] as const;
+export const TOWER_MODE_TOOL_NAMES = ['TowerExec'] as const;
 
 function sortedUnique(values: readonly string[]): string[] {
   return [...new Set(values)].toSorted((left, right) => left.localeCompare(right));

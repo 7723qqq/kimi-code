@@ -10,7 +10,7 @@ import type { PluginCommandDef } from '#/app/plugin/types';
 import { ErrorCodes } from '#/errors';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 
-import { appService, createTestAgent, type TestAgentContext } from '../../harness';
+import { appService, openTestAgent, type TestAgentContext } from '../../harness';
 
 const DEPLOY_COMMAND: PluginCommandDef = {
   pluginId: 'demo',
@@ -66,12 +66,12 @@ describe('AgentPluginCommandService', () => {
     }
   });
 
-  function agentWithDeployCommand(): TestAgentContext {
-    return createTestAgent(appService(IPluginService, pluginServiceStub([DEPLOY_COMMAND])));
+  function agentWithDeployCommand(): Promise<TestAgentContext> {
+    return openTestAgent(appService(IPluginService, pluginServiceStub([DEPLOY_COMMAND])));
   }
 
   it('publishes the activation event, enqueues the expanded body, and updates metadata', async () => {
-    ctx = agentWithDeployCommand();
+    ctx = await agentWithDeployCommand();
     ctx.mockNextResponse({ type: 'text', text: 'deployed' });
 
     const events: PluginCommandActivated[] = [];
@@ -102,7 +102,7 @@ describe('AgentPluginCommandService', () => {
   });
 
   it('rejects an unknown command with request.invalid', async () => {
-    ctx = agentWithDeployCommand();
+    ctx = await agentWithDeployCommand();
 
     await expect(
       ctx.get(IAgentPluginCommandService).activate({ pluginId: 'demo', commandName: 'missing' }),

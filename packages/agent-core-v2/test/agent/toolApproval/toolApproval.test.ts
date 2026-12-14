@@ -4,7 +4,7 @@ import { DisposableStore, toDisposable } from '#/_base/di/lifecycle';
 import { createServices } from '#/_base/di/test';
 import type { TestInstantiationService } from '#/_base/di/test';
 import { UserCancellationError } from '#/_base/utils/abort';
-import { type ApprovalRequest, type ApprovalResponse } from '#/agent/interaction/approval';
+import { type ApprovalRequest, type ApprovalResponse } from '#/features/interaction/approval';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import type { PermissionMode, PermissionPolicyResult } from '#/agent/permissionPolicy/types';
 import {
@@ -24,7 +24,6 @@ import type { Event2 } from '#/app/event/event2';
 import { IEventBus } from '#/app/event/eventBus';
 import { EventBusService } from '#/app/event/eventBusService';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import { OrderedHookSlot } from '#/hooks';
 import { interactions } from '#/human/interaction/facade';
 import { INTERACTION_TAG_SESSION_ID } from '#/human/interaction/interaction';
 import { ISessionContext, makeSessionContext } from '#/session/sessionContext/sessionContext';
@@ -134,7 +133,6 @@ describe('AgentToolApprovalService', () => {
         reg.defineInstance(IEventBus, eventBus);
         const dispatcher: IEventDispatcher = {
           _serviceBrand: undefined,
-          hooks: { onDidRestore: new OrderedHookSlot() },
           dispatch: async (event: Event2) => {
             eventBus.publish(event, ix.get(IAgentScopeContext).agentContext);
           },

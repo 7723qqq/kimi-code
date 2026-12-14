@@ -106,6 +106,7 @@ export interface IAgentTaskService {
   stopAll(reason?: string): Promise<readonly AgentTaskInfo[]>;
   stopAllOnExit(reason: string): Promise<readonly AgentTaskInfo[]>;
   drainWrites(): Promise<void>;
+  hasPendingNotifications?(): boolean;
   wait(
     taskId: string,
     timeoutMs?: number,

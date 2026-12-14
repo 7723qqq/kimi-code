@@ -320,10 +320,6 @@ export const en = {
       'The user cancelled the current goal. Ignore earlier active-goal reminders for that goal. Handle the next user request normally unless the user starts or resumes a goal.',
     forkClearedReminder:
       'This fork does not have a current goal. Ignore earlier active-goal reminders from the source session. Handle requests normally unless the user starts a new goal.',
-    completionCriterionEmpty:
-      'A goal needs a completion criterion — a concrete, verifiable condition for "done".',
-    completionCriterionTooShort:
-      'The completion criterion is too short (minimum {{min}} characters). Describe a concrete, checkable condition for "done".',
     pausedRateLimit: 'Paused after provider rate limit',
     pausedConnectionError: 'Paused after provider connection error',
     pausedAuthError: 'Paused after provider authentication error',

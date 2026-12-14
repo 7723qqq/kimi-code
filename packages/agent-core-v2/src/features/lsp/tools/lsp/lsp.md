@@ -2,8 +2,7 @@
 
 Runs a Language Server Protocol operation at a position in a file and returns
 the result as text. Use it when you need semantic information that text
-search cannot give you: the definition of a symbol, every reference to it,
-implementations of an interface member, or hover documentation.
+search cannot give you.
 
 Four operations:
 

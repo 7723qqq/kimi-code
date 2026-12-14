@@ -5,6 +5,7 @@ import {
   getLiveSessionById,
   IAgentLifecycleService,
   IEventBus,
+  IProjectService,
   ISessionEventBus,
   TurnPrompt,
 } from '@moonshot-ai/agent-core-v2';
@@ -154,6 +155,34 @@ describe('memory dispatcher specifics', () => {
         type: 'turn.prompt',
         turnId: 1,
         input: [{ type: 'text', text: '<notification>internal only</notification>' }],
+      });
+    } finally {
+      await klient.close();
+      await cleanupEngine({ homeDir, app });
+    }
+  });
+
+  it('round-trips clientKind and visibility across workspaces, sessions, and session metadata', async () => {
+    const { homeDir, app } = await makeEngine('klient-test-surface-', 'vscode');
+    const klient = createKlient({ scope: app });
+    try {
+      const created = await klient.global.sessions.create({ workDir: homeDir });
+      const expected = { clientKind: 'vscode', visibility: ['vscode'] };
+      expect(created).toMatchObject(expected);
+
+      const summary = await klient.global.sessions.get(created.id);
+      expect(summary).toMatchObject(expected);
+
+      await klient.session(created.id).update({ title: 'renamed' });
+      expect(await klient.session(created.id).get()).toMatchObject({ title: 'renamed', ...expected });
+
+      const workspace = await klient.global.workspaces.get(summary!.workspaceId);
+      expect(workspace).toMatchObject(expected);
+
+      await app.accessor.get(IProjectService).addVisibleClients(workspace!.id, ['desktop']);
+      expect(await klient.global.workspaces.get(workspace!.id)).toMatchObject({
+        clientKind: 'vscode',
+        visibility: ['vscode', 'desktop'],
       });
     } finally {
       await klient.close();

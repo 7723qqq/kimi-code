@@ -3,6 +3,12 @@ import { join } from 'pathe';
 import { Service } from '#/_base/di/service';
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
+import {
+  IAgentFileCaptureService,
+  readCapturedFile,
+  warnMissingFileCaptureOnce,
+  type CapturedFileResult,
+} from '#/agent/fileCapture/fileCapture';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
@@ -11,16 +17,13 @@ import { IEventBus } from '#/app/event/eventBus';
 import { IFlagService } from '#/app/flag/flag';
 import type { EnvironmentLease } from '#/environment/environment';
 import { EnvironmentError } from '#/environment/environmentRegistry';
+import { OPERATION_LOG_FLAG_ID } from '#/features/operationLog/flag';
+import { OperationSnapshotStore } from '#/features/operationLog/operationSnapshotStore';
 import { IHostClock } from '#/os/interface/hostClock';
-import type { HostFileStat } from '#/os/interface/hostFileSystem';
-import { isHostFsNotFound } from '#/os/interface/hostFsErrors';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { SubagentSpawned } from '#/session/subagent/mirrorAgentRun';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import { resolveWorkspacePath } from '#/session/workspaceContext/workspacePaths';
-
-import { OPERATION_LOG_FLAG_ID } from '#/features/operationLog/flag';
-import { OperationSnapshotStore } from '#/features/operationLog/operationSnapshotStore';
 
 import { FileSnapshotStore, snapshotContentHash, snapshotPathKey } from './fileSnapshotStore';
 import {
@@ -48,12 +51,6 @@ function writtenContent(args: unknown): string | undefined {
   return typeof content === 'string' ? content : undefined;
 }
 
-type PreImage =
-  | { readonly kind: 'missing' }
-  | { readonly kind: 'unreadable' }
-  | { readonly kind: 'oversize'; readonly size: number }
-  | { readonly kind: 'bytes'; readonly bytes: Uint8Array };
-
 export class SnapshotService extends Service implements ISnapshotService {
   declare readonly _serviceBrand: undefined;
 
@@ -80,6 +77,7 @@ export class SnapshotService extends Service implements ISnapshotService {
     @IAgentToolExecutorService private readonly toolExecutor: IAgentToolExecutorService,
     @IEventBus eventBus: IEventBus,
     @IFlagService private readonly flags?: IFlagService,
+    @IAgentFileCaptureService private readonly fileCapture?: IAgentFileCaptureService,
   ) {
     super();
     if (this.flags?.enabled(OPERATION_LOG_FLAG_ID) === true) {
@@ -124,9 +122,7 @@ export class SnapshotService extends Service implements ISnapshotService {
     }
   }
 
-  private async captureBeforeExecution(
-    context: ResolvedToolExecutionHookContext,
-  ): Promise<void> {
+  private async captureBeforeExecution(context: ResolvedToolExecutionHookContext): Promise<void> {
     const target = resolveSnapshotTarget(context.execution.display, context.args);
     if (target === undefined) return;
     const content = target.mode === 'overwrite' ? writtenContent(context.args) : undefined;
@@ -148,9 +144,9 @@ export class SnapshotService extends Service implements ISnapshotService {
         return;
       }
       if (failed) {
-        const after = await this.readPreImage(entry.path);
+        const after = await this.readImage('post', callId, entry.path);
         if (after.kind !== 'bytes') return;
-        const hash = snapshotContentHash(after.bytes);
+        const hash = after.sha256;
         if (entry.hash !== '' && hash === entry.hash) {
           await this.store.remove(entry.path, entry.id);
         } else {
@@ -166,10 +162,10 @@ export class SnapshotService extends Service implements ISnapshotService {
         await this.store.complete(entry.path, entry.id, entry.after);
         return;
       }
-      const after = await this.readPreImage(entry.path);
+      const after = await this.readImage('post', callId, entry.path);
       if (after.kind !== 'bytes') return;
       await this.store.complete(entry.path, entry.id, {
-        hash: snapshotContentHash(after.bytes),
+        hash: after.sha256,
         size: after.bytes.byteLength,
       });
     } finally {
@@ -247,7 +243,7 @@ export class SnapshotService extends Service implements ISnapshotService {
     target: SnapshotTarget,
     content: string | undefined,
   ): Promise<void> {
-    const pre = await this.readPreImage(target.path);
+    const pre = await this.readImage('pre', callId, target.path);
     if (pre.kind === 'missing') return;
     const at = this.clock.now();
     const record =
@@ -292,7 +288,11 @@ export class SnapshotService extends Service implements ISnapshotService {
     }
   }
 
-  private async readPreImage(path: string): Promise<PreImage> {
+  private async readImage(
+    phase: 'pre' | 'post',
+    callId: string,
+    path: string,
+  ): Promise<CapturedFileResult> {
     let lease: EnvironmentLease;
     try {
       lease = await this.environment.acquireWhenReady(['fs']);
@@ -305,24 +305,15 @@ export class SnapshotService extends Service implements ISnapshotService {
       const semantics = lease.environment.path;
       if (fs === undefined || semantics === undefined) return { kind: 'unreadable' };
       const absolute = resolveWorkspacePath(semantics, this.workspaceCtx.workDir, path);
-      let info: HostFileStat;
-      try {
-        info = await fs.stat(absolute);
-      } catch (error) {
-        return isHostFsNotFound(error) ? { kind: 'missing' } : { kind: 'unreadable' };
+      const read = (): Promise<CapturedFileResult> =>
+        readCapturedFile(fs, absolute, SNAPSHOT_MAX_BYTES, { verifyExactSize: true });
+      if (this.fileCapture === undefined) {
+        warnMissingFileCaptureOnce(this);
+        return await read();
       }
-      if (!info.isFile) return { kind: 'unreadable' };
-      if (info.size > SNAPSHOT_MAX_BYTES) return { kind: 'oversize', size: info.size };
-      try {
-        const bytes = await fs.readBytes(absolute, info.size + 1);
-        if (bytes.byteLength > SNAPSHOT_MAX_BYTES) {
-          return { kind: 'oversize', size: bytes.byteLength };
-        }
-        if (bytes.byteLength !== info.size) return { kind: 'unreadable' };
-        return { kind: 'bytes', bytes };
-      } catch {
-        return { kind: 'unreadable' };
-      }
+      return phase === 'pre'
+        ? await this.fileCapture.capturePreImage(callId, absolute, SNAPSHOT_MAX_BYTES, read)
+        : await this.fileCapture.capturePostImage(callId, absolute, SNAPSHOT_MAX_BYTES, read);
     } finally {
       lease.dispose();
     }

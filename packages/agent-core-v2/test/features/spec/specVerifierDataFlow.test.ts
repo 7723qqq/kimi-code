@@ -85,6 +85,12 @@ describe('spec verifier command guard', () => {
       'git commit -m x',
       'cd /tmp && bun test',
       'bun test /tmp/a.test.ts',
+      'bun test test/a.test.ts; node evil.js',
+      'bun test test/a.test.ts | sh',
+      'bun test test/a.test.ts && git status',
+      'git diff --output=/tmp/written.txt',
+      'cd $(pwd) && bun test',
+      'bun test $(whoami)',
     ]) {
       expect(isSpecVerifierCommandAllowed(command, '/repo').allowed).toBe(false);
     }

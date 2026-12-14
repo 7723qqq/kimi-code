@@ -57,6 +57,25 @@ describe('goal queue store', () => {
     });
   });
 
+  it('persists a completion criterion with the queued goal', async () => {
+    const snapshot = await appendGoalQueueItem(session(), {
+      objective: 'Ship release notes',
+      completionCriterion: '  the changelog is published  ',
+    });
+
+    expect(snapshot.goals[0]).toMatchObject({
+      objective: 'Ship release notes',
+      completionCriterion: 'the changelog is published',
+    });
+    expect(await readQueueFile()).toMatchObject({
+      version: 1,
+      goals: [{ objective: 'Ship release notes', completionCriterion: 'the changelog is published' }],
+    });
+    expect((await readGoalQueue(session())).goals[0]).toMatchObject({
+      completionCriterion: 'the changelog is published',
+    });
+  });
+
   it('preserves concurrent appends to the same session queue', async () => {
     await Promise.all(
       Array.from({ length: 10 }, (_, index) =>
@@ -87,6 +106,35 @@ describe('goal queue store', () => {
       createdAt: goal.createdAt,
     });
     expect(updated.goals[0]?.updatedAt).not.toBe(goal.updatedAt);
+  });
+
+  it('updates the completion criterion, preserves it when omitted, and clears it on empty', async () => {
+    const first = await appendGoalQueueItem(session(), { objective: 'Draft docs' });
+    const goal = first.goals[0]!;
+
+    const withCriterion = await updateGoalQueueItem(session(), {
+      goalId: goal.id,
+      objective: 'Draft docs',
+      completionCriterion: '  the docs are published  ',
+    });
+    expect(withCriterion.goals[0]).toMatchObject({ completionCriterion: 'the docs are published' });
+
+    const preserved = await updateGoalQueueItem(session(), {
+      goalId: goal.id,
+      objective: 'Publish docs',
+    });
+    expect(preserved.goals[0]).toMatchObject({
+      objective: 'Publish docs',
+      completionCriterion: 'the docs are published',
+    });
+
+    const cleared = await updateGoalQueueItem(session(), {
+      goalId: goal.id,
+      objective: 'Publish docs',
+      completionCriterion: '',
+    });
+    expect(cleared.goals[0]).not.toHaveProperty('completionCriterion');
+    expect((await readGoalQueue(session())).goals[0]).not.toHaveProperty('completionCriterion');
   });
 
   it('removes an upcoming goal by id', async () => {

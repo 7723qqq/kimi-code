@@ -16,6 +16,7 @@ export default {
   externalLinkOpenFailedMessage: "Couldn't open your browser. Copy the link and open it manually",
   externalLinkOpenFailedCopy: 'Copy link',
   externalLinkOpenFailedCopied: 'Link copied',
+  externalLinkOpenFailedOk: 'OK',
   screenshotSaveFailedTitle: "Couldn't save screenshot",
   screenshotSaveFailedMessage: 'Choose another location and try again',
   menuFile: 'File',

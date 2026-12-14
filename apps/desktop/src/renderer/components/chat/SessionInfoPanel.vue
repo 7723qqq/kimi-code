@@ -3,7 +3,8 @@ import { computed, onScopeDispose, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useContextInspector } from '@moonshot-ai/app-core';
 import type { CompactPhase } from '@moonshot-ai/app-components/support';
-import { sessionInfoStore } from '@moonshot-ai/app-client/stores';
+import { isWorktreeSession } from '@moonshot-ai/app-core/lib';
+import { sessionInfoStore, sessionsStore } from '@moonshot-ai/app-client/stores';
 import type { PanelTab } from '@moonshot-ai/app-client/composables';
 import type { PanelLauncherType } from '@moonshot-ai/app-client/panel';
 import SessionInfoContext from './SessionInfoContext.vue';
@@ -44,6 +45,10 @@ const { t } = useI18n();
 const { contextInspectorEnabled } = useContextInspector();
 const store = sessionInfoStore();
 const rows = computed(() => store.rows(props.sessionId));
+const ownWorktreeSession = computed(() => {
+  const session = sessionsStore().sessions.find((item) => item.id === props.sessionId);
+  return session !== undefined && isWorktreeSession(session);
+});
 const contextState = computed(() => store.contextState?.(props.sessionId));
 const showFolders = ref(false);
 let folderLoadingTimer: ReturnType<typeof setTimeout> | undefined;
@@ -104,6 +109,7 @@ watch(
           v-for="row in rows"
           :key="row.path"
           :row="row"
+          :own-worktree="row.primary && ownWorktreeSession"
           :show-primary-badge="rows.length > 1"
           @open-pr="(url) => emit('openPr', url)"
           @open-diff="(root) => emit('openDiff', root)"

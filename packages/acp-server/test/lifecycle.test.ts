@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { createDecorator, IOAuthToolkit, ISessionManager, ISessionMcpHandle, IProjectInstanceManager, SyncDescriptor } from '@moonshot-ai/agent-core-v2';
+import { createDecorator, IBootstrapService, IOAuthToolkit, IProjectService, ISessionContext, ISessionManager, ISessionMcpHandle, ISessionMetadata, IProjectInstanceManager, SyncDescriptor } from '@moonshot-ai/agent-core-v2';
 import { createFakeModel, say, type FakeModel } from '@moonshot-ai/testkit/model';
 import type { SessionSummary } from '@moonshot-ai/klient';
 import { fakeMcpServer } from '@moonshot-ai/testkit/fixtures';
@@ -203,6 +203,55 @@ describe('acp-server session lifecycle', () => {
     };
     expect(listed.sessions.some((s) => s.sessionId === created.sessionId)).toBe(true);
   }, 30_000);
+
+  it(
+    'session/list hides non-ACP tagged sessions while session/resume can still open them',
+    async () => {
+      const c = await boot();
+      const acpSession = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as {
+        sessionId: string;
+      };
+      const manager = c.server.core.accessor.get(ISessionManager);
+      const cliHandle = await manager.create({ workDir: homeDir!, clientKind: 'cli' });
+      const cliSessionId = cliHandle.accessor.get(ISessionContext).sessionId;
+      await manager.close(cliSessionId);
+
+      const listed = (await c.send('session/list', {})) as {
+        sessions: { sessionId: string }[];
+      };
+      expect(listed.sessions.map((s) => s.sessionId)).toEqual([acpSession.sessionId]);
+
+      await c.send('session/resume', {
+        sessionId: cliSessionId,
+        cwd: homeDir,
+        mcpServers: [],
+      });
+      expect(manager.get(cliSessionId)).toBeDefined();
+    },
+    30_000,
+  );
+
+  it(
+    'session/new records acp clientKind on the project and session while keeping the CLI platform header',
+    async () => {
+      const c = await boot();
+      const created = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as {
+        sessionId: string;
+      };
+      const core = c.server.core.accessor;
+      expect(core.get(IBootstrapService).clientIdentity.platform).toBe('kimi_code_cli');
+
+      const handle = core.get(ISessionManager).get(created.sessionId);
+      expect(handle).toBeDefined();
+      const meta = await handle!.accessor.get(ISessionMetadata).read();
+      expect(meta).toMatchObject({ clientKind: 'acp', visibility: ['acp'] });
+
+      const workspaceId = handle!.accessor.get(ISessionContext).workspaceId;
+      const project = await core.get(IProjectService).get(workspaceId);
+      expect(project).toMatchObject({ clientKind: 'acp', visibility: ['acp'] });
+    },
+    30_000,
+  );
 
   it('session/resume on an unknown sessionId fails with invalid_params', async () => {
     const c = await boot();

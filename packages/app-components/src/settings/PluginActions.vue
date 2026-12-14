@@ -17,8 +17,11 @@ import {
   type PluginRowAction,
   type PluginViewModel,
 } from '@moonshot-ai/app-client/composables';
+import { toast } from '@moonshot-ai/app-client/client';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
 import ConfirmDialog from '../dialogs/ConfirmDialog.vue';
+
+const QUOTA_CONSUMING_PLUGIN_IDS = new Set(['kimi-datasource']);
 
 const props = defineProps<{
   row: PluginViewModel;
@@ -70,8 +73,17 @@ watch(installing, (isInstalling) => {
 
 async function install(): Promise<void> {
   const firstInstall = props.row.installedPlugin === undefined;
+  if (firstInstall && !props.row.official && !(await confirmTrust())) return;
   const result = await installRow(props.row, { confirmStopProcesses });
-  if (firstInstall && result === 'installed') emit('installed', props.row);
+  if (firstInstall && result === 'installed') {
+    emit('installed', props.row);
+    if (QUOTA_CONSUMING_PLUGIN_IDS.has(props.row.id)) {
+      toast({
+        variant: 'info',
+        title: t('settings.plugins.quotaNotice', { name: props.row.displayName }),
+      });
+    }
+  }
   if (!firstInstall || result !== 'installed') return;
   const entry = props.row.catalogEntry;
   if (entry === undefined || entry.capabilityId !== undefined) return;
@@ -80,6 +92,20 @@ async function install(): Promise<void> {
     state.installed.find((plugin) => plugin.id === entry.id);
   if (installed === undefined) return;
   await authorizePlugin(installed.id);
+}
+
+const trustConfirmOpen = ref(false);
+let resolveTrustConfirm: ((confirmed: boolean) => void) | undefined;
+
+function confirmTrust(): Promise<boolean> {
+  trustConfirmOpen.value = true;
+  return new Promise((resolve) => { resolveTrustConfirm = resolve; });
+}
+
+function finishTrustConfirmation(confirmed: boolean): void {
+  trustConfirmOpen.value = false;
+  resolveTrustConfirm?.(confirmed);
+  resolveTrustConfirm = undefined;
 }
 
 const stopProcessesConfirmOpen = ref(false);
@@ -110,7 +136,10 @@ function finishStopProcessesConfirmation(confirmed: boolean): void {
   resolveStopProcesses = undefined;
 }
 
-onBeforeUnmount(() => finishStopProcessesConfirmation(false));
+onBeforeUnmount(() => {
+  finishTrustConfirmation(false);
+  finishStopProcessesConfirmation(false);
+});
 
 function enabledItems(): HTMLElement[] {
   return [
@@ -222,6 +251,19 @@ async function removePlugin(): Promise<void> {
         </Menu>
       </Transition>
     </template>
+    <ConfirmDialog
+      :open="trustConfirmOpen"
+      :title="t('settings.plugins.trustConfirmTitle')"
+      :message="t('settings.plugins.trustConfirmMarketplaceMessage', {
+        name: row.displayName,
+        source: row.catalogEntry?.source ?? row.id,
+      })"
+      :confirm-label="t('settings.plugins.trustConfirmAction')"
+      initial-focus="cancel"
+      @update:open="!$event && finishTrustConfirmation(false)"
+      @confirm="finishTrustConfirmation(true)"
+      @cancel="finishTrustConfirmation(false)"
+    />
     <ConfirmDialog
       :open="stopProcessesConfirmOpen"
       :title="stopProcessesConfirmCopy.title"

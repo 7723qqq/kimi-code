@@ -1,1 +1,1 @@
-export { ModelCatalogErrors } from '#/provider-catalog/model/errors';
+export { ModelCatalogErrors } from '#/features/providerCatalog/catalog/model/errors';

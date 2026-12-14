@@ -8,6 +8,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { t } from "@/i18n";
 import { useSettingsStore } from "@/stores";
 
 interface BusinessMembershipRevokedDialogProps {
@@ -36,11 +37,11 @@ export function BusinessMembershipRevokedDialog({
         }}
       >
         <AlertDialogHeader>
-          <AlertDialogTitle>Removed from Business Workspace</AlertDialogTitle>
+          <AlertDialogTitle>{t('businessRevoked.title')}</AlertDialogTitle>
           <AlertDialogDescription>{membershipRevokedMessage}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogAction onClick={handleConfirm}>Confirm</AlertDialogAction>
+          <AlertDialogAction onClick={handleConfirm}>{t('businessRevoked.confirm')}</AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

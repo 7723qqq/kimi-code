@@ -48,6 +48,13 @@ export interface EnvironmentSlotState {
   readonly connectError?: string;
 }
 
+export interface GoalJudgeView {
+  readonly phase: 'started' | 'completed';
+  readonly mode: 'checkin' | 'completion';
+  readonly path?: 'subagent' | 'transcript';
+  readonly agentId?: string;
+}
+
 export interface ManagedWorkspaceSummary {
   readonly hasBusinessWorkspace: boolean;
   readonly workspaceName?: string;
@@ -89,6 +96,9 @@ export interface AppState {
    * mirrors the runtime. The single source of truth for the thinking state in
    * the TUI. */
   thinkingEffort: ThinkingEffort;
+  /** Whether the active session keeps working under Persistent mode. The
+   * engine owns the runtime value; the TUI mirrors it from session status. */
+  persistent?: boolean;
   /**
    * The current `defaultPlanMode` value from config (false when absent),
    * refreshed by `hydrateLazyConfigDefaults`. Used to tell a config-driven
@@ -103,6 +113,8 @@ export interface AppState {
    * default is used instead when unset.
    */
   lazySessionThinking?: ThinkingEffort;
+  /** Session-only Persistent choice made before the first session exists. */
+  lazySessionPersistent?: boolean;
   contextUsage: number;
   contextTokens: number;
   maxContextTokens: number;
@@ -162,6 +174,8 @@ export interface AppState {
   sessionTitle: string | null;
   /** Current goal snapshot for the footer badge; null/undefined when no active goal. */
   goal?: GoalSnapshot | null;
+  /** In-flight goal judge review, when one is running; null/undefined otherwise. */
+  goalJudge?: GoalJudgeView | null;
   mcpServersSummary: string | null;
   /** Optional banner shown below the welcome panel; null means no banner to render. */
   banner?: BannerState | null;
@@ -334,7 +348,7 @@ export type TranscriptEntryKind =
   | 'cron'
   | 'goal';
 
-export type SkillActivationTrigger = 'user-slash' | 'model-tool' | 'nested-skill';
+export type SkillActivationTrigger = 'user-slash' | 'model-tool';
 
 export interface PluginCommandTranscriptData {
   readonly activationId: string;
@@ -409,7 +423,7 @@ export interface InlineSkillActivation {
   readonly occurrences?: readonly { commandName: string; start: number }[];
 }
 
-export type ModelSwitchPersistence = 'session' | 'model' | 'model-and-effort';
+export type ModelSwitchPersistence = 'session' | 'model';
 
 interface QueuedEntryBase {
   readonly text: string;

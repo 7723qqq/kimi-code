@@ -14,6 +14,7 @@ const apiExtractorBinPath = packageBinPath('@microsoft/api-extractor', 'bin/api-
 
 const workspacePackages = new Map([
   ['@moonshot-ai/agent-core-v2', 'agent-core-v2'],
+  ['@moonshot-ai/core', 'core'],
   ['@moonshot-ai/kimi-code-oauth', 'oauth'],
   ['@moonshot-ai/kimi-i18n', 'i18n'],
   ['@moonshot-ai/i18n-shared', 'i18n-shared'],

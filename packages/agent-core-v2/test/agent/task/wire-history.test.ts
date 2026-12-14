@@ -54,6 +54,7 @@ describe('AgentTaskService Wire history', () => {
   beforeEach(async () => {
     sessionDir = await mkdtemp(join(tmpdir(), 'kimi-task-wire-history-'));
     ctx = createTestAgent(homeDirServices(sessionDir), taskServices());
+    await ctx.open();
   });
 
   afterEach(async () => {
@@ -147,7 +148,8 @@ describe('AgentTaskService Wire history', () => {
     const journal = taskHistoryRecords([processInfo()]);
     const wire = {
       ...stubAgentWire(),
-      readRestoreChains: async () => ({ restorable: [], journal }),
+      readRestoreChains: () => ({ restorable: [], journal }),
+      readTaskRestore: async () => ({ restorable: [], journal }),
     };
     const subject = createTestAgent(
       taskServices(),

@@ -21,6 +21,7 @@ describe('AgentToolPolicyService', () => {
 
   beforeEach(async () => {
     ctx = createTestAgent();
+    await ctx.open();
     await ctx.restorePersisted();
   });
 

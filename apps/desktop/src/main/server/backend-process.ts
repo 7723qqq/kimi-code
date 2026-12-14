@@ -105,9 +105,6 @@ export async function startDesktopBackendProcess(
       KIMI_DESKTOP_TOKEN: token,
       KIMI_DESKTOP_VERSION: app.getVersion(),
       KIMI_DESKTOP_DEBUG_ENDPOINTS: options.debugEndpoints === true ? '1' : '0',
-      KIMI_DESKTOP_SEARCH_WORKER: app.isPackaged
-        ? join(process.resourcesPath, 'backend', 'search-worker.mjs')
-        : join(app.getAppPath(), 'out', 'search-worker.mjs'),
       ...(options.webAssetsDir === undefined ? {} : { KIMI_DESKTOP_WEB_ASSETS: options.webAssetsDir }),
       ...(options.extraCorsOrigins === undefined || options.extraCorsOrigins.length === 0
         ? {}

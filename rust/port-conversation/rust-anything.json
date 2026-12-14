@@ -1,0 +1,144 @@
+{
+  "schema": "rust-anything/bridge@1",
+  "root": "D:\\kimi\\kimi-code\\packages\\app-core",
+  "unit": "src/conversation/",
+  "language": "ts",
+  "kind": "napi",
+  "crate_name": "conversation-rs",
+  "exports": [
+    {
+      "name": "applyConversationFrame",
+      "file": "src/conversation/reducer.ts",
+      "line": 19,
+      "params": [
+        {
+          "name": "view",
+          "ts_type": "ConversationView",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "frame",
+          "ts_type": "(| { readonly type: 'turn.started' | 'turn.ended'; readonly turn: ConversationTurnHeader }\n  | { readonly type: 'turn.updated'; readonly turn_id: string; readonly step?: ConversationStep; readonly retry?: ConversationRetry }\n  | { readonly type: 'item.started' | 'item.ended'; readonly turn_id: string; readonly item: (| UserMessageItem\n  | AssistantMessageItem\n  | ReasoningItem\n  | ToolCallItem\n  | NotificationItem\n  | (CompactionItem | ForkBoundaryItem)) }\n  | { readonly type: 'item.updated'; readonly turn_id: string; readonly item_id: string; readonly set: Partial<ToolCallItem> }\n  | {\n      readonly type: 'item.delta';\n      readonly turn_id: string;\n      readonly item_id: string;\n      readonly field: ('text' | 'input_text' | 'output');\n      readonly delta: string;\n    }\n  | { readonly type: 'item.removed'; readonly turn_id: string; readonly item_id: string }\n  | { readonly type: 'turns.removed'; readonly turn_ids: readonly string[] })",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "ConversationView",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "mergeLatestPage",
+      "file": "src/conversation/reducer.ts",
+      "line": 50,
+      "params": [
+        {
+          "name": "view",
+          "ts_type": "ConversationView",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "page",
+          "ts_type": "ConversationTurnsPage",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "ConversationView",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "prependOlderPage",
+      "file": "src/conversation/reducer.ts",
+      "line": 57,
+      "params": [
+        {
+          "name": "view",
+          "ts_type": "ConversationView",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "page",
+          "ts_type": "ConversationTurnsPage",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "ConversationView",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "undoableOpener",
+      "file": "src/conversation/reducer.ts",
+      "line": 63,
+      "params": [
+        {
+          "name": "turn",
+          "ts_type": "ConversationTurn",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "UserMessageItem | undefined",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "turnResult",
+      "file": "src/conversation/reducer.ts",
+      "line": 71,
+      "params": [
+        {
+          "name": "turn",
+          "ts_type": "ConversationTurnHeader",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "('running' | 'completed' | 'cancelled' | 'failed')",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "findPromptMessage",
+      "file": "src/conversation/reducer.ts",
+      "line": 83,
+      "params": [
+        {
+          "name": "turns",
+          "ts_type": "readonly ConversationTurn[]",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "promptId",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "{ turn: ConversationTurn; item: UserMessageItem } | undefined",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    }
+  ],
+  "classes": [],
+  "js_only": []
+}

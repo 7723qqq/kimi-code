@@ -134,10 +134,7 @@ function checkPlaceholderParity(enPath, zhPath) {
       .filter((p) => !PLURAL_MARKERS.has(p))
       .toSorted((a, b) => a.localeCompare(b));
 
-    if (
-      enPlaceholders.length > 0 &&
-      JSON.stringify(enPlaceholders) !== JSON.stringify(zhPlaceholders)
-    ) {
+    if (JSON.stringify(enPlaceholders) !== JSON.stringify(zhPlaceholders)) {
       errors.push(
         `${path.basename(zhPath)} → ${String(key)}: placeholder mismatch\n` +
           `  en: {{${enPlaceholders.join('}}, {{')}}}\n` +
@@ -158,6 +155,10 @@ const LOCALE_PAIRS = [
   {
     en: 'apps/vscode/webview-ui/src/i18n/locales/en.ts',
     zh: 'apps/vscode/webview-ui/src/i18n/locales/zh.ts',
+  },
+  {
+    en: 'apps/vscode/src/i18n/locales/en.ts',
+    zh: 'apps/vscode/src/i18n/locales/zh.ts',
   },
 ];
 

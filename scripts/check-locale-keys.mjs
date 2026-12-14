@@ -43,6 +43,11 @@ const LOCALE_SOURCES = [
     en: 'apps/vscode/webview-ui/src/i18n/locales/en.ts',
     zh: 'apps/vscode/webview-ui/src/i18n/locales/zh.ts',
   },
+  {
+    name: 'vscode-host',
+    en: 'apps/vscode/src/i18n/locales/en.ts',
+    zh: 'apps/vscode/src/i18n/locales/zh.ts',
+  },
 ];
 
 // ── Key collection ───────────────────────────────────────────────────────────

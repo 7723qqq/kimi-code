@@ -12,9 +12,9 @@ import {
 } from '#/agent/contextMemory/contextOps';
 import { isUndoAnchor, isValidUndoCount } from '#/agent/contextMemory/conversationTime';
 import { IAgentConversationUndoParticipantRegistry } from '#/agent/contextMemory/conversationUndoParticipants';
+import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
 import { isUserPromptSubmitHookPart } from '#/agent/contextMemory/hookParts';
 import type { UserPromptOrigin } from '#/agent/contextMemory/types';
-import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { loopUserAttributes } from '#/agent/loop/userEntry';
 import { turnKey } from '#/agent/loop/turnOps';
@@ -34,7 +34,7 @@ import { ISessionRunGate } from '#/session/sessionActivity/sessionRunGate';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 import { SessionMetaUpdated } from '#/session/sessionMetadata/sessionMetaEvents';
-import { ISessionTokenCountingService } from '#/session/tokenCounting/sessionTokenCounting';
+import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { ForkLineError, IWireService } from '#/wire/wire';
 

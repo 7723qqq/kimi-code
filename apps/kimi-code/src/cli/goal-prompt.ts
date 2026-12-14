@@ -6,6 +6,7 @@ import { parseGoalCommand } from '#/tui/commands/index';
 export interface HeadlessGoalCreate {
   readonly objective: string;
   readonly replace: boolean;
+  readonly completionCriterion?: string;
 }
 
 export const GOAL_EXIT_CODES = {
@@ -36,7 +37,13 @@ export function parseHeadlessGoalCreate(prompt: string): HeadlessGoalCreate | un
     throw new Error(parsed.message);
   }
   if (parsed.kind !== 'create') return undefined;
-  return { objective: parsed.objective, replace: parsed.replace };
+  return {
+    objective: parsed.objective,
+    replace: parsed.replace,
+    ...(parsed.completionCriterion !== undefined
+      ? { completionCriterion: parsed.completionCriterion }
+      : {}),
+  };
 }
 
 export interface GoalSummary {

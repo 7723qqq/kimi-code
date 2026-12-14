@@ -20,6 +20,7 @@ describe('goal and spec-goal isolation', () => {
 
   beforeEach(async () => {
     ctx = createTestAgent(execEnvServices({}));
+    await ctx.open();
     await ctx.restorePersisted();
   });
 

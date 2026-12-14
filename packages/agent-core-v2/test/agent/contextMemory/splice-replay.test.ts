@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { SyncDescriptor } from '#/_base/di/descriptors';
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { TestInstantiationService } from '#/_base/di/test';
-import { IAgentBlobService } from '#/agent/blob/agentBlobService';
+import { IAgentBlobService, type DehydratedParts, type PendingBlob } from '#/agent/blob/agentBlobService';
 import { buildCompactionContinuationText } from '#/agent/contextMemory/compactionHandoff';
 import {
   ContextAppendLoopEvent,
@@ -24,7 +24,7 @@ import { InMemoryStorageService } from '#/persistence/backends/memory/inMemorySt
 import { AppendLogStore } from '#/persistence/backends/node-fs/appendLogStore';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
-import { ISessionTokenCountingService } from '#/session/tokenCounting/sessionTokenCounting';
+import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import type { DeepReadonly } from '#/state/state';
 import { AGENT_WIRE_RECORD_KEY, type WireRecord } from '#/wire/record';
@@ -60,6 +60,16 @@ class StubBlobService implements IAgentBlobService {
 
   isBlobRef(url: string): boolean {
     return url.startsWith(BLOBREF);
+  }
+
+  dehydrateParts(parts: readonly ContentPart[]): DehydratedParts {
+    return { parts: parts.map((part) => this.offloadPart(part)), blobs: [] };
+  }
+
+  async writeBlobs(blobs: readonly PendingBlob[]): Promise<void> {
+    for (const blob of blobs) {
+      this.store.set(blob.hash, new TextDecoder().decode(blob.data));
+    }
   }
 
   async offloadParts(parts: readonly ContentPart[]): Promise<readonly ContentPart[]> {
@@ -485,7 +495,7 @@ describe('AgentContextMemoryService (wire-backed)', () => {
     expect(textOf(model[1]!)).toBe('tail');
   });
 
-  it('offloads an oversized content part on dispatch and rehydrates it byte-for-byte on replay', async () => {
+  it('offloads an oversized content part on dispatch and rehydrates it byte-for-byte on demand', async () => {
     const host = buildHost(KEY);
     const big = 'A'.repeat(200);
     const dataUri = `data:image/png;base64,${big}`;
@@ -514,14 +524,14 @@ describe('AgentContextMemoryService (wire-backed)', () => {
       testWireScope(SCOPE, REPLAY_KEY),
       records,
     );
-    expect(blob.loadCalls).toBeGreaterThanOrEqual(1);
+    expect(blob.loadCalls).toBe(0);
 
     const rebuilt = replay.agentState.get(contextMemoryKey);
-    expect(rebuilt).toEqual(live);
-    expect(mediaUrl(rebuilt[0]!)).toBe(dataUri);
+    expect(mediaUrl(rebuilt[0]!).startsWith(BLOBREF)).toBe(true);
+    expect(await blob.loadParts(rebuilt[0]!.content)).toEqual(live[0]!.content);
   });
 
-  it('settles an open step when blob rehydration replaces the folded context state', async () => {
+  it('keeps the folded state consistent when a replayed message still holds a blob reference', async () => {
     const host = buildHost(KEY);
     const big = 'A'.repeat(200);
 
@@ -544,7 +554,7 @@ describe('AgentContextMemoryService (wire-backed)', () => {
       testWireScope(SCOPE, REPLAY_KEY),
       records,
     );
-    expect(blob.loadCalls).toBeGreaterThanOrEqual(1);
+    expect(blob.loadCalls).toBe(0);
 
     await replay.dispatcher.dispatch(
       new ContextAppendMessage({ agentId: 'test-agent', message: userMessage('retry') }),

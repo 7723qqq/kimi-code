@@ -18,8 +18,9 @@ function interruptedReasons(ctx: TestAgentContext): unknown[] {
 describe('Agent loop — error paths', () => {
   let ctx: TestAgentContext;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     ctx = createLoopTestAgent();
+    await ctx.open();
   });
 
   afterEach(async () => {

@@ -8,6 +8,11 @@ import { APIEmptyResponseError, APIStatusError } from '#/app/llmProtocol/errors'
 import type { Message } from '#/app/llmProtocol/message';
 import type { TokenUsage } from '#/app/llmProtocol/usage';
 import { estimateTokensForMessage } from '#/llm-adapter/contract/tokens';
+import PERSISTENT_DISABLED_REMINDER from '../../features/persistent/injection/persistent-disabled.md?raw';
+import {
+  PERSISTENT_INJECTION_VARIANT,
+  type PersistentInjectionDisclosure,
+} from '#/features/persistent/persistent';
 import { grandTotal } from '#human/llm/usage';
 
 import { CONTEXT_RECOVERY_HEADING } from './contextRecovery';
@@ -598,6 +603,21 @@ function parseWorkingToolArguments(
     return { path, lineRange: range };
   }
   return { path };
+}
+
+export function renderPersistentModeRecoverySection(
+  history: readonly ContextMessage[],
+): string | undefined {
+  const origin = history.toReversed().find(
+    (message) =>
+      message.origin?.kind === 'injection' &&
+      message.origin.variant === PERSISTENT_INJECTION_VARIANT,
+  )?.origin;
+  const disclosure =
+    origin?.kind === 'injection'
+      ? (origin.disclosure as PersistentInjectionDisclosure | undefined)
+      : undefined;
+  return disclosure?.enabled === false ? PERSISTENT_DISABLED_REMINDER.trim() : undefined;
 }
 
 export function renderRecentWorkingSetSection(

@@ -532,4 +532,84 @@ describe('server-v2 /api/v1 plugins', () => {
       },
     ]);
   });
+
+  it('supports custom marketplace source query, reload, updates check, and per-server MCP toggles', async () => {
+    const customDir = await mkdtemp(join(tmpdir(), 'kimi-custom-market-'));
+    createdDirs.push(customDir);
+    const pluginDir = join(customDir, 'plug-a');
+    await writeFile(
+      join(customDir, 'marketplace.json'),
+      JSON.stringify({
+        plugins: [{ id: 'plug-a', displayName: 'Plug A', source: './plug-a', version: '1.0.0' }],
+      }),
+    );
+    const { mkdir } = await import('node:fs/promises');
+    await mkdir(pluginDir, { recursive: true });
+    await writeFile(
+      join(pluginDir, 'kimi.plugin.json'),
+      JSON.stringify({
+        name: 'plug-a',
+        version: '1.0.0',
+        mcpServers: {
+          srv1: { transport: 'stdio', command: 'echo', args: ['hi'] },
+        },
+      }),
+    );
+
+    const customSource = join(customDir, 'marketplace.json');
+    const marketRes = await call<{ entries: { id: string }[] }>(
+      'GET',
+      `/api/v1/plugins/marketplace?source=${encodeURIComponent(customSource)}`,
+    );
+    expect(marketRes.body.code).toBe(0);
+    expect(marketRes.body.data.entries.map((e) => e.id)).toEqual(['plug-a']);
+
+    const previewRes = await call<{ mcpServers: { name: string }[] }>(
+      'POST',
+      '/api/v1/plugins/preview',
+      { marketplaceId: 'plug-a', marketplaceSource: customSource },
+    );
+    expect(previewRes.body.code).toBe(0);
+    expect(previewRes.body.data.mcpServers.map((s) => s.name)).toEqual(['srv1']);
+
+    const installRes = await call<{ id: string }>('POST', '/api/v1/plugins', {
+      marketplaceId: 'plug-a',
+      marketplaceSource: customSource,
+    });
+    expect(installRes.body.code).toBe(0);
+
+    const disableMcp = await call<{ ok: true }>(
+      'POST',
+      '/api/v1/plugins/plug-a/mcp-servers/srv1:disable',
+    );
+    expect(disableMcp.body.code).toBe(0);
+
+    const infoAfterDisable = await call<{ mcpServers: { name: string; enabled: boolean }[] }>(
+      'GET',
+      '/api/v1/plugins/plug-a',
+    );
+    expect(infoAfterDisable.body.data.mcpServers[0]?.enabled).toBe(false);
+
+    const enableMcp = await call<{ ok: true }>(
+      'POST',
+      '/api/v1/plugins/plug-a/mcp-servers/srv1:enable',
+    );
+    expect(enableMcp.body.code).toBe(0);
+
+    const missingMcp = await call('POST', '/api/v1/plugins/plug-a/mcp-servers/nope:enable');
+    expect(missingMcp.body.code).toBe(40408);
+
+    const reloadRes = await call<{ added: string[]; removed: string[]; errors: unknown[] }>(
+      'POST',
+      '/api/v1/plugins:reload',
+    );
+    expect(reloadRes.body.code).toBe(0);
+    expect(Array.isArray(reloadRes.body.data.added)).toBe(true);
+
+    const updatesRes = await call<{ updates: unknown[] }>('GET', '/api/v1/plugins/updates');
+    expect(updatesRes.body.code).toBe(0);
+    expect(updatesRes.body.data.updates).toEqual([]);
+
+    await call('POST', '/api/v1/plugins/plug-a:remove');
+  });
 });

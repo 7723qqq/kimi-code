@@ -25,8 +25,3 @@ Surfaces related atoms, concepts, and distilled procedures once per session with
 - **`reconsolidate`**: Update/supersede recalled memory with new evidence (`id` optional, defaults to last recall, `text`).
 - **`audit` / `stats` / `explain` / `rebuild`**: Inspect audit log (`limit`), scope counts (`scope`), recall trace (`query`), or rebuild graph from stored notes (`scope`).
 
-## When to use
-
-- After learning reusable decisions, patterns, or lessons — `write`.
-- When a task resembles prior work — `recall`.
-- When surfaced memory is wrong — `forget` or `reconsolidate`.

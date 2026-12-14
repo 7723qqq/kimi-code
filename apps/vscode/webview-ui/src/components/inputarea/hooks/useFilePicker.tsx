@@ -113,10 +113,11 @@ export function useFilePicker(
   const showMediaOption = filePickerMode === 'search' && canAddMedia && query === '';
   const fileMenuHeaderCount =
     filePickerMode === 'search' ? (showMediaOption ? 2 : 1) : folderPath ? 2 : 1;
+  const maxSelectedIndex = Math.max(0, fileMenuHeaderCount + fileItems.length - 1);
 
-  useEffect(() => {
-    setSelectedIndex((i) => Math.min(i, Math.max(0, fileMenuHeaderCount + fileItems.length - 1)));
-  }, [fileMenuHeaderCount, fileItems.length]);
+  if (selectedIndex > maxSelectedIndex) {
+    setSelectedIndex(maxSelectedIndex);
+  }
 
   const resetFilePicker = useCallback(() => {
     setSelectedIndex(0);
@@ -212,12 +213,10 @@ export function useFilePicker(
     (e: React.KeyboardEvent): boolean => {
       if (!showFileMenu) return false;
 
-      const maxIdx = Math.max(0, fileMenuHeaderCount + fileItems.length - 1);
-
       switch (e.key) {
         case 'ArrowDown':
           e.preventDefault();
-          setSelectedIndex((i) => Math.min(i + 1, maxIdx));
+          setSelectedIndex((i) => Math.min(i + 1, maxSelectedIndex));
           return true;
         case 'ArrowUp':
           e.preventDefault();
@@ -260,6 +259,7 @@ export function useFilePicker(
     },
     [
       showFileMenu,
+      maxSelectedIndex,
       fileMenuHeaderCount,
       fileItems,
       filePickerMode,

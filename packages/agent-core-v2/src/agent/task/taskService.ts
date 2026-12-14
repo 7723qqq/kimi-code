@@ -237,6 +237,7 @@ export class AgentTaskService extends Disposable implements IAgentTaskService {
   private readonly settledOrder: string[] = [];
   private exitSuppressionArmed = false;
   private readonly buildingNotificationKeys = new Set<string>();
+  private readonly pendingNotificationPreparations = new Set<string>();
   private readonly pendingNotificationRequests = new Map<string, LoopNotifyHandle>();
   private readonly persistence: AgentTaskPersistence;
   private notificationRestoreQueue: Promise<void> = Promise.resolve();
@@ -293,12 +294,16 @@ export class AgentTaskService extends Disposable implements IAgentTaskService {
       }),
     );
     this._register(
-      this.dispatcher.hooks.onDidRestore.register('task', async (_ctx, next) => {
+      this.loop.beforeStart('taskHistory', async () => {
+        await this.reconcile();
+      }),
+    );
+    this._register(
+      this.dispatcher.afterRestore('task.history', async () => {
         for (const key of this.states.get(taskNotificationDeliveryKey)) {
           this.deliveredNotificationKeys.add(key);
         }
         await this.restoreAfterReplay();
-        await next();
         await this.flushRestoredTaskNotifications();
       }),
     );
@@ -1035,6 +1040,10 @@ export class AgentTaskService extends Disposable implements IAgentTaskService {
     );
   }
 
+  hasPendingNotifications(): boolean {
+    return this.pendingNotificationPreparations.size > 0 || this.buildingNotificationKeys.size > 0;
+  }
+
   private assertCanRegister(detached: boolean): void {
     const maxRunningTasks = resolveAgentTaskConfig(this.config)?.maxRunningTasks;
     if (maxRunningTasks === undefined) return;
@@ -1238,28 +1247,35 @@ export class AgentTaskService extends Disposable implements IAgentTaskService {
       entry.timeoutHandle = undefined;
     }
     const foregroundRelease = entry.foregroundRelease;
-    if (this.marksTerminalNotificationSuppressed(entry)) {
-      entry.terminalNotificationSuppressed = true;
+    if (this.isDetached(entry) && !this.isTerminalNotificationSuppressed(entry.taskId)) {
+      this.pendingNotificationPreparations.add(entry.taskId);
     }
-    if (entry.outputPersistStarted) {
-      await this.persistLive(entry);
-      await entry.outputWriteQueue;
-      this.trimTerminalRetainedOutput(entry);
-    } else {
-      entry.pendingOutput = [];
-      entry.pendingOutputBytes = 0;
+    try {
+      if (this.marksTerminalNotificationSuppressed(entry)) {
+        entry.terminalNotificationSuppressed = true;
+      }
+      if (entry.outputPersistStarted) {
+        await this.persistLive(entry);
+        await entry.outputWriteQueue;
+        this.trimTerminalRetainedOutput(entry);
+      } else {
+        entry.pendingOutput = [];
+        entry.pendingOutputBytes = 0;
+      }
+      if (
+        this.marksTerminalNotificationSuppressed(entry) &&
+        entry.terminalNotificationSuppressed !== true
+      ) {
+        entry.terminalNotificationSuppressed = true;
+        await this.persistLive(entry);
+      }
+      if (entry.persistenceError !== undefined) {
+        this.warnOutputPersistenceFailed(entry, entry.persistenceError);
+      }
+      await this.fireTerminalEffects(entry);
+    } finally {
+      this.pendingNotificationPreparations.delete(entry.taskId);
     }
-    if (
-      this.marksTerminalNotificationSuppressed(entry) &&
-      entry.terminalNotificationSuppressed !== true
-    ) {
-      entry.terminalNotificationSuppressed = true;
-      await this.persistLive(entry);
-    }
-    if (entry.persistenceError !== undefined) {
-      this.warnOutputPersistenceFailed(entry, entry.persistenceError);
-    }
-    this.fireTerminalEffects(entry);
     this.recordSettledTask(entry);
     foregroundRelease?.resolve('terminal');
     this.resolveWaiters(entry);
@@ -1283,14 +1299,17 @@ export class AgentTaskService extends Disposable implements IAgentTaskService {
     }
   }
 
-  private fireTerminalEffects(entry: ManagedTask): void {
+  private async fireTerminalEffects(entry: ManagedTask): Promise<void> {
     if (entry.terminalFired) return;
     if (!this.isDetached(entry)) return;
     entry.terminalFired = true;
     const info = this.toInfo(entry);
-    void this.notifyAgentTask(info).catch((error) => {
+    try {
+      await this.notifyAgentTask(info);
+    } catch (error) {
       this.log.error('task notification delivery failed', { taskId: info.taskId, error });
-    });
+    }
+    this.pendingNotificationPreparations.delete(entry.taskId);
     this.recordTaskTerminated(info, this.retainedOutputTail(entry));
   }
 

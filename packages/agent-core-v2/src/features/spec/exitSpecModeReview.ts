@@ -1,4 +1,5 @@
-import { reviewDecisionFromLabel, SpecReviewDecision } from '#/agent/interaction/reviewDecisions';
+import { onUnexpectedError } from '#/_base/errors/unexpectedError';
+import { reviewDecisionFromLabel, SpecReviewDecision } from '#/features/interaction/reviewDecisions';
 import type { ApprovalResponse, PermissionPolicyResolution } from '#/agent/permissionPolicy/types';
 import type { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
 import type {
@@ -111,7 +112,7 @@ export class ExitSpecModeReview {
 
     const decision = reviewDecisionFromLabel(result.selectedLabel);
     if (decision === SpecReviewDecision.REJECT_AND_EXIT) {
-      this.spec.exit();
+      void this.spec.exit().catch(onUnexpectedError);
       return {
         kind: 'result',
         result: {

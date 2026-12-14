@@ -49,6 +49,7 @@ import { DOCK_MODEL_SELECTOR_ROWS } from '../constant/rendering';
 import { formatErrorMessage } from '../utils/event-payload';
 import { effectiveModelForHost } from '../utils/model-switch';
 import { thinkingEffortToConfig } from '../utils/thinking-config';
+import { currentEffortId } from '../utils/thinking-label';
 import type { SlashCommandHost } from './dispatch';
 import { promptApiKey, promptBaseUrl, promptCatalogProviderSelection } from './prompts';
 
@@ -184,6 +185,7 @@ function buildProviderManagerOptions(host: SlashCommandHost): ProviderManagerOpt
     onClose: () => {
       host.restoreEditor();
     },
+    terminalRows: () => host.state.terminal.rows,
   };
 }
 
@@ -447,9 +449,9 @@ export async function setDefaultModel(
   const gateOwnsSwitch = refreshed === 'gated';
   let engineTrackedSwitch = refreshed === 'gated' ? true : refreshed;
   // refreshConfigAfterLogin reactivates from the persisted config, so a pick
-  // the gate keeps session-only never reaches the runtime — apply it after
-  // the refresh, or the persisted value would clobber it.
-  if (!gateOwnsSwitch && thinking.effort === undefined && effort !== 'off' && effort !== 'on') {
+  // whose persisted effort differs from the pick must be applied after the
+  // refresh, or the persisted value would clobber it.
+  if (!gateOwnsSwitch && thinking.effort !== effort && effort !== 'off' && effort !== 'on') {
     engineTrackedSwitch =
       (await host.authFlow.activateModelAfterLogin(alias, effort)) || engineTrackedSwitch;
   }
@@ -548,7 +550,10 @@ async function mountProviderModelSelector(
     providers: stateConfig.providers,
     currentValue: host.state.appState.model,
     selectedValue: firstNewAlias,
-    currentThinkingEffort: host.state.appState.thinkingEffort,
+    currentThinkingEffort: currentEffortId(
+      host.state.appState.thinkingEffort,
+      host.state.appState.persistent ?? false,
+    ),
     initialTabId: firstNewProvider ?? providerIds[0],
     layout:
       host.state.dockContainer === undefined
@@ -831,10 +836,13 @@ function promptProviderForm(
   options: ProviderFormDialogOptions,
 ): Promise<ProviderFormValue | undefined> {
   return new Promise((resolve) => {
-    const dialog = new ProviderFormDialogComponent((result) => {
-      host.restoreEditor();
-      resolve(result.kind === 'ok' ? result.value : undefined);
-    }, options);
+    const dialog = new ProviderFormDialogComponent(
+      (result) => {
+        host.restoreEditor();
+        resolve(result.kind === 'ok' ? result.value : undefined);
+      },
+      { ...options, terminalRows: options.terminalRows ?? (() => host.state.terminal.rows) },
+    );
     host.mountEditorReplacement(dialog);
   });
 }

@@ -166,13 +166,13 @@ describe('plan ops (wire-backed)', () => {
     expect(agentState.get(planKey).lastTransition).toBe('exit');
   });
 
-  it('keeps the last transition across a re-entry', async () => {
+  it('clears the last transition when a new plan is entered', async () => {
     await dispatcher.dispatch(new PlanModeEnter({ agentId: MAIN_AGENT_ID, id: 'p1' }));
     await dispatcher.dispatch(new PlanModeExit({ agentId: MAIN_AGENT_ID, id: 'p1' }));
     await dispatcher.dispatch(new PlanModeEnter({ agentId: MAIN_AGENT_ID, id: 'p2' }));
 
     expect(agentState.get(planKey).active).toBe(true);
-    expect(agentState.get(planKey).lastTransition).toBe('exit');
+    expect(agentState.get(planKey).lastTransition).toBeUndefined();
   });
 
   it('does not record a transition when cancel arrives while inactive', async () => {

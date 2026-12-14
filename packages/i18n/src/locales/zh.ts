@@ -298,9 +298,6 @@ export const zh: DeepPartial<typeof import('./en').default> = {
       '用户取消了当前目标。请忽略该目标的早期活跃目标提醒。除非用户启动或恢复目标，否则正常处理下一个用户请求。',
     forkClearedReminder:
       '此复刻没有当前目标。请忽略源会话中的早期活跃目标提醒。除非用户启动新目标，否则正常处理请求。',
-    completionCriterionEmpty: '目标需要一个完成标准——一个具体、可验证的“完成”条件。',
-    completionCriterionTooShort:
-      '完成标准过短（至少 {{min}} 个字符）。请描述一个具体、可检查的“完成”条件。',
     pausedRateLimit: '供应商速率限制后暂停',
     pausedConnectionError: '供应商连接错误后暂停',
     pausedAuthError: '供应商认证错误后暂停',
@@ -544,7 +541,7 @@ export const zh: DeepPartial<typeof import('./en').default> = {
       writeNeedsReference: 'Memory 内容必须引用一个已存在的 git 提交 sha。\npath: {{path}}',
     },
     memoryGraph: {
-      action: 'Memory graph: {{action}}',
+      action: 'Memory graph：{{action}}',
       unknownAction: '未知的 memory graph 操作: {{action}}',
       writeRequired: '写入需要 `text` 参数。',
       scopeAllNotWritable:

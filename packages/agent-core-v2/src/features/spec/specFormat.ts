@@ -15,9 +15,17 @@ export function validateSpecFormat(markdown: string): string | undefined {
 }
 
 function formatLine(markdown: string): string {
-  return (markdown.replace(/^\uFEFF/, '').split('\n').find((line) => line.trim() !== '') ?? '').trim();
+  const lines = markdown
+    .replace(/^\uFEFF/, '')
+    .split('\n')
+    .filter((line) => line.trim() !== '')
+    .slice(0, 10);
+  return lines.find((line) => /^Spec-Format:/i.test(line.trim()))?.trim() ?? '';
 }
 
-export function specExitNeedsApproval(format: SpecFormat, mode: 'manual' | 'auto' | 'yolo'): boolean {
+export function specExitNeedsApproval(
+  format: SpecFormat,
+  mode: 'manual' | 'auto' | 'yolo' | 'unrestricted',
+): boolean {
   return format === 'ledger-v1' || mode !== 'auto';
 }

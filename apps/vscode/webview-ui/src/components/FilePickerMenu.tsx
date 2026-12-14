@@ -7,6 +7,7 @@ import {
 } from '@tabler/icons-react';
 import { Fragment, useEffect, useRef } from 'react';
 
+import { t } from '@/i18n';
 import { mentionMatchSpans, type MentionMatchSpan } from '@/lib/mention-match';
 import { cn } from '@/lib/utils';
 
@@ -139,7 +140,7 @@ export function FilePickerMenu({
               )}
             >
               <IconPhoto className="size-3.5 text-muted-foreground" />
-              <span className="text-xs">Select images or videos…</span>
+              <span className="text-xs">{t('filePicker.selectMedia')}</span>
             </button>
           )}
           <button
@@ -153,7 +154,7 @@ export function FilePickerMenu({
             )}
           >
             <IconFolderOpen className="size-3.5 text-muted-foreground" />
-            <span className="text-xs">Browse folders…</span>
+            <span className="text-xs">{t('filePicker.browseFolders')}</span>
           </button>
         </>
       ) : (
@@ -169,7 +170,7 @@ export function FilePickerMenu({
             )}
           >
             <IconArrowLeft className="size-3.5 text-muted-foreground" />
-            <span className="text-xs">Back to search</span>
+            <span className="text-xs">{t('filePicker.backToSearch')}</span>
           </button>
           {currentPath && (
             <button
@@ -193,10 +194,10 @@ export function FilePickerMenu({
       )}
       <div className={cn('max-h-64 overflow-y-auto', isStale && 'opacity-60')}>
         {isLoading ? (
-          <div className="px-2 py-4 text-center text-xs text-muted-foreground">Loading…</div>
+          <div className="px-2 py-4 text-center text-xs text-muted-foreground">{t('common.loading')}</div>
         ) : items.length === 0 ? (
           <div className="px-2 py-4 text-center text-xs text-muted-foreground">
-            {mode === 'search' ? 'No files found' : 'Empty folder'}
+            {mode === 'search' ? t('filePicker.noFilesFound') : t('filePicker.emptyFolder')}
           </div>
         ) : (
           items.map((item, idx) => {

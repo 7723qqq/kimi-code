@@ -23,7 +23,11 @@ import {
   isBusinessMembershipRevokedResult,
   toManagedWorkspaceSummary,
 } from '../utils/business-membership';
-import { thinkingEffortFromConfig } from '../utils/thinking-config';
+import {
+  thinkingEffortFromConfig,
+  configuredPersistentFromConfig,
+} from '../utils/thinking-config';
+import { currentEffortId } from '../utils/thinking-label';
 
 export interface WorkspaceSwitchSummary {
   readonly displayName: string;
@@ -306,6 +310,7 @@ export class AuthFlowController {
           await this.activateModelAfterLogin(
             defaultModel,
             thinkingEffortFromConfig(config.thinking),
+            configuredPersistentFromConfig(config.thinking),
           );
           this.host.setAppState({
             availableModels,
@@ -342,7 +347,11 @@ export class AuthFlowController {
    * those paths. Thinking-effort changes are orthogonal: the engine's
    * `thinking_toggle` fires from `setThinking` regardless of this flag.
    */
-  async activateModelAfterLogin(model: string, effort?: string): Promise<boolean> {
+  async activateModelAfterLogin(
+    model: string,
+    effort?: string,
+    persistent?: boolean,
+  ): Promise<boolean> {
     const { host } = this;
     if (host.session !== undefined) {
       const session = host.session;
@@ -350,6 +359,9 @@ export class AuthFlowController {
       await session.setModel(model);
       if (effort !== undefined) {
         await session.setThinking(effort);
+      }
+      if (persistent !== undefined) {
+        await session.setPersistent(persistent);
       }
       return modelChanged;
     }
@@ -362,6 +374,10 @@ export class AuthFlowController {
     if (effort !== undefined) {
       patch.thinkingEffort = effort as ThinkingEffort;
       patch.lazySessionThinking = effort as ThinkingEffort;
+    }
+    if (persistent !== undefined) {
+      patch.persistent = persistent;
+      patch.lazySessionPersistent = persistent;
     }
     host.setAppState(patch);
     return false;
@@ -404,6 +420,7 @@ export class AuthFlowController {
     }
 
     const effort = thinkingEffortFromConfig(config.thinking);
+    const persistent = configuredPersistentFromConfig(config.thinking);
     const slashHost = this.host as unknown as SlashCommandHost;
     host.setAppState({ availableModels, availableProviders });
     if (matchedModelSwitchRule(slashHost, defaultModel) !== undefined) {
@@ -416,13 +433,16 @@ export class AuthFlowController {
       confirmThenPerformModelSwitch(
         slashHost,
         defaultModel,
-        effortOverride ?? effort ?? slashHost.state.appState.thinkingEffort,
+        currentEffortId(
+          effortOverride ?? effort ?? slashHost.state.appState.thinkingEffort,
+          persistent ?? false,
+        ),
         'session',
       );
       return 'gated';
     }
 
-    const activated = await this.activateModelAfterLogin(defaultModel, effort);
+    const activated = await this.activateModelAfterLogin(defaultModel, effort, persistent);
     if (host.session === undefined) {
       // Session-less v2: also hydrate permission/plan defaults from the
       // refreshed config, same as startup.

@@ -8,4 +8,5 @@ export default {
   closeConfirmMessage: '关闭后当前侧边聊天记录将被清除且无法恢复。',
   closeConfirmMultipleMessage: '将关闭 {count} 个侧边聊天标签页，其中的聊天记录将被清除且无法恢复。',
   closeConfirmAction: '关闭侧边聊天',
+  waitsForWorktree: '工作树就绪后才能使用侧边聊天',
 };

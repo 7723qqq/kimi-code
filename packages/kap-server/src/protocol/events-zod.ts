@@ -141,7 +141,7 @@ export const skillActivationOriginSchema = z.object({
   activationId: z.string(),
   skillName: z.string(),
   skillArgs: z.string().optional(),
-  trigger: z.enum(['user-slash', 'model-tool', 'nested-skill']),
+  trigger: z.enum(['user-slash', 'model-tool']),
   skillType: z.string().optional(),
   skillPath: z.string().optional(),
   skillSource: skillSourceSchema.optional(),
@@ -308,6 +308,7 @@ export const goalChangeStatsSchema = z.object({
 export const goalChangeKindSchema = z.enum([
   'lifecycle',
   'completion',
+  'judge',
 ]) satisfies z.ZodType<GoalChangeKind>;
 
 export const goalChangeSchema = z.object({
@@ -316,6 +317,12 @@ export const goalChangeSchema = z.object({
   reason: z.string().optional(),
   stats: goalChangeStatsSchema.optional(),
   actor: goalActorSchema.optional(),
+  judgePhase: z.enum(['started', 'completed']).optional(),
+  judgeMode: z.enum(['checkin', 'completion']).optional(),
+  judgePath: z.enum(['subagent', 'transcript']).optional(),
+  judgeOk: z.boolean().optional(),
+  judgeImpossible: z.boolean().optional(),
+  judgeAgentId: z.string().optional(),
 }) satisfies z.ZodType<GoalChange>;
 
 export const kimiErrorCodeSchema = z.enum([
@@ -382,7 +389,6 @@ export const kimiErrorCodeSchema = z.enum([
   'skill.type_unsupported',
   'skill.name_empty',
   'skill.parse_failed',
-  'skill.nested_too_deep',
   'records.write_failed',
   'compaction.failed',
   'compaction.unable',
@@ -584,6 +590,7 @@ export const agentStatusUpdatedEventSchema = z.object({
   agentId: z.string(),
   model: z.string().optional(),
   thinkingEffort: z.string().optional(),
+  persistent: z.boolean().optional(),
   contextTokens: z.number().optional(),
   maxContextTokens: z.number().optional(),
   contextUsage: z.number().optional(),
@@ -765,7 +772,7 @@ export const skillActivatedEventSchema = z.object({
   activationId: z.string(),
   skillName: z.string(),
   skillArgs: z.string().optional(),
-  trigger: z.enum(['user-slash', 'model-tool', 'nested-skill']),
+  trigger: z.enum(['user-slash', 'model-tool']),
   skillPath: z.string().optional(),
   skillSource: skillSourceSchema.optional(),
 });

@@ -19,7 +19,7 @@ function pushSessionOccupiedWarning(err: unknown): void {
   warningsStore().pushWarning({
     severity: 'warning',
     title: t('warnings.sessionOccupied.title'),
-    message: sessionOccupiedMessage(err),
+    message: sessionOccupiedMessage(t, err),
   });
 }
 
@@ -35,7 +35,7 @@ export async function confirmSessionOccupied(err: unknown, sessionId: string): P
   });
   const ok = await dialog.confirm({
     title: t('warnings.sessionOccupied.title'),
-    message: sessionOccupiedMessage(err),
+    message: sessionOccupiedMessage(t, err),
     confirmLabel: t('warnings.sessionOccupied.retry'),
     variant: 'primary',
   });

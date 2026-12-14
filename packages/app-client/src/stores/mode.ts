@@ -162,13 +162,26 @@ export const useModeStore = defineStore('kimi.mode', () => {
         towerModeBySession.value = { ...towerModeBySession.value, [sid]: false };
         saveTowerModeToStorage();
         markTowerPending({ pendingTowerBySession: pendingTowerBySession.value }, sid);
+        if (specModeBySession.value[sid]) {
+          specModeBySession.value = { ...specModeBySession.value, [sid]: false };
+        }
+        if (helloWorldModeBySession.value[sid]) {
+          helloWorldModeBySession.value = { ...helloWorldModeBySession.value, [sid]: false };
+        }
       }
       swarmModeBySession.value = { ...swarmModeBySession.value, [sid]: on };
       saveSwarmModeToStorage();
       markSwarmPending({ pendingSwarmBySession: pendingSwarmBySession.value }, sid);
       void modeHooks?.persistSessionProfile({ swarmMode: on, towerMode: on ? false : undefined });
     } else {
-      if (on && draftModes.towerMode) draftModes.towerMode = false;
+      if (on) {
+        if (draftModes.towerMode) {
+          draftModes.towerMode = false;
+          draftModes.towerBase = undefined;
+        }
+        if (draftModes.specMode) draftModes.specMode = false;
+        if (draftModes.helloWorldMode) draftModes.helloWorldMode = false;
+      }
       draftModes.swarmMode = on;
     }
   }
@@ -186,6 +199,12 @@ export const useModeStore = defineStore('kimi.mode', () => {
         planModeBySession.value = { ...planModeBySession.value, [sid]: false };
         savePlanModeToStorage();
         markPlanPending({ pendingPlanBySession: pendingPlanBySession.value }, sid);
+        if (specModeBySession.value[sid]) {
+          specModeBySession.value = { ...specModeBySession.value, [sid]: false };
+        }
+        if (helloWorldModeBySession.value[sid]) {
+          helloWorldModeBySession.value = { ...helloWorldModeBySession.value, [sid]: false };
+        }
       }
       towerModeBySession.value = { ...towerModeBySession.value, [sid]: on };
       saveTowerModeToStorage();
@@ -202,8 +221,12 @@ export const useModeStore = defineStore('kimi.mode', () => {
         ) ?? Promise.resolve(true)
       );
     }
-    if (on && draftModes.swarmMode) draftModes.swarmMode = false;
-    if (on && draftModes.planMode) draftModes.planMode = false;
+    if (on) {
+      if (draftModes.swarmMode) draftModes.swarmMode = false;
+      if (draftModes.planMode) draftModes.planMode = false;
+      if (draftModes.specMode) draftModes.specMode = false;
+      if (draftModes.helloWorldMode) draftModes.helloWorldMode = false;
+    }
     draftModes.towerMode = on;
     draftModes.towerBase = on ? base : undefined;
     return Promise.resolve(true);
@@ -222,8 +245,37 @@ export const useModeStore = defineStore('kimi.mode', () => {
   function setSpecMode(on: boolean): Promise<boolean> {
     const sid = sessionsStore().activeSessionId;
     if (sid) {
+      if (on) {
+        if (towerModeBySession.value[sid]) {
+          towerModeBySession.value = { ...towerModeBySession.value, [sid]: false };
+          saveTowerModeToStorage();
+        }
+        if (swarmModeBySession.value[sid]) {
+          swarmModeBySession.value = { ...swarmModeBySession.value, [sid]: false };
+          saveSwarmModeToStorage();
+        }
+        if (planArmedBySession.value[sid]) {
+          planArmedBySession.value = { ...planArmedBySession.value, [sid]: false };
+          savePlanModeToStorage();
+        }
+        if (planModeBySession.value[sid]) {
+          planModeBySession.value = { ...planModeBySession.value, [sid]: false };
+        }
+        if (helloWorldModeBySession.value[sid]) {
+          helloWorldModeBySession.value = { ...helloWorldModeBySession.value, [sid]: false };
+        }
+      }
       specModeBySession.value = { ...specModeBySession.value, [sid]: on };
       return modeHooks?.persistSessionProfile({ specMode: on }, sid) ?? Promise.resolve(true);
+    }
+    if (on) {
+      if (draftModes.towerMode) {
+        draftModes.towerMode = false;
+        draftModes.towerBase = undefined;
+      }
+      if (draftModes.swarmMode) draftModes.swarmMode = false;
+      if (draftModes.planMode) draftModes.planMode = false;
+      if (draftModes.helloWorldMode) draftModes.helloWorldMode = false;
     }
     draftModes.specMode = on;
     return Promise.resolve(true);
@@ -236,9 +288,30 @@ export const useModeStore = defineStore('kimi.mode', () => {
   ): Promise<boolean> {
     const sid = sessionsStore().activeSessionId;
     if (sid) {
+      if (on) {
+        if (towerModeBySession.value[sid]) {
+          towerModeBySession.value = { ...towerModeBySession.value, [sid]: false };
+          saveTowerModeToStorage();
+        }
+        if (swarmModeBySession.value[sid]) {
+          swarmModeBySession.value = { ...swarmModeBySession.value, [sid]: false };
+          saveSwarmModeToStorage();
+        }
+        if (specModeBySession.value[sid]) {
+          specModeBySession.value = { ...specModeBySession.value, [sid]: false };
+        }
+      }
       helloWorldModeBySession.value = { ...helloWorldModeBySession.value, [sid]: on };
       const value = on && (trigger !== undefined || task !== undefined) ? { enabled: on, trigger, task } : on;
       return modeHooks?.persistSessionProfile({ helloWorldMode: value }, sid) ?? Promise.resolve(true);
+    }
+    if (on) {
+      if (draftModes.towerMode) {
+        draftModes.towerMode = false;
+        draftModes.towerBase = undefined;
+      }
+      if (draftModes.swarmMode) draftModes.swarmMode = false;
+      if (draftModes.specMode) draftModes.specMode = false;
     }
     draftModes.helloWorldMode = on;
     return Promise.resolve(true);

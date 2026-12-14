@@ -162,11 +162,13 @@ export const DEFAULT_STATUS_LINE_CONFIG: StatusLineConfig = {
 
 export const MarkdownConfigSchema = z.object({
   mermaid: z.enum(['off', 'final']),
+  tool_results: z.enum(['markdown', 'plain']),
 });
 export type MarkdownConfig = z.infer<typeof MarkdownConfigSchema>;
 
 export const DEFAULT_MARKDOWN_CONFIG: MarkdownConfig = {
   mermaid: 'final',
+  tool_results: 'markdown',
 };
 
 export const ToolCallDensitySchema = z.enum(['compact', 'balanced', 'detailed', 'ungrouped']);
@@ -274,6 +276,7 @@ export const TuiConfigFileSchema = z.object({
   markdown: z
     .object({
       mermaid: z.string().optional(),
+      tool_results: z.string().optional(),
     })
     .optional(),
   transcript: z
@@ -467,6 +470,15 @@ export function normalizeTuiConfig(
       warn(`[tui.toml] ignoring unknown markdown.mermaid value: ${mermaidValue}`);
     }
   }
+  const toolResultsValue = config.markdown?.tool_results;
+  let toolResultsMode: 'markdown' | 'plain' = DEFAULT_MARKDOWN_CONFIG.tool_results;
+  if (toolResultsValue !== undefined) {
+    if (toolResultsValue === 'markdown' || toolResultsValue === 'plain') {
+      toolResultsMode = toolResultsValue;
+    } else {
+      warn(`[tui.toml] ignoring unknown markdown.tool_results value: ${toolResultsValue}`);
+    }
+  }
   const transcriptValue = <T>(key: string, schema: z.ZodType<T>, value: unknown, fallback: T): T => {
     if (value === undefined) return fallback;
     const parsed = schema.safeParse(value);
@@ -540,6 +552,7 @@ export function normalizeTuiConfig(
     },
     markdown: {
       mermaid: mermaidMode,
+      tool_results: toolResultsMode,
     },
     transcript: {
       toolCallDensity: transcriptValue(
@@ -583,12 +596,15 @@ export function renderTuiConfig(config: TuiConfig): string {
       ? `# wheel_scroll_lines = "auto" # ${wheelScrollLinesComment}`
       : `wheel_scroll_lines = ${config.wheelScrollLines === 'auto' ? '"auto"' : String(config.wheelScrollLines)} # ${wheelScrollLinesComment}`;
   const followUpLine = `follow_up_behavior = "${resolveFollowUpBehavior(config.followUpBehavior)}" # "queue" | "steer"`;
-  const markdownSection =
-    config.markdown?.mermaid === 'off'
-      ? `[markdown]\nmermaid = "off" # "final" | "off"\n`
-      : `# [markdown]
+  const markdownLive =
+    config.markdown?.mermaid === 'off' || config.markdown?.tool_results === 'plain';
+  const markdownSection = markdownLive
+    ? `[markdown]\nmermaid = "${config.markdown?.mermaid ?? DEFAULT_MARKDOWN_CONFIG.mermaid}" # "final" | "off"\ntool_results = "${config.markdown?.tool_results ?? DEFAULT_MARKDOWN_CONFIG.tool_results}" # "markdown" | "plain"\n`
+    : `# [markdown]
 # Draw mermaid code blocks as diagrams in the terminal; "off" keeps highlighted source.
 # mermaid = "final" # "final" | "off"
+# Render tool-result prose (compaction summaries, Markdown file bodies) as Markdown.
+# tool_results = "markdown" # "markdown" | "plain"
 `;
   const statusSection =
     statusLines.length > 0

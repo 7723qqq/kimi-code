@@ -360,6 +360,22 @@ describe('FetchURL row', () => {
     expect(host.querySelector('.tl-lead')?.textContent).toContain('api.npmjs.org/downloads');
     expect(host.querySelector('.tl-lead')?.textContent).not.toContain('{"url"');
   });
+
+  it('renders fetched Markdown content through Markdown when ok', async () => {
+    const tool = {
+      name: 'FetchURL',
+      arg: '{"url":"https://example.com/page"}',
+      status: 'ok',
+      output: ['# Fetched title', '', 'Body paragraph'],
+    } as ToolCall;
+    mount(tool, 'en', resolveToolRenderer(tool));
+    await nextTick();
+
+    const stub = host.querySelector('.md-stub');
+    expect(stub).not.toBeNull();
+    expect(stub?.textContent).toContain('# Fetched title');
+    expect(stub?.textContent).toContain('Body paragraph');
+  });
 });
 
 describe('GrepTool result count', () => {

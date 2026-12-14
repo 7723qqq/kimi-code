@@ -229,3 +229,48 @@ describe('/effort support_efforts override', () => {
     expect(session.setThinking).not.toHaveBeenCalled();
   });
 });
+
+describe('/effort Persistent combinations', () => {
+  it.each([
+    ['maxpro', 'max', 'Max Pro'],
+    ['xhighpro', 'xhigh', 'XHigh Pro'],
+  ] as const)('applies %s as %s effort plus persistent mode', async (preset, effort, label) => {
+    const session = makeSession();
+    const setConfig = mock(async () => ({ providers: {} }));
+    const { driver } = await makeDriver(session, {
+      getConfig: mock(async () => ({
+        providers: { kimi: { type: 'kimi', apiKey: 'test-key' } },
+        models: {
+          k2: {
+            provider: 'kimi',
+            model: 'kimi-model',
+            maxContextSize: 100,
+            capabilities: ['thinking'],
+            supportEfforts: ['low', 'high', 'xhigh', 'max'],
+          },
+        },
+        defaultModel: 'k2',
+        thinking: { enabled: true, effort: 'high' },
+      })),
+      setConfig,
+    });
+
+    driver.handleUserInput(`/effort ${preset}`);
+
+    await waitForAssertion(() => {
+      expect(session.setThinking).toHaveBeenCalledWith(effort);
+    });
+    await waitForAssertion(() => {
+      expect(session.setPersistent).toHaveBeenCalledWith(true);
+    });
+    await waitForAssertion(() => {
+      expect(setConfig).toHaveBeenCalledWith({
+        defaultModel: 'k2',
+        thinking: { enabled: true, effort, persistent: true },
+      });
+    });
+    expect(driver.state.appState.thinkingEffort).toBe(effort);
+    expect(driver.state.appState.persistent).toBe(true);
+    expect(renderTranscript(driver)).toContain(`Thinking set to ${label}.`);
+  });
+});

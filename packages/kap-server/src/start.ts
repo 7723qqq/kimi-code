@@ -36,6 +36,7 @@ import {
   resolveConfigPath,
   resolveKimiHome,
   resolveLoggingConfig,
+  type ClientKind,
   type ServiceClassRecipe,
   type Scope,
   type ScopeSeed,
@@ -50,6 +51,7 @@ import { createRemoteControlManager, RemoteControlDeviceClient } from '@moonshot
 import Fastify, { LogController, type FastifyInstance } from 'fastify';
 
 import { installErrorHandler } from './error-handler';
+import { trackHttpConnections } from './httpConnections';
 import { createInstanceRegistry, type InstanceRegistration } from './instanceRegistry';
 import { createAuthHook, defaultIsBypassed } from './middleware/auth';
 import { createHostCheck, isHostCheckDisabled, parseAllowedHosts } from './middleware/hostnames';
@@ -68,7 +70,6 @@ import {
   startSuperAgentInBackground,
 } from './routes/superagent';
 import { assertWebAssets, registerWebAssetRoutes } from './routes/webAssets';
-import { drainGlobalSearchDisposals } from './search/searchService';
 import { classify } from './security/bindClassify';
 import { createAuthTokenService, type IAuthTokenService } from './services/auth/authTokenService';
 import { createCredentialValidator } from './services/auth/credentials';
@@ -91,6 +92,8 @@ import {
 } from './transport/ws/connectionRegistry';
 import { extractWsBearerToken } from './transport/ws/bearerProtocol';
 import { SessionEventBroadcaster, toConfigWarningItems } from './transport/ws/v1/sessionEventBroadcaster';
+import { heldPromptDispatcher } from './routes/heldPromptDispatcher';
+import { SessionWorktreeService } from './services/worktrees/sessionWorktreeService';
 import { registerWsV1, WS_PATH as WS_PATH_V1 } from './transport/ws/v1/registerWsV1';
 import { registerWsDebug, WS_DEBUG_PATH } from './transport/ws/debug/registerWsDebug';
 import { startUnixRpcServer } from './transport/stdioRpc';
@@ -152,6 +155,7 @@ export interface ServerStartOptions {
   readonly seeds?: ScopeSeed;
   readonly features?: readonly ServiceClassRecipe[];
   readonly hostIdentity: ServerHostIdentity;
+  readonly clientKind?: ClientKind;
   readonly pluginNodeRunner?: PluginNodeRunner;
   readonly skillDirs?: readonly string[];
   readonly webAssetsDir?: string;
@@ -263,6 +267,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
         replyStyleGuide: opts.hostIdentity.replyStyleGuide,
         uiCapabilities: [NOTIFY_USER_UI_CAPABILITY],
         pluginNodeRunner: opts.pluginNodeRunner,
+        clientKind: opts.clientKind,
       },
     },
     [...logSeed(logging), ...(opts.seeds ?? [])],
@@ -371,6 +376,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     genReqId: (req) => resolveRequestId(req.headers),
   }) as unknown as FastifyInstance;
   app.server.requestTimeout = 0;
+  const httpConnections = trackHttpConnections(app.server);
   registerRequestLogging(app);
   app.setValidatorCompiler(() => () => true);
   app.setSerializerCompiler(() => (data) => JSON.stringify(data));
@@ -415,6 +421,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     }
     configChangedPublisher.close();
     await remoteControlManager.close();
+    await worktrees.close();
     await app.close();
     if (superAgentService !== undefined) {
       try {
@@ -459,7 +466,6 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
       await core.instantiation.disposeAsync();
       await appendLogStore.drainRetirements();
       await drainSessionIndexMirror();
-      await drainGlobalSearchDisposals();
       await drainQueryStoreDisposals();
       await drainSessionMetadataWrites();
       await drainLogCloses();
@@ -497,12 +503,22 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
         );
   const transcriptService = new TranscriptService({ homeDir, core, logger });
   const conversations = new ConversationService(core);
+  const worktrees = new SessionWorktreeService(core, { logger, dispatchHeld: heldPromptDispatcher(core) });
+  try {
+    await worktrees.recoverInterrupted();
+  } catch (error) {
+    logger.warn(
+      { err: error instanceof Error ? error.message : String(error) },
+      'interrupted worktree setups could not be settled',
+    );
+  }
   const sessionRating = createServerSessionRating(core, { debugEndpoints, logger });
   const broadcaster = new SessionEventBroadcaster({
     core,
     logger,
     transcriptService,
     conversations,
+    worktrees,
   });
   notifyHosts = () => {
     if (hostNotifyTimer !== undefined) clearTimeout(hostNotifyTimer);
@@ -562,8 +578,8 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
           { name: 'providers', description: 'Configured providers' },
           { name: 'sessions', description: 'Session lifecycle' },
           { name: 'workspaces', description: 'Workspace registry + folder picker' },
+          { name: 'worktrees', description: 'Git worktrees for sessions' },
           { name: 'messages', description: 'Message history' },
-          { name: 'search', description: 'Global message search' },
           { name: 'transcript', description: 'Turn-granular session transcript' },
           { name: 'prompts', description: 'Prompt submission & abort' },
           { name: 'interactions', description: 'Approval and question responses' },
@@ -617,6 +633,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     connectionRegistry,
     broadcaster,
     conversations,
+    worktrees,
     transcriptService,
     hosts: hostBridges,
     sessionRating,
@@ -740,7 +757,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
 
     (socket as Socket).setNoDelay(true);
     if (wss === undefined) {
-      await proxyHostWebSocket(hostBridges, hostProxyTarget!, req, socket, head);
+      await proxyHostWebSocket(hostBridges, hostProxyTarget!, req, socket, head, opts.clientKind);
       return;
     }
     if (isV1) hostBridges.activate();
@@ -752,16 +769,19 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     );
   });
 
-  app.addHook('onClose', async () => {
+  app.addHook('preClose', async () => {
     connectionRegistry.closeAll('server shutting down');
     wssV1.close();
     wssDebug?.close();
     for (const client of wssSuperagent.clients) client.terminate();
     wssSuperagent.close();
+    httpConnections.closeWhenIdle();
+  });
+  app.addHook('onClose', async () => {
     await broadcaster.close();
   });
 
-  registerHostProxyRoutes(app, hostBridges);
+  registerHostProxyRoutes(app, hostBridges, opts.clientKind);
   app.get('/asyncapi.json', async (_req, reply) => {
     return reply
       .type('application/json')

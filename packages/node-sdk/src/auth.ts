@@ -16,6 +16,7 @@ import {
   type KimiOAuthLoginOptions,
   type KimiRegion,
   type ManagedAccountProfile,
+  type ManagedKimiConfigAdapter,
   type ManagedAccountProfileResult,
   type ManagedKimiConfigShape,
   type ManagedWorkspacesResult,
@@ -69,11 +70,22 @@ export interface KimiAuthWorkspaceSwitchResult {
   readonly warning?: string;
 }
 
+export type KimiAuthIdentityChange =
+  | { readonly providerName: string; readonly kind: 'authenticated' }
+  | { readonly providerName: string; readonly kind: 'logged_out' };
+
+export type KimiAuthConfigStore = Pick<
+  ManagedKimiConfigAdapter<ManagedKimiConfigShape>,
+  'read' | 'write'
+>;
+
 export interface KimiAuthFacadeOptions {
   readonly homeDir: string;
   readonly configPath: string;
+  readonly configStore?: KimiAuthConfigStore;
   readonly identity?: KimiHostIdentity | undefined;
   readonly onConfigUpdated?: ((config: KimiConfig) => void) | undefined;
+  readonly onIdentityChanged?: ((change: KimiAuthIdentityChange) => void) | undefined;
   readonly onRefresh?: ((outcome: OAuthRefreshOutcome) => void) | undefined;
   readonly telemetry?: TelemetryClient;
 }
@@ -83,19 +95,23 @@ type SDKManagedConfig = KimiConfig & ManagedKimiConfigShape;
 const LOGOUT_TELEMETRY_FLUSH_TIMEOUT_MS = 1_500;
 
 export class KimiAuthFacade {
-  private readonly toolkit: KimiOAuthToolkit<SDKManagedConfig>;
+  private readonly toolkit: KimiOAuthToolkit<ManagedKimiConfigShape>;
 
   constructor(private readonly options: KimiAuthFacadeOptions) {
-    this.toolkit = new KimiOAuthToolkit<SDKManagedConfig>({
+    const store: KimiAuthConfigStore = options.configStore ?? {
+      read: () => readConfigFileForUpdate(options.configPath) as SDKManagedConfig,
+      write: async (config) => {
+        await writeConfigFile(options.configPath, config as SDKManagedConfig);
+      },
+    };
+    this.toolkit = new KimiOAuthToolkit<ManagedKimiConfigShape>({
       homeDir: options.homeDir,
       identity: options.identity,
       onRefresh: options.onRefresh,
       configAdapter: {
         configPath: options.configPath,
-        read: () => readConfigFileForUpdate(options.configPath) as SDKManagedConfig,
-        write: async (config) => {
-          await writeConfigFile(options.configPath, config);
-        },
+        read: () => store.read(),
+        write: (config) => store.write(config),
         apply: applyManagedKimiCodeConfig,
         remove: applyManagedKimiCodeLogoutConfig,
       },
@@ -160,8 +176,11 @@ export class KimiAuthFacade {
     if (result.provision === undefined) {
       throw new Error('Kimi auth login did not provision model config.');
     }
-    const updated = readConfigFile(this.options.configPath);
-    this.options.onConfigUpdated?.(updated);
+    this.notifyConfigUpdated();
+    this.options.onIdentityChanged?.({
+      providerName: result.providerName,
+      kind: 'authenticated',
+    });
     return {
       providerName: result.providerName,
       ok: true,
@@ -195,8 +214,12 @@ export class KimiAuthFacade {
       }
     }
     const result = await this.toolkit.logout(providerName, oauthRef);
-    const updated = readConfigFile(this.options.configPath);
-    this.options.onConfigUpdated?.(updated);
+    this.notifyConfigUpdated();
+    this.options.onIdentityChanged?.({
+      providerName: result.providerName,
+      kind: 'logged_out',
+    });
+
     return {
       providerName: result.providerName,
       ok: result.ok,
@@ -272,8 +295,7 @@ export class KimiAuthFacade {
       duration_ms: Date.now() - startedAt,
     });
     if (result.provision !== undefined) {
-      const updated = readConfigFile(this.options.configPath);
-      this.options.onConfigUpdated?.(updated);
+      this.notifyConfigUpdated();
     }
     return {
       providerName: result.providerName,
@@ -327,6 +349,11 @@ export class KimiAuthFacade {
         : {}),
     };
   };
+
+  private notifyConfigUpdated(): void {
+    const onConfigUpdated = this.options.onConfigUpdated;
+    if (onConfigUpdated !== undefined) onConfigUpdated(readConfigFile(this.options.configPath));
+  }
 
   private resolveManagedAuth(providerName?: string): {
     readonly oauthRef?: OAuthRef | undefined;

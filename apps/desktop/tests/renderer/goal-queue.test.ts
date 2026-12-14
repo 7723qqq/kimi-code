@@ -79,7 +79,7 @@ function sessionRow(): AppSession {
 
 interface Recorder {
   appended: Array<[string, string]>;
-  updated: Array<[string, string, string]>;
+  updated: Array<[string, string, string, string | undefined]>;
   removed: Array<[string, string]>;
   moved: Array<[string, string, string]>;
   restored: Array<[string, AppUpcomingGoal]>;
@@ -95,11 +95,23 @@ function makeApi(recorder: Recorder, state: { goals: AppUpcomingGoal[] }): Recor
       state.goals = [...state.goals, queuedGoal(`g${state.goals.length + 1}`, objective)];
       return Promise.resolve([...state.goals]);
     },
-    updateSessionGoalQueueItem: (sid: string, goalId: string, objective: string) => {
-      recorder.updated.push([sid, goalId, objective]);
-      state.goals = state.goals.map((item) =>
-        item.id === goalId ? { ...item, objective } : item,
-      );
+    updateSessionGoalQueueItem: (
+      sid: string,
+      goalId: string,
+      objective: string,
+      completionCriterion?: string,
+    ) => {
+      recorder.updated.push([sid, goalId, objective, completionCriterion]);
+      state.goals = state.goals.map((item) => {
+        if (item.id !== goalId) return item;
+        const next: AppUpcomingGoal = { ...item, objective };
+        if (completionCriterion !== undefined) {
+          const criterion = completionCriterion.trim();
+          if (criterion.length > 0) next.completionCriterion = criterion;
+          else delete next.completionCriterion;
+        }
+        return next;
+      });
       return Promise.resolve([...state.goals]);
     },
     removeSessionGoalQueueItem: (sid: string, goalId: string) => {
@@ -222,6 +234,30 @@ describe('goal queue store', () => {
 
     await store.remove(SESSION_ID, firstId);
     expect(queueObjectives()).toEqual(['second']);
+  });
+
+  it('forwards a completion criterion on update and sends an empty string to clear it', async () => {
+    const store = goalQueueStore();
+    await store.append(SESSION_ID, 'first');
+    const firstId = queuedIdAt(0);
+
+    await store.update(SESSION_ID, firstId, 'first edited', 'the test suite passes');
+    expect(recorder.updated).toContainEqual([
+      SESSION_ID,
+      firstId,
+      'first edited',
+      'the test suite passes',
+    ]);
+    expect(goalQueueStore().queueBySession[SESSION_ID]?.[0]?.completionCriterion).toBe(
+      'the test suite passes',
+    );
+
+    await store.update(SESSION_ID, firstId, 'first edited', '');
+    expect(recorder.updated).toContainEqual([SESSION_ID, firstId, 'first edited', '']);
+    expect(goalQueueStore().queueBySession[SESSION_ID]?.[0]?.completionCriterion).toBeUndefined();
+
+    await store.update(SESSION_ID, firstId, 'first edited');
+    expect(recorder.updated).toContainEqual([SESSION_ID, firstId, 'first edited', undefined]);
   });
 
   it('promotes the head when no goal is running and the session is idle', async () => {
@@ -358,7 +394,8 @@ describe('GoalQueueManagerDialog', () => {
           busy: false,
           onMove: (id: string, direction: string) => events.push(['move', id, direction]),
           onRemove: (id: string) => events.push(['remove', id]),
-          onEdit: (id: string, objective: string) => events.push(['edit', id, objective]),
+          onEdit: (id: string, objective: string, completionCriterion: string) =>
+            events.push(['edit', id, objective, completionCriterion]),
           'onUpdate:open': () => undefined,
         }),
     });
@@ -418,7 +455,26 @@ describe('GoalQueueManagerDialog', () => {
 
     dialogButton('Save').click();
     await nextTick();
-    expect(events).toContainEqual(['edit', 'g1', 'first edited']);
+    expect(events).toContainEqual(['edit', 'g1', 'first edited', '']);
+  });
+
+  it('prefills and edits the completion criterion through the inline editor', async () => {
+    await mount([{ ...queuedGoal('g1', 'first'), completionCriterion: 'all tests pass' }]);
+    expect(bodyText()).toContain('all tests pass');
+
+    dialogButton('Edit').click();
+    await nextTick();
+
+    const textareas = document.body.querySelectorAll('textarea');
+    expect(textareas[1]?.value).toBe('all tests pass');
+    const criterion = textareas[1] as HTMLTextAreaElement;
+    criterion.value = 'coverage reaches 90%';
+    criterion.dispatchEvent(new Event('input'));
+    await nextTick();
+
+    dialogButton('Save').click();
+    await nextTick();
+    expect(events).toContainEqual(['edit', 'g1', 'first', 'coverage reaches 90%']);
   });
 
   it('says so when the session has nothing queued', async () => {

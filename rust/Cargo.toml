@@ -1,0 +1,16 @@
+[workspace]
+members = ["desktop-spike", "desktop"]
+exclude = ["port-conversation"]
+resolver = "2"
+
+[profile.dev]
+debug = 0
+
+# Centralized so desktop/desktop-spike cannot drift into two wry versions.
+# gpui-kit/gpui-webview 0.13 + wry 0.57 were the working combo at the
+# 2026-12 audit; bump them as a group and re-run cargo check.
+[workspace.dependencies]
+gpui-kit = "0.13"
+gpui-webview = "0.13"
+wry = "0.57"
+serde_json = { version = "1", features = ["preserve_order"] }

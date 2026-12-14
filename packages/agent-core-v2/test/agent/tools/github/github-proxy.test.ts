@@ -20,7 +20,7 @@ const DIRECT: GitHubProxySettings = {
   fallback: true,
 };
 
-type Outcome = { readonly body: string } | Error;
+type Outcome = { readonly body: string; readonly status?: number } | Error;
 
 function recordingFetch(outcomes: Outcome[] = [{ body: 'ok' }]): {
   fetchImpl: FetchLike;
@@ -38,7 +38,10 @@ function recordingFetch(outcomes: Outcome[] = [{ body: 'ok' }]): {
     const next = outcomes[Math.min(index, outcomes.length - 1)] ?? { body: 'ok' };
     index += 1;
     if (next instanceof Error) return Promise.reject(next);
-    return Promise.resolve(new Response((next as { body: string }).body) as unknown as Response);
+    const resolved = next as { readonly body: string; readonly status?: number };
+    return Promise.resolve(
+      new Response(resolved.body, { status: resolved.status ?? 200 }) as unknown as Response,
+    );
   };
   return { fetchImpl, calls };
 }
@@ -202,6 +205,40 @@ describe('createGitHubFetch', () => {
       message = error instanceof Error ? error.message : String(error);
     }
     expect(message).toBe('mirror down');
+    expect(calls).toHaveLength(1);
+  });
+
+  it('falls back to the original url when a mirror returns 5xx', async () => {
+    const { fetchImpl, calls } = recordingFetch([
+      { body: 'bad gateway', status: 502 },
+      { body: 'direct ok', status: 200 },
+    ]);
+    const fetch = createGitHubFetch({ ...DIRECT, mirror: 'https://mirror' }, { fetchImpl });
+
+    const response = await fetch('https://raw.githubusercontent.com/a/b/main/c');
+
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe('direct ok');
+    expect(calls.map((call) => call.url)).toEqual([
+      'https://mirror/https://raw.githubusercontent.com/a/b/main/c',
+      'https://raw.githubusercontent.com/a/b/main/c',
+    ]);
+  });
+
+  it('does not fall back when the request signal is aborted', async () => {
+    const controller = new AbortController();
+    const { fetchImpl, calls } = recordingFetch([new DOMException('aborted', 'AbortError')]);
+    const fetch = createGitHubFetch({ ...DIRECT, mirror: 'https://mirror' }, { fetchImpl });
+    controller.abort();
+
+    let threw = false;
+    try {
+      await fetch('https://raw.githubusercontent.com/a/b/main/c', { signal: controller.signal });
+    } catch {
+      threw = true;
+    }
+
+    expect(threw).toBe(true);
     expect(calls).toHaveLength(1);
   });
 });

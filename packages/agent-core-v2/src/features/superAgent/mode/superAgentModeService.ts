@@ -82,12 +82,18 @@ export class AgentSuperAgentModeService extends Disposable implements IAgentSupe
         this.clearGuard();
       }),
     );
-    this._register(
-      this.dispatcher.hooks.onDidRestore.register('superagent-mode', async (_ctx, next) => {
-        if (this.isActive) await this.restoreMode();
-        await next();
-      }),
-    );
+    const restoreSuperAgentMode = async () => {
+      if (this.isActive) await this.restoreMode();
+    };
+    if (this.dispatcher.restorePhase === 'ready') {
+      queueMicrotask(() => {
+        void restoreSuperAgentMode().catch((error: unknown) => {
+          this.log.error('superagent mode restore failed', { error });
+        });
+      });
+    } else {
+      this._register(this.dispatcher.afterRestore('superagent-mode', restoreSuperAgentMode));
+    }
   }
 
   get isActive(): boolean {

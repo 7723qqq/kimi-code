@@ -299,7 +299,10 @@ export class ModelRequesterImpl implements ModelRequester {
       responseFormat: input.responseFormat,
       maxCompletionTokens: params?.maxCompletionTokens,
       maxContextTokens: params?.maxContextTokens,
-      extraParams: samplingExtraParams(resolved.protocol, params?.sampling),
+      extraParams: mergeExtraParams(
+        samplingExtraParams(resolved.protocol, params?.sampling),
+        params?.extraParams,
+      ),
     };
     const content: LlmRequestContent = {
       messages: input.messages.map(toLlmMessage),
@@ -508,6 +511,32 @@ function throwToEvent(inner: LlmRequester): LlmRequester {
 function wireTools(tools: readonly Tool[]): readonly Tool[] {
   if (!tools.some((tool) => tool.deferred === true)) return tools;
   return tools.filter((tool) => tool.deferred !== true);
+}
+
+function mergeExtraParams(
+  sampling: ExtraParams | undefined,
+  caller: ExtraParams | undefined,
+): ExtraParams | undefined {
+  if (sampling === undefined) return caller;
+  if (caller === undefined) return sampling;
+  return {
+    openai:
+      sampling.openai === undefined && caller.openai === undefined
+        ? undefined
+        : { ...caller.openai, ...sampling.openai },
+    responses:
+      sampling.responses === undefined && caller.responses === undefined
+        ? undefined
+        : { ...caller.responses, ...sampling.responses },
+    anthropic:
+      sampling.anthropic === undefined && caller.anthropic === undefined
+        ? undefined
+        : { ...caller.anthropic, ...sampling.anthropic },
+    googleGenai:
+      sampling.googleGenai === undefined && caller.googleGenai === undefined
+        ? undefined
+        : { ...caller.googleGenai, ...sampling.googleGenai },
+  };
 }
 
 function samplingExtraParams(

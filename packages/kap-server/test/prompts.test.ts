@@ -35,6 +35,7 @@ import {
   IEventBus,
   IFileService,
   ISessionContext,
+  ISessionManager,
   ISessionMetadata,
   IProjectInstanceManager,
   MAX_IMAGE_DECODE_BYTES,
@@ -589,6 +590,7 @@ describe('server-v2 /api/v1 prompts', () => {
       content: [{ type: 'text', text: 'plan' }],
       plan_mode: true,
       goal_objective: 'Verify the protocol',
+      goal_completion_criterion: 'the protocol suite reports all tests passing',
       prompt_id: 'mode-overrides',
     });
     expect(result.body.code).toBe(0);
@@ -596,6 +598,19 @@ describe('server-v2 /api/v1 prompts', () => {
     expect(agent.accessor.get(IAgentGoalService).getGoal().goal?.objective).toBe(
       'Verify the protocol',
     );
+    expect(agent.accessor.get(IAgentGoalService).getGoal().goal?.completionCriterion).toBe(
+      'the protocol suite reports all tests passing',
+    );
+  });
+
+  it('rejects a lone goal_completion_criterion on prompt submission', async () => {
+    const id = await createSession(home as string);
+    const result = await call<PromptItemWire>('POST', `/api/v1/sessions/${id}/prompts`, {
+      content: [{ type: 'text', text: 'plan' }],
+      goal_completion_criterion: 'the test suite passes',
+      prompt_id: 'lone-criterion',
+    });
+    expect(result.body.code).toBe(40001);
   });
 
   it('submits a bundled skill prompt through the skills field', async () => {
@@ -1919,18 +1934,20 @@ describe('server-v2 /api/v1 prompts', () => {
         return { dispose: () => registration.remove() };
       },
     });
-    const created = await call<{ id: string }>('POST', '/api/v1/sessions', {
-      metadata: { cwd: remoteRoot },
-      environment_id: 'remote-test',
-      environment_cwd: remoteRoot,
-    });
-    if (created.body.code !== 0) {
+    let handle;
+    try {
+      handle = await server!.core.accessor.get(ISessionManager).create({
+        workDir: remoteRoot,
+        environmentId: 'remote-test',
+        environmentCwd: remoteRoot,
+      });
+    } catch (error) {
       await provider.dispose();
       await rm(remoteRoot, { recursive: true, force: true });
+      throw error;
     }
-    expect(created.body.code).toBe(0);
     return {
-      id: created.body.data.id,
+      id: handle.accessor.get(ISessionContext).sessionId,
       remoteTempDir,
       dispose: async () => {
         await provider.dispose();

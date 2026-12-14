@@ -4,7 +4,7 @@ import { Service } from '#/_base/di/service';
 import { canonicalTelemetryArgs } from '#/_base/utils/canonical-args';
 import { parseBooleanEnv } from '#/_base/utils/env';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { TurnEnded } from '#/agent/loop/turnOps';
+import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentToolExecutorService, type ToolCallDupType } from '#/agent/toolExecutor/toolExecutor';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
@@ -247,7 +247,7 @@ export class AgentToolDedupeService extends Service implements IAgentToolDedupeS
     this.states.contributeState(toolDedupeTurnRepeatCountKey);
     this.states.contributeState(toolDedupeHandoffPhaseKey);
     this.states.contributeState(toolDedupeAbabStateKey);
-    this._register(eventBus.subscribe(TurnEnded, () => this.clearTurnRecords()));
+    this._register(onCoreTurnLifecycle(eventBus, { onEnded: () => this.clearTurnRecords() }));
     loop.hooks.onWillBeginStep.register('toolDedupe', async (ctx, next) => {
       this.beginStep(ctx.turnId, ctx.step);
       await next();

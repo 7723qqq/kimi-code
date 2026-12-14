@@ -7,6 +7,7 @@ import type {
   AppConfig,
   AppEvent,
   AppGoal,
+  AppGoalJudge,
   AppNotice,
   AppNoticeDetail,
   AppWarning,
@@ -30,6 +31,7 @@ export interface KimiClientState {
   approvalsBySession: Record<string, AppApprovalRequest[]>;
   questionsBySession: Record<string, AppQuestionRequest[]>;
   goalBySession: Record<string, AppGoal>;
+  goalJudgeBySession: Record<string, AppGoalJudge>;
   goalVersionBySession: Record<string, number>;
   config?: AppConfig | null;
   warnings: AppWarning[];
@@ -42,6 +44,7 @@ export function createInitialState(): KimiClientState {
     approvalsBySession: {},
     questionsBySession: {},
     goalBySession: {},
+    goalJudgeBySession: {},
     goalVersionBySession: {},
     warnings: [],
   };
@@ -54,6 +57,7 @@ function cloneState(s: KimiClientState): KimiClientState {
     approvalsBySession: { ...s.approvalsBySession },
     questionsBySession: { ...s.questionsBySession },
     goalBySession: { ...s.goalBySession },
+    goalJudgeBySession: { ...s.goalJudgeBySession },
     goalVersionBySession: { ...s.goalVersionBySession },
     warnings: [...s.warnings],
   };

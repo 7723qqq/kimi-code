@@ -1,7 +1,7 @@
 /* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
 import { z } from 'zod';
 
-import { AgentStatusUpdated } from '#/agent/usage/usageEvents';
+import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import { AgentEvent2 } from '#/app/event/event2';
 import { defineState } from '#/state/state';
 
@@ -262,6 +262,7 @@ export const specRunKey = defineState(
   })
   .on(SpecRunSubmitted, (s, e, ctx) => {
     s.phase = 'verifying';
+    s.round = e.round;
     ctx.emit(
       new AgentStatusUpdated({
         agentId: e.agentId,

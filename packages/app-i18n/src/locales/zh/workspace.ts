@@ -95,6 +95,7 @@ export default {
     importProjectConfigFailed: '读取项目配置失败',
     pickFailed: '目录选择失败，请重试',
     primaryBadge: '主目录',
+    subfolderOfRepo: '这是 Git 仓库 {repo} 的子文件夹',
     removeDir: '移除',
     setPrimary: '设为主目录',
     primaryChanged: '已将 {name} 设为主目录',

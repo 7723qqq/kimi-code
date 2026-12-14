@@ -99,7 +99,6 @@ interface BrowserTestHarness {
 
 async function startBrowserTestServer(prefix: string, control: Control, subagentControl?: Control): Promise<BrowserTestHarness> {
   vi.stubEnv('KIMI_CODE_PERSISTENCE_MINIDB_READMODEL', 'false');
-  vi.stubEnv('KIMI_CODE_SEARCH_WORKER', 'false');
   const home = await mkdtemp(join(tmpdir(), prefix));
   const access = createDesktopBrowserHost(bridge, control, subagentControl);
   const server = await startServer({
@@ -151,7 +150,7 @@ async function ensureAgent(lifecycle: IAgentLifecycleService, agentId: string): 
 
 async function runReminderStep(agent: Agent): Promise<void> {
   const loop = agent.accessor.get(IAgentLoopService);
-  await loop.start();
+  await loop.ready();
   const entries = Reflect.get(loop.hooks.onWillBeginStep, 'entries') as readonly {
     readonly id: string;
     readonly handler: (
@@ -199,7 +198,7 @@ function outputText(result: { output: unknown }): string {
 
 async function seedToolCall(agent: Agent, toolName: string, args: string): Promise<void> {
   const loop = agent.accessor.get(IAgentLoopService);
-  await loop.start();
+  await loop.ready();
   loop.remind(historyEntryFromContext(
     { role: 'assistant', content: [], toolCalls: [{ type: 'function', id: `call-${toolName}`, name: toolName, arguments: args }] },
   ));
@@ -208,7 +207,7 @@ async function seedToolCall(agent: Agent, toolName: string, args: string): Promi
 
 async function seedToolCallAndOutput(agent: Agent, toolName: string, args: string, output: string): Promise<void> {
   const loop = agent.accessor.get(IAgentLoopService);
-  await loop.start();
+  await loop.ready();
   const id = `call-${toolName}`;
   loop.remind(
     historyEntryFromContext({ role: 'assistant', content: [], toolCalls: [{ type: 'function', id, name: toolName, arguments: args }] }),
@@ -422,7 +421,7 @@ it('keeps the built-in browser for chats that already used it when agent control
     await seedToolCall(used, NAME, '{}');
     await seedToolCall(past, 'select_tools', JSON.stringify({ names: [NAME] }));
     const schemaLoop = schema.accessor.get(IAgentLoopService);
-    await schemaLoop.start();
+    await schemaLoop.ready();
     schemaLoop.remind(historyEntryFromContext({
       role: 'system',
       content: [],

@@ -347,6 +347,7 @@ describe('AgentPluginService plugin-change reminder', () => {
     );
     ctx.get(IAgentPluginService);
 
+    await ctx.open();
     mutateEmitter.fire({
       added: [],
       removed: [],
@@ -370,6 +371,7 @@ describe('AgentPluginService plugin-change reminder', () => {
     );
     ctx.get(IAgentPluginService);
 
+    await ctx.open();
     await reloadEmitter.fireAsyncConcurrent(
       { added: [], removed: [], errors: [] },
       new AbortController().signal,

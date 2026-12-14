@@ -20,13 +20,6 @@ import { ToolAccesses, type ExecutableTool, type ToolSource } from '#/tool/toolC
 import type { ToolCall, ContentPart } from '@moonshot-ai/core/llm/message';
 import type { ToolResult as CoreToolResult, ToolReturn } from '@moonshot-ai/core/tool/types';
 import type { ToolResult } from '#/tool/toolContract';
-import {
-  compileToolArgsValidator,
-  repairToolArgs,
-  validateToolArgs,
-  type JsonType,
-} from '#/tool/args-validator';
-import { parseToolCallArguments } from '#/tool/tool-args-parse';
 import { BeforeToolExecuteEmitter } from './beforeToolExecuteEvent';
 import {
   legacyDidExecuteContext,
@@ -178,12 +171,15 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
           return legacyRejectedResult(context, text);
         }
         if (context.prepared?.kind === 'execute') context.prepared.result = hookContext.result;
-        return coreResultFromLegacy(
+        const replacement = coreResultFromLegacy(
           hookContext.result,
           context.call.id,
           hookContext.stopTurn === true,
           hookContext.stopTurnReason,
         );
+        return context.result.durationMs === undefined
+          ? replacement
+          : { ...replacement, durationMs: context.result.durationMs };
       },
     };
     const internalHook: AgentToolHook = {
@@ -240,6 +236,7 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
     const toolName = call.name;
     const tool = this.registry.resolve(toolName);
     if (tool === undefined) {
+      if (this.executor.list().some((entry) => entry.name === toolName)) return undefined;
       return this.missingToolDescriber?.(toolName) ?? `Tool "${toolName}" not found`;
     }
     const source = this.registry.list().find((info) => info.name === toolName)?.source ?? 'builtin';
@@ -249,14 +246,6 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
     }
     const unavailable = this.unavailableToolDescriber?.(toolName);
     if (unavailable !== undefined) return unavailable;
-    const parsed = parseToolCallArguments(call.arguments).data;
-    const validation = validateExecutableToolArgs(tool, parsed);
-    if (validation !== null) {
-      const repaired = repairToolArgs(tool.parameters, parsed);
-      if (!repaired.repaired || validateExecutableToolArgs(tool, repaired.value) !== null) {
-        return `Invalid args for tool "${toolName}": ${validation}`;
-      }
-    }
     return undefined;
   }
 
@@ -669,9 +658,13 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
     return prepared?.kind === 'synthetic' ? prepared.result : undefined;
   }
 
-  private finalContent(event: ToolExecutionEvent<any, any, any>) {
+  private finalContent(event: ToolExecutionEvent<any, any, any>): string {
     const snapshot = event.handler.snapshot();
-    return snapshot.error === undefined ? [] : [{ type: 'text' as const, text: snapshot.error.reason }];
+    const content = snapshot.result?.content;
+    if (content !== undefined && content.every((part) => part.type === 'text')) {
+      return content.map((part) => part.type === 'text' ? part.text : '').join('');
+    }
+    return snapshot.error?.reason ?? '';
   }
 
   private track(event: ToolExecutionEvent<any, any, any>, outcome: 'success' | 'failed' | 'aborted'): void {
@@ -710,11 +703,6 @@ type SettledToolCall =
   | { readonly entry: StartedToolCall; readonly response: CoreToolResult }
   | { readonly entry: StartedToolCall; readonly error: unknown };
 
-const toolArgsValidators = new WeakMap<
-  object,
-  { readonly schema: Record<string, unknown>; readonly validator: ReturnType<typeof compileToolArgsValidator> }
->();
-
 function skippedToolResult(call: ToolCall): ToolExecutionResult {
   return {
     toolCallId: call.id,
@@ -735,25 +723,6 @@ function failedToolResult(entry: StartedToolCall, error: unknown): ToolExecution
     result: { output: toErrorMessage(error), isError: true, stopTurn: false },
     durationMs: Date.now() - entry.startedAt,
   };
-}
-
-function validateExecutableToolArgs(tool: ExecutableTool, args: unknown): string | null {
-  const schema = tool.parameters;
-  let cached = toolArgsValidators.get(tool);
-  if (cached === undefined || cached.schema !== schema) {
-    try {
-      cached = { schema, validator: compileToolArgsValidator(schema) };
-      toolArgsValidators.set(tool, cached);
-    } catch (error) {
-      return toErrorMessage(error);
-    }
-  }
-  const properties = schema['properties'];
-  const validParameterNames =
-    typeof properties === 'object' && properties !== null && !Array.isArray(properties)
-      ? Object.keys(properties)
-      : [];
-  return validateToolArgs(cached.validator, args as JsonType, validParameterNames);
 }
 
 function coreResultFromLegacy(

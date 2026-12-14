@@ -316,6 +316,6 @@ registerScopedService(
   LifecycleScope.App,
   IProjectTrustStore,
   WorkspaceTrustStore,
-  ScopeActivation.OnDemand,
+  ScopeActivation.OnScopeCreated,
   'workspaceTrustStore',
 );

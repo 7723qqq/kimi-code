@@ -9,7 +9,7 @@ import {
 } from '#/app/config/config';
 import { registerConfigSection } from '#/app/config/configSectionContributions';
 import { isPlainObject } from '#/app/config/toml';
-import { THINKING_SECTION } from '#/app/kosongConfig/configSection';
+import { THINKING_SECTION } from '#/features/providerCatalog/config/configSection';
 import { Error2, ErrorCodes, isError2 } from '#/errors';
 import type { IModelCatalog, Model } from '#/llm-adapter/model/catalog';
 import {

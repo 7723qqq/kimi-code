@@ -1,12 +1,5 @@
 import { ApiError as RawGoogleGenAISDKApiError } from '@google/genai';
-import { v4 as randomUUID } from 'uuid';
-
-import {
-  isTransientHttpStatus,
-  isUnreachableConnection,
-  toLlmStatusErrorMessage,
-  toLlmStreamErrorMessage,
-} from '#/llm/protocol/rules/status';
+import type { StreamedMessagePart, ToolCall } from '@moonshot-ai/core/llm/message';
 import {
   NO_FINISH,
   type FinishInfo,
@@ -14,8 +7,16 @@ import {
   type LlmRemoteErrorMessage,
   type TokenUsage,
 } from '@moonshot-ai/core/llm/response';
-import type { StreamedMessagePart, ToolCall } from '@moonshot-ai/core/llm/message';
+import { v4 as randomUUID } from 'uuid';
+
 import type { DecodeSink, Decoder } from '#/llm/protocol/protocol';
+import {
+  isTransientHttpStatus,
+  isUnreachableConnection,
+  sanitizeTransportErrorMessage,
+  toLlmStatusErrorMessage,
+  toLlmStreamErrorMessage,
+} from '#/llm/protocol/rules/status';
 
 function extractChunkFinishReason(response: Record<string, unknown>): unknown {
   const candidates = response['candidates'] as unknown[] | undefined;
@@ -71,11 +72,16 @@ function extractChunkParts(response: Record<string, unknown>): StreamedMessagePa
     for (const part of contentParts) {
       const p = part as Record<string, unknown>;
       const thoughtSignature = p['thoughtSignature'] ?? p['thought_signature'];
-      const signature = typeof thoughtSignature === 'string' && thoughtSignature.length > 0
-        ? { thought_signature_b64: thoughtSignature }
-        : undefined;
+      const signature =
+        typeof thoughtSignature === 'string' && thoughtSignature.length > 0
+          ? { thought_signature_b64: thoughtSignature }
+          : undefined;
       if (p['thought'] === true && typeof p['text'] === 'string') {
-        parts.push({ type: 'think', think: p['text'], encrypted: signature?.thought_signature_b64 });
+        parts.push({
+          type: 'think',
+          think: p['text'],
+          encrypted: signature?.thought_signature_b64,
+        });
       } else if (typeof p['text'] === 'string') {
         parts.push({ type: 'text', text: p['text'], meta: signature });
       } else if (p['functionCall'] || p['function_call']) {
@@ -111,6 +117,19 @@ export function createDecoder(sink: DecodeSink): Decoder {
     if (response === null || typeof response !== 'object') {
       return;
     }
+    const promptFeedback = response['promptFeedback'] as Record<string, unknown> | undefined;
+    const blockReason = promptFeedback?.['blockReason'];
+    if (typeof blockReason === 'string' && blockReason.length > 0) {
+      const blockMessage = promptFeedback?.['blockReasonMessage'];
+      sink.onError({
+        kind: 'provider',
+        message: `Google GenAI blocked the prompt: ${blockReason}${
+          typeof blockMessage === 'string' && blockMessage.length > 0 ? ` (${blockMessage})` : ''
+        }`,
+        retryable: false,
+      });
+      return;
+    }
     const rawFinish = extractChunkFinishReason(response);
     const responseId = response['responseId'];
     if (typeof responseId === 'string' && responseId.length > 0) {
@@ -139,9 +158,7 @@ function parseUsage(response: Record<string, unknown>): Partial<TokenUsage> | un
     return undefined;
   }
   const promptTokenCount =
-    typeof usageMetadata['promptTokenCount'] === 'number'
-      ? usageMetadata['promptTokenCount']
-      : 0;
+    typeof usageMetadata['promptTokenCount'] === 'number' ? usageMetadata['promptTokenCount'] : 0;
   const cachedContentTokenCount =
     typeof usageMetadata['cachedContentTokenCount'] === 'number'
       ? usageMetadata['cachedContentTokenCount']
@@ -163,7 +180,7 @@ function parseUsage(response: Record<string, unknown>): Partial<TokenUsage> | un
   };
 }
 
-const NETWORK_RE = /network|connection|connect|disconnect|fetch failed/i;
+const NETWORK_RE = /network|connection|connect|disconnect|fetch failed|socket|econnreset|epipe/i;
 const TIMEOUT_RE = /timed?\s*out|timeout|deadline/i;
 
 interface GoogleGenAIErrorBody {
@@ -235,7 +252,7 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
     });
   }
   if (error instanceof Error) {
-    const msg = error.message;
+    const msg = sanitizeTransportErrorMessage(error.message);
     if (TIMEOUT_RE.test(msg)) {
       return { kind: 'timeout', message: msg, retryable: true };
     }

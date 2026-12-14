@@ -24,8 +24,8 @@ import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { ISessionContext, makeSessionContext } from '#/session/sessionContext/sessionContext';
 import { providerImagePolicy } from '#human/media/image-formats';
 import type { ToolMessage } from '#/llm-adapter/contract/message';
-import { lowerMessage as lowerAnthropic } from '#human/llm/requester/bases/anthropic/lower';
-import { lowerMessage as lowerOpenAI } from '#human/llm/requester/bases/openai/lower';
+import { lowerMessage as lowerAnthropic } from '@moonshot-ai/core/llm/builtin/protocol/anthropic/index';
+import { lowerMessage as lowerOpenAI } from '@moonshot-ai/core/llm/builtin/protocol/openai/index';
 
 const BYTES = Buffer.from('media bytes');
 

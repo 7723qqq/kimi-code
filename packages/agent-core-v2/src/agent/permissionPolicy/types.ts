@@ -3,7 +3,7 @@ import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/tool
 import type { ExecutableToolResult } from '#/tool/toolContract';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 
-export type PermissionMode = 'manual' | 'yolo' | 'auto';
+export type PermissionMode = 'manual' | 'yolo' | 'auto' | 'unrestricted';
 
 export interface ApprovalRequest {
   id?: string;

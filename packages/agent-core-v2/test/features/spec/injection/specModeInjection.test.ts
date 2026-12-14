@@ -8,7 +8,12 @@ import { ISpecVerifierService } from '#/features/spec/run/specVerifier';
 import { IAgentSpecService } from '#/features/spec/spec';
 
 import { runWillBeginStepHooks, type StubLoop } from '../../../agent/loop/stubs';
-import { createTestAgent, execEnvServices, type TestAgentContext } from '../../../harness';
+import {
+  createTestAgent,
+  openTestAgent,
+  execEnvServices,
+  type TestAgentContext,
+} from '../../../harness';
 import { createFakeHostFs } from '../../../tools/fixtures/fake-exec';
 
 const SPEC_DIR_NAME = 'specs';
@@ -50,7 +55,7 @@ function appendAssistantTurn(
 
 describe('SpecModeInjection reminder variants', () => {
   it('resolves the spec-goal run and verifier services', async () => {
-    const resolved = createTestAgent(execEnvServices({ hostFs: createFakeHostFs() }));
+    const resolved = await openTestAgent(execEnvServices({ hostFs: createFakeHostFs() }));
     try {
       expect(resolved.get(IAgentSpecRunService)).toBeDefined();
       expect(resolved.get(ISpecVerifierService)).toBeDefined();
@@ -76,6 +81,7 @@ describe('SpecModeInjection reminder variants', () => {
         }),
       }),
     );
+    await ctx.open();
     context = ctx.get(IAgentContextMemoryService);
     await ctx.restorePersisted();
     ({ spec, dir: specDir } = await enterSpec(ctx));
@@ -133,6 +139,7 @@ describe('SpecModeInjection cadence', () => {
         }),
       }),
     );
+    await ctx.open();
     context = ctx.get(IAgentContextMemoryService);
     await ctx.restorePersisted();
     ({ dir: specDir } = await enterSpec(ctx));
@@ -176,12 +183,15 @@ describe('SpecModeInjection cadence', () => {
     expect(lastSpecReminder(context).length).toBeLessThan(full.length);
   });
 
-  it('refreshes the full reminder after the long assistant-turn threshold', async () => {
+  it('refreshes the full reminder after five assistant turns across sparse reminders', async () => {
     await injectDynamic(ctx);
-    for (let i = 0; i < 5; i += 1) {
-      appendAssistantTurn(ctx, context, `assistant ${String(i)}`);
+    for (let turn = 1; turn <= 5; turn += 1) {
+      appendAssistantTurn(ctx, context, `assistant ${String(turn)}`);
+      await injectDynamic(ctx);
+      if (turn === 2 || turn === 4) {
+        expect(lastSpecReminder(context)).toContain('Spec mode still active');
+      }
     }
-    await injectDynamic(ctx);
 
     const text = lastSpecReminder(context);
     expect(text).toContain('Acceptance criteria are the part that matters most');
@@ -217,7 +227,7 @@ describe('SpecModeInjection cadence', () => {
 
   it('injects the exit reminder once spec mode ends', async () => {
     await injectDynamic(ctx);
-    ctx.get(IAgentSpecService).exit();
+    await ctx.get(IAgentSpecService).exit();
     await injectDynamic(ctx);
 
     const text = lastSpecReminder(context);

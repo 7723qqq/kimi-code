@@ -14,12 +14,13 @@ const emit = defineEmits<{
   'update:open': [value: boolean];
   move: [goalId: string, direction: 'up' | 'down'];
   remove: [goalId: string];
-  edit: [goalId: string, objective: string];
+  edit: [goalId: string, objective: string, completionCriterion: string];
 }>();
 
 const { t } = useI18n();
 const editingId = ref<string | null>(null);
 const draft = ref('');
+const criterionDraft = ref('');
 
 const canMoveUp = computed(() => (index: number) => index > 0);
 const canMoveDown = computed(() => (index: number) => index < props.goals.length - 1);
@@ -30,26 +31,31 @@ watch(
     if (open) return;
     editingId.value = null;
     draft.value = '';
+    criterionDraft.value = '';
   },
 );
 
 function startEdit(goal: AppUpcomingGoal): void {
   editingId.value = goal.id;
   draft.value = goal.objective;
+  criterionDraft.value = goal.completionCriterion ?? '';
 }
 
 function cancelEdit(): void {
   editingId.value = null;
   draft.value = '';
+  criterionDraft.value = '';
 }
 
 function saveEdit(): void {
   const id = editingId.value;
   const objective = draft.value.trim();
   if (id === null || objective.length === 0) return;
+  const completionCriterion = criterionDraft.value.trim();
   editingId.value = null;
   draft.value = '';
-  emit('edit', id, objective);
+  criterionDraft.value = '';
+  emit('edit', id, objective, completionCriterion);
 }
 
 function close(): void {
@@ -75,6 +81,14 @@ function close(): void {
             :aria-label="t('commands.goal.queue.objectiveLabel')"
             :rows="4"
           />
+          <Textarea
+            v-model="criterionDraft"
+            :aria-label="t('commands.goal.queue.completionCriterionLabel')"
+            :rows="2"
+          />
+          <p class="goal-queue-position">
+            {{ t('commands.goal.queue.completionCriterionHint') }}
+          </p>
           <div class="goal-queue-actions">
             <Button variant="ghost" :disabled="busy" @click="cancelEdit()">
               {{ t('commands.goal.queue.cancel') }}
@@ -86,6 +100,9 @@ function close(): void {
         </div>
         <template v-else>
           <p class="goal-queue-objective">{{ goal.objective }}</p>
+          <p v-if="goal.completionCriterion" class="goal-queue-criterion">
+            {{ goal.completionCriterion }}
+          </p>
           <p class="goal-queue-position">
             {{ t('commands.goal.queue.position', { index: index + 1, total: goals.length }) }}
           </p>
@@ -148,6 +165,14 @@ function close(): void {
   margin: 0;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+.goal-queue-criterion {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--text-secondary);
+  font-size: 13px;
 }
 
 .goal-queue-position {

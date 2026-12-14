@@ -44,6 +44,7 @@ const settingsInitialTab = ref<
   | 'hosts'
   | 'remoteControl'
   | 'browser'
+  | 'worktrees'
   | 'account'
   | 'lab'
   | 'superagent'
@@ -51,7 +52,7 @@ const settingsInitialTab = ref<
   | 'shortcuts'
   | undefined
 >(undefined);
-const mobileSettingsInitialTab = ref<'providers' | undefined>(undefined);
+const mobileSettingsInitialTab = ref<'providers' | 'plugins' | 'mcp' | undefined>(undefined);
 const settingsHighlightKey = ref<SettingsHighlightKey | undefined>(undefined);
 const configSaving = ref(false);
 const addWorkspaceError = ref<string | null>(null);
@@ -225,7 +226,8 @@ export function useAppDialogs(dialogDeps?: AppDialogsDeps) {
     settingsInitialTab.value = tab;
     if (isMobile.value) {
       showSettings.value = false;
-      mobileSettingsInitialTab.value = tab === 'providers' ? 'providers' : undefined;
+      mobileSettingsInitialTab.value =
+        tab === 'providers' || tab === 'plugins' || tab === 'mcp' ? tab : undefined;
       showMobileSettings.value = true;
     } else {
       showMobileSettings.value = false;

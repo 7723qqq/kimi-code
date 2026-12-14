@@ -4,6 +4,7 @@ import type { ILogService } from '#/_base/log/log';
 import type { IAgentLoopService } from '#/agent/loop/loop';
 import { AgentPromptChannel } from '#/agent/loop/promptChannel';
 import type { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import type { IEventService } from '#/app/event/event';
 import type { ITelemetryService } from '#/app/telemetry/telemetry';
 import type { ISessionContext } from '#/session/sessionContext/sessionContext';
@@ -48,6 +49,7 @@ function createHarness(options: { readonly busy: boolean }): {
     { sessionId: 'session-test' } as ISessionContext,
     { track2: () => undefined } as unknown as ITelemetryService,
     { warn: () => undefined } as unknown as ILogService,
+    { clientKind: undefined } as unknown as IBootstrapService,
   );
   return { channel, metadataTexts, submitted };
 }

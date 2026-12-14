@@ -2,7 +2,7 @@
 import { z } from 'zod';
 
 import { contextMemoryKey, popHelloWorldModeReminder } from '#/agent/contextMemory/contextOps';
-import { AgentStatusUpdated } from '#/agent/usage/usageEvents';
+import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import { AgentEvent2 } from '#/app/event/event2';
 import { defineState } from '#/state/state';
 

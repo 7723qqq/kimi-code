@@ -1,5 +1,6 @@
 import { app, dialog } from 'electron';
 import type { BaseWindow, MessageBoxOptions } from 'electron';
+import { appEn, appZh } from '@moonshot-ai/app-i18n/app';
 
 import { embeddedServerOrigin } from '../server/connect';
 import { listBusySessions, type BusySession } from '../server/session-continue';
@@ -49,35 +50,34 @@ interface QuitConfirmStrings {
 
 const QUIT_CONFIRM_STRINGS: Record<TrayLocale, QuitConfirmStrings> = {
   zh: {
-    title: '退出 Kimi Code？',
-    detail: '还有会话在进行，退出会中断它们。',
-    detailRemoteControl: '远程控制正在运行，退出客户端会停止远程控制',
-    detailBoth: '还有会话在进行，退出会中断它们；远程控制正在运行，退出客户端会停止远程控制',
-    cancel: '取消',
-    quit: '退出',
-    updateTitle: '重启并更新 Kimi Code？',
-    updateDetail: '还有会话在进行，重启会中断它们。',
-    updateDetailSessions: '以下会话正在进行，重启会中断它们：',
-    updateMoreSessions: '以及其他 {count} 个会话',
-    updateDetailRemoteControl: '远程控制正在运行，重启会中断远程控制',
-    updateContinueSessions: '重启后继续这些会话',
-    updateConfirm: '重启并更新',
+    title: appZh.quitConfirmTitle,
+    detail: appZh.quitConfirmMessage,
+    detailRemoteControl: appZh.quitConfirmMessageRemoteControl,
+    detailBoth: appZh.quitConfirmMessageBusyAndRemoteControl,
+    cancel: appZh.quitConfirmCancel,
+    quit: appZh.quitConfirmQuit,
+    updateTitle: appZh.updateRestartTitle,
+    updateDetail: appZh.updateRestartMessage,
+    updateDetailSessions: appZh.updateRestartMessageSessions,
+    updateMoreSessions: appZh.updateRestartMoreSessions,
+    updateDetailRemoteControl: appZh.updateRestartMessageRemoteControl,
+    updateContinueSessions: appZh.updateRestartContinueSessions,
+    updateConfirm: appZh.updateRestartConfirm,
   },
   en: {
-    title: 'Quit Kimi Code?',
-    detail: 'Sessions are still in progress on this machine and will be interrupted if you quit.',
-    detailRemoteControl: 'Remote Control is running. Quitting the app will stop it',
-    detailBoth:
-      'Sessions are still in progress and will be interrupted. Remote Control is also running — quitting the app will stop it',
-    cancel: 'Cancel',
-    quit: 'Quit',
-    updateTitle: 'Restart and update Kimi Code?',
-    updateDetail: 'Sessions are still in progress on this machine and will be interrupted by the restart.',
-    updateDetailSessions: 'These sessions are still in progress and will be interrupted by the restart:',
-    updateMoreSessions: 'and {count} more',
-    updateDetailRemoteControl: 'Remote Control is running and will be interrupted by the restart',
-    updateContinueSessions: 'Continue these sessions after restart',
-    updateConfirm: 'Restart & Update',
+    title: appEn.quitConfirmTitle,
+    detail: appEn.quitConfirmMessage,
+    detailRemoteControl: appEn.quitConfirmMessageRemoteControl,
+    detailBoth: appEn.quitConfirmMessageBusyAndRemoteControl,
+    cancel: appEn.quitConfirmCancel,
+    quit: appEn.quitConfirmQuit,
+    updateTitle: appEn.updateRestartTitle,
+    updateDetail: appEn.updateRestartMessage,
+    updateDetailSessions: appEn.updateRestartMessageSessions,
+    updateMoreSessions: appEn.updateRestartMoreSessions,
+    updateDetailRemoteControl: appEn.updateRestartMessageRemoteControl,
+    updateContinueSessions: appEn.updateRestartContinueSessions,
+    updateConfirm: appEn.updateRestartConfirm,
   },
 };
 

@@ -1,21 +1,17 @@
-import { afterAll, beforeAll, beforeEach, afterEach, describe, expect, it } from 'bun:test';
-import { mkdir, mkdtemp, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { afterAll, beforeAll, describe, expect, it, spyOn } from 'bun:test';
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, join, parse } from 'node:path';
+import { join, parse } from 'node:path';
 
-import { IEnvironmentService } from '@moonshot-ai/agent-core-v2';
+import { IHostFileSystem } from '@moonshot-ai/agent-core-v2';
 import {
-  IModelCatalog,
   IProjectInstanceManager,
   IProjectService,
 } from '@moonshot-ai/agent-core-v2';
-import { FakeEnvironment } from '@moonshot-ai/agent-core-v2/environment/fakeEnvironment';
 
 import { type RunningServer, startServer } from '../src/start';
 import { authHeaders } from './helpers/auth';
-import { fakeModelCatalog } from './helpers/fakeModelCatalog';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
-import { mappingHostFs } from './helpers/mappingHostFs';
 import { removeTempHome } from './helpers/tempHome';
 import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 
@@ -491,39 +487,15 @@ describe('server-v2 /api/v1 fs:content', () => {
   });
 
   it('returns HTTP 500 for an unmapped filesystem failure', async () => {
-    const provider = await server!.core.accessor.get(IEnvironmentService).addProvider({
-      id: 'broken-fs-provider',
-      attach: async (host) => {
-        const environment = Object.assign(
-          new FakeEnvironment(
-            { environmentId: 'broken-fs', generation: 'broken-generation' },
-            { capabilities: ['fs'] },
-          ),
-          {
-            fs: {
-              ...mappingHostFs(dir as string),
-              realpath: async () => {
-                throw new Error('remote I/O failed');
-              },
-            },
-          },
-        );
-        const registration = host.registerEnvironment(environment);
-        return { dispose: () => registration.remove() };
-      },
-    });
+    const hostFs = server!.core.accessor.get(IHostFileSystem);
+    const spy = spyOn(hostFs, 'realpath').mockRejectedValueOnce(new Error('local I/O failed'));
     try {
-      const res = await fetch(
-        `${base}/api/v1/fs:content?path=${encodeURIComponent('/broken.png')}&environment_id=broken-fs`,
-        {
-          headers: authHeaders(server as RunningServer),
-        } as never,
-      );
+      const res = await getContent(join(dir as string, 'broken.png'));
       const body = (await res.json()) as Envelope<null>;
       expect(res.status).toBe(500);
       expect(body.code).toBe(50001);
     } finally {
-      await provider.dispose();
+      spy.mockRestore();
     }
   });
 
@@ -532,118 +504,5 @@ describe('server-v2 /api/v1 fs:content', () => {
       headers: authHeaders(server as RunningServer),
     } as never);
     expect(res.status).toBe(404);
-  });
-});
-
-describe('server-v2 /api/v1 fs:content and fs:mkdir with environment_id', () => {
-  let server: RunningServer | undefined;
-  let home: string | undefined;
-  let localRoot: string | undefined;
-  let remoteRoot: string | undefined;
-  let provider: { dispose(): void | Promise<void> } | undefined;
-  let base: string;
-  const remoteRoots = new Map<string, string>();
-
-  beforeAll(async () => {
-    home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-fsrt-home-'));
-    server = await startServer({
-      hostIdentity: TEST_HOST_IDENTITY,
-      host: '127.0.0.1',
-      port: 0,
-      homeDir: home,
-      logLevel: 'silent',
-      seeds: [[IModelCatalog, fakeModelCatalog()]],
-    });
-    base = `http://127.0.0.1:${server.port}`;
-  });
-
-  beforeEach(async () => {
-    localRoot = await realpath(await mkdtemp(join(tmpdir(), 'kimi-server-v2-fsrt-local-')));
-    remoteRoot = await realpath(await mkdtemp(join(tmpdir(), 'kimi-server-v2-fsrt-remote-')));
-    remoteRoots.set(localRoot, remoteRoot);
-    provider = await server!.core.accessor.get(IEnvironmentService).addProvider({
-      id: 'remote-test-provider',
-      attach: async (host) => {
-        const environment = Object.assign(
-          new FakeEnvironment(
-            { environmentId: 'remote-test', generation: 'remote-generation' },
-            { capabilities: ['fs'] },
-          ),
-          { fs: mappingHostFs(remoteRoot as string) },
-        );
-        const registration = host.registerEnvironment(environment);
-        return { dispose: () => registration.remove() };
-      },
-    });
-  });
-
-  afterEach(async () => {
-    if (provider !== undefined) {
-      await provider.dispose();
-      provider = undefined;
-    }
-    for (const root of [...remoteRoots.keys(), ...remoteRoots.values()]) {
-      await rm(root, { recursive: true, force: true });
-    }
-    remoteRoots.clear();
-    localRoot = undefined;
-    remoteRoot = undefined;
-  });
-
-  afterAll(async () => {
-    if (server !== undefined) {
-      await server.close();
-      server = undefined;
-    }
-    if (home !== undefined) {
-      await rm(home, { recursive: true, force: true });
-      home = undefined;
-    }
-  });
-
-  function contentUrl(path: string, environmentId?: string): string {
-    const query = new URLSearchParams({ path });
-    if (environmentId !== undefined) query.set('environment_id', environmentId);
-    return `${base}/api/v1/fs:content?${query.toString()}`;
-  }
-  function remoteMirrorOnEnvironmentFs(requestPath: string): string {
-    return join(remoteRoot as string, requestPath.replace(/^[A-Za-z]:/, '').replace(/^[/\\]+/, ''));
-  }
-
-  async function postMkdir(body: unknown): Promise<Envelope<{ path: string } | null>> {
-    const res = await fetch(`${base}/api/v1/fs:mkdir`, {
-      method: 'POST',
-      headers: authHeaders(server as RunningServer, { 'content-type': 'application/json' }),
-      body: JSON.stringify(body),
-    } as never);
-    return (await res.json()) as Envelope<{ path: string } | null>;
-  }
-
-  it('reads stat, sample, and body from the environment fs when the path exists on both filesystems', async () => {
-    const requestPath = join(localRoot as string, 'shared.txt');
-    const remoteFile = remoteMirrorOnEnvironmentFs(requestPath);
-    await mkdir(dirname(remoteFile), { recursive: true });
-    await writeFile(remoteFile, 'remote-bytes');
-    await writeFile(requestPath, 'local-decoy');
-
-    const res = await fetch(contentUrl(requestPath, 'remote-test'), {
-      headers: { connection: 'close', ...authHeaders(server as RunningServer) },
-    } as never);
-    expect(res.status).toBe(200);
-    expect(res.headers.get('content-length')).toBe('12');
-    expect(await res.text()).toBe('remote-bytes');
-  });
-
-  it('creates directories on the environment fs, never on the server-local disk', async () => {
-    const requestPath = join(localRoot as string, 'made-remote');
-    await mkdir(dirname(remoteMirrorOnEnvironmentFs(requestPath)), { recursive: true });
-
-    const body = await postMkdir({ path: requestPath, environment_id: 'remote-test' });
-    expect(body.code).toBe(0);
-    expect(body.data?.path).toBe(requestPath);
-
-    const remoteStat = await stat(remoteMirrorOnEnvironmentFs(requestPath));
-    expect(remoteStat.isDirectory()).toBe(true);
-    await expect(stat(requestPath)).rejects.toThrow();
   });
 });

@@ -466,11 +466,10 @@ describe('defaultToolsCatalog', () => {
     'TodoList', 'ExitPlanMode', 'Agent', 'AgentSwarm', 'AskUserQuestion', 'Skill', 'NotifyUser',
     'CreateGoal', 'GetGoal', 'SetGoalBudget', 'UpdateGoal',
     'CronCreate', 'CronList', 'CronDelete',
-    'TowerInit', 'TowerPlan', 'TowerSpawn', 'TowerMerge', 'TowerRebase', 'TowerTeardown',
-    'TowerComplete', 'TowerSend', 'TowerInbox', 'TowerFinding', 'TowerReview', 'TowerMission', 'TowerStatus',
+    'TowerExec',
   ];
 
-  it('groups all 39 configurable built-in tools into dedicated groups without an orphan catch-all', () => {
+  it('groups all 27 configurable built-in tools into dedicated groups without an orphan catch-all', () => {
     const entries = ALL_CONFIGURABLE_TOOLS.map((name) => ({ name, source: 'builtin' as const }));
     const groups = groupDefaultTools(entries);
 
@@ -501,7 +500,7 @@ describe('defaultToolsCatalog', () => {
     expect(labelOf('Agent')).toBe('子智能体');
     expect(labelOf('NotifyUser')).toBe('发送进展通知');
     expect(labelOf('ExitPlanMode')).toBe('审批计划');
-    expect(labelOf('TowerSpawn')).toBe('启动工作与评审智能体');
+    expect(labelOf('TowerExec')).toBe('执行协作沙盒脚本');
   });
 
   it('places unknown future tools into the fallback group', () => {

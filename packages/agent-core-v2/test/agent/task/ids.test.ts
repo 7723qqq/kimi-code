@@ -7,7 +7,7 @@ import { SubagentTask, type SubagentHandle } from '#/agent/tools/agent/subagent-
 import { ProcessTask } from '#/agent/tools/os/bash/process-task';
 import type { IHostProcess } from '#/os/interface/hostProcess';
 
-import { createTestAgent, type TestAgentContext } from '../../harness';
+import { openTestAgent, type TestAgentContext } from '../../harness';
 import { createAgentTaskPersistence } from './stubs';
 
 function registerProcess(
@@ -57,8 +57,8 @@ describe('background task id format', () => {
   let ctx: TestAgentContext;
   let background: IAgentTaskService;
 
-  beforeEach(() => {
-    ctx = createTestAgent();
+  beforeEach(async () => {
+    ctx = await openTestAgent();
     background = ctx.get(IAgentTaskService);
   });
 

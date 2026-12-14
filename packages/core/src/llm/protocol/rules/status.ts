@@ -1,7 +1,19 @@
 import type { LlmRemoteErrorMessage, LlmStatusErrorInfo } from '@moonshot-ai/core/llm/response';
 
-const NETWORK_RE = /network|connection|connect|disconnect|terminated/i;
+const NETWORK_RE = /network|connection|connect|disconnect|terminated|socket|econnreset|epipe/i;
 const TIMEOUT_RE = /timed?\s*out|timeout|deadline/i;
+
+// Bun's fetch appends a developer-facing hint to socket-level failure
+// messages (e.g. "ECONNRESET: The socket connection was closed unexpectedly.
+// For more information, pass `verbose: true` in the second argument to
+// fetch()"). The hint is actionable only by someone debugging fetch itself,
+// so it is stripped before the message reaches retry UI or logs.
+const FETCH_VERBOSE_HINT_RE =
+  /\s*For more information, pass `verbose: true` in the second argument to fetch\(\)\.?$/;
+
+export function sanitizeTransportErrorMessage(message: string): string {
+  return message.replace(FETCH_VERBOSE_HINT_RE, '').trimEnd();
+}
 const UNREACHABLE_CONNECTION = new Set(['ECONNREFUSED', 'ENOTFOUND']);
 
 export function isUnreachableConnection(error: unknown): boolean {
@@ -11,7 +23,10 @@ export function isUnreachableConnection(error: unknown): boolean {
     seen.add(current);
     const record = current as { code?: unknown; message?: unknown; cause?: unknown };
     if (typeof record.code === 'string' && UNREACHABLE_CONNECTION.has(record.code)) return true;
-    if (typeof record.message === 'string' && /\b(?:ECONNREFUSED|ENOTFOUND)\b/.test(record.message)) {
+    if (
+      typeof record.message === 'string' &&
+      /\b(?:ECONNREFUSED|ENOTFOUND)\b/.test(record.message)
+    ) {
       return true;
     }
     current = record.cause;
@@ -19,7 +34,8 @@ export function isUnreachableConnection(error: unknown): boolean {
   return false;
 }
 
-export function toLlmTransportErrorMessage(message: string): LlmRemoteErrorMessage {
+export function toLlmTransportErrorMessage(rawMessage: string): LlmRemoteErrorMessage {
+  const message = sanitizeTransportErrorMessage(rawMessage);
   if (TIMEOUT_RE.test(message)) {
     return { kind: 'timeout', message, retryable: true };
   }
@@ -184,16 +200,28 @@ export function toLlmStreamErrorMessage(
   if (input.businessCode === 401 || input.businessCode === 403) {
     return { kind: 'auth', message: input.message, ...info };
   }
-  if (input.businessCode !== undefined && isContextOverflowStatusError(input.businessCode, input.message)) {
+  if (
+    input.businessCode !== undefined &&
+    isContextOverflowStatusError(input.businessCode, input.message)
+  ) {
     return { kind: 'context_overflow', message: input.message, ...info };
   }
-  if (input.businessCode !== undefined && isRequestStructureStatusError(input.businessCode, input.message)) {
+  if (
+    input.businessCode !== undefined &&
+    isRequestStructureStatusError(input.businessCode, input.message)
+  ) {
     return { kind: 'request_structure', message: input.message, ...info };
   }
-  if (input.businessCode !== undefined && isImageFormatStatusError(input.businessCode, input.message)) {
+  if (
+    input.businessCode !== undefined &&
+    isImageFormatStatusError(input.businessCode, input.message)
+  ) {
     return { kind: 'image_format', message: input.message, ...info };
   }
-  if (input.businessCode !== undefined && isProviderOverloadStatusError(input.businessCode, input.message)) {
+  if (
+    input.businessCode !== undefined &&
+    isProviderOverloadStatusError(input.businessCode, input.message)
+  ) {
     return { kind: 'overloaded', message: input.message, ...info };
   }
   if (input.businessCode === 413) {

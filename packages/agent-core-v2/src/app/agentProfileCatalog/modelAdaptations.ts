@@ -5,11 +5,13 @@ import type { ILogger } from '#/_base/log/log';
 import { familyAdaptationPrefixes, resolveModelFamily } from '#/llm-adapter/contract/modelFamily';
 
 import DEEPSEEK_ADAPTATION from './model-adaptations/curated/deepseek.md?raw';
+import MINIMAX_ADAPTATION from './model-adaptations/curated/minimax.md?raw';
 
 const MAX_ADAPTATION_BYTES = 32 * 1024;
 
 const BUILTIN_ADAPTATIONS: Readonly<Record<string, string>> = {
   deepseek: DEEPSEEK_ADAPTATION,
+  minimax: MINIMAX_ADAPTATION,
 };
 
 export function adaptationFileStem(model: string): string {
@@ -138,6 +140,12 @@ export function truncateAtSection(text: string, limit: number): string {
 
 export const DEEPSEEK_ADAPTATION_SOURCE_ID =
   'packages/agent-core-v2/src/app/agentProfileCatalog/model-adaptations/curated/deepseek.md';
+
+export function curatedAdaptationSourceId(model: string): string | undefined {
+  const stem = familyAdaptationPrefixes(model)[0];
+  if (stem === undefined || BUILTIN_ADAPTATIONS[stem] === undefined) return undefined;
+  return `packages/agent-core-v2/src/app/agentProfileCatalog/model-adaptations/curated/${stem}.md`;
+}
 
 export function renderCuratedAdaptation(model: string, adaptation: string): string {
   return [

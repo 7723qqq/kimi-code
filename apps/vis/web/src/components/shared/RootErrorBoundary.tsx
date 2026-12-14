@@ -1,5 +1,7 @@
 import { Component, type ReactNode } from 'react';
 
+import { t } from '../../i18n';
+
 /** Last-resort net under the whole app. Without it a render-time throw (e.g.
  *  from a malformed imported wire record) unmounts the React root and leaves
  *  a blank page until the user reloads. Individual readers guard their own
@@ -17,7 +19,7 @@ export class RootErrorBoundary extends Component<{ children: ReactNode }, { erro
     return (
       <div className="flex h-screen flex-col items-center justify-center gap-3 p-6 text-center">
         <div className="font-mono text-[13px] text-[var(--color-sev-error)]">
-          vis crashed while rendering
+          {t('shared.crashedWhileRendering')}
         </div>
         <pre className="max-w-[80ch] whitespace-pre-wrap break-words font-mono text-[11px] text-fg-1">
           {error.message}

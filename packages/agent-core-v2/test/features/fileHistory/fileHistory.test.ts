@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, posix } from 'node:path';
 
@@ -9,9 +9,8 @@ import { SyncDescriptor } from '#/_base/di/descriptors';
 import { popConstructionFrame, pushConstructionFrame } from '#/_base/di/fiber';
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { TestInstantiationService } from '#/_base/di/test';
-import { USER_PROMPT_ORIGIN } from '#/agent/contextMemory/types';
-import { TurnStarted } from '#/agent/loop/turnEvents';
-import { TurnEnded } from '#/agent/loop/turnOps';
+import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
+import { IAgentLoopService } from '#/agent/loop/loop';
 import type { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
@@ -50,7 +49,7 @@ import {
   stubToolExecutorEvents,
   type ToolExecutorEventStubs,
 } from '../../agent/toolExecutor/stubs';
-import { createTestAgent, homeDirServices } from '../../harness';
+import { openTestAgent, homeDirServices } from '../../harness';
 import { createFakeHostFs } from '../../tools/fixtures/fake-exec';
 import {
   registerTestAgentWire,
@@ -211,14 +210,20 @@ describe('AgentFileHistoryService', () => {
 
   function startTurn(turnId: number): void {
     eventBus.publish(
-      new TurnStarted({ agentId: 'main', turnId, origin: USER_PROMPT_ORIGIN }),
+      new CoreLoopEvent({
+        agentId: 'main',
+        event: { type: 'step.started', turnId, step: 1, stepId: `step-${String(turnId)}` },
+      }),
       scopeCtx.agentContext,
     );
   }
 
   function endTurn(turnId: number): void {
     eventBus.publish(
-      new TurnEnded({ agentId: 'main', turnId, reason: 'completed' }),
+      new CoreLoopEvent({
+        agentId: 'main',
+        event: { type: 'turn.ended', turnId, outcome: { type: 'done' } },
+      }),
       scopeCtx.agentContext,
     );
   }
@@ -607,7 +612,7 @@ describe('file history through real scripted turns', () => {
     const home = await mkdtemp(join(tmpdir(), 'file-history-home-'));
     const file = join(dir, 'notes.txt');
     await writeFile(file, 'alpha\nbeta\n');
-    const ctx = createTestAgent(homeDirServices(home));
+    const ctx = await openTestAgent(homeDirServices(home));
     try {
       await ctx.rpc.setPermission({ mode: 'yolo' });
 
@@ -675,7 +680,7 @@ describe('file history through real scripted turns', () => {
   it('records a Write-created file as added with its real content', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'file-history-e2e-'));
     const file = join(dir, 'fresh.txt');
-    const ctx = createTestAgent();
+    const ctx = await openTestAgent();
     try {
       await ctx.rpc.setPermission({ mode: 'yolo' });
 
@@ -714,8 +719,99 @@ describe('file history through real scripted turns', () => {
   });
 });
 
+describe('AgentFileHistoryService turn lifecycle (engine)', () => {
+  it('attributes checkpoints to the active core turn across steps and skips gate-blocked turns', async () => {
+    const dir = await realpath(await mkdtemp(join(tmpdir(), 'file-history-engine-')));
+    const agent = await openTestAgent();
+    try {
+      const notes = join(dir, 'notes.txt');
+      const created = join(dir, 'created.txt');
+      const notesKey = notes.replaceAll('\\', '/');
+      const createdKey = created.replaceAll('\\', '/');
+      await writeFile(notes, 'alpha\nbeta\n');
+      await agent.rpc.setPermission({ mode: 'yolo' });
+      const service = agent.get(IAgentFileHistoryService);
+      const loop = agent.get(IAgentLoopService);
+
+      agent.mockNextResponse({
+        type: 'function',
+        id: 'call_read_fh',
+        name: 'Read',
+        arguments: JSON.stringify({ path: notes }),
+      });
+      agent.mockNextResponse({
+        type: 'function',
+        id: 'call_edit_fh',
+        name: 'Edit',
+        arguments: JSON.stringify({ path: notes, old_string: 'beta', new_string: 'gamma' }),
+      });
+      agent.mockNextResponse({ type: 'text', text: 'Edited notes.' });
+      await agent.rpc.prompt({ input: [{ type: 'text', text: 'Read then edit notes' }] });
+      await agent.untilTurnEnd();
+      await service.settled();
+
+      expect(service.history().checkpoints.map((c) => ({ turnId: c.turnId, phase: c.phase }))).toEqual([
+        { turnId: 0, phase: 'start' },
+        { turnId: 0, phase: 'end' },
+      ]);
+      expect(await service.changes(0)).toEqual([
+        { path: notesKey, status: 'modified', additions: 1, deletions: 1 },
+      ]);
+
+      const gate = loop.hooks.onBeforeSubmitPrompt.register('test-block-file-history', async (ctx, next) => {
+        ctx.block = true;
+        await next();
+      });
+      try {
+        await expect(
+          loop.submit({ input: [{ type: 'text', text: 'blocked' }], promptId: 'blocked-fh' }),
+        ).resolves.toBeUndefined();
+        await expect(loop.promptHandle('blocked-fh')!.completion).resolves.toMatchObject({
+          state: 'blocked',
+        });
+      } finally {
+        gate.dispose();
+      }
+      await service.settled();
+      expect(service.history().checkpoints.some((c) => c.turnId === 1)).toBe(false);
+
+      agent.mockNextResponse({
+        type: 'function',
+        id: 'call_write_fh',
+        name: 'Write',
+        arguments: JSON.stringify({ path: created, content: 'fresh\n' }),
+      });
+      agent.mockNextResponse({ type: 'text', text: 'Created file.' });
+      await agent.rpc.prompt({ input: [{ type: 'text', text: 'Create a file' }] });
+      await agent.untilTurnEnd();
+      await service.settled();
+
+      expect(
+        service.history().checkpoints.some(
+          (c) => c.turnId === 2 && c.phase === 'start' && c.entries[createdKey] !== undefined,
+        ),
+      ).toBe(true);
+      expect(service.history().checkpoints.some((c) => c.turnId === 2 && c.phase === 'end')).toBe(true);
+      expect(await service.changes(2)).toEqual([
+        { path: createdKey, status: 'added', additions: 1, deletions: 0 },
+      ]);
+      expect((await service.contentAt(0, notes))?.content).toBe('alpha\nbeta\n');
+      expect((await service.contentAt(0, notes, 'end'))?.content).toBe('alpha\ngamma\n');
+      expect(await service.turnRecorded(0)).toBe(true);
+      expect(await service.turnRecorded(1)).toBe(false);
+      expect(await service.turnRecorded(2)).toBe(true);
+
+      await agent.expectResumeMatches();
+    } finally {
+      await agent.dispose();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('displacedCheckpoints', () => {
   function record(turnId: number, phase: 'start' | 'end') {
+
     return { turnId, phase, entries: {} };
   }
 
@@ -938,6 +1034,23 @@ describe('fileHistoryKey folds at scale', () => {
 
     const second = foldEvents(events, freshState(), { checkpoints: [], tracked: [] });
     expect(second).toEqual(first);
+  });
+
+  it('folds the whole sequence into one draft, as a resume replays it, to the same state as the linear reference', () => {
+    const events = scriptedEvents();
+    const reference: ReferenceState = { checkpoints: [], tracked: [] };
+    const draft = replayImmer.createDraft(freshState());
+    for (const event of events) {
+      const fold = fileHistoryKey.replayable.folds.get(
+        event instanceof FileHistoryCheckpointed ? FileHistoryCheckpointed : FileHistoryTracked,
+      )!;
+      fold(draft, event, foldCtx);
+      referenceFold(reference, event);
+    }
+    const state = replayImmer.finishDraft(draft) as FileHistoryState;
+    expect(state.tracked).toEqual(reference.tracked);
+    expect(state.checkpoints).toEqual(reference.checkpoints);
+    expect(state).toEqual(foldEvents(events, freshState(), { checkpoints: [], tracked: [] }));
   });
 
   it('resumes folding from a mid-sequence state snapshot identically', () => {

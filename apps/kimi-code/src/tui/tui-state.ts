@@ -30,6 +30,7 @@ import {
   setMarkdownMermaidMode,
   setMarkdownRenderLatex,
   setMarkdownRenderRequester,
+  setToolResultMarkdownMode,
 } from './utils/markdown-options';
 import { createTerminalState } from './utils/terminal-state';
 
@@ -172,6 +173,9 @@ export function createTUIState(options: KimiTUIOptions): TUIState {
   const terminal = new DiagnosticTerminal();
   setMarkdownRenderLatex(initialAppState.renderLatex ?? DEFAULT_TUI_CONFIG.renderLatex ?? true);
   setMarkdownMermaidMode(initialAppState.markdown?.mermaid ?? DEFAULT_MARKDOWN_CONFIG.mermaid);
+  setToolResultMarkdownMode(
+    initialAppState.markdown?.tool_results ?? DEFAULT_MARKDOWN_CONFIG.tool_results,
+  );
   const initialMode =
     (options.resolvedTuiMode ?? initialAppState.tuiMode) === 'fullscreen' ? 'fullscreen' : 'regular';
   const rendererSession = new TuiRendererSession({
@@ -230,7 +234,7 @@ export function createTUIState(options: KimiTUIOptions): TUIState {
   // and the surface widens that column to the whole band because there is no
   // right half to split against. The updates box takes the right column
   // whenever the left one has anything in it.
-  const approvalPresent = (): boolean => !approvalRegion.isEmpty();
+  const approvalPresent = (): boolean => approvalRegion.data() !== undefined;
   updatesRegion.setSiblingProbe(
     () => !statsRegion.isEmpty() || approvalPresent() || !superAgentRegion.isEmpty(),
   );

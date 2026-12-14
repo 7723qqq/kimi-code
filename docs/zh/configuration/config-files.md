@@ -119,9 +119,10 @@ timeout = 5
 | [`swarm`](#swarm) | `table` | — | `AgentSwarm` subagent 运行参数 |
 | [`mcp`](#mcp) | `table` | — | MCP 全局连接与工具调用超时 |
 | [`tools`](#tools) | `table` | — | 全局工具开关 |
+| [`skills`](#skills) | `table` | — | 按名称或路径禁用 Skill |
 | [`image`](#image) | `table` | — | 图片压缩参数 |
 | [`read`](#read) | `table` | — | `Read` 工具字符额度 |
-| [`database`](#database) | `table` | — | 会话索引与搜索背后的嵌入式存储引擎 |
+| [`database`](#database) | `table` | — | 会话索引背后的嵌入式存储引擎 |
 | [`watch`](#watch) | `table` | — | 配置与工作区文件的文件系统 watch |
 | [`llm_requester`](#llm-requester) | `table` | — | 单次 LLM 请求体的字节预算 |
 | [`model_catalog`](#model-catalog) | `table` | — | 供应商模型目录的刷新计划 |
@@ -154,7 +155,7 @@ timeout = 5
 | `oauth` | `table` | 否 | OAuth 凭据引用（`storage`、`key`，以及可选的 `oauth_host`），由登录流程自动注入，通常无需手写 |
 | `env` | `table<string, string>` | 否 | 供应商凭证的备用来源，见 `env` 子表 |
 | `custom_headers` | `table<string, string>` | 否 | 每次请求附加的自定义 HTTP 头 |
-| `tool_message_conversion` | `string` | 否 | 工具结果的上线格式：`extract_text` 把工具结果压成纯文本，`keep_parts` 保留结构化内容块。默认由协议决定（`openai_responses` 发结构化内容块，`openai` 发纯文本）；当上游只接受其中一种形状时用这个键对齐 |
+| `tool_message_conversion` | `string` | 否 | 发送给供应商的工具结果格式。`extract_text` 发送纯文本；`keep_parts` 发送结构化内容块。默认情况下，`openai_responses` 用纯文本发送仅含文字的结果，用结构化内容块发送含媒体的结果。如果供应商拒绝结构化格式，Kimi Code CLI 会改用纯文本重试，并在工具结果中注明媒体已省略。`openai` 默认发送纯文本。 |
 | `source` | `table` | 否 | 从自定义 registry 导入的供应商的记账信息（registry 地址等），由 CLI 写入，不应手动编辑 |
 
 **`env` 子表**：可以把供应商惯用的键名（如 `KIMI_API_KEY`）写在 `[providers.<name>.env]` 里，作为 `api_key` / `base_url` 的备用来源。这个子表**只在配置文件里读取**，不会修改 shell 环境：
@@ -257,7 +258,7 @@ default_model = "kimi-code/kimi-for-coding-highspeed"
 
 在交互式 TUI 中，也可以用 [`/secondary-model`](../reference/slash-commands.md) 命令（别名 `/subagent-model`）打开模型选择器：选择后写入 `default_model`（已有 models 表而所选别名不在其中时，会一并补一条空描述条目），之后派生的 subagent 立即按新默认值绑定，无需重启会话。
 
-配置 `[secondary_model]` 后，subagent 只会运行在模型池列出的模型上。单独一行 `default_model`（或只有一个条目的 `models` 表）会把所有 subagent 固定到该模型；Tower 的 reviewer 除外——它们默认继承 Tower 当前模型，显式传入池中别名才沿用池模型。池中有两个及以上条目时，main agent 可在每次派生时通过 `Agent`、`AgentSwarm` 和 `TowerSpawn` 的 `model` 参数选择模型：可选模型列表（默认模型标注 `[default]`）通过系统提醒注入上下文，因此会话运行中修改 `[secondary_model]` 不会改变工具定义。池 key 只能引用已配置的 [`[models]`](#models) 条目。下面的 `kimi-code/*` 别名由 `/login` 自动提供：
+配置 `[secondary_model]` 后，subagent 只会运行在模型池列出的模型上。单独一行 `default_model`（或只有一个条目的 `models` 表）会把所有 subagent 固定到该模型；Tower 的 reviewer 除外——它们默认继承 Tower 当前模型，显式传入池中别名才沿用池模型。池中有两个及以上条目时，main agent 可在每次派生时通过 `Agent`、`AgentSwarm` 和 Tower 的 `tower.spawn`（在 `TowerExec` 内）的 `model` 参数选择模型：可选模型列表（默认模型标注 `[default]`）通过系统提醒注入上下文，因此会话运行中修改 `[secondary_model]` 不会改变工具定义。池 key 只能引用已配置的 [`[models]`](#models) 条目。下面的 `kimi-code/*` 别名由 `/login` 自动提供：
 
 ```toml
 [secondary_model]
@@ -351,6 +352,7 @@ k3-max = "同一模型的 max Thinking 档位。适合最难的子任务。"
 | --- | --- | --- | --- |
 | `enabled` | `boolean` | `true` | 新会话是否默认开启 Thinking，设为 `false` 可强制关闭 |
 | `effort` | `string` | — | Thinking 强度：`low`/`medium`/`high`/`xhigh`/`max`；不在模型支持列表时回落默认档 |
+| `persistent` | `boolean` | `false` | 新会话的持久模式默认值。主 agent 会被要求在同一个 turn 内持续工作，而不是每完成一步就交还控制权：用 `NotifyUser` 汇报里程碑、用 `WaitFor` 等待后台任务，并获得一个 24 小时的截止时间，turn 持续进行时每 12 小时顺延一次。子 agent 不受影响。在 TUI 中选择 `Max Pro` 或 `XHigh Pro` 会为本次会话选择可选持久模式，同时保留对应的 `max` 或 `xhigh` 思考档位。对于兼容后台请求的 `openai_responses` 端点，持久请求会在后台运行并轮询至完成；即使会话默认设置为关闭，处于活动状态的 Goal 也会为主 agent 启用相同的持久指令和请求行为，但不会修改该设置。会话设置关闭且没有活动 Goal 时，系统会明确撤回此前的持久模式指令。汇报完成前，持久模式还会要求 Agent 对照请求与完成标准复查交付物、检查改动并运行相关验证，发现遗漏时先修正；这是给模型的指令，不是独立强制的评审门禁 |
 | `forced_effort` | `string` | — | 强制本次会话的思考强度，覆盖 `effort` 并绕过模型声明的 `support_efforts`；仅 `kimi` 供应商生效。可被 `KIMI_MODEL_THINKING_EFFORT` 覆盖 |
 | `keep` | `string` | `"all"` | 保留思考透传；`kimi` 以 `thinking.keep` 发送，`anthropic` 以 `clear_thinking_20251015` 编辑发送（走 beta API）；关值可禁用；Thinking 开启时注入，可被 `KIMI_MODEL_THINKING_KEEP` 覆盖 |
 
@@ -467,6 +469,28 @@ k3-max = "同一模型的 max Thinking 档位。适合最难的子任务。"
 
 `reconnect_initial_delay_ms` 和 `reconnect_max_delay_ms` 同样可分别被环境变量 `KIMI_MCP_RECONNECT_INITIAL_DELAY_MS` 和 `KIMI_MCP_RECONNECT_MAX_DELAY_MS` 覆盖。自动重连作用于 HTTP/SSE server 启动失败以及已建立连接后的意外断连；stdio server 首次启动失败会保持 `failed`，需手动重连。详见 [MCP](../customization/mcp.md)。
 
+## `skills`
+
+`skills` 用于在不修改或删除 `SKILL.md` 的前提下禁用已发现的 Skill。在 `[[skills.config]]` 中逐条声明规则：
+
+```toml
+[[skills.config]]
+name = "review-pr"
+enabled = false
+
+[[skills.config]]
+path = "/Users/me/.agents/skills/deploy/SKILL.md"
+enabled = false
+```
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `name` | `string` | 与 `path` 二选一 | 按 Skill 名称匹配（大小写不敏感），命中所有同名 Skill；插件 Skill 可写 `plugin:skill` |
+| `path` | `string` | 与 `name` 二选一 | 按 `SKILL.md`（或扁平 `.md` 文件）的绝对路径精确匹配单个 Skill 文件 |
+| `enabled` | `boolean` | 是 | `false` 表示禁用；多条规则命中同一 Skill 时，以最后一条为准 |
+
+被禁用的 Skill 不会出现在模型上下文、斜杠命令补全或客户端 Skill 列表中，也无法通过 `/skill:<name>` 或 API 调用。修改后当前会话立即生效；禁用前已加载到对话历史中的内容不会撤回。只想禁止模型自动调用、保留手动调用时，请改用 `SKILL.md` frontmatter 中的 `disableModelInvocation: true`，详见 [Agent Skills](../customization/skills.md#禁用-skill)。
+
 ## `identity`
 
 自定义 Agent 的身份标识。不设置时行为完全不变。
@@ -569,17 +593,15 @@ extensionToLanguage = { ts = "typescript", tsx = "typescriptreact" }
 
 ## `database`
 
-`database` 控制会话索引和全局搜索背后的嵌入式存储引擎。会话索引默认开启；全局全文搜索索引默认关闭，开启后才会在后台扫描历史会话并提供 `POST /api/v1/search`。
+`database` 控制会话索引背后的嵌入式存储引擎。会话索引默认开启，使用基于 Node.js 内置 `node:sqlite` 的单一 SQLite 后端（存储于 `cache/session-index-v1.sqlite`），旧版 minidb 存储已移除。索引不可用时，Kimi Code 会自动回退为直接读取会话文件。
 
 | 字段 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `base` | `boolean` | `true` | 会话索引使用基于 minidb 的读模型；`false` 回退为直接读取会话元数据 |
-| `global_search` | `boolean` | `false` | 是否构建全局全文搜索索引并提供 `POST /api/v1/search`；关闭时不扫描会话、不启动搜索 worker，搜索接口返回索引不可用 |
-| `search` | `boolean` | `true` | 全局搜索开启时，在独立 worker 线程中运行索引；`false` 在服务器进程内运行 |
-| `search_sync_session_cap` | `integer` | `500` | 单次同步写入搜索索引的会话数上限，其余留给后续同步 |
-| `search_sync_debounce_ms` | `integer` | `2000` | 待处理的搜索索引同步开始前的防抖时间（毫秒） |
+| `base` | `boolean` | `true` | 会话索引使用内置 `node:sqlite` 派生读模型；`false` 直接读取会话元数据文件 |
 
-`base` 可被环境变量 `KIMI_CODE_PERSISTENCE_MINIDB_READMODEL` 覆盖，`global_search` 可被 `KIMI_CODE_GLOBAL_SEARCH` 覆盖，`search` 可被 `KIMI_CODE_SEARCH_WORKER` 覆盖，`search_sync_session_cap` 可被 `KIMI_CODE_SEARCH_SYNC_SESSION_CAP` 覆盖，`search_sync_debounce_ms` 可被 `KIMI_CODE_SEARCH_SYNC_DEBOUNCE_MS` 覆盖，优先级均高于配置文件。
+`base` 可被环境变量 `KIMI_CODE_PERSISTENCE_MINIDB_READMODEL` 覆盖，优先级高于配置文件。设置 `KIMI_CODE_SESSION_INDEX_WAL=0` 可关闭 SQLite WAL 模式（例如在网络文件系统上），改用回滚日志模式并开启完整同步。
+
+已移除的全局搜索配置键 `global_search`、`search`、`search_sync_session_cap` 和 `search_sync_debounce_ms` 会被忽略并产生警告。环境变量 `KIMI_CODE_GLOBAL_SEARCH`、`KIMI_CODE_SEARCH_WORKER`、`KIMI_CODE_SEARCH_SYNC_SESSION_CAP` 和 `KIMI_CODE_SEARCH_SYNC_DEBOUNCE_MS` 同样如此。
 
 ## `watch`
 

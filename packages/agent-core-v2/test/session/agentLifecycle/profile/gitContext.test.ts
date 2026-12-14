@@ -1,7 +1,12 @@
 import { describe, expect, it, mock } from 'bun:test';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Readable, type Writable } from 'node:stream';
 
 import type { ILogger } from '#/_base/log/log';
+import { HostProcessService } from '#/os/backends/host/hostProcessService';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
 import { IHostTimers, type IHostTimerHandle } from '#/os/interface/hostTimers';
 import {
@@ -83,6 +88,7 @@ function createAdvancedHostTimers(): AdvancedHostTimers {
     },
   };
 }
+
 
 function processWith(stdout: string, exitCode: number, stderr = ''): IHostProcess {
   const stdoutStream = Readable.from([Buffer.from(stdout)]);
@@ -345,6 +351,32 @@ describe('collectGitContext', () => {
       'git context command timed out',
       expect.objectContaining({ command: 'git rev-parse --is-inside-work-tree' }),
     );
+  });
+
+  it('reads a real repository without rewriting its index, so a git command the user runs at the same time cannot hit index.lock', async () => {
+    const originalLocks = process.env['GIT_OPTIONAL_LOCKS'];
+    delete process.env['GIT_OPTIONAL_LOCKS'];
+    const repo = mkdtempSync(join(tmpdir(), 'git-context-'));
+    try {
+      const git = (...args: string[]): void => {
+        execFileSync('git', ['-c', 'user.email=test@example.com', '-c', 'user.name=Test', '-c', 'commit.gpgsign=false', ...args], { cwd: repo, stdio: 'ignore' });
+      };
+      git('init', '-q');
+      writeFileSync(join(repo, 'a.txt'), 'hello\n');
+      git('add', '-A');
+      git('commit', '-q', '-m', 'init');
+      utimesSync(join(repo, 'a.txt'), new Date('2020-01-01T00:00:00Z'), new Date('2020-01-01T00:00:00Z'));
+      const index = readFileSync(join(repo, '.git', 'index'));
+
+      const context = await collectGitContext(new HostProcessService(), repo);
+
+      expect(context).toContain('init');
+      expect(readFileSync(join(repo, '.git', 'index')).equals(index)).toBe(true);
+    } finally {
+      if (originalLocks === undefined) delete process.env['GIT_OPTIONAL_LOCKS'];
+      else process.env['GIT_OPTIONAL_LOCKS'] = originalLocks;
+      rmSync(repo, { recursive: true, force: true });
+    }
   });
 });
 

@@ -1,0 +1,27 @@
+{
+  "unit": "src/conversation/",
+  "files": 3,
+  "fingerprint": "5afc038d9c25662f",
+  "loosened": {
+    "float_tolerance": null,
+    "ignore_key_order": false,
+    "messages": false
+  },
+  "cases": 1245,
+  "cases_hash": "b9dfaeba7acaac4b",
+  "coverage": {
+    "lines": 147,
+    "reached": 147,
+    "files": [
+      {
+        "file": "src/conversation/reducer.ts",
+        "lines": 147,
+        "reached": 147,
+        "missed": ""
+      }
+    ]
+  },
+  "generated": 1245,
+  "dropped": 0,
+  "inapplicable": 0
+}

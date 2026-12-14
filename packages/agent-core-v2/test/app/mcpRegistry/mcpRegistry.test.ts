@@ -10,6 +10,7 @@ import { createServices } from '#/_base/di/test';
 import { canonicalProjectRoot } from '#/_base/utils/paths';
 import { encodeWorkDirKey } from '#/_base/utils/workdir-slug';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { locateCheckout } from '#/app/git/workTree';
 import {
   IMcpConfigStore,
   McpConfigStore,
@@ -19,6 +20,9 @@ import { IMcpRegistryService, mcpServerConfigsEqual } from '#/app/mcpRegistry/mc
 import { McpRegistryService } from '#/app/mcpRegistry/mcpRegistryService';
 import { IPluginService } from '#/app/plugin/plugin';
 import type { PluginMcpServerEntry } from '#/app/plugin/types';
+import { IProjectService } from '#/app/project/project';
+import { decideImplicitProject } from '#/app/project/implicitProject';
+import { projectDirAt } from '#/app/project/projectWorkDir';
 import { ErrorCodes } from '#/errors';
 import { HostFileSystem } from '#/os/backends/host/hostFsService';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
@@ -85,7 +89,17 @@ describe('McpRegistryService', () => {
             return pluginEntries;
           },
         });
-        reg.defineInstance(IHostFileSystem, new HostFileSystem());
+        const hostFs = new HostFileSystem();
+        reg.defineInstance(IHostFileSystem, hostFs);
+        reg.definePartialInstance(IProjectService, {
+          peekImplicit: (dir: string) =>
+            decideImplicitProject(dir, [], {
+              occupied: async () => false,
+              locate: (target) => locateCheckout(hostFs, target),
+              homeDirs: [home],
+            }),
+          projectDirAt: ({ root }, dir) => projectDirAt(root, dir, { fs: hostFs, homeDirs: [home] }),
+        });
         reg.definePartialInstance(IProjectTrustStore, {
           forRoot: (root: string) =>
             ({
@@ -94,6 +108,10 @@ describe('McpRegistryService', () => {
                   (trustedKey === undefined ||
                     canonicalProjectRoot(trustedKey) === canonicalProjectRoot(root))) ||
                 trustWorkspaceEnvTrusted((name: string) => env[name]),
+              isPersistedTrusted: () =>
+                trusted &&
+                (trustedKey === undefined ||
+                  canonicalProjectRoot(trustedKey) === canonicalProjectRoot(root)),
             }) as unknown as ReturnType<IProjectTrustStore['forRoot']>,
         });
         reg.definePartialInstance(IAtomicDocumentStore, {

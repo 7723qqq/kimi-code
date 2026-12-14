@@ -12,6 +12,7 @@ const scripts_wiring = @import("checks/scripts_wiring.zig");
 const text_as_protocol = @import("checks/text_as_protocol.zig");
 const node_semantics = @import("checks/node_semantics.zig");
 const bun_gap = @import("checks/bun_gap.zig");
+const goal_judge_wiring = @import("checks/goal_judge_wiring.zig");
 
 /// Every check the tool knows about, in report order.
 pub const all = [_]check.Check{
@@ -92,5 +93,11 @@ pub const all = [_]check.Check{
         .description = "Node endpoints Bun is missing or silently degrades",
         .severity = .err,
         .run = bun_gap.run,
+    },
+    .{
+        .name = "goal-judge-wiring",
+        .description = "Goal judge registration or call sites dropped",
+        .severity = .err,
+        .run = goal_judge_wiring.run,
     },
 };

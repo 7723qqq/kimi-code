@@ -1,28 +1,20 @@
 <script setup lang="ts">
-import { useHistoryState } from '../historyState';
-import { computed, inject, ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, Tooltip } from '@moonshot-ai/app-ui';
-import { panelApiKey } from '@moonshot-ai/app-client/panel';
-import type { ToolCall } from '@moonshot-ai/app-core/client/types';
-import { basename } from '@moonshot-ai/app-core/lib';
-import { parseReadOutput } from '@moonshot-ai/app-core/lib';
-import { argFallbackText, argFilePath, num, parseArgRecord } from './toolArgs';
+import { Markdown } from '@moonshot-ai/app-markdown';
+import { basename, parseReadOutput } from '@moonshot-ai/app-core/lib';
+import { argFilePath, num } from './toolArgs';
 import ToolDisclosure from './ToolDisclosure.vue';
 import ToolPanel from './ToolPanel.vue';
 import HighlightedCode from '../../HighlightedCode.vue';
 import OutputPanel from './OutputPanel.vue';
+import { useToolCard, useToolCardExpansion, type ToolCardProps } from './useToolCard';
 
-const props = withDefaults(defineProps<{ tool: ToolCall; mobile?: boolean }>(), { mobile: false });
-
-const panelApi = inject(panelApiKey);
-
+const props = withDefaults(defineProps<ToolCardProps>(), { mobile: false });
 const { t } = useI18n();
+const { panelApi, status, args, argText, hasOutput } = useToolCard(props, t);
 
-const argText = computed(() => argFallbackText(props.tool.arg));
-const status = computed<'running' | 'ok' | 'error'>(() => props.tool.status as 'running' | 'ok' | 'error');
-
-const args = computed(() => parseArgRecord(props.tool.arg));
 const path = computed(() => argFilePath(args.value) ?? '');
 const fileName = computed(() => (path.value ? basename(path.value) : ''));
 
@@ -43,6 +35,7 @@ const range = computed(() => {
   return '';
 });
 
+const isMarkdownPath = computed(() => /\.(md|markdown)$/i.test(path.value));
 const parsed = computed(() => (props.tool.status === 'ok' ? parseReadOutput(props.tool.output ?? []) : null));
 const contentRows = computed(() => parsed.value?.contents ?? []);
 const lineNumbers = computed(() => parsed.value?.lineNumbers);
@@ -52,9 +45,8 @@ const lineCount = computed(() => parsed.value?.contents.length ?? props.tool.out
 const panelTitle = computed(() => fileName.value || path.value);
 const copyText = computed(() => (parsed.value ? contentRows.value.join('\n') : (props.tool.output ?? []).join('\n')));
 
-const hasOutput = computed(() => !!props.tool.output && props.tool.output.length > 0);
 const canExpand = computed(() => parsed.value !== null || hasOutput.value);
-const open = useHistoryState(`tool:${props.tool.id}:open`, props.tool.defaultExpanded === true && canExpand.value);
+const { open } = useToolCardExpansion(props, canExpand);
 
 const everOpened = ref(open.value);
 watch(open, (v) => {
@@ -86,7 +78,8 @@ function openFile(): void {
     <span v-if="lineCount > 0" class="tl-faint">{{ t('tools.chip.lines', { count: lineCount }) }}</span>
     <template #body>
       <ToolPanel :title="panelTitle" :copy-text="copyText" scroll>
-        <HighlightedCode v-if="parsed && everOpened" :code="contentRows" :path="path" :line-numbers="lineNumbers" :framed="false" />
+        <Markdown v-if="parsed && everOpened && isMarkdownPath" :text="contentRows.join('\n')" :state-key="`read:${tool.id}`" :open-file="panelApi?.openFile" />
+        <HighlightedCode v-else-if="parsed && everOpened" :code="contentRows" :path="path" :line-numbers="lineNumbers" :framed="false" />
         <OutputPanel v-else :lines="tool.output" :empty-text="t('tools.output.waiting')" />
       </ToolPanel>
     </template>

@@ -1,6 +1,7 @@
 import { freeze, isDraft, original } from 'immer';
 
 import { createToolMessage } from '#/llm-adapter/contract/message';
+import type { PassthroughFields } from '@moonshot-ai/core/llm/message';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 import type { FinishReason } from '@moonshot-ai/core/llm/response';
 import type { ContentPart, ToolCall } from '#human/llm/message';
@@ -66,8 +67,10 @@ export type LoopRecordedEvent =
       readonly name: string;
       readonly args?: unknown;
       readonly argsRaw?: string;
+      readonly argumentsError?: string;
       readonly extras?: Record<string, unknown>;
       readonly blockIndex?: number;
+      readonly passthrough?: PassthroughFields;
       readonly display?: ToolInputDisplay;
       readonly uuid?: string;
       readonly turnId?: string;
@@ -107,6 +110,22 @@ export function placeToolCall(placed: number[], callIndex: number): number {
   const position = later < 0 ? placed.length : later;
   placed.splice(position, 0, callIndex);
   return position;
+}
+
+export function recordedToolCall(
+  event: Extract<LoopRecordedEvent, { type: 'tool.call' }>,
+): ToolCall {
+  return {
+    type: 'function',
+    id: event.toolCallId,
+    rawId: event.rawId,
+    name: event.name,
+    arguments: event.argsRaw ?? (event.args === undefined ? null : JSON.stringify(event.args)),
+    ...(event.argumentsError === undefined ? {} : { argumentsError: event.argumentsError }),
+    ...(event.extras !== undefined ? { extras: event.extras } : {}),
+    ...(event.blockIndex !== undefined ? { blockIndex: event.blockIndex } : {}),
+    ...(event.passthrough === undefined ? {} : { passthrough: event.passthrough }),
+  };
 }
 
 export function createLoopEventFold(sink: LoopEventFoldSink): LoopEventFold {
@@ -245,16 +264,7 @@ function createLoopEventFoldWithState(
         }
         case 'tool.call': {
           if (!acceptsOpenStep(event.stepUuid)) return;
-          const call: ToolCall = {
-            type: 'function',
-            id: event.toolCallId,
-            rawId: event.rawId,
-            name: event.name,
-            arguments:
-              event.argsRaw ?? (event.args === undefined ? null : JSON.stringify(event.args)),
-            ...(event.extras !== undefined ? { extras: event.extras } : {}),
-            ...(event.blockIndex !== undefined ? { blockIndex: event.blockIndex } : {}),
-          };
+          const call = recordedToolCall(event);
           sink.insertOpenToolCall(call, event.display, placeOpenCall(event.toolCallId, event.callIndex));
           pending.set(event.toolCallId, event.name);
           openHasToolCalls = true;
@@ -509,6 +519,7 @@ function stepEndSealMeta(
 
 export function foldSettle(state: readonly ContextMessage[]): readonly ContextMessage[] {
   const bound = boundOf(state, false);
+  bound.sink.setMutable(false);
   bound.fold.settle(undefined);
   return bind(bound, bound.sink.current());
 }

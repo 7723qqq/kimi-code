@@ -1,8 +1,10 @@
 import { randomBytes } from 'node:crypto';
+import { basename } from 'node:path';
 
 import { startServer, type RunningServer, type ServerHostIdentity } from '@moonshot-ai/kap-server';
 import { createDesktopAuthTokenService } from './auth';
-import { installGlobalProxyDispatcher, resolveKimiHome } from '@moonshot-ai/kimi-code-sdk';
+import { installGlobalProxyDispatcher, resolveKimiHome, type PluginNodeRunner } from '@moonshot-ai/kimi-code-sdk';
+import { KIMI_NODE_FALLBACK_SUBCOMMAND } from '@moonshot-ai/kimi-code-sdk/runtime';
 
 import { registerBrowserDialogCleanup } from './browser/browser-dialog-reminder';
 import { HostBrowserFeature } from './browser/browser-feature';
@@ -12,6 +14,7 @@ import { startBrowserTestEndpoint, type BrowserTestEndpoint } from './browser/br
 import type { DesktopBrowserHostClient } from './browser/host-client';
 import { startTelemetryInbox, type TelemetryInbox } from './diagnostics/inbox';
 import { wireDesktopTelemetry, type DesktopTelemetryIdentity } from './diagnostics/telemetry';
+import { DESKTOP_CLIENT_KIND } from '../shared/identity';
 
 export interface DesktopBackendAuth {
   readonly _serviceBrand: undefined;
@@ -50,6 +53,46 @@ function tokenService(token: string): DesktopBackendAuth {
     getToken: () => token,
     isValid: (candidate) => Promise.resolve(candidate === token),
   };
+}
+
+export interface DesktopPluginNodeRunnerProbe {
+  readonly execPath?: string;
+  readonly argv?: readonly string[];
+  readonly execArgv?: readonly string[];
+  readonly electronVersion?: string;
+}
+
+function isVirtualBunfsEntry(entry: string): boolean {
+  return entry.startsWith('/$bunfs/') || /^[A-Za-z]:[\\/]~BUN[\\/]/i.test(entry);
+}
+
+export function resolveDesktopPluginNodeRunner(
+  probe: DesktopPluginNodeRunnerProbe = {},
+): PluginNodeRunner | undefined {
+  const electronVersion = probe.electronVersion ?? process.versions['electron'];
+  if (typeof electronVersion === 'string') return undefined;
+  const execPath = probe.execPath ?? process.execPath;
+  const argv = probe.argv ?? process.argv;
+  const execArgv = probe.execArgv ?? process.execArgv;
+  const entry = argv[1];
+  if (
+    entry !== undefined &&
+    !isVirtualBunfsEntry(entry) &&
+    /(^|[\\/])entry\.(ts|mjs|js)$/.test(entry)
+  ) {
+    return {
+      command: execPath,
+      args: [...execArgv, entry, KIMI_NODE_FALLBACK_SUBCOMMAND],
+    };
+  }
+  const execName = basename(execPath).toLowerCase();
+  if (!execName.startsWith('node')) {
+    return {
+      command: execPath,
+      args: [KIMI_NODE_FALLBACK_SUBCOMMAND],
+    };
+  }
+  return undefined;
 }
 
 export async function startDesktopBackend(options: DesktopBackendOptions = {}): Promise<DesktopBackend> {
@@ -95,6 +138,7 @@ export async function startDesktopBackend(options: DesktopBackendOptions = {}): 
       homeDir: options.homeDir ?? resolveKimiHome(),
       webAssetsDir: options.webAssetsDir,
       serverVersion: options.serverVersion,
+      clientKind: DESKTOP_CLIENT_KIND,
       env,
       logLevel: options.logLevel ?? 'silent',
       hostIdentity: {
@@ -105,6 +149,7 @@ export async function startDesktopBackend(options: DesktopBackendOptions = {}): 
       authTokenService: auth,
       disableAuth: options.disableAuth,
       debugEndpoints: options.debugEndpoints,
+      pluginNodeRunner: resolveDesktopPluginNodeRunner(),
       ...(nativeHost === undefined ? {} : { seeds: [[IHostBrowser, nativeHost]], features: [HostBrowserFeature] }),
     });
     telemetry = options.telemetry === undefined ? null : await wireDesktopTelemetry(server.core, options.telemetry);

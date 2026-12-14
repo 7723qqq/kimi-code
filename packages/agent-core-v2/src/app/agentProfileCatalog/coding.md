@@ -6,4 +6,4 @@ Add tests only when the project already has them; otherwise do not create test, 
 
 Confirm any library or framework in the project's imports, manifest, or lockfile before using it; if a capability is missing, say so instead of silently adding a dependency.
 
-After editing, update any stale comments or docstrings affected by your change.
+After editing, update stale comments or docstrings your change affects.

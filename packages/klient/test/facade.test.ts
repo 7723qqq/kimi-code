@@ -87,7 +87,7 @@ describe('facade routing', () => {
     expect(channel.calls[0]).toMatchObject({
       service: 'workspaceService',
       method: 'resolveImplicit',
-      args: ['/x'],
+      args: ['/x', undefined],
     });
 
     channel.result = undefined; // void output
@@ -227,6 +227,21 @@ describe('agent profile routing', () => {
       service: 'agentProfileService',
       method: 'getEffectiveThinkingLevel',
       args: [],
+    });
+  });
+
+  it('persistent calls route to agentProfileService with the agent scope', async () => {
+    const channel = new FakeChannel();
+    const klient = createKlientFromChannel(channel);
+    const agent = klient.session('s1').agent('main');
+
+    channel.result = undefined;
+    await agent.setPersistent(true);
+    expect(channel.calls[0]).toEqual({
+      scope: { sessionId: 's1', agentId: 'main' },
+      service: 'agentProfileService',
+      method: 'setPersistent',
+      args: [true],
     });
   });
 });

@@ -13,8 +13,8 @@ import { MarkdownRender, disableMermaid, enableKatex, enableMermaid, languageMap
 import { ensureMarkdownWorkers } from './lib/markdownWorkers';
 import { useAppearance, useIsDark } from '@moonshot-ai/app-core';
 import { PinScrollKey } from '@moonshot-ai/app-client/contracts';
-import { HistoryStateKey, OpenFileLinkKey, OpenLocalHtmlFileKey, OpenSidebarBrowserUrlKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
-import { classifyMentionHref, decodeSkillMention, mentionActionLine, mentionActionPath, mentionActionSuffix, unescapeLinkDest, unescapeRenderedLinkText } from '@moonshot-ai/app-composer/model';
+import { HistoryStateKey, OpenFileLinkKey, OpenLocalHtmlFileKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
+import { classifyMentionHref, decodeSessionMention, decodeSkillMention, mentionActionLine, mentionActionPath, mentionActionSuffix, unescapeLinkDest, unescapeRenderedLinkText } from '@moonshot-ai/app-composer/model';
 import { fileMentionIconSvg, mentionHrefToPath, mentionIconSvg, truncateMentionName } from '@moonshot-ai/app-composer/features/mention';
 import { collectFilePathAliases, findFilePathLinks, isRelativeLinkCandidate, type FilePathResolution } from './lib/filePathLinks';
 import { splitFrontmatter } from './lib/frontmatter';
@@ -88,6 +88,7 @@ const resolveImageFn = computed(() => {
 const openSidebarBrowserUrl = inject(OpenSidebarBrowserUrlKey, undefined);
 const resolveOpenLocalHtmlFile = inject(OpenLocalHtmlFileKey, undefined);
 const openFileLink = inject(OpenFileLinkKey, undefined);
+const resolveOpenSessionLink = inject(OpenSessionLinkKey, undefined);
 const pinScroll = inject(PinScrollKey, undefined);
 const mdRef = ref<HTMLElement | null>(null);
 const props = withDefaults(
@@ -409,20 +410,24 @@ function processMarkdownLinks(): void {
     link.dataset.mdLinkHandled = 'true';
     link.removeAttribute('title');
     const skill = kind === 'skill' ? decodeSkillMention(href) : undefined;
-    const path = skill?.path ?? mentionHrefToPath(href);
+    const sessionId = kind === 'session' ? decodeSessionMention(href) : null;
+    const openSession = sessionId === null || resolveOpenSessionLink?.() === undefined
+      ? undefined
+      : () => resolveOpenSessionLink?.()?.(sessionId);
+    const path = skill?.path ?? sessionId ?? mentionHrefToPath(href);
     const name = unescapeRenderedLinkText(link.textContent ?? '');
     link.classList.add('mention-pill', `mention-${kind}`);
     link.dataset.mentionKind = kind;
     link.dataset.mentionName = skill?.name ?? name;
     link.dataset.mentionPath = skill?.path ?? (props.resolveMentionPath?.(path) ?? path);
-    if (kind !== 'skill') {
+    if (kind === 'file' || kind === 'folder') {
       const actionPath =
         props.resolveMentionPath?.(unescapeLinkDest(mentionActionPath(href), false)) ??
         unescapeLinkDest(mentionActionPath(href), false);
       if (actionPath !== link.dataset.mentionPath) link.dataset.mentionActionPath = actionPath;
     }
-    if (kind === 'skill' || props.openFile) link.removeAttribute('href');
-    if (kind === 'skill' || (kind === 'file' && props.openFile)) {
+    if (kind === 'skill' || kind === 'session' || props.openFile) link.removeAttribute('href');
+    if (kind === 'skill' || (kind === 'file' && props.openFile) || openSession !== undefined) {
       link.tabIndex = 0;
       link.setAttribute('role', 'button');
     }
@@ -457,11 +462,20 @@ function processMarkdownLinks(): void {
       }
     }
     link.addEventListener('click', (event) => {
-      if (kind !== 'skill' && !props.openFile) return;
+      if (kind !== 'skill' && !props.openFile && openSession === undefined) return;
       event.preventDefault();
       event.stopPropagation();
       if (kind === 'file') openFileTarget({ ...fileTarget, ...resolvedOpenTarget(fileTarget.path) });
+      openSession?.();
     });
+    if (openSession !== undefined) {
+      link.addEventListener('keydown', (event) => {
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) openSession();
+      });
+    }
     if (kind === 'file' && props.openFile) {
       link.addEventListener('keydown', (event) => {
         if (event.key !== 'Enter' && event.key !== ' ') return;

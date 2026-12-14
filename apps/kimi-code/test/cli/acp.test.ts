@@ -162,7 +162,7 @@ describe('kimi acp', () => {
     detectSpy.mockRestore();
   });
 
-  it('exits without starting the ACP server when --login is passed', async () => {
+  it('signs in without starting the ACP server when --login is passed, and leaves the process to exit on its own with 0', async () => {
     // Stub the SDK harness so runLoginFlow doesn't hit a real OAuth endpoint:
     // harness.auth.login resolves immediately and triggers exit 0.
     const loginStub = mock(async () => ({ providerName: 'kimi-code' }));
@@ -179,14 +179,17 @@ describe('kimi acp', () => {
       const program = new Command('kimi').exitOverride();
       registerAcpCommand(program);
 
-      await expect(program.parseAsync(['node', 'kimi', 'acp', '--login'])).rejects.toThrow(
-        ExitCalled,
-      );
+      await program.parseAsync(['node', 'kimi', 'acp', '--login']);
 
       expect(loginStub).toHaveBeenCalledTimes(1);
       expect(runAcpServerMock).not.toHaveBeenCalled();
-      expect(exitSpy).toHaveBeenCalledWith(0);
+      expect(exitSpy).not.toHaveBeenCalled();
+      expect(process.exitCode).toBe(0);
+      expect(finalizeSpy).toHaveBeenCalledTimes(1);
+      const call = finalizeSpy.mock.calls[0] as unknown[] | undefined;
+      expect((call?.[2] as () => number)()).toBe(0);
     } finally {
+      process.exitCode = undefined;
       mock.restore();
     }
   });

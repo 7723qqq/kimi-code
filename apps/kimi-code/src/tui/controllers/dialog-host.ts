@@ -72,6 +72,7 @@ export interface DialogHost {
   showError(message: string): void;
   patchLivePane(patch: Partial<LivePaneState>): void;
   toggleToolOutputExpansion(): void;
+  updateActivityPane(): void;
   updateEditorBorderHighlight(text: string): void;
   promptOptimizerEnabled(): boolean;
 }
@@ -90,6 +91,9 @@ export class DialogHostController {
   // preview viewer can restore focus to the exact same instance (and its
   // selection / feedback state) when it closes.
   private activeApprovalPanel: ApprovalPanelComponent | undefined;
+  private approvalOutcome:
+    | { readonly toolName: string; readonly decision: 'approved' | 'rejected' | 'cancelled' }
+    | undefined;
   // Active full-screen approval preview. While set, the previous screen is
   // stashed in `takeover` (root children in regular mode, the layout root in
   // fullscreen); closing restores it.
@@ -172,6 +176,9 @@ export class DialogHostController {
           ctrlEnterRecognized: isKittyProtocolActive(),
           tuiMode: this.host.state.ui.mode,
         }),
+        // Fit the terminal (borders + scroll info take 3 rows) instead of
+        // the fixed 24-row window, which overflows short terminals.
+        maxVisible: Math.max(5, this.host.state.terminal.rows - 3),
         onClose: () => {
           this.hideHelpPanel();
         },
@@ -275,6 +282,7 @@ export class DialogHostController {
     this.host.editorKeyboard.clearPendingExit();
     this.host.state.activeDialog = null;
     this.restoreEditor();
+    this.host.updateActivityPane();
   }
 
   private mountSessionPicker(options: {
@@ -383,10 +391,13 @@ export class DialogHostController {
       title: t('tui.messages.kimiTuiApprovalRequired'),
       body: payload.tool_name,
     });
+    this.approvalOutcome = undefined;
     const panel = new ApprovalPanelComponent(
       { data: payload },
       (response: ApprovalPanelResponse) => {
-        this.approvalController.respond(adaptPanelResponse(response));
+        const adapted = adaptPanelResponse(response);
+        this.approvalOutcome = { toolName: payload.tool_name, decision: adapted.decision };
+        this.approvalController.respond(adapted);
       },
       () => {
         this.host.toggleToolOutputExpansion();
@@ -432,11 +443,31 @@ export class DialogHostController {
   }
 
   hideApprovalPanel(): void {
+    this.settleApprovalPanel(true);
+  }
+
+  teardownApprovalPanel(): void {
+    this.settleApprovalPanel(false);
+  }
+
+  clearApprovalReceipt(): void {
+    this.host.state.approvalRegion.clearReceipt();
+  }
+
+  private settleApprovalPanel(withReceipt: boolean): void {
     // If the full-screen preview is open, fold it back first so the saved
     // screen state is restored before the region goes away.
     if (this.approvalPreview !== undefined) this.closeApprovalPreview();
     this.activeApprovalPanel = undefined;
-    this.host.state.approvalRegion.clear();
+    const outcome = this.approvalOutcome;
+    this.approvalOutcome = undefined;
+    if (withReceipt && outcome?.decision === 'approved') {
+      this.host.state.approvalRegion.showReceipt(outcome.toolName, true);
+    } else if (withReceipt && outcome?.decision === 'rejected') {
+      this.host.state.approvalRegion.showReceipt(outcome.toolName, false);
+    } else {
+      this.host.state.approvalRegion.clear();
+    }
     // Hand the keyboard back: the approval had it, and leaving focus on an
     // empty region would strand the next keystroke.
     this.host.state.statusSurface.focusRegion(null);

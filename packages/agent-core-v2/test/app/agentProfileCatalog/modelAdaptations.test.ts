@@ -5,6 +5,8 @@ import { join } from 'node:path';
 
 import {
   adaptationFileStem,
+  curatedAdaptationSourceId,
+  DEEPSEEK_ADAPTATION_SOURCE_ID,
   hasCuratedAdaptation,
   loadCuratedAdaptation,
   loadModelAdaptation,
@@ -271,6 +273,17 @@ describe('builtin adaptations are inlined into the bundle', () => {
 
   it('returns undefined for a family with no shipped file', async () => {
     expect(await loadModelAdaptation({ model: 'gpt-4o' })).toBeUndefined();
+  });
+
+  it('loads the minimax family file and resolves its source id', async () => {
+    const loaded = await loadCuratedAdaptation('MiniMax Token Plan/MiniMax-M3.1-Flash');
+    expect(loaded).toBeDefined();
+    expect(loaded).toContain('## Confirmation before acting');
+    expect(curatedAdaptationSourceId('MiniMax-M3.1-Flash')).toBe(
+      'packages/agent-core-v2/src/app/agentProfileCatalog/model-adaptations/curated/minimax.md',
+    );
+    expect(curatedAdaptationSourceId('deepseek-v4-pro')).toBe(DEEPSEEK_ADAPTATION_SOURCE_ID);
+    expect(curatedAdaptationSourceId('gpt-4o')).toBeUndefined();
   });
 });
 

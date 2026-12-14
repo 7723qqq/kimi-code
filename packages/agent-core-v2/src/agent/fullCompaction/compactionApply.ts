@@ -13,6 +13,7 @@ import {
   boundCompactionSummary,
   historySafeToCompact,
   renderActiveSkillsRecoverySection,
+  renderPersistentModeRecoverySection,
   renderRecentWorkingSetSection,
 } from './compactionUtils';
 import { buildCompactionSummaryText } from '#/agent/contextMemory/compactionHandoff';
@@ -36,6 +37,7 @@ export interface CompactionApplyInput {
   readonly attemptSummaryOutputTokens?: number;
   readonly attemptUsage: TokenUsage | null;
   readonly originalHistory: readonly ContextMessage[];
+  readonly safeHistory?: readonly ContextMessage[];
   readonly nonHistoryStateBefore: string;
   readonly tokensBefore: number;
   readonly droppedCount: number;
@@ -59,7 +61,7 @@ export async function applyCompactionRound(
   signal: AbortSignal,
   cancel: () => never,
 ): Promise<CompactionApplyResult> {
-  if (!historySafeToCompact(deps.context.get(), input.originalHistory)) cancel();
+  if (!historySafeToCompact(deps.context.get(), input.safeHistory ?? input.originalHistory)) cancel();
   if (nonHistoryStateFingerprint(deps) !== input.nonHistoryStateBefore) cancel();
   const boundedSummary = boundCompactionSummary(
     input.attemptSummary,
@@ -69,10 +71,17 @@ export async function applyCompactionRound(
   const summary = await postProcessSummary(deps, boundedSummary);
   const wireLines = await captureWireLines(deps);
   signal.throwIfAborted();
+  const historyForRecovery = [...input.originalHistory, ...input.inFlightTurn];
   const activeSkillsSection = renderActiveSkillsRecoverySection(input.originalHistory);
+  const persistentModeRecovery = renderPersistentModeRecoverySection(historyForRecovery);
   const workingSetSection = renderRecentWorkingSetSection(input.originalHistory);
   const recoveryFooter = renderRecoveryFooter(deps, wireLines);
-  const extraSections = [activeSkillsSection, workingSetSection, recoveryFooter].filter(
+  const extraSections = [
+    activeSkillsSection,
+    persistentModeRecovery,
+    workingSetSection,
+    recoveryFooter,
+  ].filter(
     (section): section is string => section !== undefined,
   );
   const extraFooter = extraSections.join('\n\n');

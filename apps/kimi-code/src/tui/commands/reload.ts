@@ -12,7 +12,11 @@ import {
   type TuiConfig,
 } from '../config';
 import { getTuiModeSwitchBlockedNotice } from '../constant/kimi-tui';
-import { setMarkdownMermaidMode, setMarkdownRenderLatex } from '../utils/markdown-options';
+import {
+  setMarkdownMermaidMode,
+  setMarkdownRenderLatex,
+  setToolResultMarkdownMode,
+} from '../utils/markdown-options';
 import type { SlashCommandHost } from './dispatch';
 import { applyTranscriptPresentation, tuiModeOverrideNotice } from './config';
 import { setExperimentalFeatures } from './experimental-flags';
@@ -72,6 +76,9 @@ export async function applyReloadedTuiConfig(
   // options at construction — so the new value must be live by then.
   setMarkdownRenderLatex(config.renderLatex ?? true);
   setMarkdownMermaidMode(config.markdown?.mermaid ?? DEFAULT_MARKDOWN_CONFIG.mermaid);
+  setToolResultMarkdownMode(
+    config.markdown?.tool_results ?? DEFAULT_MARKDOWN_CONFIG.tool_results,
+  );
   const resolved =
     config.theme === 'auto' ? (currentTheme.palette === lightColors ? 'light' : 'dark') : undefined;
   await host.applyTheme(config.theme, resolved);

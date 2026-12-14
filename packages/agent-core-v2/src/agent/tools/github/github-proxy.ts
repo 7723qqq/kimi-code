@@ -138,10 +138,21 @@ export function createGitHubFetch(
     };
 
     try {
-      return await attempt();
+      const response = await attempt();
+      if (
+        !(
+          route.via === 'mirror' &&
+          settings.fallback &&
+          response.status >= 500 &&
+          !(init?.signal?.aborted ?? false)
+        )
+      ) {
+        return response;
+      }
+      await response.body?.cancel().catch(() => undefined);
     } catch (error) {
-      if (!settings.fallback) throw error;
-      return passthrough(input, init);
+      if ((init?.signal?.aborted ?? false) || !settings.fallback) throw error;
     }
+    return passthrough(input, init);
   };
 }

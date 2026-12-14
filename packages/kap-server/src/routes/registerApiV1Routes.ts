@@ -50,8 +50,7 @@ import { registerOperationsRoutes } from './operations';
 import { registerPluginsRoutes } from './plugins';
 import { registerPromptsRoutes } from './prompts';
 import { registerRemoteControlRoutes, type RemoteControlRouteOptions } from './remoteControl';
-import { registerEnvironmentRoutes } from './environment';
-import { registerSearchRoutes } from './search';
+import { registerSessionRuntimeRoutes } from './sessionRuntime';
 import { registerSessionExportRoute } from './sessionExport';
 import { registerSessionImportRoutes } from './sessionImport';
 import { registerSessionMediaRoutes } from './sessionMedia';
@@ -70,6 +69,7 @@ import { registerConversationRoutes } from './conversation';
 import { registerWorkspaceFsRoutes } from './workspaceFs';
 import { registerWorkspacesRoutes } from './workspaces';
 import { registerWorktreeRoutes } from './worktrees';
+import type { SessionWorktreeService } from '../services/worktrees/sessionWorktreeService';
 
 interface ApiV1AppHost {
   register(
@@ -99,6 +99,7 @@ export interface RegisterApiV1RoutesOptions {
   readonly conversations: ConversationService;
   readonly transcriptService: TranscriptService;
   readonly hosts: HostBridgeManager;
+  readonly worktrees: SessionWorktreeService;
   readonly sessionRating: SessionRatingHost;
   readonly remoteControl: RemoteControlRouteOptions;
   readonly uiPreferences: UiPreferencesStore;
@@ -202,6 +203,7 @@ export async function registerApiV1Routes(
         apiV1 as unknown as Parameters<typeof registerSessionsRoutes>[0],
         core,
         opts.conversations,
+        opts.worktrees,
         hostSources(opts.hosts),
       );
       registerGoalQueueRoutes(
@@ -211,9 +213,10 @@ export async function registerApiV1Routes(
       registerSessionListAndBatchRoutes(
         apiV1 as unknown as Parameters<typeof registerSessionListAndBatchRoutes>[0],
         core,
+        opts.worktrees,
         hostSources(opts.hosts),
       );
-      registerEnvironmentRoutes(apiV1 as unknown as Parameters<typeof registerEnvironmentRoutes>[0], core);
+      registerSessionRuntimeRoutes(apiV1 as unknown as Parameters<typeof registerSessionRuntimeRoutes>[0], core);
       if (opts.managedHost === true) {
         registerImportProvidersRoute(
           apiV1 as unknown as Parameters<typeof registerImportProvidersRoute>[0],
@@ -249,7 +252,6 @@ export async function registerApiV1Routes(
         core,
         opts.transcriptService.projections,
       );
-      registerSearchRoutes(apiV1 as unknown as Parameters<typeof registerSearchRoutes>[0], core);
       registerInteractionsRoutes(
         apiV1 as unknown as Parameters<typeof registerInteractionsRoutes>[0],
         core,
@@ -271,6 +273,7 @@ export async function registerApiV1Routes(
       registerWorktreeRoutes(
         apiV1 as unknown as Parameters<typeof registerWorktreeRoutes>[0],
         core,
+        opts.worktrees,
       );
       registerWorkspaceFsRoutes(
         apiV1 as unknown as Parameters<typeof registerWorkspaceFsRoutes>[0],

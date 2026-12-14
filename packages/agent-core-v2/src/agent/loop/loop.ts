@@ -178,6 +178,10 @@ export interface LoopCancelTarget {
   readonly promptId?: string;
 }
 
+export interface LoopCancelOptions {
+  readonly continue?: boolean;
+}
+
 export type PromptState =
   | 'pending'
   | 'running'
@@ -265,6 +269,13 @@ export interface LoopRequestContent {
   readonly messages: readonly Message[];
 }
 
+export interface IAgentLoopSeed {
+  readonly _serviceBrand: undefined;
+  readonly initialTools?: readonly Tool[];
+}
+
+export const IAgentLoopSeed = createDecorator<IAgentLoopSeed>('agentLoopSeed');
+
 export interface IAgentLoopService extends EffectiveProfileReader {
   readonly _serviceBrand: undefined;
 
@@ -272,9 +283,9 @@ export interface IAgentLoopService extends EffectiveProfileReader {
 
   resolveMaxOutputTokens(maxOutputSize?: number): LlmRequestModel['maxOutputTokens'];
 
-  start(tools?: readonly Tool[]): Promise<void>;
+  ready(): Promise<void>;
 
-  readonly started: boolean;
+  beforeStart(id: string, task: () => Promise<void> | void): IDisposable;
 
   readonly hasPersistedState: boolean;
 
@@ -321,7 +332,7 @@ export interface IAgentLoopService extends EffectiveProfileReader {
 
   steer(promptIds: readonly string[]): Promise<void>;
 
-  cancel(target?: LoopCancelTarget, reason?: unknown): boolean;
+  cancel(target?: LoopCancelTarget, reason?: unknown, options?: LoopCancelOptions): boolean;
 
   detachTool(task: LoopDetachedTask, text?: string): void;
 

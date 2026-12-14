@@ -23,7 +23,7 @@ import type {
 } from '#/agent/toolExecutor/toolHooks';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
-import { AgentStatusUpdated } from '#/agent/usage/usageEvents';
+import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import {
   normalizeAgentProfile,
   type AgentProfile,
@@ -59,7 +59,7 @@ import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 import { ISessionSubagentService } from '#/session/subagent/subagent';
 import { SessionSubagentService } from '#/session/subagent/subagentService';
-import { ISessionTokenCountingService } from '#/session/tokenCounting/sessionTokenCounting';
+import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import type { ExecutableToolContext } from '#/tool/toolContract';
 import { AGENT_WIRE_RECORD_KEY, type WireRecord } from '#/wire/record';
@@ -262,7 +262,6 @@ function realSubagents(
     handleOf: (agentId: string) => (agentId === callerHandle.id ? callerHandle : undefined),
     list: () => [stubAgentContext(callerHandle.id, 1)],
     remove: async () => {},
-    broadcastPermissionMode: () => {},
   } as unknown as IAgentLifecycleService;
   const modelCatalog = {
     _serviceBrand: undefined,

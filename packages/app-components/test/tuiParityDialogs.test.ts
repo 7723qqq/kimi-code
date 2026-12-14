@@ -22,6 +22,7 @@ import CacheHintDialog from '../src/dialogs/CacheHintDialog.vue';
 import HelloWorldStatusDialog from '../src/dialogs/HelloWorldStatusDialog.vue';
 import SpecStatusDialog from '../src/dialogs/SpecStatusDialog.vue';
 import HelpDialog from '../src/dialogs/HelpDialog.vue';
+import SkillsDialog from '../src/dialogs/SkillsDialog.vue';
 import ConfirmDialog from '../src/dialogs/ConfirmDialog.vue';
 
 const apiMocks = vi.hoisted(() => ({
@@ -513,5 +514,49 @@ describe('ConfirmDialog', () => {
     await flushUi();
     expect(cancel).toHaveBeenCalledTimes(1);
     expect(open.value).toBe(false);
+  });
+});
+
+describe('SkillsDialog', () => {
+  it('filters skills by search query and emits selected command', async () => {
+    const onSelectSkill = vi.fn();
+    const onClose = vi.fn();
+    mountDialog(() =>
+      h(SkillsDialog, {
+        open: true,
+        skills: [
+          {
+            name: 'commit',
+            description: 'Create clean git commits',
+            path: '/home/user/.kimi/skills/commit/SKILL.md',
+            source: 'user',
+          },
+          {
+            name: 'review',
+            description: 'Review pull requests',
+            path: '/repo/.kimi/skills/review/SKILL.md',
+            source: 'project',
+            workspaceDir: '/repo',
+          },
+        ],
+        onSelectSkill,
+        onClose,
+      }),
+    );
+    await flushUi();
+
+    const input = document.querySelector<HTMLInputElement>('.skills-dialog input')!;
+    input.value = 'review';
+    input.dispatchEvent(new Event('input'));
+    await flushUi();
+
+    const rows = document.querySelectorAll<HTMLButtonElement>('.skills-dialog__select');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.textContent).toContain('/skill:review');
+    rows[0]!.click();
+    await flushUi();
+
+    expect(onSelectSkill).toHaveBeenCalledWith('/skill:review', expect.objectContaining({ name: 'review' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

@@ -1,27 +1,24 @@
 <script setup lang="ts">
 import { useHistoryState } from '../historyState';
-import { computed, inject, ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, Tooltip } from '@moonshot-ai/app-ui';
-import { panelApiKey } from '@moonshot-ai/app-client/panel';
-import type { DiffViewLine, ToolCall } from '@moonshot-ai/app-core/client/types';
+import { Markdown } from '@moonshot-ai/app-markdown';
+import type { DiffViewLine } from '@moonshot-ai/app-core/client/types';
 import { diffStats } from '@moonshot-ai/app-core/client';
 import { buildEditDiffLines, buildWriteContent } from '@moonshot-ai/app-core/client';
-import { basename, normalizeToolName } from '@moonshot-ai/app-core/lib';
+import { basename } from '@moonshot-ai/app-core/lib';
 import { argFallbackText, argFilePath, parseArgRecord, pathDirname } from './toolArgs';
 import ToolDisclosure from './ToolDisclosure.vue';
 import ToolPanel from './ToolPanel.vue';
 import HighlightedCode from '../../HighlightedCode.vue';
 import OutputPanel from './OutputPanel.vue';
+import { useToolCard, type ToolCardProps } from './useToolCard';
 
-const props = withDefaults(defineProps<{ tool: ToolCall; mobile?: boolean }>(), { mobile: false });
-
-const panelApi = inject(panelApiKey);
-
+const props = withDefaults(defineProps<ToolCardProps>(), { mobile: false });
 const { t } = useI18n();
-
-const status = computed<'running' | 'ok' | 'error'>(() => props.tool.status as 'running' | 'ok' | 'error');
-const isWrite = computed(() => normalizeToolName(props.tool.name) === 'write');
+const { panelApi, status, kind } = useToolCard(props, t);
+const isWrite = computed(() => kind.value === 'write');
 
 const path = computed(() => argFilePath(parseArgRecord(props.tool.arg)) ?? '');
 const fileName = computed(() => (path.value ? basename(path.value) : ''));
@@ -30,6 +27,9 @@ const dirName = computed(() => (path.value ? pathDirname(path.value) : ''));
 
 const editDiff = computed<DiffViewLine[] | null>(() => buildEditDiffLines(props.tool));
 const writeContent = computed(() => buildWriteContent(props.tool));
+const isMarkdownWrite = computed(
+  () => writeContent.value !== null && /\.(md|markdown)$/i.test(writeContent.value.path ?? path.value),
+);
 const stats = computed(() => {
   const diff = editDiff.value;
   if (!diff || props.tool.status === 'error') return { added: 0, removed: 0 };
@@ -97,6 +97,12 @@ function openFile(): void {
           </span>
         </template>
         <HighlightedCode v-if="showDiff && everOpened" :lines="editDiff ?? []" :path="path" :framed="false" />
+        <Markdown
+          v-else-if="showContent && everOpened && isMarkdownWrite"
+          :text="writeContent?.content ?? ''"
+          :state-key="`write:${tool.id}`"
+          :open-file="panelApi?.openFile"
+        />
         <HighlightedCode
           v-else-if="showContent && everOpened"
           :code="writeContent?.content ?? ''"

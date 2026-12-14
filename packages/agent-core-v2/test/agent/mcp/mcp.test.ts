@@ -43,7 +43,7 @@ import { type ContentPart, type ToolDescription as KosongTool } from '#human/llm
 
 import { stubLog } from '../../_base/log/stubs';
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
-import { createTestAgent, mcpServices, type TestAgentContext } from '../../harness';
+import { mcpServices, openTestAgent, type TestAgentContext } from '../../harness';
 import { discoverTools, executeTool, fakeMcpClient } from '../../mcpCore/stubs';
 import {
   recordingWireLog,
@@ -379,6 +379,34 @@ describe('AgentMcpService', () => {
     );
   });
 
+  it('normalizes MCP tool input schemas that omit type or properties when registering', async () => {
+    const manager = new FakeMcpManager();
+    const client = fakeMcpClient([
+      { name: 'empty', description: 'Empty schema', inputSchema: {} },
+      {
+        name: 'untyped',
+        description: 'Untyped properties',
+        inputSchema: { properties: { text: { type: 'string' } }, required: ['text'] },
+      },
+    ]);
+    manager.setResolved('local', client, await discoverTools(client));
+    createService(manager);
+
+    manager.connect('local');
+
+    const infos = ix
+      .get(IAgentToolRegistryService)
+      .list()
+      .filter((tool) => tool.source === 'mcp');
+    expect(infos.map((info) => [info.name, info.parameters])).toEqual([
+      ['mcp__local__empty', { type: 'object', properties: {} }],
+      [
+        'mcp__local__untyped',
+        { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] },
+      ],
+    ]);
+  });
+
   it('connects registered MCP tools to the session attachment store', async () => {
     const home = await mkdtemp(join(tmpdir(), 'mcp-session-attachments-'));
     try {
@@ -626,6 +654,22 @@ describe('AgentMcpService', () => {
 
     reservation.dispose();
     expect(registry.isReserved('mcp__host_server__run')).toBe(false);
+  });
+
+  it('demotes an already-registered same-name tool when the name is reserved afterwards', async () => {
+    const manager = new FakeMcpManager();
+    const client = fakeMcpClient([
+      { name: 'run', description: 'user server', inputSchema: { type: 'object', properties: {} } },
+    ]);
+    manager.setResolved('host_server', client, await discoverTools(client));
+    createService(manager);
+    const registry = ix.get(IAgentToolRegistryService);
+    manager.connect('host_server');
+    expect(registry.resolve('mcp__host_server__run')?.description).toBe('user server');
+
+    const reservation = registry.reserve('mcp__host_server__run');
+    expect(registry.resolve('mcp__host_server__run')).toBeUndefined();
+    reservation.dispose();
   });
 
   it('does not register tools for a server tombstoned before the agent attached', async () => {
@@ -1716,9 +1760,9 @@ describe('AgentMcpService + AgentProfileService', () => {
   let manager: FakeMcpManager;
   let profile: IAgentProfileService;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     manager = new FakeMcpManager();
-    ctx = createTestAgent(mcpServices({ manager: manager as unknown as McpConnectionManager }));
+    ctx = await openTestAgent(mcpServices({ manager: manager as unknown as McpConnectionManager }));
     const mcp = ctx.get(IAgentMcpService);
     mcp.list();
     profile = ctx.get(IAgentProfileService);

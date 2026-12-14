@@ -65,7 +65,7 @@ import {
 import type { HookDef } from '#/features/externalHooks/internal/types';
 import { ISessionExternalHooksService } from '#/features/externalHooks/session/sessionExternalHooks';
 import { SessionExternalHooksService } from '#/features/externalHooks/session/sessionExternalHooksService';
-import { createHooks, OrderedHookSlot } from '#/hooks';
+import { createHooks } from '#/hooks';
 import { IModelService } from '#/llm-adapter/model/model';
 import { HostProcessService } from '#/os/backends/host/hostProcessService';
 import { IHostProcessService } from '#/os/interface/hostProcess';
@@ -486,7 +486,6 @@ describe('IExternalHooksRunnerService integration', () => {
           reg.defineInstance(IWireService, stubAgentWire());
           reg.defineInstance(IEventDispatcher, {
             _serviceBrand: undefined,
-            hooks: { onDidRestore: new OrderedHookSlot() },
             dispatch: async () => {},
           } as unknown as IEventDispatcher);
         },
@@ -1038,7 +1037,6 @@ describe('IExternalHooksRunnerService integration', () => {
           reg.defineInstance(IWireService, stubAgentWire());
           reg.defineInstance(IEventDispatcher, {
             _serviceBrand: undefined,
-            hooks: { onDidRestore: new OrderedHookSlot() },
             dispatch: async () => {},
           } as unknown as IEventDispatcher);
         },
@@ -1684,7 +1682,6 @@ describe('IExternalHooksRunnerService integration', () => {
           });
           reg.definePartialInstance(IAgentTaskService, {});
           reg.definePartialInstance(IEventDispatcher, {
-            hooks: { onDidRestore: new OrderedHookSlot() },
             dispatch: () => Promise.resolve(),
           } as unknown as IEventDispatcher);
         },

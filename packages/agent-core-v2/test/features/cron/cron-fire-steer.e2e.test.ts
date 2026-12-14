@@ -24,6 +24,7 @@ describe('cron-fired steer turn context', () => {
     writeFileSync(clockFile, String(Date.now()));
 
     ctx = createTestAgent();
+    await ctx.open();
 
     const cronConfig: CronConfig = {
       debug: false,

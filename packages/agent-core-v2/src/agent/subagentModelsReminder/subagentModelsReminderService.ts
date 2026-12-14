@@ -59,7 +59,7 @@ export class AgentSubagentModelsReminderService
     return (
       this.toolPolicy.isToolActive('Agent') ||
       this.toolPolicy.isToolActive('AgentSwarm') ||
-      this.toolPolicy.isToolActive('TowerSpawn')
+      this.toolPolicy.isToolActive('TowerExec')
     );
   }
 }

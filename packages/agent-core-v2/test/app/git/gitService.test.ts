@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, basename, delimiter, join } from 'node:path';
 
@@ -274,6 +274,74 @@ describe('GitService', () => {
       expect((outcome as { code?: string } | undefined)?.code).toBe(ErrorCodes.FS_GIT_UNAVAILABLE);
       expect(acquired).toBe(1);
       expect(released).toBe(1);
+    });
+  });
+
+  describe('reads that run while the user works in the repository', () => {
+    const touchBoth = (cwd: string): void => {
+      for (const name of ['a.txt', 'b.txt']) {
+        utimesSync(join(cwd, name), new Date('2020-01-01T00:00:00Z'), new Date('2020-01-01T00:00:00Z'));
+      }
+    };
+    const editA = (cwd: string): void => {
+      writeFileSync(join(cwd, 'a.txt'), 'hello\nworld\n');
+      touchBoth(cwd);
+    };
+    const indexCases: ReadonlyArray<{
+      readonly name: string;
+      readonly prepare: (cwd: string) => void;
+      readonly read: (cwd: string) => Promise<unknown>;
+    }> = [
+      { name: 'status of a tree whose files were only touched', prepare: touchBoth, read: (cwd) => service.status(cwd) },
+      { name: 'status of a tree with an edited file', prepare: editA, read: (cwd) => service.status(cwd) },
+      { name: 'diff of an edited file', prepare: editA, read: (cwd) => service.diff(cwd, 'a.txt', join(cwd, 'a.txt')) },
+      { name: 'diff of a file that was only touched', prepare: touchBoth, read: (cwd) => service.diff(cwd, 'b.txt', join(cwd, 'b.txt')) },
+    ];
+    for (const indexCase of indexCases) {
+      it(`${indexCase.name} leaves the index alone, so a git command the user runs at the same time cannot hit index.lock`, async () => {
+        const originalLocks = process.env['GIT_OPTIONAL_LOCKS'];
+        delete process.env['GIT_OPTIONAL_LOCKS'];
+        try {
+          writeFileSync(join(repo, 'a.txt'), 'hello\n');
+          writeFileSync(join(repo, 'b.txt'), 'same\n');
+          commitAll('init');
+          indexCase.prepare(repo);
+          const index = readFileSync(join(repo, '.git', 'index'));
+
+          await indexCase.read(repo);
+
+          expect(readFileSync(join(repo, '.git', 'index')).equals(index)).toBe(true);
+        } finally {
+          if (originalLocks === undefined) delete process.env['GIT_OPTIONAL_LOCKS'];
+          else process.env['GIT_OPTIONAL_LOCKS'] = originalLocks;
+        }
+      });
+    }
+
+    it('counts the lines of a file edited, untouched and only touched the same way as git diff does', async () => {
+      writeFileSync(join(repo, 'a.txt'), 'hello\n');
+      writeFileSync(join(repo, 'b.txt'), 'same\n');
+      commitAll('init');
+      writeFileSync(join(repo, 'a.txt'), 'hello\nworld\n');
+      utimesSync(join(repo, 'b.txt'), new Date('2020-01-01T00:00:00Z'), new Date('2020-01-01T00:00:00Z'));
+
+      const status = await service.status(repo);
+      const diff = await service.diff(repo, 'a.txt', join(repo, 'a.txt'));
+
+      expect(status.entries).toEqual({ 'a.txt': 'modified' });
+      expect({ additions: status.additions, deletions: status.deletions }).toEqual({ additions: 1, deletions: 0 });
+      expect(diff.diff).toBe(git(repo, 'diff', '--no-color', 'HEAD', '--', 'a.txt') + '\n');
+    });
+
+    it('counts a renamed and edited file once, the way git diff pairs renames', async () => {
+      writeFileSync(join(repo, 'old.txt'), Array.from({ length: 20 }, (_, i) => `line ${i}\n`).join(''));
+      commitAll('init');
+      git(repo, 'mv', 'old.txt', 'new.txt');
+      writeFileSync(join(repo, 'new.txt'), `${readFileSync(join(repo, 'new.txt'), 'utf8')}line 20\n`);
+
+      const status = await service.status(repo);
+
+      expect({ additions: status.additions, deletions: status.deletions }).toEqual({ additions: 1, deletions: 0 });
     });
   });
 

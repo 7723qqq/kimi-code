@@ -7,6 +7,7 @@ import type { ModelThinkingMetadata, ThinkingDefaults } from './model.types';
 export interface ThinkingConfig {
   enabled?: boolean;
   effort?: string;
+  persistent?: boolean;
   forcedEffort?: string;
   keep?: string;
 }

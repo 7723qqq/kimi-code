@@ -1,12 +1,17 @@
 import { describe, expect, it, spyOn } from 'bun:test';
 
-import { isRealUserInput, type ContextMessage } from '@moonshot-ai/agent-core-v2';
+import {
+  isRealUserInput,
+  type ContextMessage,
+} from '@moonshot-ai/agent-core-v2';
+import type { WireRecord } from '@moonshot-ai/agent-core-v2/wire/record';
 
 import {
   applyConversationRecord,
   applyMessage,
   createConversationState,
   openTurn,
+  settleOrphanTurns,
 } from '../../src/services/conversation/conversationFold';
 
 function fold(messages: readonly ContextMessage[]): ReturnType<typeof createConversationState> {
@@ -393,6 +398,88 @@ describe('conversation fold turn placement', () => {
         outcome: 'completed',
       }),
     ]);
+
+  });
+});
+
+let clock = 1_000;
+
+function record(type: string, payload: Record<string, unknown>): WireRecord {
+  return { type, agentId: 'main', ...payload, time: clock++ };
+}
+
+const turnPrompt = (turnId: number | undefined, promptId: string | undefined, origin?: Record<string, unknown>): WireRecord =>
+  record('turn.prompt', { turnId, promptId, origin: origin ?? { kind: 'user' }, input: [] });
+
+const message = (
+  role: 'user' | 'assistant' | 'tool',
+  content: string,
+  extra: Record<string, unknown> = {},
+): WireRecord =>
+  record('context.append_message', {
+    message: { role, content: [{ type: 'text', text: content }], toolCalls: [], ...extra },
+  });
+
+const userMessage = (id: string | undefined, text: string, origin?: Record<string, unknown>): WireRecord =>
+  message('user', text, { id, origin: origin ?? { kind: 'user' } });
+
+const loop = (event: Record<string, unknown>): WireRecord => record('context.append_loop_event', { event });
+
+const stepBegin = (turnId: number, step: number, uuid: string): WireRecord =>
+  loop({ type: 'step.begin', uuid, turnId: String(turnId), step });
+
+const toolCall = (turnId: number, step: number, stepUuid: string, toolCallId: string, name: string, args?: unknown): WireRecord =>
+  loop({ type: 'tool.call', turnId: String(turnId), step, stepUuid, toolCallId, name, args });
+
+const turnEnded = (turnId: number, reason: string, extra: Record<string, unknown> = {}): WireRecord =>
+  record('turn.ended', { turnId, reason, ...extra });
+
+
+function foldRecords(records: readonly WireRecord[]): ReturnType<typeof createConversationState> {
+  const state = createConversationState('main');
+  for (const entry of records) applyConversationRecord(state, entry);
+  return state;
+}
+
+const iso = (ms: number): string => new Date(ms).toISOString();
+
+
+describe('orphan turns', () => {
+  const unfinished = (): WireRecord[] => [
+    turnPrompt(1, 'p2'),
+    userMessage('p2', 'run it'),
+    stepBegin(1, 1, 's1'),
+    toolCall(1, 1, 's1', 'call-1', 'Bash', { command: 'ls' }),
+    record('interaction.request', { id: 'i1', kind: 'approval', toolCallId: 'call-1', request: {} }),
+  ];
+
+  it('ends a running turn nothing runs anymore as aborted, with its items, without touching the input', () => {
+    const state = foldRecords([turnPrompt(0, 'p1'), userMessage('p1', 'first'), turnEnded(0, 'completed'), ...unfinished()]);
+    const before = structuredClone(state);
+
+    const settled = settleOrphanTurns(state);
+
+    expect(state).toEqual(before);
+    expect(settled.turns[1]).toMatchObject({ status: 'ended', outcome: 'interrupted', end_reason: 'aborted', ended_at: iso(state.clock) });
+    expect(settled.turns[1]?.items[1]).toMatchObject({ status: 'ended', outcome: 'interrupted', interaction_id: 'i1' });
+    expect(settled.openTurnId).toBeUndefined();
+  });
+
+  it('ends the last turn of a conversation whose engine never recorded turn ends as completed', () => {
+    const settled = settleOrphanTurns(foldRecords(unfinished()));
+
+    expect(settled.turns[0]).toMatchObject({ status: 'ended', outcome: 'completed' });
+  });
+
+  it('ends a crashed first turn from the modern engine (carrying trigger) as interrupted', () => {
+    const modernFirstTurn: WireRecord[] = [
+      record('turn.prompt', { turnId: 0, promptId: 'p1', origin: { kind: 'user' }, input: [], trigger: 'normal' }),
+      userMessage('p1', 'first turn crash'),
+      stepBegin(0, 1, 's0'),
+    ];
+    const settled = settleOrphanTurns(foldRecords(modernFirstTurn));
+
+    expect(settled.turns[0]).toMatchObject({ status: 'ended', outcome: 'interrupted', end_reason: 'aborted' });
   });
 });
 

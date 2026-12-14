@@ -27,7 +27,7 @@ import type { IAgentSkillService } from '@moonshot-ai/agent-core-v2/features/ski
 import type { ContentPart } from '@moonshot-ai/agent-core-v2/human/llm/message';
 import type { PlanData } from '@moonshot-ai/agent-core-v2/features/plan/plan';
 import type { IAgentOperationService } from '@moonshot-ai/agent-core-v2/features/operationLog/operationService';
-import type { UsageStatus } from '@moonshot-ai/agent-core-v2/agent/usage/usage';
+import type { UsageStatus } from '@moonshot-ai/agent-core-v2/features/usage/agent/usage';
 import type { SkillSummary } from '@moonshot-ai/agent-core-v2/features/skill/catalog/types';
 import type { McpServerEntry } from '@moonshot-ai/agent-core-v2/mcpCore/connection-manager';
 import type {

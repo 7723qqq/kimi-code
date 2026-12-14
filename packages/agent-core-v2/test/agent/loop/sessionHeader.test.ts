@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'bun:test';
 
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { SESSION_HEADER } from '#/provider-catalog/session-header';
+import { SESSION_HEADER } from '#/features/providerCatalog/catalog/session-header';
 
 import { createTestAgent } from '../../harness';
 
 describe('loop request session header', () => {
   it('sends the session id on outbound requests', async () => {
     const ctx = createTestAgent();
+    await ctx.open();
     try {
       ctx.mockNextResponse({ type: 'text', text: 'answer' });
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Hello' }] });
@@ -24,6 +25,7 @@ describe('loop request session header', () => {
     const previous = process.env['KIMI_CODE_CUSTOM_HEADERS'];
     process.env['KIMI_CODE_CUSTOM_HEADERS'] = `${SESSION_HEADER}: ses_configured`;
     const ctx = createTestAgent();
+    await ctx.open();
     try {
       ctx.mockNextResponse({ type: 'text', text: 'answer' });
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Hello' }] });

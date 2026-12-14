@@ -134,6 +134,21 @@ function markerSpec(
   detail?: string | undefined;
   options?: GoalMarkerOptions | undefined;
 } | null {
+  if (change.kind === 'judge') {
+    if (
+      change.judgePhase === 'completed' &&
+      change.judgeMode === 'checkin' &&
+      change.judgeOk === false &&
+      change.judgeImpossible !== true
+    ) {
+      return {
+        headline: t('tui.messages.goalMarkers.judgeCheckRejected'),
+        accentToken: 'warning',
+        detail: change.reason,
+      };
+    }
+    return null;
+  }
   if (change.kind === 'lifecycle') {
     switch (change.status) {
       case 'paused':

@@ -7,7 +7,7 @@ import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import type { ExecutableTool } from '#/tool/toolContract';
 import { ToolAccesses } from '#/tool/toolContract';
 
-import { permissionModeServices, testAgent } from '../../harness';
+import { openTestAgent, permissionModeServices } from '../../harness';
 
 const mutateTool: ExecutableTool<{ path: string }> = {
   name: 'Mutate',
@@ -62,7 +62,7 @@ function mutateCall(n: number) {
   };
 }
 
-function contextText(ctx: ReturnType<typeof testAgent>): string {
+function contextText(ctx: Awaited<ReturnType<typeof openTestAgent>>): string {
   return ctx.context
     .get()
     .map((m) => m.content.map((p) => (p.type === 'text' ? p.text : '')).join(''))
@@ -71,7 +71,7 @@ function contextText(ctx: ReturnType<typeof testAgent>): string {
 
 describe('progress-track EBM reminder', () => {
   it('injects the reminder after three unverified mutations in one turn', async () => {
-    const ctx = testAgent(permissionModeServices('yolo'));
+    const ctx = await openTestAgent(permissionModeServices('yolo'));
     ctx.get(IAgentToolRegistryService).register(mutateTool);
     ctx.get(IAgentProfileService).update({ activeToolNames: ['Mutate'] });
 
@@ -92,7 +92,7 @@ describe('progress-track EBM reminder', () => {
   });
 
   it('does not inject the reminder when a verification command clears the debt', async () => {
-    const ctx = testAgent(permissionModeServices('yolo'));
+    const ctx = await openTestAgent(permissionModeServices('yolo'));
     ctx.get(IAgentToolRegistryService).register(mutateTool);
     ctx.get(IAgentToolRegistryService).register(verifyTool);
     ctx.get(IAgentProfileService).update({ activeToolNames: ['Mutate', 'Verify'] });

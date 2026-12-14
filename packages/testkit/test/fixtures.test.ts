@@ -1,10 +1,11 @@
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { request as httpRequest } from 'node:http';
 import { existsSync, realpathSync } from 'node:fs';
-import { readFile, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer, type Socket } from 'node:net';
-import { join, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join, resolve } from 'node:path';
 import type { Readable } from 'node:stream';
 import { text } from 'node:stream/consumers';
 import { inflateSync } from 'node:zlib';
@@ -15,10 +16,11 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js';
 import { describe, expect, it } from 'bun:test';
 
-import { WaitTimeoutError } from '#/errors';
+import { TestkitError, WaitTimeoutError } from '#/errors';
 import { kimiConfigToml, mergeKimiConfig } from '#/fixtures/config';
 import { isolateProcessEnv, TEST_ENV_DEFAULTS, testEnv, UNIT_TEST_SWITCHES } from '#/fixtures/env';
-import { createTestHome } from '#/fixtures/home';
+import { createGitRepository, gitOutput } from '#/fixtures/git';
+import { createTestHome, osHomeEnv, productRecords, PRODUCT_RECORD_MAX_BYTES, removeDirectory, shortPathOf, UNUSUAL_PATH_PART, type TestHome } from '#/fixtures/home';
 import { fakeMcpServer, readMcpCalls, readMcpStarts, writeMcpConfig, type McpServerEntry } from '#/fixtures/mcp';
 import { startFakeMcpHttpServer } from '#/fixtures/mcp-http';
 import { BROKEN_DATA_URLS, dataUrl, mp4Header, ONE_PIXEL_PNG_BASE64, solidPng } from '#/fixtures/media';
@@ -88,6 +90,63 @@ describe('testEnv', () => {
     });
     for (const name of switches) expect(productDefaults).not.toHaveProperty(name);
     expect(productDefaults['KIMI_DISABLE_TELEMETRY']).toBe('1');
+  });
+
+  it('drops inherited git variables and points git at the testkit configuration only', async () => {
+    const env = testEnv({
+      base: {
+        PATH: '/usr/bin',
+        GIT_DIR: '/work/repo/.git',
+        GIT_WORK_TREE: '/work/repo',
+        GIT_INDEX_FILE: '/work/repo/.git/index',
+        GIT_CONFIG_GLOBAL: '/home/dev/.gitconfig',
+        GIT_CONFIG_COUNT: '1',
+        GIT_CONFIG_KEY_0: 'commit.gpgsign',
+        GIT_CONFIG_VALUE_0: 'true',
+        GIT_CONFIG_PARAMETERS: "'commit.gpgsign'='true'",
+      },
+    });
+    expect(Object.keys(env).filter((name) => name.startsWith('GIT_')).toSorted()).toEqual(['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM']);
+    expect(env['GIT_CONFIG_NOSYSTEM']).toBe('1');
+    expect(await readFile(env['GIT_CONFIG_GLOBAL']!, 'utf8')).toBe('[core]\n\texcludesFile = /dev/null\n\tattributesFile = /dev/null\n');
+  });
+
+  it('keeps the developer git configuration and the enclosing repository away from test repositories', async () => {
+    const home = await createTestHome('testkit-git-isolation');
+    try {
+      const outer = join(home.root, 'outer');
+      await createGitRepository(outer, { files: { 'outer.txt': 'outer\n' } });
+      const outerRefs = gitOutput(outer, 'for-each-ref', '--format=%(refname) %(objectname)');
+      const hooks = join(home.home, 'hooks');
+      await mkdir(hooks);
+      await writeFile(join(hooks, 'pre-commit'), '#!/bin/sh\nexit 1\n');
+      await chmod(join(hooks, 'pre-commit'), 0o755);
+      await writeFile(
+        join(home.home, '.gitconfig'),
+        `[commit]\n\tgpgsign = true\n[tag]\n\tgpgsign = true\n[gpg]\n\tprogram = ${join(home.root, 'missing-signer').replaceAll('\\', '/')}\n[core]\n\thooksPath = ${hooks.replaceAll('\\', '/')}\n`,
+      );
+      await mkdir(join(home.home, '.config', 'git'), { recursive: true });
+      await writeFile(join(home.home, '.config', 'git', 'ignore'), 'ignored.txt\n');
+      const env = testEnv({
+        base: { ...process.env, ...osHomeEnv(home.home), GIT_DIR: join(outer, '.git'), GIT_INDEX_FILE: join(outer, '.git', 'index') },
+      });
+      const repo = home.workspace;
+      const git = (...args: string[]): string =>
+        execFileSync('git', ['-c', 'user.name=Probe', '-c', 'user.email=probe@example.com', ...args], { cwd: repo, env, encoding: 'utf8' }).trimEnd();
+
+      git('init', '-q', '-b', 'main');
+      await writeFile(join(repo, 'ignored.txt'), 'probe\n');
+      expect(git('status', '--porcelain', '--untracked-files=all')).toBe('?? ignored.txt');
+      git('add', 'ignored.txt');
+      git('commit', '-q', '-m', 'first');
+      git('tag', 'v1');
+
+      expect(git('log', '--format=%s')).toBe('first');
+      expect(git('tag', '--list')).toBe('v1');
+      expect(gitOutput(outer, 'for-each-ref', '--format=%(refname) %(objectname)')).toBe(outerRefs);
+    } finally {
+      await home.remove();
+    }
   });
 
   it('isolates process.env and restores it exactly', () => {
@@ -175,6 +234,171 @@ describe('createTestHome', () => {
     await home.remove();
     expect(existsSync(home.root)).toBe(false);
   });
+
+  it('lists the logs and the files inside each session the product left in the data directory, named by a short session id', async () => {
+    const home = await createTestHome('testkit-records');
+    try {
+      expect(await productRecords(home)).toEqual([]);
+      const session = join(home.dataDir, 'sessions', 'wm_1', 'session_062f87fe-8ae5-4768-864b-3dbdca8414a1');
+      const written = [
+        join(home.dataDir, 'logs', 'kimi-code.log'),
+        join(home.dataDir, 'logs', 'incidents', 'incident.json'),
+        join(session, 'agents', 'main', 'wire.jsonl'),
+        join(session, 'agents', 'agent-1', 'wire.jsonl'),
+        join(session, 'logs', 'kimi-code.log'),
+        join(session, 'state.json'),
+        join(session, 'agents', 'main', 'file-history', 'blob@v1'),
+        join(session, 'presence', '1234.json'),
+        join(home.dataDir, 'sessions', '.index-cache', 'scan.json'),
+        join(home.dataDir, 'sessions', '.index-dirty', 'session_062f87fe-8ae5-4768-864b-3dbdca8414a1.1796292527341'),
+        join(home.dataDir, 'config.toml'),
+        join(home.dataDir, 'session_index.jsonl'),
+        join(home.dataDir, 'cache', 'query-store', 'cluster.meta.json'),
+      ];
+      for (const path of written) {
+        await mkdir(dirname(path), { recursive: true });
+        await writeFile(path, '{}\n');
+      }
+      const snapshots = join(home.root, 'product-records');
+      const sessionSnapshot = join(snapshots, 'sessions', 'wm_1', 'session_062f87fe-8ae5-4768-864b-3dbdca8414a1');
+      const records = await productRecords(home);
+      expect(records).toEqual([
+        { name: 'product-log-incidents/incident.json', path: join(snapshots, 'logs', 'incidents', 'incident.json') },
+        { name: 'product-log-kimi-code.log', path: join(snapshots, 'logs', 'kimi-code.log') },
+        { name: 'product-session-062f87fe/agents/agent-1/wire.jsonl', path: join(sessionSnapshot, 'agents', 'agent-1', 'wire.jsonl') },
+        { name: 'product-session-062f87fe/agents/main/wire.jsonl', path: join(sessionSnapshot, 'agents', 'main', 'wire.jsonl') },
+        { name: 'product-session-062f87fe/logs/kimi-code.log', path: join(sessionSnapshot, 'logs', 'kimi-code.log') },
+        { name: 'product-session-062f87fe/state.json', path: join(sessionSnapshot, 'state.json') },
+      ]);
+      for (const record of records) expect('path' in record && (await readFile(record.path, 'utf8'))).toBe('{}\n');
+    } finally {
+      await home.remove();
+    }
+  });
+
+  it('keeps what a product record held after the product replaces or removes the file', async () => {
+    const home = await createTestHome('testkit-records');
+    try {
+      const session = join(home.dataDir, 'sessions', 'wm_1', 'session_062f87fe-8ae5-4768-864b-3dbdca8414a1');
+      const state = join(session, 'state.json');
+      const pending = join(session, 'state.json.tmp.17372.a475e11a');
+      await mkdir(session, { recursive: true });
+      await writeFile(state, '{"turn":1}\n');
+      await writeFile(pending, '{"turn":2}\n');
+      const records = await productRecords(home);
+      await rename(pending, state);
+      const held = await Promise.all(records.map(async (record) => [record.name, 'path' in record ? await readFile(record.path, 'utf8') : record.body]));
+      expect(held).toEqual([
+        ['product-session-062f87fe/state.json', '{"turn":1}\n'],
+        ['product-session-062f87fe/state.json.tmp.17372.a475e11a', '{"turn":2}\n'],
+      ]);
+    } finally {
+      await home.remove();
+    }
+  });
+
+  it('names a product record over the size limit instead of attaching it', async () => {
+    const home = await createTestHome('testkit-records');
+    try {
+      const wire = join(home.dataDir, 'sessions', 'wm_1', 'session_062f87fe-8ae5-4768-864b-3dbdca8414a1', 'agents', 'main', 'wire.jsonl');
+      await mkdir(dirname(wire), { recursive: true });
+      await writeFile(wire, Buffer.alloc(PRODUCT_RECORD_MAX_BYTES + 1));
+      expect(await productRecords(home)).toEqual([
+        {
+          name: 'product-session-062f87fe/agents/main/wire.jsonl.too-large.txt',
+          body: `${wire} was not attached: it has ${PRODUCT_RECORD_MAX_BYTES + 1} bytes, over the limit of ${PRODUCT_RECORD_MAX_BYTES} bytes.`,
+        },
+      ]);
+    } finally {
+      await home.remove();
+    }
+  });
+});
+
+const CAN_HOLD_A_PATH = process.platform === 'darwin' || process.platform === 'win32';
+
+interface HeldPath {
+  readonly path: string;
+  release(): Promise<void>;
+}
+
+async function holdPathDeepIn(home: TestHome): Promise<HeldPath> {
+  const deep = join(home.home, 'AppData', 'Local', 'Vendor', 'User Data', 'Default', 'Cache');
+  await mkdir(deep, { recursive: true });
+  let released = false;
+  if (process.platform === 'win32') {
+    const holder = spawn(process.execPath, ['-e', "console.log('ready'); setInterval(() => {}, 60_000);"], { cwd: deep });
+    await new Promise<void>((resolve, reject) => {
+      holder.stdout?.on('data', (chunk: Buffer) => {
+        if (chunk.toString().includes('ready')) resolve();
+      });
+      holder.once('error', reject);
+    });
+    return {
+      path: deep,
+      release: async () => {
+        if (!released) {
+          holder.kill();
+          released = true;
+        }
+      },
+    };
+  }
+  const locked = join(deep, 'data_0');
+  await writeFile(locked, 'x');
+  execFileSync('chflags', ['uchg', locked]);
+  return {
+    path: locked,
+    release: async () => {
+      if (!released && existsSync(locked)) execFileSync('chflags', ['nouchg', locked]);
+      released = true;
+    },
+  };
+}
+
+describe('removeDirectory', () => {
+  it.skipIf(!CAN_HOLD_A_PATH)('gives up within seconds and names the path when something deep in the directory stays held', async () => {
+    const home = await createTestHome('testkit-remove');
+    const held = await holdPathDeepIn(home);
+    try {
+      const error: unknown = await removeDirectory(home.root).then(
+        () => undefined,
+        (caught: unknown) => caught,
+      );
+      expect(String(error)).toContain(home.root);
+    } finally {
+      await held.release();
+      await home.remove();
+    }
+  }, 20_000);
+
+  it.skipIf(!CAN_HOLD_A_PATH)('retries after failing on a held path and removes the directory once the path is released', async () => {
+    const home = await createTestHome('testkit-remove');
+    const held = await holdPathDeepIn(home);
+    const removal = removeDirectory(home.root);
+    try {
+      let settled = false;
+      void removal.then(
+        () => {
+          settled = true;
+        },
+        () => {
+          settled = true;
+        },
+      );
+      for (let i = 0; i < 60 && !settled; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(settled).toBe(false);
+      expect(existsSync(held.path)).toBe(true);
+      await held.release();
+      await removal;
+      expect(existsSync(home.root)).toBe(false);
+    } finally {
+      await held.release();
+      await home.remove();
+    }
+  }, 20_000);
 });
 
 describe('media fixtures', () => {
@@ -558,3 +782,19 @@ function get(url: string): Promise<string> {
     request.end();
   });
 }
+
+describe('shortPathOf', () => {
+  it.skipIf(process.platform !== 'win32')('spells a folder named with spaces, %TEMP% and non-ASCII characters in 8.3 form that opens the same folder', async () => {
+    const folder = await mkdtemp(join(tmpdir(), `long folder %TEMP%${UNUSUAL_PATH_PART}-`));
+    await writeFile(join(folder, 'probe.txt'), 'same folder');
+    const shortPath = shortPathOf(folder);
+    expect(basename(shortPath)).toMatch(/~\d/);
+    expect(shortPath.includes(UNUSUAL_PATH_PART)).toBe(false);
+    expect(realpathSync.native(shortPath)).toBe(realpathSync.native(folder));
+    expect(await readFile(join(shortPath, 'probe.txt'), 'utf8')).toBe('same folder');
+  });
+
+  it.skipIf(process.platform === 'win32')('refuses to give an 8.3 short name off Windows', () => {
+    expect(() => shortPathOf(tmpdir())).toThrow(TestkitError);
+  });
+});

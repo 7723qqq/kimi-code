@@ -20,7 +20,7 @@ import {
   estimateTokensForMessages,
 } from '#/llm-adapter/contract/tokens';
 import { IHostClock } from '#/os/interface/hostClock';
-import { ISessionTokenCountingService } from '#/session/tokenCounting/sessionTokenCounting';
+import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 
 import { MICRO_COMPACTION_FLAG_ID } from './flag';

@@ -2,7 +2,7 @@ Enter spec mode to author a persisted spec contract in the repository before cod
 
 ## Workflow & rules
 
-1. Investigate with read-only tools (`Read`, `Grep`, `Glob`); use `Bash` only when needed.
+1. Investigate with read-only tools (`Read`, `Grep`, `Glob`). Shell tools are unavailable in spec mode.
 2. Write `requirements.md` (goal, audience, boundaries, explicit out-of-scope — never invent unrequested requirements; ask open questions that materially change design first).
 3. Write `design.md` (files, functions, contracts, constraints, rejected trade-offs; reference `AGENTS.md`/`DEVELOP.md` rather than copying global rules).
 4. Write `tasks.md` (small, verifiable tasks with concrete, runnable acceptance criteria — e.g., `"returns 409 when email exists"`, never vague `"handles errors"`).

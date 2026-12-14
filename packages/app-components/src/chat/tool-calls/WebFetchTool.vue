@@ -1,38 +1,23 @@
 <script setup lang="ts">
-import { useHistoryState } from '../historyState';
-import { computed, watch } from 'vue';
+import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon } from '@moonshot-ai/app-ui';
-import type { ToolCall } from '@moonshot-ai/app-core/client/types';
-import { argFallbackText, parseArgRecord, str, urlHost } from './toolArgs';
+import { Markdown } from '@moonshot-ai/app-markdown';
+import { str, urlHost } from './toolArgs';
 import ToolDisclosure from './ToolDisclosure.vue';
 import ToolPanel from './ToolPanel.vue';
 import OutputPanel from './OutputPanel.vue';
+import { useToolCard, useToolCardExpansion, type ToolCardProps } from './useToolCard';
 
-const props = withDefaults(defineProps<{ tool: ToolCall; mobile?: boolean }>(), { mobile: false });
-
+const props = withDefaults(defineProps<ToolCardProps>(), { mobile: false });
 const { t } = useI18n();
-
-const status = computed<'running' | 'ok' | 'error'>(() => props.tool.status as 'running' | 'ok' | 'error');
-
-const argText = computed(() => argFallbackText(props.tool.arg));
-
-const url = computed(() => {
-  const d = parseArgRecord(props.tool.arg);
-  return str(d?.url) ?? str(d?.uri) ?? '';
-});
+const { panelApi, status, args, argText, hasOutput } = useToolCard(props, t);
+const url = computed(() => str(args.value?.url) ?? str(args.value?.uri) ?? '');
 const host = computed(() => (url.value ? urlHost(url.value) : ''));
-
-const hasOutput = computed(() => !!props.tool.output && props.tool.output.length > 0);
+const bodyText = computed(() => props.tool.output?.join('\n') ?? '');
+const showMarkdown = computed(() => props.tool.status === 'ok' && hasOutput.value);
 const canExpand = computed(() => hasOutput.value);
-const open = useHistoryState(`tool:${props.tool.id}:open`, props.tool.defaultExpanded === true && canExpand.value);
-
-watch(
-  () => [props.tool.defaultExpanded, props.tool.output?.length, props.tool.status] as const,
-  () => {
-    if (props.tool.defaultExpanded === true && canExpand.value) open.value = true;
-  },
-);
+const { open } = useToolCardExpansion(props, canExpand);
 </script>
 
 <template>
@@ -43,7 +28,13 @@ watch(
     <span v-else-if="argText" class="tl-dim">{{ argText }}</span>
     <template #body>
       <ToolPanel :title="host" :meta="url" :copy-text="url" scroll>
-        <OutputPanel :lines="tool.output" :empty-text="t('tools.output.waiting')" />
+        <Markdown
+          v-if="showMarkdown"
+          :text="bodyText"
+          :state-key="`fetch:${tool.id}`"
+          :open-file="panelApi?.openFile"
+        />
+        <OutputPanel v-else :lines="tool.output" :empty-text="t('tools.output.waiting')" />
       </ToolPanel>
     </template>
   </ToolDisclosure>

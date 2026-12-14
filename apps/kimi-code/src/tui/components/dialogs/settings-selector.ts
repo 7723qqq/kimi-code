@@ -24,6 +24,7 @@ const SETTINGS_SELECTION_MEMBERS = [
   'copyOnSelect',
   'scrollSpeed',
   'mermaid',
+  'toolResults',
   'editor',
   'followUpBehavior',
   'language',
@@ -99,6 +100,11 @@ function getSettingsOptions(): readonly SettingsChoiceOption[] {
       description: t('tui.dialogs.settingsSelector.mermaidDesc'),
     },
     {
+      value: 'toolResults',
+      label: t('tui.dialogs.settingsSelector.toolResults'),
+      description: t('tui.dialogs.settingsSelector.toolResultsDesc'),
+    },
+    {
       value: 'language',
       label: t('tui.dialogs.settingsSelector.language'),
       description: t('tui.dialogs.settingsSelector.languageDesc'),
@@ -160,6 +166,7 @@ function isSettingsSelection(value: string): value is SettingsSelection {
 
 export interface SettingsSelectorOptions {
   readonly fullscreen?: boolean;
+  readonly terminalRows?: () => number;
   readonly onSelect: (value: SettingsSelection) => void;
   readonly onCancel: () => void;
 }
@@ -176,6 +183,7 @@ export class SettingsSelectorComponent extends ChoicePickerComponent {
             option.value !== 'copyOnSelect' &&
             option.value !== 'scrollSpeed'),
       ),
+      terminalRows: opts.terminalRows,
       onSelect: (value) => {
         if (isSettingsSelection(value)) opts.onSelect(value);
       },

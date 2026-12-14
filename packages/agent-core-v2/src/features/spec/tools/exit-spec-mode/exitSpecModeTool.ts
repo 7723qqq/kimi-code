@@ -12,7 +12,8 @@ import {
   type SpecData,
 } from '#/features/spec/spec';
 import { validateSpecAcceptance, type SpecAcceptanceIssue } from '#/features/spec/run/specAcceptanceLint';
-import { specRevisionBytes } from '#/features/spec/specRevision';
+import { specFormatFromRequirements } from '#/features/spec/specFormat';
+import { specRevisionBytes, specRevisionSha256 } from '#/features/spec/specRevision';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import {
   RepoMutations,
@@ -27,6 +28,15 @@ import type { IExitSpecModeTool } from './exit-spec-mode';
 import { ExitSpecModeInputSchema, type ExitSpecModeInput } from './exit-spec-mode';
 import DESCRIPTION from './exit-spec-mode.md?raw';
 
+interface ReviewCapture {
+  readonly display: ToolInputDisplay | undefined;
+  readonly acceptanceIssues?: readonly SpecAcceptanceIssue[];
+  readonly preflight?: DraftReviewVerdict;
+  readonly preflightError?: string;
+  readonly preparationError?: string;
+  readonly draftSha256?: string;
+}
+
 export class ExitSpecModeTool implements IExitSpecModeTool {
   declare readonly _serviceBrand: undefined;
   readonly name = 'ExitSpecMode' as const;
@@ -35,12 +45,8 @@ export class ExitSpecModeTool implements IExitSpecModeTool {
   readonly description: string = DESCRIPTION;
   readonly parameters: Record<string, unknown> = toInputJsonSchema(ExitSpecModeInputSchema);
 
-  private acceptanceIssues: readonly SpecAcceptanceIssue[] = [];
-  private preflight: DraftReviewVerdict | undefined;
-  private preflightError: string | undefined;
-  private preparationError: string | undefined;
   private preflightCache:
-    | { readonly draftSha256: string; readonly verdict: DraftReviewVerdict }
+    | { readonly cacheKey: string; readonly verdict: DraftReviewVerdict }
     | undefined;
 
   constructor(
@@ -54,40 +60,48 @@ export class ExitSpecModeTool implements IExitSpecModeTool {
     args: ExitSpecModeInput,
     context?: ToolResolveContext,
   ): Promise<ToolExecution> {
+    const capture = await this.captureReview(context);
+    if (
+      capture.display?.kind === 'spec_review' &&
+      args.options !== undefined &&
+      args.options.length >= 2
+    ) {
+      capture.display.options = args.options;
+    }
     return {
       description: 'Presenting spec and exiting spec mode',
-      display: await this.resolveSpecReviewDisplay(args, context),
+      display: capture.display,
       approvalRule: this.name,
-      execute: (_ctx) => this.execution(args),
+      execute: () => this.execution(capture),
     };
   }
 
-  private async resolveSpecReviewDisplay(
-    args: ExitSpecModeInput,
-    context?: ToolResolveContext,
-  ): Promise<ToolInputDisplay | undefined> {
-    this.acceptanceIssues = [];
-    this.preflight = undefined;
-    this.preflightError = undefined;
-    this.preparationError = undefined;
-
+  private async captureReview(context?: ToolResolveContext): Promise<ReviewCapture> {
     let data: SpecData | null;
     try {
       data = await this.spec.status();
     } catch {
-      return undefined;
+      return { display: undefined };
     }
-    if (data === null || !data.complete) return undefined;
+    if (data === null || !data.complete) return { display: undefined };
 
-    this.acceptanceIssues = validateSpecAcceptance(
+    const requirements = data.files[SPEC_REQUIREMENTS_FILE] ?? '';
+    const acceptanceIssues = validateSpecAcceptance(
       data.files[SPEC_TASKS_FILE] ?? '',
-      data.files[SPEC_REQUIREMENTS_FILE] ?? '',
+      requirements,
+      { ledgerV1: specFormatFromRequirements(requirements) === 'ledger-v1' },
     );
-    if (this.acceptanceIssues.length > 0) return undefined;
+    if (acceptanceIssues.length > 0) {
+      return { display: undefined, acceptanceIssues };
+    }
 
     const draftSha256 = createHash('sha256').update(specRevisionBytes(data.files)).digest('hex');
+    let preflight: DraftReviewVerdict | undefined;
+    let preflightError: string | undefined;
+    let preparationError: string | undefined;
     try {
-      if (this.preflightCache?.draftSha256 !== draftSha256) {
+      const cacheKey = `${data.id}:${draftSha256}`;
+      if (this.preflightCache?.cacheKey !== cacheKey) {
         const verdict = await this.draftReview.review({
           kind: 'spec',
           draft: specRevisionBytes(data.files).toString('utf8'),
@@ -101,56 +115,60 @@ export class ExitSpecModeTool implements IExitSpecModeTool {
           summary: verdict.summary,
           report: formatPreflightReport(draftSha256, verdict),
         });
-        this.preflightCache = { draftSha256, verdict };
+        this.preflightCache = { cacheKey, verdict };
       }
-      this.preflight = this.preflightCache?.verdict;
+      preflight = this.preflightCache?.verdict;
     } catch (error) {
-      this.preflightError = error instanceof Error ? error.message : String(error);
+      preflightError = error instanceof Error ? error.message : String(error);
     }
 
-    if (this.preflight?.ok === true) {
+    if (preflight?.ok === true) {
       try {
         await this.spec.prepareApproval(data.id);
       } catch (error) {
-        this.preparationError = error instanceof Error ? error.message : String(error);
-        this.preflightError = this.preparationError;
-        this.preflight = undefined;
+        preparationError = error instanceof Error ? error.message : String(error);
+        preflightError = preparationError;
+        preflight = undefined;
       }
     }
 
-    const preflight =
-      this.preflight === undefined
+    const preflightDisplay =
+      preflight === undefined
         ? {
             ok: false,
-            summary: this.preflightError ?? 'preflight review is unavailable',
+            summary: preflightError ?? 'preflight review is unavailable',
             findings: [],
           }
         : {
-            ok: this.preflight.ok,
-            summary: this.preflight.summary,
-            findings: this.preflight.findings.map((finding) => ({
+            ok: preflight.ok,
+            summary: preflight.summary,
+            findings: preflight.findings.map((finding) => ({
               severity: finding.severity,
               area: finding.area,
               finding: finding.finding,
             })),
           };
 
-    const display: ToolInputDisplay = {
-      kind: 'spec_review',
-      dir: data.dir,
-      documents: SPEC_REQUIRED_FILES.map((name) => ({
-        name,
-        content: data.files[name] ?? '',
-      })),
+    return {
+      acceptanceIssues,
       preflight,
+      preflightError,
+      preparationError,
+      draftSha256,
+      display: {
+        kind: 'spec_review',
+        dir: data.dir,
+        draftSha256,
+        documents: SPEC_REQUIRED_FILES.map((name) => ({
+          name,
+          content: data.files[name] ?? '',
+        })),
+        preflight: preflightDisplay,
+      },
     };
-    if (args.options !== undefined && args.options.length >= 2) {
-      display.options = args.options;
-    }
-    return display;
   }
 
-  private async execution(_args: ExitSpecModeInput): Promise<ExecutableToolResult> {
+  private async execution(capture: ReviewCapture): Promise<ExecutableToolResult> {
     const status = await this.spec.status();
     if (status === null) {
       return {
@@ -167,31 +185,42 @@ export class ExitSpecModeTool implements IExitSpecModeTool {
       };
     }
 
-    if (this.acceptanceIssues.length > 0) {
+    if (capture.acceptanceIssues !== undefined && capture.acceptanceIssues.length > 0) {
       return {
         isError: true,
-        output: formatAcceptanceIssues(this.acceptanceIssues),
+        output: formatAcceptanceIssues(capture.acceptanceIssues),
       };
     }
 
-    if (this.preflight === undefined) {
+    if (
+      capture.draftSha256 !== undefined &&
+      specRevisionSha256(status.files) !== capture.draftSha256
+    ) {
       return {
         isError: true,
-        output: `Spec preflight review did not pass: ${this.preflightError ?? 'review unavailable'}. Fix the draft and call ExitSpecMode again.`,
+        output:
+          'The spec changed since it was reviewed. Call ExitSpecMode again to review the current spec.',
       };
     }
 
-    if (!this.preflight.ok) {
+    if (capture.preflight === undefined) {
       return {
         isError: true,
-        output: formatPreflightFailure(this.preflight),
+        output: `Spec preflight review did not pass: ${capture.preflightError ?? 'review unavailable'}. Fix the draft and call ExitSpecMode again.`,
       };
     }
 
-    if (this.preparationError !== undefined) {
+    if (!capture.preflight.ok) {
       return {
         isError: true,
-        output: `The spec cannot be approved: ${this.preparationError}`,
+        output: formatPreflightFailure(capture.preflight),
+      };
+    }
+
+    if (capture.preparationError !== undefined) {
+      return {
+        isError: true,
+        output: `The spec cannot be approved: ${capture.preparationError}`,
       };
     }
 

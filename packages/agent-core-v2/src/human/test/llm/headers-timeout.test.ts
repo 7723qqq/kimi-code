@@ -148,7 +148,7 @@ describe('default client headers timeout', () => {
       process.env[LLM_BODY_TIMEOUT_ENV] = '-1';
       const invalidBodyEvents = await generate(createOpenAIRequester());
       expect(invalidBodyEvents.at(-1)).toMatchObject({
-        type: 'llm.failed.remote',
+        type: 'llm.failed.syntax',
         error: { message: expect.stringContaining(LLM_BODY_TIMEOUT_ENV) },
       });
       delete process.env[LLM_BODY_TIMEOUT_ENV];
@@ -156,14 +156,14 @@ describe('default client headers timeout', () => {
       process.env[LLM_HEADERS_TIMEOUT_ENV] = 'abc';
       let events = await generate(createOpenAIRequester());
       expect(events.at(-1)).toMatchObject({
-        type: 'llm.failed.remote',
+        type: 'llm.failed.syntax',
         error: { message: expect.stringContaining(LLM_HEADERS_TIMEOUT_ENV) },
       });
 
       process.env[LLM_HEADERS_TIMEOUT_ENV] = '3000000000';
       events = await generate(createOpenAIRequester());
       expect(events.at(-1)).toMatchObject({
-        type: 'llm.failed.remote',
+        type: 'llm.failed.syntax',
         error: { message: expect.stringContaining(LLM_HEADERS_TIMEOUT_ENV) },
       });
 

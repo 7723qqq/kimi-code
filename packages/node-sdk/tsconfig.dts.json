@@ -13,6 +13,7 @@
   "include": [
     "src/**/*.ts",
     "../agent-core-v2/src/**/*.ts",
+    "../core/src/**/*.ts",
     "../i18n/src/**/*.ts",
     "../i18n-shared/src/**/*.ts",
     "../klient/src/**/*.ts",
@@ -28,6 +29,9 @@
     "test",
     "../*/dist",
     "../*/test",
-    "../agent-core-v2/src/human/test"
+    "../agent-core-v2/src/human/test",
+    "../core/src/llm/provider/bedrock",
+    "../core/src/llm/builtin/provider/bedrock",
+    "../core/src/llm/requester/thinking-tags.ts"
   ]
 }

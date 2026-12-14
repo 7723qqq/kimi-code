@@ -30,6 +30,7 @@ import {
 import { FollowUpBehaviorSelectorComponent } from '../components/dialogs/follow-up-behavior-selector';
 import { LocaleSelectorComponent } from '../components/dialogs/locale-selector';
 import { MermaidPreferenceSelectorComponent } from '../components/dialogs/mermaid-preference-selector';
+import { ToolResultMarkdownPreferenceSelectorComponent } from '../components/dialogs/tool-result-markdown-preference-selector';
 import { modelDisplayName, segmentsFor } from '../components/dialogs/model-selector';
 import { ModelSwitchConfirmDialogComponent } from '../components/dialogs/model-switch-confirm-dialog';
 import { PermissionSelectorComponent } from '../components/dialogs/permission-selector';
@@ -75,13 +76,19 @@ import { DOCK_MODEL_SELECTOR_ROWS, DOCK_PREVIEW_ROWS } from '../constant/renderi
 import type { TuiModeSwitchResult } from '../tui-renderer';
 import type { QueuedModelSwitch } from '../types';
 import { formatErrorMessage } from '../utils/event-payload';
-import { setMarkdownMermaidMode, type MermaidRenderMode } from '../utils/markdown-options';
+import {
+  setMarkdownMermaidMode,
+  setToolResultMarkdownMode,
+  type MermaidRenderMode,
+  type ToolResultMarkdownMode,
+} from '../utils/markdown-options';
 import {
   effectiveModelForHost,
   hasConversationHistory,
   performModelSwitch,
   type ModelSwitchPersistence,
 } from '../utils/model-switch';
+import { currentEffortId } from '../utils/thinking-label';
 import { permissionModeDescription, permissionModeDisplayName } from '../utils/permission-mode';
 import { isSessionOccupiedError } from '../utils/session-lock-errors';
 import type { SlashCommandHost } from './dispatch';
@@ -486,7 +493,10 @@ function showEffortPicker(
   model: ModelAlias,
   segments: readonly string[],
 ): void {
-  const liveEffort = host.state.appState.thinkingEffort;
+  const liveEffort = currentEffortId(
+    host.state.appState.thinkingEffort,
+    host.state.appState.persistent ?? false,
+  );
   const currentValue = segments.includes(liveEffort) ? liveEffort : (segments[0] ?? 'off');
   const alias = host.state.appState.model;
   host.mountEditorReplacement(
@@ -641,7 +651,10 @@ export function showModelPicker(
       providers: host.state.appState.availableProviders,
       currentValue: host.state.appState.model,
       selectedValue,
-      currentThinkingEffort: host.state.appState.thinkingEffort,
+      currentThinkingEffort: currentEffortId(
+        host.state.appState.thinkingEffort,
+        host.state.appState.persistent ?? false,
+      ),
       layout:
         host.state.dockContainer === undefined
           ? undefined
@@ -965,6 +978,7 @@ function showAdvisorModelPicker(
       currentValue,
       selectedValue,
       currentThinkingEffort,
+      allowPersistent: false,
       layout:
         host.state.dockContainer === undefined
           ? undefined
@@ -1010,6 +1024,7 @@ function showThemePicker(host: SlashCommandHost): void {
   host.mountEditorReplacement(
     new ThemeSelectorComponent({
       currentValue: host.state.appState.theme,
+      terminalRows: () => host.state.terminal.rows,
       onSelect: (value) => {
         host.restoreEditor();
         void applyThemeChoice(host, value);
@@ -1222,6 +1237,7 @@ function mountExperimentsPanel(
   host.mountEditorReplacement(
     new ExperimentsSelectorComponent({
       features,
+      terminalRows: () => host.state.terminal.rows,
       onApply: (changes) => {
         void applyExperimentalFeatureChanges(host, changes);
       },
@@ -1415,7 +1431,11 @@ export async function applyMermaidPreferenceChoice(
     return;
   }
 
-  const markdown: MarkdownConfig = { mermaid };
+  const markdown: MarkdownConfig = {
+    ...DEFAULT_MARKDOWN_CONFIG,
+    ...host.state.appState.markdown,
+    mermaid,
+  };
   try {
     await saveTuiConfig({
       ...currentTuiConfig(host as unknown as SlashCommandHost),
@@ -1435,6 +1455,72 @@ export async function applyMermaidPreferenceChoice(
   host.state.ui.requestRender(true);
   host.showStatus(
     t(enabled ? 'tui.messages.configMermaidEnabled' : 'tui.messages.configMermaidDisabled'),
+  );
+}
+
+export function showToolResultMarkdownPreferencePicker(host: SlashCommandHost): void {
+  host.mountEditorReplacement(
+    new ToolResultMarkdownPreferenceSelectorComponent({
+      currentValue:
+        host.state.appState.markdown?.tool_results ?? DEFAULT_MARKDOWN_CONFIG.tool_results,
+      onSelect: (value) => {
+        host.restoreEditor();
+        void applyToolResultMarkdownPreferenceChoice(host, value);
+      },
+      onCancel: () => {
+        host.restoreEditor();
+      },
+    }),
+  );
+}
+
+export async function applyToolResultMarkdownPreferenceChoice(
+  host: MermaidPreferenceHost,
+  mode: ToolResultMarkdownMode,
+): Promise<void> {
+  const markdownMode = mode === 'plain' ? 'plain' : 'markdown';
+  if (
+    markdownMode ===
+    (host.state.appState.markdown?.tool_results ?? DEFAULT_MARKDOWN_CONFIG.tool_results)
+  ) {
+    host.showStatus(
+      t(
+        markdownMode === 'markdown'
+          ? 'tui.messages.configToolResultsAlreadyMarkdown'
+          : 'tui.messages.configToolResultsAlreadyPlain',
+      ),
+    );
+    return;
+  }
+
+  const markdown: MarkdownConfig = {
+    ...DEFAULT_MARKDOWN_CONFIG,
+    ...host.state.appState.markdown,
+    tool_results: markdownMode,
+  };
+  try {
+    await saveTuiConfig({
+      ...currentTuiConfig(host as unknown as SlashCommandHost),
+      markdown,
+    });
+  } catch (error) {
+    host.showStatus(
+      t('tui.messages.configToolResultsSaveFailed', { error: formatErrorMessage(error) }),
+      'error',
+    );
+    return;
+  }
+
+  setToolResultMarkdownMode(markdownMode);
+  host.setAppState({ markdown });
+  host.state.transcriptContainer.invalidate();
+  host.state.ui.requestRender(true);
+  host.showStatus(
+    t(
+      markdownMode === 'markdown'
+        ? 'tui.messages.configToolResultsMarkdown'
+        : 'tui.messages.configToolResultsPlain',
+    ),
   );
 }
 
@@ -1783,6 +1869,7 @@ export function showSettingsSelector(host: SlashCommandHost): void {
   host.mountEditorReplacement(
     new SettingsSelectorComponent({
       fullscreen: host.state.ui.mode === 'fullscreen',
+      terminalRows: () => host.state.terminal.rows,
       onSelect: (value) => {
         handleSettingsSelection(host, value);
       },
@@ -1822,6 +1909,9 @@ function handleSettingsSelection(host: SlashCommandHost, value: SettingsSelectio
       return;
     case 'mermaid':
       showMermaidPreferencePicker(host);
+      return;
+    case 'toolResults':
+      showToolResultMarkdownPreferencePicker(host);
       return;
     case 'editor':
       showEditorPicker(host);
@@ -1876,7 +1966,7 @@ export async function showPromptOptimizerSettingsPanel(host: SlashCommandHost): 
   const efforts =
     model === undefined
       ? (['off', 'low', 'medium', 'high'] as const).slice()
-      : segmentsFor(effectiveModelForHost(host, model));
+      : segmentsFor(effectiveModelForHost(host, model), false);
   host.mountEditorReplacement(
     new PromptOptimizerSettingsComponent({
       initial: {

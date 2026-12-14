@@ -9,8 +9,10 @@ import { screenshotBitmapFrame, screenshotRgbaFrame } from './screenshot-frame';
 import { grabStreamFrames, resetCaptureStreamsForDisplayChange, shutdownCaptureStreams } from './screenshot-capture-stream';
 import { copyScreenshot, createPinnedScreenshot, initPinnedScreenshotIpc, pinnedScreenshotBuffer, saveScreenshot } from './screenshot-output';
 import { fakeCandidatesByDisplay, listScreenshotWindows, type ScreenshotWindowCandidate } from './screenshot-windows';
-import { focusedWindowWebContents, getMainWindow, showMainWindow } from '../window/main-window';
+import { focusedWindowWebContents, getMainWindow, markQuitting, showMainWindow } from '../window/main-window';
 import { log } from '../diagnostics/log';
+import { relaunchDesktop } from '../app/relaunch';
+import { shouldBlockQuit } from '../app/quit-confirm';
 import { captureNativeScreenshotFrames, configureScreenshotOverlay } from './screenshot-native';
 import { findSingleDisplaySourceFallback } from './screenshot-source';
 
@@ -853,7 +855,9 @@ export function initScreenshot(): void {
       shell.showItemInFolder(dirname(dirname(dirname(app.getPath('exe')))));
     } else if (action === 'restart' && process.platform === 'darwin' && guide.kind !== 'restricted' && !guide.canRequest) {
       settle(session, { status: 'cancelled' });
-      app.relaunch();
+      if (await shouldBlockQuit(getMainWindow(), { interceptWindowClose: false })) return;
+      markQuitting();
+      relaunchDesktop();
       app.quit();
     }
   });

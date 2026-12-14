@@ -16,7 +16,7 @@ import { IAgentPermissionModeService } from '@moonshot-ai/agent-core-v2/agent/pe
 import { IAgentProfileService } from '@moonshot-ai/agent-core-v2/agent/profile/profile';
 import { IAgentShellCommandService } from '@moonshot-ai/agent-core-v2/agent/shellCommand/shellCommand';
 import { IAgentTaskService } from '@moonshot-ai/agent-core-v2/agent/task/task';
-import { IAuthSummaryService, IOAuthService } from '@moonshot-ai/agent-core-v2/app/auth/auth';
+import { IAuthSummaryService, IOAuthService } from '@moonshot-ai/agent-core-v2/features/auth/auth';
 import { IBootstrapService } from '@moonshot-ai/agent-core-v2/app/bootstrap/bootstrap';
 import { ICapabilityService } from '@moonshot-ai/agent-core-v2/app/capability/capability';
 import { IConfigService } from '@moonshot-ai/agent-core-v2/app/config/config';
@@ -24,8 +24,8 @@ import { IEventService } from '@moonshot-ai/agent-core-v2/app/event/event';
 import { IFileService } from '@moonshot-ai/agent-core-v2/app/file/fileService';
 import { IFlagService } from '@moonshot-ai/agent-core-v2/app/flag/flag';
 import { IHostFolderBrowser } from '@moonshot-ai/agent-core-v2/app/hostFolderBrowser/hostFolderBrowser';
-import { IProviderDiscoveryService } from '@moonshot-ai/agent-core-v2/app/kosongConfig/discovery';
-import { IModelsDevImportService } from '@moonshot-ai/agent-core-v2/app/kosongConfig/modelsDevImport';
+import { IProviderDiscoveryService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/discovery';
+import { IModelsDevImportService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/modelsDevImport';
 import { IMcpManagementService } from '@moonshot-ai/agent-core-v2/app/mcpManagement/mcpManagement';
 import { IPluginService } from '@moonshot-ai/agent-core-v2/app/plugin/plugin';
 import { ISessionIndex } from '@moonshot-ai/agent-core-v2/app/sessionIndex/sessionIndex';
@@ -37,10 +37,10 @@ import { IModelService } from '@moonshot-ai/agent-core-v2/llm-adapter/model/mode
 import { IProviderService } from '@moonshot-ai/agent-core-v2/llm-adapter/provider/provider';
 import { ISessionActivityView } from '@moonshot-ai/agent-core-v2/session/sessionActivity/sessionActivity';
 import { ISessionMetadata } from '@moonshot-ai/agent-core-v2/session/sessionMetadata/sessionMetadata';
-import { ISessionTitleService } from '@moonshot-ai/agent-core-v2/session/sessionTitle/sessionTitle';
+import { ISessionTitleService } from '@moonshot-ai/agent-core-v2/features/sessionTitle/sessionTitle';
 import { IAgentEnvironmentBindingService, IAgentOperationService, IProjectInstanceManager, IProjectService } from '@moonshot-ai/agent-core-v2';
-import { ISessionTokenCountingService } from '@moonshot-ai/agent-core-v2/session/tokenCounting/sessionTokenCounting';
-import { ISessionUsageService } from '@moonshot-ai/agent-core-v2/session/usage/sessionUsage';
+import { ISessionTokenCountingService } from '@moonshot-ai/agent-core-v2/features/tokenCounting/session/sessionTokenCounting';
+import { ISessionUsageService } from '@moonshot-ai/agent-core-v2/features/usage/session/sessionUsage';
 
 /** Wire service name (decorator id string) → token. */
 export const serviceTokens: Readonly<Record<string, ServiceIdentifier<unknown>>> = {

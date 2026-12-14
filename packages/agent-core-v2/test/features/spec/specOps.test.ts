@@ -4,7 +4,7 @@ import { SyncDescriptor } from '#/_base/di/descriptors';
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { TestInstantiationService } from '#/_base/di/test';
 import { IAgentStateService } from '#/agent/state/agentState';
-import { AgentStatusUpdated } from '#/agent/usage/usageEvents';
+import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import { IEventBus } from '#/app/event/eventBus';
 import { EventBusService } from '#/app/event/eventBusService';
 import {
@@ -123,13 +123,13 @@ describe('spec ops (wire-backed)', () => {
     ]);
   });
 
-  it('keeps the last transition across a re-entry', async () => {
+  it('clears the last transition when a new spec is entered', async () => {
     await dispatcher.dispatch(new SpecModeEnter({ agentId: AGENT, id: 's1' }));
     await dispatcher.dispatch(new SpecModeExit({ agentId: AGENT, id: 's1' }));
     await dispatcher.dispatch(new SpecModeEnter({ agentId: AGENT, id: 's2' }));
 
     expect(agentState.get(specKey).active).toBe(true);
-    expect(agentState.get(specKey).lastTransition).toBe('exit');
+    expect(agentState.get(specKey).lastTransition).toBeUndefined();
   });
 
   it('emits one status update per termination', async () => {

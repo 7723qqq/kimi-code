@@ -1,4 +1,5 @@
 import type { WebContents } from 'electron';
+import { appEn, appZh } from '@moonshot-ai/app-i18n/app';
 import { log, redactUrlForLog } from '../diagnostics/log';
 import { showFailureFeedback } from '../app/failure-dialog';
 
@@ -52,8 +53,18 @@ export function reportExternalLinkFailure(url: string, error: unknown): void {
   log.error(`[kimi-desktop] external link open failed: ${redactUrlForLog(url)}`, error);
   showFailureFeedback(
     'external-link',
-    { title: '无法打开链接', detail: '系统未能调起浏览器，请复制链接后手动打开', ok: '确定', copyLink: '复制链接' },
-    { title: "Couldn't open link", detail: "Couldn't open your browser. Copy the link and open it manually", ok: 'OK', copyLink: 'Copy link' },
+    {
+      title: appZh.externalLinkOpenFailedTitle,
+      detail: appZh.externalLinkOpenFailedMessage,
+      ok: appZh.externalLinkOpenFailedOk,
+      copyLink: appZh.externalLinkOpenFailedCopy,
+    },
+    {
+      title: appEn.externalLinkOpenFailedTitle,
+      detail: appEn.externalLinkOpenFailedMessage,
+      ok: appEn.externalLinkOpenFailedOk,
+      copyLink: appEn.externalLinkOpenFailedCopy,
+    },
     url,
   );
 }

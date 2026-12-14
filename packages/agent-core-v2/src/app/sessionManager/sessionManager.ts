@@ -46,6 +46,7 @@ export interface ISessionManager {
     readonly environmentCwd?: string;
   }>;
   create(options: CreateManagedSessionOptions): Promise<ISessionScopeHandle>;
+  move(options: MoveManagedSessionOptions): Promise<ISessionScopeHandle>;
   moveToWorkDir(options: MoveManagedSessionOptions): Promise<ISessionScopeHandle>;
   resume(
     sessionId: string,
@@ -60,7 +61,7 @@ export interface ISessionManager {
   ): Promise<T>;
   list(): readonly ISessionScopeHandle[];
   close(sessionId: string): Promise<void>;
-  move(
+  moveToProject(
     sessionId: string,
     destination: { readonly workspaceId: string; readonly root: string },
   ): Promise<ISessionScopeHandle>;

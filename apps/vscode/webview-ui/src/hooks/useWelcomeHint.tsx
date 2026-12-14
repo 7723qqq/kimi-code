@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 
+import { t } from '@/i18n';
 import { bridge } from '@/services';
 
 export interface WelcomeHint {
@@ -22,78 +23,84 @@ function ShortcutGuide() {
   return (
     <div className="text-left text-xs mt-2 space-y-5 w-full max-w-96">
       <div>
-        <div className="font-medium text-foreground mb-1.5">⚡ Commands</div>
+        <div className="font-medium text-foreground mb-1.5">{t('welcomeHint.commandsTitle')}</div>
         <div className="text-muted-foreground space-y-1">
-          <ShortcutRow kbd="/">View all commands</ShortcutRow>
-          <ShortcutRow kbd="/init">Scan project and generate AGENTS.md file</ShortcutRow>
-          <ShortcutRow kbd="/compact">Trim context so that I focus on the essentials</ShortcutRow>
+          <ShortcutRow kbd="/">{t('welcomeHint.viewAllCommands')}</ShortcutRow>
+          <ShortcutRow kbd="/init">{t('welcomeHint.scanProject')}</ShortcutRow>
+          <ShortcutRow kbd="/compact">{t('welcomeHint.trimContext')}</ShortcutRow>
         </div>
       </div>
       <div>
-        <div className="font-medium text-foreground mb-1.5">💡 Tips</div>
+        <div className="font-medium text-foreground mb-1.5">{t('welcomeHint.tipsTitle')}</div>
         <div className="text-muted-foreground space-y-1">
-          <ShortcutRow kbd="↑">Browse input history</ShortcutRow>
-          <ShortcutRow kbd="@">Add/Search files to reference</ShortcutRow>
-          <ShortcutRow kbd="Alt+K">Add selected code directly from editor</ShortcutRow>
+          <ShortcutRow kbd="↑">{t('welcomeHint.browseHistory')}</ShortcutRow>
+          <ShortcutRow kbd="@">{t('welcomeHint.addSearchFiles')}</ShortcutRow>
+          <ShortcutRow kbd="Alt+K">{t('welcomeHint.addSelectedCode')}</ShortcutRow>
         </div>
       </div>
       <div>
-        <div className="font-medium text-foreground mb-1.5">🚀 Pro Tips</div>
+        <div className="font-medium text-foreground mb-1.5">{t('welcomeHint.proTipsTitle')}</div>
         <div className="text-muted-foreground space-y-1">
-          <div>• Use YOLO mode to auto-approve tool calls</div>
-          <div>• AGENTS.md helps me understand your codebase</div>
-          <div>• Enable Thinking for complex tasks</div>
+          <div>{t('welcomeHint.yoloTip')}</div>
+          <div>{t('welcomeHint.agentMdTip')}</div>
+          <div>{t('welcomeHint.thinkingTip')}</div>
         </div>
       </div>
     </div>
   );
 }
 
-const HINT_FIRST_TIME: WelcomeHint = {
-  title: 'Quick Start Guide',
-  description: '',
-  component: <ShortcutGuide />,
-};
+function firstTimeHint(): WelcomeHint {
+  return {
+    title: t('welcomeHint.quickStartTitle'),
+    description: '',
+    component: <ShortcutGuide />,
+  };
+}
 
-const HINT_AGENT_MD: WelcomeHint = {
-  title: 'Let me map your codebase',
-  description: 'Run /init to scan the project and generate docs',
-  slashCommand: '/init',
-};
+function agentMdHint(): WelcomeHint {
+  return {
+    title: t('welcomeHint.agentMdTitle'),
+    description: t('welcomeHint.agentMdDesc'),
+    slashCommand: '/init',
+  };
+}
 
-const HINTS_POOL: WelcomeHint[] = [
-  HINT_FIRST_TIME,
-  HINT_AGENT_MD,
-  {
-    title: 'Reference specific code',
-    description: 'Type @ to select files, or press Alt+K with code highlighted',
-  },
-  {
-    title: 'See what I can do',
-    description: 'Type / for all commands—like /compact to trim context',
-  },
-  {
-    title: 'Need deeper analysis?',
-    description: 'Enable thinking mode for complex architecture or debugging',
-  },
-  {
-    title: 'More than code',
-    description: "Paste a screenshot or design and I'll help implement it",
-  },
-  {
-    title: 'Add more tools',
-    description: 'Connect external services via MCP servers in settings',
-  },
-  {
-    title: 'Prefer fewer interruptions?',
-    description: 'Enable YOLO mode to auto-approve',
-  },
-  {
-    title: 'Context getting long?',
-    description: 'Type /compact to keep only the essentials',
-    slashCommand: '/compact',
-  },
-];
+function hintsPool(): WelcomeHint[] {
+  return [
+    firstTimeHint(),
+    agentMdHint(),
+    {
+      title: t('welcomeHint.referenceCodeTitle'),
+      description: t('welcomeHint.referenceCodeDesc'),
+    },
+    {
+      title: t('welcomeHint.seeWhatCanDoTitle'),
+      description: t('welcomeHint.seeWhatCanDoDesc'),
+    },
+    {
+      title: t('welcomeHint.deeperAnalysisTitle'),
+      description: t('welcomeHint.deeperAnalysisDesc'),
+    },
+    {
+      title: t('welcomeHint.moreThanCodeTitle'),
+      description: t('welcomeHint.moreThanCodeDesc'),
+    },
+    {
+      title: t('welcomeHint.moreToolsTitle'),
+      description: t('welcomeHint.moreToolsDesc'),
+    },
+    {
+      title: t('welcomeHint.fewerInterruptionsTitle'),
+      description: t('welcomeHint.fewerInterruptionsDesc'),
+    },
+    {
+      title: t('welcomeHint.contextLongTitle'),
+      description: t('welcomeHint.contextLongDesc'),
+      slashCommand: '/compact',
+    },
+  ];
+}
 
 function pickRandom<T>(arr: T[]): T {
   return arr[Math.floor(Math.random() * arr.length)];
@@ -120,11 +127,11 @@ export function useWelcomeHint(): WelcomeHint {
 
   return useMemo(() => {
     if (hasHistory === false) {
-      return HINT_FIRST_TIME;
+      return firstTimeHint();
     }
     if (hasAgentMd === false && withProbability(0.3)) {
-      return HINT_AGENT_MD;
+      return agentMdHint();
     }
-    return pickRandom(HINTS_POOL);
+    return pickRandom(hintsPool());
   }, [hasAgentMd, hasHistory]);
 }

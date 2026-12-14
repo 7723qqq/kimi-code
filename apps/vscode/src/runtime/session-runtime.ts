@@ -22,11 +22,13 @@ import {
   type EventAdapterState,
   type TurnTerminalMetadata,
 } from './event-adapter';
+import { readGoalQueue, removeGoalQueueItem } from './goal-queue';
 import {
   corePermissionForLegacyApproval,
   legacyApprovalMetadata,
   type LegacyApprovalFlags,
 } from './legacy-approval';
+import { t } from '../i18n';
 import { ReverseRpcController } from './reverse-rpc';
 
 export type RuntimeBroadcast = (event: string, data: unknown, webviewId?: string) => void;
@@ -51,8 +53,6 @@ interface ActivePrompt {
   settled: boolean;
   resolve: (result: PromptResult) => void;
 }
-
-const ALREADY_GENERATING_MESSAGE = 'A response is already being generated for this session.';
 
 export interface PromptResult {
   readonly status: 'finished' | 'cancelled' | 'failed';
@@ -95,6 +95,7 @@ export class SessionRuntime {
   private readonly activeWorkSettledWaiters = new Set<() => void>();
   private readonly idleWaiters = new Set<() => void>();
   private exclusiveActionActive = false;
+  private goalQueuePromotionInFlight = false;
   private readonly terminalKeys = new Set<string>();
   private suppressedError: SuppressedError | undefined;
   private legacyApproval: LegacyApprovalFlags;
@@ -216,7 +217,7 @@ export class SessionRuntime {
       // is enough. An exclusive operation (e.g. fork materialization) emits no
       // such terminal event, so reject terminally: the caller's composer must
       // unlock rather than hang until the handshake timeout.
-      this.emitError(new Error(ALREADY_GENERATING_MESSAGE), 'runtime', {
+      this.emitError(new Error(t('runtime.alreadyGenerating')), 'runtime', {
         terminal: this.hasActiveWork ? false : undefined,
       });
       return { status: 'failed' };
@@ -252,7 +253,7 @@ export class SessionRuntime {
   beginHostAction(input: string | LegacyContentPart[], forkable = false): number {
     this.ensureOpen();
     if (this.isBusy) {
-      throw new Error(ALREADY_GENERATING_MESSAGE);
+      throw new Error(t('runtime.alreadyGenerating'));
     }
     const actionId = ++this.hostActionSequence;
     this.hostActionActive = true;
@@ -323,10 +324,10 @@ export class SessionRuntime {
 
   async compactHostAction(actionId: number, instruction?: string): Promise<void> {
     if (!this.hostActionActive || actionId !== this.activeHostActionId) {
-      throw new Error('The host action is no longer active.');
+      throw new Error(t('runtime.hostActionInactive'));
     }
     if (this.pendingHostCompaction !== undefined) {
-      throw new Error('A context compaction is already running.');
+      throw new Error(t('runtime.compactionAlreadyRunning'));
     }
 
     let resolveCompletion!: (result: 'completed' | 'cancelled') => void;
@@ -352,7 +353,7 @@ export class SessionRuntime {
 
     const result = await completion;
     if (result === 'cancelled') {
-      throw new Error('Context compaction was cancelled.');
+      throw new Error(t('runtime.compactionCancelled'));
     }
   }
 
@@ -362,7 +363,7 @@ export class SessionRuntime {
     // error path; session.cancel() is a harmless no-op when the engine is
     // idle, but it is the only way to recover a turn the host lost track of.
     if (this.closed) return;
-    this.reverseRpc.cancelAll('Turn cancelled');
+    this.reverseRpc.cancelAll(t('runtime.turnCancelled'));
     const cancellingHostAction = this.hostActionActive;
     const hostActionId = this.activeHostActionId;
     if (cancellingHostAction && hostActionId !== undefined) {
@@ -391,7 +392,7 @@ export class SessionRuntime {
   async runExclusiveAfterCancelling<T>(action: () => Promise<T>): Promise<T> {
     this.ensureOpen();
     if (this.exclusiveActionActive) {
-      throw new Error('Another session operation is already in progress.');
+      throw new Error(t('runtime.operationInProgress'));
     }
 
     this.exclusiveActionActive = true;
@@ -428,9 +429,9 @@ export class SessionRuntime {
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
-    this.pendingHostCompaction?.reject(new Error('Session closed during context compaction.'));
+    this.pendingHostCompaction?.reject(new Error(t('runtime.closedDuringCompaction')));
     this.pendingHostCompaction = undefined;
-    this.reverseRpc.cancelAll('Session closed');
+    this.reverseRpc.cancelAll(t('runtime.closedShort'));
     this.unsubscribe();
     this.session.setApprovalHandler(undefined);
     this.session.setQuestionHandler(undefined);
@@ -471,8 +472,60 @@ export class SessionRuntime {
     this.legacyApproval = flags;
   }
 
+  private async promoteQueuedGoal(): Promise<void> {
+    if (this.closed || this.goalQueuePromotionInFlight) return;
+    const sessionDir = this.session.summary?.sessionDir;
+    if (sessionDir === undefined || sessionDir.length === 0) return;
+    this.goalQueuePromotionInFlight = true;
+    try {
+      await this.whenIdle();
+      if (this.closed) return;
+      const queue = await readGoalQueue(sessionDir);
+      const next = queue[0];
+      if (next === undefined) return;
+      const current = await this.session.getGoal();
+      if (current.goal !== null || this.isBusy) return;
+      await this.session.createGoal({
+        objective: next.objective,
+        ...(next.completionCriterion !== undefined
+          ? { completionCriterion: next.completionCriterion }
+          : {}),
+      });
+      await removeGoalQueueItem(sessionDir, next.id);
+      await this.session.prompt(next.objective);
+    } finally {
+      this.goalQueuePromotionInFlight = false;
+    }
+  }
+
   private onSdkEvent(event: Event): void {
     if (this.closed) return;
+
+    if (event.type === 'goal.updated' && event.change?.kind === 'judge') {
+      const change = event.change;
+      if (change.judgePhase !== undefined && change.judgeMode !== undefined) {
+        this.emitStreamEvent({
+          type: 'GoalJudge',
+          payload: {
+            phase: change.judgePhase,
+            mode: change.judgeMode,
+            path: change.judgePath,
+            ok: change.judgeOk,
+            impossible: change.judgeImpossible,
+            reason: change.reason,
+          },
+        });
+      }
+    }
+
+    if (event.type === 'goal.updated' && event.change?.kind === 'completion') {
+      void this.promoteQueuedGoal().catch((error: unknown) => {
+        this.log(
+          'Queued goal promotion failed',
+          error instanceof Error ? error : new Error(String(error)),
+        );
+      });
+    }
 
     if (event.type === 'compaction.completed' || event.type === 'compaction.cancelled') {
       const pending = this.pendingHostCompaction;
@@ -568,13 +621,13 @@ export class SessionRuntime {
     const outcome = turnOutcomeEvent(terminal, terminal.sessionId);
 
     if (outcome.type === 'stream_complete') {
-      if (terminal.reason === 'cancelled') this.reverseRpc.cancelAll('Turn cancelled');
+      if (terminal.reason === 'cancelled') this.reverseRpc.cancelAll(t('runtime.turnCancelled'));
       this.emitStreamEvent(outcome);
       this.settlePrompt({ status: terminal.reason === 'cancelled' ? 'cancelled' : 'finished' });
       return;
     }
 
-    this.reverseRpc.cancelAll('Turn ended');
+    this.reverseRpc.cancelAll(t('runtime.turnEnded'));
     const terminalProviderCode = terminal.error?.details?.['providerErrorCode'];
     const emittedOutcome = isBusinessMembershipRevoked(terminalProviderCode, outcome.detail)
       ? { ...outcome, message: this.notifyBusinessMembershipRevoked() }
@@ -661,7 +714,7 @@ export class SessionRuntime {
   }
 
   private ensureOpen(): void {
-    if (this.closed) throw new Error('Session is closed.');
+    if (this.closed) throw new Error(t('runtime.notOpen'));
   }
 }
 

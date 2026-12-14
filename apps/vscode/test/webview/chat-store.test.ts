@@ -87,4 +87,29 @@ describe('chat store (restores a resumed session into the Webview)', () => {
     expect(useChatStore.getState().pendingInput).toBeNull();
     expect(bridge.streamChat).not.toHaveBeenCalled();
   });
+
+  it('tracks goal judge phases and keeps only checkin rejections', async () => {
+    await useChatStore.getState().loadSession('session-1', []);
+
+    useChatStore.getState().processEvent({
+      type: 'GoalJudge',
+      payload: { phase: 'started', mode: 'completion', path: 'subagent' },
+    });
+    expect(useChatStore.getState().goalJudge?.phase).toBe('started');
+
+    useChatStore.getState().processEvent({
+      type: 'GoalJudge',
+      payload: { phase: 'completed', mode: 'completion', ok: true },
+    });
+    expect(useChatStore.getState().goalJudge).toBeNull();
+
+    useChatStore.getState().processEvent({
+      type: 'GoalJudge',
+      payload: { phase: 'completed', mode: 'checkin', ok: false, reason: 'not yet' },
+    });
+    expect(useChatStore.getState().goalJudge?.reason).toBe('not yet');
+
+    await useChatStore.getState().loadSession('session-2', []);
+    expect(useChatStore.getState().goalJudge).toBeNull();
+  });
 });

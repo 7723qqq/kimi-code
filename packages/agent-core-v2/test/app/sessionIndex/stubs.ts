@@ -11,6 +11,7 @@ export function stubSessionIndexMirror(): ISessionIndexMirror & {
     record: (summary) => {
       recorded.push(summary);
     },
+    generationPublished: () => {},
     pending: () => recorded,
     evict: async () => {},
     drain: async () => {},

@@ -14,6 +14,7 @@ import { GuardianReviewPermissionPolicyService } from "#/agent/permissionPolicy/
 import { ManagedRulePermissionPolicyService } from "#/agent/permissionPolicy/policies/managed-rule";
 import { SensitiveFileAccessAskPermissionPolicyService } from "#/agent/permissionPolicy/policies/sensitive-file-access-ask";
 import { SessionApprovalHistoryPermissionPolicyService } from "#/agent/permissionPolicy/policies/session-approval-history";
+import { UnrestrictedModeApprovePermissionPolicyService } from "#/agent/permissionPolicy/policies/unrestricted-mode-approve";
 import { UserConfiguredAllowPermissionPolicyService } from "#/agent/permissionPolicy/policies/user-configured-allow";
 import { UserConfiguredAskPermissionPolicyService } from "#/agent/permissionPolicy/policies/user-configured-ask";
 import { UserConfiguredDenyPermissionPolicyService } from "#/agent/permissionPolicy/policies/user-configured-deny";
@@ -42,6 +43,7 @@ export class AgentPermissionPolicyService extends Service implements IAgentPermi
       ...(bootstrap.args.nonInteractive
         ? []
         : [this.instantiation.createInstance(DangerousCommandAskPermissionPolicyService)]),
+      this.instantiation.createInstance(UnrestrictedModeApprovePermissionPolicyService),
       this.instantiation.createInstance(AutoModeApprovePermissionPolicyService),
       this.instantiation.createInstance(SessionApprovalHistoryPermissionPolicyService),
       this.instantiation.createInstance(UserConfiguredAskPermissionPolicyService),

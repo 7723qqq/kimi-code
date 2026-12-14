@@ -10,7 +10,7 @@ import {
   type CreatedWorktree,
   type WorktreeCreateEvent,
 } from '@moonshot-ai/kimi-code-sdk';
-import type { Component } from '@moonshot-ai/pi-tui';
+import type { Component, Focusable } from '@moonshot-ai/pi-tui';
 
 import { t } from '#/i18n';
 import {
@@ -71,6 +71,7 @@ function succeed(created = createdWorktree()) {
 
 function makeHost() {
   const transcript: Component[] = [];
+  let mounted: (Component & Focusable) | undefined;
   const host = {
     harness: {
       createWorktree: mock(succeed()),
@@ -84,18 +85,34 @@ function makeHost() {
       },
       ui: { requestRender: mock() },
     },
-    mountEditorReplacement: mock(),
-    restoreEditor: mock(),
+    mountEditorReplacement: mock((panel: Component & Focusable) => {
+      mounted = panel;
+    }),
+    restoreEditor: mock(() => {
+      mounted = undefined;
+    }),
     applyWorkLocation: mock(async () => {}),
     showError: mock(),
     exitWithError: mock(),
+    track: mock(),
   };
   const controller = new WorktreeCreationController(host as unknown as WorktreeCreationHost);
   const text = (): string =>
     stripVTControlCharacters(
       transcript.map((component) => component.render(120).join('\n')).join('\n'),
     );
-  return { host, controller, text };
+  const picker = async (title: string): Promise<Component & Focusable> => {
+    await waitForAssertion(() => {
+      expect(mounted).toBeDefined();
+    });
+    expect(stripVTControlCharacters(mounted!.render(80).join('\n'))).toContain(title);
+    return mounted!;
+  };
+  const choose = async (title: string, keys: readonly string[]): Promise<void> => {
+    const panel = await picker(title);
+    for (const key of keys) panel.handleInput?.(key);
+  };
+  return { host, controller, text, choose };
 }
 
 beforeEach(() => {
@@ -267,6 +284,59 @@ describe('WorktreeCreationController', () => {
     }
   });
 
+  it('shows the git error under the failed step and retries on Try again', async () => {
+    const { host, controller, text, choose } = makeHost();
+    host.harness.createWorktree.mockImplementationOnce(
+      async (_input: unknown, options: CreateOptions = {}) => {
+        emitUntil(options.onEvent, 'add');
+        throw new KimiError(
+          ErrorCodes.WORKTREE_GIT_FAILED,
+          'Could not create the worktree.\nfatal: disk full',
+          { details: { stderr: 'fatal: disk full\n', exitCode: 128 } },
+        );
+      },
+    );
+
+    const running = controller.run({ name: 'fix-login' });
+    await choose("Couldn't create the worktree", []);
+    expect(text()).toContain(
+      `✗ Couldn't create ~/.kimi-code/worktrees/wd_repo/fix-login\n    fatal: disk full`,
+    );
+    expect(controller.busy).toBe(true);
+    await choose("Couldn't create the worktree", ['\r']);
+    await running;
+
+    expect(host.harness.createWorktree).toHaveBeenCalledTimes(2);
+    expect(text()).toContain('✓ Entered worktree fix-login');
+    expect(host.track).toHaveBeenCalledWith('worktree_action_invoked', {
+      action: 'retry',
+      source: 'cli_prompt',
+    });
+  });
+
+  it('stays in the source directory when the failure prompt is dismissed', async () => {
+    const { host, controller, text, choose } = makeHost();
+    host.harness.createWorktree.mockImplementation(async (_input: unknown, options: CreateOptions = {}) => {
+      emitUntil(options.onEvent, 'all');
+      throw new KimiError(
+        ErrorCodes.WORKTREE_INCLUDE_FAILED,
+        'Copying files listed in .worktreeinclude failed: EACCES',
+      );
+    });
+
+    const running = controller.run({ name: 'fix-login' });
+    await choose("Couldn't create the worktree", ['\u001B']);
+    await running;
+
+    expect(host.applyWorkLocation).not.toHaveBeenCalled();
+    expect(text()).toContain("✗ Couldn't copy files from .worktreeinclude");
+    expect(controller.busy).toBe(false);
+    expect(host.track).toHaveBeenCalledWith('worktree_action_invoked', {
+      action: 'use_local',
+      source: 'cli_prompt',
+    });
+  });
+
   it('reports a cancelled creation and stays idle', async () => {
     const { host, controller, text } = makeHost();
     host.harness.createWorktree.mockImplementation(
@@ -295,5 +365,9 @@ describe('WorktreeCreationController', () => {
     );
     expect(host.applyWorkLocation).not.toHaveBeenCalled();
     expect(controller.busy).toBe(false);
+    expect(host.track).toHaveBeenCalledWith('worktree_action_invoked', {
+      action: 'cancel',
+      source: 'cli_prompt',
+    });
   });
 });

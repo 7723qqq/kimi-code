@@ -47,8 +47,12 @@ import {
 } from '#/llm-adapter/contract/tokens';
 import type { HostEnvironmentInfo } from '#/os/interface/hostEnvironment';
 import { IHostEnvironment } from '#/os/interface/hostEnvironment';
+import {
+  type HostFileHead,
+  type HostFileStat,
+  IHostFileSystem,
+} from '#/os/interface/hostFileSystem';
 import { isHostFsNotDirectory, isHostFsNotFound } from '#/os/interface/hostFsErrors';
-import { type HostFileHead, type HostFileStat, IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import { toInputJsonSchema } from '#/tool/input-schema';
@@ -72,6 +76,7 @@ import {
   DEFAULT_MAX_CHARS,
   DEFAULT_MAX_CHARS_LIMIT,
   IReadTool,
+  READ_TOOL_NAME,
   ReadInputSchema,
   TRANSCODE_MAX_BYTES,
   type ReadInput,
@@ -255,7 +260,7 @@ function notUtf8DecodableFileOutput(path: string): string {
 
 export class ReadTool implements IReadTool {
   declare readonly _serviceBrand: undefined;
-  readonly name = 'Read' as const;
+  readonly name = READ_TOOL_NAME;
   readonly sideEffect = ToolSideEffects.read;
   readonly repoMutation = RepoMutations.none;
   private forwardScan: ForwardScan | undefined;
@@ -316,14 +321,18 @@ export class ReadTool implements IReadTool {
     const planTarget = await this.planService?.resolveFile(args.path, 'read');
     if (planTarget !== undefined) return this.localArtifactExecution(args, planTarget, true);
     const artifactTarget = this.localOutputTarget(args.path);
-    if (artifactTarget !== undefined) return this.localArtifactExecution(args, artifactTarget, false);
+    if (artifactTarget !== undefined)
+      return this.localArtifactExecution(args, artifactTarget, false);
     const resolutionLease = await acquireOrWhenReady(this.environment, ['fs']);
     try {
       const inspected = resolutionLease.environment;
       const expectedGeneration = pinnedGeneration(inspected);
       const view = new EnvironmentWorkspaceView(inspected, {
         workDir: this.workspaceCtx.workDir,
-        additionalDirs: [...this.workspaceCtx.additionalDirs, ...this.skillCatalog.catalog.getSkillRoots()],
+        additionalDirs: [
+          ...this.workspaceCtx.additionalDirs,
+          ...this.skillCatalog.catalog.getSkillRoots(),
+        ],
       });
       const env = { _serviceBrand: undefined, ...view.host, ready: Promise.resolve() };
       const workspace = this.workspaceConfig(view);
@@ -347,13 +356,25 @@ export class ReadTool implements IReadTool {
         execute: async ({ signal }) => {
           const lease = await acquireOrWhenReady(this.environment, ['fs']);
           try {
-            if (expectedGeneration !== undefined && lease.environment.identity.generation !== expectedGeneration) {
-              return { isError: true, output: 'Environment changed before execution. Retry the tool call.' };
+            if (
+              expectedGeneration !== undefined &&
+              lease.environment.identity.generation !== expectedGeneration
+            ) {
+              return {
+                isError: true,
+                output: 'Environment changed before execution. Retry the tool call.',
+              };
             }
             try {
-              await assertRealPathWithinWorkspace(lease.environment.fs!, path, workspace, env.pathClass);
+              await assertRealPathWithinWorkspace(
+                lease.environment.fs!,
+                path,
+                workspace,
+                env.pathClass,
+              );
             } catch (error) {
-              if (error instanceof PathSecurityError) return { isError: true, output: error.message };
+              if (error instanceof PathSecurityError)
+                return { isError: true, output: error.message };
               throw error;
             }
             const eventLog = this.resultTruncation.isWireJournalPath(path);
@@ -380,34 +401,67 @@ export class ReadTool implements IReadTool {
   }
 
   private localOutputTarget(path: string): PlanFileTarget | undefined {
-    if (this.hostFs === undefined || this.hostEnvironment === undefined || path.includes('\0')) return undefined;
+    if (this.hostFs === undefined || this.hostEnvironment === undefined || path.includes('\0'))
+      return undefined;
     const environmentPath = this.hostEnvironment.pathClass === 'win32' ? win32Path : posixPath;
     if (!environmentPath.isAbsolute(path)) return undefined;
     const normalized = environmentPath.normalize(path);
-    const taskOutput = this.session !== undefined && this.agent !== undefined && (
-      isTaskOutputFilePath(normalized, environmentPath.join(this.session.sessionDir, 'agents', this.agent.agentId), environmentPath) ||
-      (this.agent.agentId === 'main' && isTaskOutputFilePath(normalized, this.session.sessionDir, environmentPath))
-    );
+    const taskOutput =
+      this.session !== undefined &&
+      this.agent !== undefined &&
+      (isTaskOutputFilePath(
+        normalized,
+        environmentPath.join(this.session.sessionDir, 'agents', this.agent.agentId),
+        environmentPath,
+      ) ||
+        (this.agent.agentId === 'main' &&
+          isTaskOutputFilePath(normalized, this.session.sessionDir, environmentPath)));
     if (!taskOutput && !this.resultTruncation.isSpillFilePath(normalized)) return undefined;
-    return { fs: this.hostFs, path: normalized, environmentPath: { ...environmentPath, separator: environmentPath.sep, delimiter: environmentPath.delimiter }, pathClass: this.hostEnvironment.pathClass };
+    return {
+      fs: this.hostFs,
+      path: normalized,
+      environmentPath: {
+        ...environmentPath,
+        separator: environmentPath.sep,
+        delimiter: environmentPath.delimiter,
+      },
+      pathClass: this.hostEnvironment.pathClass,
+    };
   }
 
-  private localArtifactExecution(args: ReadInput, target: PlanFileTarget, planFile: boolean): ToolExecution {
+  private localArtifactExecution(
+    args: ReadInput,
+    target: PlanFileTarget,
+    planFile: boolean,
+  ): ToolExecution {
     const { path } = target;
     return {
       accesses: ToolAccesses.readFile(path),
       description: `Reading ${args.path}`,
       display: { kind: 'file_io', operation: 'read', path },
       approvalRule: literalRulePattern(this.name, path),
-      matchesRule: (ruleArgs) => matchesPathRuleSubject(ruleArgs, path, {
-        cwd: target.environmentPath.dirname(path), pathClass: target.pathClass,
-      }),
+      matchesRule: (ruleArgs) =>
+        matchesPathRuleSubject(ruleArgs, path, {
+          cwd: target.environmentPath.dirname(path),
+          pathClass: target.pathClass,
+        }),
       execute: async () => {
         if (planFile && (await this.planService?.resolveFile(path, 'read'))?.path !== path) {
-          return { isError: true, output: 'The active plan changed before execution. Retry the tool call.' };
+          return {
+            isError: true,
+            output: 'The active plan changed before execution. Retry the tool call.',
+          };
         }
         return withFileMemory(
-          { ...await this.execution(environmentFileSource(target.fs, path), args, undefined, false), spillExempt: true as const },
+          {
+            ...(await this.execution(
+              environmentFileSource(target.fs, path),
+              args,
+              undefined,
+              false,
+            )),
+            spillExempt: true as const,
+          },
           args.path,
           this.gitMemory,
         );
@@ -737,11 +791,13 @@ export class ReadTool implements IReadTool {
           max_chars: maxChars,
         };
         notices.push(`Next Read: ${JSON.stringify(next)}`);
-        if (count > 0) {
-          notices.push(
-            'If the answer may be further on, continue with Next Read or find the section with Grep instead of answering from this page alone.',
-          );
-        }
+        notices.push(
+          page.fromTail
+            ? 'Next Read covers earlier lines omitted from this tail.'
+            : lineIncomplete
+              ? 'Join the next fragment to this line without a newline.'
+              : 'Use Next Read if you need the remaining lines.',
+        );
       }
       if (eventLog) {
         notices.push(

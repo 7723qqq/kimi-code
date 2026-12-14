@@ -1122,3 +1122,52 @@ describe('ApprovalRegion', () => {
     });
   });
 });
+
+describe('ApprovalRegion receipt', () => {
+  it('shows a one-line receipt without holding payload, focus, or blocking', () => {
+    const { region, surface } = makeRegion();
+    showPayload(region, payload());
+
+    region.showReceipt('Bash', true);
+
+    expect(region.data()).toBeUndefined();
+    expect(region.isEmpty()).toBe(false);
+    expect(region.measure(80)).toBe(1);
+    expect(region.autoFocus).toBe(false);
+    expect(region.blocking).toBe(false);
+    expect(region.wantsFocus()).toBe(false);
+    const text = strip(surface.render(80).join('\n'));
+    expect(text).toContain('Approved Bash');
+  });
+
+  it('renders the rejected receipt after a rejection', () => {
+    const { region, surface } = makeRegion();
+    region.showReceipt('ExitSpecMode', false);
+
+    const text = strip(surface.render(80).join('\n'));
+    expect(text).toContain('Rejected ExitSpecMode');
+  });
+
+  it('clears the receipt on clearReceipt and on clear', () => {
+    const { region } = makeRegion();
+    region.showReceipt('Bash', true);
+    region.clearReceipt();
+    expect(region.isEmpty()).toBe(true);
+    expect(region.autoFocus).toBe(true);
+
+    region.showReceipt('Bash', false);
+    region.clear();
+    expect(region.isEmpty()).toBe(true);
+  });
+
+  it('replaces the receipt when the next approval arrives', () => {
+    const { region, surface } = makeRegion();
+    region.showReceipt('Bash', true);
+    showPayload(region, payload());
+
+    expect(region.data()).not.toBeUndefined();
+    expect(region.autoFocus).toBe(true);
+    const text = strip(surface.render(80).join('\n'));
+    expect(text).not.toContain('Approved Bash');
+  });
+});

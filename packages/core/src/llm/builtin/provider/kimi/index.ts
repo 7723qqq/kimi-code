@@ -1,3 +1,4 @@
+import { openAIResponsesToolOutputRecovery } from '#/llm/builtin/protocol/openai-responses/index';
 import type { LlmEndpoint } from '@moonshot-ai/core/llm/request';
 import { createRequester } from '#/llm/requester';
 
@@ -35,6 +36,7 @@ export const kimiAnthropicRequester = createRequester().with({
 export const kimiResponsesRequester = createRequester().with({
   protocol: { base: kimiResponsesProtocol },
   endpoint: kimiEndpoint,
+  policy: { recoveries: [openAIResponsesToolOutputRecovery] },
 });
 
 export const kimiRequesters = {

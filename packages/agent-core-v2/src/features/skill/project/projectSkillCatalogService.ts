@@ -2,11 +2,15 @@ import { Disposable } from "#/_base/di/lifecycle";
 import { onUnexpectedError } from "#/_base/errors/unexpectedError";
 import { IConfigService } from "#/app/config/config";
 import { Emitter, type Event } from "#/_base/event";
+import type { ILogService } from "#/_base/log/log";
 import { IBuiltinSkillSource } from "#/features/skill/catalog/builtinSkillSource";
 import { InMemorySkillCatalog } from "#/features/skill/catalog/registry";
+import { SkillDisablePolicy } from "#/features/skill/catalog/skillDisablePolicy";
+import { realpathOrSelf } from "#/features/skill/catalog/skillRoots";
 import type { ISkillSource, SkillContribution } from "#/features/skill/catalog/skillSource";
 import type { SkillCatalog } from "#/features/skill/catalog/types";
 import { IUserFileSkillSource } from "#/features/skill/catalog/userFileSkillSource";
+import { IHostFileSystem } from "#/os/interface/hostFileSystem";
 import type { ISessionSkillCatalogData } from "#/features/skill/session/skillCatalogData";
 import { defineState } from "#/state/state";
 import { IProjectStateService } from "#/project/state/projectState";
@@ -15,7 +19,7 @@ import { IExtraFileSkillSource } from "./extraFileSkillSource";
 import { IPluginSkillSource } from "./pluginSkillSource";
 import { IProjectRootSkillSource } from "./rootFileSkillSource";
 import { IProjectSkillCatalog } from "./projectSkillCatalog";
-import { hiddenFromModelPatterns, isHiddenFromModel, SKILLS_SECTION, subSkillPatterns } from "#/features/skill/catalog/configSection";
+import { hiddenFromModelPatterns, isHiddenFromModel, SKILLS_SECTION, subSkillPatterns, type SkillsConfig } from "#/features/skill/catalog/configSection";
 
 export const workspaceSkillCatalogContributionsKey = defineState<
   Map<string, { readonly c: SkillContribution; readonly priority: number }>
@@ -31,6 +35,8 @@ export class WorkspaceSkillCatalogService extends Disposable implements IProject
   private readonly sources: readonly ISkillSource[];
   private readonly sourceLoadTails = new Map<ISkillSource, Promise<void>>();
   private readonly changedSources: ISkillSource[] = [];
+  private disablePolicy = new SkillDisablePolicy(undefined);
+  private policyRefreshTail: Promise<void> = Promise.resolve();
   readonly ready: Promise<void>;
   private readonly onDidChangeEmitter = this._register(new Emitter<string>());
   readonly onDidChange: Event<string> = this.onDidChangeEmitter.event;
@@ -44,11 +50,19 @@ export class WorkspaceSkillCatalogService extends Disposable implements IProject
     @IPluginSkillSource plugin: IPluginSkillSource,
     @IProjectStateService private readonly states: IProjectStateService,
     @IConfigService private readonly config: IConfigService,
+    @IHostFileSystem private readonly hostFs: IHostFileSystem,
+    private readonly log?: ILogService,
     managedPlugin?: ISkillSource,
   ) {
     super();
     this.states.contributeState(workspaceSkillCatalogContributionsKey);
     this.states.contributeState(workspaceSkillCatalogMergedKey);
+    this._register(
+      this.config.onDidSectionChange((event) => {
+        if (event.domain !== SKILLS_SECTION) return;
+        this.queuePolicyRefresh();
+      }),
+    );
     this.sources = [
       builtin,
       user,
@@ -106,12 +120,16 @@ export class WorkspaceSkillCatalogService extends Disposable implements IProject
 
   sessionData(): ISessionSkillCatalogData {
     const currentCatalog = (): SkillCatalog => this.merged;
+    const currentPolicy = (): SkillDisablePolicy => this.disablePolicy;
     return {
       _serviceBrand: undefined,
       ready: this.ready,
       onDidChange: this.onDidChange,
       get catalog() {
         return currentCatalog();
+      },
+      get disablePolicy() {
+        return currentPolicy();
       },
     };
   }
@@ -120,7 +138,37 @@ export class WorkspaceSkillCatalogService extends Disposable implements IProject
     for (const s of this.sources) {
       await this.loadSource(s);
     }
+    await this.refreshDisablePolicy();
     this.remerge();
+  }
+
+  private queuePolicyRefresh(): void {
+    void this.refreshDisablePolicy().then(
+      () => {
+        this.remerge();
+        this.onDidChangeEmitter.fire(SKILLS_SECTION);
+      },
+      (error: unknown) => {
+        this.log?.warn(`skills config refresh failed: ${String(error)}`);
+      },
+    );
+  }
+
+  private refreshDisablePolicy(): Promise<void> {
+    const run = this.policyRefreshTail.then(async () => {
+      const knownPaths: string[] = [];
+      for (const { c } of this.contributions.values()) {
+        for (const skill of c.skills) knownPaths.push(skill.path);
+        for (const skill of c.variants ?? []) knownPaths.push(skill.path);
+      }
+      this.disablePolicy = await SkillDisablePolicy.create(
+        this.config.get<SkillsConfig>(SKILLS_SECTION),
+        (path) => realpathOrSelf(this.hostFs, path),
+        knownPaths,
+      );
+    });
+    this.policyRefreshTail = run.catch(() => undefined);
+    return run;
   }
 
   private queueSourceChange(source: ISkillSource): void {
@@ -144,6 +192,7 @@ export class WorkspaceSkillCatalogService extends Disposable implements IProject
       }),
     );
     if (loaded.size === 0) return;
+    await this.refreshDisablePolicy();
     this.remerge();
     for (const source of changed) {
       if (loaded.has(source)) this.onDidChangeEmitter.fire(source.id);
@@ -158,16 +207,15 @@ export class WorkspaceSkillCatalogService extends Disposable implements IProject
 
   private loadSource(source: ISkillSource, fireChange = false): Promise<void> {
     const previous = this.sourceLoadTails.get(source) ?? Promise.resolve();
-    const current = previous
-      .catch(() => undefined)
-      .then(async () => {
-        const contribution = await source.load();
-        this.contributions.set(source.id, { c: contribution, priority: source.priority });
-        if (fireChange) {
-          this.remerge();
-          this.onDidChangeEmitter.fire(source.id);
-        }
-      });
+    const current = previous.catch(() => undefined).then(async () => {
+      const contribution = await source.load();
+      this.contributions.set(source.id, { c: contribution, priority: source.priority });
+      if (fireChange) {
+        await this.refreshDisablePolicy();
+        this.remerge();
+        this.onDidChangeEmitter.fire(source.id);
+      }
+    });
     this.sourceLoadTails.set(source, current);
     const clear = () => {
       if (this.sourceLoadTails.get(source) === current) {
@@ -179,19 +227,18 @@ export class WorkspaceSkillCatalogService extends Disposable implements IProject
   }
 
   private remerge(): void {
-    const m = new InMemorySkillCatalog();
+    const m = new InMemorySkillCatalog(this.disablePolicy);
     const hidden = hiddenFromModelPatterns(this.config);
     const bundled = subSkillPatterns(this.config);
     const apply = <T extends SkillContribution['skills'][number]>(skill: T): T =>
       bundledOf(visibilityOf(skill, hidden), bundled);
     const ordered = [...this.contributions.values()].toSorted((a, b) => a.priority - b.priority);
     for (const { c } of ordered) {
-      for (const skill of c.skills) {
-        m.register(apply(skill), { replace: true });
-      }
-      m.registerVariants((c.variants ?? c.skills).map(apply), { replace: true });
-      m.addRoots(c.scannedRoots ?? []);
-      m.recordSkipped(c.skipped ?? []);
+      m.applyContribution({
+        ...c,
+        skills: c.skills.map(apply),
+        variants: (c.variants ?? c.skills).map(apply),
+      });
     }
     this.merged = m;
   }

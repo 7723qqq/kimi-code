@@ -1,10 +1,11 @@
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 import { afterAll, describe, expect, test } from 'bun:test';
 
 import {
+  assertLedgerClosure,
   collectReleaseCoverage,
   ensureReleaseTags,
   listReleaseOnlyCommits,
@@ -29,22 +30,22 @@ import {
  */
 const fixture = mkdtempSync(join(tmpdir(), 'release-ledger-'));
 
-function git(args: readonly string[]): string {
-  const result = Bun.spawnSync(['git', ...args], { cwd: fixture, stdout: 'pipe', stderr: 'pipe' });
+function git(args: readonly string[], cwd = fixture): string {
+  const result = Bun.spawnSync(['git', ...args], { cwd, stdout: 'pipe', stderr: 'pipe' });
   if (result.exitCode !== 0) {
     throw new Error(`git ${args.join(' ')} failed: ${result.stderr.toString()}`);
   }
   return result.stdout.toString();
 }
 
-function commit(message: string, files: Readonly<Record<string, string>>): string {
+function commit(message: string, files: Readonly<Record<string, string>>, cwd = fixture): string {
   for (const [path, contents] of Object.entries(files)) {
-    mkdirSync(dirname(join(fixture, path)), { recursive: true });
-    writeFileSync(join(fixture, path), contents, 'utf8');
+    mkdirSync(dirname(join(cwd, path)), { recursive: true });
+    writeFileSync(join(cwd, path), contents, 'utf8');
   }
-  git(['add', '-A']);
-  git(['commit', '-qm', message]);
-  return git(['rev-parse', 'HEAD']).trim();
+  git(['add', '-A'], cwd);
+  git(['commit', '-qm', message], cwd);
+  return git(['rev-parse', 'HEAD'], cwd).trim();
 }
 
 let releaseFirst = '';
@@ -340,42 +341,38 @@ describe('a release row verdict and probe', () => {
     ).toThrow('partial requires --approved-by');
   });
 
-  test('a closed verdict needs the file-completeness answer and refuses an incomplete port', () => {
+  test('a verdict is written only after the current file evidence passes', () => {
     const rows = registry();
+    setLedgerProbe(rows, releaseFirst, 'grep:releaseOnlySymbol@src/release-only.ts', '2026-12-03');
+    const files = [{ status: 'A', path: 'src/release-only.ts' }];
+
+    expect(() =>
+      setLedgerVerdict(rows, releaseFirst, 'ported', {
+        evidence: 'the port',
+        checkClosure: (row) => assertLedgerClosure(row, () => files, new Set()),
+      }, '2026-12-03'),
+    ).toThrow('src/release-only.ts');
+    expect(rows[0]?.verdict).toBe('pending');
+
+    setLedgerVerdict(rows, releaseFirst, 'ported', {
+      evidence: 'the port',
+      checkClosure: (row) => assertLedgerClosure(row, () => files, new Set(['src/release-only.ts'])),
+    }, '2026-12-03');
+    expect(rows[0]?.verdict).toBe('ported');
+  });
+
+  test('a drift allowlist entry cannot close a port whose required file is missing today', () => {
+    const rows = registry();
+    const driftOnly = { ok: true, detail: 'allowlisted' };
     setLedgerProbe(rows, releaseFirst, 'grep:releaseOnlySymbol@src/release-only.ts', '2026-12-03');
 
     expect(() =>
-      setLedgerVerdict(rows, releaseFirst, 'ported', { evidence: 'the port' }, '2026-12-03'),
-    ).toThrow('ported requires the file-completeness result');
-
-    expect(() =>
-      setLedgerVerdict(
-        rows,
-        releaseFirst,
-        'equivalent',
-        {
-          evidence: 'the port',
-          completeness: {
-            ok: false,
-            detail: '1 of 2 files were never carried by this fork',
-            never: [{ status: 'A', path: 'tests/e2e/x.spec.ts' }],
-          },
-        },
-        '2026-12-03',
-      ),
-    ).toThrow('tests/e2e/x.spec.ts');
-
-    setLedgerVerdict(
-      rows,
-      releaseFirst,
-      'ported',
-      {
-        evidence: 'the port',
-        completeness: { ok: true, detail: '2 files, none never carried' },
-      },
-      '2026-12-03',
-    );
-    expect(rows[0]).toMatchObject({ verdict: 'ported' });
+      setLedgerVerdict(rows, releaseFirst, 'ported', {
+        evidence: 'claimed port',
+        completeness: driftOnly,
+      }, '2026-12-03'),
+    ).toThrow('current checkout evidence');
+    expect(rows[0]?.verdict).toBe('pending');
   });
 
   test('a verdict keeps its evidence, its approver and the tags column', () => {
@@ -463,7 +460,7 @@ describe('the release-ledger commands', () => {
     expect(ledgerRowKeys(row)).toEqual(RELEASE_LEDGER_COLUMNS);
   });
 
-  test('--release-set refuses to close a row as ported when file completeness cannot be answered', () => {
+  test('--release-set refuses to close a row as ported when the checkout cannot be read', () => {
     seed();
     runCli('--release-probe', releaseFirst, 'grep:releaseOnlySymbol@src/release-only.ts');
     const result = runCli(
@@ -475,7 +472,7 @@ describe('the release-ledger commands', () => {
     );
 
     expect(result.exitCode).toBe(1);
-    expect(result.stderr.toString()).toContain('no merge base with upstream/main');
+    expect(result.stderr.toString()).toContain('git ls-tree HEAD failed');
     expect(load()[0]).toMatchObject({ verdict: 'pending' });
   });
 
@@ -495,4 +492,65 @@ describe('the release-ledger commands', () => {
     expect(result.exitCode).toBe(1);
     expect(result.stderr.toString()).toContain('no ledger row matches');
   });
+
+  test('the write command and CI refuse an omitted module despite a green probe and an old waiver', () => {
+    const checkout = mkdtempSync(join(tmpdir(), 'closure-checkout-'));
+    try {
+      git(['clone', '-q', '--branch', 'main', fixture, checkout]);
+      git(['config', 'user.email', 'fixture@example.invalid'], checkout);
+      git(['config', 'user.name', 'fixture'], checkout);
+      git(['branch', 'upstream/main', upstreamSha], checkout);
+      cpSync(join(cliRoot, 'scripts'), join(checkout, 'scripts'), { recursive: true });
+      const run = (...args: string[]) => Bun.spawnSync(['bun', 'scripts/upstream-ledger.mjs', ...args], {
+        cwd: checkout,
+      });
+      const mainLedgerPath = '.upstream/ledger.tsv';
+      const releaseLedgerPath = '.upstream/release-ledger.tsv';
+      const columns = RELEASE_LEDGER_COLUMNS.slice(0, -1);
+      const pending = { ...mainRow(releaseFirst), probe: 'grep:fork@README.md' };
+      const serialized = (row: Record<string, string>) =>
+        `${columns.join('\t')}\n${columns.map((column) => row[column]).join('\t')}\n`;
+      const base = commit('seed ledgers and the previous waiver', {
+        [mainLedgerPath]: serialized(pending),
+        [releaseLedgerPath]: `${RELEASE_LEDGER_COLUMNS.join('\t')}\n`,
+        'tools/review/upstream-drift-allow.txt': 'src/release-only.ts\n',
+      }, checkout);
+
+      const verified = run('--verify');
+      expect(verified.exitCode).toBe(0);
+      expect(verified.stdout.toString()).toContain('verdict unchanged: pending');
+      expect(readFileSync(join(checkout, mainLedgerPath), 'utf8')).toBe(serialized(pending));
+      const set = run('--set', releaseFirst, 'ported', '--evidence', 'claims the whole port');
+      expect(set.exitCode).toBe(1);
+      expect(set.stderr.toString()).toContain('missing current checkout evidence for: src/release-only.ts');
+
+      commit('change the ledger without the implementation', {
+        [mainLedgerPath]: serialized({ ...pending, verdict: 'ported', evidence: 'claimed' }),
+      }, checkout);
+      const rejected = run('--check-closures', base);
+      expect(rejected.exitCode).toBe(1);
+      expect(rejected.stderr.toString()).toContain('src/release-only.ts');
+
+      const modulePath = 'src/release-only.ts';
+      const contents = 'export const releaseOnlySymbol = 1;\n';
+      mkdirSync(join(checkout, 'src'), { recursive: true });
+      writeFileSync(join(checkout, modulePath), contents, 'utf8');
+      git(['add', '-N', '--', modulePath], checkout);
+      const intentOnly = run('--set', releaseFirst, 'ported', '--evidence', 'intent to add is not carried');
+      expect(intentOnly.exitCode).toBe(1);
+      expect(intentOnly.stderr.toString()).toContain(modulePath);
+
+      git(['add', '--', modulePath], checkout);
+      const staged = run('--set', releaseFirst, 'ported', '--evidence', 'ready for the same commit');
+      expect(staged.exitCode).toBe(0);
+      expect(run('--check-closures', base).exitCode).toBe(1);
+
+      commit('carry the required module', { [modulePath]: contents }, checkout);
+      const checked = run('--check-closures', base);
+      expect(checked.exitCode).toBe(0);
+      expect(checked.stdout.toString()).toContain('1 new or changed closure verdicts, 0 failed');
+    } finally {
+      rmSync(checkout, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    }
+  }, 30_000);
 });

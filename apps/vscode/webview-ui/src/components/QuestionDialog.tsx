@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { t } from "@/i18n";
 import { useChatStore } from "@/stores";
 import { cn } from "@/lib/utils";
 
@@ -101,18 +102,18 @@ export function QuestionDialog() {
         {questions.length > 1 && (
           <div className="flex items-center justify-between text-[10px] text-muted-foreground">
             <span>
-              Question {questionIndex + 1} of {questions.length}
+              {t('questionDialog.progress', { current: questionIndex + 1, total: questions.length })}
             </span>
             {questionIndex > 0 && (
               <button onClick={handleBack} disabled={isSubmitting} className="cursor-pointer hover:text-foreground disabled:opacity-50">
-                Back
+                {t('common.back')}
               </button>
             )}
           </div>
         )}
         {question.header && <div className="text-[10px] text-muted-foreground uppercase tracking-wide">{question.header}</div>}
         <div className="text-xs font-semibold text-foreground">{question.question}</div>
-        {isMultiSelect && <div className="text-[10px] text-muted-foreground">Select all that apply</div>}
+        {isMultiSelect && <div className="text-[10px] text-muted-foreground">{t('questionDialog.selectAllThatApply')}</div>}
         <div className="space-y-1.5">
           {options.map((option, idx) => {
             const isChecked = selectedValues.includes(option.label);
@@ -175,7 +176,7 @@ export function QuestionDialog() {
                   if (e.key === "Escape") setShowCustom(false);
                 }}
                 disabled={isSubmitting}
-                placeholder="Enter your response…"
+                placeholder={t('questionDialog.customPlaceholder')}
                 className="flex-1 px-2 py-1 rounded-md text-xs border border-border bg-background outline-none focus:border-blue-500 disabled:opacity-50"
               />
               <button
@@ -185,7 +186,7 @@ export function QuestionDialog() {
                 disabled={isSubmitting || !customInput.trim()}
                 className="px-2 py-1 rounded-md text-xs bg-blue-500 text-white disabled:opacity-50 cursor-pointer"
               >
-                Send
+                {t('common.send')}
               </button>
             </div>
           ) : (
@@ -200,7 +201,7 @@ export function QuestionDialog() {
               )}
             >
               <span className={cn("mr-2", selectedIndex === customIndex ? "text-blue-200" : "text-muted-foreground")}>{customIndex}</span>
-              <span className="font-medium">Custom response…</span>
+              <span className="font-medium">{t('questionDialog.customResponse')}</span>
             </button>
           )}
           {!isMultiSelect && !isLastQuestion && currentAnswer !== undefined && (
@@ -211,7 +212,7 @@ export function QuestionDialog() {
               disabled={isSubmitting}
               className="w-full px-2 py-1 rounded-md text-xs bg-blue-500 text-white disabled:opacity-50 cursor-pointer"
             >
-              Next
+              {t('common.next')}
             </button>
           )}
           {isMultiSelect && (
@@ -222,7 +223,7 @@ export function QuestionDialog() {
               disabled={isSubmitting || selectedValues.length === 0}
               className="w-full px-2 py-1 rounded-md text-xs bg-blue-500 text-white disabled:opacity-50 cursor-pointer"
             >
-              {isLastQuestion ? "Submit" : "Next"}
+              {isLastQuestion ? t('questionDialog.submit') : t('common.next')}
             </button>
           )}
         </div>

@@ -69,6 +69,7 @@ function workspaceGitStub(git: IGitService): IProjectGitService {
     status: (pathFilter) => git.status(WORK_DIR, { pathFilter }),
     statusAt: (cwd, options) => git.status(cwd, options),
     pullRequestAt: (cwd) => git.pullRequest(cwd),
+    pullRequestLookupAt: (cwd) => git.pullRequestLookup(cwd),
     diff: (rel, abs) => git.diff(WORK_DIR, rel, abs),
     diffAt: (cwd, rel, abs) => git.diff(cwd, rel, abs),
   };
@@ -434,6 +435,7 @@ function defaultGitStub(): IGitService {
     }),
     diff: async () => ({ path: '', diff: '', truncated: false }),
     pullRequest: async () => null,
+    pullRequestLookup: async () => ({ pullRequest: null, status: 'none' as const }),
     findWorkTree: async () => null,
   };
 }
@@ -591,6 +593,7 @@ describe('WorkspaceFsService.gitStatus', () => {
       },
       diff: async () => ({ path: '', diff: '', truncated: false }),
       pullRequest: async () => null,
+    pullRequestLookup: async () => ({ pullRequest: null, status: 'none' as const }),
       findWorkTree: async () => null,
     };
     const fs = makeSession({}, emptyHandler, [], git);
@@ -611,6 +614,7 @@ describe('WorkspaceFsService.gitStatus', () => {
       },
       diff: async () => ({ path: '', diff: '', truncated: false }),
       pullRequest: async () => null,
+    pullRequestLookup: async () => ({ pullRequest: null, status: 'none' as const }),
       findWorkTree: async () => null,
     };
     const fs = makeSession({}, emptyHandler, [], git);
@@ -640,6 +644,7 @@ describe('WorkspaceFsService.gitStatus', () => {
       },
       diff: async () => ({ path: '', diff: '', truncated: false }),
       pullRequest: async () => null,
+    pullRequestLookup: async () => ({ pullRequest: null, status: 'none' as const }),
       findWorkTree: async () => null,
     };
     const fs = makeSession({ '/extra/placeholder': '' }, emptyHandler, [], git, [], undefined, {}, [
@@ -764,6 +769,7 @@ describe('WorkspaceFsService.gitStatus', () => {
       },
       diff: async () => ({ path: '', diff: '', truncated: false }),
       pullRequest: async () => null,
+    pullRequestLookup: async () => ({ pullRequest: null, status: 'none' as const }),
       findWorkTree: async () => null,
     };
     const fs = makeSession({ '/placeholder': '' }, emptyHandler, [], git, [], undefined, {}, ['/']);
@@ -806,6 +812,15 @@ describe('WorkspaceFsService git batches', () => {
         return cwd === '/a'
           ? { number: 7, state: 'open', url: 'https://example.com/pull/7' }
           : null;
+      },
+      pullRequestLookup: async (cwd) => {
+        if (cwd === '/b') throw new Error2(ErrorCodes.FS_GIT_UNAVAILABLE, 'not a repo');
+        return cwd === '/a'
+          ? {
+              pullRequest: { number: 7, state: 'open' as const, url: 'https://example.com/pull/7' },
+              status: 'found' as const,
+            }
+          : { pullRequest: null, status: 'none' as const };
       },
       diff: async () => ({ path: '', diff: '', truncated: false }),
       findWorkTree: async () => null,
@@ -866,6 +881,7 @@ describe('WorkspaceFsService git batches', () => {
         };
       },
       pullRequest: async () => null,
+    pullRequestLookup: async () => ({ pullRequest: null, status: 'none' as const }),
       diff: async () => ({ path: '', diff: '', truncated: false }),
       findWorkTree: async () => null,
     };
@@ -948,6 +964,7 @@ describe('WorkspaceFsService.diff', () => {
         return { path: rel, diff: '-old\n+new\n', truncated: false };
       },
       pullRequest: async () => null,
+    pullRequestLookup: async () => ({ pullRequest: null, status: 'none' as const }),
       findWorkTree: async () => null,
     };
     const fs = makeSession({ 'src/a.ts': 'content' }, emptyHandler, [], git);

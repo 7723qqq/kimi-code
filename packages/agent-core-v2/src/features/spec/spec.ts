@@ -84,7 +84,7 @@ export interface IAgentSpecService {
   resume(): Promise<void>;
   discard(): Promise<void>;
   cancel(id?: string): void;
-  exit(id?: string): void;
+  exit(id?: string): Promise<void>;
   clear(): Promise<void>;
   assertContractIntact(): Promise<boolean>;
   recordRevision(data?: SpecData): Promise<void>;
@@ -92,6 +92,7 @@ export interface IAgentSpecService {
   recordVerification(input: SpecVerificationInput): Promise<void>;
   status(): Promise<SpecData | null>;
   activeSpecDir(): string | null;
+  draftReviewUserRequestStart?(): number | undefined;
 }
 
 export const IAgentSpecService: ServiceIdentifier<IAgentSpecService> =

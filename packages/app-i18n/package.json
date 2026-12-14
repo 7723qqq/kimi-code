@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./app": "./src/app.ts",
     "./browser": "./src/browser.ts",
     "./constants": "./src/constants.ts"
   },

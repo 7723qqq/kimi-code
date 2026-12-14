@@ -7,6 +7,7 @@ import { SYSTEM_CLOCK, type Clock, type TimerHandle } from '../../../lib/clock';
 import { ErrorCode } from '../../../protocol/error-codes';
 import { subscribeMessageSchema, unsubscribeMessageSchema } from '../../../protocol/ws-control';
 import { mapError } from '../../errors';
+import { HOST_BRIDGE_REMOTE_ADDRESS } from '../../jsonlRpcStream';
 import type { IConnectionRegistry } from '../connectionRegistry';
 import { buildPing, buildResponse } from './protocol';
 import {
@@ -79,6 +80,7 @@ export class WsConnectionV1 implements BroadcastTarget {
   readonly connectedAt: string;
   readonly remoteAddress: string | null;
   readonly userAgent: string | null;
+  readonly viaHostBridge: boolean;
 
   private readonly socket: WebSocket;
   private readonly broadcaster: SessionEventBroadcaster;
@@ -112,6 +114,7 @@ export class WsConnectionV1 implements BroadcastTarget {
     this.id = `conn_${ulid()}`;
     this.connectedAt = new Date(this.clock.now()).toISOString();
     this.remoteAddress = opts.remoteAddress;
+    this.viaHostBridge = opts.remoteAddress === HOST_BRIDGE_REMOTE_ADDRESS;
     this.userAgent = opts.userAgent;
     this.socket = opts.socket;
     this.broadcaster = opts.broadcaster;

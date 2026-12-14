@@ -27,7 +27,9 @@ class ThinkingTagParser {
       return [part];
     if (
       part.type !== 'text' ||
-      Object.values(part.meta ?? {}).some((value) => value !== undefined)
+      Object.entries(part.meta ?? {}).some(
+        ([key, value]) => value !== undefined && key !== 'itemId' && key !== 'phase',
+      )
     ) {
       return [...this.finish(), part];
     }

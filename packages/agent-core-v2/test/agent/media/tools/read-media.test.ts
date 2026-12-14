@@ -328,6 +328,8 @@ describe('Read tool media reads', () => {
       }).success,
     ).toBe(true);
     expect(tool.description).toContain('region');
+    expect(tool.description).toContain('pdf_in');
+    expect(tool.description).not.toContain('ReadMediaFile');
 
     const execution = await tool.resolveExecution({ path: '/workspace/sample.png' });
     if (!('accesses' in execution)) {
@@ -560,6 +562,20 @@ describe('Read tool media reads', () => {
     expect(systemText).toContain('offset');
   });
 
+  it('maps a downsampled crop back to original pixels before adding the offset', async () => {
+    const big = Buffer.from(
+      await new Jimp({ width: 2220, height: 1110, color: 0x3366ccff }).getBuffer('image/png'),
+    );
+    const result = await execute(makeTool({ '/workspace/big.png': { data: big } }), {
+      path: '/workspace/big.png',
+      region: { x: 20, y: 10, width: 2200, height: 1100 },
+    });
+    const text = noteText(result);
+    expect(text).toContain('downsampled to 2000x1000');
+    expect(text).toContain('x = 20 + u * 2200/2000');
+    expect(text).toContain('y = 10 + v * 1100/1000');
+  });
+
   it('rejects a region outside the image with the original size in the error', async () => {
     const big = Buffer.from(
       await new Jimp({ width: 2100, height: 2100, color: 0x3366ccff }).getBuffer('image/png'),
@@ -588,7 +604,31 @@ describe('Read tool media reads', () => {
     expect(noteText(result)).toMatch(/native resolution/);
   });
 
-  it('returns the existing full_resolution limit error before loading an over-budget image', async () => {
+  it('serves full_resolution above the read byte budget without compressing it', async () => {
+    const data = Buffer.concat([pngBuffer(), Buffer.alloc(1024 * 1024, 1)]);
+    const fs = createTestFs({ '/workspace/screenshot.png': { data } });
+    const tool = makeReadTool(fs, mediaContext(capabilities()));
+    const result = await execute(tool, { path: '/workspace/screenshot.png', full_resolution: true });
+
+    const parts = outputParts(result);
+    const url = (parts[1] as { imageUrl: { url: string } }).imageUrl.url;
+    expect(Buffer.from(url.slice('data:image/png;base64,'.length), 'base64').equals(data)).toBe(true);
+    expect(noteText(result)).toMatch(/native resolution/);
+  });
+
+  it('serves full_resolution up to a read byte budget configured above the per-image limit', async () => {
+    setConfiguredReadImageByteBudget(8 * 1024 * 1024);
+    const data = Buffer.concat([pngBuffer(), Buffer.alloc(4 * 1024 * 1024, 1)]);
+    const fs = createTestFs({ '/workspace/huge.png': { data } });
+    const tool = makeReadTool(fs, mediaContext(capabilities()));
+    const result = await execute(tool, { path: '/workspace/huge.png', full_resolution: true });
+
+    const parts = outputParts(result);
+    const url = (parts[1] as { imageUrl: { url: string } }).imageUrl.url;
+    expect(Buffer.from(url.slice('data:image/png;base64,'.length), 'base64').equals(data)).toBe(true);
+  });
+
+  it('returns the per-image full_resolution limit error before loading an over-budget image', async () => {
     const data = Buffer.concat([pngBuffer(), Buffer.alloc(4 * 1024 * 1024, 1)]);
     const fs = createTestFs({ '/workspace/huge.png': { data } });
     const tool = makeReadTool(fs, mediaContext(capabilities()));
@@ -757,6 +797,7 @@ describe('Read tool media reads', () => {
     );
     expect(parts[2]).toEqual({ type: 'text', text: '</document>' });
     expect(noteText(result)).toContain('document');
+    expect(noteText(result)).not.toContain('generate or edit images');
   });
 
   it('errors when reading a PDF without pdf input capability', async () => {

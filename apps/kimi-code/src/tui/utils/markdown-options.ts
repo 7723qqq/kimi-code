@@ -22,6 +22,22 @@ export function getMarkdownMermaidMode(): MermaidRenderMode {
   return mermaidMode;
 }
 
+export type ToolResultMarkdownMode = 'markdown' | 'plain';
+
+let toolResultMarkdownMode: ToolResultMarkdownMode = 'markdown';
+
+export function setToolResultMarkdownMode(mode: ToolResultMarkdownMode): void {
+  toolResultMarkdownMode = mode;
+}
+
+export function getToolResultMarkdownMode(): ToolResultMarkdownMode {
+  return toolResultMarkdownMode;
+}
+
+export function shouldRenderToolResultsAsMarkdown(): boolean {
+  return toolResultMarkdownMode === 'markdown';
+}
+
 let altScreenActive = false;
 
 export function setMarkdownAltScreenActive(active: boolean): void {

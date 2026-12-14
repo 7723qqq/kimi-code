@@ -3,6 +3,7 @@ import { getMainWindow, showMainWindow, applyWindowVibrancy, markQuitting, markR
 import { asTrayAttention, setTrayAttention, setTrayLocale } from '../../shell/tray';
 import { setContextMenuLocale, showSelectionContextMenu } from '../../shell/context-menu';
 import { resolveQuitConfirmResponse, setQuitConfirmLocale, shouldBlockQuit } from '../../app/quit-confirm';
+import { relaunchDesktop } from '../../app/relaunch';
 import { asJumpListWorkspaces, setJumpListLocale, updateJumpList } from '../../shell/jump-list';
 import { popupWindowsMenu, setMenuLocale, setMenuShortcuts, setMenuSuspended, setTerminalMenuFocus, onTerminalMenuFocus } from '../../shell/menu';
 import { setGlobalShortcutForAction, setGlobalShortcutSuspended, setGlobalShortcutTerminalFocus } from '../../shell/shortcuts';
@@ -174,7 +175,7 @@ export function registerWindowShellIpc(): void {
     trackDesktopEvent('native_ipc_used', { channel: 'linux-native-titlebar' });
     setImmediate(() => {
       markQuitting();
-      app.relaunch();
+      relaunchDesktop();
       app.quit();
     });
     return { status: 'relaunching' };

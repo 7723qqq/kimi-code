@@ -1,10 +1,14 @@
 import { Service } from '#/_base/di/service';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
-import type { ContextMessage } from '#/agent/contextMemory/types';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentPlanService } from '#/features/plan/plan';
 import type { PlanFilePath } from '#/features/plan/plan';
+import {
+  resolveReminderCadence,
+  type ReminderCadenceDisclosure,
+} from '#/features/reminder/reminderCadence';
 import type { IAgentReminderService } from '#/features/reminder/reminderService';
+import type { ContextInjectionResult } from '#/features/reminder/types';
 import { defineState } from '#/state/state';
 
 import PLAN_MODE_EXIT_REMINDER from './plan-mode-exit-reminder.md?raw';
@@ -19,6 +23,10 @@ const PLAN_MODE_DEDUP_MIN_TURNS = 2;
 const PLAN_MODE_FULL_REFRESH_TURNS = 5;
 const PLAN_MODE_INJECTION_VARIANT = 'plan_mode';
 
+interface PlanModeReminderDisclosure extends ReminderCadenceDisclosure {
+  readonly kind: typeof PLAN_MODE_INJECTION_VARIANT;
+}
+
 export const planWasActiveKey = defineState<boolean>('plan.wasActive', () => false);
 
 export class PlanModeInjection extends Service {
@@ -32,52 +40,53 @@ export class PlanModeInjection extends Service {
     this.states.contributeState(planWasActiveKey);
 
     this._register(
-      injector.register(PLAN_MODE_INJECTION_VARIANT, async ({ lastInjectedAt: injectedAt }) => {
-        const data = await this.plan.status();
-        if (data === null) {
-          if (!this.states.get(planWasActiveKey)) return undefined;
-          this.states.set(planWasActiveKey, false);
-          return PLAN_MODE_EXIT_REMINDER;
-        }
-        const planFilePath = data.path;
-        if (!this.states.get(planWasActiveKey)) {
-          this.states.set(planWasActiveKey, true);
-          if (data.content.trim().length > 0) {
-            return reentryReminder(planFilePath);
+      injector.register<PlanModeReminderDisclosure>(
+        PLAN_MODE_INJECTION_VARIANT,
+        async ({ lastInjectedAt, lastDisclosure }) => {
+          const data = await this.plan.status();
+          if (data === null) {
+            if (!this.states.get(planWasActiveKey)) return undefined;
+            this.states.set(planWasActiveKey, false);
+            return PLAN_MODE_EXIT_REMINDER;
           }
-          return fullReminder(planFilePath);
-        }
-        const variant = planModeReminderVariant(injectedAt, this.context.get());
-        if (variant === 'full') return fullReminder(planFilePath);
-        if (variant === 'sparse') return sparseReminder(planFilePath);
-        return undefined;
-      }),
+          const planFilePath = data.path;
+          if (!this.states.get(planWasActiveKey)) {
+            this.states.set(planWasActiveKey, true);
+            const body =
+              data.content.trim().length > 0
+                ? reentryReminder(planFilePath)
+                : fullReminder(planFilePath);
+            return reminderResult(body, 0);
+          }
+          const cadence = resolveReminderCadence({
+            lastInjectedAt,
+            history: this.context.get(),
+            turnsSinceFull: lastDisclosure?.turnsSinceFull ?? 0,
+            sparseAfterTurns: PLAN_MODE_DEDUP_MIN_TURNS,
+            fullAfterTurns: PLAN_MODE_FULL_REFRESH_TURNS,
+            refreshOnUserMessage: 'any',
+          });
+          if (cadence.variant === 'full') {
+            return reminderResult(fullReminder(planFilePath), 0);
+          }
+          if (cadence.variant === 'sparse') {
+            return reminderResult(sparseReminder(planFilePath), cadence.turnsSinceFull);
+          }
+          return undefined;
+        },
+      ),
     );
   }
 }
 
-type PlanModeReminderVariant = 'full' | 'sparse';
-
-function planModeReminderVariant(
-  injectedAt: number | null,
-  history: readonly ContextMessage[],
-): PlanModeReminderVariant | null {
-  if (injectedAt === null) return 'full';
-  let assistantTurnsSince = 0;
-  for (let i = injectedAt + 1; i < history.length; i++) {
-    const message = history[i];
-    if (message === undefined) continue;
-    if (message.role === 'assistant') {
-      assistantTurnsSince += 1;
-      continue;
-    }
-    if (message.role === 'user' && message.origin?.kind !== 'injection') {
-      return 'full';
-    }
-  }
-  if (assistantTurnsSince >= PLAN_MODE_FULL_REFRESH_TURNS) return 'full';
-  if (assistantTurnsSince >= PLAN_MODE_DEDUP_MIN_TURNS) return 'sparse';
-  return null;
+function reminderResult(
+  body: string,
+  turnsSinceFull: number,
+): ContextInjectionResult<PlanModeReminderDisclosure> {
+  return {
+    content: body,
+    disclosure: { kind: PLAN_MODE_INJECTION_VARIANT, turnsSinceFull },
+  };
 }
 
 function withPlanFileFooter(body: string, planFilePath: PlanFilePath): string {

@@ -35,6 +35,7 @@ import {
   resolveLoggingConfig,
   type Scope,
   type ScopeSeed,
+  type ClientKind,
   sessionMediaOriginalsDir,
 } from '@moonshot-ai/agent-core-v2';
 import type { Klient } from '@moonshot-ai/klient';
@@ -50,6 +51,8 @@ import './acp-terminal';
 import { log } from './log';
 import { DEFAULT_MODE_ID } from './modes';
 import { AcpServer, type AcpServerOptions, createAcpAgentApp } from './server';
+
+const ACP_CLIENT_KIND = 'acp' satisfies ClientKind;
 
 export interface RunAcpServerOptions extends Omit<AcpServerOptions, 'resolveSessionMode'> {
   readonly homeDir?: string;
@@ -119,6 +122,9 @@ export async function runAcpServerWithStream(
         version: opts.agentInfo?.version ?? '0.0.0',
         platform: 'kimi_code_cli',
       },
+      args: {
+        clientKind: ACP_CLIENT_KIND,
+      },
     },
     [...logSeed(logging), ...(opts.extraSeeds ?? [])],
   );
@@ -157,7 +163,9 @@ export async function runAcpServerWithStream(
       const states = main.accessor.get(IAgentStateService);
       if (states.has(planKey) && states.get(planKey).active) return 'plan';
       const permission = main.accessor.get(IAgentPermissionModeService).mode;
-      return permission === 'manual' ? DEFAULT_MODE_ID : permission;
+      if (permission === 'manual') return DEFAULT_MODE_ID;
+      if (permission === 'unrestricted') return 'auto';
+      return permission;
     },
     // Prompt-image compression persists originals into the session's own
     // media-originals dir (same resolution as kap-server's prompt route):

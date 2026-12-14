@@ -307,7 +307,7 @@ describe('SessionEventWiring status snapshot fold', () => {
     });
   });
 
-  it('does not lend the default model context window to a removed subagent model', () => {
+  it('falls back to the default model context window when a subagent model was removed from config', () => {
     const sub = new FakeAgentHandle('agent-1');
     sub.set(ISessionTokenCountingService, { statusSize: () => 10 });
     sub.set(IAgentProfileService, {
@@ -331,10 +331,10 @@ describe('SessionEventWiring status snapshot fold', () => {
       sessionId: 's1',
       agentId: 'agent-1',
       contextTokens: 10,
+      maxContextTokens: 64_000,
+      contextUsage: 10 / 64_000,
       model: 'removed',
     });
-    const event = events[0] as unknown as Record<string, unknown>;
-    expect(event['maxContextTokens']).toBeUndefined();
-    expect(event['contextUsage']).toBeUndefined();
   });
+
 });

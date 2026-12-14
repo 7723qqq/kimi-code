@@ -6,6 +6,8 @@ export interface LlmConnection {
   readonly defaultHeaders?: Record<string, string>;
   readonly betaApi?: boolean;
   readonly vertexai?: boolean;
+  readonly vertexProject?: string;
+  readonly vertexLocation?: string;
 }
 
 export interface LlmModel extends LlmConnection {

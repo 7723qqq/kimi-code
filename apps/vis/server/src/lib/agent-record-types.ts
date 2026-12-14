@@ -22,7 +22,7 @@ export type {
 } from '@moonshot-ai/agent-core-v2';
 export type { SubagentTaskInfo as AgentBackgroundTaskInfo } from '@moonshot-ai/agent-core-v2';
 export type { ProcessTaskInfo as ProcessBackgroundTaskInfo } from '@moonshot-ai/agent-core-v2/agent/tools/os/bash/process-task';
-export type { QuestionTaskInfo as QuestionBackgroundTaskInfo } from '@moonshot-ai/agent-core-v2/agent/tools/ask-user-question/question-background-task';
+export type { QuestionTaskInfo as QuestionBackgroundTaskInfo } from '@moonshot-ai/agent-core-v2/features/interaction/tools/ask-user-question/question-background-task';
 
 import type {
   AgentTaskInfo as BackgroundTaskInfo,
@@ -97,7 +97,7 @@ import type {
 import type {
   ToolSelectInitialized,
   ToolSelectToolsChanged,
-} from '@moonshot-ai/agent-core-v2/agent/toolSelect/toolSelectOps';
+} from '@moonshot-ai/agent-core-v2/features/toolSelect/toolSelectOps';
 import type { EnvironmentSetBinding } from '@moonshot-ai/agent-core-v2/agent/environmentBinding/environmentBindingOps';
 import type { TurnCancel, TurnEnded, TurnPrompt, TurnSteer } from '@moonshot-ai/agent-core-v2/contract';
 import type { TurnStepInterrupted, TurnStepRetrying } from '@moonshot-ai/agent-core-v2/contract';

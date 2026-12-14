@@ -42,9 +42,11 @@ function QueueItem({
     <div className="group flex items-start px-2.5 py-0.5 hover:bg-muted/50 transition-colors">
       <div className="flex-1 min-w-0">
         <p className="text-xs line-clamp-2 text-foreground">
-          {text || (hasMedia ? '(media)' : '')}
+          {text || (hasMedia ? t('queuedMessages.mediaOnly') : '')}
         </p>
-        {hasMedia && text && <span className="text-[10px] text-muted-foreground">+ media</span>}
+        {hasMedia && text && (
+          <span className="text-[10px] text-muted-foreground">{t('queuedMessages.mediaSuffix')}</span>
+        )}
       </div>
       <div className="flex items-center gap-0.5 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
         {isStreaming && (

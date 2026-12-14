@@ -11,7 +11,7 @@ import { parseReferenceMatrix } from '#/features/spec/specReferenceMatrix';
 import { parseScopeMatrix } from '#/features/spec/specScopeMatrix';
 import { runSpecTestBaseline } from '#/features/spec/specTestBaseline';
 
-const FIXTURES = resolve(process.cwd(), '../../specs/_fixtures');
+const FIXTURES = resolve(import.meta.dir, '../../../../../specs/_fixtures');
 const good = (name: string): string => readFileSync(resolve(FIXTURES, 'ledger-v1', name), 'utf8');
 const bad = (name: string): string => readFileSync(resolve(FIXTURES, 'ledger-v1-bad', name), 'utf8');
 

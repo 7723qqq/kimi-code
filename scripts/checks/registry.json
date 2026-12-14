@@ -41,6 +41,11 @@
       "why": "CI is the only place where lint blocks a merge; local runs and git hooks can be skipped."
     },
     {
+      "run": "bun scripts/upstream-ledger.mjs --check-closures \"$LEDGER_BASE\" --fetch-missing",
+      "in": ".github/workflows/ci.yml#jobs.lint",
+      "why": "New upstream closure verdicts must account for the files in the exact upstream commit; an old global exception is not closure evidence."
+    },
+    {
       "run": "bun scripts/checks/anti-shell.mjs --changed origin/main",
       "in": ".github/workflows/ci.yml#jobs.lint",
       "why": "CI runs the anti-shell check over the lines a pull request adds, where lint-staged can be skipped."

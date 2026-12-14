@@ -1,9 +1,12 @@
-import { Container, Text, Spacer } from '@moonshot-ai/pi-tui';
+import { Container, Text, Spacer, type Component } from '@moonshot-ai/pi-tui';
 import type { TUI } from '@moonshot-ai/pi-tui';
 
 import { t } from '#/i18n';
+import { Markdown } from '#/tui/components/markdown/markdown';
 import { STATUS_BULLET } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
+import { createMarkdownTheme } from '#/tui/theme/pi-tui-theme';
+import { createMarkdownOptions, shouldRenderToolResultsAsMarkdown } from '#/tui/utils/markdown-options';
 
 const BLINK_INTERVAL = 500;
 
@@ -20,7 +23,7 @@ export class CompactionComponent extends Container {
   private tokensBefore: number | undefined;
   private tokensAfter: number | undefined;
   private summary: string | undefined;
-  private summaryText: Text | undefined;
+  private summaryText: Component | undefined;
   private expanded = false;
 
   constructor(ui?: TUI, instruction?: string, tip?: string) {
@@ -117,11 +120,22 @@ export class CompactionComponent extends Container {
     if (this.summaryText !== undefined || this.summary === undefined || this.summary.length === 0) {
       return;
     }
-    const indentedSummary = this.summary
-      .split('\n')
-      .map((line) => `  ${line}`)
-      .join('\n');
-    this.summaryText = new Text(currentTheme.dim(indentedSummary), 0, 0);
+    if (shouldRenderToolResultsAsMarkdown()) {
+      this.summaryText = new Markdown(
+        this.summary,
+        2,
+        0,
+        createMarkdownTheme(),
+        undefined,
+        createMarkdownOptions(),
+      );
+    } else {
+      const indentedSummary = this.summary
+        .split('\n')
+        .map((line) => `  ${line}`)
+        .join('\n');
+      this.summaryText = new Text(currentTheme.dim(indentedSummary), 0, 0);
+    }
     this.addChild(this.summaryText);
   }
 

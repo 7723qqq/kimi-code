@@ -34,8 +34,6 @@ import { CLI_SHUTDOWN_TIMEOUT_MS, CLI_UI_MODE, PROCESS_NAME } from '../constant/
 import { installMinidbTextBuildWorker } from '../native/minidb-worker';
 import type { MinidbTextBuildWorkerInstallStatus } from '../native/minidb-worker';
 import { cleanupStaleNativeCacheForCurrent } from '../native/native-assets';
-import { installKapSearchWorker } from '../native/search-worker';
-import type { KapSearchWorkerInstallStatus } from '../native/search-worker';
 import { nativeAssetSmokeRequested } from '../native/smoke-gate';
 import { startupTrace } from '../utils/startup-trace';
 
@@ -216,7 +214,7 @@ export function main(): void {
  *  startup notice says which index is degraded instead of only logging it. */
 export interface WorkerInstallDescriptor {
   readonly label: string;
-  readonly status: MinidbTextBuildWorkerInstallStatus | KapSearchWorkerInstallStatus;
+  readonly status: MinidbTextBuildWorkerInstallStatus;
 }
 
 /**
@@ -263,23 +261,10 @@ function ensureNativeWorkersInstalled(): readonly string[] {
         ? `minidb-worker:failed code=${workerInstall.errorCode} sha256=${workerInstall.assetSha256 ?? 'unknown'}`
         : `minidb-worker:${workerInstall.status}`,
   );
-  // Same pattern for the global-search worker: extracted from the embedded assets so
-  // the search index runs off the main thread; a failure leaves the search
-  // surface degraded ([database] search = false restores the inline host).
-  const searchWorkerInstall = installKapSearchWorker();
-  startupTrace(
-    searchWorkerInstall.status === 'installed'
-      ? `search-worker:installed basename=${searchWorkerInstall.basename} sha256=${searchWorkerInstall.assetSha256}`
-      : searchWorkerInstall.status === 'failed'
-        ? `search-worker:failed code=${searchWorkerInstall.errorCode} sha256=${searchWorkerInstall.assetSha256 ?? 'unknown'}`
-        : `search-worker:${searchWorkerInstall.status}`,
-  );
-
   // Degraded workers are reported through the TUI startup notice; the tracer
   // lines above stay as the debug-only record.
   cachedWorkerWarnings = workerInstallWarnings([
     { label: 'minidb-text-build', status: workerInstall },
-    { label: 'kap-search', status: searchWorkerInstall },
   ]);
 
   // Start the background cleanup of stale native cache. Fire-and-forget; must not block startup or throw.

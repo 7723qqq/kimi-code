@@ -56,7 +56,7 @@ packages/acp-server/src/session.ts  1
 packages/acp-server/src/start.ts  1
 # Best-effort upload-error logging: the text feedback already exists server-side,
 # so failing to append to the log file must not fail the submission.
-packages/agent-core-v2/src/app/auth/feedbackService.ts  1
+packages/agent-core-v2/src/features/feedback/feedbackService.ts  1
 packages/agent-core-v2/src/_base/lifecycle/keyedResource.ts  1
 packages/agent-core-v2/src/_base/log/fileLog.ts  2
 packages/agent-core-v2/src/_base/log/formatter.ts  1
@@ -76,24 +76,24 @@ packages/agent-core-v2/src/agent/tools/agent/agentTool.ts  1
 packages/agent-core-v2/src/agent/tools/os/bash/process-task.ts  3
 packages/agent-core-v2/src/agent/tools/os/glob/globTool.ts  2
 packages/agent-core-v2/src/agent/tools/os/grep/grepTool.ts  3
-packages/agent-core-v2/src/agent/usage/cacheProbeService.ts  1
-packages/agent-core-v2/src/app/auth/webSearch/engines/bing/parser.ts  1
-packages/agent-core-v2/src/app/auth/webSearch/engines/duckduckgo/parser.ts  1
+packages/agent-core-v2/src/features/usage/agent/cacheProbeService.ts  1
+packages/agent-core-v2/src/features/web/app/webSearch/engines/bing/parser.ts  1
+packages/agent-core-v2/src/features/web/app/webSearch/engines/duckduckgo/parser.ts  1
 packages/agent-core-v2/src/app/mcpConfig/oauthStore.ts  2
 # The realpath retry is best effort; the not-a-directory error below it is the answer.
 packages/agent-core-v2/src/app/project/projectService.ts  1
-packages/agent-core-v2/src/app/sessionExport/sessionExportService.ts  1
+packages/agent-core-v2/src/features/sessionExport/sessionExportService.ts  1
 packages/agent-core-v2/src/app/sessionManager/sessionManagerService.ts  1
 packages/agent-core-v2/src/app/telemetry/coreVersion.ts  1
-packages/agent-core-v2/src/app/web/providers/local-fetch-url.ts  1
-packages/agent-core-v2/src/app/web/providers/moonshot-fetch-url.ts  1
+packages/agent-core-v2/src/features/web/app/providers/local-fetch-url.ts  1
+packages/agent-core-v2/src/features/web/app/providers/moonshot-fetch-url.ts  1
 packages/agent-core-v2/src/app/workflow/builtin/migration-planner.js  2
 packages/agent-core-v2/src/app/workflow/builtin/pr-description.js  1
 packages/agent-core-v2/src/app/workflow/builtin/security-audit.js  3
 packages/agent-core-v2/src/app/workflow/workflowRuntime.ts  3
 packages/agent-core-v2/src/app/workspace/workspaceService.ts  1
 # An onOutput callback must not break output draining.
-packages/agent-core-v2/src/app/worktree/worktreeService.ts  1
+packages/agent-core-v2/src/features/worktree/app/worktreeService.ts  1
 # The tick-failure debug log and its telemetry must never break the tick.
 packages/agent-core-v2/src/features/cron/cronService.ts  2
 packages/agent-core-v2/src/features/cron/internal/clock.ts  1
@@ -137,9 +137,6 @@ packages/kap-server/src/instanceRegistry.ts  1
 packages/kap-server/src/routes/cron.ts  1
 packages/kap-server/src/routes/fs.ts  2
 packages/kap-server/src/routes/workspaceFs.ts  1
-packages/kap-server/src/search/indexCore.ts  2
-packages/kap-server/src/search/worker/entry.ts  1
-packages/kap-server/src/search/worker/host.ts  7
 packages/kap-server/src/services/auth/tokenStore.ts  1
 packages/kap-server/src/services/transcript/transcriptService.ts  2
 packages/kap-server/src/services/transcript/wireCache.ts  1

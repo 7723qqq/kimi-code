@@ -34,8 +34,9 @@ function loopEventIndexes(ctx: TestAgentContext, type: string): number[] {
 describe('Agent loop — event sequences', () => {
   let ctx: TestAgentContext;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     ctx = createLoopTestAgent(permissionModeServices('yolo'));
+    await ctx.open();
   });
 
   afterEach(async () => {

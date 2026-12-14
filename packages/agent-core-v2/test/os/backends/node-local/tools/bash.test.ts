@@ -14,7 +14,7 @@ function restoreEnvs(): void {
   __envBackup.clear();
 }
 
-
+import { getShellPathBridge } from '#/_base/execEnv/shellPathBridge';
 import { userCancellationReason } from '#/_base/utils/abort';
 import type { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import type { IAgentTaskService } from '#/agent/task/task';
@@ -33,25 +33,29 @@ import { BashTool } from '#/agent/tools/os/bash/bashTool';
 import { ProcessTask } from '#/agent/tools/os/bash/process-task';
 import type { IConfigService } from '#/app/config/config';
 import type { IFlagService } from '#/app/flag/flag';
+import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import { OPERATION_LOG_FLAG_ID } from '#/features/operationLog/flag';
 import { HostTimersService } from '#/os/backends/host/hostTimersService';
 import type { IHostEnvironment } from '#/os/interface/hostEnvironment';
-import { FakeEnvironment } from '#/environment/fakeEnvironment';
-import { getShellPathBridge } from '#/_base/execEnv/shellPathBridge';
-import { IProjectContext } from '../../../../session/workspaceContext/stub-workspace-context';
-import { stubAgentEnvironment } from '../../../../environment/stubs';
-import { type ISessionContext, makeSessionContext } from '#/session/sessionContext/sessionContext';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
-import { AgentWorkspaceContextService } from '#/session/workspaceContext/agentWorkspaceContextService';
+import { type IHostTimerHandle } from '#/os/interface/hostTimers';
+import { IHostTimers } from '#/os/interface/hostTimers';
+import { type ISessionContext, makeSessionContext } from '#/session/sessionContext/sessionContext';
 import { SessionStateService } from '#/session/state/sessionStateService';
+import { AgentWorkspaceContextService } from '#/session/workspaceContext/agentWorkspaceContextService';
 import {
   workspaceContextAdditionalDirsKey,
   workspaceContextWorkDirKey,
 } from '#/session/workspaceContext/workspaceContextService';
-import type { ExecutableToolContext, ExecutableToolResult, ToolExecution } from '#/tool/toolContract';
-import { type IHostTimerHandle } from '#/os/interface/hostTimers';
-import { IHostTimers } from '#/os/interface/hostTimers';
+import type {
+  ExecutableToolContext,
+  ExecutableToolResult,
+  ToolExecution,
+} from '#/tool/toolContract';
 import { waitForAssertion } from '#test/helpers/waitFor';
+
+import { stubAgentEnvironment } from '../../../../environment/stubs';
+import { IProjectContext } from '../../../../session/workspaceContext/stub-workspace-context';
 
 const posixEnv: IHostEnvironment = {
   _serviceBrand: undefined,
@@ -868,7 +872,15 @@ function bashTool(
     },
   );
   const environment = stubAgentEnvironment(backend, { workDir: ctx.cwd });
-  return new BashTool(environment, ctx, IProjectContext(ctx.cwd), background, toolPolicy, config, flags);
+  return new BashTool(
+    environment,
+    ctx,
+    IProjectContext(ctx.cwd),
+    background,
+    toolPolicy,
+    config,
+    flags,
+  );
 }
 
 describe('BashTool', () => {
@@ -954,7 +966,9 @@ describe('BashTool', () => {
     const { runner } = createTestRunner(processWithOutput());
     const tool = bashTool(runner);
 
-    expect(tool.description).toContain('→ `Glob`');
+    expect(tool.description).toContain('File patterns → `Glob`');
+    expect(tool.description).toContain('Use `ls` for directory entries');
+    expect(tool.description).toContain('A commit request does not authorize a push');
     expect(tool.description).toContain('run_in_background=true');
     expect(tool.description).toContain('TaskOutput');
   });
@@ -1663,7 +1677,11 @@ describe('BashTool display cwd', () => {
     return stubAgentEnvironment(environment, { workDir: '' });
   }
 
-  function displayCwdTool(environment: IAgentEnvironmentService, ctx: ISessionContext, workDir: string): BashTool {
+  function displayCwdTool(
+    environment: IAgentEnvironmentService,
+    ctx: ISessionContext,
+    workDir: string,
+  ): BashTool {
     return new BashTool(
       environment,
       ctx,
@@ -1683,7 +1701,11 @@ describe('BashTool display cwd', () => {
 
   it('resolves a relative cwd argument against the binding cwd on the bound environment', async () => {
     const environment = new FakeEnvironment({ environmentId: 'dev-box', generation: 'g' });
-    const tool = displayCwdTool(environmentService(environment), createTestCtx('/Users/mac/project'), '/home/deploy/app');
+    const tool = displayCwdTool(
+      environmentService(environment),
+      createTestCtx('/Users/mac/project'),
+      '/home/deploy/app',
+    );
 
     await expect(displayCwd(tool, { command: 'ls', cwd: 'src/lib' })).resolves.toBe(
       '/home/deploy/app/src/lib',
@@ -1722,7 +1744,10 @@ describe('BashTool spawn cwd', () => {
     const backend = spawnCwdBackend(runner);
 
     await executeTool(spawnCwdTool(backend, '/remote/a'), context({ command: 'ls', timeout: 60 }));
-    await executeTool(spawnCwdTool(backend, '/remote/b'), context({ command: 'ls', cwd: 'src', timeout: 60 }));
+    await executeTool(
+      spawnCwdTool(backend, '/remote/b'),
+      context({ command: 'ls', cwd: 'src', timeout: 60 }),
+    );
 
     expect(exec.mock.calls.map((call) => call[2]?.cwd)).toEqual(['/remote/a', '/remote/b/src']);
   });
@@ -2371,6 +2396,7 @@ describe('BashTool prompt / environment consistency', () => {
     for (const name of errorToolNames) {
       expect(promptToolNames).toContain(name);
     }
-    expect(errorToolNames.length).toBeGreaterThan(0);
+    expect(result.output).toContain('Background execution is not available');
+    expect(result.output).toContain('foreground');
   });
 });

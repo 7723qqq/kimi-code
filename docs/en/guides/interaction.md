@@ -116,6 +116,8 @@ Write the objective after `/goal`, naming the finish line and the stop condition
 /goal Fix every checkout-regression bug, add or update tests for each fix, then run the checkout test suite
 ```
 
+To state the finish line separately from the work description, append a `--done` clause: `/goal Fix every checkout-regression bug --done the checkout test suite passes with the new regression tests included`. An independent judge verifies that criterion after every turn and gates completion; without the clause, the objective itself is judged. The clause also works with `replace` and `next`.
+
 Avoid broad objectives like `/goal find every bug in this codebase` — with no success criteria, the agent may block immediately or work far longer than expected. Clearly impossible goals (like `/goal prove that 1 + 1 = 3`) are marked as blocked right away.
 
 Common management commands:

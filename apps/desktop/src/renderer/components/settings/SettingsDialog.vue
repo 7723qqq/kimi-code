@@ -12,7 +12,7 @@ import type { FontTarget } from '@moonshot-ai/app-core';
 import ShortcutsPanel from './ShortcutsPanel.vue';
 import type { ShortcutActionId } from '../../../shared/action-ids';
 import { usePlugins } from '@moonshot-ai/app-client/composables';
-import { HostsPanel, McpPanel, PluginsPanel, ProvidersPanel, SuperAgentPanel } from '@moonshot-ai/app-components';
+import { HostsPanel, McpPanel, PluginsPanel, ProvidersPanel, SuperAgentPanel, WorktreesPanel } from '@moonshot-ai/app-components';
 import { canOpenInNative, listNativeOpenInApps, openInAppIcon, openTextFileInNative } from '../../lib/nativeOpenIn';
 import { canPickWorkspaceDirectory, pickNativeFile } from '../../lib/nativeWorkspacePicker';
 import { saveDefaultOpenInTarget, useDefaultOpenInTarget } from '@moonshot-ai/app-components';
@@ -495,7 +495,8 @@ function onBodyScroll(): void {
   }, 900);
 }
 
-const { state: pluginsState, probeSupport: probePluginSupport } = usePlugins();
+const { state: pluginsState, installedRows: installedPluginRows, probeSupport: probePluginSupport } = usePlugins();
+const pluginUpdateCount = computed(() => installedPluginRows.value.filter((row) => row.updateAvailable).length);
 const remoteControl = useRemoteControl();
 onMounted(() => {
   void probePluginSupport();
@@ -515,11 +516,12 @@ const PRIVACY_POLICY_URL = 'https://www.kimi.com/user/agreement/userPrivacy?vers
 function openAgreement(url: string): void {
   window.open(url, '_blank', 'noopener');
 }
-const permissionModes = ['manual', 'yolo', 'auto'] as const;
+const permissionModes = ['manual', 'yolo', 'auto', 'unrestricted'] as const;
 const permissionLabelKey: Record<(typeof permissionModes)[number], string> = {
   manual: 'status.permissionManual',
   auto: 'status.permissionAuto',
   yolo: 'status.permissionYolo',
+  unrestricted: 'status.permissionUnrestricted',
 };
 
 const dialogRef = ref<HTMLElement | null>(null);
@@ -617,9 +619,6 @@ async function openRuntimeEnvironment(): Promise<void> {
 }
 
 const onAppVersionClick = createRuntimeEnvironmentVersionTrigger(openRuntimeEnvironment);
-
-const coreRefText =
-  typeof __KIMI_CORE_REF__ === 'string' && __KIMI_CORE_REF__.trim() ? __KIMI_CORE_REF__ : '-';
 
 const daemonEndpoint = serverEndpointLabel();
 const copiedServerVersion = ref(false);
@@ -732,7 +731,9 @@ const defaultModelSelectOptions = computed(() => {
 
 const defaultPermissionMode = computed(() => {
   const mode = props.config?.defaultPermissionMode;
-  return mode === 'auto' || mode === 'yolo' || mode === 'manual' ? mode : 'manual';
+  return mode === 'auto' || mode === 'yolo' || mode === 'manual' || mode === 'unrestricted'
+    ? mode
+    : 'manual';
 });
 
 function extractConfigModelProvider(raw: unknown): string | undefined {
@@ -761,7 +762,7 @@ function setDefaultModel(value: string): void {
   emit('updateConfig', { defaultModel: value });
 }
 
-function setDefaultPermissionMode(mode: 'manual' | 'auto' | 'yolo'): void {
+function setDefaultPermissionMode(mode: 'manual' | 'auto' | 'yolo' | 'unrestricted'): void {
   if (mode === defaultPermissionMode.value) return;
   emit('updateConfig', { defaultPermissionMode: mode });
 }
@@ -1050,10 +1051,15 @@ async function onRestore(id: string): Promise<void> {
 }
 
 async function onDeleteArchived(s: AppSession): Promise<void> {
-  await client.deleteSessionWithToast(s.id, { title: s.title });
+  await client.deleteSessionWithToast(s.id, { title: s.title, worktree: s.worktree });
   if (client.isSessionDeleted(s.id)) {
     archivedItems.value = archivedItems.value.filter((x) => x.id !== s.id);
   }
+}
+
+function openWorktreeSession(sessionId: string): void {
+  emit('close');
+  void client.selectSession(sessionId);
 }
 
 function archiveTime(iso: string): string {
@@ -1085,7 +1091,10 @@ defineExpose({ confirmDiscard });
             @click="setTab(tb.id)"
           >
             <Icon :name="tb.icon" size="md" />
-            <span>{{ t(tb.labelKey) }}</span>
+            <span class="tab-label">{{ t(tb.labelKey) }}</span>
+            <Badge v-if="tb.id === 'plugins' && pluginUpdateCount > 0" size="sm" variant="info" class="tab-badge">
+              {{ pluginUpdateCount }}
+            </Badge>
           </button>
         </div>
       </nav>
@@ -1422,7 +1431,7 @@ defineExpose({ confirmDiscard });
                 <SegmentedControl
                   :model-value="defaultPermissionMode"
                   :options="permissionModes.map((m) => ({ value: m, label: t(permissionLabelKey[m]) }))"
-                  @update:model-value="setDefaultPermissionMode($event as 'manual' | 'auto' | 'yolo')"
+                  @update:model-value="setDefaultPermissionMode($event as 'manual' | 'auto' | 'yolo' | 'unrestricted')"
                 />
               </div>
 
@@ -1680,13 +1689,6 @@ defineExpose({ confirmDiscard });
                 <span class="hint">{{ t('settings.appVersionHint') }}</span>
               </span>
               <button class="rvalue app-version-trigger" type="button" @click="onAppVersionClick">{{ appVersionText }}</button>
-            </div>
-            <div v-if="desktopBridge" class="row">
-              <span class="rlabel">
-                {{ t('settings.coreRef') }}
-                <span class="hint">{{ t('settings.coreRefHint') }}</span>
-              </span>
-              <span class="rvalue">{{ coreRefText }}</span>
             </div>
             <div v-if="!desktopBridge" class="row">
               <span class="rlabel">
@@ -2123,6 +2125,10 @@ defineExpose({ confirmDiscard });
           <PluginsPanel />
         </section>
 
+        <section v-if="activeTab === 'worktrees'" class="panel">
+          <WorktreesPanel @open-session="openWorktreeSession" />
+        </section>
+
         <section v-if="activeTab === 'mcp'" class="panel">
           <McpPanel />
         </section>
@@ -2213,6 +2219,13 @@ defineExpose({ confirmDiscard });
   font-weight: var(--weight-ui-strong);
   cursor: pointer;
   transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+}
+.tab-label {
+  flex: 1;
+  min-width: 0;
+}
+.tab-badge {
+  margin-left: auto;
 }
 .tab:hover { background: var(--color-hover); color: var(--color-text-strong); }
 .tab.on { background: var(--color-hover); color: var(--color-text); }

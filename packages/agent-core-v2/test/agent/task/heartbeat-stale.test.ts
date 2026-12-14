@@ -9,7 +9,7 @@ import { IEventBus } from '#/app/event/eventBus';
 
 import {
   taskServices,
-  createTestAgent,
+  openTestAgent,
   homeDirServices,
   type TestAgentContext,
 } from '../../harness';
@@ -47,8 +47,8 @@ describe('Background reconcile — stale ghost detection', () => {
   let background: TaskServiceTestManager;
   let emittedEvents: unknown[];
 
-  beforeEach(() => {
-    ctx = createTestAgent(homeDirServices(sessionDir), taskServices());
+  beforeEach(async () => {
+    ctx = await openTestAgent(homeDirServices(sessionDir), taskServices());
     background = ctx.get(IAgentTaskService) as TaskServiceTestManager;
     emittedEvents = [];
     const events = ctx.get(IEventBus);

@@ -2,6 +2,7 @@ import type { Component } from 'vue';
 import type { ToolCall } from '@moonshot-ai/app-core/client/types';
 import { normalizeToolName } from '@moonshot-ai/app-core/lib';
 import AgentTool from './AgentTool.vue';
+import AdvisorTool from './AdvisorTool.vue';
 import AskUserTool from './AskUserTool.vue';
 import BashTool from './BashTool.vue';
 import EditTool from './EditTool.vue';
@@ -77,6 +78,8 @@ export function resolveToolRenderer(tool: ToolCall, options?: { notifyUserEnable
       return tool.status === 'error' || options?.notifyUserEnabled === false ? GenericTool : NotifyUserTool;
     case 'skill':
       return SkillTool;
+    case 'advisor':
+      return AdvisorTool;
     case 'select_tools':
       return SelectToolsTool;
     default:

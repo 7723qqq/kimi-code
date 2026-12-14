@@ -12,6 +12,7 @@ export default {
   permManualSub: 'Auto-read only; everything else needs your approval first',
   permAutoSub: 'Everything runs and is decided automatically; only plans in Plan mode wait for your review',
   permYoloSub: 'Routine edits and commands run automatically; risky actions, questions, and plans still ask',
+  permUnrestrictedSub: 'Suspends the moral/safety contract; a hazardous shell command can still require confirmation',
   planModeSub: 'Plan mode',
   goalModeSub: 'Goal mode',
   swarmModeSub: 'Swarm mode',

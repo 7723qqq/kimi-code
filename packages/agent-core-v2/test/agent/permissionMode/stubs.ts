@@ -11,6 +11,7 @@ export function stubPermissionModeService(mode: () => PermissionMode): IAgentPer
     get mode() {
       return mode();
     },
+    applyStartupDefault: () => {},
     setMode: () => {},
     setModeAndBroadcast: () => {},
     onDidChangeMode: Event.None as Event<PermissionModeChangedContext>,

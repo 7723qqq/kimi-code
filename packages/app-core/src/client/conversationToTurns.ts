@@ -258,6 +258,7 @@ function projectTurns(
       daemonTurnId: numbered[0]?.turn_number,
       forkTurnIndex: last?.turn_number,
       daemonTurnState: last === undefined ? undefined : turnResult(last),
+      daemonTurnContinuation: last?.continuation,
     });
     out.push(g.chat);
   };
@@ -600,7 +601,10 @@ function toolCallOf(item: ToolCallItem, options: ConversationProjectionOptions):
     agentId:
       (normalizeToolName(item.name) === 'task' ? (refs?.find((ref) => ref.role !== 'member') ?? refs?.[0])?.agent_id : undefined) ??
       agentIdFromOutput(item.name, output),
-    startedAt: isNotifyUserTool(item.name) ? item.started_at : undefined,
+    startedAt:
+      isNotifyUserTool(item.name) || normalizeToolName(item.name) === 'advisor'
+        ? item.started_at
+        : undefined,
     output,
     resultText: ended ? toolResultText(result) : undefined,
     media: ended && completed

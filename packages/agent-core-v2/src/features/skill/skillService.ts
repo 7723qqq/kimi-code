@@ -10,6 +10,8 @@ import type {
 import { IAgentLoopService, type PromptLaunchResult, type Turn } from '#/agent/loop/loop';
 import { loopUserEntry } from '#/agent/loop/userEntry';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { visibilityClientKind } from '#/app/clientKind/clientKind';
 import { IEventService } from '#/app/event/event';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { ErrorCodes, Error2 } from '#/errors';
@@ -37,7 +39,6 @@ import type {
 import { SkillActivated } from './skillOps';
 
 export interface ModelToolSkillContext {
-  readonly queryDepth: number;
   readonly workspaceDir?: string;
 }
 
@@ -45,7 +46,7 @@ export interface IAgentSkillService {
   readonly _serviceBrand: undefined;
   activate(input: SkillActivationInput): Promise<PromptLaunchResult>;
   promptWithSkills(input: PromptWithSkillsInput): Promise<PromptWithSkillsResult>;
-  recordModelToolActivation(origin: SkillActivationOrigin, queryDepth?: number): void;
+  recordModelToolActivation(origin: SkillActivationOrigin): void;
   modelToolContext(): ModelToolSkillContext;
 }
 
@@ -53,7 +54,7 @@ export const IAgentSkillService = createDecorator<IAgentSkillService>('agentSkil
 
 export class AgentSkillService implements IAgentSkillService {
   declare readonly _serviceBrand: undefined;
-  private modelToolParent?: ModelToolSkillContext & { readonly turnId: number };
+  private modelToolParent?: { readonly turnId: number; readonly workspaceDir?: string };
   private ambiguousModelToolTurnId?: number;
   private modelToolContextCache?: {
     readonly turnId: number;
@@ -70,6 +71,7 @@ export class AgentSkillService implements IAgentSkillService {
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
+    @IBootstrapService private readonly bootstrap: IBootstrapService,
   ) {}
 
   async activate(input: SkillActivationInput): Promise<PromptLaunchResult> {
@@ -77,6 +79,9 @@ export class AgentSkillService implements IAgentSkillService {
     await catalog.ready;
     const skill = catalog.catalog.getSkill(input.name, input.path);
     if (skill === undefined) {
+      if (catalog.catalog.isDisabled(input.name, input.path)) {
+        throw new Error2(ErrorCodes.SKILL_NOT_FOUND, `Skill "${input.name}" is disabled`);
+      }
       throw new Error2(ErrorCodes.SKILL_NOT_FOUND, `Skill "${input.name}" was not found`);
     }
     if (!isUserActivatableSkillType(skill.metadata.type)) {
@@ -133,6 +138,7 @@ export class AgentSkillService implements IAgentSkillService {
           metadata: this.metadata,
           eventService: this.eventService,
           sessionId: this.sessionContext.sessionId,
+          clientKind: visibilityClientKind(this.bootstrap.clientKind),
         },
         promptMetadataTextFromSkill(input),
       );
@@ -156,6 +162,7 @@ export class AgentSkillService implements IAgentSkillService {
           metadata: this.metadata,
           eventService: this.eventService,
           sessionId: this.sessionContext.sessionId,
+          clientKind: visibilityClientKind(this.bootstrap.clientKind),
         },
         promptMetadataTextFromBundledSkills(input),
       );
@@ -215,16 +222,16 @@ export class AgentSkillService implements IAgentSkillService {
     };
   }
 
-  recordModelToolActivation(origin: SkillActivationOrigin, queryDepth?: number): void {
+  recordModelToolActivation(origin: SkillActivationOrigin): void {
     const turnId = this.loop.snapshot().activeTurnId;
-    if (turnId !== undefined) this.rememberModelToolParent(origin, turnId, queryDepth);
+    if (turnId !== undefined) this.rememberModelToolParent(origin, turnId);
     void this.recordActivation(origin).catch(onUnexpectedError);
   }
 
   modelToolContext(): ModelToolSkillContext {
     const status = this.loop.snapshot();
     if (status.state !== 'running' || status.activeTurnId === undefined) {
-      return { queryDepth: 0 };
+      return {};
     }
     const step = status.turn?.step;
     const cached = this.modelToolContextCache;
@@ -235,22 +242,15 @@ export class AgentSkillService implements IAgentSkillService {
     ) {
       return cached.context;
     }
-    const context =
+    const context: ModelToolSkillContext =
       this.modelToolParent?.turnId === status.activeTurnId
-        ? {
-            queryDepth: this.modelToolParent.queryDepth,
-            workspaceDir: this.modelToolParent.workspaceDir,
-          }
-        : { queryDepth: 0 };
+        ? { workspaceDir: this.modelToolParent.workspaceDir }
+        : {};
     this.modelToolContextCache = { turnId: status.activeTurnId, step, context };
     return context;
   }
 
-  private rememberModelToolParent(
-    origin: SkillActivationOrigin,
-    turnId: number,
-    resolvedQueryDepth?: number,
-  ): void {
+  private rememberModelToolParent(origin: SkillActivationOrigin, turnId: number): void {
     if (this.ambiguousModelToolTurnId === turnId) return;
     const parent = this.modelToolParent?.turnId === turnId ? this.modelToolParent : undefined;
     const workspaceDir = this.catalog.catalog
@@ -265,10 +265,7 @@ export class AgentSkillService implements IAgentSkillService {
       this.ambiguousModelToolTurnId = turnId;
       return;
     }
-    const queryDepth =
-      resolvedQueryDepth ??
-      (origin.trigger === 'nested-skill' ? (parent?.queryDepth ?? 0) + 1 : 1);
-    this.modelToolParent = { turnId, queryDepth, workspaceDir };
+    this.modelToolParent = { turnId, workspaceDir };
   }
 
   private prepareBundled(input: PromptSkillActivation): {
@@ -279,6 +276,9 @@ export class AgentSkillService implements IAgentSkillService {
     const catalog = this.catalog;
     const skill = catalog.catalog.getSkill(input.name, input.path);
     if (skill === undefined) {
+      if (catalog.catalog.isDisabled(input.name, input.path)) {
+        throw new Error2(ErrorCodes.SKILL_NOT_FOUND, `Skill "${input.name}" is disabled`);
+      }
       throw new Error2(ErrorCodes.SKILL_NOT_FOUND, `Skill "${input.name}" was not found`);
     }
     if (!isUserActivatableSkillType(skill.metadata.type)) {
@@ -323,6 +323,7 @@ export class AgentSkillService implements IAgentSkillService {
       },
     };
   }
+
 
   private async recordActivation(
     origin: SkillActivationOrigin,

@@ -15,7 +15,7 @@ export const agentStateSchema = z.object({
   model: z.string().optional(),
   missing_model: z.string().optional(),
   thinking: z.string().optional(),
-  permission_mode: z.enum(['manual', 'yolo', 'auto']).optional(),
+  permission_mode: z.enum(['manual', 'yolo', 'auto', 'unrestricted']).optional(),
   plan_mode: z.boolean(),
   spec_mode: z.boolean().optional(),
   spec_goal: z
@@ -66,10 +66,22 @@ export const goalStateSchema = z.object({
 });
 export type GoalState = z.infer<typeof goalStateSchema>;
 
+export const goalJudgeStateSchema = z.object({
+  phase: z.enum(['started', 'completed']),
+  mode: z.enum(['checkin', 'completion']),
+  path: z.enum(['subagent', 'transcript']).optional(),
+  ok: z.boolean().optional(),
+  impossible: z.boolean().optional(),
+  reason: z.string().optional(),
+  agent_id: z.string().optional(),
+});
+export type GoalJudgeState = z.infer<typeof goalJudgeStateSchema>;
+
 export const goalEventMessageSchema = z.object({
   type: z.literal('goal'),
   ...agentFrameFields,
   goal: goalStateSchema.optional(),
+  judge: goalJudgeStateSchema.optional(),
 });
 export type GoalEventMessage = z.infer<typeof goalEventMessageSchema>;
 

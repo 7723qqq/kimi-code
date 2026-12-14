@@ -1,4 +1,4 @@
-import type { QuestionRequest as CoreQuestionRequest } from '@moonshot-ai/agent-core-v2/agent/interaction/question';
+import type { QuestionRequest as CoreQuestionRequest } from '@moonshot-ai/agent-core-v2/features/interaction/question';
 import type { ToolInputDisplay } from '@moonshot-ai/agent-core-v2/contract';
 import type { ContentPart } from '@moonshot-ai/core';
 

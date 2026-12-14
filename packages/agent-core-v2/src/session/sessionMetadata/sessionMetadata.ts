@@ -1,5 +1,6 @@
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import type { Event } from '#/_base/event';
+import type { ClientKind, VisibilityClientKind } from '#/app/clientKind/clientKind';
 
 export interface AgentMeta {
   readonly homedir?: string;
@@ -31,9 +32,14 @@ export interface SessionMeta {
   readonly agents?: Readonly<Record<string, AgentMeta>>;
   readonly custom?: Record<string, unknown>;
   readonly lastTurnReason?: 'completed' | 'cancelled' | 'failed';
+  readonly clientKind?: ClientKind;
+  readonly visibility?: readonly VisibilityClientKind[];
 }
 
-export type SessionMetaPatch = Partial<Omit<SessionMeta, 'id' | 'createdAt'>>;
+export type SessionMetaPatch = Omit<
+  Partial<Omit<SessionMeta, 'id' | 'createdAt'>>,
+  'clientKind' | 'visibility'
+>;
 
 export interface SessionMetadataChangedEvent {
   readonly changed: readonly (keyof SessionMeta)[];
@@ -48,6 +54,9 @@ export interface ISessionMetadata {
   read(): Promise<SessionMeta>;
   update(patch: SessionMetaPatch, opts?: { readonly touchUpdatedAt?: boolean }): Promise<void>;
   applyPromptMetadata(lastPrompt: string, title: string): Promise<boolean>;
+  addVisibleClients(
+    clientKinds: readonly VisibilityClientKind[],
+  ): Promise<readonly VisibilityClientKind[] | undefined>;
   setTitle(title: string): Promise<void>;
   setGeneratedTitleIfUncustomized(title: string, opts?: { force?: boolean }): Promise<boolean>;
   setArchived(archived: boolean): Promise<void>;

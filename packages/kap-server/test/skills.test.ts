@@ -8,6 +8,8 @@ import {
   ErrorCodes,
   IAgentLifecycleService,
   IAgentSkillService,
+  IConfigService,
+  SKILLS_SECTION,
   closeSessionById,
   getLiveSessionById,
 } from '@moonshot-ai/agent-core-v2';
@@ -15,6 +17,7 @@ import {
 import { activateSkillResultSchema, listSkillsResponseSchema } from '../src/protocol/rest-skill';
 import { type RunningServer, startServer } from '../src/start';
 import { authHeaders } from './helpers/auth';
+import { waitForAssertion } from './helpers/waitFor';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 
 interface Envelope<T> {
@@ -629,6 +632,57 @@ describe('server-v2 /api/v1 skills', () => {
       const names = (xs: readonly { name: string }[]) =>
         [...new Set(xs.map((s) => s.name))].toSorted();
       expect(names(sessSkills)).toEqual(names(wsSkills));
+    });
+
+    it('hides skills disabled by skills.config in workspace and session listings and rejects activation', async () => {
+      const workspaceDir = await makeWorkspaceDir();
+      await seedProjectSkill(workspaceDir, 'e2e-disabled-skill');
+      await seedProjectSkill(workspaceDir, 'e2e-kept-skill');
+      const wid = await registerWorkspace(workspaceDir);
+      const sid = await createSession(workspaceDir);
+      await createMainAgent(sid);
+      const config = server!.core.accessor.get(IConfigService);
+      const listNames = async (path: string): Promise<readonly string[]> => {
+        const { body } = await getJson<{ skills: SkillWire[] }>(path);
+        expect(body.code).toBe(0);
+        return listSkillsResponseSchema.parse(body.data).skills.map((skill) => skill.name);
+      };
+
+      try {
+        await config.set(SKILLS_SECTION, {
+          config: [{ name: 'e2e-disabled-skill', enabled: false }],
+        });
+        await waitForAssertion(async () => {
+          for (const path of [`/api/v1/workspaces/${wid}/skills`, `/api/v1/sessions/${sid}/skills`]) {
+            const names = await listNames(path);
+            expect(names).not.toContain('e2e-disabled-skill');
+            expect(names).toContain('e2e-kept-skill');
+          }
+        });
+
+        const activated = await postJson<null>(
+          `/api/v1/sessions/${sid}/skills/e2e-disabled-skill:activate`,
+        );
+        expect(activated.body.code).toBe(40415);
+        expect(activated.body.msg).toMatch(/Skill "e2e-disabled-skill" is disabled/);
+
+        await config.set(SKILLS_SECTION, {
+          config: [
+            { name: 'e2e-disabled-skill', enabled: false },
+            { path: join(workspaceDir, '.kimi-code', 'skills', 'e2e-disabled-skill', 'SKILL.md'), enabled: true },
+            { name: 'e2e-kept-skill', enabled: false },
+          ],
+        });
+        await waitForAssertion(async () => {
+          for (const path of [`/api/v1/workspaces/${wid}/skills`, `/api/v1/sessions/${sid}/skills`]) {
+            const names = await listNames(path);
+            expect(names).toContain('e2e-disabled-skill');
+            expect(names).not.toContain('e2e-kept-skill');
+          }
+        });
+      } finally {
+        await config.set(SKILLS_SECTION, undefined);
+      }
     });
 
     it('matches the session listing for the same cwd', async () => {

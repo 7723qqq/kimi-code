@@ -112,6 +112,22 @@ const project = (turns: ConversationTurn[]): ChatTurn[] =>
 
 const toolsOf = (turns: ChatTurn[]) => turns.flatMap((chatTurn) => chatTurn.tools ?? []);
 
+describe('tool startedAt projection', () => {
+  it('projects started_at for advisor tools like NotifyUser, and not for other tools', () => {
+    const startedAt = '2026-01-01T00:00:42.000Z';
+    const turns = project([
+      turn(1, [
+        opener('u1', 'look'),
+        tool('advisor-1', { name: 'advisor', started_at: startedAt, input: {} }),
+        tool('bash-1', { started_at: startedAt }),
+      ]),
+    ]);
+    const tools = toolsOf(turns);
+    expect(tools.find((entry) => entry.id === 'advisor-1')?.startedAt).toBe(startedAt);
+    expect(tools.find((entry) => entry.id === 'bash-1')?.startedAt).toBeUndefined();
+  });
+});
+
 describe('chat MCP authorization', () => {
   const request = {
     serverName: 'example',
@@ -748,6 +764,23 @@ describe('conversationToTurns', () => {
     ]);
 
     expect(reply).toMatchObject({ daemonTurnId: 1, forkTurnIndex: 2, daemonTurnState: 'running' });
+  });
+
+  it('reads turn continuation from the last turn of each assistant reply', () => {
+    const turns = project([
+      turn(0, [opener('p0', 'first'), answer('a0', 'partial')], { continuation: 'turn' }),
+      turn(1, [opener('p1', 'redirect'), answer('a1', 'done')], { continuation: 'none' }),
+      turn(2, [opener('p2', 'wait for task'), answer('a2', 'waiting')], { continuation: 'background' }),
+      turn(3, [opener('p3', 'legacy'), answer('a3', 'legacy reply')]),
+      turn(4, [opener('p4', 'spanning'), tool('c0')], { continuation: 'turn' }),
+      turn(5, [answer('a5', 'after notification')], { continuation: 'none' }),
+    ]);
+
+    expect(turns[1]).toMatchObject({ daemonTurnId: 1, daemonTurnContinuation: 'turn' });
+    expect(turns[3]).toMatchObject({ daemonTurnId: 2, daemonTurnContinuation: 'none' });
+    expect(turns[5]).toMatchObject({ daemonTurnId: 3, daemonTurnContinuation: 'background' });
+    expect(turns[7]?.daemonTurnContinuation).toBeUndefined();
+    expect(turns[9]).toMatchObject({ daemonTurnId: 5, forkTurnIndex: 6, daemonTurnContinuation: 'none' });
   });
 
   it('carries the request debug of an item onto its block and keeps both when blocks merge', () => {

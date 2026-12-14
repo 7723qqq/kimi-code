@@ -21,6 +21,7 @@ describe('TodoListTool', () => {
   beforeEach(async () => {
     telemetry = [];
     ctx = createTestAgent({ telemetry: recordingTelemetry(telemetry) });
+    await ctx.open();
     await ctx.restorePersisted();
   });
 

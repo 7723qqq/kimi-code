@@ -1,10 +1,5 @@
 import { estimateUsedContextTokens } from '#/llm/context-usage';
-import {
-  createUserMessage,
-  TOOL_ARGUMENT_CORRECTION_ORIGIN,
-  type ToolDescription,
-  type UserMessage,
-} from '@moonshot-ai/core/llm/message';
+import type { ToolDescription } from '@moonshot-ai/core/llm/message';
 import { isAbortError, toLlmErrorMessage } from '#/llm/protocol/errors';
 import type { LlmRequest } from '#/llm/request';
 import type { LlmErrorMessage, LlmOutcome, LlmRunEvent, LlmRunRequested, LlmRunStarted } from '#/llm/response';
@@ -16,6 +11,7 @@ import {
   createRecoveryMemory,
   proposeFirst,
   type LlmRecovery,
+  type LlmRecoveryEntry,
   type LlmRecoveryMemory,
   type LlmRecoveryRecord,
 } from './recovery';
@@ -126,24 +122,31 @@ function abortedOf(
 }
 
 function logSafeErrorFields(error: LlmErrorMessage): Record<string, unknown> {
-  if (error.kind !== 'invalid_tool_arguments') return { message: error.message };
-  const details = (error as { readonly details?: { readonly reason?: string; readonly rawLength?: number } }).details;
-  return {
-    reason: details?.reason,
-    argumentsLength: details?.rawLength,
-  };
+  return { message: error.message };
 }
 
 function logSafeError(error: LlmErrorMessage): Record<string, unknown> {
-  if (error.kind !== 'invalid_tool_arguments') return { ...error };
-  return { kind: error.kind, ...logSafeErrorFields(error) };
+  return { ...error };
 }
 
 function logSafeOutcome(outcome: LlmOutcome): Record<string, unknown> {
-  if (outcome.type !== 'failed') return { ...outcome };
+  const message = outcome.message;
+  const safeMessage =
+    message === undefined || message === null
+      ? message
+      : {
+          ...message,
+          toolCalls: message.toolCalls.map((call) =>
+            call.argumentsError === undefined
+              ? call
+              : { ...call, argumentsError: `[argumentsLength=${call.argumentsError.length}]` },
+          ),
+        };
+  if (outcome.type !== 'failed') return { ...outcome, message: safeMessage };
   return {
     ...outcome,
     error: logSafeError(outcome.error),
+    message: safeMessage,
   };
 }
 
@@ -250,8 +253,6 @@ export async function runLlmRequest(
   return outcome;
 }
 
-const MAX_SILENT_INVALID_TOOL_ARG_RETRIES = 2;
-
 async function runAttempts(
   request: LlmRequest,
   control: LlmRunControl,
@@ -260,22 +261,12 @@ async function runAttempts(
   const { signal, onEvent } = control;
   const policy = request.policy ?? {};
   const ledger = createRecoveryLedger(recoveries.read(request));
+  const confirmOnSuccess: LlmRecoveryEntry[] = [];
   let attempt = 1;
   const maxAttempts = resolveMaxAttempts(policy.retry);
 
-  let toolArgumentCorrectionMessage: UserMessage | undefined;
-  let invalidToolArgumentRetries = 0;
   while (!signal.aborted) {
-    const requestForAttempt = toolArgumentCorrectionMessage === undefined
-      ? request
-      : {
-          ...request,
-          content: {
-            ...request.content,
-            messages: [...request.content.messages, toolArgumentCorrectionMessage],
-          },
-        };
-    const recoveredRequest = ledger.apply(requestForAttempt);
+    const recoveredRequest = ledger.apply(request);
     let resolvedRequest = recoveredRequest;
     let recoveryRequest = recoveredRequest;
     for (const resolver of listOf(policy.resolvers)) {
@@ -321,32 +312,25 @@ async function runAttempts(
       },
       'llm attempt',
     );
-    const allowInvalidToolArguments =
-      invalidToolArgumentRetries >= MAX_SILENT_INVALID_TOOL_ARG_RETRIES ||
-      (policy.retry?.infiniteRetry !== true && invalidToolArgumentRetries > 0 && attempt >= maxAttempts);
+    let encodedRequest: unknown;
     const result = await settleLlmRequest(resolvedRequest, {
       signal,
       onEvent,
-      allowInvalidToolArguments,
+      onEncoded: (value) => {
+        encodedRequest = value;
+      },
     });
-    if (result.type === 'done' || result.type === 'aborted') {
+    if (result.type === 'done') {
+      for (const entry of confirmOnSuccess) recoveries.record(request, entry);
       return result;
     }
-    if (result.error.kind === 'invalid_tool_arguments') {
-      invalidToolArgumentRetries += 1;
-      toolArgumentCorrectionMessage = createUserMessage(
-        `<system-reminder>\n${result.error.message}\n</system-reminder>`,
-        { origin: { kind: TOOL_ARGUMENT_CORRECTION_ORIGIN } },
-      );
-    } else if (result.message !== undefined) {
-      invalidToolArgumentRetries = 0;
-      toolArgumentCorrectionMessage = undefined;
-    }
+    if (result.type === 'aborted') return result;
 
     const proposal = await proposeFirst(listOf(policy.recoveries), {
       error: result.error,
       request: recoveryRequest,
       resolvedRequest,
+      encodedRequest,
       appliedRecoveries: ledger.applied,
       endpoint: recoveryRequest.endpoint,
       rawError: result.rawError,
@@ -355,7 +339,8 @@ async function runAttempts(
     if (proposal !== undefined) {
       proposal.beforeNextAttempt?.();
       ledger.record(proposal);
-      recoveries.record(request, proposal);
+      if (proposal.reuse?.when === 'success') confirmOnSuccess.push(proposal);
+      else recoveries.record(request, proposal);
       attempt = 1;
       const retry: LlmRunEvent = {
         type: 'llm.retry',
@@ -377,16 +362,12 @@ async function runAttempts(
     }
 
     if (shouldRetry(policy.retry, attempt, result.error, listOf(policy.retryables))) {
-      const invalidToolArguments = result.error.kind === 'invalid_tool_arguments';
-      const delayMs = invalidToolArguments && policy.retry?.infiniteRetry !== true
-        ? 0
-        : clampRetryDelayMs(
-            readRetryAfterMs(result.error)
-              ?? (policy.retry?.backoffDelayMs ?? retryBackoffDelay)(attempt - 1),
-          );
+      const delayMs = clampRetryDelayMs(
+        readRetryAfterMs(result.error) ?? (policy.retry?.backoffDelayMs ?? retryBackoffDelay)(attempt - 1),
+      );
       const retry: LlmRunEvent = {
         type: 'llm.retry',
-        reason: invalidToolArguments ? 'invalid_tool_arguments' : 'backoff',
+        reason: 'backoff',
         failedAttempt: attempt,
         nextAttempt: attempt + 1,
         maxAttempts,

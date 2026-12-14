@@ -22,7 +22,7 @@ function envelope(data: unknown, status = 200): Response {
 
 const wireCapability = {
   id: 'kimi-cu',
-  display_name: 'Kimi Computer Use',
+  displayName: 'Kimi Computer Use',
   description: 'macOS GUI automation',
   supported: true,
   state: 'partial',
@@ -84,7 +84,7 @@ describe('DaemonKimiWebApi capabilities', () => {
     vi.stubGlobal('fetch', fetchMock);
     await makeApi().installCapability('kimi-cu', { stopRunningProcesses: true });
     const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(JSON.parse(init.body as string)).toEqual({ stop_running_processes: true });
+    expect(JSON.parse(init.body as string)).toEqual({ stopRunningProcesses: true });
   });
 
   it('requestCapabilityPermissions POSTs the :request-permissions action', async () => {

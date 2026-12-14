@@ -74,6 +74,7 @@ function manager(
     touch: mock(async (id: string) => byId.get(id)),
     update: async () => undefined,
     setPrimary: async () => undefined,
+    addVisibleClients: async () => undefined,
     readProjectConfigDirs: async () => [],
     delete: async () => {},
     resolveImplicit: mock(async (root: string) => {

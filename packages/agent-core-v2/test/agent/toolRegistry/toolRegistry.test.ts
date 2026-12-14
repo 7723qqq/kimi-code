@@ -187,6 +187,26 @@ describe('AgentToolRegistryService', () => {
     }).not.toThrow();
   });
 
+  it('demotes an active tool to pending when its name is reserved afterwards', () => {
+    registry.register(new StubTool('Reserved'));
+    expect(registry.resolve('Reserved')).toBeDefined();
+
+    const reservation = registry.reserve('Reserved');
+    expect(registry.resolve('Reserved')).toBeUndefined();
+    expect(registry.list()).toEqual([]);
+    reservation.dispose();
+  });
+
+  it('cleans up a demoted tool from pending when its registration is disposed', () => {
+    const handle = registry.register(new StubTool('ReservedGone'));
+    registry.reserve('ReservedGone');
+    expect(registry.resolve('ReservedGone')).toBeUndefined();
+
+    handle.dispose();
+    expect(registry.list()).toEqual([]);
+    expect(registry.listLive!()).toEqual([]);
+  });
+
   it('list returns an empty array when no tools are registered', () => {
     expect(registry.list()).toEqual([]);
   });

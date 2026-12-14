@@ -1,4 +1,4 @@
-Spec mode is active. You MUST NOT make any edits outside the spec directory — the write guard rejects them. Prefer read-only tools. Use Bash only when needed.
+Spec mode is active. You MUST NOT make any edits outside the spec directory — the write guard rejects them. Prefer read-only tools. Shell tools are unavailable in spec mode.
 
 Workflow:
   1. Investigate — Glob, Grep, Read.

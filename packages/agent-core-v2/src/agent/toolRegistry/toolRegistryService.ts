@@ -26,6 +26,15 @@ interface ToolEntry {
   readonly info: ToolInfo;
 }
 
+function normalizeToolParameters(parameters: Record<string, unknown>): Record<string, unknown> {
+  if (parameters['type'] !== undefined) return parameters;
+  return {
+    ...parameters,
+    type: 'object',
+    properties: parameters['properties'] ?? {},
+  };
+}
+
 function createEntry(
   tool: ExecutableTool,
   source: ToolSource,
@@ -38,7 +47,10 @@ function createEntry(
     info: {
       name: tool.name,
       description: tool.description,
-      parameters: tool.parameters === undefined ? undefined : structuredClone(tool.parameters),
+      parameters:
+        tool.parameters === undefined
+          ? undefined
+          : structuredClone(normalizeToolParameters(tool.parameters)),
       source,
       disclosure,
     },
@@ -46,10 +58,11 @@ function createEntry(
 }
 
 function liveInfo(entry: ToolEntry): ToolInfo {
+  const parameters = entry.tool.parameters;
   return {
     name: entry.tool.name,
     description: entry.tool.description,
-    parameters: entry.tool.parameters,
+    parameters: parameters === undefined ? undefined : normalizeToolParameters(parameters),
     source: entry.source,
     disclosure: entry.disclosure,
   };
@@ -120,6 +133,13 @@ export class AgentToolRegistryService implements IAgentToolRegistryService {
 
   reserve(name: string): IDisposable {
     this.reservations.set(name, (this.reservations.get(name) ?? 0) + 1);
+    const existing = this.tools.get(name);
+    if (existing !== undefined) {
+      this.tools.delete(name);
+      this.pendingTools.set(name, existing);
+      this.registryRevision += 1;
+      this.changeEmitter.fire({ type: 'unregistered', tool: existing.tool });
+    }
     let released = false;
     return toDisposable(() => {
       if (released) return;
@@ -146,7 +166,12 @@ export class AgentToolRegistryService implements IAgentToolRegistryService {
         }
         return;
       }
-      if (this.tools.get(entry.tool.name) === entry) this.unregisterTool(entry.tool.name);
+      if (this.tools.get(entry.tool.name) === entry) {
+        this.unregisterTool(entry.tool.name);
+      } else if (this.pendingTools.get(entry.tool.name) === entry) {
+        this.pendingTools.delete(entry.tool.name);
+        this.registryRevision += 1;
+      }
     });
     return {
       status,

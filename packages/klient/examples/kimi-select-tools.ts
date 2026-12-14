@@ -58,7 +58,7 @@ import { bootstrap, logSeed, resolveLoggingConfig } from '@moonshot-ai/agent-cor
 import type { Tool } from '@moonshot-ai/agent-core-v2';
 import type { Model } from '@moonshot-ai/agent-core-v2';
 import type { ModelRequestInput, ModelRequester } from '@moonshot-ai/agent-core-v2';
-import { renderLoadableToolsAnnouncement } from '@moonshot-ai/agent-core-v2/agent/toolSelect/dynamicTools';
+import { renderLoadableToolsAnnouncement } from '@moonshot-ai/agent-core-v2/features/toolSelect/dynamicTools';
 import { IConfigService } from '@moonshot-ai/agent-core-v2/app/config/config';
 import type { Message } from '@moonshot-ai/agent-core-v2/contract';
 import { createStaticCredentialProvider } from '@moonshot-ai/agent-core-v2/human/credentials/credentials';

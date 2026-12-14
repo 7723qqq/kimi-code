@@ -1,11 +1,4 @@
-const CLAUDE_VISION_TOOL_PREFIXES = ['claude-3-', 'claude-3.5-', 'claude-3.7-'] as const;
-
-const CLAUDE_THINKING_VISION_TOOL_PREFIXES = [
-  'claude-opus-4',
-  'claude-sonnet-4',
-  'claude-haiku-4',
-  'claude-fable',
-] as const;
+import { parseAnthropicModelVersion } from './legalize';
 
 const ANTHROPIC_VISION_TOOL_CAPABILITY = Object.freeze({
   image_in: true,
@@ -13,6 +6,7 @@ const ANTHROPIC_VISION_TOOL_CAPABILITY = Object.freeze({
   audio_in: false,
   thinking: false,
   tool_use: true,
+  pdf_in: true,
 });
 
 const ANTHROPIC_THINKING_VISION_TOOL_CAPABILITY = Object.freeze({
@@ -21,14 +15,21 @@ const ANTHROPIC_THINKING_VISION_TOOL_CAPABILITY = Object.freeze({
   audio_in: false,
   thinking: true,
   tool_use: true,
+  pdf_in: true,
 });
 
 export function getAnthropicModelCapability(modelName: string) {
   const normalized = modelName.toLowerCase();
-  if (CLAUDE_VISION_TOOL_PREFIXES.some((prefix) => normalized.startsWith(prefix))) {
-    return ANTHROPIC_VISION_TOOL_CAPABILITY;
+  const version = parseAnthropicModelVersion(normalized);
+  if (version !== null) {
+    if (version.family === 'fable' || version.family === 'mythos') {
+      return version.major >= 5 ? ANTHROPIC_THINKING_VISION_TOOL_CAPABILITY : undefined;
+    }
+    return version.major >= 4
+      ? ANTHROPIC_THINKING_VISION_TOOL_CAPABILITY
+      : ANTHROPIC_VISION_TOOL_CAPABILITY;
   }
-  if (CLAUDE_THINKING_VISION_TOOL_PREFIXES.some((prefix) => normalized.startsWith(prefix))) {
+  if (normalized.includes('claude-fable') || normalized.includes('claude-mythos')) {
     return ANTHROPIC_THINKING_VISION_TOOL_CAPABILITY;
   }
   return undefined;

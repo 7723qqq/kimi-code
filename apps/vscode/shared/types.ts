@@ -55,9 +55,19 @@ export interface StreamError {
   terminal?: boolean;
 }
 
+export interface GoalJudgeView {
+  phase: 'started' | 'completed';
+  mode: 'checkin' | 'completion';
+  path?: 'subagent' | 'transcript';
+  ok?: boolean;
+  impossible?: boolean;
+  reason?: string;
+}
+
 export type UIStreamEvent =
   | { type: 'session_start'; sessionId: string; model?: string; _sessionId?: string }
   | { type: 'stream_complete'; result: RunResult; _sessionId?: string }
+  | { type: 'GoalJudge'; payload: GoalJudgeView; _sessionId?: string }
   | (StreamError & { _sessionId?: string })
   | (StreamEvent & { _sessionId?: string });
 

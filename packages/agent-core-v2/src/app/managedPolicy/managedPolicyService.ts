@@ -21,7 +21,8 @@ import { ManagedPolicyErrors } from "./errors";
 import { loadManagedPlugins } from "./managedPlugins";
 import { parseManagedPolicy } from "./policySchema";
 import { IManagedPolicyTrustChecker } from "./trust";
-import { PERMISSION_SECTION, PermissionRuleSchema } from "#/agent/permissionRules/configSection";
+import { PERMISSION_SECTION } from "#/agent/permissionRules/configSection";
+import { PermissionRuleSchema } from "#/agent/permissionRules/permissionRuleSchema";
 import { DEFAULT_PERMISSION_MODE_SECTION } from "#/agent/permissionMode/configSection";
 import type { PermissionMode } from "#/agent/permissionPolicy/types";
 import { isMcpServerConfig, McpServerConfigEntrySchema, type McpServerConfigEntry } from "#/mcpCore/config-override";
@@ -496,7 +497,7 @@ registerScopedService(
   LifecycleScope.App,
   IManagedPolicyOptions,
   DefaultManagedPolicyOptions,
-  ScopeActivation.OnDemand,
+  ScopeActivation.OnScopeCreated,
   'managedPolicy',
 );
 
@@ -504,6 +505,6 @@ registerScopedService(
   LifecycleScope.App,
   IManagedPolicyService,
   ManagedPolicyService,
-  ScopeActivation.OnDemand,
+  ScopeActivation.OnScopeCreated,
   'managedPolicy',
 );

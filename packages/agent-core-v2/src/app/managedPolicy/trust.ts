@@ -92,6 +92,6 @@ registerScopedService(
   LifecycleScope.App,
   IManagedPolicyTrustChecker,
   ManagedPolicyTrustCheckerService,
-  ScopeActivation.OnDemand,
+  ScopeActivation.OnScopeCreated,
   'managedPolicy',
 );

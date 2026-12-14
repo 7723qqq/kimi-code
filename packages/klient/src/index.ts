@@ -121,11 +121,11 @@ export type { AgentMeta, SessionMeta, SessionMetaPatch } from '@moonshot-ai/agen
 export type {
   ApprovalRequest,
   ApprovalResponse,
-} from '@moonshot-ai/agent-core-v2/agent/interaction/approval';
+} from '@moonshot-ai/agent-core-v2/features/interaction/approval';
 export type {
   QuestionRequest,
   QuestionResult,
-} from '@moonshot-ai/agent-core-v2/agent/interaction/question';
+} from '@moonshot-ai/agent-core-v2/features/interaction/question';
 export type { Interaction, InteractionKind } from '@moonshot-ai/agent-core-v2';
 export type { SkillSummary } from '@moonshot-ai/agent-core-v2';
 export type {

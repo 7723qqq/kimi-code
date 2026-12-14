@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, jest } from 'bun:test';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 
 import { join, normalize } from 'pathe';
@@ -15,7 +15,7 @@ import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { TOOLS_SECTION } from '#/agent/toolPolicy/configSection';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
-import { SELECT_TOOLS_TOOL_NAME } from '#/agent/toolSelect/toolSelect';
+import { SELECT_TOOLS_TOOL_NAME } from '#/features/toolSelect/toolSelect';
 import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
 import {
   DEFAULT_AGENT_PROFILE_NAME,
@@ -130,6 +130,35 @@ describe('AgentProfileService.bind', () => {
     expect(svc.getSystemPrompt()).toContain('Kimi Code CLI');
   });
 
+  it('keeps VCS metadata and node_modules collapsed and omits .DS_Store in the bound system prompt directory listing', async () => {
+    const workDir = await mkdtemp(join(tmpdir(), 'kimi-bind-work-'));
+    try {
+      await mkdir(join(workDir, '.git', 'objects'), { recursive: true });
+      await mkdir(join(workDir, 'node_modules', '.bin'), { recursive: true });
+      await mkdir(join(workDir, 'src'), { recursive: true });
+      await writeFile(join(workDir, 'src', 'index.ts'), 'export {};\n', 'utf-8');
+      await writeFile(join(workDir, 'src', '.DS_Store'), '', 'utf-8');
+      await writeFile(join(workDir, 'package.json'), '{"name":"example-app"}\n', 'utf-8');
+      await writeFile(join(workDir, '.DS_Store'), '', 'utf-8');
+
+      ctx = createTestAgent(hostEnvironmentServices(homeDir), { cwd: workDir });
+      const svc = ctx.get(IAgentProfileService);
+      await svc.bind({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
+
+      const prompt = svc.getSystemPrompt();
+      expect(prompt).toContain(
+        ['├── .git/', '├── node_modules/', '├── src/', '│   └── index.ts', '└── package.json'].join(
+          '\n',
+        ),
+      );
+      expect(prompt).not.toContain('objects/');
+      expect(prompt).not.toContain('.bin/');
+      expect(prompt).not.toContain('.DS_Store');
+    } finally {
+      await rm(workDir, { recursive: true, force: true });
+    }
+  });
+
   it('notifies dispatch listeners when a bind lands', async () => {
     const { profile: svc } = buildContext();
     const events: unknown[] = [];
@@ -167,7 +196,15 @@ describe('AgentProfileService.bind', () => {
 
     await svc.bind({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
 
-    expect(svc.data().subagents).toEqual(['coder', 'explore', 'plan', 'code-reviewer']);
+    expect(svc.data().subagents).toEqual([
+      'coder',
+      'explore',
+      'plan',
+      'draft-reviewer',
+      'spec-verifier',
+      'goal-verifier',
+      'code-reviewer',
+    ]);
   });
 
   it('recomputes the bound subagent allowlist when the catalog gains a profile after bind', async () => {
@@ -176,7 +213,14 @@ describe('AgentProfileService.bind', () => {
     const svc = ctx.get(IAgentProfileService);
 
     await svc.bind({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
-    expect(svc.data().subagents).toEqual(['coder', 'explore', 'plan']);
+    expect(svc.data().subagents).toEqual([
+      'coder',
+      'explore',
+      'plan',
+      'draft-reviewer',
+      'spec-verifier',
+      'goal-verifier',
+    ]);
 
     ctx.get(IAgentProfileRegistry).register({
       sourceId: 'workspace',
@@ -195,7 +239,15 @@ describe('AgentProfileService.bind', () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     await ctx.get(IWireService).flush();
 
-    expect(svc.data().subagents).toEqual(['coder', 'explore', 'plan', 'code-reviewer']);
+    expect(svc.data().subagents).toEqual([
+      'coder',
+      'explore',
+      'plan',
+      'draft-reviewer',
+      'spec-verifier',
+      'goal-verifier',
+      'code-reviewer',
+    ]);
 
     const bindCount = persistence.records.filter((record) => record.type === 'profile.bind').length;
     await ctx.get(ISessionAgentProfileCatalog).reload();
@@ -243,7 +295,7 @@ describe('AgentProfileService.bind', () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     await ctx.get(IWireService).flush();
 
-    expect(svc.data().subagents).toEqual(['coder', 'explore', 'plan', 'code-reviewer']);
+    expect(svc.data().subagents).toEqual(['coder', 'explore', 'plan', 'draft-reviewer', 'spec-verifier', 'goal-verifier', 'code-reviewer']);
     expect(svc.data().thinkingLevel).toBe('off');
     expect(svc.data().activeToolNames).toEqual(['Read']);
   });
@@ -1137,6 +1189,7 @@ describe('AgentToolPolicyService executor enforcement', () => {
     },
   ])('blocks a direct builtin call through $name', async ({ options, profile, disable }) => {
     ctx = createTestAgent(options, hostEnvironmentServices(homeDir));
+    await ctx.open();
     const profileService = ctx.get(IAgentProfileService);
     await profileService.bind({ profile, model: MOCK_MODEL });
     if (disable !== undefined) {
@@ -1156,6 +1209,7 @@ describe('AgentToolPolicyService executor enforcement', () => {
 
   it('blocks a direct MCP call by glob before execution', async () => {
     ctx = createTestAgent(hostEnvironmentServices(homeDir));
+    await ctx.open();
     await ctx.get(IAgentProfileService).bind({ profile: 'executor-deny-mcp', model: MOCK_MODEL });
     const probe = new PolicyProbeTool('mcp__blocked__write');
     ctx.get(IAgentToolRegistryService).register(probe, { source: 'mcp' });
@@ -1178,6 +1232,7 @@ describe('AgentToolPolicyService executor enforcement', () => {
         onDidChange: Event.None as Event<void>,
       } satisfies ISessionToolPolicyGate),
     );
+    await ctx.open();
     await ctx.get(IAgentProfileService).bind({
       profile: DEFAULT_AGENT_PROFILE_NAME,
       model: MOCK_MODEL,
@@ -1236,6 +1291,7 @@ describe('AgentToolPolicyService executor enforcement', () => {
 
   it('does not reject select_tools, the policy-gated disclosure loading entry', async () => {
     ctx = createTestAgent(hostEnvironmentServices(homeDir));
+    await ctx.open();
     await ctx
       .get(IAgentProfileService)
       .bind({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
@@ -1263,6 +1319,7 @@ describe('AgentToolPolicyService executor enforcement', () => {
     },
   ])('blocks select_tools through an explicit $name', async ({ options, disable }) => {
     ctx = createTestAgent(options, hostEnvironmentServices(homeDir));
+    await ctx.open();
     await ctx.get(IAgentProfileService).bind({
       profile: DEFAULT_AGENT_PROFILE_NAME,
       model: MOCK_MODEL,
@@ -1380,6 +1437,32 @@ describe('AgentProfileService tool-pattern warnings', () => {
       true,
     );
     expect(messages.some((m) => m.includes('"*"') && m.includes('disallowedTools'))).toBe(true);
+  });
+
+  it('stays silent when a feature-contributed tool is disabled in global [tools] config', async () => {
+    ctx = createTestAgent(
+      { initialConfig: { tools: { disabled: [SELECT_TOOLS_TOOL_NAME] } } },
+      hostEnvironmentServices(homeDir),
+    );
+    await ctx.get(IAgentProfileService).bind({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
+
+    expect(toolPatternWarnings()).toEqual([]);
+  });
+
+  it('stays silent when an inactive feature-contributed tool is listed in profile disallowedTools', async () => {
+    ctx = createTestAgent(
+      { initialConfig: { tools: { disabled: [SELECT_TOOLS_TOOL_NAME] } } },
+      hostEnvironmentServices(homeDir),
+    );
+    await ctx.get(IAgentProfileService).applyProfile(
+      normalizeAgentProfile({
+        name: 'no-dynamic-tools',
+        disallowedTools: [SELECT_TOOLS_TOOL_NAME],
+        systemPrompt: () => 'static profile',
+      }),
+    );
+
+    expect(toolPatternWarnings()).toEqual([]);
   });
 });
 

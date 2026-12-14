@@ -17,7 +17,7 @@ export {
   type GitRepositoryOptions,
   type GitWorktreeLayout,
 } from '#/fixtures/git';
-export { createTestHome, osHomeEnv, removeDirectory, type TestHome } from '#/fixtures/home';
+export { createTestHome, osHomeEnv, removeDirectory, shortPathOf, UNUSUAL_PATH_PART, type TestHome } from '#/fixtures/home';
 export {
   FAKE_MCP_SERVER,
   fakeMcpServer,

@@ -53,7 +53,7 @@ describe('AgentPlanService without an EnterPlanMode tool', () => {
       let toolExecutor: IAgentToolExecutorService;
       const records: TelemetryRecord[] = [];
 
-      beforeEach(() => {
+      beforeEach(async () => {
         records.splice(0);
         ctx = createTestAgent(
           execEnvServices({
@@ -65,6 +65,7 @@ describe('AgentPlanService without an EnterPlanMode tool', () => {
           permissionModeServices(mode),
           telemetryServices(captureTelemetry(records)),
         );
+        await ctx.open();
         toolExecutor = ctx.get(IAgentToolExecutorService);
       });
 

@@ -4,12 +4,15 @@ import { useI18n } from 'vue-i18n';
 import { Badge, Icon, Skeleton, Tooltip } from '@moonshot-ai/app-ui';
 import { basename } from '@moonshot-ai/app-core/lib';
 import type { SessionFolderInfoRow } from '@moonshot-ai/app-client/stores';
+import { track } from '@moonshot-ai/app-client/contracts';
 
 const props = withDefaults(defineProps<{
   row: SessionFolderInfoRow;
   showPrimaryBadge?: boolean;
+  ownWorktree?: boolean;
 }>(), {
   showPrimaryBadge: false,
+  ownWorktree: false,
 });
 
 const emit = defineEmits<{
@@ -63,6 +66,23 @@ function prStateClass(state: string): string {
 function prStateLabel(state: string): string {
   return PR_STATE_LABELS[normalizedPrState(state)] ?? 'Unknown';
 }
+
+function openDiff(): void {
+  if (props.ownWorktree) {
+    track('worktree_artifact_opened', { target: 'changes', source: 'info_panel', outcome: 'ok' });
+  }
+  emit('openDiff', props.row.path);
+}
+
+function openPr(url: string): void {
+  const outcome = url.length > 0 ? 'ok' : 'error';
+  if (props.ownWorktree) {
+    track('worktree_artifact_opened', { target: 'pr', source: 'info_panel', outcome });
+  } else {
+    track('session_menu_action', { action: 'openPr' });
+  }
+  emit('openPr', url);
+}
 </script>
 
 <template>
@@ -103,7 +123,7 @@ function prStateLabel(state: string): string {
             <span v-if="git.behind > 0" class="sif-behind">↓{{ git.behind }}</span>
           </span>
         </div>
-        <button type="button" class="sif-line sif-action sif-diff-button" @click="emit('openDiff', row.path)">
+        <button type="button" class="sif-line sif-action sif-diff-button" @click="openDiff">
           <Icon name="file-diff" size="md" />
           <span class="sif-changes">{{ git.additions === 0 && git.deletions === 0 ? t('header.sessionInfoNoChanges') : t('header.sessionInfoChanges') }}</span>
           <span v-if="git.additions !== 0 || git.deletions !== 0" class="sif-diff">
@@ -116,7 +136,7 @@ function prStateLabel(state: string): string {
           type="button"
           class="sif-line sif-action sif-pr"
           :title="t('header.openPr')"
-          @click="emit('openPr', pr.url)"
+          @click="openPr(pr.url)"
         >
           <Icon :name="pr.state === 'merged' ? 'git-merge' : 'git-pull-request'" size="md" />
           <span class="sif-pr-number">PR #{{ pr.number }}</span>

@@ -22,6 +22,13 @@ describe('resolveModelFamily', () => {
     expect(resolveModelFamily('workbuddy/deepseek-v4.1-flash')?.id).toBe('deepseek');
   });
 
+  it('resolves the minimax family from bare and provider-qualified ids', () => {
+    expect(resolveModelFamily('MiniMax-M3.1-Flash')?.id).toBe('minimax');
+    expect(resolveModelFamily('MiniMax Token Plan/MiniMax-M3.1-Flash')?.id).toBe('minimax');
+    expect(resolveModelFamily('MiniMax-M3.1-Flash')?.curatedAdaptation).toBe(true);
+    expect(familyAdaptationPrefixes('MiniMax-M3.1-Flash')).toEqual(['minimax']);
+  });
+
   it('is case-insensitive and returns the same profile object', () => {
     const lower = resolveModelFamily('deepseek-flash');
     const upper = resolveModelFamily('DEEPSEEK-FLASH');

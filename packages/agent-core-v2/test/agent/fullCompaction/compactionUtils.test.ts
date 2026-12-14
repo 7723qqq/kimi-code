@@ -6,6 +6,7 @@ import {
   boundCompactionSummary,
   COMPACTION_SUMMARY_BUDGET_CAP_TOKENS,
   renderActiveSkillsRecoverySection,
+  renderPersistentModeRecoverySection,
   renderRecentWorkingSetSection,
   resolveCompactionSummaryBudget,
   SNIPPED_TOOL_RESULT_MARKER,
@@ -13,6 +14,7 @@ import {
   stripPriorCompactionScaffolding,
 } from '#/agent/fullCompaction/compactionUtils';
 import { wrapSystemReminder } from '#/features/reminder/systemReminder';
+import { PERSISTENT_INJECTION_VARIANT } from '#/features/persistent/persistent';
 import { createToolMessage } from '#/llm-adapter/contract/message';
 
 function toolMessage(text: string): ContextMessage {
@@ -281,6 +283,31 @@ function priorSummaryMessage(sectionLines: readonly string[]): ContextMessage {
     origin: { kind: 'compaction_summary' },
   };
 }
+
+describe('renderPersistentModeRecoverySection', () => {
+  const persistentMessage = (enabled: boolean): ContextMessage => ({
+    role: 'system',
+    content: [{ type: 'text', text: 'persistent instructions' }],
+    toolCalls: [],
+    origin: {
+      kind: 'injection',
+      variant: PERSISTENT_INJECTION_VARIANT,
+      disclosure: { kind: 'persistent', enabled },
+    },
+  });
+
+  it('preserves a disabled persistent-mode disclosure in the compaction recovery footer', () => {
+    expect(renderPersistentModeRecoverySection([persistentMessage(false)])).toContain(
+      'previously provided persistent-mode instructions no longer apply',
+    );
+  });
+
+  it('does not withdraw the latest active persistent-mode disclosure', () => {
+    expect(
+      renderPersistentModeRecoverySection([persistentMessage(false), persistentMessage(true)]),
+    ).toBeUndefined();
+  });
+});
 
 describe('renderRecentWorkingSetSection', () => {
   it('extracts recently read and modified file paths with line ranges and error status', () => {

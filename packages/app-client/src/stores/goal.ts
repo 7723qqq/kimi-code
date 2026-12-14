@@ -1,8 +1,9 @@
 import { ref } from 'vue';
 import { defineStore } from 'pinia';
-import type { AppGoal } from '@moonshot-ai/app-core/api';
+import type { AppGoal, AppGoalJudge } from '@moonshot-ai/app-core/api';
 import { GOAL_OBJECTIVE_MAX_LENGTH, isDaemonApiError } from '@moonshot-ai/app-core/api';
 import { applyRecordDiff } from '@moonshot-ai/app-core/client';
+import type { Translator } from '@moonshot-ai/app-core/contracts';
 import { getKimiWebApi, t } from '../client/deps';
 import type { PromptEnvelope, PromptEnvelopeContent } from '../client/types';
 import { composerDisplayText } from '../lib/browserReferenceSubmission';
@@ -27,7 +28,7 @@ const GOAL_EDIT_ERROR_KEYS: Record<number, string> = {
   40915: 'warnings.goal.editComplete',
 };
 
-export function goalErrorMessage(err: unknown, keys: Record<number, string> = GOAL_ERROR_KEYS): string | undefined {
+export function goalErrorMessage(t: Translator, err: unknown, keys: Record<number, string> = GOAL_ERROR_KEYS): string | undefined {
   if (!isDaemonApiError(err) || err.code === undefined) return undefined;
   const key = keys[err.code];
   return key ? t(key) : undefined;
@@ -69,26 +70,43 @@ export function getGoalHooks(): GoalHooks | null {
 
 export const useGoalStore = defineStore('kimi.goal', () => {
   const goalBySession = ref<Record<string, AppGoal>>({});
+  const goalJudgeBySession = ref<Record<string, AppGoalJudge>>({});
   const goalVersionBySession = ref<Record<string, number>>({});
 
   function hasLoadedGoal(sessionId: string): boolean {
     return goalBySession.value[sessionId] !== undefined;
   }
 
-  function applyGoalFrame(sessionId: string, goal: AppGoal | null): void {
+  function applyGoalFrame(sessionId: string, goal: AppGoal | null, judge?: AppGoalJudge): void {
     goalVersionBySession.value[sessionId] = (goalVersionBySession.value[sessionId] ?? 0) + 1;
-    if (goal === null || goal.status === 'complete') delete goalBySession.value[sessionId];
-    else goalBySession.value[sessionId] = goal;
+    if (goal === null || goal.status === 'complete') {
+      delete goalBySession.value[sessionId];
+      if (goal === null) delete goalJudgeBySession.value[sessionId];
+    } else goalBySession.value[sessionId] = goal;
+    if (judge !== undefined) goalJudgeBySession.value[sessionId] = judge;
   }
 
-  async function createGoalObjective(sessionId: string, objective: string): Promise<boolean> {
+  function applyGoalJudgeFrame(sessionId: string, judge: AppGoalJudge | undefined): void {
+    if (judge === undefined) return;
+    goalJudgeBySession.value[sessionId] = judge;
+  }
+
+  async function createGoalObjective(
+    sessionId: string,
+    objective: string,
+    completionCriterion?: string,
+  ): Promise<boolean> {
     try {
-      await getKimiWebApi().updateSession(sessionId, { goalObjective: objective, planMode: false });
+      await getKimiWebApi().updateSession(sessionId, {
+        goalObjective: objective,
+        ...(completionCriterion !== undefined ? { goalCompletionCriterion: completionCriterion } : {}),
+        planMode: false,
+      });
       modeStore().planModeBySession = { ...modeStore().planModeBySession, [sessionId]: false };
     } catch (err) {
       goalHooks?.pushOperationFailure('createGoal', err, {
         sessionId,
-        message: goalErrorMessage(err),
+        message: goalErrorMessage(t, err),
       });
       return false;
     }
@@ -106,7 +124,7 @@ export const useGoalStore = defineStore('kimi.goal', () => {
       .catch((err) => {
         goalHooks?.pushOperationFailure('controlGoal', err, {
           sessionId: sid,
-          message: goalErrorMessage(err),
+          message: goalErrorMessage(t, err),
         });
       });
   }
@@ -121,7 +139,7 @@ export const useGoalStore = defineStore('kimi.goal', () => {
     } catch (err) {
       goalHooks?.pushOperationFailure('editGoal', err, {
         sessionId: sid,
-        message: goalErrorMessage(err, GOAL_EDIT_ERROR_KEYS),
+        message: goalErrorMessage(t, err, GOAL_EDIT_ERROR_KEYS),
       });
       return false;
     }
@@ -130,7 +148,7 @@ export const useGoalStore = defineStore('kimi.goal', () => {
 
   async function createGoal(
     objective: string | PromptEnvelopeContent,
-    opts?: { delivery?: 'steer' | 'queue'; editText?: string },
+    opts?: { delivery?: 'steer' | 'queue'; editText?: string; completionCriterion?: string },
   ): Promise<{ sessionId: string | null; promptRejected: boolean }> {
     const input = typeof objective === 'string' ? { text: objective } : structuredClone(objective);
     const trimmed = input.text.trim();
@@ -173,7 +191,7 @@ export const useGoalStore = defineStore('kimi.goal', () => {
       }
       if (!sid) return { sessionId: null, promptRejected: false };
     }
-    const created = await createGoalObjective(sid, objectiveText);
+    const created = await createGoalObjective(sid, objectiveText, opts?.completionCriterion);
     if (!created) return { sessionId: sid, promptRejected: true };
     const prompt: PromptEnvelope = {
       text: trimmed,
@@ -219,19 +237,23 @@ export const useGoalStore = defineStore('kimi.goal', () => {
 
   function forgetSessionGoal(sessionId: string): void {
     delete goalBySession.value[sessionId];
+    delete goalJudgeBySession.value[sessionId];
     delete goalVersionBySession.value[sessionId];
   }
 
   function resetGoals(): void {
     goalBySession.value = {};
+    goalJudgeBySession.value = {};
     goalVersionBySession.value = {};
   }
 
   return {
     goalBySession,
+    goalJudgeBySession,
     goalVersionBySession,
     hasLoadedGoal,
     applyGoalFrame,
+    applyGoalJudgeFrame,
     createGoalObjective,
     createGoal,
     controlGoal,

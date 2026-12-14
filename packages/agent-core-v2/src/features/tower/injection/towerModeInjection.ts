@@ -1,8 +1,12 @@
 import { Service } from '#/_base/di/service';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
-import type { ContextMessage } from '#/agent/contextMemory/types';
 import { IFlagService } from '#/app/flag/flag';
+import {
+  resolveReminderCadence,
+  type ReminderCadenceDisclosure,
+} from '#/features/reminder/reminderCadence';
 import type { IAgentReminderService } from '#/features/reminder/reminderService';
+import type { ContextInjectionResult } from '#/features/reminder/types';
 import { IAgentTowerService, TOWER_FLAG_ID } from '#/features/tower/tower';
 
 import TOWER_MODE_EXIT_REMINDER from './tower-mode-exit-reminder.md?raw';
@@ -14,6 +18,10 @@ const TOWER_MODE_FULL_REFRESH_TURNS = 5;
 const TOWER_MODE_INJECTION_VARIANT = 'tower_mode';
 const TOWER_MODE_EXIT_DISCLOSURE = 'exit';
 
+interface TowerModeReminderDisclosure extends ReminderCadenceDisclosure {
+  readonly kind: typeof TOWER_MODE_INJECTION_VARIANT;
+}
+
 export class TowerModeInjection extends Service {
   constructor(
     injector: IAgentReminderService,
@@ -23,9 +31,9 @@ export class TowerModeInjection extends Service {
   ) {
     super();
     this._register(
-      injector.register<typeof TOWER_MODE_EXIT_DISCLOSURE>(
+      injector.register<TowerModeReminderDisclosure | typeof TOWER_MODE_EXIT_DISCLOSURE>(
         TOWER_MODE_INJECTION_VARIANT,
-        ({ injectedPositions, lastInjectedAt: injectedAt, lastDisclosure }) => {
+        ({ injectedPositions, lastInjectedAt, lastDisclosure }) => {
           if (!this.tower.isActive) {
             if (injectedPositions.length === 0 || lastDisclosure === TOWER_MODE_EXIT_DISCLOSURE) {
               return undefined;
@@ -34,11 +42,23 @@ export class TowerModeInjection extends Service {
           }
           if (!this.flags.enabled(TOWER_FLAG_ID)) return undefined;
           if (injectedPositions.length === 0 || lastDisclosure === TOWER_MODE_EXIT_DISCLOSURE) {
-            return TOWER_MODE_FULL_REMINDER;
+            return reminderResult(TOWER_MODE_FULL_REMINDER, 0);
           }
-          const variant = towerModeReminderVariant(injectedAt, this.context.get());
-          if (variant === 'full') return TOWER_MODE_FULL_REMINDER;
-          if (variant === 'sparse') return TOWER_MODE_SPARSE_REMINDER;
+          const cadence = resolveReminderCadence({
+            lastInjectedAt,
+            history: this.context.get(),
+            turnsSinceFull:
+              typeof lastDisclosure === 'object' && lastDisclosure !== null
+                ? lastDisclosure.turnsSinceFull
+                : 0,
+            sparseAfterTurns: TOWER_MODE_DEDUP_MIN_TURNS,
+            fullAfterTurns: TOWER_MODE_FULL_REFRESH_TURNS,
+            refreshOnUserMessage: 'after_assistant',
+          });
+          if (cadence.variant === 'full') return reminderResult(TOWER_MODE_FULL_REMINDER, 0);
+          if (cadence.variant === 'sparse') {
+            return reminderResult(TOWER_MODE_SPARSE_REMINDER, cadence.turnsSinceFull);
+          }
           return undefined;
         },
       ),
@@ -46,30 +66,12 @@ export class TowerModeInjection extends Service {
   }
 }
 
-type TowerModeReminderVariant = 'full' | 'sparse';
-
-function towerModeReminderVariant(
-  injectedAt: number | null,
-  history: readonly ContextMessage[],
-): TowerModeReminderVariant | null {
-  if (injectedAt === null) return 'full';
-  let assistantTurnsSince = 0;
-  for (let i = injectedAt + 1; i < history.length; i++) {
-    const message = history[i];
-    if (message === undefined) continue;
-    if (message.role === 'assistant') {
-      assistantTurnsSince += 1;
-      continue;
-    }
-    if (
-      message.role === 'user' &&
-      message.origin?.kind !== 'injection' &&
-      assistantTurnsSince >= 1
-    ) {
-      return 'full';
-    }
-  }
-  if (assistantTurnsSince >= TOWER_MODE_FULL_REFRESH_TURNS) return 'full';
-  if (assistantTurnsSince >= TOWER_MODE_DEDUP_MIN_TURNS) return 'sparse';
-  return null;
+function reminderResult(
+  body: string,
+  turnsSinceFull: number,
+): ContextInjectionResult<TowerModeReminderDisclosure> {
+  return {
+    content: body,
+    disclosure: { kind: TOWER_MODE_INJECTION_VARIANT, turnsSinceFull },
+  };
 }

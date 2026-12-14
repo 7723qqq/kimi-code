@@ -32,7 +32,7 @@ function ThinkingIndicator() {
   return (
     <div className="flex items-center gap-2 mt-1 text-blue-500/80 py-1">
       <IconLoader3 className="size-3.5 animate-spin" />
-      <span className="text-[11px] font-medium tracking-wide">Processing…</span>
+      <span className="text-[11px] font-medium tracking-wide">{t('chatMessage.processing')}</span>
     </div>
   );
 }
@@ -200,7 +200,9 @@ function ForkButton({ turnIndex, className }: ForkButtonProps) {
       }
     } catch (error) {
       toast.error(
-        `Failed to fork conversation: ${error instanceof Error ? error.message : String(error)}`,
+        t('chatMessage.forkFailed', {
+          detail: error instanceof Error ? error.message : String(error),
+        }),
       );
     } finally {
       setIsForking(false);
@@ -230,11 +232,9 @@ function ForkButton({ turnIndex, className }: ForkButtonProps) {
         onOpenChange={setShowConfirm}
         title={t('chatMessage.forkConversation')}
         description={
-          isStreaming
-            ? 'The current conversation is still generating a response. Forking will stop the generation and create a new conversation from this point. Continue?'
-            : 'This will create a new conversation branching from this point. All messages after this turn will be removed in the forked conversation. Continue?'
+          isStreaming ? t('chatMessage.forkConfirmStreaming') : t('chatMessage.forkConfirmIdle')
         }
-        confirmLabel="Fork"
+        confirmLabel={t('chatMessage.forkAction')}
         onConfirm={() => {
           void doFork();
         }}

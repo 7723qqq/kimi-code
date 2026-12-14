@@ -10,6 +10,8 @@ export function permissionModeDisplayName(mode: PermissionMode): string {
       return t('tui.permissionMode.yolo');
     case 'auto':
       return t('tui.permissionMode.auto');
+    case 'unrestricted':
+      return t('tui.permissionMode.unrestricted');
   }
 }
 
@@ -21,5 +23,7 @@ export function permissionModeDescription(mode: PermissionMode): string {
       return t('tui.permissionMode.yoloDesc');
     case 'auto':
       return t('tui.permissionMode.autoDesc');
+    case 'unrestricted':
+      return t('tui.permissionMode.unrestrictedDesc');
   }
 }

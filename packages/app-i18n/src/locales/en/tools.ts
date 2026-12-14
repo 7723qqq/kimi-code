@@ -513,6 +513,11 @@ export default {
     advisor: 'Advisor',
     skill: 'Skill',
   },
+  advisor: {
+    consulting: 'Consulting advisor',
+    consulted: 'Consulted advisor',
+    failed: 'Advisor consultation failed',
+  },
   cron: {
     none: 'No cron jobs',
     field: {

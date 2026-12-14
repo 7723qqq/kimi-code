@@ -27,9 +27,9 @@ import { createPolicyRegistry } from '@moonshot-ai/core/llm/policy/registry';
 import { buildKimiFileUrl } from '#/agent/media/kimiFileUrl';
 import { IAgentMediaResolverService } from '#/agent/media/mediaResolver';
 import { mcpResultToExecutableOutput } from '#/agent/mcp/output';
-import type { ImageUploader, VideoUploader } from '#/provider-catalog/model/media';
-import type { Model } from '#/provider-catalog/model/catalog';
-import type { LlmFiles, LlmCredentialProvider } from '@moonshot-ai/core/llm/request';
+import type { ImageUploader, VideoUploader } from '#/features/providerCatalog/catalog/model/media';
+import type { Model } from '#/features/providerCatalog/catalog/model/catalog';
+import type { LlmFiles, LlmCredentialProvider, LlmRequest } from '@moonshot-ai/core/llm/request';
 import type { InitializedLlmRequester } from '@moonshot-ai/core/llm/requester';
 import { streamLlmRequest } from '@moonshot-ai/core/llm/stream';
 import { AgentMediaResolverService, mediaResolvedKey } from '#/agent/media/mediaResolverService';
@@ -46,7 +46,7 @@ import { type GetResult, IFileService } from '#/app/file/fileService';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import type { ContentPart, ImageURLPart, Message, VideoURLPart } from '@moonshot-ai/core/llm/message';
 import type { LlmOutcome, LlmRunEvent } from '@moonshot-ai/core/llm/response';
-import type { Protocol } from '#/provider-catalog/protocol/protocol';
+import type { Protocol } from '#/features/providerCatalog/catalog/protocol/protocol';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';
 import { JsonAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';
@@ -55,8 +55,8 @@ import { makeSessionContext } from '#/session/sessionContext/sessionContext';
 
 import { registerStateServices } from '../../state/stubs';
 import { createStaticCredentialProvider } from '#human/credentials/credentials';
-import { ImageUploadUnsupportedError } from '#/provider-catalog/errors';
-import { ProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import { ImageUploadUnsupportedError } from '#/features/providerCatalog/catalog/errors';
+import { ProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 const FILE_ID = 'file_abc';
 const VIDEO_BYTES = Buffer.from('tiny fake mp4 bytes');
@@ -1409,6 +1409,36 @@ describe('AgentMediaResolverService image upload', () => {
     ]);
   });
 
+  it('uploads each image at most once when the files endpoint returns 404', async () => {
+    const ids = ['shot_1', 'shot_2'];
+    const service = resolver(new Map(ids.map((id) => [id, { name: `${id}.png`, bytes: PNG_BYTES }])));
+    const uploads: number[] = [];
+    let uploadCount = 0;
+    const mockFetch: LlmFetch = async (input, init) => {
+      const request = new Request(input as string, init as RequestInit);
+      if (new URL(request.url).pathname === '/v1/files') {
+        uploadCount += 1;
+        return Response.json({ error: 'url.not_found' }, { status: 404 });
+      }
+      expect(await request.text()).toContain(PNG_DATA_URL);
+      return mockCompletion();
+    };
+    const messages: Message[] = [];
+    for (const id of [...ids, undefined]) {
+      if (id !== undefined) {
+        const url = buildKimiFileUrl(id);
+        messages.push({
+          role: 'user',
+          content: [{ type: 'image_url', imageUrl: { url } }, { type: 'image_url', imageUrl: { url } }],
+        });
+      }
+      const before = uploadCount;
+      expect((await generateKimiMediaRequest(service, messages, mockFetch)).type).toBe('done');
+      uploads.push(uploadCount - before);
+    }
+    expect(uploads).toEqual([1, 1, 0]);
+  });
+
   it('recovers a failed uploaded video reference through the same mechanism', async () => {
     const files = new Map([[FILE_ID, { name: 'clip.mp4', bytes: VIDEO_BYTES }]]);
     const blobs = blobStore();
@@ -2533,5 +2563,103 @@ describe('AgentMediaResolverService blobref hydration', () => {
     const out = await resolveMedia(service, [message], requester({}));
 
     expect(out[0]!.content).toEqual([{ type: 'image_url', imageUrl: { url: PNG_DATA_URL } }]);
+  });
+});
+
+describe('registerAgentMediaTools', () => {
+  const tools = [
+    { name: 'Read', description: 'read', parameters: {} },
+    { name: 'ReadMediaFile', description: 'read media', parameters: {} },
+  ];
+
+  async function resolveTools(
+    capability: { image_in: boolean; video_in: boolean },
+    messages: readonly Message[],
+  ): Promise<LlmRequest> {
+    const policy = createPolicyRegistry();
+    registerAgentMediaTools(policy);
+    const request = {
+      model: { spec: { capability } },
+      profile: { systemPrompt: '', tools },
+      content: { messages },
+    } as unknown as LlmRequest;
+    return policy.resolvers[0]!.resolve(request, {
+      signal: new AbortController().signal,
+      report: mock(() => undefined),
+      appliedRecoveries: [],
+    });
+  }
+
+  it('leaves the tool baseline untouched for vision models', async () => {
+    const out = await resolveTools({ image_in: true, video_in: true }, []);
+    expect(out.profile?.tools).toBe(tools);
+  });
+
+  it('hides Read and ReadMediaFile media results for non-vision models while keeping text Read results', async () => {
+    const messages: Message[] = [
+      {
+        role: 'assistant',
+        content: [{ type: 'text', text: 'reading files' }],
+        toolCalls: [
+          { type: 'function', id: 'call_img', name: 'Read', arguments: '{"path":"/tmp/a.png"}' },
+          { type: 'function', id: 'call_txt', name: 'Read', arguments: '{"path":"/tmp/b.md"}' },
+          { type: 'function', id: 'call_vid', name: 'ReadMediaFile', arguments: '{"path":"/tmp/c.mp4"}' },
+        ],
+      },
+      {
+        role: 'tool',
+        toolCallId: 'call_img',
+        content: [
+          { type: 'text', text: '<image path="/tmp/a.png">' },
+          { type: 'image_url', imageUrl: { url: PNG_DATA_URL } },
+          { type: 'text', text: '</image>' },
+        ],
+      },
+      {
+        role: 'tool',
+        toolCallId: 'call_txt',
+        content: [{ type: 'text', text: '1\t<image path="/tmp/not-media.png">' }],
+      },
+      {
+        role: 'tool',
+        toolCallId: 'call_vid',
+        content: [
+          { type: 'text', text: '<video path="/tmp/c.mp4">' },
+          { type: 'video_url', videoUrl: { url: 'data:video/mp4;base64,AAAA' } },
+          { type: 'text', text: '</video>' },
+        ],
+      },
+    ];
+    const out = await resolveTools({ image_in: false, video_in: false }, messages);
+    expect(out.profile?.tools).toEqual([tools[0]!]);
+    expect(out.profile?.tools?.[0]).toBe(tools[0]!);
+    expect(out.content.messages).toEqual([
+      {
+        role: 'assistant',
+        content: [{ type: 'text', text: 'reading files' }],
+        toolCalls: [
+          { type: 'function', id: 'call_txt', name: 'Read', arguments: '{"path":"/tmp/b.md"}' },
+        ],
+      },
+      {
+        role: 'user',
+        content: [{
+          type: 'text',
+          text:
+            '[image omitted: a Read tool result was hidden because the current model does not support image input; ' +
+            'use a model with image input capability to view it]\n<image path="/tmp/a.png"></image>',
+        }],
+      },
+      messages[2]!,
+      {
+        role: 'user',
+        content: [{
+          type: 'text',
+          text:
+            '[video omitted: a ReadMediaFile tool result was hidden because the current model does not support video input; ' +
+            'use a model with video input capability to view it]\n<video path="/tmp/c.mp4"></video>',
+        }],
+      },
+    ]);
   });
 });

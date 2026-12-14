@@ -23,7 +23,7 @@ import {
   resolveActiveToolNames,
 } from '#/agent/toolPolicy/evaluate';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
-import { SELECT_TOOLS_TOOL_NAME } from '#/agent/toolSelect/toolSelect';
+import { SELECT_TOOLS_TOOL_NAME } from '#/features/toolSelect/toolSelect';
 import {
   ToolAccesses,
   isMcpToolName,
@@ -37,7 +37,6 @@ import {
   registerAgentToolService,
 } from '#/agent/toolRegistry/toolContribution';
 import { IAgentToolRegistryService, type ToolReference } from '#/agent/toolRegistry/toolRegistry';
-import { READ_MEDIA_FILE_TOOL_NAME } from '#/agent/tools/read-media-file/read-media-file';
 import { type AgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import {
   isDiscoveredAgentProfileSource,
@@ -246,17 +245,6 @@ export class SubagentTool implements ISubagentTool {
         }
       }
     });
-    if (refs.get(READ_MEDIA_FILE_TOOL_NAME)?.source !== 'user') {
-      if (
-        this.anySubagentModelSupports(
-          (capabilities) => capabilities.image_in || capabilities.video_in,
-        )
-      ) {
-        refs.set(READ_MEDIA_FILE_TOOL_NAME, { name: READ_MEDIA_FILE_TOOL_NAME, source: 'builtin' });
-      } else {
-        refs.delete(READ_MEDIA_FILE_TOOL_NAME);
-      }
-    }
     if (
       !this.anySubagentModelSupports(
         (capabilities) => capabilities.dynamically_loaded_tools === true && capabilities.tool_use,

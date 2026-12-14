@@ -479,7 +479,7 @@ export async function startStubModel(): Promise<StubModel> {
   };
 }
 
-export type PermissionMode = 'manual' | 'auto' | 'yolo';
+export type PermissionMode = 'manual' | 'auto' | 'yolo' | 'unrestricted';
 
 export function stubModelConfig(baseUrl: string, permissionMode?: PermissionMode): string {
   return [

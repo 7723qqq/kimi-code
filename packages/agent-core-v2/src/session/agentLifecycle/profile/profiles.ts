@@ -8,6 +8,7 @@ import {
   skillActiveFor,
   TASK_AGENT_ROLE_PREFIX,
 } from '#/app/agentProfileCatalog/profile-shared';
+import { TOWER_MAIN_EXECUTION_TOOL_NAMES } from '#/features/tower/tower';
 
 import EXPLORE_ROLE from './explore-overlay.md?raw';
 import { collectGitContext } from './gitContext';
@@ -40,22 +41,12 @@ const AGENT_TOOLS = [
   'EnterSpecMode',
   'ExitSpecMode',
   'SpecSubmitForReview',
+  'SpecRequestInstall',
   'CreateGoal',
   'GetGoal',
   'SetGoalBudget',
   'UpdateGoal',
-  'TowerInit',
-  'TowerPlan',
-  'TowerSpawn',
-  'TowerMerge',
-  'TowerRebase',
-  'TowerTeardown',
-  'TowerSend',
-  'TowerInbox',
-  'TowerFinding',
-  'TowerReview',
-  'TowerMission',
-  'TowerStatus',
+  ...TOWER_MAIN_EXECUTION_TOOL_NAMES,
   'RepoMap',
   'run_code',
   'lsp',
@@ -113,7 +104,7 @@ registerAgentProfile({
   name: 'agent',
   description: 'Default agent',
   tools: AGENT_TOOLS,
-  subagents: ['coder', 'explore', 'plan', 'draft-reviewer', 'spec-verifier'],
+  subagents: ['coder', 'explore', 'plan', 'draft-reviewer', 'spec-verifier', 'goal-verifier'],
   renderSystemPrompt: (context) =>
     renderSystemPromptResult('', context, { skillActive: skillActiveFor(AGENT_TOOLS) }),
 });

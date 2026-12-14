@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
 
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
-import { IAgentToolSelectAnnouncementsService } from '#/agent/toolSelect/toolSelectAnnouncements';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { IAgentToolSelectAnnouncementsService } from '#/features/toolSelect/toolSelectAnnouncements';
 import { IAgentPlanService } from '#/features/plan/plan';
 
 import { runWillBeginStepHooks, type StubLoop } from '../../../agent/loop/stubs';
@@ -61,6 +61,7 @@ describe('PlanModeService dynamic injection content', () => {
         }),
       }),
     );
+    await ctx.open();
     context = ctx.get(IAgentContextMemoryService);
     plan = ctx.get(IAgentPlanService);
     await ctx.restorePersisted();
@@ -110,7 +111,7 @@ describe('PlanModeService dynamic injection content', () => {
     await enterPlan(plan);
 
     await injectDynamic(ctx);
-    plan.exit();
+    await plan.exit();
     await injectDynamic(ctx);
 
     expect(planReminderMessages(context)).toHaveLength(2);
@@ -155,6 +156,7 @@ describe('PlanModeService dynamic injection cadence', () => {
         }),
       }),
     );
+    await ctx.open();
     context = ctx.get(IAgentContextMemoryService);
     plan = ctx.get(IAgentPlanService);
     await ctx.restorePersisted();
@@ -192,14 +194,17 @@ describe('PlanModeService dynamic injection cadence', () => {
     expect(text).toContain(`Plan file: ${planFilePath}`);
   });
 
-  it('refreshes the full reminder after the long assistant-turn threshold', async () => {
+  it('refreshes the full reminder after five assistant turns across sparse reminders', async () => {
     await enterPlan(plan);
 
     await injectDynamic(ctx);
-    for (let i = 0; i < 5; i += 1) {
-      appendAssistantTurn(ctx, context, `assistant ${String(i)}`);
+    for (let turn = 1; turn <= 5; turn += 1) {
+      appendAssistantTurn(ctx, context, `assistant ${String(turn)}`);
+      await injectDynamic(ctx);
+      if (turn === 2 || turn === 4) {
+        expect(lastPlanReminder(context)).toContain('Plan mode still active');
+      }
     }
-    await injectDynamic(ctx);
 
     const text = lastPlanReminder(context);
     expect(text).toContain('Plan mode is active');

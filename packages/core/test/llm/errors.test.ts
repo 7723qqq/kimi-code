@@ -1,3 +1,5 @@
+import { describe, expect, it } from 'bun:test';
+
 import { APIError as RawAnthropicSDKAPIError } from '@anthropic-ai/sdk';
 import { ApiError as RawGoogleGenAISDKApiError } from '@google/genai';
 import {
@@ -6,22 +8,18 @@ import {
   APIError as RawOpenAISDKAPIError,
   OpenAIError as RawOpenAISDKError,
 } from 'openai';
-import { describe, expect, it } from 'bun:test';
 
-import { classifyKimiQuotaError } from '#/llm/builtin/provider/kimi/errors';
-import {
-  kimiAnthropicProtocol,
-  kimiOpenAIProtocol,
-} from '#/llm/builtin/provider/kimi/protocol';
 import { decodeError as convertAnthropicError } from '#/llm/builtin/protocol/anthropic/decode';
 import { decodeError as convertGoogleGenAIError } from '#/llm/builtin/protocol/google-genai/decode';
+import { createDecoder as createOpenAIResponsesDecoder } from '#/llm/builtin/protocol/openai-responses/decode';
 import {
   convertOpenAIError,
   decodeError as decodeOpenAIError,
 } from '#/llm/builtin/protocol/openai/decode';
-import { createDecoder as createOpenAIResponsesDecoder } from '#/llm/builtin/protocol/openai-responses/decode';
+import { classifyKimiQuotaError } from '#/llm/builtin/provider/kimi/errors';
+import { kimiAnthropicProtocol, kimiOpenAIProtocol } from '#/llm/builtin/provider/kimi/protocol';
 import { isRetryableError } from '#/llm/policy/retry';
-import type { LlmRemoteErrorMessage } from '#/llm/response';
+import { llmErrorName, type LlmRemoteErrorMessage } from '#/llm/response';
 
 describe('convertOpenAIError', () => {
   it('as an API consumer, I want abort errors converted to abort kind', () => {
@@ -51,6 +49,25 @@ describe('convertOpenAIError', () => {
     expect(
       convertOpenAIError(new RawOpenAISDKConnectionError({ message: 'connection refused' })),
     ).toEqual({ kind: 'connection', message: 'connection refused', retryable: true });
+  });
+
+  it('as a TUI user, I want a Bun ECONNRESET socket failure shown without the fetch verbose hint or a TypeError name', () => {
+    const cause = Object.assign(
+      new TypeError(
+        'ECONNRESET: The socket connection was closed unexpectedly. For more information, pass `verbose: true` in the second argument to fetch()',
+      ),
+      { code: 'ECONNRESET' },
+    );
+    const raw = new RawOpenAISDKConnectionError({ message: cause.message, cause });
+    const converted = convertOpenAIError(raw);
+    expect(converted).toEqual({
+      kind: 'connection',
+      message: 'ECONNRESET: The socket connection was closed unexpectedly.',
+      retryable: true,
+      code: 'ECONNRESET',
+    });
+    expect(converted).not.toHaveProperty('name');
+    expect(llmErrorName(converted)).toBe('APIConnectionError');
   });
 
   it('as an API consumer, I want 429 mapped to rate_limit with retry-after and the backend message', () => {
@@ -319,6 +336,22 @@ describe('convertOpenAIError', () => {
       message: 'Error: plain',
       retryable: true,
     });
+    expect(convertOpenAIError(new Error('ECONNRESET'))).toEqual({
+      kind: 'connection',
+      message: 'ECONNRESET',
+      retryable: true,
+    });
+    expect(
+      convertOpenAIError(
+        new Error(
+          'ECONNRESET: The socket connection was closed unexpectedly. For more information, pass `verbose: true` in the second argument to fetch()',
+        ),
+      ),
+    ).toEqual({
+      kind: 'connection',
+      message: 'ECONNRESET: The socket connection was closed unexpectedly.',
+      retryable: true,
+    });
   });
 
   it('as an API consumer, I want non-error values wrapped as unknown', () => {
@@ -388,20 +421,24 @@ describe('classifyKimiQuotaError', () => {
   });
 
   it('as an API consumer, I want classification to avoid relying on message wording', () => {
-    expect(classifyKimiQuotaError({
-      status: 429,
-      message: 'insufficient balance',
-      error: { message: 'insufficient balance' },
-      headers: new Headers(),
-    })).toBeUndefined();
+    expect(
+      classifyKimiQuotaError({
+        status: 429,
+        message: 'insufficient balance',
+        error: { message: 'insufficient balance' },
+        headers: new Headers(),
+      }),
+    ).toBeUndefined();
   });
 
   it('as an API consumer, I want non-429 errors ignored even when they carry a quota code', () => {
-    expect(classifyKimiQuotaError({
-      status: 400,
-      code: 'exceeded_current_quota_error',
-      error: { message: 'backend quota message' },
-    })).toBeUndefined();
+    expect(
+      classifyKimiQuotaError({
+        status: 400,
+        code: 'exceeded_current_quota_error',
+        error: { message: 'backend quota message' },
+      }),
+    ).toBeUndefined();
   });
 });
 

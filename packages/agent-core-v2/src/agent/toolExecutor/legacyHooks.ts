@@ -34,6 +34,7 @@ export function legacyExecutionContext(
     trace: context.context.trace,
     toolCall: { ...context.call, arguments: JSON.stringify(context.args) },
     toolCalls: [context.call],
+    tool: context.prepared.tool,
     args: context.args,
     execution: context.prepared.execution,
   };
@@ -105,6 +106,7 @@ export function legacyDidExecuteContext(context: LegacyAfterContext): ToolDidExe
     trace: context.context.trace,
     toolCall: context.call,
     toolCalls: [context.call],
+    tool: prepared?.tool,
     args: context.args,
     outcome,
     accesses: prepared?.kind === 'execute' ? prepared.accesses : undefined,

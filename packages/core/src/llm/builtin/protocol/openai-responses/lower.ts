@@ -1,8 +1,10 @@
 import type OpenAI from 'openai';
 import { shake } from 'radashi';
 
-import type { ContentPart, Message, ToolDescription } from '@moonshot-ai/core/llm/message';
-import type { LlmSampling, ResponseFormat, ThinkingRequestOptions } from '@moonshot-ai/core/llm/request';
+import { extractText, type ContentPart, type Message, type ToolDescription } from '@moonshot-ai/core/llm/message';
+import type { LlmRecovery } from '#/llm/policy/recovery';
+import type { LlmRequest, LlmSampling, ResponseFormat, ThinkingRequestOptions } from '@moonshot-ai/core/llm/request';
+import type { LlmErrorMessage } from '@moonshot-ai/core/llm/response';
 import { mediaUrlOf } from '#/llm/protocol/kit/media';
 import { withExtras } from '#/llm/protocol/kit/params';
 import type { NativeModule, PipelineSpec } from '#/llm/protocol/pipeline';
@@ -14,8 +16,9 @@ import { sanitizeOpenAIResponsesCallId } from '../tool-call-id';
 import { convertToolResultToPlainText } from '../tool-result-text';
 import type { ResponsesInputContentItem, ResponsesInputItem } from './contract';
 import { asRawObject } from './decode';
-import { openAIResponsesModelLegality } from './legalize';
 import type { OpenAIResponsesOptions } from './index';
+import { openAIResponsesModelLegality } from './legalize';
+import { applyOpenAIResponsesBetaParams, type OpenAIResponsesBetaOptions } from './beta';
 
 export type NativePart = ResponsesInputContentItem;
 
@@ -25,7 +28,11 @@ export type NativeTool = Readonly<Record<string, unknown>>;
 
 export type OpenAIResponsesParams = {
   readonly prompt_cache_key?: string;
-  readonly reasoning?: { readonly effort?: string; readonly summary?: string };
+  readonly reasoning?: {
+    readonly effort?: string;
+    readonly summary?: string;
+    readonly persistent?: boolean;
+  };
   readonly include?: readonly string[];
   readonly text?: Record<string, unknown>;
   readonly max_output_tokens?: number;
@@ -67,7 +74,7 @@ function mapAudioUrlToInputItem(url: string): NativePart | null {
 
 function contentPartsToInputItems(
   parts: readonly ContentPart[],
-  detail: 'auto' | undefined,
+  detail?: 'auto',
 ): NativePart[] {
   const items: NativePart[] = [];
   for (const part of parts) {
@@ -109,40 +116,101 @@ function contentPartsToOutputItems(parts: readonly ContentPart[]): NativePart[] 
   return items;
 }
 
-const OPENAI_RESPONSES_DEVELOPER_ROLE_MODELS = new Set([
+function toolOutputUsesParts(
+  parts: readonly ContentPart[],
+  conversion: OpenAIResponsesOptions['toolMessageConversion'],
+): boolean {
+  if (conversion === 'keep_parts') return true;
+  if (conversion === 'extract_text') return false;
+  return parts.some(
+    (part) =>
+      part.type === 'image_url' ||
+      part.type === 'audio_url' ||
+      part.type === 'video_url' ||
+      part.type === 'document_url',
+  );
+}
+
+const OPENAI_RESPONSES_DEVELOPER_ROLE_FAMILIES = [
   'gpt-4.1',
-  'gpt-4.1-mini',
-  'gpt-4.1-nano',
-  'gpt-5-codex',
+  'gpt-5',
+  'gpt-6',
   'o1',
-  'o1-mini',
-  'o1-pro',
   'o3',
-  'o3-mini',
-  'o3-pro',
   'o4-mini',
-]);
+] as const;
 
 function usesOpenAIResponsesDeveloperRole(modelName: string): boolean {
-  const normalized = modelName.toLowerCase();
-  if (OPENAI_RESPONSES_DEVELOPER_ROLE_MODELS.has(normalized)) return true;
-  for (const cataloguedModel of OPENAI_RESPONSES_DEVELOPER_ROLE_MODELS) {
-    if (normalized.startsWith(cataloguedModel + '-')) return true;
-  }
-  return false;
+  const normalized = modelName.toLowerCase().split('/').at(-1) ?? modelName.toLowerCase();
+  return OPENAI_RESPONSES_DEVELOPER_ROLE_FAMILIES.some(
+    (family) =>
+      normalized === family ||
+      normalized.startsWith(`${family}-`) ||
+      normalized.startsWith(`${family}.`),
+  );
 }
 
 type OpenAIResponsesModule = LlmModule<OpenAIResponsesOptions>;
 
-function lowerMessage(message: Message, module: OpenAIResponsesModule): NativeMessage[] {
+function partMetaString(part: ContentPart, key: string): string | undefined {
+  const value = (part as { readonly meta?: Record<string, unknown> }).meta?.[key];
+  return typeof value === 'string' && value.length > 0 ? value : undefined;
+}
+
+function rejectsPendingCommentary(module: OpenAIResponsesModule): boolean {
+  return (
+    module.model.spec.provider === 'meta' || /(?:^|\/)muse-/i.test(module.model.spec.name)
+  );
+}
+
+interface AssistantPartGroup {
+  readonly itemId?: string;
+  readonly phase?: string;
+  readonly parts: ContentPart[];
+}
+
+function groupAssistantParts(
+  parts: readonly ContentPart[],
+  module: OpenAIResponsesModule,
+  minToolBlock: number | undefined,
+): AssistantPartGroup[] {
+  const groups: AssistantPartGroup[] = [];
+  const stripPhase = rejectsPendingCommentary(module);
+  for (const part of parts) {
+    let phase = partMetaString(part, 'phase');
+    if (
+      stripPhase &&
+      phase === 'commentary' &&
+      part.blockIndex !== undefined &&
+      minToolBlock !== undefined &&
+      part.blockIndex > minToolBlock
+    ) {
+      phase = undefined;
+    }
+    const itemId = partMetaString(part, 'itemId');
+    const last = groups.at(-1);
+    if (last !== undefined && last.itemId === itemId && last.phase === phase) {
+      last.parts.push(part);
+    } else {
+      groups.push({ itemId, phase, parts: [part] });
+    }
+  }
+  return groups;
+}
+
+export function lowerMessage(message: Message, module: OpenAIResponsesModule): NativeMessage[] {
   if (message.role === 'tool') {
+    const conversion = module.options?.toolMessageConversion;
+    const output =
+      conversion === 'extract_text'
+        ? convertToolResultToPlainText(message)
+        : toolOutputUsesParts(message.content, conversion)
+          ? contentPartsToInputItems(message.content)
+          : extractText(message, '\n');
     return [
       {
         call_id: message.toolCallId,
-        output:
-          module.options?.toolMessageConversion === 'extract_text'
-            ? convertToolResultToPlainText(message)
-            : contentPartsToInputItems(message.content, undefined),
+        output: Array.isArray(output) && output.length === 0 ? '' : output,
         type: 'function_call_output',
       },
     ];
@@ -156,15 +224,28 @@ function lowerMessage(message: Message, module: OpenAIResponsesModule): NativeMe
 
   if (message.content.length > 0) {
     const pendingParts: ContentPart[] = [];
+    let minToolBlock: number | undefined;
+    if (message.role === 'assistant') {
+      for (const toolCall of message.toolCalls) {
+        if (toolCall.blockIndex === undefined) continue;
+        minToolBlock =
+          minToolBlock === undefined ? toolCall.blockIndex : Math.min(minToolBlock, toolCall.blockIndex);
+      }
+    }
 
     const flushPendingParts = (): void => {
       if (pendingParts.length === 0) return;
       if (role === 'assistant') {
-        result.push({
-          content: contentPartsToOutputItems(pendingParts),
-          role,
-          type: 'message',
-        });
+        for (const group of groupAssistantParts(pendingParts, module, minToolBlock)) {
+          result.push({
+            content: contentPartsToOutputItems(group.parts),
+            role,
+            type: 'message',
+            status: 'completed',
+            ...(group.itemId === undefined ? {} : { id: group.itemId }),
+            ...(group.phase === undefined ? {} : { phase: group.phase }),
+          });
+        }
       } else {
         result.push({
           content: contentPartsToInputItems(pendingParts, 'auto'),
@@ -182,23 +263,43 @@ function lowerMessage(message: Message, module: OpenAIResponsesModule): NativeMe
       if (part === undefined) break;
       if (part.type === 'think') {
         flushPendingParts();
-        const encryptedValue = part.encrypted;
-        const summaries: { type: 'summary_text'; text: string }[] = [
-          { type: 'summary_text', text: part.think },
-        ];
+        const groupItemId = partMetaString(part, 'itemId');
+        let encryptedValue = part.encrypted;
+        const summaries: { type: 'summary_text'; text: string }[] = [];
+        if (part.think.length > 0) summaries.push({ type: 'summary_text', text: part.think });
         i += 1;
         while (i < n) {
           const nextPart = message.content[i];
           if (nextPart === undefined) break;
           if (nextPart.type !== 'think') break;
-          if (nextPart.encrypted !== encryptedValue) break;
-          summaries.push({ type: 'summary_text', text: nextPart.think });
+          const nextItemId = partMetaString(nextPart, 'itemId');
+          if (
+            nextItemId === undefined &&
+            nextPart.think.length === 0 &&
+            nextPart.encrypted === undefined
+          ) {
+            i += 1;
+            continue;
+          }
+          const sameGroup =
+            groupItemId !== undefined
+              ? nextItemId === groupItemId
+              : nextItemId === undefined && nextPart.encrypted === encryptedValue;
+          if (!sameGroup) break;
+          if (encryptedValue === undefined && nextPart.encrypted !== undefined) {
+            encryptedValue = nextPart.encrypted;
+          }
+          if (nextPart.think.length > 0) {
+            summaries.push({ type: 'summary_text', text: nextPart.think });
+          }
           i += 1;
         }
+        if (summaries.length === 0 && encryptedValue === undefined) continue;
         result.push({
           summary: summaries,
           type: 'reasoning',
           encrypted_content: encryptedValue,
+          ...(groupItemId === undefined ? {} : { id: groupItemId }),
         });
       } else {
         pendingParts.push(part);
@@ -211,11 +312,15 @@ function lowerMessage(message: Message, module: OpenAIResponsesModule): NativeMe
 
   if (message.role === 'assistant') {
     for (const toolCall of message.toolCalls) {
+      const itemId =
+        typeof toolCall.extras?.['itemId'] === 'string' ? toolCall.extras['itemId'] : undefined;
       result.push({
         arguments: toolCall.arguments ?? '{}',
         call_id: toolCall.id,
         name: toolCall.name,
         type: 'function_call',
+        status: 'completed',
+        ...(itemId === undefined ? {} : { id: itemId }),
       });
     }
   }
@@ -229,10 +334,13 @@ function encodeThinking(
 ): Partial<OpenAIResponsesParams> | undefined {
   if (thinking === undefined) return undefined;
   const effort = resolveReasoningEffort(thinking, module.model.spec);
-  if (effort === undefined) return undefined;
+  if (effort === undefined && thinking.persistent !== true) return undefined;
   return {
-    reasoning: { effort, summary: 'auto' },
-    include: ['reasoning.encrypted_content'],
+    reasoning: {
+      ...(effort === undefined ? {} : { effort, summary: 'auto' }),
+      ...(thinking.persistent === true ? { persistent: true } : undefined),
+    },
+    ...(effort === undefined ? {} : { include: ['reasoning.encrypted_content'] }),
   };
 }
 
@@ -266,21 +374,40 @@ function defaultTool(tool: ToolDescription): Record<string, unknown> {
   };
 }
 
+function dedupeItemIds(items: readonly NativeMessage[]): NativeMessage[] {
+  const seen = new Set<string>();
+  return items.map((item) => {
+    const id = (item as unknown as { readonly id?: unknown }).id;
+    if (typeof id !== 'string' || id.length === 0) return item;
+    if (!seen.has(id)) {
+      seen.add(id);
+      return item;
+    }
+    const copy: Record<string, unknown> = {
+      ...(item as unknown as Record<string, unknown>),
+    };
+    delete copy['id'];
+    return copy as unknown as NativeMessage;
+  });
+}
+
 function flatten(
   native: NativeModule<NativeMessage, NativeTool, OpenAIResponsesParams>,
   module: OpenAIResponsesModule,
 ): Request {
-  const params = withExtras(
+  const baseParams = withExtras(
     {
       model: module.model.spec.name,
       instructions: native.system ? native.system : undefined,
-      input: native.messages,
+      input: dedupeItemIds(native.messages),
       tools: native.tools.length === 0 ? undefined : native.tools,
       store: false,
       ...native.params,
     },
     module.options?.extras,
   );
+  const beta: OpenAIResponsesBetaOptions | undefined = module.options?.beta;
+  const params = applyOpenAIResponsesBetaParams(baseParams as Record<string, unknown>, beta);
   return { params: params as unknown as Request['params'] };
 }
 
@@ -289,6 +416,91 @@ export const openAIResponsesMedia: MediaSupport = {
     image: { mimes: 'any', sources: ['url', 'inline', 'file'], inToolResult: 'native' },
     audio: { mimes: 'any', sources: ['url', 'inline', 'file'], inToolResult: 'native' },
     video: { mimes: 'any', sources: ['url', 'inline', 'file'], inToolResult: 'native' },
+  },
+};
+
+export const OPENAI_RESPONSES_TOOL_OUTPUT_RECOVERY_ID = 'openai_responses_tool_output';
+
+const TOOL_OUTPUT_PATH = /\binput(?:\/(\d+)|\[(\d+)\]|\.(\d+))[/.]output\b/gi;
+const NAMED_TOOL_OUTPUT_PATH = /\bfunction_call_output\b[\s\S]{0,80}\boutput\b/i;
+
+export function isOpenAIResponsesToolOutputValidationError(
+  error: LlmErrorMessage,
+  message = error.message,
+): boolean {
+  if (error.kind !== 'status' && error.kind !== 'provider') return false;
+  if (message.search(TOOL_OUTPUT_PATH) === -1 && !NAMED_TOOL_OUTPUT_PATH.test(message)) return false;
+  if (error.kind === 'provider') return true;
+  const status = error.statusCode;
+  if (status === 400 || status === 422) return true;
+  if (status !== undefined && (status < 500 || status >= 600)) return false;
+  return (
+    error.code === 'validation_error' ||
+    /\[validation_error\]|\bvalidation failed:|\bmust be (?:a )?(?:string|array)\b/i.test(message)
+  );
+}
+
+function isStructuredToolOutputItem(value: unknown): boolean {
+  const item = asRawObject(value);
+  return item?.['type'] === 'function_call_output' && Array.isArray(item['output']);
+}
+
+function rejectedToolOutputUsesParts(encodedRequest: unknown, message: string): boolean {
+  const input = asRawObject(asRawObject(encodedRequest)?.['params'])?.['input'];
+  if (!Array.isArray(input)) return false;
+
+  let hasIndexedItem = false;
+  for (const match of message.matchAll(TOOL_OUTPUT_PATH)) {
+    const index = Number(match[1] ?? match[2] ?? match[3]);
+    const item: unknown = input[index];
+    if (item === undefined) continue;
+    hasIndexedItem = true;
+    if (isStructuredToolOutputItem(item)) return true;
+  }
+  return !hasIndexedItem && input.some(isStructuredToolOutputItem);
+}
+
+function usesStructuredToolOutput(request: LlmRequest): boolean {
+  const options = request.protocol.options as OpenAIResponsesOptions | undefined;
+  return request.content.messages.some(
+    (message) => message.role === 'tool' && toolOutputUsesParts(message.content, options?.toolMessageConversion),
+  );
+}
+
+export function extractTextToolOutput(request: LlmRequest): LlmRequest {
+  if (!usesStructuredToolOutput(request)) return request;
+  const options = (request.protocol.options ?? {}) as Record<string, unknown>;
+  return {
+    ...request,
+    protocol: {
+      ...request.protocol,
+      options: {
+        ...options,
+        toolMessageConversion: 'extract_text',
+      },
+    },
+  };
+}
+
+export const openAIResponsesToolOutputRecovery: LlmRecovery = {
+  propose: ({ error, request, encodedRequest, appliedRecoveries, rawError }) => {
+    if (
+      appliedRecoveries.some(
+        (entry) => entry.strategy === OPENAI_RESPONSES_TOOL_OUTPUT_RECOVERY_ID,
+      )
+    ) {
+      return;
+    }
+    const message = error.message || (rawError instanceof Error ? rawError.message : '');
+    if (!isOpenAIResponsesToolOutputValidationError(error, message)) return;
+    if (!rejectedToolOutputUsesParts(encodedRequest, message)) return;
+    if (extractTextToolOutput(request) === request) return;
+    return {
+      strategy: OPENAI_RESPONSES_TOOL_OUTPUT_RECOVERY_ID,
+      action: 'extract_text',
+      rewrite: extractTextToolOutput,
+      reuse: { key: OPENAI_RESPONSES_TOOL_OUTPUT_RECOVERY_ID, when: 'success' },
+    };
   },
 };
 

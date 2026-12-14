@@ -12,6 +12,11 @@ import { dirname, join, relative, resolve } from 'node:path';
 export const COMPLETENESS_EXEMPT_PREFIXES = ['.changeset/'];
 
 const DRIFT_ALLOWLIST = join('tools', 'review', 'upstream-drift-allow.txt');
+const MAPPED_EVIDENCE = 'mapped:';
+const UPSTREAM_URL = 'https://github.com/MoonshotAI/kimi-code.git';
+const COMMIT_SHA = /^[0-9a-f]{40}$/;
+const GITHUB_APPROVAL =
+  /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(?:issues|pull)\/\d+#((?:issuecomment-|pullrequestreview-|discussion_r)\d+)$/;
 
 function git(root, args) {
   const result = Bun.spawnSync(['git', ...args], { cwd: root, maxBuffer: 1 << 28 });
@@ -30,6 +35,7 @@ function git(root, args) {
 export function listCommitFiles(root, sha) {
   const result = git(root, [
     'diff-tree',
+    '--root',
     '--no-commit-id',
     '--name-status',
     '-r',
@@ -42,7 +48,11 @@ export function listCommitFiles(root, sha) {
   if (result.code !== 0) {
     throw new Error(`git diff-tree ${sha} failed: ${result.stderr.trim()}`);
   }
-  const fields = result.stdout.split('\0');
+  return parseChangedFiles(result.stdout);
+}
+
+function parseChangedFiles(output) {
+  const fields = output.split('\0');
   const entries = [];
   for (let index = 0; index + 1 < fields.length; index += 2) {
     const status = fields[index];
@@ -59,6 +69,21 @@ export function listTreeFiles(root, ref = 'HEAD') {
     throw new Error(`git ls-tree ${ref} failed: ${result.stderr.trim()}`);
   }
   return new Set(result.stdout.split('\0').filter((path) => path !== ''));
+}
+
+export function listIndexFiles(root) {
+  const files = listTreeFiles(root);
+  const result = git(root, [
+    'diff', '--cached', '--no-renames', '--ita-invisible-in-index', '--diff-filter=ADU',
+    '--name-status', '-z', 'HEAD', '--',
+  ]);
+  if (result.code !== 0) throw new Error(`cannot read staged files: ${result.stderr.trim()}`);
+  for (const { status, path } of parseChangedFiles(result.stdout)) {
+    if (status === 'A') files.add(path);
+    else if (status === 'D') files.delete(path);
+    else throw new Error(`cannot close a verdict with an unmerged path: ${path}`);
+  }
+  return files;
 }
 
 export function readDriftAllowList(root) {
@@ -450,33 +475,127 @@ export function runProbe(root, probe) {
   throw new Error(`not an executable probe: ${probe}`);
 }
 
-/**
- * Apply a passing probe to a ledger row.
- *
- * A row that already carries a verdict keeps its evidence: the probe output is
- * printed by the caller, not written over the prose a person wrote when the
- * port was reviewed. Only an open row is promoted, and only when the PR's files
- * are accounted for — a passing probe alone used to close rows whose PR was
- * never in the tree.
- *
- * `not-applicable` is a closed verdict too. Its probe usually asserts the
- * reason it does not apply (for example `absent:jscpd@package.json`), so a
- * passing probe confirms that reason; promoting the row to `ported` would
- * invert the verdict and erase the evidence that explained it.
- *
- * @param {{verdict: string, evidence: string, updated: string}} row
- * @param {{ok: boolean}} completeness
- * @param {string} detail
- * @param {string} today
- * @returns {boolean} whether the row changed
- */
-export function applyProbeOutcome(row, completeness, detail, today) {
-  if (row.verdict !== 'pending' && row.verdict !== 'in_progress') return false;
-  if (!completeness.ok) return false;
-  row.verdict = 'ported';
-  row.evidence = detail || '-';
-  row.updated = today;
-  return true;
+export function isPortVerdict(verdict) {
+  return verdict === 'ported' || verdict === 'equivalent';
+}
+
+function isEvidence(value) {
+  return typeof value === 'string' && value.trim() !== '' && value.trim() !== '-';
+}
+
+function isClosedVerdict(verdict) {
+  return isPortVerdict(verdict) || verdict === 'not-applicable';
+}
+
+export function hasMappedEvidence(row) {
+  return row.evidence.startsWith(MAPPED_EVIDENCE);
+}
+
+function replacementPaths(row) {
+  if (!hasMappedEvidence(row)) return new Map();
+  if (row.verdict !== 'equivalent') throw new Error('mapped evidence requires an equivalent verdict');
+  const mapping = JSON.parse(row.evidence.slice(MAPPED_EVIDENCE.length));
+  if (!isEvidence(mapping?.summary) || !mapping.paths || typeof mapping.paths !== 'object' || Array.isArray(mapping.paths)) {
+    throw new Error('mapped evidence needs a summary and a paths object');
+  }
+  return new Map(Object.entries(mapping.paths));
+}
+
+function indexLedgerRows(rows) {
+  const index = new Map();
+  for (const row of rows) {
+    if (!COMMIT_SHA.test(row.sha)) throw new Error(`invalid ledger SHA: ${row.sha}`);
+    if (!LEDGER_VERDICTS.has(row.verdict)) throw new Error(`${row.sha}: unknown verdict ${row.verdict}`);
+    if (index.has(row.sha)) throw new Error(`duplicate ledger row: ${row.sha}`);
+    index.set(row.sha, row);
+  }
+  return index;
+}
+
+function approvalId(row) {
+  return GITHUB_APPROVAL.exec(row.approved_by)?.[1];
+}
+
+function assertNewApproval(prior, row, before) {
+  if (row.verdict === 'ported') return;
+  const id = approvalId(row);
+  if (id === undefined) return;
+  if (prior === undefined || approvalId(prior) !== id) {
+    if (before.some((other) => other.sha !== row.sha && approvalId(other) === id)) {
+      throw new Error(`${row.sha}: approval was recorded for a different upstream commit; obtain a new approval link`);
+    }
+    return;
+  }
+  if (prior.verdict !== row.verdict || (row.verdict === 'not-applicable' && prior.evidence !== row.evidence)) {
+    throw new Error(`${row.sha}: changed disposition requires a new approval link`);
+  }
+  const priorPaths = replacementPaths(prior);
+  for (const [path, replacement] of replacementPaths(row)) {
+    if (priorPaths.get(path) !== replacement) {
+      throw new Error(`${row.sha}: changed equivalent mapping for ${path} requires a new approval link`);
+    }
+  }
+}
+
+export function closureRowsToCheck(before, after, currentFiles, approvalHistory = before) {
+  const previous = indexLedgerRows(before);
+  const current = indexLedgerRows(after);
+  for (const sha of previous.keys()) {
+    if (!current.has(sha)) throw new Error(`ledger row removed: ${sha}; keep incomplete work visible`);
+  }
+  return after.filter((row) => {
+    const prior = previous.get(row.sha);
+    if (!isClosedVerdict(row.verdict)) {
+      if (row.batch_done === 'yes' && (prior?.verdict !== row.verdict || prior.batch_done !== 'yes')) {
+        throw new Error(`${row.sha}: ${row.verdict} cannot be marked batch_done`);
+      }
+      return false;
+    }
+    const changed = prior === undefined || ['verdict', 'probe', 'evidence', 'approved_by'].some(
+      (field) => row[field] !== prior[field],
+    );
+    if (changed) {
+      assertNewApproval(prior, row, approvalHistory);
+      return true;
+    }
+    return [...replacementPaths(row).values()].some((path) => !currentFiles.has(path));
+  });
+}
+
+export function commitFilesForClosure(root, sha, fetchMissing) {
+  if (!COMMIT_SHA.test(sha)) throw new Error(`expected a full upstream commit SHA: ${sha}`);
+  const type = git(root, ['cat-file', '-t', sha]);
+  if (type.code === 0 && type.stdout.trim() === 'commit') return listCommitFiles(root, sha);
+  if (fetchMissing && type.code !== 0) {
+    const fetched = git(root, ['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', UPSTREAM_URL, sha]);
+    if (fetched.code === 0) return listCommitFiles(root, sha);
+    throw new Error(`cannot fetch upstream commit ${sha}: ${fetched.stderr.trim()}`);
+  }
+  throw new Error(`cannot read upstream commit ${sha}; fetch it before checking the closure`);
+}
+
+export function assertLedgerClosure(row, filesOfCommit, currentFiles) {
+  if (!isEvidence(row.evidence)) throw new Error('closure requires non-empty evidence');
+  assertLedgerProbeShape(row.probe);
+  if (row.verdict !== 'ported' && !GITHUB_APPROVAL.test(row.approved_by)) {
+    throw new Error(`${row.verdict} requires an explicit maintainer approval link`);
+  }
+  const originalFiles = filesOfCommit();
+  if (row.verdict === 'not-applicable') return;
+  const absent = new Set();
+  for (const { status, path } of originalFiles) {
+    if (status === 'D' || COMPLETENESS_EXEMPT_PREFIXES.some((prefix) => path.startsWith(prefix))) continue;
+    if (!currentFiles.has(path)) absent.add(path);
+  }
+  for (const [source, destination] of replacementPaths(row)) {
+    if (!absent.has(source) || !currentFiles.has(destination)) {
+      throw new Error(`invalid mapped path ${source} -> ${destination}: name a missing upstream path and a tracked replacement`);
+    }
+    absent.delete(source);
+  }
+  if (absent.size > 0) {
+    throw new Error(`missing current checkout evidence for: ${[...absent].join(', ')}; carry the files, record reviewed equivalents for this commit, or leave it incomplete`);
+  }
 }
 
 /** Every verdict a row of either ledger may carry. */
@@ -548,9 +667,8 @@ export function setLedgerProbe(rows, sha, probe, today) {
 /**
  * Write a verdict and its evidence onto a row.
  *
- * A closed verdict needs a probe to stand on, and `partial`, `blocked` and
- * `not-applicable` need a named approver: those three say the port is not a
- * plain success, so the person who accepted that reading is recorded.
+ * Closed verdicts require current checkout evidence. Partial and blocked work
+ * stays open with its evidence, probe, and recorded approver.
  */
 export function setLedgerVerdict(rows, sha, verdict, options, today) {
   if (!LEDGER_VERDICTS.has(verdict)) throw new Error(`unknown verdict ${verdict}`);
@@ -558,40 +676,27 @@ export function setLedgerVerdict(rows, sha, verdict, options, today) {
   if (row === null) throw new Error(`no ledger row matches ${sha}`);
   const evidence = options.evidence;
   const approvedBy = options.approvedBy;
-  if (verdict === 'pending' || verdict === 'in_progress') {
-    if (row.probe !== '-' && isExecutableProbe(row.probe)) {
-      throw new Error('an executable probe already exists; use --verify instead of --set');
-    }
-  } else if (row.probe === '-') {
+  if (verdict !== 'pending' && verdict !== 'in_progress' && row.probe === '-') {
     throw new Error('refusing to close a row that has no probe; set probe first with --probe');
   }
-  if (!evidence) throw new Error('--evidence is required');
-  if ((verdict === 'partial' || verdict === 'blocked') && !approvedBy) {
+  if (!isEvidence(evidence)) throw new Error('--evidence is required');
+  if ((verdict === 'partial' || verdict === 'blocked') && !isEvidence(approvedBy)) {
     throw new Error(`${verdict} requires --approved-by`);
   }
-  if (verdict === 'not-applicable' && !approvedBy) {
-    throw new Error('not-applicable requires --approved-by');
-  }
-  if (verdict === 'ported' || verdict === 'equivalent') {
-    const completeness =
-      typeof options.completeness === 'function' ? options.completeness() : options.completeness;
-    if (completeness === undefined) {
-      throw new Error(`${verdict} requires the file-completeness result of the PR`);
+  if (isClosedVerdict(verdict)) {
+    if (typeof options.checkClosure !== 'function') {
+      throw new Error(`${verdict} requires current checkout evidence`);
     }
-    if (!completeness.ok) {
-      const never = (completeness.never ?? []).map((entry) => entry.path);
-      throw new Error(
-        `${verdict} needs every file of the PR: ${completeness.detail}` +
-          (never.length > 0 ? ` (${never.join(', ')})` : '') +
-          '; carry the files, allowlist them, or record the row as partial',
-      );
-    }
+    const candidate = { ...row, verdict, evidence, approved_by: approvedBy ?? '-' };
+    assertNewApproval(row, candidate, options.approvalHistory ?? rows);
+    options.checkClosure(candidate);
   }
   row.verdict = verdict;
   row.evidence = evidence;
-  row.approved_by = approvedBy ?? row.approved_by;
+  row.approved_by = approvedBy ?? (isPortVerdict(verdict) ? '-' : row.approved_by);
   row.updated = today;
-  if (verdict === 'not-applicable' || verdict === 'blocked') row.batch_done = 'yes';
+  if (verdict === 'not-applicable') row.batch_done = 'yes';
+  if (!isPortVerdict(verdict) && verdict !== 'not-applicable') row.batch_done = 'no';
   return row;
 }
 
@@ -622,6 +727,8 @@ export const RELEASE_VERSIONS = [
   '2.8.0',
   '2.8.1',
   '2.9.0',
+  '2.9.1',
+  '2.10.0',
 ];
 
 /** The main ledger's columns, in its order, plus the release line's tag list. */
@@ -652,10 +759,11 @@ export const RELEASE_LEDGER_COLUMNS = [
  * @returns {Array<Record<string, string>>}
  */
 export function readTsvLedger(path, columns) {
-  if (!existsSync(path)) return [];
-  const lines = readFileSync(path, 'utf8')
-    .split('\n')
-    .filter((line) => line.length > 0);
+  return existsSync(path) ? parseTsvLedger(readFileSync(path, 'utf8'), path, columns) : [];
+}
+
+export function parseTsvLedger(text, path, columns) {
+  const lines = text.split(/\r?\n/).filter((line) => line.length > 0);
   if (lines.length === 0) return [];
   const header = lines[0].split('\t');
   if (header.join('\t') !== columns.join('\t')) {

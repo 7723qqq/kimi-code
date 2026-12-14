@@ -177,6 +177,37 @@ describe('transcript projection', () => {
     expect(groupView(group, timeline, 300).title).toMatchObject({ text: 'Read 2 files, searching 1 pattern' });
   });
 
+  it('titles a finished GitHub read group in past tense', () => {
+    const group = onlyGroup([
+      tool('GitHubListIssues', { owner: 'o', repo: 'r' }),
+      tool('GitHubGetIssue', { owner: 'o', repo: 'r', issue_number: 7 }),
+    ]);
+
+    expect(groupView(group).title).toMatchObject({ text: 'Looked up 2 GitHub items' });
+  });
+
+  it('titles a GitHub group with a running call in present tense', () => {
+    const running = tool('GitHubGetIssue', { owner: 'o', repo: 'r' }, null);
+    const group = onlyGroup([
+      tool('GitHubListIssues', { owner: 'o', repo: 'r' }),
+      running,
+    ]);
+    const { timeline, at } = scriptedTimeline();
+    at(0).turnStarted();
+    at(0).callStarted(callId(running.toolCallView.id), 'GitHubGetIssue');
+
+    expect(groupView(group, timeline, 300).title).toMatchObject({ text: 'Looking up 2 GitHub items' });
+  });
+
+  it('joins a readonly PowerShell command to the group like Bash', () => {
+    const group = onlyGroup([
+      tool('Read', { path: '/work/a.ts' }),
+      tool('PowerShell', { command: 'ls -la' }),
+    ]);
+
+    expect(groupView(group).title).toMatchObject({ text: 'Read 1 file, ran 1 command' });
+  });
+
   it('keeps streaming thinking in the group and titles it first', () => {
     const thinking = new ThinkingComponent('reasoning', true, 'live');
     const components = [tool('Read'), thinking, tool('Grep')];

@@ -36,9 +36,7 @@ export const GlobInputSchema = z.object({
   include_dirs: z
     .boolean()
     .optional()
-    .describe(
-      'Deprecated and ignored. Results are always files-only — directories are never listed. Accepted only so older calls that still pass this flag are not rejected by parameter validation.',
-    ),
+    .describe('Deprecated and ignored. Omit this flag; only files are returned.'),
 });
 
 export type GlobInput = z.infer<typeof GlobInputSchema>;

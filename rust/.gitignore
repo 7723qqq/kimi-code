@@ -1,0 +1,14 @@
+/target/
+/port-conversation/target/
+**/*.pdb
+/port-conversation/conversation_rs.node
+selftest-*.log
+/selftest-*.txt
+/*.png
+/conversation-inputs.jsonl
+/diff.json
+/diff-out.txt
+/test-text*.txt
+/render-new.inc
+*.pre-spec
+/.local/
