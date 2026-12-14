@@ -1,17 +1,24 @@
-import { expect, test } from 'bun:test';
-import { join } from 'node:path';
+import { expect, it } from 'bun:test';
+import { resolve } from 'node:path';
 
-const packageRoot = join(import.meta.dir, '..', '..', '..');
+const PKG_ROOT = resolve(import.meta.dirname, '../../..');
 
-function sections(entry: string): string[] {
-  const script = `import { getConfigSectionContributions } from '#/app/config/configSectionContributions'; await import(${JSON.stringify(entry)}); console.log(JSON.stringify(getConfigSectionContributions().map((contribution) => contribution.domain).toSorted()));`;
-  const proc = Bun.spawnSync([process.execPath, '-e', script], { cwd: packageRoot, stdout: 'pipe', stderr: 'pipe' });
+function readRegisteredDomains(entry: string): string[] {
+  const script = `
+    import ${JSON.stringify(entry)};
+    import { getConfigSectionContributions } from ${JSON.stringify('#/app/config/configSectionContributions')};
+    const domains = getConfigSectionContributions().map((c) => c.domain).toSorted();
+    process.stdout.write(JSON.stringify(domains));
+  `;
+  const proc = Bun.spawnSync([process.execPath, '-e', script], { cwd: PKG_ROOT });
   if (proc.exitCode !== 0) {
-    throw new Error(`Importing ${entry} failed: ${new TextDecoder().decode(proc.stderr)}`);
+    throw new Error(`failed to evaluate ${entry}: ${proc.stderr.toString()}`);
   }
-  return JSON.parse(new TextDecoder().decode(proc.stdout).trim()) as string[];
+  return JSON.parse(proc.stdout.toString()) as string[];
 }
 
-test('registers every config section that the engine root registers', () => {
-  expect(sections('#/app/config/allSections')).toEqual(sections('#/index'));
+it('registers every config section that the engine root registers', () => {
+  const engineDomains = readRegisteredDomains('#/index');
+  const sectionsDomains = readRegisteredDomains('#/app/config/allSections');
+  expect(sectionsDomains).toEqual(engineDomains);
 });
