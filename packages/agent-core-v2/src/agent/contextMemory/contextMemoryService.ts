@@ -8,7 +8,11 @@ import { LifecycleScope } from '#/app/scopes';
 import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 
-import { buildContextCompactionShape, type TokenEstimate } from './compactionHandoff';
+import {
+  buildContextCompactionShape,
+  type CompactionRetentionStrategy,
+  type TokenEstimate,
+} from './compactionHandoff';
 import {
   ContextApplyCompaction,
   ContextAppendLoopEvent,
@@ -108,9 +112,17 @@ export class AgentContextMemoryService extends Disposable implements IAgentConte
     });
   }
 
-  applyCompaction(input: ContextCompactionInput): ContextCompactionResult {
+  applyCompaction(
+    input: ContextCompactionInput,
+    retentionStrategy?: CompactionRetentionStrategy,
+  ): ContextCompactionResult {
     const history = this.get();
-    const result = buildContextCompactionShape(history, input, this.tokenEstimateFns);
+    const result = buildContextCompactionShape(
+      history,
+      input,
+      this.tokenEstimateFns,
+      retentionStrategy,
+    );
     this.dispatchApplied(
       new ContextApplyCompaction({
         agentId: this.scopeContext.agentId,
@@ -124,6 +136,9 @@ export class AgentContextMemoryService extends Disposable implements IAgentConte
         keptHeadUserMessageCount: result.keptHeadUserMessageCount,
         appendedInjectionCount: result.appendedInjectionCount,
         droppedCount: result.droppedCount,
+        postCompactionBudget: result.postCompactionBudget,
+        protectedTailStart: result.protectedTailStart,
+        retentionStrategy: result.retentionStrategy,
         wireLines: input.wireLines,
       }),
       () => {

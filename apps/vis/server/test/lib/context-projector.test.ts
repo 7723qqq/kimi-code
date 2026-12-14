@@ -9,6 +9,10 @@ import { projectContext } from '../../src/lib/context-projector';
 import { readAgentWire } from '../../src/lib/wire-reader';
 import { buildSessionFixture } from '../fixtures/build';
 
+function projectedText(entry: { readonly message: { readonly content: readonly any[] } }): string {
+  return entry.message.content.map((part: any) => (part.type === 'text' ? part.text : '')).join('');
+}
+
 describe('context-projector', () => {
   let cleanup: (() => Promise<void>) | null = null;
   afterEach(async () => {
@@ -934,9 +938,7 @@ describe('context-projector', () => {
     // — mirrors the engine's selectCompactionUserMessages + elision marker, with
     // the continuation anchor after the summary.
     expect(proj.messages).toHaveLength(7);
-    const texts = proj.messages.map((m) =>
-      m.message.content.map((p: any) => (p.type === 'text' ? p.text : '')).join(''),
-    );
+    const texts = proj.messages.map(projectedText);
     expect(texts[0]).toBe(first);
     expect(/^b+$/.test(texts[1]!)).toBe(true);
     expect(middle.startsWith(texts[1]!)).toBe(true);
@@ -957,6 +959,86 @@ describe('context-projector', () => {
     // Synthesized entries (the head slice of the same message that anchors the
     // tail, and the marker) get fractional lineNos so keys stay unique.
     expect(new Set(proj.messages.map((m) => m.lineNo)).size).toBe(7);
+  });
+
+  it('apply_compaction splits an oversized user pool into head + elision marker + tail without partial user fragments under head-tail-v1 (model)', () => {
+    const first = `FIRST ${'a'.repeat(4_000)}`;
+    const middle = 'b'.repeat(88_000);
+    const last = `LAST ${'c'.repeat(4_000)}`;
+    const entries = [
+      {
+        lineNo: 1,
+        data: {
+          type: 'context.append_message' as const,
+          message: {
+            role: 'user' as const,
+            content: [{ type: 'text' as const, text: first }],
+            toolCalls: [],
+            origin: { kind: 'user' as const },
+          },
+        },
+        raw: {},
+      },
+      {
+        lineNo: 2,
+        data: {
+          type: 'context.append_message' as const,
+          message: {
+            role: 'user' as const,
+            content: [{ type: 'text' as const, text: middle }],
+            toolCalls: [],
+            origin: { kind: 'user' as const },
+          },
+        },
+        raw: {},
+      },
+      {
+        lineNo: 3,
+        data: {
+          type: 'context.append_message' as const,
+          message: {
+            role: 'user' as const,
+            content: [{ type: 'text' as const, text: last }],
+            toolCalls: [],
+            origin: { kind: 'user' as const },
+          },
+        },
+        raw: {},
+      },
+      {
+        lineNo: 4,
+        data: {
+          type: 'context.apply_compaction' as const,
+          summary: 'sum',
+          compactedCount: 3,
+          tokensBefore: 24_000,
+          tokensAfter: 20_000,
+          keptUserMessageCount: 2,
+          keptHeadUserMessageCount: 1,
+          retentionStrategy: 'head-tail-v1',
+        },
+        raw: {},
+      },
+    ];
+
+    const proj = projectContext(entries as any);
+    expect(proj.messages).toHaveLength(5);
+    const texts = proj.messages.map(projectedText);
+    expect(texts[0]).toBe(first);
+    expect(proj.messages[1]!.message.origin).toEqual({
+      kind: 'injection',
+      variant: 'compaction_elision',
+    });
+    expect(texts[1]).toContain('<system-reminder>');
+    expect(texts.some((text) => /^b+$/.test(text))).toBe(false);
+    expect(texts[2]).toBe(last);
+    expect(proj.messages[3]!.source).toBe('compaction_summary');
+    expect(proj.messages[4]!.message.origin).toEqual({
+      kind: 'injection',
+      variant: 'compaction_continuation',
+    });
+    expect(texts[4]).toBe(buildCompactionContinuationText());
+    expect(new Set(proj.messages.map((m) => m.lineNo)).size).toBe(5);
   });
 
   it('apply_compaction drops shell/local-command/background messages in model mode only', () => {

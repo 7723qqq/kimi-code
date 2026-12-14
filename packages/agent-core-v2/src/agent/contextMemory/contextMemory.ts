@@ -2,6 +2,7 @@ import { createDecorator } from '#/_base/di/instantiation';
 import type { WireLineRange } from '#/wire/record';
 
 import type { LoopRecordedEvent } from './loopEventFold';
+import type { CompactionRetentionStrategy } from './compactionRetention';
 import type { ContextMessage } from './types';
 
 export interface ContextCompactionInput {
@@ -16,6 +17,9 @@ export interface ContextCompactionInput {
   readonly keptUserMessageCount?: number;
   readonly keptHeadUserMessageCount?: number;
   readonly droppedCount?: number;
+  readonly postCompactionBudget?: number;
+  readonly protectedTailStart?: number;
+  readonly retentionStrategy?: string;
   readonly wireLines?: WireLineRange;
 }
 
@@ -29,6 +33,9 @@ export interface ContextCompactionResult {
   keptHeadUserMessageCount?: number;
   appendedInjectionCount: number;
   droppedCount?: number;
+  postCompactionBudget?: number;
+  protectedTailStart?: number;
+  retentionStrategy?: string;
   messages?: readonly ContextMessage[];
 }
 
@@ -47,7 +54,10 @@ export interface IAgentContextMemoryService {
 
   clear(): void;
 
-  applyCompaction(input: ContextCompactionInput): ContextCompactionResult;
+  applyCompaction(
+    input: ContextCompactionInput,
+    retentionStrategy?: CompactionRetentionStrategy,
+  ): ContextCompactionResult;
   history(): readonly ContextMessage[];
 }
 

@@ -131,107 +131,11 @@ const EXACT_COMPACTION_PROFILE: ResolvedAgentProfile = normalizeAgentProfile({
 });
 
 describe('FullCompaction', () => {
-  it('keeps oversized trailing user messages as recent', () => {
-    const strategy = testCompactionStrategy();
-    const single = [
-      textMessage('user', 'old user'),
-      textMessage('assistant', 'old assistant'),
-      textMessage('user', `pending user ${'x'.repeat(1_200)}`),
-    ];
-    expect(strategy.computeCompactCount(single, 'auto')).toBe(2);
-
-    const consecutive = [
-      textMessage('user', 'old user'),
-      textMessage('assistant', 'old assistant'),
-      textMessage('user', `pending user one ${'x'.repeat(1_200)}`),
-      textMessage('user', `pending user two ${'x'.repeat(1_200)}`),
-    ];
-    expect(strategy.computeCompactCount(consecutive, 'auto')).toBe(2);
-  });
-
-  it('compacts the prefix when the trailing exchange itself is oversized', () => {
-    const strategy = testCompactionStrategy();
-    const messages = [
-      textMessage('user', 'old user'),
-      textMessage('assistant', 'old assistant'),
-      textMessage('user', 'recent user'),
-      textMessage('assistant', `recent assistant ${'x'.repeat(1_200)}`),
-    ];
-
-    expect(strategy.computeCompactCount(messages, 'auto')).toBe(2);
-  });
-
-  it('returns 0 when there is nothing to compact', () => {
-    const strategy = testCompactionStrategy();
-    expect(strategy.computeCompactCount([], 'auto')).toBe(0);
-    expect(strategy.computeCompactCount([textMessage('user', 'only pending')], 'auto')).toBe(0);
-    expect(
-      strategy.computeCompactCount(
-        [textMessage('user', 'a'), textMessage('user', 'b'), textMessage('user', 'c')],
-        'auto',
-      ),
-    ).toBe(0);
-  });
-
-  it('returns 0 when no intermediate split exists and the last message is also unsplittable', () => {
-    const strategy = testCompactionStrategy();
-    const messages: Message[] = [
-      textMessage('user', 'inspect'),
-      {
-        role: 'assistant',
-        content: [],
-        toolCalls: [{ type: 'function', id: 'call_a', name: 'Lookup', arguments: '{}' }],
-      },
-    ];
-
-    expect(strategy.computeCompactCount(messages, 'auto')).toBe(0);
-  });
-
-  it('does not split inside a parallel tool exchange', () => {
-    const strategy = testCompactionStrategy();
-    const messages: Message[] = [
-      textMessage('user', 'old user'),
-      textMessage('assistant', 'old assistant'),
-      textMessage('user', 'run both tools'),
-      {
-        role: 'assistant',
-        content: [],
-        toolCalls: [
-          { type: 'function', id: 'call_a', name: 'Lookup', arguments: '{}' },
-          { type: 'function', id: 'call_b', name: 'Lookup', arguments: '{}' },
-        ],
-      },
-      { role: 'tool', content: [{ type: 'text', text: 'a' }], toolCalls: [], toolCallId: 'call_a' },
-      { role: 'tool', content: [{ type: 'text', text: 'b' }], toolCalls: [], toolCallId: 'call_b' },
-      textMessage('user', 'next prompt'),
-    ];
-
-    expect(strategy.computeCompactCount(messages, 'auto')).toBe(2);
-  });
-
   it('reserves response context by default before the ratio threshold is reached', () => {
     const strategy = new DefaultCompactionStrategy(() => 256_000);
 
     expect(strategy.shouldCompact(210_000)).toBe(true);
     expect(strategy.shouldBlock(210_000)).toBe(true);
-  });
-
-  it('backs off overflow compaction by at least five percent of the context window', () => {
-    const strategy = testCompactionStrategy(1_000);
-    const messages = [
-      textMessage('user', 'old user'),
-      textMessage('assistant', 'old assistant'),
-      ...Array.from({ length: 20 }, () => [
-        textMessage('user', 'continue'),
-        textMessage('assistant', ''),
-      ]).flat(),
-    ];
-
-    const reduced = strategy.reduceCompactOnOverflow(messages);
-    const removed = messages.slice(reduced);
-
-    expect(reduced).toBeGreaterThan(0);
-    expect(estimateTokensForMessages(removed)).toBeGreaterThanOrEqual(50);
   });
 
   it('ignores reserved context when the reserve is not smaller than the model window', () => {
@@ -241,10 +145,6 @@ describe('FullCompaction', () => {
       reservedContextSize: 50_000,
       maxCompactionPerTurn: 3,
       maxOverflowCompactionAttempts: 3,
-      maxRecentMessages: 3,
-      maxRecentUserMessages: Infinity,
-      maxRecentSizeRatio: 0.2,
-      minOverflowReductionRatio: 0.05,
     });
 
     expect(strategy.shouldCompact(1)).toBe(false);
@@ -2132,10 +2032,6 @@ describe('FullCompaction', () => {
         },
         {
           "role": "user",
-          "text": "new user while compacting",
-        },
-        {
-          "role": "user",
           "text": 
       "<system-reminder>
       The conversation so far has been compacted to free up context. Continue directly from this working summary rather than starting over:
@@ -2148,11 +2044,7 @@ describe('FullCompaction', () => {
         },
         {
           "role": "user",
-          "text": 
-      "<system-reminder>
-      Context compaction is complete — continue the work that was in progress when it began.
-      </system-reminder>"
-      ,
+          "text": "new user while compacting",
         },
       ]
     `);
@@ -2953,16 +2845,70 @@ describe('FullCompaction', () => {
     await ctx.expectResumeMatches();
   });
 
-  it('includes an oversized pending user prompt in auto compaction', async () => {
-    const ctx = await openTestAgent();
+  it('exempts injections that arrive during a budget-trimming compaction and replays identically', async () => {
+    const started = deferred<void>();
+    const release = deferred<void>();
+    const generate: GenerateFn = requesterFromGenerateFn(async () => {
+      started.resolve();
+      await release.promise;
+      return textResult('Trimmed summary.');
+    });
+    const ctx = await openTestAgent({
+      generate,
+      initialConfig: {
+        providers: {},
+        loopControl: { compactionTriggerRatio: 0.6, reservedContextSize: 4_000 },
+      },
+    });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: {
         ...CATALOGUED_MODEL_CAPABILITIES,
-        max_context_tokens: 2_000,
+        max_context_tokens: 20_000,
+      },
+      tools: SNAPSHOT_VISIBLE_TOOLS,
+    });
+    ctx.appendExchange(1, 'first-anchor', 'first reply', 5_000);
+    ctx.appendExchange(1, `middle ${'m'.repeat(50_000)}`, 'middle reply', 13_000);
+    const completed = ctx.once('compaction.completed');
+
+    void ctx.rpc.beginCompaction({});
+    await started.promise;
+    ctx.appendSystemReminder('LATE-EXEMPT-NOTIFICATION', {
+      kind: 'injection',
+      variant: 'race-notification',
+    });
+    release.resolve();
+    await completed;
+
+    const history = ctx.context.history();
+    expect(history[0]?.content).toEqual([{ type: 'text', text: 'first-anchor' }]);
+    expect(history.at(-1)?.origin).toEqual({
+      kind: 'injection',
+      variant: 'race-notification',
+    });
+    expect(history.at(-1)?.content).toEqual([
+      { type: 'text', text: '<system-reminder>\nLATE-EXEMPT-NOTIFICATION\n</system-reminder>' },
+    ]);
+    expect(history.map(messageText).join('\n')).not.toContain('middle mmm');
+    expect(
+      ctx.get(IAgentStateService).get(fullCompactionLastCompactedTokenCountKey),
+    ).toBeLessThanOrEqual(12_000);
+    await ctx.expectResumeMatches();
+  });
+
+  it('includes an oversized pending user prompt in auto compaction', async () => {
+    const ctx = await openTestAgent({
+      initialConfig: { providers: {}, loopControl: { reservedContextSize: 8_000 } },
+    });
+    ctx.configure({
+      provider: CATALOGUED_PROVIDER,
+      modelCapabilities: {
+        ...CATALOGUED_MODEL_CAPABILITIES,
+        max_context_tokens: 40_000,
       },
     });
-    ctx.appendExchange(1, 'old user one', 'old assistant one', 1_650);
+    ctx.appendExchange(1, 'old user one', 'old assistant one', 33_000);
     const oversizedPrompt = `keep-this-pending-verbatim:${'x'.repeat(1_800)}`;
 
     ctx.mockNextResponse({ type: 'text', text: 'Oversized prompt summary.' });
@@ -4703,42 +4649,6 @@ function realKosongGenerate(
       }
       emit?.({ type: 'llm.done' });
     },
-  };
-}
-
-function testCompactionStrategy(maxSize: number = 1_000): DefaultCompactionStrategy {
-  return new DefaultCompactionStrategy(() => maxSize, {
-    triggerRatio: 0.85,
-    blockRatio: 0.85,
-    reservedContextSize: 0,
-    maxCompactionPerTurn: 3,
-    maxOverflowCompactionAttempts: 3,
-    maxRecentMessages: 10,
-    maxRecentUserMessages: Infinity,
-    maxRecentSizeRatio: 0.2,
-    minOverflowReductionRatio: 0.05,
-  });
-}
-
-function overflowOnlyCompactionStrategy(maxSize: number = 14): DefaultCompactionStrategy {
-  return new DefaultCompactionStrategy(() => maxSize, {
-    triggerRatio: Infinity,
-    blockRatio: Infinity,
-    reservedContextSize: 0,
-    maxCompactionPerTurn: 3,
-    maxOverflowCompactionAttempts: 3,
-    maxRecentMessages: 3,
-    maxRecentUserMessages: Infinity,
-    maxRecentSizeRatio: 0.2,
-    minOverflowReductionRatio: 0.05,
-  });
-}
-
-function textMessage(role: 'user' | 'assistant', text: string): Message {
-  return {
-    role,
-    content: [{ type: 'text', text }],
-    toolCalls: [],
   };
 }
 

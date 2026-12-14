@@ -1,5 +1,9 @@
 import type { ServiceRegistration } from '#/_base/di/test';
-import { buildContextCompactionShape } from '#/agent/contextMemory/compactionHandoff';
+import {
+  buildContextCompactionShape,
+  defaultCompactionRetention,
+  type CompactionRetentionStrategy,
+} from '#/agent/contextMemory/compactionHandoff';
 import { ContextSpliced } from '#/agent/contextMemory/contextEvents';
 import {
   IAgentContextMemoryService,
@@ -76,8 +80,17 @@ export function stubContextMemory(eventBus?: IEventBus): StubContextMemory {
       }
       return cut;
     },
-    applyCompaction: (input: ContextCompactionInput): ContextCompactionResult => {
-      const shape = buildContextCompactionShape(messages, input);
+    applyCompaction: (
+      input: ContextCompactionInput,
+      retentionStrategy?: CompactionRetentionStrategy,
+    ): ContextCompactionResult => {
+      const strategy = retentionStrategy ?? defaultCompactionRetention;
+      const shape = buildContextCompactionShape(
+        messages,
+        { retentionStrategy: strategy.id, ...input },
+        undefined,
+        strategy,
+      );
       const previousLength = messages.length;
       messages.splice(0, previousLength, ...shape.messages);
       if (previousLength > 0) revision += 1;
@@ -119,8 +132,11 @@ class StubContextMemoryService implements IAgentContextMemoryService {
   publishTrailingRemoval(previous: readonly ContextMessage[]): boolean {
     return this.impl.publishTrailingRemoval(previous);
   }
-  applyCompaction(input: ContextCompactionInput): ContextCompactionResult {
-    return this.impl.applyCompaction(input);
+  applyCompaction(
+    input: ContextCompactionInput,
+    retentionStrategy?: CompactionRetentionStrategy,
+  ): ContextCompactionResult {
+    return this.impl.applyCompaction(input, retentionStrategy);
   }
   prefixRevision(): number {
     return this.impl.prefixRevision();
