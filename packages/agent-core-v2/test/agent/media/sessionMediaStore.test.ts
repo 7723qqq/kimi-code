@@ -22,6 +22,7 @@ import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageSe
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { ISessionContext, makeSessionContext } from '#/session/sessionContext/sessionContext';
+import { BASELINE_IMAGE_MIMES } from '@moonshot-ai/core/llm/protocol/kit/media';
 import { providerImagePolicy } from '#human/media/image-formats';
 import type { ToolMessage } from '#/llm-adapter/contract/message';
 import { lowerMessage as lowerAnthropic } from '@moonshot-ai/core/llm/builtin/protocol/anthropic/index';
@@ -279,7 +280,7 @@ describe('SessionMediaStoreService', () => {
               echoFullReasoning: false,
               toolMessageConversion: undefined,
             })
-          : lowerAnthropic(message, providerImagePolicy().acceptedMimes);
+          : lowerAnthropic(message, BASELINE_IMAGE_MIMES);
       expect(JSON.stringify(wire)).toContain(JSON.stringify(encodedPath!).slice(1, -1));
       expect(JSON.stringify(wire)).not.toContain(bytes.toString('base64'));
     },
