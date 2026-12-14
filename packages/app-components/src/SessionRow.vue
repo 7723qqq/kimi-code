@@ -15,7 +15,6 @@ import SessionEmojiPicker from './SessionEmojiPicker.vue';
 import WorkspaceIcon from './WorkspaceIcon.vue';
 import SessionHoverCard from './worktree/SessionHoverCard.vue';
 import SessionWorktreeIcon from './worktree/SessionWorktreeIcon.vue';
-import { useOpenPullRequest } from './worktree/sessionPullRequest';
 import { useSessionHoverCard } from './sidebar/useSessionHoverCard';
 import { track } from '@moonshot-ai/app-client/contracts';
 import { configStore, sessionViewsStore, sessionsStore } from '@moonshot-ai/app-client/stores';
@@ -495,7 +494,6 @@ function startDelete(): void {
 
 defineExpose({ closeMenu });
 
-const openPullRequestUrl = useOpenPullRequest();
 function openPullRequest(): void {
   const url = props.session.pullRequest?.url;
   const record = sessionsStore().sessions.find((item) => item.id === props.session.id);
@@ -504,7 +502,7 @@ function openPullRequest(): void {
   } else {
     track('session_menu_action', { action: 'openPr' });
   }
-  openPullRequestUrl(url);
+  if (url) window.open(url, '_blank', 'noopener');
 }
 </script>
 
