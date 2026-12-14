@@ -4,7 +4,6 @@ import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { PassThrough } from 'node:stream';
 
-import { deserializeMessage } from '@modelcontextprotocol/sdk/shared/stdio.js';
 import { readMcpLeftChildren, readMcpStarts } from '@moonshot-ai/testkit/fixtures';
 import { join } from 'pathe';
 
@@ -13,8 +12,8 @@ import type { EnvironmentLease, EnvironmentStatus } from '#/environment/environm
 import { EnvironmentError, environmentIsReady } from '#/environment/environmentRegistry';
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import { mergeStdioEnv, StdioMcpClient, type StdioMcpClientOptions } from '#/mcpCore/client-stdio';
-import { StdioFrameBuffer } from '#/mcpCore/client-stdio';
 import { BoundedTail } from '#/mcpCore/client-stdio';
+import { StdioReadBuffer } from '#/mcpCore/stdio-read-buffer';
 import type { McpServerStdioConfig } from '#/mcpCore/config-schema';
 import { HostProcessService } from '#/os/backends/host/hostProcessService';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
@@ -1020,7 +1019,7 @@ describe('mergeStdioEnv', () => {
   });
 });
 
-describe('StdioFrameBuffer', () => {
+describe('StdioReadBuffer', () => {
   const frameOf = (payload: unknown): Buffer => Buffer.from(`${JSON.stringify(payload)}\n`);
 
   function splitInto(buffer: Buffer, chunkCount: number): Buffer[] {
@@ -1036,43 +1035,46 @@ describe('StdioFrameBuffer', () => {
     const payload = { jsonrpc: '2.0' as const, id: 1, result: { text: 'x'.repeat(1024 * 1024) } };
     const frame = frameOf(payload);
     const split = splitInto(frame, 4096);
-    const lines: string[] = [];
-    const buffer = new StdioFrameBuffer();
+    const messages: unknown[] = [];
+    const buffer = new StdioReadBuffer();
     for (const chunk of split) {
       buffer.append(chunk);
-      const line = buffer.readLine();
-      if (line !== null) lines.push(line);
+      const message = buffer.readMessage();
+      if (message !== null) messages.push(message);
     }
-    expect(lines).toHaveLength(1);
-    expect(deserializeMessage(lines[0]!)).toEqual(payload);
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toEqual(payload);
   });
 
   it('parses two frames delivered in a single chunk', () => {
     const first = { jsonrpc: '2.0', id: 1, result: {} };
     const second = { jsonrpc: '2.0', method: 'notifications/progress', params: { progress: 1 } };
-    const buffer = new StdioFrameBuffer();
+    const buffer = new StdioReadBuffer();
     buffer.append(Buffer.concat([frameOf(first), frameOf(second)]));
-    expect(buffer.readLine()).toBe(JSON.stringify(first));
-    expect(buffer.readLine()).toBe(JSON.stringify(second));
-    expect(buffer.readLine()).toBeNull();
+    expect(buffer.readMessage() as unknown).toEqual(first);
+    expect(buffer.readMessage() as unknown).toEqual(second);
+    expect(buffer.readMessage()).toBeNull();
   });
 
   it('keeps a frame that arrived in the same chunk as its predecessor', () => {
-    const buffer = new StdioFrameBuffer();
+    const buffer = new StdioReadBuffer();
     buffer.append(
       Buffer.from('{"jsonrpc":"2.0","method":"notifications/initialized"}\n{"jsonrpc":'),
     );
-    expect(buffer.readLine()).toBe('{"jsonrpc":"2.0","method":"notifications/initialized"}');
-    expect(buffer.readLine()).toBeNull();
+    expect(buffer.readMessage() as unknown).toEqual({
+      jsonrpc: '2.0',
+      method: 'notifications/initialized',
+    });
+    expect(buffer.readMessage()).toBeNull();
     buffer.append(Buffer.from('"2.0","id":7,"result":{"ok":true}}\n'));
-    expect(JSON.parse(buffer.readLine()!)).toEqual({ jsonrpc: '2.0', id: 7, result: { ok: true } });
-    expect(buffer.readLine()).toBeNull();
+    expect(buffer.readMessage() as unknown).toEqual({ jsonrpc: '2.0', id: 7, result: { ok: true } });
+    expect(buffer.readMessage()).toBeNull();
   });
 
   it('strips a CRLF terminator like the SDK read buffer', () => {
-    const buffer = new StdioFrameBuffer();
+    const buffer = new StdioReadBuffer();
     buffer.append(Buffer.from('{"jsonrpc":"2.0","id":1,"result":{}}\r\n'));
-    expect(buffer.readLine()).toBe('{"jsonrpc":"2.0","id":1,"result":{}}');
+    expect(buffer.readMessage() as unknown).toEqual({ jsonrpc: '2.0', id: 1, result: {} });
   });
 });
 

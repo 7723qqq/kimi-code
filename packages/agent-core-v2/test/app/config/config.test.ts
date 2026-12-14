@@ -81,11 +81,13 @@ import {
   type LlmRequesterConfig,
 } from '#/agent/llmRequester/configSection';
 import {
+  MCP_MAX_STDIO_MESSAGE_BYTES_ENV,
   MCP_SECTION,
   MCP_STARTUP_TIMEOUT_ENV,
   MCP_STARTUP_WAIT_ENV,
   MCP_TOOL_TIMEOUT_ENV,
   McpSectionSchema,
+  mcpTunablesFromSection,
   type McpSection,
 } from '#/app/mcpConfig/configSection';
 import {
@@ -107,6 +109,7 @@ import {
 import type { ModelCapability } from '#/llm-adapter/contract/capability';
 import { type ThinkingConfig } from '#/llm-adapter/model/thinking';
 import '#/session/subagent/configSection';
+import { MAX_STDIO_MESSAGE_BYTES } from '#/mcpCore/stdio-read-buffer';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { DATABASE_SECTION, type DatabaseConfig } from '#/persistence/configSection';
 import { TomlAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';
@@ -3731,6 +3734,38 @@ describe('mcp config section', () => {
     expect(config.get<McpSection | undefined>(MCP_SECTION)?.toolTimeoutMs).toBe(90000);
 
     disposables.dispose();
+  });
+
+  it('reads max_stdio_message_bytes from config.toml and lets a valid env override win', async () => {
+    const env: Record<string, string> = {};
+    const { config, disposables } = await createConfig(env, '[mcp]\nmax_stdio_message_bytes = 33554432\n');
+    try {
+      expect(config.get<McpSection | undefined>(MCP_SECTION)?.maxStdioMessageBytes).toBe(33554432);
+      expect(mcpTunablesFromSection(config.get<McpSection | undefined>(MCP_SECTION)).maxStdioMessageBytes).toBe(33554432);
+
+      env[MCP_MAX_STDIO_MESSAGE_BYTES_ENV] = 'abc';
+      expect(config.get<McpSection | undefined>(MCP_SECTION)?.maxStdioMessageBytes).toBe(33554432);
+
+      env[MCP_MAX_STDIO_MESSAGE_BYTES_ENV] = '';
+      expect(config.get<McpSection | undefined>(MCP_SECTION)?.maxStdioMessageBytes).toBe(33554432);
+
+      env[MCP_MAX_STDIO_MESSAGE_BYTES_ENV] = '0';
+      expect(config.get<McpSection | undefined>(MCP_SECTION)?.maxStdioMessageBytes).toBe(33554432);
+
+      env[MCP_MAX_STDIO_MESSAGE_BYTES_ENV] = String(MAX_STDIO_MESSAGE_BYTES + 1);
+      expect(config.get<McpSection | undefined>(MCP_SECTION)?.maxStdioMessageBytes).toBe(33554432);
+
+      env[MCP_MAX_STDIO_MESSAGE_BYTES_ENV] = '67108864';
+      expect(config.get<McpSection | undefined>(MCP_SECTION)?.maxStdioMessageBytes).toBe(67108864);
+      expect(mcpTunablesFromSection(config.get<McpSection | undefined>(MCP_SECTION)).maxStdioMessageBytes).toBe(67108864);
+    } finally {
+      disposables.dispose();
+    }
+
+    expect(McpSectionSchema.safeParse({ maxStdioMessageBytes: 1 }).success).toBe(true);
+    expect(McpSectionSchema.safeParse({ maxStdioMessageBytes: MAX_STDIO_MESSAGE_BYTES }).success).toBe(true);
+    expect(McpSectionSchema.safeParse({ maxStdioMessageBytes: 0 }).success).toBe(false);
+    expect(McpSectionSchema.safeParse({ maxStdioMessageBytes: MAX_STDIO_MESSAGE_BYTES + 1 }).success).toBe(false);
   });
 
   it('restores the env-owned timeout to the raw value on set() while the env var is set', async () => {

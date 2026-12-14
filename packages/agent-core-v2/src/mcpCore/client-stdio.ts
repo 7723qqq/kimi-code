@@ -1,5 +1,5 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { deserializeMessage, serializeMessage } from '@modelcontextprotocol/sdk/shared/stdio.js';
+import { serializeMessage } from '@modelcontextprotocol/sdk/shared/stdio.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
 
@@ -23,6 +23,11 @@ import {
   type SessionEvidenceListener,
 } from './client-shared';
 import type { McpServerStdioConfig } from './config-schema';
+import {
+  DEFAULT_MAX_STDIO_MESSAGE_BYTES,
+  StdioMessageTooLargeError,
+  StdioReadBuffer,
+} from './stdio-read-buffer';
 import type { MCPClient, MCPToolDefinition, MCPToolResult } from './types';
 
 export interface StdioMcpClientOptions {
@@ -34,6 +39,7 @@ export interface StdioMcpClientOptions {
   readonly environmentResolver: EnvironmentResolver;
   readonly environmentId: string;
   readonly sessionId?: string;
+  readonly maxMessageBytes?: number;
 }
 
 const STDERR_BUFFER_CAPACITY = 4 * 1024;
@@ -58,6 +64,7 @@ export class StdioMcpClient extends McpToolListChangeSource implements MCPClient
   private pendingSessionEvidence: SessionEvidence | undefined;
 
   static readonly stderrBufferCapacity = STDERR_BUFFER_CAPACITY;
+  static readonly maxMessageBytes = DEFAULT_MAX_STDIO_MESSAGE_BYTES;
 
   constructor(config: McpServerStdioConfig, options: StdioMcpClientOptions) {
     super();
@@ -171,7 +178,7 @@ class EnvironmentStdioTransport implements Transport {
   onclose?: () => void;
   onerror?: (error: Error) => void;
   onmessage?: <T extends JSONRPCMessage>(message: T) => void;
-  private readonly readBuffer = new StdioFrameBuffer();
+  private readonly readBuffer: StdioReadBuffer;
   private process: IHostProcess | undefined;
   private lease: ReturnType<EnvironmentResolver['acquire']> | undefined;
   private tracked: { dispose(): void | Promise<void> } | undefined;
@@ -190,7 +197,11 @@ class EnvironmentStdioTransport implements Transport {
     private readonly config: McpServerStdioConfig,
     private readonly options: StdioMcpClientOptions,
     private readonly stderr: BoundedTail,
-  ) {}
+  ) {
+    this.readBuffer = new StdioReadBuffer(
+      options.maxMessageBytes ?? DEFAULT_MAX_STDIO_MESSAGE_BYTES,
+    );
+  }
 
   isIntentionalClose(): boolean {
     return this.intentionalClose;
@@ -313,6 +324,7 @@ class EnvironmentStdioTransport implements Transport {
     if (!this.finished) this.intentionalClose = true;
     this.closed = true;
     this.clearDrainTimer();
+    this.readBuffer.clear();
     const process = this.process;
     this.process = undefined;
     if (process !== undefined) {
@@ -324,7 +336,6 @@ class EnvironmentStdioTransport implements Transport {
       this.termination = terminate(process, STDIO_EOF_GRACE_MS);
       await this.termination;
     }
-    this.readBuffer.clear();
     const tracked = this.tracked;
     this.tracked = undefined;
     void tracked?.dispose();
@@ -338,14 +349,20 @@ class EnvironmentStdioTransport implements Transport {
   }
 
   private onData(chunk: Buffer | string): void {
+    if (this.closed) return;
     this.readBuffer.append(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
-    while (true) {
+    while (!this.closed) {
       try {
-        const line = this.readBuffer.readLine();
-        if (line === null) return;
-        this.onmessage?.(deserializeMessage(line));
+        const message = this.readBuffer.readMessage();
+        if (message === null) return;
+        this.onmessage?.(message);
       } catch (error) {
-        this.onerror?.(error instanceof Error ? error : new Error(String(error)));
+        const failure = error instanceof Error ? error : new Error(String(error));
+        this.onerror?.(failure);
+        if (failure instanceof StdioMessageTooLargeError) {
+          void this.close();
+          return;
+        }
       }
     }
   }
@@ -432,45 +449,6 @@ async function stopsWithin(process: IHostProcess, ms: number): Promise<boolean> 
   return true;
 }
 
-export class StdioFrameBuffer {
-  private parts: Buffer[] = [];
-  private scannedParts = 0;
-
-  append(chunk: Buffer): void {
-    if (chunk.length === 0) return;
-    this.parts.push(chunk);
-  }
-
-  readLine(): string | null {
-    for (let index = this.scannedParts; index < this.parts.length; index += 1) {
-      const part = this.parts[index];
-      if (part === undefined) continue;
-      const end = part.indexOf('\n');
-      if (end === -1) continue;
-      const line = this.take(index, end, part);
-      return line.at(-1) === '\r' ? line.slice(0, -1) : line;
-    }
-    this.scannedParts = this.parts.length;
-    return null;
-  }
-
-  clear(): void {
-    this.parts = [];
-    this.scannedParts = 0;
-  }
-
-  private take(index: number, end: number, current: Buffer): string {
-    const parts = this.parts;
-    const line = parts.slice(0, index);
-    line.push(current.subarray(0, end));
-    const rest = current.subarray(end + 1);
-    const tail = parts.slice(index + 1);
-    this.parts = rest.length === 0 ? tail : [rest, ...tail];
-    this.scannedParts = 0;
-    return Buffer.concat(line).toString('utf8');
-  }
-}
-
 export class BoundedTail {
   private buffer = '';
   constructor(private readonly capacity: number) {}
@@ -514,6 +492,9 @@ export function mergeStdioEnv(
 const permanentSpawnErrnos = new Set(['ENOENT', 'EACCES', 'ENOEXEC', 'ENOTDIR', 'EISDIR']);
 
 function classifyStdioStartupError(error: unknown, transportError?: Error): unknown {
+  if (transportError instanceof StdioMessageTooLargeError) {
+    return new McpClassifiedStartupError('protocol', transportError.message, { cause: transportError });
+  }
   if (!(error instanceof HostProcessError) || error.code !== HostProcessErrorCode.SpawnFailed) {
     const code = (transportError as NodeJS.ErrnoException | undefined)?.code;
     if (transportError !== undefined && typeof code === 'string' && permanentSpawnErrnos.has(code)) {
