@@ -1583,7 +1583,7 @@ describe('FileSessionIndex (read model)', () => {
     disposeHost = undefined;
     await drainSessionIndexMirror();
     await drainQueryStoreDisposals();
-    await fsp.writeFile(join(homeDir, 'cache', SESSION_INDEX_STORE_FILE), 'corrupt header bytes');
+    await fsp.writeFile(join(homeDir, 'database', SESSION_INDEX_STORE_FILE), 'corrupt header bytes');
 
     const restarted = build();
     expect((await restarted.prepare()).state).toBe('degraded');
@@ -1661,9 +1661,9 @@ describe('FileSessionIndex (read model)', () => {
     disposeHost = undefined;
     await drainSessionIndexMirror();
     await drainQueryStoreDisposals();
-    await fsp.rm(join(homeDir, 'cache', SESSION_INDEX_STORE_FILE), { force: true });
-    await fsp.rm(join(homeDir, 'cache', `${SESSION_INDEX_STORE_FILE}-wal`), { force: true });
-    await fsp.rm(join(homeDir, 'cache', `${SESSION_INDEX_STORE_FILE}-shm`), { force: true });
+    await fsp.rm(join(homeDir, 'database', SESSION_INDEX_STORE_FILE), { force: true });
+    await fsp.rm(join(homeDir, 'database', `${SESSION_INDEX_STORE_FILE}-wal`), { force: true });
+    await fsp.rm(join(homeDir, 'database', `${SESSION_INDEX_STORE_FILE}-shm`), { force: true });
 
     const second = build();
     const fallback = await second.listRecent({ workspaceIds: [workspaceId] });
@@ -2009,9 +2009,9 @@ describe('FileSessionIndex (read model)', () => {
     disposeHost = undefined;
     await drainSessionIndexMirror();
     await drainQueryStoreDisposals();
-    await fsp.rm(join(homeDir, 'cache', SESSION_INDEX_STORE_FILE), { force: true });
-    await fsp.rm(join(homeDir, 'cache', `${SESSION_INDEX_STORE_FILE}-wal`), { force: true });
-    await fsp.rm(join(homeDir, 'cache', `${SESSION_INDEX_STORE_FILE}-shm`), { force: true });
+    await fsp.rm(join(homeDir, 'database', SESSION_INDEX_STORE_FILE), { force: true });
+    await fsp.rm(join(homeDir, 'database', `${SESSION_INDEX_STORE_FILE}-wal`), { force: true });
+    await fsp.rm(join(homeDir, 'database', `${SESSION_INDEX_STORE_FILE}-shm`), { force: true });
 
     const second = build();
     (queryStore as GatedFlakyQueryStore).failNextBatch = true;
@@ -2640,9 +2640,9 @@ describe('FileSessionIndex (read model)', () => {
     disposeHost = undefined;
     await drainSessionIndexMirror();
     await drainQueryStoreDisposals();
-    await fsp.rm(join(homeDir, 'cache', SESSION_INDEX_STORE_FILE), { force: true });
-    await fsp.rm(join(homeDir, 'cache', `${SESSION_INDEX_STORE_FILE}-wal`), { force: true });
-    await fsp.rm(join(homeDir, 'cache', `${SESSION_INDEX_STORE_FILE}-shm`), { force: true });
+    await fsp.rm(join(homeDir, 'database', SESSION_INDEX_STORE_FILE), { force: true });
+    await fsp.rm(join(homeDir, 'database', `${SESSION_INDEX_STORE_FILE}-wal`), { force: true });
+    await fsp.rm(join(homeDir, 'database', `${SESSION_INDEX_STORE_FILE}-shm`), { force: true });
 
     const second = buildWithDocs();
     const status = await second.store.prepare();
@@ -2692,6 +2692,31 @@ describe('FileSessionIndex (read model)', () => {
     expect(docs.gets).toBe(8);
   });
 
+  it('rebuilds the index under database/ with a schema-versioned filename and leaves a legacy cache/session-index-v1.sqlite untouched', async () => {
+    expect(SESSION_INDEX_STORE_FILE).toBe(`session-index-v${SESSION_INDEX_SCHEMA_VERSION}.sqlite`);
+    await seedSession('a', { title: 'alpha', createdAt: 1, updatedAt: 2 });
+    await seedSession('b', { title: 'beta', createdAt: 2, updatedAt: 3 });
+    const legacyFile = join(homeDir, 'cache', 'session-index-v1.sqlite');
+    await fsp.mkdir(join(homeDir, 'cache'), { recursive: true });
+    await fsp.writeFile(legacyFile, 'legacy-session-index-sentinel');
+    await fsp.writeFile(`${legacyFile}-wal`, 'legacy-session-index-wal-sentinel');
+
+    const store = build();
+    expect(await store.prepare()).toEqual({ state: 'ready', generation: 1, degradedCount: 0 });
+    const listed = await store.listRecent({ workspaceIds: [workspaceId] });
+    expect(listed.items.map((s) => s.id)).toEqual(['b', 'a']);
+
+    const db = new DatabaseSync(join(homeDir, 'database', SESSION_INDEX_STORE_FILE), { readOnly: true });
+    try {
+      expect(db.prepare('SELECT count(*) AS n FROM session_summary').get()).toMatchObject({ n: 2 });
+    } finally {
+      db.close();
+    }
+    expect(await fsp.readFile(legacyFile, 'utf8')).toBe('legacy-session-index-sentinel');
+    expect(await fsp.readFile(`${legacyFile}-wal`, 'utf8')).toBe('legacy-session-index-wal-sentinel');
+    await expect(fsp.access(`${legacyFile}-shm`)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
   it('the session query-store carries no full-text index artifacts', async () => {
     await seedSession('a', { title: 'alpha', createdAt: 1, updatedAt: 2 });
     await seedSession('b', { title: 'beta', createdAt: 2, updatedAt: 3 });
@@ -2702,7 +2727,7 @@ describe('FileSessionIndex (read model)', () => {
     await mirror.drain();
     expect(await store.count({ workspaceIds: [workspaceId] })).toBe(3);
 
-    const storeFile = join(homeDir, 'cache', SESSION_INDEX_STORE_FILE);
+    const storeFile = join(homeDir, 'database', SESSION_INDEX_STORE_FILE);
     expect((await fsp.stat(storeFile)).isFile()).toBe(true);
     await expect(fsp.access(join(homeDir, 'cache', 'query-store'))).rejects.toMatchObject({ code: 'ENOENT' });
     await expect(fsp.access(join(homeDir, 'cache', 'query-store.sqlite'))).rejects.toMatchObject({ code: 'ENOENT' });

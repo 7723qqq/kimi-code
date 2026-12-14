@@ -49,6 +49,7 @@ import {
   IProjectInstanceManager,
   IProjectService,
   MAIN_AGENT_ID,
+  SESSION_INDEX_STORE_FILE,
   closeSessionById,
   ContextAppendMessage,
   drainQueryStoreDisposals,
@@ -4220,10 +4221,10 @@ describe('server-v2 /api/v1/sessions (minidb read model)', () => {
     server = undefined;
     await drainSessionIndexMirror();
     await drainQueryStoreDisposals();
-    await rm(join(home as string, 'cache', 'session-index-v1.sqlite'), { recursive: true, force: true });
-    await rm(join(home as string, 'cache', 'session-index-v1.sqlite-wal'), { force: true });
-    await rm(join(home as string, 'cache', 'session-index-v1.sqlite-shm'), { force: true });
-    await mkdir(join(home as string, 'cache', 'session-index-v1.sqlite'), { recursive: true });
+    await rm(join(home as string, 'database', SESSION_INDEX_STORE_FILE), { recursive: true, force: true });
+    await rm(join(home as string, 'database', `${SESSION_INDEX_STORE_FILE}-wal`), { force: true });
+    await rm(join(home as string, 'database', `${SESSION_INDEX_STORE_FILE}-shm`), { force: true });
+    await mkdir(join(home as string, 'database', SESSION_INDEX_STORE_FILE), { recursive: true });
 
     server = await startServer({
       hostIdentity: TEST_HOST_IDENTITY,
