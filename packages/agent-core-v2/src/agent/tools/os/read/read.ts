@@ -50,15 +50,15 @@ export const ReadInputSchema = z.object({
     .optional()
     .describe(
       'Images only: view just this rectangle of the image (original-image pixel coordinates). ' +
-        'Use after a downsampled view to inspect fine detail. A large crop may also be downsampled; check its reported dimensions.',
+        'Use after a downsampled or re-encoded full view to inspect fine detail. A large crop may also be downsampled; check its reported dimensions.',
     ),
   full_resolution: z
     .boolean()
     .optional()
     .describe(
-      'Images only: skip the default downscaling and view at native resolution. Fails with an ' +
-        'explicit error when the payload would exceed the per-image byte limit; use region for ' +
-        'files that large.',
+      'Images only: skip the default downscaling and re-encoding and view the original image at native ' +
+        'resolution. Fails with an explicit error when the payload would exceed the per-image byte limit; ' +
+        'use region for files that large.',
     ),
   max_chars: z
     .number()

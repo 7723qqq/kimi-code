@@ -2,8 +2,12 @@ export const IMAGE_COMPRESSION_CAPTION_LEAD = 'Image compressed to fit model lim
 
 export const IMAGE_COMPRESSION_CAPTION_OPENING = `<system>${IMAGE_COMPRESSION_CAPTION_LEAD}`;
 
+function escapeRegExp(literal: string): string {
+  return literal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 const CAPTION_PATTERN = new RegExp(
-  String.raw`<system>(${IMAGE_COMPRESSION_CAPTION_LEAD}[\s\S]*?)</system>`,
+  String.raw`<system>(${escapeRegExp(IMAGE_COMPRESSION_CAPTION_LEAD)}[\s\S]*?)</system>`,
   'g',
 );
 
