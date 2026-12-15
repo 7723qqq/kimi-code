@@ -75,13 +75,17 @@ export function readUsageState(handle: IAgentScopeHandle): UsageState | undefine
   };
 }
 
+function projectGoalStatus(status: GoalState['status']): GoalState['status'] {
+  return status === 'budget_limited' || status === 'usage_limited' ? 'blocked' : status;
+}
+
 export function readGoalState(handle: IAgentScopeHandle): GoalState | undefined {
   const goal = optionalService(handle, IAgentGoalService)?.getGoal().goal ?? undefined;
   if (goal === undefined) return undefined;
   return {
     goal_id: goal.goalId,
     objective: goal.objective,
-    status: goal.status,
+    status: projectGoalStatus(goal.status),
     budget: goal.budget,
     terminal_reason: goal.terminalReason,
     completion_criterion: text(goal.completionCriterion),

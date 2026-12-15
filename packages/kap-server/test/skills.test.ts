@@ -6,6 +6,7 @@ import { join, sep } from 'node:path';
 import {
   Error2,
   ErrorCodes,
+  type ContextMessage,
   IAgentContextMemoryService,
   IAgentLifecycleService,
   IAgentSkillService,
@@ -42,6 +43,31 @@ interface SkillWire {
   type?: string;
   disable_model_invocation?: boolean;
   scopes?: string[];
+}
+
+function activationTextItem<T extends { type: string; text?: string }>(items: T[]): T | undefined {
+  return items.find(
+    (item) => item.type === 'user_message' && item.text?.includes('User activated the skill'),
+  );
+}
+
+function activationText(item: { text?: string } | undefined): string {
+  return item?.text ?? '';
+}
+
+function activationContextMessage(messages: readonly ContextMessage[]): ContextMessage | undefined {
+  return messages.find(
+    (message) =>
+      message.role === 'user' && JSON.stringify(message.content).includes('User activated the skill'),
+  );
+}
+
+function messageContentText(message: ContextMessage): string {
+  return message.content.map((part) => (part.type === 'text' ? part.text : '')).join('\n');
+}
+
+function userMessageText(item: { text?: string }): string {
+  return item.text ?? '';
 }
 
 describe('server-v2 /api/v1 skills', () => {
@@ -272,11 +298,8 @@ describe('server-v2 /api/v1 skills', () => {
         turns: { items: { type: string; text?: string; metadata?: unknown }[] }[];
       }>(`/api/v1/sessions/${id}/agents/main/turns`);
       const items = page.body.data.turns.flatMap((turn) => turn.items);
-      const input = items.find(
-        (item) =>
-          item.type === 'user_message' && item.text?.includes('User activated the skill'),
-      );
-      const modelText = input?.text ?? '';
+      const input = activationTextItem(items);
+      const modelText = activationText(input);
       expect(modelText).toContain('Captured page evidence');
       expect(modelText.indexOf('Image association')).toBeGreaterThan(
         modelText.indexOf('Captured page evidence'),
@@ -310,11 +333,8 @@ describe('server-v2 /api/v1 skills', () => {
         turns: { items: { type: string; text?: string }[] }[];
       }>(`/api/v1/sessions/${id}/agents/main/turns`);
       const items = page.body.data.turns.flatMap((turn) => turn.items);
-      const input = items.find(
-        (item) =>
-          item.type === 'user_message' && item.text?.includes('User activated the skill'),
-      );
-      const text = input?.text ?? '';
+      const input = activationTextItem(items);
+      const text = activationText(input);
       expect(text).toContain('args="Example argument"');
       expect(text).toContain('First context block');
       expect(text.indexOf('Second context block')).toBeGreaterThan(
@@ -437,17 +457,9 @@ describe('server-v2 /api/v1 skills', () => {
       const main = getLiveSessionById(server!.core.accessor, id)!
         .accessor.get(IAgentLifecycleService)
         .handleOf('main')!;
-      const userMsg = main
-        .accessor.get(IAgentContextMemoryService)
-        .get()
-        .find(
-          (message) =>
-            message.role === 'user' && JSON.stringify(message.content).includes('User activated the skill'),
-        );
+      const userMsg = activationContextMessage(main.accessor.get(IAgentContextMemoryService).get());
       expect(userMsg).toBeDefined();
-      const userText = userMsg!.content
-        .map((part) => (part.type === 'text' ? part.text : ''))
-        .join('\n');
+      const userText = messageContentText(userMsg!);
       expect(userText).toContain('User activated the skill "update-config"');
       expect(userText).toContain('Attached file "note.txt"');
       expect(userText).toContain(`${noteBytes.length} bytes`);
@@ -495,17 +507,9 @@ describe('server-v2 /api/v1 skills', () => {
       const main = getLiveSessionById(server!.core.accessor, id)!
         .accessor.get(IAgentLifecycleService)
         .handleOf('main')!;
-      const userMsg = main
-        .accessor.get(IAgentContextMemoryService)
-        .get()
-        .find(
-          (message) =>
-            message.role === 'user' && JSON.stringify(message.content).includes('User activated the skill'),
-        );
+      const userMsg = activationContextMessage(main.accessor.get(IAgentContextMemoryService).get());
       expect(userMsg).toBeDefined();
-      const userText = userMsg!.content
-        .map((part) => (part.type === 'text' ? part.text : ''))
-        .join('\n');
+      const userText = messageContentText(userMsg!);
       expect(userText).toContain(
         `Attached file "note.txt" (application/octet-stream, ${noteBytes.length} bytes): ${sourcePath} — open it with the Read tool`,
       );
@@ -867,7 +871,7 @@ describe('server-v2 /api/v1 skills', () => {
       const sharedText = page.body.data.turns
         .flatMap((turn) => turn.items)
         .filter((item) => item.type === 'user_message')
-        .map((item) => item.text ?? '')
+        .map((item) => userMessageText(item))
         .join('\n');
       expect(sharedText).toContain('Say hello to additional args.');
       expect(sharedText).toContain('Say hello to shared-secondary.');

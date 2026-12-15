@@ -87,11 +87,15 @@ import { ConversationFeed } from '../src/services/conversation/conversationFeed'
 import { type RunningServer, startServer } from '../src/start';
 import { settleSessionIndexReadModel } from './helpers/readModel';
 import { ensureMainAgent } from '../src/transport/mainAgent';
-import { readAgentState, readUsageState } from '../src/transport/ws/v1/agentState';
+import { readAgentState, readGoalState, readUsageState } from '../src/transport/ws/v1/agentState';
 import { authHeaders } from './helpers/auth';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 import { restoreEnvs } from './helpers/stubs';
 import { waitForAssertion, waitUntil } from './helpers/waitFor';
+
+function hasOriginVariant(message: ContextMessage, variant: string): boolean {
+  return message.origin?.kind === 'injection' && message.origin.variant === variant;
+}
 
 interface Envelope<T> {
   code: number;
@@ -1300,6 +1304,10 @@ describe('server-v2 /api/v1/sessions', () => {
     expect(created.body.code).toBe(0);
     expect(created.body.data.metadata).not.toHaveProperty('parent_session_id');
     expect(created.body.data.metadata).not.toHaveProperty('child_session_kind');
+    const childIndex = await server!.core.accessor
+      .get(ISessionIndex)
+      .listRecent({ childOf: parentId });
+    expect(childIndex.items.some((entry) => entry.id === created.body.data.id)).toBe(false);
   });
 
   it('moves a session in place to another cwd while retaining history and cold-resume bindings', async () => {
@@ -1472,6 +1480,8 @@ describe('server-v2 /api/v1/sessions', () => {
 
     expect(updated.body.code).toBe(0);
     expect(updated.body.data.session.metadata).toEqual({ cwd: slashPathOf(cwd), source: 'composer' });
+    const childIndex = await server!.core.accessor.get(ISessionIndex).listRecent({ childOf: parentId });
+    expect(childIndex.items.some((entry) => entry.id === id)).toBe(false);
   });
 
   for (const patch of [
@@ -1646,14 +1656,35 @@ describe('server-v2 /api/v1/sessions', () => {
         agent_config: { goal_control: 'resume' },
       });
 
-      const live = getLiveSessionById((server as RunningServer).core.accessor, rig.id);
-      if (live === undefined) throw new Error('expected a live session');
+      const live = getLiveSessionById(server!.core.accessor, rig.id)!;
       const refreshed = (await ensureMainAgent(live))
         .accessor.get(IAgentGoalService)
         .getGoal();
       expect(refreshed.goal?.status).toBe('active');
     } finally {
       await rig.cancel();
+    }
+  });
+
+  it('projects legacy limited goal states as blocked for the official client', async () => {
+    const created = await postJson<SessionWire>('/api/v1/sessions', {
+      metadata: { cwd: home as string },
+      agent_config: { goal_objective: 'compatibility' },
+    });
+    const agent = getLiveSessionById(server!.core.accessor, created.body.data.id)!
+      .accessor.get(IAgentLifecycleService)
+      .handleOf('main')!;
+    const service = agent.accessor.get(IAgentGoalService);
+    const current = service.getGoal();
+    const limited = spyOn(service, 'getGoal').mockReturnValue({
+      ...current,
+      goal: { ...current.goal!, status: 'budget_limited' },
+    });
+    try {
+      expect(readGoalState(agent)?.status).toBe('blocked');
+      expect(readGoalState(agent)?.goal_id).toBe(current.goal!.goalId);
+    } finally {
+      limited.mockRestore();
     }
   });
 
@@ -1848,8 +1879,7 @@ describe('server-v2 /api/v1/sessions', () => {
       expect(first.body.data.id).toBe(id);
 
       const readMemory = async () => {
-        const live = getLiveSessionById((server as RunningServer).core.accessor, id);
-        if (live === undefined) throw new Error('expected a live session');
+        const live = getLiveSessionById(server!.core.accessor, id)!;
         return (await ensureMainAgent(live)).accessor.get(IAgentContextMemoryService).get();
       };
       const baselineCount = (await readMemory()).length;
@@ -1872,9 +1902,8 @@ describe('server-v2 /api/v1/sessions', () => {
       const text = JSON.stringify(after);
       expect(text).toContain('AGENTS.md');
       expect(text).toContain('were not included in your system prompt');
-      const workspaceDirsReminders = after.filter(
-        (item) =>
-          item.origin?.kind === 'injection' && item.origin.variant === 'workspace_dirs_change',
+      const workspaceDirsReminders = after.filter((item) =>
+        hasOriginVariant(item, 'workspace_dirs_change'),
       );
       expect(workspaceDirsReminders).toHaveLength(1);
       expect(
@@ -1887,10 +1916,7 @@ describe('server-v2 /api/v1/sessions', () => {
       expect(third.body.code).toBe(0);
       const reloaded = await readMemory();
       expect(
-        reloaded.filter(
-          (item) =>
-            item.origin?.kind === 'injection' && item.origin.variant === 'workspace_dirs_change',
-        ),
+        reloaded.filter((item) => hasOriginVariant(item, 'workspace_dirs_change')),
       ).toHaveLength(1);
     } finally {
       await rm(cwd, { recursive: true, force: true });
@@ -1997,13 +2023,12 @@ describe('server-v2 /api/v1/sessions', () => {
       const reloaded = await postJson<SessionWire>(`/api/v1/sessions/${id}:reload`);
       expect(reloaded.body.code).toBe(0);
 
-      const live = getLiveSessionById((server as RunningServer).core.accessor, id);
-      if (live === undefined) throw new Error('expected a live session');
+      const live = getLiveSessionById(server.core.accessor, id)!;
       const after = (await ensureMainAgent(live))
         .accessor.get(IAgentContextMemoryService)
         .get();
-      const subagentReminders = after.filter(
-        (item) => item.origin?.kind === 'injection' && item.origin.variant === 'subagents_change',
+      const subagentReminders = after.filter((item) =>
+        hasOriginVariant(item, 'subagents_change'),
       );
       expect(subagentReminders).toHaveLength(1);
       const text = JSON.stringify(subagentReminders[0]);
@@ -3822,13 +3847,6 @@ describe('server-v2 /api/v1/sessions status context window', () => {
         hasBody ? { 'content-type': 'application/json' } : {},
       ),
       body: hasBody ? JSON.stringify(body) : undefined,
-    } as never);
-    return { status: res.status, body: (await res.json()) as Envelope<T> };
-  }
-
-  async function getJson<T>(path: string): Promise<{ status: number; body: Envelope<T> }> {
-    const res = await fetch(`${base}${path}`, {
-      headers: authHeaders(server as RunningServer),
     } as never);
     return { status: res.status, body: (await res.json()) as Envelope<T> };
   }
