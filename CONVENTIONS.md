@@ -55,7 +55,6 @@
   - `kimi/no-crypto-random-uuid: error` (custom jsPlugin rule)
   - Deliberately off: `eslint/no-console`, `typescript/no-explicit-any`, `typescript/no-non-null-assertion`, `typescript/no-misused-promises`, `typescript/consistent-type-imports`
 - Test files get relaxed rules (no-explicit-any off, no-console off, test-globals overrides)
-- `packages/kosong/src/providers/` gets relaxed unsafety rules
 - For full config with all overrides, see `.oxlintrc.json`
 - **Added-line anti-shell gate**: staged files and PR diffs run `scripts/checks/anti-shell.mjs`; what it rejects is described in `DEVELOP.md` (Quality Tooling).
 - Ignored: `dist/`, `dist-web/`, `coverage/`, `node_modules/`, `apps/*/scripts/`, `docs/smoke-archive/`, `packages/pi-tui/`, `*.generated.ts`, `packages/agent-core-v2/src/**/*.d.ts`, `apps/desktop/tests/main/fixtures/local-file-probe/site/`, `参考目录/`

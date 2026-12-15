@@ -58,7 +58,6 @@ packages/kap-server/vitest.bench.config.ts
 packages/kap-server/test/globalSetup.ts
 packages/klient/vitest.config.ts
 packages/klient/test/e2e/legacy/report/vitest-reporter.ts
-packages/kosong/vitest.config.ts
 packages/migration-legacy/vitest.config.ts
 packages/node-sdk/vitest.config.ts
 packages/oauth/vitest.config.ts
@@ -163,11 +162,6 @@ packages/agent-core-v2/src/agent/plugin/index.ts
 packages/kap-server/src/services/transcript/index.ts
 apps/kimi-code/src/constant/index.ts
 apps/kimi-code/src/tui/components/index.ts
-
-# kosong's wire-serialization copy. Its only importer was
-# kosong/src/errors/errorMessage.ts, deleted in the same sweep; the engine's
-# `_base/errors/serialize.ts` is the copy actually in use.
-packages/kosong/src/errors/serialize.ts
 
 # The 2.6.2 release-line port (#4875) moved archive.ts into the engine's
 # app/auth/feedback/ and split feedback-attachments.ts apart: its upload

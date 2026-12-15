@@ -171,7 +171,6 @@
         ./packages/i18n-shared
         ./packages/kap-server
         ./packages/klient
-        ./packages/kosong
         ./packages/migration-legacy
         ./packages/node-sdk
         ./packages/oauth

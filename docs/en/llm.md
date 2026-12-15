@@ -13,7 +13,6 @@ llm-adapter          the v2 compatibility boundary
 ```
 
 - **`human/llm` is a pure kernel.** It never imports v2 domains (`app/`, `features/`, `state/`, `workspace/`, `_base/`, `llm-adapter`, …). This is enforced by `packages/agent-core-v2/scripts/check-import-boundaries.mjs`, which fails the build on a violation rather than leaving the rule to review. The kernel must stay loadable without the engine's DI container, assets, or configuration. The same rule is why the kernel declares its own log port in `human/log/log.ts` instead of reaching for `#/_base/log/log`: callers pass a logger in when they want the kernel to report something, and the kernel stays silent without one.
-- **The `kosong` package is the frozen legacy kernel.** Nothing in `agent-core-v2` may import it; provider and request code lives in `human/llm`, and the v2 compatibility boundary is `llm-adapter`. The boundary check rejects the import path outright.
 - **`#human/*` is the public kernel path.** Within the package, files outside `human/` reach into the kernel through `#human/...`; files inside it use `#/...` and that resolves inside the kernel root.
 
 ## The requester pipeline
@@ -65,8 +64,6 @@ The effort vocabulary is a many-to-one collapse rather than a set mismatch (`min
 ## Usage accounting
 
 Usage parsing has one home per wire, and its rules are about what the fields mean, not about who sent them. `human/llm/requester/bases/openai/usage.ts` reads the DeepSeek cache split first (`prompt_cache_hit_tokens` / `prompt_cache_miss_tokens`), falls back to the OpenAI-shaped cached counts (`cached_tokens`, `prompt_tokens_details.cached_tokens`), and rejects a split whose parts cannot both be true: a hit+miss sum **greater** than `prompt_tokens` is self-contradictory and the OpenAI fields are used instead. A sum merely **less** than `prompt_tokens` is not an error — an endpoint may report only part of the split. A rejected `prompt_cache_miss_tokens` is kept on the parsed result so reporting can still show it after the field itself is cleared.
-
-The same rule also exists in `packages/kosong/src/providers/openai-common.ts`, because `kosong` is a separate frozen kernel and neither package may import the other. When changing the rule, change both. `packages/kosong/test/cache-field-parity.test.ts` feeds identical payloads to both implementations and fails if they disagree — it is the only thing keeping the two copies honest, so extend its case table when you extend the rule.
 
 ## Prompt shape and dropped variables
 

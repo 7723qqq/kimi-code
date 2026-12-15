@@ -21,7 +21,7 @@ export interface AnthropicRawUsage {
  * The single reading rule for Anthropic usage, field-for-field identical to the
  * v2 engine's `parseRawUsage`
  * (`agent-core-v2/src/human/llm/requester/bases/anthropic/format.ts`): every
- * field is copied verbatim, with no subtraction. `packages/kosong/test/cache-field-parity.test.ts`
+ * field is copied verbatim, with no subtraction.
  * fails if the two copies ever disagree again.
  */
 export function extractAnthropicUsage(usage: AnthropicRawUsage): TokenUsage {

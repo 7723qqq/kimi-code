@@ -30,7 +30,7 @@ This is a Bun monorepo. The most relevant entry points are:
 - `apps/vis` — session debug visualizer
 - `packages/node-sdk` — public TypeScript SDK (`@moonshot-ai/kimi-code-sdk`)
 - `packages/agent-core-v2` — the agent engine (v2, DI Scope architecture); the v1 engine `packages/agent-core` has been deleted in this fork
-- `packages/klient`, `kap-server`, `acp-server`, `transcript`, `kosong`, `oauth`, `telemetry`, `i18n`, `i18n-shared` — internal engine packages
+- `packages/klient`, `kap-server`, `acp-server`, `transcript`, `oauth`, `telemetry`, `i18n`, `i18n-shared` — internal engine packages
 - `docs/` — VitePress bilingual docs site
 
 For the full project map, see [DEVELOP.md](DEVELOP.md).
@@ -185,7 +185,7 @@ All commits and PR titles must follow [Conventional Commits](https://www.convent
 | fix      | A bug fix                                   | fix(tui): correct status bar alignment    |
 | docs     | Documentation only                          | docs: clarify install instructions        |
 | chore    | Tooling / housekeeping                      | chore: bump dependencies                  |
-| refactor | Internal refactor without behavior change   | refactor(kosong): extract retry helper    |
+| refactor | Internal refactor without behavior change   | refactor(agent-core-v2): extract retry helper    |
 | test     | Adding or improving tests                   | test(agent-core-v2): cover skill resolver |
 | ci       | CI / build pipeline changes                 | ci: cache the bun package cache           |
 | build    | Build system / artifact changes             | build(native): add win32-arm64 target     |

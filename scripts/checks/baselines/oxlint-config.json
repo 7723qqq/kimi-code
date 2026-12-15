@@ -24,11 +24,16 @@
     "rust/port-conversation/index.cjs",
     "参考目录/"
   ],
-  "jsPlugins": ["./scripts/no-crypto-random-uuid-lint-plugin.mjs"],
+  "jsPlugins": [
+    "./scripts/no-crypto-random-uuid-lint-plugin.mjs"
+  ],
   "overrides": [
     {
       "env": null,
-      "files": ["**/examples/**/*.ts", "**/examples/**/*.tsx"],
+      "files": [
+        "**/examples/**/*.ts",
+        "**/examples/**/*.tsx"
+      ],
       "globals": null,
       "plugins": null,
       "rules": {
@@ -50,7 +55,9 @@
     },
     {
       "env": null,
-      "files": ["packages/agent-core-v2/src/app/workflow/**/*.ts"],
+      "files": [
+        "packages/agent-core-v2/src/app/workflow/**/*.ts"
+      ],
       "globals": null,
       "plugins": null,
       "rules": {
@@ -72,20 +79,6 @@
     },
     {
       "env": null,
-      "files": ["packages/kosong/src/providers/**/*.ts"],
-      "globals": null,
-      "plugins": null,
-      "rules": {
-        "no-console": "allow",
-        "typescript/no-unsafe-argument": "allow",
-        "typescript/no-unsafe-assignment": "allow",
-        "typescript/no-unsafe-call": "allow",
-        "typescript/no-unsafe-member-access": "allow",
-        "typescript/no-unsafe-return": "allow"
-      }
-    },
-    {
-      "env": null,
       "files": [
         "**/*.test.ts",
         "**/*.test.tsx",
@@ -96,7 +89,9 @@
         "**/test/**/*.tsx"
       ],
       "globals": null,
-      "plugins": ["jest"],
+      "plugins": [
+        "jest"
+      ],
       "rules": {
         "import/no-cycle": "allow",
         "jest/expect-expect": "deny",
@@ -148,7 +143,9 @@
         "scripts/canary-linux.test.mjs"
       ],
       "globals": null,
-      "plugins": ["jest"],
+      "plugins": [
+        "jest"
+      ],
       "rules": {
         "accessor-pairs": "allow",
         "eqeqeq": "allow",
@@ -197,7 +194,13 @@
       }
     }
   ],
-  "plugins": ["unicorn", "typescript", "import", "promise", "node"],
+  "plugins": [
+    "unicorn",
+    "typescript",
+    "import",
+    "promise",
+    "node"
+  ],
   "rules": {
     "accessor-pairs": "warn",
     "array-callback-return": "warn",

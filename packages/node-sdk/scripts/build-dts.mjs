@@ -19,7 +19,6 @@ const workspacePackages = new Map([
   ['@moonshot-ai/kimi-i18n', 'i18n'],
   ['@moonshot-ai/i18n-shared', 'i18n-shared'],
   ['@moonshot-ai/klient', 'klient'],
-  ['@moonshot-ai/kosong', 'kosong'],
   ['@moonshot-ai/runtime-shared', 'runtime-shared'],
 ]);
 const packageDirs = new Set([...workspacePackages.values(), 'node-sdk']);
@@ -116,6 +115,10 @@ async function rewriteWorkspaceSpecifiers() {
           `import { Anthropic } from '${providerClientSpecifier}';`,
         )
         .replaceAll(
+          "import type Anthropic from '@anthropic-ai/sdk';",
+          `import type { Anthropic } from '${providerClientSpecifier}';`,
+        )
+        .replaceAll(
           "import OpenAI from 'openai';",
           `import { OpenAI } from '${providerClientSpecifier}';`,
         )
@@ -126,6 +129,10 @@ async function rewriteWorkspaceSpecifiers() {
         .replaceAll(
           "import { GoogleGenAI as GenAIClient } from '@google/genai';",
           `import { GoogleGenAI as GenAIClient } from '${providerClientSpecifier}';`,
+        )
+        .replaceAll(
+          "import type { GoogleGenAI as GenAIClient } from '@google/genai';",
+          `import type { GoogleGenAI as GenAIClient } from '${providerClientSpecifier}';`,
         );
       const updated = providerClientText.replaceAll(
         workspaceSpecifierRe,
