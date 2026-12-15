@@ -12,6 +12,7 @@ import {
   IConfigService,
   type IDisposable,
   IEventBus,
+  IImageLimitsService,
   IInstantiationService,
   ISessionContext,
   ISessionMediaStore,
@@ -101,6 +102,7 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
     @IAgentEnvironmentService private readonly environment: IAgentEnvironmentService,
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @IConfigService private readonly configService: IConfigService,
+    @IImageLimitsService private readonly imageLimits: IImageLimitsService,
   ) {
     super();
     const host = session.host;
@@ -188,10 +190,12 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
       resolveExecution: (args) => ({
         approvalRule: name,
         execute: async (context) => {
+          const imageMaxEdgePx = this.imageLimits.maxEdgePx();
           const result = await withDeadline(this.toolTimeoutMs(), context.signal, (signal) => host.run({
             sessionId,
             args,
             signal,
+            imageMaxEdgePx,
             ...(subagent ? { run: { agentId, generation, turnId: context.turnId } } : {}),
           }));
           return mcpResultToExecutableOutput(result, name, {
@@ -200,6 +204,7 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
             originals: environmentTempTarget(this.environment, 'original-images'),
             telemetry: this.telemetry,
             providerType: this.loop.getModelProviderType(),
+            maxImageEdgePx: imageMaxEdgePx,
           });
         },
       }),

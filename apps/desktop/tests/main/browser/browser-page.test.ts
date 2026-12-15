@@ -403,6 +403,10 @@ describe('browser page automation', () => {
     expect(mocks.page.webContents.debugger.sendCommand).toHaveBeenCalledWith('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
   });
 
+  it('downscales the captured screenshot to the configured image edge', async () => {
+    await expect(captureBrowserVisual('browser-1', undefined, 400)).resolves.toMatchObject({ width: 400, height: 300 });
+  });
+
   it.each(['navigation', 'replacement'] as const)('rejects a snapshot after %s', async change => {
     const snapshot = await captureBrowserVisual('browser-1');
     if (change === 'navigation') mocks.page.generation++;

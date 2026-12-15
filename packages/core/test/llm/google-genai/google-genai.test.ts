@@ -1,3 +1,4 @@
+import { ApiError } from '@google/genai';
 import { describe, expect, it } from 'bun:test';
 
 import { googleGenAIProtocol } from '#/llm/builtin/protocol/google-genai/index';
@@ -143,6 +144,39 @@ describe('Google GenAI response headers and request ids', () => {
       requestId: 'req-rate-limit-header',
       retryAfterMs: 2000,
       headers: { 'x-request-id': 'req-rate-limit-header', 'retry-after': '2' },
+    });
+  });
+
+  it('attaches response headers to errors raised while reading a stream', async () => {
+    const fetchImpl: LlmFetch = async () =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.error(new ApiError({ message: 'stream reset', status: 429 }));
+          },
+        }),
+        {
+          status: 200,
+          headers: {
+            'content-type': 'text/event-stream',
+            'x-request-id': 'req-stream-error',
+            'retry-after': '3',
+          },
+        },
+      );
+
+    const { outcome } = await runGenerate(googleGenAIProtocol, {
+      module: testModule(),
+      endpoint: testEndpoint(fetchImpl),
+      stream: true,
+    });
+
+    const failed = failedOutcome(outcome);
+    expect(failed.error).toMatchObject({
+      kind: 'rate_limit',
+      requestId: 'req-stream-error',
+      retryAfterMs: 3000,
+      headers: { 'x-request-id': 'req-stream-error', 'retry-after': '3' },
     });
   });
 });

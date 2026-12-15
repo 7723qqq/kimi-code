@@ -115,10 +115,10 @@ export function createDesktopBrowserHostClient(url: string, token: string, optio
       await refresh();
       return state;
     },
-    async run(input: BrowserRunRequest, signal: AbortSignal | undefined, sessionId: string | undefined, run: BrowserSubagentRun | undefined) {
+    async run(input: BrowserRunRequest, signal: AbortSignal | undefined, sessionId: string | undefined, run: BrowserSubagentRun | undefined, imageMaxEdgePx?: number) {
       const response = await request('/run', {
         method: 'POST',
-        body: JSON.stringify({ input, sessionId, run }),
+        body: JSON.stringify({ input, sessionId, run, ...(imageMaxEdgePx === undefined ? {} : { imageMaxEdgePx }) }),
         signal,
       });
       const payload = (await response.json()) as HostRunResponse;

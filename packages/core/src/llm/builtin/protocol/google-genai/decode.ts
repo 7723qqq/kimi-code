@@ -204,22 +204,24 @@ interface GoogleGenAIErrorBody {
 }
 
 export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMessage {
+  const capturedForError =
+    typeof error === 'object' && error !== null ? errorHeaders.get(error) : undefined;
+  const headerRequestId =
+    capturedForError === undefined ? undefined : readRequestIdHeader(capturedForError);
   if (error instanceof RawGoogleGenAISDKApiError) {
     const body = parseGoogleGenAIErrorBody(error.message);
     const message = typeof body?.error?.message === 'string' ? body.error.message : '';
     const code = body?.error?.code;
     const status = body?.error?.status;
     const statusCode = source === 'stream' ? undefined : error.status;
-    const capturedHeaders = errorHeaders.get(error);
+    const capturedHeaders = capturedForError;
     const bodyRequestId =
       typeof body?.error?.requestId === 'string' && body.error.requestId.length > 0
         ? body.error.requestId
         : typeof body?.error?.request_id === 'string' && body.error.request_id.length > 0
           ? body.error.request_id
           : null;
-    const requestId =
-      (capturedHeaders === undefined ? undefined : readRequestIdHeader(capturedHeaders)) ??
-      bodyRequestId;
+    const requestId = headerRequestId ?? bodyRequestId;
     const retryAfterMs = parseRetryInfoDelayMs(body) ?? parseRetryAfterMs(capturedHeaders);
     const headers =
       capturedHeaders ?? (bodyRequestId === null ? null : { 'x-request-id': bodyRequestId });
@@ -275,17 +277,26 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
     }
     const code = (error as { code?: number }).code;
     if (typeof code === 'number') {
+      const requestId = headerRequestId ?? null;
+      const retryAfterMs = parseRetryAfterMs(capturedForError);
+      const headers = capturedForError ?? null;
       if (source === 'stream') {
         return toLlmStreamErrorMessage({
           businessCode: code,
           message: msg,
           retryable: isTransientHttpStatus(code),
+          requestId,
+          retryAfterMs,
+          headers,
         });
       }
       return toLlmStatusErrorMessage({
         statusCode: code,
         message: msg,
         retryable: isTransientHttpStatus(code),
+        requestId,
+        retryAfterMs,
+        headers,
       });
     }
     return { kind: 'provider', message: `GoogleGenAI error: ${msg}`, retryable: true };

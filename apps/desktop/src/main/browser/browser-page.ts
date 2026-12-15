@@ -1,3 +1,5 @@
+import { MAX_IMAGE_EDGE_PX } from '@moonshot-ai/agent-core-v2';
+
 import { browserElementSemantics, SENSITIVE_AUTOCOMPLETE_TOKENS } from './browser-element-semantics';
 import { setTimeout as delay } from 'node:timers/promises';
 import { encodeBrowserImage } from './browser-image';
@@ -165,7 +167,7 @@ function beforeDeadline<T>(work: Promise<T>, expired: Promise<never>): Promise<T
   return Promise.race([work, expired]);
 }
 
-export async function captureBrowserVisual(browserId: string, signal?: AbortSignal): Promise<BrowserVisualSnapshot> {
+export async function captureBrowserVisual(browserId: string, signal?: AbortSignal, imageMaxEdgePx = MAX_IMAGE_EDGE_PX): Promise<BrowserVisualSnapshot> {
   if (signal?.aborted) throw new BrowserPageError('OPERATION_ABORTED', 'Browser operation was aborted.');
   const initial = requirePage(browserId);
   if (initial.committed === false) throw new BrowserPageError('PAGE_NOT_READY', 'Browser page is still navigating; capture again after it loads.');
@@ -200,7 +202,7 @@ export async function captureBrowserVisual(browserId: string, signal?: AbortSign
     throw new BrowserPageError('PAGE_NOT_READY', 'Browser page changed while capturing the screenshot; capture again.');
   }
   if (image.isEmpty()) throw new BrowserPageError('PAGE_NOT_READY', 'Browser page produced an empty screenshot.');
-  const { data, ...size } = encodeBrowserImage(image);
+  const { data, ...size } = encodeBrowserImage(image, imageMaxEdgePx);
   const snapshotId = `visual-${randomUUID()}`;
   visualSnapshots.set(snapshotId, {
     webContentsId: page.webContents.id,

@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { basename } from 'node:path';
 
+import { IImageLimitsService } from '@moonshot-ai/agent-core-v2';
 import { startServer, type RunningServer, type ServerHostIdentity } from '@moonshot-ai/kap-server';
 import { createDesktopAuthTokenService } from './auth';
 import { installGlobalProxyDispatcher, resolveKimiHome, type PluginNodeRunner } from '@moonshot-ai/kimi-code-sdk';
@@ -158,7 +159,7 @@ export async function startDesktopBackend(options: DesktopBackendOptions = {}): 
       dialogCleanup = registerBrowserDialogCleanup(server.core, (sessionId) => host.forgetSession(sessionId));
       const testToken = options.debugEndpoints === true ? env['KIMI_BROWSER_TEST_TOKEN'] : undefined;
       if (testToken !== undefined && testToken !== '') {
-        browserTestEndpoint = await startBrowserTestEndpoint(nativeHost, testToken);
+        browserTestEndpoint = await startBrowserTestEndpoint(nativeHost, testToken, server.core.accessor.get(IImageLimitsService));
       }
     }
   } catch (error) {

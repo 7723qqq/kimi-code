@@ -20,7 +20,7 @@ export interface DesktopBrowserHost {
   readonly token: string;
   state(): Promise<DesktopBrowserHostState>;
   localFilesEnabled(): boolean;
-  run(input: BrowserRunRequest, signal: AbortSignal | undefined, sessionId: string | undefined, run: BrowserSubagentRun | undefined): Promise<BrowserRunResult>;
+  run(input: BrowserRunRequest, signal: AbortSignal | undefined, sessionId: string | undefined, run: BrowserSubagentRun | undefined, imageMaxEdgePx?: number): Promise<BrowserRunResult>;
   collectDialogs(sessionId: string): Promise<BrowserDialogReminder | undefined>;
   forgetSession(sessionId: string): void;
   restoreSubagentRuns(): void;

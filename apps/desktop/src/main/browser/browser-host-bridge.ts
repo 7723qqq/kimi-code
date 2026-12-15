@@ -24,6 +24,7 @@ interface RunBody {
   input?: BrowserRunRequest;
   sessionId?: string;
   run?: BrowserSubagentRun;
+  imageMaxEdgePx?: unknown;
 }
 
 function sendJson(response: ServerResponse, status: number, value: unknown): void {
@@ -103,7 +104,11 @@ export async function startBrowserHostBridge(): Promise<BrowserHostBridgeHandle>
       const subagent = isSubagentRun(fields.run)
         ? ({ run: fields.run, assertActive: () => {} } satisfies DesktopBrowserSubagentRun)
         : undefined;
-      const result = await runBrowserAutomation(fields.input, controller.signal, fields.sessionId, subagent);
+      const imageMaxEdgePx =
+        typeof fields.imageMaxEdgePx === 'number' && Number.isInteger(fields.imageMaxEdgePx) && fields.imageMaxEdgePx > 0
+          ? fields.imageMaxEdgePx
+          : undefined;
+      const result = await runBrowserAutomation(fields.input, controller.signal, fields.sessionId, subagent, imageMaxEdgePx);
       sendJson(response, 200, { result });
       return;
     }

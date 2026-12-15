@@ -133,6 +133,19 @@ async function* abortableStream<T>(
   }
 }
 
+async function* attachHeadersOnStreamError<T>(
+  stream: AsyncIterable<T>,
+  headers: () => Record<string, string> | undefined,
+): AsyncGenerator<T> {
+  try {
+    yield* stream;
+  } catch (error) {
+    const captured = headers();
+    if (captured !== undefined) attachResponseHeaders(error, captured);
+    throw error;
+  }
+}
+
 export const googleGenAIProtocol = defineProtocol({
   ...googleGenAIPipeline,
   capability: getGoogleGenAIModelCapability,
@@ -167,7 +180,10 @@ export const googleGenAIProtocol = defineProtocol({
         signal,
       );
       return {
-        body: abortableStream(stream, signal) as AsyncIterable<unknown>,
+        body: attachHeadersOnStreamError(
+          abortableStream(stream, signal),
+          () => clientHeaders.get(client)?.headers,
+        ) as AsyncIterable<unknown>,
         headers: clientHeaders.get(client)?.headers,
       };
     } catch (error) {
