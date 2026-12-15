@@ -586,7 +586,7 @@ const emit = defineEmits<{
   quoteAction: [payload: SelectionActionPayload];
 }>();
 
-const panelApi = inject(panelApiKey);
+const panelApi = inject(panelApiKey, undefined);
 
 const onOpenMedia = (payload: OpenMediaRequest) =>
   emit('openMedia', { ...payload, images: payload.images ?? collectTurnImages(props.turns) });
