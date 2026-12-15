@@ -594,7 +594,7 @@ extensionToLanguage = { ts = "typescript", tsx = "typescriptreact" }
 
 ## `database`
 
-`database` controls the embedded storage engine behind session indexing. Session indexing uses a single SQLite backend built on Node.js `node:sqlite` (stored at `cache/session-index-v1.sqlite`) and is on by default; the legacy minidb store has been removed. If the index is unavailable, Kimi Code automatically falls back to reading session files directly.
+`database` controls the embedded storage engine behind session indexing. Session indexing uses a single SQLite backend built on Node.js `node:sqlite` (stored at `database/session-index-v4.sqlite`) and is on by default. If the index is unavailable, Kimi Code automatically falls back to reading session files directly.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |

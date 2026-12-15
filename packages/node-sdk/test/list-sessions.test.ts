@@ -12,6 +12,7 @@ import {
   ISessionIndexMirror,
   ISessionManager,
   IProjectService,
+  SESSION_INDEX_STORE_FILE,
 } from '@moonshot-ai/agent-core-v2';
 
 import { createGitWorktree, slashPathOf } from '@moonshot-ai/testkit/fixtures';
@@ -488,6 +489,7 @@ describe('SDKRpcClientV2 search-index separation', () => {
 
       expect(existsSync(join(homeDir, 'search-index'))).toBe(false);
       expect(existsSync(join(homeDir, 'cache', 'session-index-v1.sqlite'))).toBe(false);
+      expect(existsSync(join(homeDir, 'database', SESSION_INDEX_STORE_FILE))).toBe(false);
     } finally {
       await client.close();
       restoreEnvs();
@@ -514,7 +516,10 @@ describe('SDKRpcClientV2 search-index separation', () => {
 
       const status = await client.engineAccessor.get(ISessionIndex).prepare();
       expect(status.state).toBe('ready');
-      expect(existsSync(join(homeDir, 'cache', 'session-index-v1.sqlite'))).toBe(true);
+      expect(existsSync(join(homeDir, 'database', SESSION_INDEX_STORE_FILE))).toBe(true);
+      expect(existsSync(join(homeDir, 'cache', 'session-index-v1.sqlite'))).toBe(false);
+      expect(existsSync(join(homeDir, 'cache', 'query-store'))).toBe(false);
+      expect(existsSync(join(homeDir, 'cache', 'query-store.sqlite'))).toBe(false);
       expect(existsSync(join(homeDir, 'search-index'))).toBe(false);
     } finally {
       await client.close();
