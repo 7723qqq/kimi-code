@@ -60,6 +60,7 @@ import {
   ErrorCodes,
   isError2,
   sameDir,
+  type IEventBus,
   type IImageLimitsService,
   type VisibilityClientKind,
 } from '@moonshot-ai/agent-core-v2';
@@ -154,6 +155,7 @@ export interface AcpServerOptions {
   readonly imageLimits: IImageLimitsService;
   /** Static or per-session host command palette. */
   readonly resolveSessionMode?: (sessionId: string) => AcpModeId | undefined;
+  readonly resolveMainAgentBus: (sessionId: string) => IEventBus | undefined;
   readonly slashCommands?: SlashCommandsResolver;
 }
 
@@ -166,6 +168,7 @@ export class AcpServer {
   private readonly resolveOriginalsDir: ((sessionId: string) => string | undefined) | undefined;
   private readonly imageLimits: IImageLimitsService;
   private readonly resolveSessionMode: AcpServerOptions['resolveSessionMode'];
+  private readonly resolveMainAgentBus: AcpServerOptions['resolveMainAgentBus'];
   private readonly resolveSlashCommands: (
     session: SessionHandle,
   ) => Promise<ReadonlyArray<AvailableCommand> | SlashCommandsSnapshot>;
@@ -189,6 +192,7 @@ export class AcpServer {
     this.resolveOriginalsDir = opts.resolveOriginalsDir;
     this.imageLimits = opts.imageLimits;
     this.resolveSessionMode = opts.resolveSessionMode;
+    this.resolveMainAgentBus = opts.resolveMainAgentBus;
     const slashCommands = opts.slashCommands;
     this.resolveSlashCommands =
       typeof slashCommands === 'function'
@@ -674,6 +678,7 @@ export class AcpServer {
       Boolean(this.clientCapabilities?.elicitation?.form),
       this.resolveOriginalsDir,
       this.imageLimits,
+      this.resolveMainAgentBus,
       hostCommands,
     );
     await acpSession.init(() => this.resolveSessionMode?.(sessionId));

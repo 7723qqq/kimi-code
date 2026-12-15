@@ -30,7 +30,13 @@ import type {
   ToolCallLocation,
 } from '@agentclientprotocol/sdk';
 import { RequestError } from '@agentclientprotocol/sdk';
-import type { ContextMessage, IImageLimitsService } from '@moonshot-ai/agent-core-v2';
+import {
+  onCoreLoopEvent,
+  type ContextMessage,
+  type IEventBus,
+  type IImageLimitsService,
+} from '@moonshot-ai/agent-core-v2';
+import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import type {
   ToolCallDeltaEvent,
   ToolCallStartedEvent,
@@ -266,6 +272,10 @@ export class AcpSession {
   private readonly pendingPromptAborts = new Set<{ aborted: boolean }>();
   /** Session-level agent-event subscriptions, torn down by `dispose()`. */
   private readonly subscriptions: IDisposable[] = [];
+  private readonly streamToolIds = new Map<
+    number,
+    Map<number, Map<number | string | undefined, string>>
+  >();
   /**
    * Streaming-args accumulators for in-flight tool calls, keyed by the ACP
    * wire toolCallId. An entry's existence doubles as "the wire `tool_call`
@@ -335,6 +345,7 @@ export class AcpSession {
      */
     private readonly resolveOriginalsDir: ((sessionId: string) => string | undefined) | undefined,
     private readonly imageLimits: IImageLimitsService,
+    private readonly resolveMainAgentBus: (sessionId: string) => IEventBus | undefined,
     private readonly hostCommands: ReadonlyArray<AvailableCommand> | HostSlashCommandsSnapshot = [],
   ) {
     this.klient = klient;
@@ -371,16 +382,6 @@ export class AcpSession {
       events.on('turn.started', ({ turnId, origin }) => {
         if (isAgentStartedOrigin(origin)) this.agentStartedTurnId = turnId;
       }),
-      events.on('assistant.delta', (event) => {
-        this.dispatchTurnEvent(event.turnId, () => {
-          this.onAssistantDelta(event);
-        });
-      }),
-      events.on('thinking.delta', (event) => {
-        this.dispatchTurnEvent(event.turnId, () => {
-          this.onThinkingDelta(event);
-        });
-      }),
       events.on('turn.step.retrying', (event) => {
         this.dispatchTurnEvent(event.turnId, () => {
           this.onTurnStepRetrying(event);
@@ -389,11 +390,6 @@ export class AcpSession {
       events.on('tool.call.started', (event) => {
         this.dispatchTurnEvent(event.turnId, () => {
           this.onToolCallStarted(event);
-        });
-      }),
-      events.on('tool.call.delta', (event) => {
-        this.dispatchTurnEvent(event.turnId, () => {
-          this.onToolCallDelta(event);
         });
       }),
       events.on('tool.progress', (event) => {
@@ -432,6 +428,32 @@ export class AcpSession {
         this.emitLocalChunk(
           'Compaction is blocked by the current turn; retry when the turn is idle.',
         );
+      }),
+    );
+    const bus = this.resolveMainAgentBus(this.sessionId);
+    if (bus === undefined) {
+      throw new Error(`acp: main agent event bus is unavailable for session ${this.sessionId}`);
+    }
+    this.subscriptions.push(
+      onCoreLoopEvent(bus, 'llm.delta.part', (event) => {
+        this.dispatchTurnEvent(event.turnId, () => {
+          this.onStreamPart(event);
+        });
+      }),
+      onCoreLoopEvent(bus, 'llm.retry', (event) => {
+        this.dispatchTurnEvent(event.turnId, () => {
+          this.streamToolIds.get(event.turnId)?.delete(event.step);
+        });
+      }),
+      onCoreLoopEvent(bus, 'step.ended', (event) => {
+        this.dispatchTurnEvent(event.turnId, () => {
+          this.streamToolIds.get(event.turnId)?.delete(event.step);
+        });
+      }),
+      onCoreLoopEvent(bus, 'turn.ended', (event) => {
+        this.dispatchTurnEvent(event.turnId, () => {
+          this.streamToolIds.delete(event.turnId);
+        });
       }),
     );
     // Session-scope stream: title changes surface as `session_info_update`.
@@ -502,6 +524,7 @@ export class AcpSession {
     this.terminalsAwaitingCall.length = 0;
     this.interactionBridge.dispose();
     this.liveOutput.dispose();
+    this.streamToolIds.clear();
     for (const subscription of this.subscriptions.splice(0)) {
       subscription.dispose();
     }
@@ -901,12 +924,63 @@ export class AcpSession {
     return driver;
   }
 
-  private onAssistantDelta(event: AgentEventPayloads['assistant.delta']): void {
-    this.emit(assistantDeltaToSessionUpdate(this.sessionId, event));
+  private onStreamPart(event: Extract<LoopEmitted, { type: 'llm.delta.part' }>): void {
+    const { turnId, block, part } = event;
+    if (part.type === 'text') {
+      this.emit(
+        assistantDeltaToSessionUpdate(this.sessionId, {
+          type: 'assistant.delta',
+          turnId,
+          delta: part.text,
+          block,
+        }),
+      );
+      return;
+    }
+    if (part.type === 'think') {
+      if (part.hidden === true) return;
+      this.emit(
+        thinkingDeltaToSessionUpdate(this.sessionId, {
+          type: 'thinking.delta',
+          turnId,
+          delta: part.think,
+          block,
+        }),
+      );
+      return;
+    }
+    const toolCall = this.streamToolCallDelta(event);
+    if (toolCall !== undefined) this.onToolCallDelta(toolCall);
   }
 
-  private onThinkingDelta(event: AgentEventPayloads['thinking.delta']): void {
-    this.emit(thinkingDeltaToSessionUpdate(this.sessionId, event));
+  private streamToolCallDelta(
+    event: Extract<LoopEmitted, { type: 'llm.delta.part' }>,
+  ): AgentEventPayloads['tool.call.delta'] | undefined {
+    const { turnId, step, part } = event;
+    if (part.type === 'function') {
+      const steps =
+        this.streamToolIds.get(turnId) ?? new Map<number, Map<number | string | undefined, string>>();
+      const ids = steps.get(step) ?? new Map<number | string | undefined, string>();
+      ids.set(part._streamIndex, part.id);
+      steps.set(step, ids);
+      this.streamToolIds.set(turnId, steps);
+      return {
+        type: 'tool.call.delta',
+        turnId,
+        toolCallId: part.id,
+        name: part.name,
+        argumentsPart: part.arguments ?? undefined,
+      };
+    }
+    if (part.type !== 'tool_call_part') return undefined;
+    const toolCallId = this.streamToolIds.get(turnId)?.get(step)?.get(part.index);
+    if (toolCallId === undefined) return undefined;
+    return {
+      type: 'tool.call.delta',
+      turnId,
+      toolCallId,
+      argumentsPart: part.argumentsPart ?? undefined,
+    };
   }
 
   private onTurnStepRetrying(event: AgentEventPayloads['turn.step.retrying']): void {

@@ -6,14 +6,13 @@ import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory'
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentTaskService } from '#/agent/task/task';
 import { TaskTerminatedNotice } from '#/agent/task/taskOps';
-import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
+import { CoreLoopEvent, onCoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import {
   IAgentLoopService,
   isMaxStepsExceededError,
   type Turn,
   type TurnResult,
 } from '#/agent/loop/loop';
-import { AssistantDelta, TurnStepRetrying, TurnStepStarted } from '#/agent/loop/turnEvents';
 import { loopUserEntry } from '#/agent/loop/userEntry';
 import { agentContextOf } from '#/agent/scopeContext/scopeContext';
 import { IEventBus } from '#/app/event/eventBus';
@@ -326,13 +325,15 @@ function collectRunOutput(bus: IEventBus): RunOutputCollector {
     return text;
   };
   const subscriptions = [
-    bus.subscribe(TurnStepStarted, (event) => {
+    onCoreLoopEvent(bus, 'step.started', (event) => {
       textOf(event.turnId)?.startStep();
     }),
-    bus.subscribe(AssistantDelta, (event) => {
-      textOf(event.turnId)?.append(event.delta);
+    onCoreLoopEvent(bus, 'llm.delta.part', (event) => {
+      if (event.part.type !== 'text') return;
+      textOf(event.turnId)?.append(event.part.text);
     }),
-    bus.subscribe(TurnStepRetrying, (event) => {
+    onCoreLoopEvent(bus, 'llm.retry', (event) => {
+      if (event.reason === 'recovery') return;
       textOf(event.turnId)?.discardStep();
     }),
   ];

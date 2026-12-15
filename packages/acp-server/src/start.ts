@@ -25,6 +25,7 @@ import {
   IAgentPermissionModeService,
   IAgentStateService,
   IAppendLogStore,
+  IEventBus,
   ISessionContext,
   ISessionIndexMirror,
   logSeed,
@@ -55,7 +56,7 @@ import { AcpServer, type AcpServerOptions, createAcpAgentApp } from './server';
 
 const ACP_CLIENT_KIND = 'acp' satisfies ClientKind;
 
-export interface RunAcpServerOptions extends Omit<AcpServerOptions, 'resolveSessionMode' | 'imageLimits'> {
+export interface RunAcpServerOptions extends Omit<AcpServerOptions, 'resolveSessionMode' | 'imageLimits' | 'resolveMainAgentBus'> {
   readonly homeDir?: string;
   readonly configPath?: string;
   readonly input?: NodeJS.ReadableStream;
@@ -178,6 +179,13 @@ export async function runAcpServerWithStream(
       return handle === undefined
         ? undefined
         : sessionMediaOriginalsDir(handle.accessor.get(ISessionContext).sessionDir);
+    },
+    resolveMainAgentBus: (sessionId) => {
+      const session = getLiveSessionById(core.accessor, sessionId);
+      return session
+        ?.accessor.get(IAgentLifecycleService)
+        .handleOf(MAIN_AGENT_ID)
+        ?.accessor.get(IEventBus);
     },
   });
   resolveServer?.(server);

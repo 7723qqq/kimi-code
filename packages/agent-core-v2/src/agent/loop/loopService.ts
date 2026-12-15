@@ -204,12 +204,11 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     this.requestMetadata = new RequestMetadataTracker(
       scopeContext,
       dispatcher,
+      this.events,
       this.bootstrap.args.nonInteractive === true ? 'non_interactive' : 'interactive',
       attribution,
     );
-    this._register(toDisposable(() => {
-      this.requestMetadata.dispose();
-    }));
+    this._register(this.requestMetadata);
     this.registerLoopPolicies(this.operationPolicyRegistry);
     this._register(this.config.onDidSectionChange(({ domain }) => {
       if (REQUEST_CONFIG_SECTIONS.has(domain)) this.syncRequester();

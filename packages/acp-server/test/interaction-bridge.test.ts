@@ -563,6 +563,7 @@ describe('AcpServer session handover', () => {
     const server = new AcpServer({} as AcpClient, klient, acpConnection, {
       disableAuth: true,
       imageLimits: stubAcpImageLimits,
+      resolveMainAgentBus: () => ({ subscribe: () => ({ dispose: () => {} }) }) as never,
     });
     const params = { sessionId: SESSION_ID, cwd: '/repo' } as ResumeSessionRequest;
 

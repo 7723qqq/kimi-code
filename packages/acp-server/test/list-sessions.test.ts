@@ -46,6 +46,7 @@ function makeServer(
   const server = new AcpServer({} as AcpClient, klient, {} as IAcpConnection, {
     disableAuth: false,
     imageLimits: stubAcpImageLimits,
+    resolveMainAgentBus: () => undefined,
   });
   return { server, queries };
 }

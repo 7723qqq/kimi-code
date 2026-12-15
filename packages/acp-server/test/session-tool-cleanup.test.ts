@@ -61,6 +61,9 @@ function makeHarness(): Harness {
     },
   };
 
+  const bus = {
+    subscribe: () => ({ dispose: () => {} }),
+  };
   const session = new AcpSession(
     conn as unknown as AcpClient,
     klient as never,
@@ -69,6 +72,7 @@ function makeHarness(): Harness {
     false,
     undefined,
     stubAcpImageLimits,
+    () => bus as never,
   );
   return { session, updates, agentEvents, terminalCreated };
 }
