@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 
-import { join, normalize } from 'pathe';
+import { join } from 'pathe';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 
 import { projectDirAt } from '#/app/project/projectWorkDir';
@@ -34,10 +34,10 @@ describe('projectDirAt', () => {
     const fix = linkedWorktree(`${app}/.git`, join(base, 'app-fix'));
     mkdirSync(join(fix, 'src'), { recursive: true });
 
-    await expect(dirAt('app', 'app/src')).resolves.toBe(join(realpathSync.native(base), 'app'));
-    await expect(dirAt('app', 'app-fix')).resolves.toBe(normalize(realpathSync.native(fix)));
-    await expect(dirAt('app', 'app-fix/src')).resolves.toBe(normalize(realpathSync.native(fix)));
-    await expect(dirAt('app-fix', 'app/src')).resolves.toBe(join(realpathSync.native(base), 'app'));
+    await expect(realpathSync.native((await dirAt('app', 'app/src'))!)).toBe(realpathSync.native(join(base, 'app')));
+    await expect(realpathSync.native((await dirAt('app', 'app-fix'))!)).toBe(realpathSync.native(fix));
+    await expect(realpathSync.native((await dirAt('app', 'app-fix/src'))!)).toBe(realpathSync.native(fix));
+    await expect(realpathSync.native((await dirAt('app-fix', 'app/src'))!)).toBe(realpathSync.native(join(base, 'app')));
   });
 
   it('leaves a directory outside any repository unresolved', async () => {
