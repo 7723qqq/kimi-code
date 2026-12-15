@@ -1,7 +1,5 @@
 src/_base/di/test.ts  test-helper  DI test host used by the engine suites
 src/_base/di/testInstantiationService.ts  test-helper  instantiation service used by src/_base/di tests
-src/_base/lifecycle/keyedResource.ts  test-only  reached only by upstream and local session todo tests
-src/_base/lifecycle/lifecycleMachine.ts  test-only  reached only by its upstream and local unit tests
 src/_base/utils/types.ts  test-only  type helpers reached only by upstream and local test harnesses
 src/app/sessionManager/sessionProject.ts  fork-dead  project-grouping primitives pending session integration (#5204)
 src/environment/fakeEnvironment.ts  test-helper  fake host used by the workspace suites

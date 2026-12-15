@@ -32,7 +32,6 @@ createToolSelectMessageResolver  packages/agent-core-v2/src/human/tool-select/re
 createToolSelectPlugin  packages/agent-core-v2/src/human/tool-select/plugin.ts
 createToolSelectState  packages/agent-core-v2/src/human/tool-select/state.ts
 deferTool  packages/agent-core-v2/src/human/tool-select/tool.ts
-deleteImported  apps/vis/server/src/lib/import-store.ts
 dispatchTools  packages/agent-core-v2/src/human/agent/machine.ts
 editorBorderHighlighted  apps/kimi-code/src/tui/kimi-tui.ts
 extendWorkspaceWithSkillRoots  packages/agent-core-v2/src/tool/path-access.ts
@@ -47,7 +46,6 @@ getRootLogger  packages/node-sdk/src/logging/logger.ts
 hasTerminalThemeReport  apps/kimi-code/src/tui/utils/terminal-theme.ts
 isAppendOnly  packages/transcript/src/granularity/filterOps.ts
 isConfigStubOrMissing  packages/migration-legacy/src/stub-detect.ts
-isSafeCronId  apps/vis/server/src/lib/cron-store.ts
 isSandboxBackendAvailable  packages/agent-core-v2/src/workspace/sandbox/sandbox.ts
 loadAgentsMd  packages/agent-core-v2/src/agent/profile/context.ts
 makeSessionContext  packages/agent-core-v2/src/session/sessionContext/sessionContext.ts
@@ -61,7 +59,6 @@ readStdinText  apps/kimi-code/src/utils/process/stdin.ts
 reduceContextTranscript  packages/agent-core-v2/src/agent/contextMemory/contextTranscript.ts
 refreshCacheHintConfigInBackground  apps/kimi-code/src/utils/cache-hint-config.ts
 renderDiffLines  apps/kimi-code/src/tui/components/media/diff-preview.ts
-replayRecordTurnCount  apps/vscode/src/runtime/replay-adapter.ts
 replayToWebviewEvents  apps/vscode/src/runtime/replay-adapter.ts
 resetCacheHintConfigCache  apps/kimi-code/src/utils/cache-hint-config.ts
 resetDefaultTelemetryClientForTests  packages/telemetry/src/client.ts

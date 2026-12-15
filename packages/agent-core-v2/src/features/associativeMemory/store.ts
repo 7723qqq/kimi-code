@@ -3,6 +3,7 @@ import type { DatabaseSync } from 'node:sqlite';
 
 import { join } from 'pathe';
 
+import { migrateLegacyMinidbStore } from './minidbMigration';
 import type { Atom, Concept, Cooccurrence, Edge, NoteRecord, Procedure } from './types';
 
 const NOTE_PREFIX = 'note:';
@@ -41,18 +42,28 @@ export class AssociativeMemoryStore {
     await mkdir(store.dir, { recursive: true });
     const { DatabaseSync } = await import('node:sqlite');
     const db = new DatabaseSync(join(store.dir, STORE_FILE), { timeout: 5_000 });
-    db.exec(`
-      PRAGMA journal_mode = WAL;
-      PRAGMA synchronous = NORMAL;
-      PRAGMA busy_timeout = 5000;
-      CREATE TABLE IF NOT EXISTS kv (
-        key TEXT PRIMARY KEY,
-        value TEXT NOT NULL
-      );
-    `);
-    store.db = db;
-    store.load();
-    return store;
+    try {
+      db.exec(`
+        PRAGMA journal_mode = WAL;
+        PRAGMA synchronous = NORMAL;
+        PRAGMA busy_timeout = 5000;
+        CREATE TABLE IF NOT EXISTS kv (
+          key TEXT PRIMARY KEY,
+          value TEXT NOT NULL
+        );
+      `);
+      await migrateLegacyMinidbStore(db, store.dir);
+      store.db = db;
+      store.load();
+      return store;
+    } catch (error) {
+      try {
+        db.close();
+      } catch (closeError) {
+        void closeError;
+      }
+      throw error;
+    }
   }
 
   private load(): void {

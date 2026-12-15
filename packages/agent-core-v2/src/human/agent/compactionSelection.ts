@@ -15,7 +15,21 @@ export interface CompactionUserSelection<T> {
   readonly omittedTokens: number;
 }
 
-export function buildCompactionElisionText(omittedTokens: number): string {
+export function buildCompactionElisionText(
+  omittedTokens: number,
+  options: { readonly hasHead?: boolean; readonly droppedBeforeSummary?: boolean } = {},
+): string {
+  const hasHead = options.hasHead ?? true;
+  if (options.droppedBeforeSummary === true) {
+    return wrapSystemReminder(
+      `Some of this conversation's user messages (roughly ${String(omittedTokens)} tokens) were omitted during compaction. Messages dropped before summarization to fit the model window are NOT covered by the summary; the remaining omitted messages are covered by the compaction summary at the end of the conversation.`,
+    );
+  }
+  if (!hasHead) {
+    return wrapSystemReminder(
+      `Some of this conversation's earlier user messages (roughly ${String(omittedTokens)} tokens) were omitted here during compaction; any messages below this note are the most recent user input. The omitted content is covered by the compaction summary at the end of the conversation.`,
+    );
+  }
   return wrapSystemReminder(
     `Some of this conversation's user messages were omitted here during compaction: the messages above this note are the oldest user input, the messages below are the most recent, and roughly ${String(omittedTokens)} tokens in between were dropped. The omitted content is covered by the compaction summary at the end of the conversation.`,
   );
@@ -27,7 +41,7 @@ export function buildCompactionContinuationText(): string {
   );
 }
 
-export function selectCompactionUserMessages<
+export function selectLegacyCompactionUserMessages<
   T extends { role: string; content: ContentPart[]; toolCalls?: readonly ToolCall[] },
 >(
   messages: readonly T[],

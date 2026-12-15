@@ -10,8 +10,8 @@ import {
   registerScopedService,
 } from '#/_base/di/scope';
 import { createScopedTestHost } from '#/_base/di/test';
-import { ConsoleLogWriter, MemoryLogWriter } from '#/_base/log/fileLog';
-import { ILogService, type LogEntry, levelEnabled } from '#/_base/log/log';
+import { MemoryLogWriter } from '#/_base/log/fileLog';
+import { ILogService, levelEnabled } from '#/_base/log/log';
 import { logSeed, resolveGlobalLogPath, resolveLoggingConfig } from '#/_base/log/logConfig';
 import { AppLogService, BoundLogger } from '#/_base/log/logService';
 import { LifecycleScope } from '#/app/scopes';
@@ -112,29 +112,6 @@ describe('levelEnabled', () => {
     expect(levelEnabled('debug', 'info')).toBe(false);
     expect(levelEnabled('info', 'off')).toBe(false);
     expect(levelEnabled('info', 'debug')).toBe(true);
-  });
-});
-
-describe('ConsoleLogWriter', () => {
-  it('redacts secret-shaped ctx through the formatter', () => {
-    const spy = spyOn(console, 'log').mockImplementation(() => {});
-    try {
-      const writer = new ConsoleLogWriter();
-      const entry: LogEntry = {
-        t: 0,
-        level: 'info',
-        msg: 'auth',
-        ctx: { token: 'super-secret', path: '/x' },
-      };
-      writer.write(entry);
-      expect(spy).toHaveBeenCalledTimes(1);
-      const line = spy.mock.calls[0]?.[0] as string;
-      expect(line).toContain('token=[REDACTED]');
-      expect(line).toContain('path=/x');
-      expect(line).not.toContain('super-secret');
-    } finally {
-      spy.mockRestore();
-    }
   });
 });
 

@@ -100,10 +100,6 @@ export function getProviderDefinitions(id: string): readonly ProviderDefinition[
   return byProtocol === undefined ? [] : [...byProtocol.values()];
 }
 
-export function hasProviderDefinition(id: string): boolean {
-  return providerDefinitions.has(id);
-}
-
 export function resolveProviderDefinition(
   providerType: string | undefined,
   providerId?: string,

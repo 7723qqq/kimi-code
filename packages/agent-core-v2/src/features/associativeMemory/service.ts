@@ -151,72 +151,69 @@ function mostRecent(atoms: readonly Atom[], limit: number): readonly Atom[] {
 }
 const MAX_NOTES = 8000;
 const stores = new Map<string, StoreHandle>();
-const MAX_OPEN_STORES = 8;
 
 interface StoreHandle {
+  readonly key: string;
   readonly pending: Promise<AssociativeMemoryStore>;
   resolved?: AssociativeMemoryStore;
   refs: number;
-  idleSince: number;
 }
 
 function acquireStore(
   key: string,
   open: () => Promise<AssociativeMemoryStore>,
-): Promise<AssociativeMemoryStore> {
+): StoreHandle {
   let handle = stores.get(key);
   if (handle === undefined) {
     const created: StoreHandle = {
+      key,
       pending: open().then((store) => {
         created.resolved = store;
         return store;
       }),
       refs: 0,
-      idleSince: 0,
     };
     handle = created;
-    stores.set(key, handle);
-    handle.pending.catch(() => {
-      if (stores.get(key) === handle) stores.delete(key);
+    stores.set(key, created);
+    created.pending.catch(() => {
+      if (stores.get(key) === created) stores.delete(key);
     });
   }
   handle.refs += 1;
-  handle.idleSince = 0;
-  return handle.pending;
+  return handle;
 }
 
-function releaseStore(key: string): void {
-  const handle = stores.get(key);
-  if (handle === undefined) return;
+function closeStoreHandle(handle: StoreHandle): void {
+  if (handle.resolved !== undefined) {
+    handle.resolved.closeSync();
+    return;
+  }
+  void handle.pending.then(
+    (store) => store.closeSync(),
+    () => undefined,
+  );
+}
+
+function releaseStore(handle: StoreHandle): void {
   handle.refs = Math.max(0, handle.refs - 1);
-  if (handle.refs === 0) {
-    stores.delete(key);
-    if (handle.resolved !== undefined) {
-      void handle.resolved.close();
-    } else {
-      void handle.pending
-        .then((store) => store.close())
-        .catch(() => {
-          return;
-        });
-    }
-  }
+  if (handle.refs > 0) return;
+  if (stores.get(handle.key) === handle) stores.delete(handle.key);
+  closeStoreHandle(handle);
 }
 
-function trimStores(): void {
-  if (stores.size <= MAX_OPEN_STORES) return;
-  const idle = [...stores.entries()]
-    .filter(([, handle]) => handle.refs === 0 && handle.idleSince > 0)
-    .sort((a, b) => a[1].idleSince - b[1].idleSince);
-  for (const [key, handle] of idle) {
-    if (stores.size <= MAX_OPEN_STORES) return;
-    stores.delete(key);
-    void handle.pending
-      .then((store) => store.close())
-      .catch(() => {
-        return undefined;
-      });
+function closeStoreForRename(key: string): Promise<void> {
+  const handle = stores.get(key);
+  if (handle === undefined) return Promise.resolve();
+  stores.delete(key);
+  handle.refs = 0;
+  if (handle.resolved !== undefined) {
+    handle.resolved.closeSync();
+    return Promise.resolve();
   }
+  return handle.pending.then(
+    (store) => store.closeSync(),
+    () => undefined,
+  );
 }
 
 const noteShapes = new WeakMap<NoteRecord, { fingerprint: string; terms: readonly string[] }>();
@@ -247,7 +244,7 @@ export class AssociativeMemoryService extends Disposable implements IAssociative
   private lastRecallCue: string | undefined;
   private lastGatingMode = 'retrieve';
   private writesSinceMaintain = 0;
-  private readonly storeKeys = new Set<string>();
+  private readonly storeHandles = new Map<string, StoreHandle>();
   private readonly storePending = new Map<string, Promise<AssociativeMemoryStore>>();
   private lastRecallIds: readonly string[] = [];
   private previousRecallIds: readonly string[] = [];
@@ -273,8 +270,9 @@ export class AssociativeMemoryService extends Disposable implements IAssociative
     });
     this._register(
       toDisposable(() => {
-        for (const key of this.storeKeys) releaseStore(key);
-        this.storeKeys.clear();
+        for (const handle of this.storeHandles.values()) releaseStore(handle);
+        this.storeHandles.clear();
+        this.storePending.clear();
       }),
     );
   }
@@ -1391,12 +1389,20 @@ export class AssociativeMemoryService extends Disposable implements IAssociative
     const key = join(this.bootstrap.storeDir, storeRootName, scopeKey);
     let pending = this.storePending.get(key);
     if (pending === undefined) {
-      this.storeKeys.add(key);
-      pending = acquireStore(key, () =>
+      const handle = acquireStore(key, () =>
         AssociativeMemoryStore.open(scopeKey, join(this.bootstrap.storeDir, storeRootName)),
       );
+      pending = handle.pending;
       this.storePending.set(key, pending);
-      trimStores();
+      this.storeHandles.set(key, handle);
+      void pending.catch(() => {
+        if (this.storePending.get(key) !== pending) return;
+        this.storePending.delete(key);
+        const acquired = this.storeHandles.get(key);
+        if (acquired === undefined) return;
+        this.storeHandles.delete(key);
+        releaseStore(acquired);
+      });
     }
     return pending;
   }
@@ -1474,11 +1480,13 @@ export class AssociativeMemoryService extends Disposable implements IAssociative
     try {
       const { existsSync } = await import('node:fs');
       if (!existsSync(fromKey) || existsSync(toKey)) return;
-      const handle = stores.get(fromKey);
-      if (handle !== undefined) {
-        stores.delete(fromKey);
-        await handle.pending.then((store) => store.close()).catch(() => undefined);
+      this.storePending.delete(fromKey);
+      const owned = this.storeHandles.get(fromKey);
+      if (owned !== undefined) {
+        this.storeHandles.delete(fromKey);
+        releaseStore(owned);
       }
+      await closeStoreForRename(fromKey);
       const { rename } = await import('node:fs/promises');
       await rename(fromKey, toKey);
       this.log.debug('associative memory project scope migrated', { from, to });

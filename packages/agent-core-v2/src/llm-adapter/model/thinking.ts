@@ -21,14 +21,6 @@ export function drivesThinkingThroughTraits(providerType: string | undefined): b
   );
 }
 
-export function usesTraitDrivenThinking(
-  registry: IProtocolAdapterRegistry,
-  protocol: Protocol,
-  providerType?: string,
-): boolean {
-  return registry.resolveAdapterIdentity(protocol, providerType).trait?.thinking !== undefined;
-}
-
 export function requiresStrictThinkingValidation(
   registry: IProtocolAdapterRegistry,
   protocol: Protocol,

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { promises as fsp } from 'node:fs';
 import os from 'node:os';
 import { join } from 'node:path';
@@ -7,7 +7,7 @@ import { resetRendered } from '#/agent/injection/renderedLines';
 import { ASSOCIATIVE_MEMORY_PARAMS } from '#/features/associativeMemory/params';
 import { collectSchemaLinks } from '#/features/associativeMemory/schema';
 import { AssociativeMemoryService } from '#/features/associativeMemory/service';
-import type { AssociativeMemoryStore } from '#/features/associativeMemory/store';
+import { AssociativeMemoryStore } from '#/features/associativeMemory/store';
 
 import { stubBootstrap } from '../../app/bootstrap/stubs';
 
@@ -388,6 +388,24 @@ describe('AssociativeMemoryService', () => {
     await h.service.writeNote('the cache layer sets a thirty second ttl on entries');
     await h.service.writeNote('the deploy rollout pauses on error rates');
     expect(await h.service.replay(5)).toEqual({ replayed: 0 });
+  });
+
+  it('closes the shared store when the last service holding it is disposed', async () => {
+    const closeSync = spyOn(AssociativeMemoryStore.prototype, 'closeSync');
+    try {
+      const first = build();
+      const second = build();
+      await first.service.writeNote('shared store lifecycle');
+      await second.service.writeNote('another shared note');
+      expect((await second.service.stats('project')).notes).toBeGreaterThan(0);
+      first.service.dispose();
+      expect(closeSync).not.toHaveBeenCalled();
+      expect((await second.service.stats('project')).notes).toBeGreaterThan(0);
+      second.service.dispose();
+      expect(closeSync).toHaveBeenCalledTimes(1);
+    } finally {
+      closeSync.mockRestore();
+    }
   });
 
   it('refreshes a flagged memory without un-suppressing it', async () => {
