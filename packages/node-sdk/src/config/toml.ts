@@ -14,6 +14,10 @@ import { dirname } from 'node:path';
  * (`pathe` → `node:path`).
  */
 import {
+  permissionFromToml,
+  permissionToToml,
+} from '@moonshot-ai/agent-core-v2/agent/permissionRules/permissionConfig';
+import {
   experimentalFromToml,
   experimentalToToml as coreExperimentalToToml,
 } from '@moonshot-ai/agent-core-v2';
@@ -50,7 +54,6 @@ import {
   type ModelCatalogConfig,
   type MoonshotServiceConfig,
   type OAuthRef,
-  type PermissionConfig,
   type PromptOptimizerConfig,
   type AdvisorConfig,
   type ProviderConfig,
@@ -355,7 +358,7 @@ export function transformTomlData(data: Record<string, unknown>): Record<string,
     } else if (targetKey === 'thinking' && isRecord(value)) {
       result[targetKey] = transformPlainObject(value);
     } else if (targetKey === 'permission' && isRecord(value)) {
-      result[targetKey] = transformPermissionData(value);
+      result[targetKey] = permissionFromToml(value);
     } else if (targetKey === 'services' && isRecord(value)) {
       result[targetKey] = transformRecord(value, transformCredentialEntryData, snakeToCamel);
     } else if (targetKey === 'loopControl' && isRecord(value)) {
@@ -432,60 +435,6 @@ function transformModelData(data: Record<string, unknown>): Record<string, unkno
   if (isRecord(out['upgrade'])) {
     out['upgrade'] = transformPlainObject(out['upgrade']);
   }
-  return out;
-}
-
-function transformPermissionData(data: Record<string, unknown>): Record<string, unknown> {
-  const raw = transformPlainObject(data);
-  const out: Record<string, unknown> = {};
-
-  const rules: unknown[] = [];
-  appendPermissionRules(rules, raw['rules']);
-  appendPermissionRules(rules, raw['deny'], 'deny');
-  appendPermissionRules(rules, raw['allow'], 'allow');
-  appendPermissionRules(rules, raw['ask'], 'ask');
-  if (rules.length > 0) {
-    out['rules'] = rules;
-  }
-  return out;
-}
-
-function appendPermissionRules(
-  target: unknown[],
-  value: unknown,
-  decision?: 'allow' | 'deny' | 'ask',
-): void {
-  if (value === undefined) return;
-  const entries = Array.isArray(value) ? value : [value];
-  for (const entry of entries) {
-    target.push(transformPermissionRule(entry, decision));
-  }
-}
-
-function transformPermissionRule(value: unknown, decision?: 'allow' | 'deny' | 'ask'): unknown {
-  if (!isRecord(value)) return value;
-
-  const rule = transformPlainObject(value);
-  const tool = rule['tool'];
-  const match = rule['match'];
-  const pattern = rule['pattern'];
-  const out: Record<string, unknown> = {};
-
-  if (decision !== undefined) {
-    out['decision'] = decision;
-  } else {
-    out['decision'] = rule['decision'];
-  }
-  out['scope'] = rule['scope'];
-  out['reason'] = rule['reason'];
-
-  if (typeof tool === 'string') {
-    const argPattern = typeof match === 'string' ? match : pattern;
-    out['pattern'] = typeof argPattern === 'string' ? `${tool}(${argPattern})` : tool;
-  } else {
-    out['pattern'] = pattern;
-  }
-
   return out;
 }
 
@@ -582,7 +531,13 @@ export function configToTomlData(config: KimiConfig): Record<string, unknown> {
   setSection(out, 'model_catalog', config.modelCatalog, modelCatalogToToml);
   setSection(out, 'experimental', config.experimental, experimentalToToml);
   setSection(out, 'github', config.github, githubToToml);
-  setSection(out, 'permission', config.permission, permissionToToml);
+  setSection(
+    out,
+    'permission',
+    config.permission,
+    (permission, rawPermission) =>
+      permissionToToml(permission, rawPermission) as Record<string, unknown>,
+  );
   setHooks(out, config.hooks);
 
   return out;
@@ -702,33 +657,6 @@ function thinkingToToml(thinking: ThinkingConfig, rawThinking: unknown): Record<
   const out = cloneRecord(rawThinking);
   delete out['mode'];
   for (const [key, value] of Object.entries(thinking)) {
-    setDefined(out, camelToSnake(key), value);
-  }
-  return out;
-}
-
-function permissionToToml(
-  permission: PermissionConfig,
-  rawPermission: unknown,
-): Record<string, unknown> {
-  const out = cloneRecord(rawPermission);
-  delete out['deny'];
-  delete out['allow'];
-  delete out['ask'];
-
-  if (permission.rules !== undefined) {
-    out['rules'] = permission.rules.map(permissionRuleToToml);
-  } else {
-    delete out['rules'];
-  }
-  return out;
-}
-
-function permissionRuleToToml(
-  rule: NonNullable<PermissionConfig['rules']>[number],
-): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(rule)) {
     setDefined(out, camelToSnake(key), value);
   }
   return out;

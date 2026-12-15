@@ -1,14 +1,25 @@
-import { ScopeActivation, registerScopedService } from "#/_base/di/scope";
-import { IAgentScopeContext } from "#/agent/scopeContext/scopeContext";
-import { IAgentStateService } from "#/agent/state/agentState";
-import { IConfigService } from "#/app/config/config";
-import { LifecycleScope } from "#/app/scopes";
-import { IManagedPolicyService } from "#/app/managedPolicy/managedPolicy";
-import { IEventDispatcher } from "#/state/eventDispatcher";
-import { IProjectPermissionRulesService } from "./projectPermissionRules";
-import { IAgentPermissionRulesService, type PermissionApprovalResultRecord, type PermissionRule } from "./permissionRules";
-import { PERMISSION_SECTION, readUserPermissionRules, type PermissionConfig } from "./configSection";
-import { PermissionRecordApprovalResult, PermissionRulesAdd, permissionRulesKey } from "./permissionRulesOps";
+import { LifecycleScope } from '#/app/scopes';
+
+import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
+
+import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import { IAgentStateService } from '#/agent/state/agentState';
+import { IConfigService } from '#/app/config/config';
+import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
+import { IEventDispatcher } from '#/state/eventDispatcher';
+import {
+  IAgentPermissionRulesService,
+  type PermissionApprovalResultRecord,
+  type PermissionRule,
+} from './permissionRules';
+import { PERMISSION_SECTION, readUserPermissionRules } from './configSection';
+import type { PermissionConfig } from './permissionConfig';
+import { IProjectPermissionRulesService } from './projectPermissionRules';
+import {
+  PermissionRecordApprovalResult,
+  PermissionRulesAdd,
+  permissionRulesKey,
+} from './permissionRulesOps';
 
 export class AgentPermissionRulesService implements IAgentPermissionRulesService {
   declare readonly _serviceBrand: undefined;

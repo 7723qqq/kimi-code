@@ -6292,6 +6292,7 @@
     "packages/agent-core-v2/src/agent/agentContext/agentSpace.ts": 1,
     "packages/agent-core-v2/src/agent/knowledge/knowledgeService.ts": 2,
     "packages/agent-core-v2/src/agent/loop/loopService.ts": 1,
+    "packages/agent-core-v2/src/agent/media/image-compress.ts": 1,
     "packages/agent-core-v2/src/agent/permissionRules/configSection.ts": 1,
     "packages/agent-core-v2/src/agent/toolExecutor/toolExecutorService.ts": 2,
     "packages/agent-core-v2/src/agent/tools/github/github-tools.ts": 3,

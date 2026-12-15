@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 import { configToTomlData, parseConfigString, writeConfigFile } from '#/config/index';
 import { KimiConfigSchema } from '#/config/schema';
-import { createKimiConfigRpc } from '#/index';
+import { createKimiConfigRpc, loadRuntimeConfigSafe } from '#/index';
 import { KIMI_CONFIG_DOMAINS, resolvedConfigToKimiConfig } from '#/v2/config-mapper';
 
 const toPosix = (p: string): string => p.replaceAll('\\', '/');
@@ -60,6 +60,46 @@ max_context_size = "large"
         ],
       },
     });
+  });
+
+  it('reads [permission] dangerous_command_guard and writes a change back to config.toml', async () => {
+    const dir = await makeTempDir();
+    const file = join(dir, 'config.toml');
+    await writeFile(file, '[permission]\ndangerous_command_guard = false\n');
+
+    const { config, fileWarnings } = loadRuntimeConfigSafe(file, {});
+    expect(fileWarnings).toEqual([]);
+    expect(config.permission).toEqual({ dangerousCommandGuard: false });
+
+    await writeConfigFile(file, {
+      ...config,
+      permission: { ...config.permission, dangerousCommandGuard: true },
+    });
+    expect(await readFile(file, 'utf-8')).toBe('[permission]\ndangerous_command_guard = true\n');
+  });
+
+  it('rejects a non-boolean [permission] dangerous_command_guard the way the engine does', async () => {
+    const dir = await makeTempDir();
+    const file = join(dir, 'config.toml');
+    const text = [
+      '[permission]',
+      'dangerous_command_guard = "false"',
+      '',
+      '[[permission.rules]]',
+      'decision = "deny"',
+      'pattern = "Bash(rm *)"',
+      '',
+    ].join('\n');
+    await writeFile(file, text);
+
+    await expect(createKimiConfigRpc().validateConfigToml({ text })).rejects.toMatchObject({
+      details: { validationIssues: [{ path: ['permission', 'dangerousCommandGuard'] }] },
+    });
+    const { config, fileWarnings } = loadRuntimeConfigSafe(file, {});
+    expect(config.permission).toBeUndefined();
+    expect(fileWarnings).toEqual([
+      `Ignored invalid config in ${file}: permission. Run \`kimi doctor\` for details.`,
+    ]);
   });
 
   it('parses a provider api_key_env into camelCase apiKeyEnv', async () => {
