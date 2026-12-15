@@ -1,6 +1,6 @@
 # Session endpoints
 
-This page lists the REST endpoints that create, read, and modify sessions, run session actions, and read messages, transcripts, prompts, and interactions. For the WebSocket side, see [Sessions and conversations](./server-api-conversation.md); for shared conventions such as authentication, the response envelope, error codes, and pagination, see [Server API](./server-api.md).
+This page lists the REST endpoints that create, read, and modify sessions, run session actions, and read transcripts, prompts, and interactions. For the WebSocket side, see [Sessions and conversations](./server-api-conversation.md); for shared conventions such as authentication, the response envelope, error codes, and pagination, see [Server API](./server-api.md).
 
 ## Sessions
 
@@ -11,14 +11,9 @@ These endpoints create, list, and inspect sessions, drive session-level actions 
 | `POST /api/v1/sessions` | Create a session (requires `workspace_id` or `metadata.cwd`) |
 | `GET /api/v1/sessions` | List sessions; cursor pagination with filters such as `busy` and `archived_only` |
 | `GET /api/v1/sessions/{session_id}` | Read one session |
-| `GET /api/v1/sessions/{session_id}/profile` | Read the session profile |
 | `POST /api/v1/sessions/{session_id}/profile` | Update title, metadata, agent config |
 | `POST /api/v1/sessions/{session_id}/title/generate` | Generate a title via the managed `chat_title` tool |
-| `POST /api/v1/sessions/{session_id}:{action}` | Session actions: `fork` / `compact` / `undo` / `abort` / `btw` / `move` / `archive` / `restore` |
-| `GET /api/v1/sessions/{session_id}/children` | List child sessions |
-| `POST /api/v1/sessions/{session_id}/children` | Create a child session (fork with a tag) |
-| `GET /api/v1/sessions/{session_id}/goal` | Current goal snapshot (`null` when none) |
-| `PATCH /api/v1/sessions/{session_id}/goal` | Edit the current goal's objective in place |
+| `POST /api/v1/sessions/{session_id}:{action}` | Session actions: `fork` / `compact` / `undo` / `cancel` / `btw` / `move` / `archive` / `restore` |
 | `GET /api/v1/sessions/{session_id}/warnings` | Session-level warnings |
 | `GET /api/v1/sessions/{session_id}/tower` | Tower status summary (requires the Tower experiment) |
 | `GET /api/v1/sessions/{session_id}/runtime` | Read the main agent's runtime binding |
@@ -101,18 +96,6 @@ Reads one session from the index. Live facts are included when the session is lo
 On success, `data` is [the session object](#the-session-object).
 
 - `40401`: session not found, or its workspace can no longer be resolved
-
-### `GET /api/v1/sessions/{session_id}/profile`
-
-Reads the session profile — the same wire payload as `GET /api/v1/sessions/{session_id}`.
-
-| Parameter | In | Type | Description |
-| --- | --- | --- | --- |
-| `session_id` | path | string | **Required.** Session id |
-
-On success, `data` is [the session object](#the-session-object).
-
-- `40401`: session not found
 
 ### `POST /api/v1/sessions/{session_id}/profile`
 
@@ -207,11 +190,22 @@ On success, `data` is `{ removed_turn_ids }`, containing the removed turn IDs. T
 - `40901`: a turn is active or a compaction is running — wait for it to finish, then retry
 - `40911`: the selected turn cannot be undone, for example because it has no user-input anchor
 
-### `POST /api/v1/sessions/{session_id}:abort`
+### `POST /api/v1/sessions/{session_id}:cancel`
 
-Cancels the main agent's running turn — the programmatic equivalent of the user aborting the turn in the TUI.
+Cancels the running turn — the programmatic equivalent of the user aborting in the TUI. With `include_background: true`, detached background tasks for the selected agent (or all agents when `agent_id` is omitted) are also stopped.
 
-On success, `data` is `{ aborted: true }`.
+The request body may be omitted or empty. A cold session is not resumed: the server validates a named `agent_id` against persisted metadata and answers `{ cancelled: false }` for an unknown agent or an idle session.
+
+| Parameter | In | Type | Description |
+| --- | --- | --- | --- |
+| `session_id` | path | string | **Required.** Session id |
+| `agent_id` | body | string | Agent to cancel; defaults to the main agent |
+| `include_background` | body | boolean | Also stop detached background tasks |
+
+On success, `data` is `{ cancelled }`: `true` when a running turn or detached background task was stopped, `false` when the session was already idle. Repeated calls are idempotent.
+
+- `40401`: session not found
+- `40421`: the named `agent_id` does not exist
 
 ### `POST /api/v1/sessions/{session_id}:btw`
 
@@ -260,65 +254,6 @@ Removes the lock another Kimi Code process holds on the session, so a request th
 On success, `data` is `{ taken_over: true }`.
 
 - `40401`: session not found
-
-### `GET /api/v1/sessions/{session_id}/children`
-
-Lists the session's children — the sessions created through `POST /api/v1/sessions/{session_id}/children`. Cursor pagination follows [Pagination](./server-api.md#pagination).
-
-| Parameter | In | Type | Description |
-| --- | --- | --- | --- |
-| `session_id` | path | string | **Required.** Session id |
-| `before_id` | query | string | Only children older than this id; mutually exclusive with `after_id` |
-| `after_id` | query | string | Only children newer than this id; mutually exclusive with `before_id` |
-| `page_size` | query | integer | 1–100. Default `100` |
-| `busy` | query | boolean | Keep only busy (or only idle) children |
-
-On success, `data` is `{ items, has_more }` where each item is [the session object](#the-session-object).
-
-- `40401`: session not found
-
-### `POST /api/v1/sessions/{session_id}/children`
-
-Creates a child session: a fork of this session recorded as its child, so it shows up under `GET /api/v1/sessions/{session_id}/children`. Running sources use the same completed-turn boundary and prompt-only `cancelled` active turn as `:fork`; child creation does not accept a historical `turn_index`.
-
-| Parameter | In | Type | Description |
-| --- | --- | --- | --- |
-| `session_id` | path | string | **Required.** Session id |
-| `title` | body | string | Title for the child (at least 1 character). Default `Child: <source title>` |
-| `metadata` | body | object | Custom metadata for the child |
-
-On success, `data` is [the session object](#the-session-object) of the new session, and the server broadcasts `event.session.created`.
-
-- `40901`: another session history operation is in progress
-
-### `GET /api/v1/sessions/{session_id}/goal`
-
-Reads the session's current goal snapshot, or `null` when no goal is active. Note that this payload uses camelCase keys, unlike most of this API.
-
-| Parameter | In | Type | Description |
-| --- | --- | --- | --- |
-| `session_id` | path | string | **Required.** Session id |
-
-On success, `data` is `null` or `{ goalId, objective, completionCriterion?, status, turnsUsed, tokensUsed, wallClockMs, budget, terminalReason? }`, where `status` is `active` / `paused` / `blocked` / `complete` and `budget` reports the token, turn, and wall-clock budgets together with the remaining amounts and per-budget reached flags (each nullable when no such budget is set).
-
-- `40401`: session not found
-
-### `PATCH /api/v1/sessions/{session_id}/goal`
-
-Replaces the objective of the current goal without changing its `goalId`, status, progress, or budget. Works on active, paused, and blocked goals. A running turn is not interrupted; the agent receives the new objective on its next turn. Connected clients are notified through the `goal.updated` event.
-
-| Parameter | In | Type | Description |
-| --- | --- | --- | --- |
-| `session_id` | path | string | **Required.** Session id |
-| `objective` | body | string | **Required.** New objective; surrounding whitespace is trimmed |
-
-On success, `data` is the updated goal snapshot, in the same camelCase shape as `GET /api/v1/sessions/{session_id}/goal`.
-
-- `40401`: session not found
-- `40914`: no current goal
-- `40915`: the goal is complete
-- `40917`: the objective is empty
-- `40918`: the objective exceeds 4000 characters
 
 ### `GET /api/v1/sessions/{session_id}/warnings`
 
@@ -394,51 +329,18 @@ Session-scoped companions to the tools of the same name; the three `cron` endpoi
 | `GET /api/v1/sessions/{session_id}/file-history/content` | A file's content as captured at a turn's file-history checkpoint |
 | `POST /api/v1/sessions/{session_id}/rating` | Evaluate the latest completed transcript turn, or report a displayed rating and its final answer |
 
-`POST /api/v1/client_configs` is not session-scoped: it fetches a named cloud-controlled client configuration (for example `model_switch_confirm`) and answers `{ name, config: null }` for a name that is not registered.
+`GET /api/v1/client-configs/{name}` is not session-scoped: it fetches a named cloud-controlled client configuration (for example `model_switch_confirm`) and answers `{ name, config: null }` for a name that is not registered.
 
-## Messages and transcript
+## Transcript
 
-The `messages` endpoints page the main agent's flattened message history, while the `transcript` endpoints serve the structured per-agent transcript — turns, interactions, attachments — that the WebSocket [Transcript protocol](./server-api-conversation.md#transcript-protocol) streams live. Use these endpoints for history paging and catch-up, and the WebSocket subscription for the live tail.
+The `transcript` endpoints serve the structured per-agent transcript — turns, interactions, attachments — that the WebSocket [Transcript protocol](./server-api-conversation.md#transcript-protocol) streams live. Use these endpoints for history paging and catch-up, and the WebSocket subscription for the live tail.
 
 | Method and path | Description |
 | --- | --- |
-| `GET /api/v1/sessions/{session_id}/messages` | Page messages (`before_id` / `after_id` / `role`) |
-| `GET /api/v1/sessions/{session_id}/messages/{message_id}` | Read one message |
 | `GET /api/v1/sessions/{session_id}/transcript` | Turn-paged transcript (requires `agent_id`); global state rides along unpaginated |
 | `GET /api/v1/sessions/{session_id}/transcript/ops` | Op-batch catch-up (`since_seq`); `complete: false` means a full refresh is needed |
 | `GET /api/v1/sessions/{session_id}/transcript/user-messages` | Turn-opening user inputs, unpaginated |
 | `GET /api/v1/sessions/{session_id}/transcript/plan` | ExitPlanMode plan content, path, and review outcome |
-
-### `GET /api/v1/sessions/{session_id}/messages`
-
-Pages the main agent's message history — the flattened context transcript — newest first. Cursor pagination follows [Pagination](./server-api.md#pagination); reading the history resumes the session when it is cold.
-
-| Parameter | In | Type | Description |
-| --- | --- | --- | --- |
-| `session_id` | path | string | **Required.** Session id |
-| `before_id` | query | string | Only messages older than this message id; mutually exclusive with `after_id` |
-| `after_id` | query | string | Only messages newer than this message id; mutually exclusive with `before_id` |
-| `page_size` | query | integer | 1–100. Default `50` |
-| `role` | query | string | Keep only one role: `user` / `assistant` / `tool` / `system`. The filter applies after the page is sliced, so a filtered page can hold fewer than `page_size` items while `has_more` is still `true` — keep paging until `has_more` is `false` |
-
-On success, `data` is `{ items, has_more }` where each item is a message object `{ id, session_id, role, content, created_at, prompt_id?, parent_message_id?, metadata? }`; `content` is an array of content parts in the wire format documented under [Prompts](#prompts) (`text`, `tool_use`, `tool_result`, `image`, `video`, `file`, `thinking`).
-
-- `40001`: validation failure — for example `before_id` combined with `after_id`
-- `40401`: session not found
-
-### `GET /api/v1/sessions/{session_id}/messages/{message_id}`
-
-Reads one message from the same history by id.
-
-| Parameter | In | Type | Description |
-| --- | --- | --- | --- |
-| `session_id` | path | string | **Required.** Session id |
-| `message_id` | path | string | **Required.** Message id |
-
-On success, `data` is the message object in the item shape documented under `GET /api/v1/sessions/{session_id}/messages` above.
-
-- `40401`: session not found
-- `40403`: no message with that id in this session
 
 ### `GET /api/v1/sessions/{session_id}/transcript`
 
@@ -513,7 +415,6 @@ A prompt is one unit of user input: submitting one enqueues it on the session's 
 | `POST /api/v1/sessions/{session_id}/steer` | Steer message content directly into the active turn |
 | `POST /api/v1/sessions/{session_id}/prompts:steer` | Steer queued prompts into the active turn |
 | `POST /api/v1/sessions/{session_id}/prompts/{prompt_id}:abort` | Abort a running prompt |
-| `POST /api/v1/sessions/{session_id}/prompts/{prompt_id}:steer` | Steer one queued prompt |
 
 ### `GET /api/v1/sessions/{session_id}/prompts`
 
@@ -589,7 +490,7 @@ On success, `data` is `{ steered: true, prompt_ids }`.
 
 ### `POST /api/v1/sessions/{session_id}/prompts/{prompt_id}:abort`
 
-Aborts a running prompt. This endpoint and `:steer` below dispatch through one route, `POST /api/v1/sessions/{session_id}/prompts/{tail}`: the tail is parsed as `{prompt_id}:{action}`, and a missing or unknown action fails `40001` (`unsupported action: ...`).
+Aborts a running prompt. This endpoint dispatches through `POST /api/v1/sessions/{session_id}/prompts/{tail}`: the tail is parsed as `{prompt_id}:{action}`, and a missing or unknown action fails `40001` (`unsupported action: ...`).
 
 | Parameter | In | Type | Description |
 | --- | --- | --- | --- |
@@ -601,20 +502,6 @@ On success, `data` is `{ aborted: true }`.
 - `40401`: session not found
 - `40402`: no prompt with that id
 - `40903`: the prompt already completed; `data` carries `{ aborted: false }`
-
-### `POST /api/v1/sessions/{session_id}/prompts/{prompt_id}:steer`
-
-Steers one queued prompt into the active turn — the single-prompt form of `POST /api/v1/sessions/{session_id}/prompts:steer`.
-
-| Parameter | In | Type | Description |
-| --- | --- | --- | --- |
-| `session_id` | path | string | **Required.** Session id |
-| `prompt_id` | path | string | **Required.** Queued prompt id |
-
-On success, `data` is `{ steered: true, prompt_ids: [prompt_id] }`.
-
-- `40401`: session not found
-- `40402`: no queued prompt with that id
 
 ## Approvals and questions
 

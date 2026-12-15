@@ -197,7 +197,7 @@
 | --- | --- |
 | `GET /api/v1/config` | 读取全局配置（密钥字段脱敏） |
 | `POST /api/v1/config` | 合并式更新配置，并广播 `event.config.changed` |
-| `POST /api/v1/client_configs` | 读取由 Kimi Code 服务下发的命名客户端配置 |
+| `GET /api/v1/client-configs/{name}` | 读取由 Kimi Code 服务下发的命名客户端配置 |
 
 ### `GET /api/v1/config`
 
@@ -302,13 +302,13 @@
 
 成功时 `data` 为完整的更新后配置，形态与 `GET /api/v1/config` 相同。
 
-### `POST /api/v1/client_configs`
+### `GET /api/v1/client-configs/{name}`
 
 读取由 Kimi Code 服务远程控制的命名客户端配置，例如切换模型时是否要求用户确认。服务端会从账号所在区域的 Kimi Code 服务读取，设置了 `KIMI_CODE_BASE_URL` 时则从该地址读取，并把结果规范化为该名称对应的结构。
 
 | 参数 | 位置 | 类型 | 说明 |
 | --- | --- | --- | --- |
-| `name` | body | string | **必填。** 目前只注册了 `model_switch_confirm` |
+| `name` | path | string | **必填。** 目前只注册了 `model_switch_confirm` |
 
 成功时 `data` 为 `{ name, config }`。名称未注册或读取失败时 `config` 为 `null`，客户端回退到内置行为。读取到的值不会变成 `null`：缺失或格式错误的字段会取其关闭状态默认值，例如格式错误的 `model_switch_confirm` 会返回 `{ enable: false, rules: [] }`，而不是报错。
 
@@ -917,67 +917,11 @@
 
 - `40407`（HTTP 404）：没有该 id 的文件
 
-## GUI 存储
-
-由服务端支撑的键值存储，接口对齐浏览器的 `localStorage`，持久化在服务的 home 目录下；web UI 用它保存跨客户端的 UI 状态。值是不透明字符串——序列化由调用方负责。
-
-| 方法与路径 | 说明 |
-| --- | --- |
-| `GET /api/v1/gui/store/length` | 已存键的数量 |
-| `GET /api/v1/gui/store/getItem` | 按键读取值 |
-| `POST /api/v1/gui/store/setItem` | 按键写入值 |
-| `POST /api/v1/gui/store/removeItem` | 按键删除值 |
-| `POST /api/v1/gui/store/clear` | 删除所有值 |
-
-### `GET /api/v1/gui/store/length`
-
-返回已存键的数量（对齐 `localStorage.length`）。无参数。
-
-成功时 `data` 为 `{ length }`。
-
-### `GET /api/v1/gui/store/getItem`
-
-读取一个值（对齐 `localStorage.getItem`）。
-
-| 参数 | 位置 | 类型 | 说明 |
-| --- | --- | --- | --- |
-| `key` | query | string | **必填。** 要读取的键，1–256 个字符 |
-
-成功时 `data` 为 `{ value }`——已存字符串，键不存在时为 `null`。
-
-### `POST /api/v1/gui/store/setItem`
-
-写入一个值（对齐 `localStorage.setItem`）。
-
-| 参数 | 位置 | 类型 | 说明 |
-| --- | --- | --- | --- |
-| `key` | body | string | **必填。** 要写入的键，1–256 个字符 |
-| `value` | body | string | **必填。** 要存储的值 |
-
-成功时 `data` 为 `null`。
-
-### `POST /api/v1/gui/store/removeItem`
-
-删除一个值（对齐 `localStorage.removeItem`）。
-
-| 参数 | 位置 | 类型 | 说明 |
-| --- | --- | --- | --- |
-| `key` | body | string | **必填。** 要删除的键，1–256 个字符 |
-
-成功时 `data` 为 `null`。
-
-### `POST /api/v1/gui/store/clear`
-
-删除所有已存值（对齐 `localStorage.clear`）。无参数。
-
-成功时 `data` 为 `null`。
-
 ## 全局搜索与其他
 
 | 方法与路径 | 说明 |
 | --- | --- |
 | `POST /api/v1/search` | 跨会话全文搜索，`mode` 为 `terms`（默认）或 `literal`（精确子串），`page_token` 分页 |
-| `GET /api/v1/connections` | 列出当前在线的 WebSocket 连接 |
 | `GET /api/v1/sessions` | 按工作区分组的会话列表，见下文 |
 | `POST /api/v1/sessions:archive` | 批量归档会话，见下文 |
 | `POST /api/v1/sessions:restore` | 批量恢复已归档会话，见下文 |
@@ -1004,12 +948,6 @@
 `terms` 模式下查询会被分词（ASCII 词加 CJK n-gram）、去重，并以至多 32 个词项匹配倒排索引；`literal` 模式是零误报的精确子串搜索。成功时 `data` 为 `{ items, has_more, page_token?, index_state, source }`，每项为 `{ session_id, workspace_id, session_title, agent_id, role, snippet, time, turn?, step_id?, score }`。`index_state` 为 `{ state, indexed_sessions, total_sessions, documents, stale?, degraded? }`，其中 `state` 为 `building` / `ready` / `readonly` 之一；`stale` 标记仍在追赶的落后视图，`degraded` 携带最近一次刷新失败的信息。超出预算的页会额外携带 `incomplete`，取值为 `candidate_cap` / `postings_budget` / `deadline` 之一。分页令牌锁定索引代际与查询条件——索引重建或查询变更会使其失效。
 
 - `40001`：请求体校验失败、查询不可用（为空或超过 32 个词项），或分页令牌非法
-
-### `GET /api/v1/connections`
-
-列出当前连接到本服务的 WebSocket 客户端，按连接时间最早在前。无参数。
-
-成功时 `data` 为 `{ connections }`，每项为 `{ id, connected_at, remote_address, user_agent, has_client_hello, subscriptions }`：`connected_at` 为 ISO 8601 时间戳；`remote_address` 与 `user_agent` 未知时为 `null`；`has_client_hello` 报告客户端是否已发送握手帧；`subscriptions` 列出该连接订阅的会话 id。
 
 ## `GET /api/v1/sessions`
 
