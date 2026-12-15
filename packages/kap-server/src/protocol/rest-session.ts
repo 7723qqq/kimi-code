@@ -8,17 +8,14 @@ import { isoDateTimeSchema } from '@moonshot-ai/agent-core-v2/_base/utils/isoDat
 import { z } from 'zod';
 
 import { ErrorCode } from './error-codes';
-import { goalSnapshotSchema } from './goal';
 import { workspaceIdSchema } from './workspace';
 import { pendingInteractionSchema } from './interaction';
 import { deleteSessionWorktreeOutcomeSchema } from './rest-worktree';
 import { agentStateSchema } from './ws-agent';
-import { cursorQuerySchema, pageResponseSchema } from './pagination';
 import { booleanQueryParam } from './query-params';
 import {
   creationOnlyProfileSchema,
   sessionActivitySchema,
-  sessionChildCreateSchema,
   sessionCreateSchema,
   sessionForkSchema,
   sessionSchema,
@@ -447,36 +444,6 @@ export const optimizePromptSessionResponseSchema = z.object({
 });
 export type OptimizePromptSessionResponse = z.infer<typeof optimizePromptSessionResponseSchema>;
 
-export const listSessionChildrenQuerySchema = cursorQuerySchema.and(
-  z.object({
-    busy: booleanQueryParam,
-    include_archive: booleanQueryParam,
-  }),
-);
-export type ListSessionChildrenQuery = z.infer<typeof listSessionChildrenQuerySchema>;
-
-export const listSessionChildrenResponseSchema = pageResponseSchema(sessionSchema);
-export type ListSessionChildrenResponse = z.infer<typeof listSessionChildrenResponseSchema>;
-
-export const createSessionChildRequestSchema = sessionChildCreateSchema.strict();
-export type CreateSessionChildRequest = z.infer<typeof createSessionChildRequestSchema>;
-
-export const createSessionChildResponseSchema = sessionSchema;
-export type CreateSessionChildResponse = z.infer<typeof createSessionChildResponseSchema>;
-
-export const getSessionGoalResponseSchema = goalSnapshotSchema.nullable();
-export type GetSessionGoalResponse = z.infer<typeof getSessionGoalResponseSchema>;
-
-export const editSessionGoalRequestSchema = z
-  .object({
-    objective: z.string(),
-  })
-  .strict();
-export type EditSessionGoalRequest = z.infer<typeof editSessionGoalRequestSchema>;
-
-export const editSessionGoalResponseSchema = goalSnapshotSchema;
-export type EditSessionGoalResponse = z.infer<typeof editSessionGoalResponseSchema>;
-
 export const compactSessionBodySchema = z
   .object({
     instruction: z.string().optional(),
@@ -536,11 +503,6 @@ export const deleteSessionResponseSchema = z.object({
   worktree: deleteSessionWorktreeOutcomeSchema.optional(),
 });
 export type DeleteSessionResponse = z.infer<typeof deleteSessionResponseSchema>;
-
-export const sessionAbortResponseSchema = z.object({
-  aborted: z.boolean(),
-});
-export type SessionAbortResponse = z.infer<typeof sessionAbortResponseSchema>;
 
 export const cancelSessionBodySchema = z
   .object({

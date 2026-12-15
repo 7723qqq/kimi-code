@@ -322,14 +322,15 @@ describeLive('refresh-replay (live server required)', () => {
       });
 
       // Phase 2: REST snapshot reflects the persisted user + assistant pair.
-      const { items } = await client.http.listMessages(session.id, { page_size: 100 });
-      log('messages snapshot', {
+      const { turns } = await client.listTurns(session.id, 'main', { page_size: 100 });
+      const items = turns.flatMap((turn) => turn.items);
+      log('turns snapshot', {
         count: items.length,
-        roles: items.map((m) => m.role),
-        messages: items,
+        types: items.map((item) => item.type),
+        turns,
       });
-      expect(items.some((m) => m.role === 'user')).toBe(true);
-      expect(items.some((m) => m.role === 'assistant')).toBe(true);
+      expect(items.some((item) => item.type === 'user_message')).toBe(true);
+      expect(items.some((item) => item.type === 'assistant_message')).toBe(true);
 
     },
     PROMPT_TIMEOUT_MS + 30_000,

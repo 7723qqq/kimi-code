@@ -16,7 +16,6 @@ import {
   type ServiceIdentifier,
 } from '@moonshot-ai/agent-core-v2';
 
-import { projectGoalStatus } from '../../../protocol/goal';
 import type { AgentState, GoalState, TodoItemState, UsageState } from '../../../protocol/ws-agent';
 import {
   missingConfiguredModelAlias,
@@ -82,7 +81,7 @@ export function readGoalState(handle: IAgentScopeHandle): GoalState | undefined 
   return {
     goal_id: goal.goalId,
     objective: goal.objective,
-    status: projectGoalStatus(goal.status),
+    status: goal.status,
     budget: goal.budget,
     terminal_reason: goal.terminalReason,
     completion_criterion: text(goal.completionCriterion),

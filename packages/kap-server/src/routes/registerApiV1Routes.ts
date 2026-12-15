@@ -17,16 +17,13 @@ import { okEnvelope } from '../envelope';
 import type { MetaExperimentalFeature, MetaFeature } from '../protocol/rest-meta';
 import type { ConversationService } from '../services/conversation/conversationService';
 import type { FeedbackProxyResolver } from '../services/feedback/feedbackService';
-import type { IGuiStoreService } from '../services/guiStore/guiStore';
 import type { TranscriptService } from '../services/transcript/transcriptService';
 import { registerDebugRoutes } from '../transport/registerDebugRoutes';
-import { type IConnectionRegistry } from '../transport/ws/connectionRegistry';
 import { type SessionEventBroadcaster } from '../transport/ws/v1/sessionEventBroadcaster';import { registerAuthRoute } from './auth';
 import { registerCapabilitiesRoutes } from './capabilities';
 import { registerClientConfigsRoutes } from './clientConfigs';
 import { registerConfigRoutes } from './config';
 import { registerContextRoutes } from './context';
-import { registerConnectionsRoutes } from './connections';
 import { registerCronRoutes } from './cron';
 import { registerFileHistoryRoutes } from './fileHistory';
 import { registerFilesRoutes } from './files';
@@ -34,7 +31,6 @@ import { registerFsRoutes } from './fs';
 import { registerFeedbackRoutes } from './feedback';
 import { registerFeishuRoutes } from './feishu';
 import { registerGoalQueueRoutes } from './goalQueue';
-import { registerGuiStoreRoutes } from './guiStore';
 import { registerInteractionsRoutes } from './interactions';
 import { registerMcpRoutes } from './mcp';
 import { registerMcpEntriesRoutes } from './mcpEntries';
@@ -43,7 +39,6 @@ import { registerHostsRoutes } from './hosts';
 import type { HostBridgeManager } from '../services/hosts/hostBridgeManager';
 import { hostSources } from '../services/hosts/hostFanout';
 import { registerLocaleRoutes } from './locale';
-import { registerMessagesRoutes } from './messages';
 import { registerMetaRoute } from './meta';
 import { registerModelCatalogRoutes } from './modelCatalog';
 import { registerOAuthRoutes } from './oauth';
@@ -92,10 +87,8 @@ export interface RegisterApiV1RoutesOptions {
   readonly hostIdentity: KimiHostIdentity;
   readonly debugEndpoints?: boolean;
   readonly enableShutdown?: boolean;
-  readonly guiStore: IGuiStoreService;
   readonly onShutdown: () => void;
   readonly drainIdleSessions: () => Promise<boolean>;
-  readonly connectionRegistry: IConnectionRegistry;
   readonly broadcaster: SessionEventBroadcaster;
   readonly conversations: ConversationService;
   readonly transcriptService: TranscriptService;
@@ -248,11 +241,6 @@ export async function registerApiV1Routes(
         core,
       );
       registerPluginsRoutes(apiV1 as unknown as Parameters<typeof registerPluginsRoutes>[0], core);
-      registerMessagesRoutes(
-        apiV1 as unknown as Parameters<typeof registerMessagesRoutes>[0],
-        core,
-        opts.transcriptService.projections,
-      );
       registerInteractionsRoutes(
         apiV1 as unknown as Parameters<typeof registerInteractionsRoutes>[0],
         core,
@@ -295,10 +283,6 @@ export async function registerApiV1Routes(
         core,
       );
       registerFsRoutes(apiV1 as unknown as Parameters<typeof registerFsRoutes>[0], core);
-      registerGuiStoreRoutes(
-        apiV1 as unknown as Parameters<typeof registerGuiStoreRoutes>[0],
-        opts.guiStore,
-      );
       registerUiPreferencesRoutes(
         apiV1 as unknown as Parameters<typeof registerUiPreferencesRoutes>[0],
         opts.uiPreferences,
@@ -327,10 +311,6 @@ export async function registerApiV1Routes(
       registerFileHistoryRoutes(
         apiV1 as unknown as Parameters<typeof registerFileHistoryRoutes>[0],
         core,
-      );
-      registerConnectionsRoutes(
-        apiV1 as unknown as Parameters<typeof registerConnectionsRoutes>[0],
-        opts.connectionRegistry,
       );
       registerMcpRoutes(apiV1 as unknown as Parameters<typeof registerMcpRoutes>[0], core);
       registerMcpEntriesRoutes(apiV1 as unknown as Parameters<typeof registerMcpEntriesRoutes>[0], core);

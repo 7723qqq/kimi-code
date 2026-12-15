@@ -6,6 +6,7 @@ import { join, sep } from 'node:path';
 import {
   Error2,
   ErrorCodes,
+  IAgentContextMemoryService,
   IAgentLifecycleService,
   IAgentSkillService,
   IConfigService,
@@ -267,25 +268,21 @@ describe('server-v2 /api/v1 skills', () => {
         metadata,
       });
       expect(result.body.code).toBe(0);
-      const messages = await getJson<{
-        items: {
-          role: string;
-          content: { type: string; text?: string }[];
-          metadata?: { origin?: { clientMetadata?: unknown } };
-        }[];
-      }>(`/api/v1/sessions/${id}/messages`);
-      const input = messages.body.data.items.find(
-        (message) =>
-          message.role === 'user' &&
-          message.content.some((part) => part.text?.includes('User activated the skill')),
+      const page = await getJson<{
+        turns: { items: { type: string; text?: string; metadata?: unknown }[] }[];
+      }>(`/api/v1/sessions/${id}/agents/main/turns`);
+      const items = page.body.data.turns.flatMap((turn) => turn.items);
+      const input = items.find(
+        (item) =>
+          item.type === 'user_message' && item.text?.includes('User activated the skill'),
       );
-      const modelText = input?.content.map((part) => part.text ?? '').join('\n') ?? '';
+      const modelText = input?.text ?? '';
       expect(modelText).toContain('Captured page evidence');
       expect(modelText.indexOf('Image association')).toBeGreaterThan(
         modelText.indexOf('Captured page evidence'),
       );
-      expect(input?.metadata?.origin?.clientMetadata).toEqual([metadata]);
-      expect(JSON.stringify(input?.content)).not.toContain('client-only literal');
+      expect(input?.metadata).toEqual(metadata);
+      expect(modelText).not.toContain('client-only literal');
       await closeSessionById(server!.core.accessor, id);
       const transcript = await getJson<{
         items: { kind: string; origin?: { payload?: { clientMetadata?: unknown } } }[];
@@ -309,15 +306,15 @@ describe('server-v2 /api/v1 skills', () => {
         ],
       });
       expect(result.body.code).toBe(0);
-      const messages = await getJson<{
-        items: { role: string; content: { type: string; text?: string }[] }[];
-      }>(`/api/v1/sessions/${id}/messages`);
-      const input = messages.body.data.items.find(
-        (message) =>
-          message.role === 'user' &&
-          message.content.some((part) => part.text?.includes('User activated the skill')),
+      const page = await getJson<{
+        turns: { items: { type: string; text?: string }[] }[];
+      }>(`/api/v1/sessions/${id}/agents/main/turns`);
+      const items = page.body.data.turns.flatMap((turn) => turn.items);
+      const input = items.find(
+        (item) =>
+          item.type === 'user_message' && item.text?.includes('User activated the skill'),
       );
-      const text = input?.content.map((part) => part.text ?? '').join('\n') ?? '';
+      const text = input?.text ?? '';
       expect(text).toContain('args="Example argument"');
       expect(text).toContain('First context block');
       expect(text.indexOf('Second context block')).toBeGreaterThan(
@@ -437,25 +434,24 @@ describe('server-v2 /api/v1 skills', () => {
       expect(body.code).toBe(0);
       expect(body.data).toEqual({ activated: true, skill_name: 'update-config' });
 
-      const messages = await getJson<{
-        items: Array<{ role: string; content: Array<{ type: string; text?: string }> }>;
-      }>(`/api/v1/sessions/${id}/messages`);
-      expect(messages.body).toMatchObject({ code: 0 });
-      const userMsg = messages.body.data.items.find(
-        (m) =>
-          m.role === 'user' &&
-          m.content.some((part) => part.text?.includes('User activated the skill')),
-      );
+      const main = getLiveSessionById(server!.core.accessor, id)!
+        .accessor.get(IAgentLifecycleService)
+        .handleOf('main')!;
+      const userMsg = main
+        .accessor.get(IAgentContextMemoryService)
+        .get()
+        .find(
+          (message) =>
+            message.role === 'user' && JSON.stringify(message.content).includes('User activated the skill'),
+        );
       expect(userMsg).toBeDefined();
-      expect(userMsg!.content[0]?.type).toBe('text');
-      expect(userMsg!.content[0]?.text).toContain('User activated the skill "update-config"');
-      const notice = userMsg!.content[1];
-      expect(notice?.type).toBe('text');
-      expect(notice?.text).toContain('Attached file "note.txt"');
-      expect(notice?.text).toContain(`${noteBytes.length} bytes`);
-      const attachedPath = /bytes\): (.+) — open it with the Read tool$/.exec(
-        notice?.text ?? '',
-      )?.[1];
+      const userText = userMsg!.content
+        .map((part) => (part.type === 'text' ? part.text : ''))
+        .join('\n');
+      expect(userText).toContain('User activated the skill "update-config"');
+      expect(userText).toContain('Attached file "note.txt"');
+      expect(userText).toContain(`${noteBytes.length} bytes`);
+      const attachedPath = /bytes\): (.+) — open it with the Read tool$/.exec(userText)?.[1];
       expect(attachedPath).toBeDefined();
       expect(attachedPath!.split(sep).join('/')).toContain('/attachments/');
       expect(await readFile(attachedPath!)).toEqual(noteBytes);
@@ -496,21 +492,23 @@ describe('server-v2 /api/v1 skills', () => {
       expect(body.code).toBe(0);
       expect(body.data).toEqual({ activated: true, skill_name: 'update-config' });
 
-      const messages = await getJson<{
-        items: Array<{ role: string; content: Array<{ type: string; text?: string }> }>;
-      }>(`/api/v1/sessions/${id}/messages`);
-      expect(messages.body).toMatchObject({ code: 0 });
-      const userMsg = messages.body.data.items.find(
-        (m) =>
-          m.role === 'user' &&
-          m.content.some((part) => part.text?.includes('User activated the skill')),
-      );
+      const main = getLiveSessionById(server!.core.accessor, id)!
+        .accessor.get(IAgentLifecycleService)
+        .handleOf('main')!;
+      const userMsg = main
+        .accessor.get(IAgentContextMemoryService)
+        .get()
+        .find(
+          (message) =>
+            message.role === 'user' && JSON.stringify(message.content).includes('User activated the skill'),
+        );
       expect(userMsg).toBeDefined();
-      const notice = userMsg!.content[1];
-      expect(notice).toEqual({
-        type: 'text',
-        text: `Attached file "note.txt" (application/octet-stream, ${noteBytes.length} bytes): ${sourcePath} — open it with the Read tool`,
-      });
+      const userText = userMsg!.content
+        .map((part) => (part.type === 'text' ? part.text : ''))
+        .join('\n');
+      expect(userText).toContain(
+        `Attached file "note.txt" (application/octet-stream, ${noteBytes.length} bytes): ${sourcePath} — open it with the Read tool`,
+      );
 
       const transcript = await getJson<{
         items: Array<{ kind: string; attachmentIds?: string[] }>;
@@ -863,13 +861,13 @@ describe('server-v2 /api/v1 skills', () => {
         { path: secondaryShared.path, args: 'shared-secondary' },
       );
       expect(sharedActivation.body.code).toBe(0);
-      const messages = await getJson<{
-        items: { role: string; content: { type: string; text?: string }[] }[];
-      }>(`/api/v1/sessions/${sid}/messages`);
-      const sharedText = messages.body.data.items
-        .filter((message) => message.role === 'user')
-        .flatMap((message) => message.content)
-        .map((part) => part.text ?? '')
+      const page = await getJson<{
+        turns: { items: { type: string; text?: string }[] }[];
+      }>(`/api/v1/sessions/${sid}/agents/main/turns`);
+      const sharedText = page.body.data.turns
+        .flatMap((turn) => turn.items)
+        .filter((item) => item.type === 'user_message')
+        .map((item) => item.text ?? '')
         .join('\n');
       expect(sharedText).toContain('Say hello to additional args.');
       expect(sharedText).toContain('Say hello to shared-secondary.');

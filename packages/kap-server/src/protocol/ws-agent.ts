@@ -1,7 +1,7 @@
 import { isoDateTimeSchema } from '@moonshot-ai/agent-core-v2/_base/utils/isoDateTime';
 import { z } from 'zod';
 
-import { goalBudgetReportSchema } from './goal';
+import { goalBudgetReportSchema } from './events-zod';
 
 const agentFrameFields = {
   session_id: z.string().min(1),

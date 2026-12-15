@@ -102,14 +102,6 @@ interface Envelope<T> {
   stack?: string;
 }
 
-interface GoalWire {
-  goalId: string;
-  objective: string;
-  status: string;
-  turnsUsed: number;
-  tokensUsed: number;
-}
-
 interface SessionWire {
   id: string;
   workspace_id: string;
@@ -298,18 +290,6 @@ describe('server-v2 /api/v1/sessions', () => {
   async function getJson<T>(path: string): Promise<{ status: number; body: Envelope<T> }> {
     const res = await fetch(`${base}${path}`, {
       headers: authHeaders(server as RunningServer),
-    } as never);
-    return { status: res.status, body: (await res.json()) as Envelope<T> };
-  }
-
-  async function patchJson<T>(
-    path: string,
-    body: unknown,
-  ): Promise<{ status: number; body: Envelope<T> }> {
-    const res = await fetch(`${base}${path}`, {
-      method: 'PATCH',
-      headers: authHeaders(server as RunningServer, { 'content-type': 'application/json' }),
-      body: JSON.stringify(body),
     } as never);
     return { status: res.status, body: (await res.json()) as Envelope<T> };
   }
@@ -1248,14 +1228,6 @@ describe('server-v2 /api/v1/sessions', () => {
     expect(generated.body.code).toBe(40931);
     generateTitle.mockRestore();
 
-    const createChild = spyOn(
-      (server as RunningServer).core.accessor.get(ISessionManager),
-      'createChild',
-    ).mockRejectedValue(occupied);
-    const child = await postJson(`/api/v1/sessions/${id}/children`, {});
-    expect(child.status).toBe(200);
-    expect(child.body.code).toBe(40931);
-    createChild.mockRestore();
   });
 
   it('no longer serves GET /status', async () => {
@@ -1328,8 +1300,6 @@ describe('server-v2 /api/v1/sessions', () => {
     expect(created.body.code).toBe(0);
     expect(created.body.data.metadata).not.toHaveProperty('parent_session_id');
     expect(created.body.data.metadata).not.toHaveProperty('child_session_kind');
-    const children = await getJson<PageWire>(`/api/v1/sessions/${parentId}/children`);
-    expect(children.body.data.items.some((s) => s.id === created.body.data.id)).toBe(false);
   });
 
   it('moves a session in place to another cwd while retaining history and cold-resume bindings', async () => {
@@ -1502,8 +1472,6 @@ describe('server-v2 /api/v1/sessions', () => {
 
     expect(updated.body.code).toBe(0);
     expect(updated.body.data.session.metadata).toEqual({ cwd: slashPathOf(cwd), source: 'composer' });
-    const children = await getJson<PageWire>(`/api/v1/sessions/${parentId}/children`);
-    expect(children.body.data.items.some((s) => s.id === id)).toBe(false);
   });
 
   for (const patch of [
@@ -1515,16 +1483,18 @@ describe('server-v2 /api/v1/sessions', () => {
       const cwd = home as string;
       const parent = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd } });
       const parentId = parent.body.data.id;
-      const child = await postJson<SessionWire>(`/api/v1/sessions/${parentId}/children`, {});
-      const childId = child.body.data.id;
+      const core = (server as RunningServer).core.accessor;
+      const meta = await core.get(ISessionManager).createChild({ sourceSessionId: parentId });
+      const childId = meta.id;
 
       const updated = await postJson<ProfileWire>(`/api/v1/sessions/${childId}/profile`, {
         metadata: patch,
       });
 
       expect(updated.body.code).toBe(0);
-      const children = await getJson<PageWire>(`/api/v1/sessions/${parentId}/children`);
-      expect(children.body.data.items.some((s) => s.id === childId)).toBe(true);
+      const summary = await core.get(ISessionIndex).get(childId);
+      expect(summary?.custom?.['parent_session_id']).toBe(parentId);
+      expect(summary?.custom?.['child_session_kind']).toBe('child');
     });
   }
 
@@ -1638,99 +1608,6 @@ describe('server-v2 /api/v1/sessions', () => {
     expect(readAgentState(await mainAgentOf(id), false).tower_mode).toBe(false);
   });
 
-  it('projects legacy limited goal states as blocked for the official client', async () => {
-    const created = await postJson<SessionWire>('/api/v1/sessions', {
-      metadata: { cwd: home as string },
-      agent_config: { goal_objective: 'compatibility' },
-    });
-    const agent = getLiveSessionById(server!.core.accessor, created.body.data.id)!
-      .accessor.get(IAgentLifecycleService)
-      .handleOf('main')!;
-    const service = agent.accessor.get(IAgentGoalService);
-    const current = service.getGoal();
-    const limited = spyOn(service, 'getGoal').mockReturnValue({
-      ...current,
-      goal: { ...current.goal!, status: 'budget_limited' },
-    });
-    try {
-      const goal = await getJson<GoalWire>(`/api/v1/sessions/${created.body.data.id}/goal`);
-      expect(goal.body.data.status).toBe('blocked');
-      expect(goal.body.data.goalId).toBe(current.goal!.goalId);
-    } finally {
-      limited.mockRestore();
-    }
-  });
-
-  it('returns the current goal via GET /goal', async () => {
-    const cwd = home as string;
-    const created = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd } });
-    const id = created.body.data.id;
-
-    const before = await getJson<unknown>(`/api/v1/sessions/${id}/goal`);
-    expect(before.body.data).toBeNull();
-
-    await postJson(`/api/v1/sessions/${id}/profile`, {
-      agent_config: { goal_objective: 'fix all lint warnings' },
-    });
-
-    const after = await getJson<{ objective: string; status: string } | null>(
-      `/api/v1/sessions/${id}/goal`,
-    );
-    expect(after.body.data?.objective).toBe('fix all lint warnings');
-    expect(after.body.data?.status).toBe('active');
-  });
-
-  it('edits the goal objective via PATCH /goal and publishes goal.updated', async () => {
-    const created = await postJson<SessionWire>('/api/v1/sessions', {
-      metadata: { cwd: home as string },
-    });
-    const id = created.body.data.id;
-    await postJson(`/api/v1/sessions/${id}/profile`, {
-      agent_config: { goal_objective: 'fix all lint warnings' },
-    });
-    const agent = getLiveSessionById((server as RunningServer).core.accessor, id)
-      ?.accessor.get(IAgentLifecycleService)
-      .handleOf(MAIN_AGENT_ID);
-    if (agent === undefined) throw new Error('expected a live main agent');
-    const events: Event2<any>[] = [];
-    const subscription = agent.accessor.get(IEventBus).subscribe((event) => events.push(event));
-
-    try {
-      const edited = await patchJson<GoalWire>(`/api/v1/sessions/${id}/goal`, {
-        objective: 'fix all type errors',
-      });
-
-      expect(edited.body.code).toBe(0);
-      expect(edited.body.data.objective).toBe('fix all type errors');
-      expect(edited.body.data.status).toBe('active');
-      const updated = events.filter((event) => event.type === 'goal.updated');
-      expect(updated).toHaveLength(1);
-      expect(updated[0]).toMatchObject({ snapshot: { objective: 'fix all type errors' } });
-    } finally {
-      subscription.dispose();
-    }
-  });
-
-  it('maps goal edit failures to typed errors', async () => {
-    const created = await postJson<SessionWire>('/api/v1/sessions', {
-      metadata: { cwd: home as string },
-    });
-    const id = created.body.data.id;
-
-    const missing = await patchJson<null>(`/api/v1/sessions/${id}/goal`, { objective: 'work' });
-    expect(missing.body.code).toBe(40914);
-
-    await postJson(`/api/v1/sessions/${id}/profile`, {
-      agent_config: { goal_objective: 'fix all lint warnings' },
-    });
-    const invalid = await patchJson<null>(`/api/v1/sessions/${id}/goal`, {});
-    expect(invalid.body.code).toBe(40001);
-    const unknown = await patchJson<null>('/api/v1/sessions/ses_missing/goal', {
-      objective: 'work',
-    });
-    expect(unknown.body.code).toBe(40401);
-  });
-
   it('starts one continuation when the Web profile resumes a blocked goal', async () => {
     const rig = await createBlockedGoalRig();
     try {
@@ -1769,9 +1646,12 @@ describe('server-v2 /api/v1/sessions', () => {
         agent_config: { goal_control: 'resume' },
       });
 
-      const refreshed = await getJson<{ status: string } | null>(`/api/v1/sessions/${rig.id}/goal`);
-
-      expect(refreshed.body.data?.status).toBe('active');
+      const live = getLiveSessionById((server as RunningServer).core.accessor, rig.id);
+      if (live === undefined) throw new Error('expected a live session');
+      const refreshed = (await ensureMainAgent(live))
+        .accessor.get(IAgentGoalService)
+        .getGoal();
+      expect(refreshed.goal?.status).toBe('active');
     } finally {
       await rig.cancel();
     }
@@ -1967,10 +1847,12 @@ describe('server-v2 /api/v1/sessions', () => {
       expect(first.body.code).toBe(0);
       expect(first.body.data.id).toBe(id);
 
-      const baseline = await getJson<{ items: unknown[]; has_more: boolean }>(
-        `/api/v1/sessions/${id}/messages`,
-      );
-      const baselineCount = baseline.body.data.items.length;
+      const readMemory = async () => {
+        const live = getLiveSessionById((server as RunningServer).core.accessor, id);
+        if (live === undefined) throw new Error('expected a live session');
+        return (await ensureMainAgent(live)).accessor.get(IAgentContextMemoryService).get();
+      };
+      const baselineCount = (await readMemory()).length;
 
       await writeFile(join(cwd, 'AGENTS.md'), 'new workspace rules');
       const projectsPath = join(home as string, 'projects.json');
@@ -1985,19 +1867,14 @@ describe('server-v2 /api/v1/sessions', () => {
       const second = await postJson<SessionWire>(`/api/v1/sessions/${id}:reload`);
       expect(second.body.code).toBe(0);
 
-      const after = await getJson<{
-        items: {
-          content: { type: string; text?: string }[];
-          metadata?: { origin?: { variant?: string } };
-        }[];
-        has_more: boolean;
-      }>(`/api/v1/sessions/${id}/messages`);
-      expect(after.body.data.items.length).toBeGreaterThan(baselineCount);
-      const text = JSON.stringify(after.body.data.items);
+      const after = await readMemory();
+      expect(after.length).toBeGreaterThan(baselineCount);
+      const text = JSON.stringify(after);
       expect(text).toContain('AGENTS.md');
       expect(text).toContain('were not included in your system prompt');
-      const workspaceDirsReminders = after.body.data.items.filter(
-        (item) => item.metadata?.origin?.variant === 'workspace_dirs_change',
+      const workspaceDirsReminders = after.filter(
+        (item) =>
+          item.origin?.kind === 'injection' && item.origin.variant === 'workspace_dirs_change',
       );
       expect(workspaceDirsReminders).toHaveLength(1);
       expect(
@@ -2008,13 +1885,11 @@ describe('server-v2 /api/v1/sessions', () => {
 
       const third = await postJson<SessionWire>(`/api/v1/sessions/${id}:reload`);
       expect(third.body.code).toBe(0);
-      const reloaded = await getJson<{
-        items: { metadata?: { origin?: { variant?: string } } }[];
-        has_more: boolean;
-      }>(`/api/v1/sessions/${id}/messages`);
+      const reloaded = await readMemory();
       expect(
-        reloaded.body.data.items.filter(
-          (item) => item.metadata?.origin?.variant === 'workspace_dirs_change',
+        reloaded.filter(
+          (item) =>
+            item.origin?.kind === 'injection' && item.origin.variant === 'workspace_dirs_change',
         ),
       ).toHaveLength(1);
     } finally {
@@ -2122,14 +1997,14 @@ describe('server-v2 /api/v1/sessions', () => {
       const reloaded = await postJson<SessionWire>(`/api/v1/sessions/${id}:reload`);
       expect(reloaded.body.code).toBe(0);
 
-      const after = await getJson<{ items: unknown[]; has_more: boolean }>(
-        `/api/v1/sessions/${id}/messages`,
+      const live = getLiveSessionById((server as RunningServer).core.accessor, id);
+      if (live === undefined) throw new Error('expected a live session');
+      const after = (await ensureMainAgent(live))
+        .accessor.get(IAgentContextMemoryService)
+        .get();
+      const subagentReminders = after.filter(
+        (item) => item.origin?.kind === 'injection' && item.origin.variant === 'subagents_change',
       );
-      const subagentReminders = (
-        after.body.data.items as {
-          metadata?: { origin?: { kind?: string; variant?: string } };
-        }[]
-      ).filter((item) => item.metadata?.origin?.variant === 'subagents_change');
       expect(subagentReminders).toHaveLength(1);
       const text = JSON.stringify(subagentReminders[0]);
       expect(text).toContain('The available subagent profiles changed:');
@@ -2190,6 +2065,7 @@ describe('server-v2 /api/v1/sessions', () => {
     const created = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd } });
     const id = created.body.data.id;
     expect((await postJson<null>(`/api/v1/sessions/${id}:restart`)).body.code).toBe(40001);
+    expect((await postJson<null>(`/api/v1/sessions/${id}:abort`)).body.code).toBe(40001);
 
     const predicted = await postJson<{ prediction: string | null }>(`/api/v1/sessions/${id}:predict-prompt`, {
       prediction_id: 'prediction-1',
@@ -2392,79 +2268,6 @@ describe('server-v2 /api/v1/sessions', () => {
     } finally {
       begin.mockRestore();
     }
-  });
-
-  it('creates a child session tagged with parent_session_id and child_session_kind', async () => {
-    const cwd = home as string;
-    const parent = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd } });
-    expect(parent.body.code).toBe(0);
-    const parentId = parent.body.data.id;
-
-    const child = await postJson<SessionWire>(`/api/v1/sessions/${parentId}/children`, {
-      title: 'child-title',
-      metadata: { branch: 'direct-child' },
-    });
-    expect(child.status).toBe(200);
-    expect(child.body.code).toBe(0);
-    expect(child.body.data.id).not.toBe(parentId);
-    expect(child.body.data.title).toBe('child-title');
-    expect(child.body.data.metadata['parent_session_id']).toBe(parentId);
-    expect(child.body.data.metadata['child_session_kind']).toBe('child');
-    expect(child.body.data.metadata['branch']).toBe('direct-child');
-    expect(child.body.data.metadata.cwd).toBe(slashPathOf(cwd));
-  });
-
-  it('defaults the child title to "Child: <parent title>"', async () => {
-    const cwd = home as string;
-    const parent = await postJson<SessionWire>('/api/v1/sessions', {
-      title: 'parent-title',
-      metadata: { cwd },
-    });
-    const child = await postJson<SessionWire>(
-      `/api/v1/sessions/${parent.body.data.id}/children`,
-      {},
-    );
-    expect(child.body.code).toBe(0);
-    expect(child.body.data.title).toBe('Child: parent-title');
-  });
-
-  it('lists direct children and omits grandchildren', async () => {
-    const cwd = home as string;
-    const parent = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd } });
-    const parentId = parent.body.data.id;
-    const child = await postJson<SessionWire>(`/api/v1/sessions/${parentId}/children`, {
-      metadata: { branch: 'child' },
-    });
-    const childId = child.body.data.id;
-    const grandchild = await postJson<SessionWire>(`/api/v1/sessions/${childId}/children`, {
-      metadata: { branch: 'grandchild' },
-    });
-    const grandchildId = grandchild.body.data.id;
-
-    const parentChildren = await getJson<PageWire>(`/api/v1/sessions/${parentId}/children`);
-    expect(parentChildren.body.code).toBe(0);
-    expect(parentChildren.body.data.items.some((s) => s.id === childId)).toBe(true);
-    expect(parentChildren.body.data.items.some((s) => s.id === grandchildId)).toBe(false);
-
-    const childChildren = await getJson<PageWire>(`/api/v1/sessions/${childId}/children`);
-    expect(childChildren.body.code).toBe(0);
-    expect(childChildren.body.data.items.some((s) => s.id === grandchildId)).toBe(true);
-  });
-
-  it('does not list a plain fork as a child (kind must be "child")', async () => {
-    const cwd = home as string;
-    const parent = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd } });
-    const parentId = parent.body.data.id;
-    const invalid = await postJson<SessionWire>(`/api/v1/sessions/${parentId}:fork`, {
-      turn_index: -1,
-    });
-    expect(invalid.body.code).toBe(40001);
-    const forked = await postJson<SessionWire>(`/api/v1/sessions/${parentId}:fork`, {});
-    expect(forked.body.code).toBe(0);
-
-    const children = await getJson<PageWire>(`/api/v1/sessions/${parentId}/children`);
-    expect(children.body.code).toBe(0);
-    expect(children.body.data.items.some((s) => s.id === forked.body.data.id)).toBe(false);
   });
 
   it('forks a session from a request without a body', async () => {
@@ -3444,16 +3247,6 @@ describe('server-v2 /api/v1/sessions', () => {
     }
   });
 
-  it('returns 40401 when listing children of a missing parent', async () => {
-    const { body } = await getJson<null>('/api/v1/sessions/sess_missing_parent/children');
-    expect(body.code).toBe(40401);
-  });
-
-  it('returns 40401 when creating a child for a missing parent', async () => {
-    const { body } = await postJson<null>('/api/v1/sessions/sess_missing_parent/children', {});
-    expect(body.code).toBe(40401);
-  });
-
   it('returns an empty warnings list for an existing session', async () => {
     const cwd = home as string;
     const created = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd } });
@@ -3683,23 +3476,6 @@ describe('server-v2 /api/v1/sessions', () => {
     }
   });
 
-  it('filters child sessions by the busy query', async () => {
-    const cwd = home as string;
-    const parent = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd } });
-    const parentId = parent.body.data.id;
-    const child = await postJson<SessionWire>(`/api/v1/sessions/${parentId}/children`, {});
-    const childId = child.body.data.id;
-    expect(child.body.data.busy).toBe(false);
-
-    const idle = await getJson<PageWire>(`/api/v1/sessions/${parentId}/children?busy=false`);
-    expect(idle.body.code).toBe(0);
-    expect(idle.body.data.items.some((s) => s.id === childId)).toBe(true);
-
-    const running = await getJson<PageWire>(`/api/v1/sessions/${parentId}/children?busy=true`);
-    expect(running.body.code).toBe(0);
-    expect(running.body.data.items.some((s) => s.id === childId)).toBe(false);
-  });
-
   it('hides a session from lists after its workspace is unregistered while keeping it gettable (gap G3)', async () => {
     const cwd = home as string;
     const created = await postJson<SessionWire>('/api/v1/sessions', {
@@ -3725,9 +3501,6 @@ describe('server-v2 /api/v1/sessions', () => {
     expect(got.body.code).toBe(0);
     expect(got.body.data.metadata.cwd).toBe(slashPathOf(cwd));
 
-    const profile = await getJson<SessionWire>(`/api/v1/sessions/${id}/profile`);
-    expect(profile.body.code).toBe(0);
-    expect(profile.body.data.metadata.cwd).toBe(slashPathOf(cwd));
   });
 
   it('does not page a deleted workspace session into an active project', async () => {
@@ -4439,8 +4212,8 @@ kapTest(
   const page = await kap.rest.get<PageWire>('/api/v1/sessions');
   expect(page.items.find((item) => item.id === created.id)).toMatchObject(location);
   expect((await kap.wait(created.id, 0)).session).toMatchObject(location);
-  const profile = await kap.rest.post<SessionWire>(`/api/v1/sessions/${created.id}/profile`, { title: 'renamed' });
-  expect(profile).toMatchObject(location);
+  const profile = await kap.rest.post<ProfileWire>(`/api/v1/sessions/${created.id}/profile`, { title: 'renamed' });
+  expect(profile.session).toMatchObject(location);
   const forked = await kap.rest.post<SessionWire>(`/api/v1/sessions/${created.id}:fork`, {});
   expect(forked).toMatchObject({ workspace_root: slashPathOf(root), cwd: slashPathOf(packageDir) });
   await kap.rest.post(`/api/v1/sessions/${created.id}:archive`, {});

@@ -189,7 +189,7 @@ describe('fetchClientConfig', () => {
   });
 });
 
-describe('server-v2 POST /api/v1/client_configs', () => {
+describe('server-v2 GET /api/v1/client-configs/{name}', () => {
   let server: RunningServer | undefined;
   let cloud: Server | undefined;
   let home: string | undefined;
@@ -249,14 +249,12 @@ describe('server-v2 POST /api/v1/client_configs', () => {
     base = `http://127.0.0.1:${server.port}`;
   }
 
-  async function postClientConfigs(
+  async function getClientConfig(
     name: string,
   ): Promise<Envelope<{ name: string; config: unknown }>> {
-    const res = await fetch(`${base}/api/v1/client_configs`, {
-      method: 'POST',
-      headers: { ...authHeaders(server as RunningServer), 'content-type': 'application/json' },
-      body: JSON.stringify({ name }),
-    } as never);
+    const res = await fetch(`${base}/api/v1/client-configs/${encodeURIComponent(name)}`, {
+      headers: authHeaders(server as RunningServer),
+    });
     expect(res.status).toBe(200);
     return (await res.json()) as Envelope<{ name: string; config: unknown }>;
   }
@@ -270,7 +268,7 @@ describe('server-v2 POST /api/v1/client_configs', () => {
       },
     };
     await boot();
-    const body = await postClientConfigs(MODEL_SWITCH_CONFIRM_CONFIG_NAME);
+    const body = await getClientConfig(MODEL_SWITCH_CONFIRM_CONFIG_NAME);
     expect(body.code).toBe(0);
     expect(body.msg).toBe('success');
     expect(typeof body.request_id).toBe('string');
@@ -289,7 +287,7 @@ describe('server-v2 POST /api/v1/client_configs', () => {
       },
     };
     await boot();
-    const first = await postClientConfigs(MODEL_SWITCH_CONFIRM_CONFIG_NAME);
+    const first = await getClientConfig(MODEL_SWITCH_CONFIRM_CONFIG_NAME);
     expect(first.data.config).toEqual({ enable: true, rules: [{ from: 'a', to: 'b' }] });
 
     cloudBehavior = {
@@ -299,13 +297,13 @@ describe('server-v2 POST /api/v1/client_configs', () => {
         config: { enable: true, rules: [{ from: ['a', 'c'], to: 'b' }] },
       },
     };
-    const second = await postClientConfigs(MODEL_SWITCH_CONFIRM_CONFIG_NAME);
+    const second = await getClientConfig(MODEL_SWITCH_CONFIRM_CONFIG_NAME);
     expect(second.data.config).toEqual({ enable: true, rules: [{ from: ['a', 'c'], to: 'b' }] });
   });
 
   it('returns null config for an unregistered name', async () => {
     await boot();
-    const body = await postClientConfigs('no_such_config');
+    const body = await getClientConfig('no_such_config');
     expect(body.code).toBe(0);
     expect(body.data).toEqual({ name: 'no_such_config', config: null });
   });
@@ -313,7 +311,7 @@ describe('server-v2 POST /api/v1/client_configs', () => {
   it('returns null config when the cloud fetch keeps failing', async () => {
     cloudBehavior = { status: 500, body: {} };
     await boot();
-    const body = await postClientConfigs(MODEL_SWITCH_CONFIRM_CONFIG_NAME);
+    const body = await getClientConfig(MODEL_SWITCH_CONFIRM_CONFIG_NAME);
     expect(body.code).toBe(0);
     expect(body.data).toEqual({ name: MODEL_SWITCH_CONFIRM_CONFIG_NAME, config: null });
   });

@@ -14,7 +14,6 @@ import type {
   SetDefaultModelResponse,
 } from '@moonshot-ai/agent-core-v2/llm-adapter/model/catalog';
 import type { Envelope } from '@moonshot-ai/kap-server/protocol/envelope';
-import type { Message } from '@moonshot-ai/kap-server/protocol/message';
 import type {
   InteractionRespondRequest,
   InteractionRespondResult,
@@ -31,17 +30,17 @@ import type {
   PromptSubmitResult,
 } from '@moonshot-ai/kap-server/protocol/rest-prompt';
 import type {
+  CancelSessionRequest,
   CompactSessionRequest,
   CompactSessionResponse,
   ForkSessionRequest,
-  SessionAbortResponse,
+  SessionCancelResponse,
   UndoSessionRequest,
   UndoSessionResponse,
 } from '@moonshot-ai/kap-server/protocol/rest-session';
 import type { ConversationTurnsPage } from '@moonshot-ai/kap-server/protocol/conversation';
 import type {
   Session,
-  SessionChildCreate,
   SessionCreate,
 } from '@moonshot-ai/kap-server/protocol/session';
 import type {
@@ -265,24 +264,6 @@ export class HttpClient {
   archiveSession(sid: string): Promise<{ archived: true }> {
     return this.request('POST', `/sessions/${encodeURIComponent(sid)}:archive`, {});
   }
-  listChildren(
-    sid: string,
-    query?: { page_size?: number; before_id?: string; after_id?: string; busy?: boolean },
-  ): Promise<{ items: Session[]; has_more: boolean }> {
-    return this.request(
-      'GET',
-      `/sessions/${encodeURIComponent(sid)}/children${qs(query)}`,
-      undefined,
-    );
-  }
-  createChild(sid: string, body: SessionChildCreate = {}): Promise<Session> {
-    return this.request(
-      'POST',
-      `/sessions/${encodeURIComponent(sid)}/children`,
-      body,
-    );
-  }
-
   // ── Workspaces ──────────────────────────────────────────────────────────
   listWorkspaces(): Promise<{ items: Project[] }> {
     return this.request('GET', '/workspaces', undefined);
@@ -332,27 +313,12 @@ export class HttpClient {
     return this.request('DELETE', `/files/${encodeURIComponent(fileId)}`, undefined);
   }
 
-  // ── Messages ────────────────────────────────────────────────────────────
-  listMessages(
-    sid: string,
-    query?: { page_size?: number; before_id?: string; after_id?: string; role?: string },
-  ): Promise<{ items: Message[]; has_more: boolean }> {
-    return this.request('GET', `/sessions/${encodeURIComponent(sid)}/messages${qs(query)}`, undefined);
-  }
-
   // ── Prompts ─────────────────────────────────────────────────────────────
   listPrompts(sid: string): Promise<PromptListResponse> {
     return this.request('GET', `/sessions/${encodeURIComponent(sid)}/prompts`, undefined);
   }
   submitPrompt(sid: string, body: PromptSubmission): Promise<PromptSubmitResult> {
     return this.request('POST', `/sessions/${encodeURIComponent(sid)}/prompts`, body);
-  }
-  steerPrompt(sid: string, pid: string): Promise<PromptSteerResult> {
-    return this.request(
-      'POST',
-      `/sessions/${encodeURIComponent(sid)}/prompts/${encodeURIComponent(pid)}:steer`,
-      {},
-    );
   }
   steerPrompts(sid: string, promptIds: readonly string[]): Promise<PromptSteerResult> {
     return this.request(
@@ -368,8 +334,8 @@ export class HttpClient {
       {},
     );
   }
-  abortSession(sid: string): Promise<SessionAbortResponse> {
-    return this.request('POST', `/sessions/${encodeURIComponent(sid)}:abort`, {});
+  cancelSession(sid: string, body: CancelSessionRequest = {}): Promise<SessionCancelResponse> {
+    return this.request('POST', `/sessions/${encodeURIComponent(sid)}:cancel`, body);
   }
 
   // ── Approvals / Questions (reverse-RPC resolves) ────────────────────────

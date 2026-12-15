@@ -26,7 +26,6 @@ import type {
   InteractionRespondRequest,
   InteractionRespondResult,
 } from '@moonshot-ai/kap-server/protocol/interaction';
-import type { Message } from '@moonshot-ai/kap-server/protocol/message';
 import type {
   ListModelsResponse,
   ListProvidersResponse,
@@ -41,17 +40,17 @@ import type {
   PromptThinking,
 } from '@moonshot-ai/kap-server/protocol/rest-prompt';
 import type {
+  CancelSessionRequest,
   CompactSessionRequest,
   CompactSessionResponse,
   ForkSessionRequest,
-  SessionAbortResponse,
+  SessionCancelResponse,
   UndoSessionRequest,
   UndoSessionResponse,
 } from '@moonshot-ai/kap-server/protocol/rest-session';
 import type { ConversationTurnsPage } from '@moonshot-ai/kap-server/protocol/conversation';
 import type {
   Session,
-  SessionChildCreate,
   SessionCreate,
 } from '@moonshot-ai/kap-server/protocol/session';
 import type {
@@ -212,16 +211,6 @@ export class DaemonClient {
   archiveSession(sid: string): Promise<{ archived: true }> {
     return this.http.archiveSession(sid);
   }
-  listChildren(
-    sid: string,
-    query?: { page_size?: number; before_id?: string; after_id?: string; busy?: boolean },
-  ): Promise<{ items: Session[]; has_more: boolean }> {
-    return this.http.listChildren(sid, query);
-  }
-  createChild(sid: string, body: SessionChildCreate = {}): Promise<Session> {
-    return this.http.createChild(sid, body);
-  }
-
   // ── Workspaces + folder picker ──────────────────────────────────────────
   listWorkspaces(): Promise<{ items: Project[] }> {
     return this.http.listWorkspaces();
@@ -252,12 +241,6 @@ export class DaemonClient {
   deleteFile(fileId: string): Promise<{ deleted: true }> {
     return this.http.deleteFile(fileId);
   }
-  listMessages(
-    sid: string,
-    query?: { page_size?: number; before_id?: string; after_id?: string; role?: string },
-  ): Promise<{ items: Message[]; has_more: boolean }> {
-    return this.http.listMessages(sid, query);
-  }
   submitPrompt(sid: string, input: PromptSubmitInput): Promise<PromptSubmitResult> {
     return this.http.submitPrompt(sid, fillPromptDefaults(input));
   }
@@ -274,17 +257,14 @@ export class DaemonClient {
   listPrompts(sid: string): Promise<PromptListResponse> {
     return this.http.listPrompts(sid);
   }
-  steerPrompt(sid: string, pid: string): Promise<PromptSteerResult> {
-    return this.http.steerPrompt(sid, pid);
-  }
   steerPrompts(sid: string, promptIds: readonly string[]): Promise<PromptSteerResult> {
     return this.http.steerPrompts(sid, promptIds);
   }
   abortPrompt(sid: string, pid: string): Promise<PromptAbortResponse> {
     return this.http.abortPrompt(sid, pid);
   }
-  abortSession(sid: string): Promise<SessionAbortResponse> {
-    return this.http.abortSession(sid);
+  cancelSession(sid: string, body: CancelSessionRequest = {}): Promise<SessionCancelResponse> {
+    return this.http.cancelSession(sid, body);
   }
   respondInteraction(
     sid: string,

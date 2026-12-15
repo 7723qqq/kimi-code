@@ -2,7 +2,7 @@
  * Session-resume / activity invariants — assertions for the two gaps the
  * "browser refresh" walkthrough flagged:
  *
- *   1. **Cold-session `GET /messages` must NOT 401.** Pre-fix, the message
+ *   1. **Cold-session `GET /agents/main/turns` must NOT 401.** Pre-fix, the message
  *      service threw `SESSION_NOT_FOUND` (40401) for any session that wasn't
  *      loaded in the bridge's in-memory map. Fixed in the retired services
  *      package by calling `core.rpc.resumeSession({sessionId})` before
@@ -58,9 +58,9 @@ afterEach(async () => {
 });
 
 describeLive('session resume + activity (live server required)', () => {
-  // ── Gap 1: cold-session /messages ──────────────────────────────────────
+  // ── Gap 1: cold-session turns ──────────────────────────────────────────
   it(
-    'GET /messages on a persisted session returns 200 (resumeSession injection)',
+    'GET turns on a persisted session returns 200 (resumeSession injection)',
     async () => {
       const log = createCaseLogger('session resume: persisted messages');
       const probe = new DaemonClient({ baseUrl: BASE_URL });
@@ -101,13 +101,13 @@ describeLive('session resume + activity (live server required)', () => {
       // states (fresh-start vs. long-running). Every one must return 200.
       const probeSet = sessions.slice(0, 3);
       for (const s of probeSet) {
-        const { items: msgs } = await fresh.listMessages(s.id, { page_size: 5 });
-        log('fresh listMessages snapshot', {
+        const { turns } = await fresh.listTurns(s.id, 'main');
+        log('fresh listTurns snapshot', {
           session: sessionSummaryForLog(s),
-          count: msgs.length,
-          messages: msgs,
+          count: turns.length,
+          turns,
         });
-        expect(Array.isArray(msgs), `messages for ${s.id} should be an array`).toBe(true);
+        expect(Array.isArray(turns), `turns for ${s.id} should be an array`).toBe(true);
       }
       await fresh.close();
       log('closed fresh client');

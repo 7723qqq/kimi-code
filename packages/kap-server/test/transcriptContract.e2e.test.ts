@@ -523,9 +523,9 @@ describeWithTimeout(
       const channel = await subscribeTranscript(server!, sid);
       try {
         const steer = await submitPrompt(server!, base, sid, 'steered request');
-        await rest(server!, base, `/api/v1/sessions/${sid}/prompts/${steer.prompt_id}:steer`, {
+        await rest(server!, base, `/api/v1/sessions/${sid}/prompts:steer`, {
           method: 'POST',
-          body: {},
+          body: { prompt_ids: [steer.prompt_id] },
         });
         await idle(server!, base, sid);
         const before = await getTranscript(server!, base, sid);

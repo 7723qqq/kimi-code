@@ -132,7 +132,7 @@ describeLive('prompt queue + steer (live server required)', () => {
           timeoutMs: SHORT_TIMEOUT_MS,
         },
       );
-      const steer = await client.steerPrompt(session.id, queued.prompt_id);
+      const steer = await client.steerPrompts(session.id, [queued.prompt_id]);
       log('steer response', steer);
       expect(steer).toEqual({ steered: true, prompt_ids: [queued.prompt_id] });
 

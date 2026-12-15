@@ -6,7 +6,7 @@
  *   2. inject an active prompt via the debug hook, queue a second prompt,
  *      abort it by prompt_id, and observe `prompt.aborted`;
  *   3. inject another active prompt and cancel it via session-level
- *      `POST /sessions/{sid}:abort` (no prompt_id required);
+ *      `POST /sessions/{sid}:cancel` (no prompt_id required);
  *   4. submit a prompt after cancellations and assert the scheduler recovers.
  *
  * Requires a server launched with debug endpoints enabled. Normal production
@@ -200,9 +200,9 @@ describeLive('send prompt + cancel prompt (live server required)', () => {
         { timeoutMs: SHORT_TIMEOUT_MS },
       );
 
-      const abort = await client.abortSession(session.id);
+      const abort = await client.cancelSession(session.id);
       log('session abort response', abort);
-      expect(abort.aborted).toBe(true);
+      expect(abort.cancelled).toBe(true);
 
       const abortedFrame = await abortedFramePromise;
       log('prompt.aborted frame', frameForLog(abortedFrame));
@@ -238,9 +238,9 @@ describeLive('send prompt + cancel prompt (live server required)', () => {
       cleanup.promptIds.push(active.prompt_id);
       log('debug active prompt injected', active);
 
-      const abort = await client.abortSession(session.id);
+      const abort = await client.cancelSession(session.id);
       log('session abort response', abort);
-      expect(abort.aborted).toBe(true);
+      expect(abort.cancelled).toBe(true);
 
       const result = await client.submitAndWait(
         session.id,
@@ -347,17 +347,17 @@ describeLive('send prompt + cancel prompt (live server required)', () => {
         }
       });
       try {
-        const first = await client.abortSession(session.id);
+        const first = await client.cancelSession(session.id);
         log('first session-level ESC abort response', first);
-        expect(first.aborted).toBe(true);
+        expect(first.cancelled).toBe(true);
 
-        const second = await client.abortSession(session.id);
+        const second = await client.cancelSession(session.id);
         log('second session-level ESC abort response', second);
-        expect(second.aborted).toBe(true);
+        expect(second.cancelled).toBe(false);
 
-        const third = await client.abortSession(session.id);
+        const third = await client.cancelSession(session.id);
         log('third session-level ESC abort response', third);
-        expect(third.aborted).toBe(true);
+        expect(third.cancelled).toBe(false);
 
         expect(abortedFrames).toHaveLength(1);
       } finally {
