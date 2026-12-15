@@ -65,7 +65,7 @@ import {
   type SessionSummary,
   wrapSystemReminder,
 } from '@moonshot-ai/agent-core-v2';
-import { ISessionLockService, sameDir } from '@moonshot-ai/agent-core-v2';
+import { getOrRestoreAgent, ISessionLockService, sameDir } from '@moonshot-ai/agent-core-v2';
 import { historyEntryFromContext } from '@moonshot-ai/agent-core-v2/agent/loop/history';
 import { SessionMetaUpdated } from '@moonshot-ai/agent-core-v2';
 import { z } from 'zod';
@@ -119,6 +119,7 @@ import {
   undoSessionRequestSchema,
   undoSessionResponseSchema,
   updateSessionProfileRequestSchema,
+  updateSessionProfileResponseSchema,
   waitSessionRequestSchema,
   waitSessionResponseSchema,
   waiveHelloWorldRequestSchema,
@@ -140,6 +141,7 @@ import type { ExternalLockFacts } from '../services/conversation/externalSession
 import { readLegacyStatus } from '../services/legacyStatus/legacyStatus';
 import { workspaceRootOf } from '../services/workspaceVisibility';
 import { ensureMainAgent, MAIN_AGENT_ID } from '../transport/mainAgent';
+import { readAgentState } from '../transport/ws/v1/agentState';
 import { type ActionTable, dispatchAction } from './action-dispatch';
 import { sendEnvironmentError } from '../lib/environmentError';
 import {
@@ -544,7 +546,7 @@ export function registerSessionsRoutes(
       path: '/sessions/{session_id}/profile',
       params: sessionIdParamSchema,
       body: updateSessionProfileRequestSchema,
-      success: { data: sessionSchema },
+      success: { data: updateSessionProfileResponseSchema },
       errors: {
         [ErrorCode.VALIDATION_FAILED]: { detailsSchema },
         [ErrorCode.SESSION_NOT_FOUND]: {},
@@ -563,24 +565,29 @@ export function registerSessionsRoutes(
         if (agent_config !== undefined) {
           await applySessionAgentConfig(core, session_id, agent_config);
         }
-        const session = toWireSession(
-          fields,
-          fields.root,
-          await resolveSessionFactsAsync(core, fields.id),
-        );
-        if (typeof req.body.title === 'string' && req.body.title.trim().length > 0) {
+        const facts = await resolveSessionFactsAsync(core, fields.id);
+        const session = toWireSession(fields, fields.root, facts);
+        const main =
+          agent_config !== undefined
+            ? await resolveMainAgent(core, session_id)
+            : await resolveExistingMainAgent(core, session_id);
+        const agent = readAgentState(main, session.activity === 'turn');
+        if (
+          (typeof req.body.title === 'string' && req.body.title.trim().length > 0) ||
+          (req.body.metadata !== undefined && Object.keys(req.body.metadata).length > 0)
+        ) {
           core.accessor.get(IEventService).publish(
             new SessionMetaUpdated({
               payload: {
                 agentId: 'main',
                 sessionId: session_id,
                 title: session.title,
-                patch: { title: session.title, isCustomTitle: true },
+                patch: { title: session.title, isCustomTitle: Boolean(session.title) },
               },
             }),
           );
         }
-        reply.send(okEnvelope(session, req.id));
+        reply.send(okEnvelope({ session, agent }, req.id));
       } catch (error) {
         sendMappedError(reply, req, error);
       }
@@ -2238,6 +2245,17 @@ async function resolveMainAgent(core: Scope, sessionId: string): Promise<IAgentS
     throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${sessionId} does not exist`);
   }
   return ensureMainAgent(session);
+}
+
+async function resolveExistingMainAgent(
+  core: Scope,
+  sessionId: string,
+): Promise<IAgentScopeHandle | undefined> {
+  const session = await resumeSessionById(core.accessor, sessionId);
+  if (session === undefined) {
+    throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${sessionId} does not exist`);
+  }
+  return getOrRestoreAgent(session, MAIN_AGENT_ID);
 }
 
 function normalizeOptional(value: string | undefined): string | undefined {

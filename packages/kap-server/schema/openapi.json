@@ -24654,7 +24654,143 @@
                 "schema": {
                   "oneOf": [
                     {
-                      "$ref": "#/components/schemas/PostSessionsResponseOk"
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "agent": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "compacting": {
+                                  "type": "boolean"
+                                },
+                                "goal_mode_available": {
+                                  "type": "boolean"
+                                },
+                                "hello_world_mode": {
+                                  "type": "boolean"
+                                },
+                                "missing_model": {
+                                  "type": "string"
+                                },
+                                "model": {
+                                  "type": "string"
+                                },
+                                "permission_mode": {
+                                  "enum": [
+                                    "manual",
+                                    "yolo",
+                                    "auto",
+                                    "unrestricted"
+                                  ],
+                                  "type": "string"
+                                },
+                                "plan_mode": {
+                                  "type": "boolean"
+                                },
+                                "plan_mode_available": {
+                                  "type": "boolean"
+                                },
+                                "profile_revision": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "spec_goal": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "phase": {
+                                      "enum": [
+                                        "implementing",
+                                        "verifying",
+                                        "blocked",
+                                        "complete"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    "round": {
+                                      "maximum": 9007199254740991,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    }
+                                  },
+                                  "required": [
+                                    "phase",
+                                    "round"
+                                  ],
+                                  "type": "object"
+                                },
+                                "spec_mode": {
+                                  "type": "boolean"
+                                },
+                                "status": {
+                                  "enum": [
+                                    "idle",
+                                    "running"
+                                  ],
+                                  "type": "string"
+                                },
+                                "swarm_mode": {
+                                  "type": "boolean"
+                                },
+                                "swarm_mode_available": {
+                                  "type": "boolean"
+                                },
+                                "thinking": {
+                                  "type": "string"
+                                },
+                                "tower_mode": {
+                                  "type": "boolean"
+                                },
+                                "tower_mode_available": {
+                                  "type": "boolean"
+                                }
+                              },
+                              "required": [
+                                "status",
+                                "compacting",
+                                "plan_mode",
+                                "swarm_mode",
+                                "tower_mode",
+                                "plan_mode_available",
+                                "swarm_mode_available",
+                                "tower_mode_available",
+                                "goal_mode_available"
+                              ],
+                              "type": "object"
+                            },
+                            "session": {
+                              "$ref": "#/components/schemas/Session"
+                            }
+                          },
+                          "required": [
+                            "session",
+                            "agent"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
                     },
                     {
                       "$ref": "#/components/schemas/ErrorValidationFailedWithDetails"

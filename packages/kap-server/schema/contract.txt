@@ -4419,7 +4419,33 @@ POST /api/v1/sessions/{session_id}/profile request.permission_rules[]: object
 POST /api/v1/sessions/{session_id}/profile request.title: string minLength=1 optional
 POST /api/v1/sessions/{session_id}/profile request: object closed
 POST /api/v1/sessions/{session_id}/profile response 200: oneOf
-POST /api/v1/sessions/{session_id}/profile response 200<code=0>: shape 659f1458
+POST /api/v1/sessions/{session_id}/profile response 200<code=0>.code: enum 0
+POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.compacting: boolean
+POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.goal_mode_available: boolean
+POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.hello_world_mode: boolean optional
+POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.missing_model: string optional
+POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.model: string optional
+POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.permission_mode: enum "auto"|"manual"|"unrestricted"|"yolo" optional
+POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.plan_mode: boolean
+POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.plan_mode_available: boolean
+POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.profile_revision: integer minimum=0 maximum=9007199254740991 optional
+POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.spec_goal.phase: enum "blocked"|"complete"|"implementing"|"verifying"
+POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.spec_goal.round: integer minimum=0 maximum=9007199254740991
+POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.spec_goal: object closed optional
+POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.spec_mode: boolean optional
+POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.status: enum "idle"|"running"
+POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.swarm_mode: boolean
+POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.swarm_mode_available: boolean
+POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.thinking: string optional
+POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.tower_mode: boolean
+POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.tower_mode_available: boolean
+POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent: object closed
+POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.session: shape 9676c27a
+POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data: object closed
+POST /api/v1/sessions/{session_id}/profile response 200<code=0>.details: any optional
+POST /api/v1/sessions/{session_id}/profile response 200<code=0>.msg: string
+POST /api/v1/sessions/{session_id}/profile response 200<code=0>.request_id: string
+POST /api/v1/sessions/{session_id}/profile response 200<code=0>: object closed
 POST /api/v1/sessions/{session_id}/profile response 200<code=40001>: shape d4845858
 POST /api/v1/sessions/{session_id}/profile response 200<code=40113>: shape ffc7e294
 POST /api/v1/sessions/{session_id}/profile response 200<code=40401>: shape 2bda561c

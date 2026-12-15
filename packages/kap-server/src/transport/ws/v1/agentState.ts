@@ -32,7 +32,20 @@ interface ProfileSnapshot {
 const profileSnapshots = new WeakMap<IAgentScopeHandle, ProfileSnapshot>();
 let lastProfileRevision = 0;
 
-export function readAgentState(handle: IAgentScopeHandle, running: boolean): AgentState {
+export function readAgentState(handle: IAgentScopeHandle | undefined, running: boolean): AgentState {
+  if (handle === undefined) {
+    return {
+      status: running ? 'running' : 'idle',
+      compacting: false,
+      plan_mode: false,
+      swarm_mode: false,
+      tower_mode: false,
+      plan_mode_available: false,
+      swarm_mode_available: false,
+      tower_mode_available: false,
+      goal_mode_available: false,
+    };
+  }
   const profile = optionalService(handle, IAgentProfileService);
   let model = profile?.getModel() ?? '';
   const isMain = handle.id === MAIN_AGENT_ID;

@@ -130,6 +130,11 @@ interface SessionWire {
   message_count: number;
 }
 
+interface ProfileWire {
+  session: SessionWire;
+  agent: { model?: string; profile_revision?: number; status?: string };
+}
+
 interface PageWire {
   items: SessionWire[];
   has_more: boolean;
@@ -461,7 +466,7 @@ describe('server-v2 /api/v1/sessions', () => {
     const cwd = home as string;
     const created = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd } });
     const id = created.body.data.id;
-    await postJson<SessionWire>(`/api/v1/sessions/${id}/profile`, {
+    await postJson<ProfileWire>(`/api/v1/sessions/${id}/profile`, {
       agent_config: { goal_objective: 'finish the migration' },
     });
     const session = getLiveSessionById((server as RunningServer).core.accessor, id);
@@ -488,7 +493,7 @@ describe('server-v2 /api/v1/sessions', () => {
       events,
       cancel: async () => {
         subscription.dispose();
-        await postJson<SessionWire>(`/api/v1/sessions/${id}/profile`, {
+        await postJson<ProfileWire>(`/api/v1/sessions/${id}/profile`, {
           agent_config: { goal_control: 'cancel' },
         });
       },
@@ -687,11 +692,12 @@ describe('server-v2 /api/v1/sessions', () => {
     const id = created.body.data.id;
     expect(created.body.data.agent_config).toEqual({ model: 'stub' });
 
-    const updated = await postJson<SessionWire>(`/api/v1/sessions/${id}/profile`, {
+    const updated = await postJson<ProfileWire>(`/api/v1/sessions/${id}/profile`, {
       agent_config: { model: 'other' },
     });
     expect(updated.body.code).toBe(0);
-    expect(updated.body.data.agent_config).toEqual({ model: 'other' });
+    expect(updated.body.data.session.agent_config).toEqual({ model: 'other' });
+    expect(updated.body.data.agent.model).toBe('other');
 
     const listed = await getJson<PageWire>('/api/v1/sessions');
     const item = listed.body.data.items.find((s) => s.id === id);
@@ -776,7 +782,7 @@ describe('server-v2 /api/v1/sessions', () => {
       metadata: { cwd: home as string },
     });
 
-    const updated = await postJson<SessionWire>(
+    const updated = await postJson<ProfileWire>(
       `/api/v1/sessions/${created.body.data.id}/profile`,
       {
         agent_config: { profile: 'route-reviewer' },
@@ -829,7 +835,7 @@ describe('server-v2 /api/v1/sessions', () => {
     });
     const id = created.body.data.id;
 
-    const updated = await postJson<SessionWire>(`/api/v1/sessions/${id}/profile`, {
+    const updated = await postJson<ProfileWire>(`/api/v1/sessions/${id}/profile`, {
       agent_config: { thinking: 'high', permission_mode: 'yolo' },
     });
 
@@ -849,7 +855,7 @@ describe('server-v2 /api/v1/sessions', () => {
     expect(created.body.data.agent_config).toEqual({ model: '' });
     expect(liveMainAgent(created.body.data.id)).toBeUndefined();
 
-    const thinking = await postJson<SessionWire>(
+    const thinking = await postJson<ProfileWire>(
       `/api/v1/sessions/${created.body.data.id}/profile`,
       {
         agent_config: { thinking: 'high' },
@@ -958,11 +964,11 @@ describe('server-v2 /api/v1/sessions', () => {
     const created = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd } });
     const id = created.body.data.id;
 
-    const updated = await postJson<SessionWire>(`/api/v1/sessions/${id}/profile`, {
+    const updated = await postJson<ProfileWire>(`/api/v1/sessions/${id}/profile`, {
       title: 'renamed',
     });
     expect(updated.body.code).toBe(0);
-    expect(updated.body.data.title).toBe('renamed');
+    expect(updated.body.data.session.title).toBe('renamed');
 
     const got = await getJson<SessionWire>(`/api/v1/sessions/${id}`);
     expect(got.body.data.title).toBe('renamed');
@@ -1005,7 +1011,7 @@ describe('server-v2 /api/v1/sessions', () => {
         { properties: { sessionId: id, resumed: false, source: 'startup' } },
       ]);
 
-      const renamed = await postJson<SessionWire>(`/api/v1/sessions/${id}/profile`, {
+      const renamed = await postJson<ProfileWire>(`/api/v1/sessions/${id}/profile`, {
         title: 'Renamed secret title',
       });
       expect(renamed.body.code).toBe(0);
@@ -1050,7 +1056,7 @@ describe('server-v2 /api/v1/sessions', () => {
       metadata: { cwd: home as string },
     });
 
-    const updated = await postJson<SessionWire>(
+    const updated = await postJson<ProfileWire>(
       `/api/v1/sessions/${created.body.data.id}/profile`,
       {
         title: 'renamed',
@@ -1060,7 +1066,7 @@ describe('server-v2 /api/v1/sessions', () => {
     );
 
     expect(updated.body.code).toBe(0);
-    expect(updated.body.data.title).toBe('renamed');
+    expect(updated.body.data.session.title).toBe('renamed');
   });
 
   it('returns title-unavailable when generation cannot run', async () => {
@@ -1192,7 +1198,7 @@ describe('server-v2 /api/v1/sessions', () => {
     });
     expect(forced.body).toMatchObject({ code: 0, data: { title: 'generated from REST' } });
 
-    await postJson<SessionWire>(`/api/v1/sessions/${id}/profile`, { title: 'custom title' });
+    await postJson<ProfileWire>(`/api/v1/sessions/${id}/profile`, { title: 'custom title' });
     const forcedCustom = await postJson<{ title: string }>(
       `/api/v1/sessions/${id}/title/generate`,
       { force: true },
@@ -1352,18 +1358,18 @@ describe('server-v2 /api/v1/sessions', () => {
           },
         }),
       );
-    const moved = await postJson<SessionWire>(`/api/v1/sessions/${id}/profile`, {
+    const moved = await postJson<ProfileWire>(`/api/v1/sessions/${id}/profile`, {
       metadata: { cwd: destination, marker: 'moved' },
     });
     expect(moved.body.code).toBe(0);
-    expect(moved.body.data.id).toBe(id);
-    expect(moved.body.data.metadata).toMatchObject({
+    expect(moved.body.data.session.id).toBe(id);
+    expect(moved.body.data.session.metadata).toMatchObject({
       cwd: slashPathOf(destination),
       source: 'original',
       marker: 'moved',
     });
-    expect(moved.body.data.workspace_id).not.toBe(created.body.data.workspace_id!);
-    expect(moved.body.data.title).toBe('Keep title');
+    expect(moved.body.data.session.workspace_id).not.toBe(created.body.data.workspace_id!);
+    expect(moved.body.data.session.title).toBe('Keep title');
     await closeSessionById(server!.core.accessor, id);
     const resumed = await getJson<SessionWire>(`/api/v1/sessions/${id}`);
     expect(resumed.body.data.metadata.cwd).toBe(slashPathOf(destination));
@@ -1396,7 +1402,7 @@ describe('server-v2 /api/v1/sessions', () => {
       await rename(from, to);
     });
     try {
-      const result = await postJson<SessionWire>(
+      const result = await postJson<ProfileWire>(
         `/api/v1/sessions/${created.body.data.id}/profile`,
         { metadata: { cwd: destination } },
       );
@@ -1433,7 +1439,7 @@ describe('server-v2 /api/v1/sessions', () => {
       await set(scope, key, value);
     });
     try {
-      const result = await postJson<SessionWire>(
+      const result = await postJson<ProfileWire>(
         `/api/v1/sessions/${created.body.data.id}/profile`,
         { metadata: { cwd: destination } },
       );
@@ -1463,7 +1469,7 @@ describe('server-v2 /api/v1/sessions', () => {
       .accessor.get(IAgentLoopService);
     const pause = loop.tryAcquireQuiescence()!;
     try {
-      const result = await postJson<SessionWire>(
+      const result = await postJson<ProfileWire>(
         `/api/v1/sessions/${created.body.data.id}/profile`,
         { metadata: { cwd: destination } },
       );
@@ -1484,7 +1490,7 @@ describe('server-v2 /api/v1/sessions', () => {
     const created = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd } });
     const id = created.body.data.id;
 
-    const updated = await postJson<SessionWire>(`/api/v1/sessions/${id}/profile`, {
+    const updated = await postJson<ProfileWire>(`/api/v1/sessions/${id}/profile`, {
       metadata: {
         cwd,
         goal: 'not a goal',
@@ -1495,7 +1501,7 @@ describe('server-v2 /api/v1/sessions', () => {
     });
 
     expect(updated.body.code).toBe(0);
-    expect(updated.body.data.metadata).toEqual({ cwd: slashPathOf(cwd), source: 'composer' });
+    expect(updated.body.data.session.metadata).toEqual({ cwd: slashPathOf(cwd), source: 'composer' });
     const children = await getJson<PageWire>(`/api/v1/sessions/${parentId}/children`);
     expect(children.body.data.items.some((s) => s.id === id)).toBe(false);
   });
@@ -1512,7 +1518,7 @@ describe('server-v2 /api/v1/sessions', () => {
       const child = await postJson<SessionWire>(`/api/v1/sessions/${parentId}/children`, {});
       const childId = child.body.data.id;
 
-      const updated = await postJson<SessionWire>(`/api/v1/sessions/${childId}/profile`, {
+      const updated = await postJson<ProfileWire>(`/api/v1/sessions/${childId}/profile`, {
         metadata: patch,
       });
 
@@ -1528,7 +1534,7 @@ describe('server-v2 /api/v1/sessions', () => {
       metadata: { cwd, source: 'composer' },
     });
 
-    const updated = await postJson<SessionWire>(
+    const updated = await postJson<ProfileWire>(
       `/api/v1/sessions/${created.body.data.id}/profile`,
       {
         metadata: { cwd },
@@ -1536,7 +1542,7 @@ describe('server-v2 /api/v1/sessions', () => {
     );
 
     expect(updated.body.code).toBe(0);
-    expect(updated.body.data.metadata).toEqual({ cwd: slashPathOf(cwd), source: 'composer' });
+    expect(updated.body.data.session.metadata).toEqual({ cwd: slashPathOf(cwd), source: 'composer' });
   });
 
   it('reports an unknown creation model as a validation error and creates nothing', async () => {
@@ -1728,7 +1734,7 @@ describe('server-v2 /api/v1/sessions', () => {
   it('starts one continuation when the Web profile resumes a blocked goal', async () => {
     const rig = await createBlockedGoalRig();
     try {
-      const resumed = await postJson<SessionWire>(`/api/v1/sessions/${rig.id}/profile`, {
+      const resumed = await postJson<ProfileWire>(`/api/v1/sessions/${rig.id}/profile`, {
         agent_config: { goal_control: 'resume' },
       });
 
@@ -1742,7 +1748,7 @@ describe('server-v2 /api/v1/sessions', () => {
   it('starts one continuation when the Web profile resumes a paused goal', async () => {
     const rig = await createStoppedGoalRig('paused');
     try {
-      const resumed = await postJson<SessionWire>(`/api/v1/sessions/${rig.id}/profile`, {
+      const resumed = await postJson<ProfileWire>(`/api/v1/sessions/${rig.id}/profile`, {
         agent_config: { goal_control: 'resume' },
       });
 
@@ -1759,7 +1765,7 @@ describe('server-v2 /api/v1/sessions', () => {
       rig.eventBus.publish(
         new TurnStarted({ agentId: 'main', turnId: 999, origin: { kind: 'user' } }),
       );
-      await postJson<SessionWire>(`/api/v1/sessions/${rig.id}/profile`, {
+      await postJson<ProfileWire>(`/api/v1/sessions/${rig.id}/profile`, {
         agent_config: { goal_control: 'resume' },
       });
 
@@ -1952,7 +1958,7 @@ describe('server-v2 /api/v1/sessions', () => {
     try {
       const created = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd } });
       const id = created.body.data.id;
-      const bound = await postJson<SessionWire>(`/api/v1/sessions/${id}/profile`, {
+      const bound = await postJson<ProfileWire>(`/api/v1/sessions/${id}/profile`, {
         agent_config: { model: 'stub' },
       });
       expect(bound.body.code).toBe(0);
@@ -2102,7 +2108,7 @@ describe('server-v2 /api/v1/sessions', () => {
     try {
       const created = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd } });
       const id = created.body.data.id;
-      const bound = await postJson<SessionWire>(`/api/v1/sessions/${id}/profile`, {
+      const bound = await postJson<ProfileWire>(`/api/v1/sessions/${id}/profile`, {
         agent_config: { model: 'stub' },
       });
       expect(bound.body.code).toBe(0);
@@ -3765,12 +3771,12 @@ describe('server-v2 /api/v1/sessions', () => {
     const created = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd } });
     const id = created.body.data.id;
 
-    const first = await postJson<SessionWire>(`/api/v1/sessions/${id}/profile`, {
+    const first = await postJson<ProfileWire>(`/api/v1/sessions/${id}/profile`, {
       metadata: { foo: 'bar' },
     });
     expect(first.body.code).toBe(0);
-    expect(first.body.data.metadata['foo']).toBe('bar');
-    expect(first.body.data.metadata.cwd).toBe(slashPathOf(cwd));
+    expect(first.body.data.session.metadata['foo']).toBe('bar');
+    expect(first.body.data.session.metadata.cwd).toBe(slashPathOf(cwd));
 
     const got = await getJson<SessionWire>(`/api/v1/sessions/${id}`);
     expect(got.body.data.metadata['foo']).toBe('bar');
@@ -3782,14 +3788,14 @@ describe('server-v2 /api/v1/sessions', () => {
     const created = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd } });
     const id = created.body.data.id;
 
-    await postJson<SessionWire>(`/api/v1/sessions/${id}/profile`, { metadata: { foo: 'bar' } });
-    const second = await postJson<SessionWire>(`/api/v1/sessions/${id}/profile`, {
+    await postJson<ProfileWire>(`/api/v1/sessions/${id}/profile`, { metadata: { foo: 'bar' } });
+    const second = await postJson<ProfileWire>(`/api/v1/sessions/${id}/profile`, {
       metadata: { baz: 1 },
     });
     expect(second.body.code).toBe(0);
-    expect(second.body.data.metadata['foo']).toBe('bar');
-    expect(second.body.data.metadata['baz']).toBe(1);
-    expect(second.body.data.metadata.cwd).toBe(slashPathOf(cwd));
+    expect(second.body.data.session.metadata['foo']).toBe('bar');
+    expect(second.body.data.session.metadata['baz']).toBe(1);
+    expect(second.body.data.session.metadata.cwd).toBe(slashPathOf(cwd));
   });
 
   it('applies agent_config.permission_mode via profile idempotently', async () => {
@@ -3797,12 +3803,12 @@ describe('server-v2 /api/v1/sessions', () => {
     const created = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd } });
     const id = created.body.data.id;
 
-    const first = await postJson<SessionWire>(`/api/v1/sessions/${id}/profile`, {
+    const first = await postJson<ProfileWire>(`/api/v1/sessions/${id}/profile`, {
       agent_config: { permission_mode: 'yolo' },
     });
     expect(first.body.code).toBe(0);
 
-    const again = await postJson<SessionWire>(`/api/v1/sessions/${id}/profile`, {
+    const again = await postJson<ProfileWire>(`/api/v1/sessions/${id}/profile`, {
       agent_config: { permission_mode: 'yolo' },
     });
     expect(again.body.code).toBe(0);
@@ -3813,12 +3819,12 @@ describe('server-v2 /api/v1/sessions', () => {
     const created = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd } });
     const id = created.body.data.id;
 
-    const first = await postJson<SessionWire>(`/api/v1/sessions/${id}/profile`, {
+    const first = await postJson<ProfileWire>(`/api/v1/sessions/${id}/profile`, {
       agent_config: { plan_mode: true },
     });
     expect(first.body.code).toBe(0);
 
-    const again = await postJson<SessionWire>(`/api/v1/sessions/${id}/profile`, {
+    const again = await postJson<ProfileWire>(`/api/v1/sessions/${id}/profile`, {
       agent_config: { plan_mode: true },
     });
     expect(again.body.code).toBe(0);
@@ -3846,7 +3852,7 @@ describe('server-v2 /api/v1/sessions', () => {
     const created = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd } });
     const id = created.body.data.id;
 
-    const first = await postJson<SessionWire>(`/api/v1/sessions/${id}/profile`, {
+    const first = await postJson<ProfileWire>(`/api/v1/sessions/${id}/profile`, {
       agent_config: { goal_objective: 'ship the feature' },
     });
     expect(first.body.code).toBe(0);
@@ -3867,7 +3873,7 @@ describe('server-v2 /api/v1/sessions', () => {
       .get(IEventService)
       .subscribe((event) => events.push(event as unknown as { type: string; payload: unknown }));
 
-    const updated = await postJson<SessionWire>(`/api/v1/sessions/${id}/profile`, {
+    const updated = await postJson<ProfileWire>(`/api/v1/sessions/${id}/profile`, {
       title: 'renamed-via-profile',
     });
     expect(updated.body.code).toBe(0);

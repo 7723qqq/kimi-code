@@ -12,6 +12,7 @@ import { goalSnapshotSchema } from './goal';
 import { workspaceIdSchema } from './workspace';
 import { pendingInteractionSchema } from './interaction';
 import { deleteSessionWorktreeOutcomeSchema } from './rest-worktree';
+import { agentStateSchema } from './ws-agent';
 import { cursorQuerySchema, pageResponseSchema } from './pagination';
 import { booleanQueryParam } from './query-params';
 import {
@@ -330,7 +331,10 @@ export const exportSessionRequestSchema = z
   .strict();
 export type ExportSessionRequest = z.infer<typeof exportSessionRequestSchema>;
 
-export const updateSessionProfileResponseSchema = sessionSchema;
+export const updateSessionProfileResponseSchema = z.object({
+  session: sessionSchema,
+  agent: agentStateSchema,
+});
 export type UpdateSessionProfileResponse = z.infer<typeof updateSessionProfileResponseSchema>;
 
 export const updateSessionMetaRequestSchema = updateSessionProfileRequestSchema;
@@ -342,7 +346,7 @@ export type UpdateSessionMetaResponse = UpdateSessionProfileResponse;
 export const updateSessionRequestSchema = updateSessionProfileRequestSchema;
 export type UpdateSessionRequest = z.infer<typeof updateSessionRequestSchema>;
 
-export const updateSessionResponseSchema = sessionSchema;
+export const updateSessionResponseSchema = updateSessionProfileResponseSchema;
 export type UpdateSessionResponse = z.infer<typeof updateSessionResponseSchema>;
 
 export type SessionAction =

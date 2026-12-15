@@ -225,11 +225,11 @@ export class HttpClient {
     // Earlier scaffolding spoke `PATCH /v1/sessions/{sid}`, which the server
     // never wired — keep the helper name (used by existing fixtures) and just
     // dispatch to the right URL.
-    return this.request<Session>(
+    return this.request<{ session: Session }>(
       'POST',
       `/sessions/${encodeURIComponent(sid)}/profile`,
       body,
-    );
+    ).then((result) => result.session);
   }
   forkSession(sid: string, body: ForkSessionRequest = {}): Promise<Session> {
     return this.request('POST', `/sessions/${encodeURIComponent(sid)}:fork`, body);
