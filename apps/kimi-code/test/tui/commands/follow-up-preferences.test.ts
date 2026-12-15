@@ -32,7 +32,7 @@ function makeHost(followUpBehavior?: FollowUpBehavior) {
     transcript: { toolCallDensity: 'compact' as const, thinking: 'grouped' as const },
   };
   return {
-    state: { appState, ui: { mode: 'regular' as const } },
+    state: { appState, ui: { mode: 'regular' as const }, terminal: { rows: 24 } },
     setAppState: mock((patch: Partial<typeof appState>) => {
       Object.assign(appState, patch);
     }),

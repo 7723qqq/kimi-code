@@ -6,7 +6,7 @@ import {
   COMPACT_USER_MESSAGE_MAX_TOKENS,
   selectCompactionUserMessages,
   truncateUserMessage,
-} from '#/llm-adapter/contract/compaction';
+} from './compactionRetention';
 import {
   estimateTokens,
   estimateTokensForMessage,

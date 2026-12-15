@@ -1,7 +1,7 @@
 import type { ContentPart, ToolCall } from '../llm/message';
 import { estimateTokensForMessage } from '../llm/tokens';
 import { wrapSystemReminder } from '../utils/systemReminder';
-import { extractText, truncateTextToTokens, truncateTextToTokensFromEnd } from './compactionText';
+import { extractText, truncateTextToTokens } from './compactionText';
 import { isUserPromptSubmitHookPart } from './hookParts';
 import { isSkillActivationPart } from './origin';
 
@@ -35,22 +35,25 @@ export function selectCompactionUserMessages<
   headTokens: number = COMPACT_USER_MESSAGE_HEAD_TOKENS,
   estimateMessage: (message: T) => number = estimateTokensForMessage,
 ): CompactionUserSelection<T> {
-  let totalTokens = 0;
-  for (const message of messages) {
-    totalTokens += estimateMessage(message);
+  const [first, ...rest] = messages;
+  if (first === undefined) {
+    return { head: [], tail: [], elided: false, omittedTokens: 0 };
   }
-  if (totalTokens <= maxTokens) {
-    return { head: [], tail: [...messages], elided: false, omittedTokens: 0 };
+  let restTotal = 0;
+  for (const message of rest) {
+    restTotal += estimateMessage(message);
+  }
+  if (restTotal <= maxTokens) {
+    return { head: [], tail: [first, ...rest], elided: false, omittedTokens: 0 };
   }
 
   const headBudget = Math.min(Math.max(headTokens, 0), maxTokens);
   const tailBudget = maxTokens - headBudget;
   const tail: T[] = [];
   let tailRemaining = tailBudget;
-  let headEndExclusive = messages.length;
-  let tailBoundaryDroppedPrefix: T | null = null;
-  for (let i = messages.length - 1; i >= 0 && tailRemaining > 0; i--) {
-    const message = messages[i]!;
+  let headEndExclusive = rest.length;
+  for (let i = rest.length - 1; i >= 0 && tailRemaining > 0; i--) {
+    const message = rest[i]!;
     const tokens = estimateMessage(message);
     if (tokens <= tailRemaining) {
       tail.push(message);
@@ -58,25 +61,13 @@ export function selectCompactionUserMessages<
       headEndExclusive = i;
       continue;
     }
-    const fullText = extractText(message.content);
-    const keptSuffix = truncateTextToTokensFromEnd(fullText, tailRemaining);
-    tail.push(replaceMessageText(message, keptSuffix));
-    headEndExclusive = i;
-    const droppedPrefix = fullText.slice(0, fullText.length - keptSuffix.length);
-    if (droppedPrefix.length > 0) {
-      tailBoundaryDroppedPrefix = replaceMessageText(message, droppedPrefix);
-    }
     break;
   }
   tail.reverse();
 
-  const headCandidates = messages.slice(0, headEndExclusive);
-  if (tailBoundaryDroppedPrefix !== null) {
-    headCandidates.push(tailBoundaryDroppedPrefix);
-  }
-  const head: T[] = [];
+  const head: T[] = [first];
   let headRemaining = headBudget;
-  for (const message of headCandidates) {
+  for (const message of rest.slice(0, headEndExclusive)) {
     if (headRemaining <= 0) break;
     const tokens = estimateMessage(message);
     if (tokens <= headRemaining) {
@@ -84,14 +75,13 @@ export function selectCompactionUserMessages<
       headRemaining -= tokens;
       continue;
     }
-    head.push(truncateUserMessage(message, headRemaining));
     break;
   }
 
-  let keptTokens = 0;
-  for (const message of head) keptTokens += estimateMessage(message);
-  for (const message of tail) keptTokens += estimateMessage(message);
-  return { head, tail, elided: true, omittedTokens: Math.max(0, totalTokens - keptTokens) };
+  let keptRestTokens = 0;
+  for (const message of tail) keptRestTokens += estimateMessage(message);
+  for (const message of head.slice(1)) keptRestTokens += estimateMessage(message);
+  return { head, tail, elided: true, omittedTokens: Math.max(0, restTotal - keptRestTokens) };
 }
 
 export function replaceMessageText<

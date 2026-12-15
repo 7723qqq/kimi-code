@@ -234,6 +234,7 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
           return write({ path: planPath, content: plan });
         },
         exitPlanMode(),
+        say('{"ok":true,"summary":"Ready for review.","findings":[],"checked":["plan"]}'),
         ...(scenario.optionId === 'plan_approve' ? [say('The plan was approved.')] : []),
       );
       const created = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as NewSessionResponse;

@@ -767,6 +767,19 @@ describe('Agent context', () => {
       expect(truncated[0]?.content).toHaveLength(2);
     });
 
+    it('keeps the first user message verbatim and drops oversized later messages whole', () => {
+      const first = userMessage(`first ${'a'.repeat(40_000)}`, { kind: 'user' });
+      const middle = userMessage(`middle ${'b'.repeat(80_000)}`, { kind: 'user' });
+      const recent = userMessage('recent question', { kind: 'user' });
+
+      const selection = selectCompactionUserMessages([first, middle, recent]);
+
+      expect(selection.head).toEqual([first]);
+      expect(selection.tail).toEqual([recent]);
+      expect(selection.elided).toBe(true);
+      expect(selection.omittedTokens).toBeGreaterThan(0);
+    });
+
     it('keeps the in-flight turn ahead of the summary', () => {
       const inFlight = {
         role: 'assistant',
