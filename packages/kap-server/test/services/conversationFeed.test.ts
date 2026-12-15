@@ -4,9 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import {
-  AssistantDelta,
-  ThinkingDelta,
-  ToolCallDelta,
+  CoreLoopEvent,
+  IEventBus,
   ToolProgress,
   ContextAppendMessage,
   ContextAppendLoopEvent,
@@ -28,6 +27,7 @@ import {
 } from '@moonshot-ai/agent-core-v2';
 import type { LoopRecordedEvent } from '@moonshot-ai/agent-core-v2/agent/contextMemory/loopEventFold';
 import type { Event2 } from '@moonshot-ai/agent-core-v2/app/event/event2';
+import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 
 import {
   ConversationFeed,
@@ -116,9 +116,14 @@ async function harness() {
     loop({ type: 'tool.result', toolCallId, result: { output, isError } });
   const end = (reason: 'completed' | 'cancelled' | 'failed' = 'completed', turnId = 1) =>
     dispatch(new TurnEnded({ agentId: 'main', turnId, reason }));
+  const bus = handle.accessor.get(IEventBus);
+  const core = (event: LoopEmitted) => {
+    bus.publish(new CoreLoopEvent({ agentId: 'main', event }));
+  };
   return {
     feed,
     events,
+    core,
     handle,
     dispatcher,
     dispatch,
@@ -162,25 +167,11 @@ describe('recorded conversation feed', () => {
     try {
       await t.prompt();
       await t.step();
-      await t.dispatch(new ThinkingDelta({ agentId: 'main', turnId: 1, block: 0, delta: 'plan' }));
-      await t.dispatch(
-        new AssistantDelta({ agentId: 'main', turnId: 1, block: 1, delta: 'hello' }),
-      );
-      await t.dispatch(
-        new AssistantDelta({ agentId: 'main', turnId: 1, block: 1, delta: ' world' }),
-      );
-      await t.dispatch(
-        new ToolCallDelta({
-          agentId: 'main',
-          turnId: 1,
-          toolCallId: 'c1',
-          name: 'Bash',
-          argumentsPart: '{',
-        }),
-      );
-      await t.dispatch(
-        new ToolCallDelta({ agentId: 'main', turnId: 1, toolCallId: 'c1', argumentsPart: '}' }),
-      );
+      t.core({ type: 'llm.delta.part', turnId: 1, step: 1, block: 0, part: { type: 'think', think: 'plan' } });
+      t.core({ type: 'llm.delta.part', turnId: 1, step: 1, block: 1, part: { type: 'text', text: 'hello' } });
+      t.core({ type: 'llm.delta.part', turnId: 1, step: 1, block: 1, part: { type: 'text', text: ' world' } });
+      t.core({ type: 'llm.delta.part', turnId: 1, step: 1, part: { type: 'function', id: 'c1', name: 'Bash', arguments: '{', _streamIndex: 0 } });
+      t.core({ type: 'llm.delta.part', turnId: 1, step: 1, part: { type: 'tool_call_part', index: 0, argumentsPart: '}' } });
       const live = (await t.feed.page(undefined, 10)).turns[0]!;
       expect(live.items).toContainEqual(
         expect.objectContaining({
