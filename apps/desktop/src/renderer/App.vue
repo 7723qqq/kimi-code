@@ -66,7 +66,7 @@ import MobileSettingsSheet from './components/mobile/MobileSettingsSheet.vue';
 import OnboardingWizard from './components/onboarding/OnboardingWizard.vue';
 import { GlobalLoading } from '@moonshot-ai/app-components';
 import { toast, useKimiWebClient, promptAttachmentToTurnAttachment, turnFileContentFetcher } from '@moonshot-ai/app-client/client';
-import { configStore, sessionViewsStore, workspacesStore, modelsStore, notificationsStore, authStore, sessionsStore, warningsStore, filesStore, permissionsStore, enableSessionRating, modelSwitchConfirmStore, hostsStore } from '@moonshot-ai/app-client/stores';
+import { configStore, sessionViewsStore, workspacesStore, modelsStore, notificationsStore, authStore, sessionsStore, warningsStore, filesStore, permissionsStore, enableSessionRating, modelSwitchConfirmStore, effortSwitchStore, hostsStore } from '@moonshot-ai/app-client/stores';
 import { FetchTurnFileContentKey, InsertPathMentionKey, ModelDisplayKey, OpenWithDefaultAppKey, PickPluginPathKey, ResolveSwarmMembersKey, RevealInFolderKey, SelectionContextMenuKey, SessionRatingKey, SubagentEffortKey, registerWorktreeOpener } from '@moonshot-ai/app-client/contracts';
 import { OpenFileLinkKey, OpenHtmlFileInPanelKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
 import { getKimiWebApi } from './api';
@@ -353,6 +353,7 @@ const { mobileWorkspaceGroups, pinnedSessions, attentionBySession, attentionByWo
   storeToRefs(sessionViews);
 const { models, activeModels } = storeToRefs(modelsStore());
 const { pending: modelSwitchConfirmPending } = storeToRefs(modelSwitchConfirmStore());
+const { pending: effortSwitchConfirmPending } = storeToRefs(effortSwitchStore());
 const { notifyEnabled, notifySound, notifyPermission } = storeToRefs(notificationsStore());
 const { setNotifyEnabled, setNotifySound } = notificationsStore();
 const { signedIn, managedProviderStatus, managedUserInfo } = storeToRefs(authStore());
@@ -3811,6 +3812,17 @@ function openPr(url: string): void {
       :hint="modelSwitchConfirmPending.hint"
       :warning="modelSwitchConfirmPending.warning"
       @select="modelSwitchConfirmStore().settle($event)"
+    />
+    <ModelSwitchConfirmDialog
+      v-if="effortSwitchConfirmPending !== null"
+      :open="true"
+      kind="effort"
+      :session-type="effortSwitchConfirmPending.sessionType"
+      :from-effort="effortSwitchConfirmPending.fromEffort"
+      :to-effort="effortSwitchConfirmPending.toEffort"
+      :hint="effortSwitchConfirmPending.hint"
+      :warning="effortSwitchConfirmPending.warning"
+      @select="action => { if (action !== 'compact') effortSwitchStore().settle(action) }"
     />
 
     <!-- Settings page (modal) -->

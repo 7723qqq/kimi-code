@@ -17,9 +17,11 @@ import type {
 import type { UseSideChat } from '../client/useSideChat';
 import { useConfirmDialog } from '../composables/useConfirmDialog';
 import { authStore } from '../stores/auth';
-import { goalStore, setGoalHooks } from '../stores/goal';
-import { modeStore, setModeHooks } from '../stores/mode';
-import { permissionsStore, setPermissionsHooks } from '../stores/permissions';
+import { goalStore } from '../stores/goal';
+import { modeStore } from '../stores/mode';
+import { permissionsStore } from '../stores/permissions';
+import { configureWorkspaceHooks } from '../lib/workspaceHooks';
+import { workspaceModeActions } from '../lib/workspaceModeActions';
 import { promptStore } from '../stores/prompt';
 import { sessionListStore } from '../stores/sessionList';
 import { sessionsStore } from '../stores/sessions';
@@ -112,30 +114,16 @@ export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDe
     sessionSelection,
   });
   const { confirm } = useConfirmDialog();
-  setModeHooks({
+  configureWorkspaceHooks({
     persistSessionProfile: deps.persistSessionProfile,
-    confirmSwarmEnable: () =>
-      confirm({
-        title: t('workspace.swarmEnableTitle'),
-        message: t('workspace.swarmEnableConfirm'),
-        variant: 'primary',
-      }),
-  });
-  setGoalHooks({
-    pushOperationFailure: warningsStore().pushOperationFailure,
     confirmGoalStart: (objective) =>
       confirm({
         title: t('workspace.goalStartTitle'),
         message: t('workspace.goalStartConfirm', { objective }),
         variant: 'primary',
       }),
-    createDraftSession: promptPipeline.createDraftSession,
-    sendPrompt: promptPipeline.sendPrompt,
-    steerPromptDirect: promptPipeline.steerPromptDirect,
-    submitPromptInternal: promptPipeline.submitPromptInternal,
-    flushQueueHead: promptPipeline.flushQueueHead,
+    promptPipeline,
   });
-  setPermissionsHooks({ persistSessionProfile: deps.persistSessionProfile });
 
   async function sendTowerPrompt(text: string, editText?: string): Promise<void> {
     const sid = sessionsStore().activeSessionId;

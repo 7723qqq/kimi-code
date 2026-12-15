@@ -50,6 +50,8 @@ import { ackSwarmPending, foldDaemonSwarmMode } from '@moonshot-ai/app-core/lib'
 import { ackTowerPending, foldDaemonTowerMode } from '@moonshot-ai/app-core/lib';
 import { isDefaultToolEnabled, TOWER_MODE_TOOL_NAMES } from '@moonshot-ai/app-core/lib';
 import {
+  effectiveThinkingLevel,
+  matchEffortSwitchRule,
   matchModelSwitchRule,
   resolveModelSwitchHint,
   resolveModelSwitchWarning,
@@ -59,6 +61,7 @@ import {
 } from '@moonshot-ai/app-core/lib';
 import { detect as detectKimiLocale } from '@moonshot-ai/app-i18n';
 import { modelSwitchConfirmStore } from '../stores/modelSwitchConfirm';
+import { effortSwitchStore } from '../stores/effortSwitch';
 import { ackPlanPending, foldDaemonPlanMode } from '@moonshot-ai/app-core/lib';
 import {
   draftAttachmentsStorageKey,
@@ -117,6 +120,8 @@ import { usePromptPipeline } from './usePromptPipeline';
 import { createChatMcpAutoOpen } from '../composables/chatMcpAuthorization';
 import { useConfirmDialog } from '../composables/useConfirmDialog';
 import { persistComposerDraftSnapshot } from '../lib/composerDraftLifecycle';
+import { configureWorkspaceHooks } from '../lib/workspaceHooks';
+import { workspaceModeActions } from '../lib/workspaceModeActions';
 import { closeSessionBusyWindow, openSessionBusyWindow } from '../lib/perfTracking';
 import { waitForSessionExecution, type SessionExecutionState } from '../lib/sessionExecutionReadiness';
 import { sessionMentionCandidates as buildSessionMentionCandidates, sessionMentionTitle, type SessionMentionCandidate } from '../lib/sessionReferences';
@@ -130,9 +135,9 @@ import { workspacesStore, setWorkspacesHooks } from '../stores/workspaces';
 import { approvalsStore, setApprovalsHooks } from '../stores/approvals';
 import { filesStore } from '../stores/files';
 import { modelsStore } from '../stores/models';
-import { modeStore, setModeHooks } from '../stores/mode';
+import { modeStore } from '../stores/mode';
 import { warningsStore, warningDetail } from '../stores/warnings';
-import { goalStore, setGoalHooks } from '../stores/goal';
+import { goalStore } from '../stores/goal';
 import { goalQueueStore } from '../stores/goalQueue';
 import { configStore, setConfigHooks } from '../stores/config';
 import { setUiPreferencesHooks, uiPreferencesStore } from '../stores/uiPreferences';
@@ -142,7 +147,7 @@ import { agentStatesStore } from '../stores/agentStates';
 import { setFilesHooks } from '../stores/files';
 import { authStore, setAuthHooks } from '../stores/auth';
 import { computeGateVerdict, mapDaemonAuthError, AUTH_MODEL_NOT_RESOLVED_CODE, type ChatGateInput, type ChatGateVerdict } from '../lib/chatGate';
-import { permissionsStore, setPermissionsHooks } from '../stores/permissions';
+import { permissionsStore } from '../stores/permissions';
 import { promptStore } from '../stores/prompt';
 import {
   connectionStore,
@@ -2002,7 +2007,12 @@ const turns = computed<ChatTurn[]>(() => {
   if (!sid) return [];
   const conversation = activeMainConversation();
   if (conversation === null) return [];
-  const options = { sessionId: sid, getFileUrl: getFileUrlById, getSessionMediaUrl };
+  const options = {
+    sessionId: sid,
+    getFileUrl: getFileUrlById,
+    getSessionMediaUrl,
+    swarmMode: modeStore().swarmModeBySession[sid] ?? false,
+  };
   const base = mainConversationProjector(conversation.view.turns, options);
   const held = promptStore().heldFirstPromptBySession[sid];
   const unechoed = unechoedOptimisticMessages(sid);
@@ -2697,6 +2707,74 @@ async function selectModel(modelId: string): Promise<void> {
   await runModelSwitchAction(action, modelId, triggerSid, generation);
 }
 
+function effortModelIdForSession(sessionId: string | null | undefined): string | undefined {
+  const store = modelsStore();
+  const activeSession = sessionId
+    ? rawState.sessions.find((session) => session.id === sessionId)
+    : undefined;
+  const rawModel =
+    activeSession === undefined
+      ? store.draftModel ?? store.activeDefaultModel
+      : activeSession.model || store.activeDefaultModel;
+  if (rawModel === null || rawModel === undefined || rawModel.length === 0) return undefined;
+  return (
+    store.activeModels.find((model) => model.id === rawModel)?.id ??
+    store.activeModels.find((model) => model.model === rawModel)?.id ??
+    rawModel
+  );
+}
+
+let effortSelectGeneration = 0;
+
+async function setThinking(level: ThinkingLevel): Promise<void> {
+  effortSelectGeneration += 1;
+  const generation = effortSelectGeneration;
+  const triggerSid = rawState.activeSessionId;
+  const triggerModelId = effortModelIdForSession(triggerSid);
+  const fromThinking = rawState.thinking;
+  const store = modelsStore();
+  const modelEntry = store.activeModels.find((model) => model.id === triggerModelId);
+  if (modelEntry?.provider !== MANAGED_KIMI_CODE_PROVIDER_ID) {
+    modelProvider.setThinking(level);
+    return;
+  }
+  const fromEffort = effectiveThinkingLevel(modelEntry, fromThinking);
+  if (fromEffort === level) {
+    modelProvider.setThinking(level);
+    return;
+  }
+  const isStale = () =>
+    generation !== effortSelectGeneration ||
+    rawState.activeSessionId !== triggerSid ||
+    effortModelIdForSession(triggerSid) !== triggerModelId ||
+    rawState.thinking !== fromThinking;
+  if (effortSwitchStore().needsLoad()) await effortSwitchStore().refresh();
+  if (isStale()) return;
+  const activeSession = rawState.sessions.find((session) => session.id === triggerSid);
+  const currentModel = store.activeModels.find((model) => model.id === triggerModelId);
+  if (currentModel?.provider !== MANAGED_KIMI_CODE_PROVIDER_ID) {
+    modelProvider.setThinking(level);
+    return;
+  }
+  const hasConversationHistory =
+    activeSession !== undefined &&
+    (activeSession.lastPrompt !== undefined || activeSession.messageCount > 0 || activeSession.usage.turnCount > 0);
+  const sessionType = hasConversationHistory ? 'old' : 'new';
+  const rule = matchEffortSwitchRule(effortSwitchStore().peek(), fromEffort, level, sessionType);
+  if (rule === undefined) {
+    modelProvider.setThinking(level);
+    return;
+  }
+  const action = await effortSwitchStore().requestConfirm({
+    fromEffort,
+    toEffort: level,
+    sessionType,
+    hint: resolveModelSwitchHint(rule, detectKimiLocale()),
+    warning: resolveModelSwitchWarning(rule, detectKimiLocale()),
+  });
+  if (action === 'continue' && !isStale()) modelProvider.setThinking(level);
+}
+
 let ensureChatReadyFlight: { sid: string | undefined; promise: Promise<EnsureChatReadyResult> } | null = null;
 function ensureChatReady(): Promise<EnsureChatReadyResult> {
   const sid = rawState.activeSessionId;
@@ -3293,30 +3371,16 @@ const workspaceBoot = createWorkspaceBoot(rawState, {
 });
 
 const { confirm } = useConfirmDialog();
-setModeHooks({
+configureWorkspaceHooks({
   persistSessionProfile,
-  confirmSwarmEnable: () =>
-    confirm({
-      title: t('workspace.swarmEnableTitle'),
-      message: t('workspace.swarmEnableConfirm'),
-      variant: 'primary',
-    }),
-});
-setGoalHooks({
-  pushOperationFailure: warningsStore().pushOperationFailure,
   confirmGoalStart: (objective) =>
     confirm({
       title: t('workspace.goalStartTitle'),
       message: t('workspace.goalStartConfirm', { objective }),
       variant: 'primary',
     }),
-  createDraftSession: promptPipeline.createDraftSession,
-  sendPrompt: promptPipeline.sendPrompt,
-  steerPromptDirect: promptPipeline.steerPromptDirect,
-  submitPromptInternal: promptPipeline.submitPromptInternal,
-  flushQueueHead: promptPipeline.flushQueueHead,
+  promptPipeline,
 });
-setPermissionsHooks({ persistSessionProfile });
 setFilesHooks({ pushOperationFailure: warningsStore().pushOperationFailure });
 setConfigHooks({
   pushOperationFailure: warningsStore().pushOperationFailure,
@@ -4040,13 +4104,10 @@ export function useKimiWebClient() {
     taskOutputOf: taskOutputStream.outputOf,
 
     setPermission: permissionsStore().setPermission,
-    setThinking: modelProvider.setThinking,
-    setPlanMode: modeStore().setPlanMode,
-    togglePlanMode: modeStore().togglePlanMode,
+    setThinking,
+    ...workspaceModeActions(sendTowerPrompt),
     setSpecMode: modeStore().setSpecMode,
     toggleSpecMode: modeStore().toggleSpecMode,
-    setSwarmMode: modeStore().setSwarmMode,
-    toggleSwarmMode: modeStore().toggleSwarmMode,
     setHelloWorldMode: modeStore().setHelloWorldMode,
     toggleHelloWorldMode: modeStore().toggleHelloWorldMode,
     clearPlan: async (sessionId?: string): Promise<boolean> => {
@@ -4112,14 +4173,6 @@ export function useKimiWebClient() {
       await getKimiWebApi().activatePluginCommand(sid, { pluginId, commandName, args });
       return true;
     },
-    setTowerMode: modeStore().setTowerMode,
-    toggleTowerMode: modeStore().toggleTowerMode,
-    sendTowerPrompt,
-    setGoalMode: modeStore().setGoalMode,
-    toggleGoalMode: modeStore().toggleGoalMode,
-    createGoal: goalStore().createGoal,
-    controlGoal: goalStore().controlGoal,
-    editGoalObjective: goalStore().editGoalObjective,
     goalQueue: computed<readonly AppUpcomingGoal[]>(() => {
       const sid = rawState.activeSessionId;
       return sid ? (goalQueueStore().queueBySession[sid] ?? []) : [];
