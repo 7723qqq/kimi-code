@@ -8,7 +8,7 @@ import {
   InterruptionReminderRecorded,
 } from '#/features/interruptionReminder/interruptionReminderOps';
 import type { ContextMessage } from '#/agent/contextMemory/types';
-import { TurnEnded } from '#/agent/loop/turnOps';
+import { TurnCancel, TurnEnded } from '#/agent/loop/turnOps';
 import type { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import type { IAgentStateService } from '#/agent/state/agentState';
 import type { Event2 } from '#/app/event/event2';
@@ -21,6 +21,7 @@ interface Harness {
   readonly dispatched: Event2<any>[];
   readonly notifications: { content: string; variant?: string }[];
   readonly warnings: string[];
+  cancelled(event: { readonly turnId?: number; readonly target?: 'active' | 'queued'; readonly reason?: 'user_cancelled' | 'aborted' }): void;
   ended(payload: {
     readonly reason: 'completed' | 'cancelled' | 'failed' | 'blocked';
     readonly interruptReason?: 'user_cancelled' | 'aborted';
@@ -32,6 +33,7 @@ function createHarness(history: readonly ContextMessage[] = []): Harness {
   const notifications: { content: string; variant?: string }[] = [];
   const warnings: string[] = [];
   let turnEndedHandler: ((event: TurnEnded) => void) | undefined;
+  let turnCancelHandler: ((event: TurnCancel) => void) | undefined;
 
   const eventBus = {
     _serviceBrand: undefined,
@@ -55,6 +57,10 @@ function createHarness(history: readonly ContextMessage[] = []): Harness {
     dispatch: (event: Event2<any>) => {
       dispatched.push(event);
       return Promise.resolve();
+    },
+    onDidDispatch: (_cls: unknown, handler: unknown) => {
+      turnCancelHandler = handler as (event: TurnCancel) => void;
+      return { dispose: () => {} };
     },
   } as unknown as IEventDispatcher;
   const scope = {
@@ -91,6 +97,11 @@ function createHarness(history: readonly ContextMessage[] = []): Harness {
     dispatched,
     notifications,
     warnings,
+    cancelled: (payload) => {
+      turnCancelHandler?.(
+        new TurnCancel({ agentId: 'main', ...payload }),
+      );
+    },
     ended: (payload) => {
       turnEndedHandler?.(
         new TurnEnded({ agentId: 'main', turnId: 3, durationMs: 5, ...payload }),
@@ -136,6 +147,33 @@ describe('AgentInterruptionReminderService', () => {
     ]);
     expect(h.dispatched[0]).toMatchObject({ agentId: 'main', turnId: 7 });
     expect(h.dispatched[1]).toMatchObject({ agentId: 'main', turnId: 7 });
+    expect(h.notifications).toEqual([]);
+  });
+
+  it('records active user cancellation exactly once from TurnCancel and still delivers the reminder at turn end', () => {
+    const h = createHarness();
+
+    h.cancelled({ turnId: 3, target: 'active', reason: 'user_cancelled' });
+    expect(h.dispatched.map((event) => event.constructor)).toEqual([
+      InterruptionCancellationRequested,
+      InterruptionReminderRecorded,
+    ]);
+    h.ended({ reason: 'cancelled', interruptReason: 'user_cancelled' });
+
+    expect(h.dispatched.map((event) => event.constructor)).toEqual([
+      InterruptionCancellationRequested,
+      InterruptionReminderRecorded,
+    ]);
+    expect(h.notifications).toHaveLength(1);
+  });
+
+  it('ignores TurnCancel for non-active targets and programmatic aborts', () => {
+    const h = createHarness();
+
+    h.cancelled({ turnId: 4, target: 'queued', reason: 'user_cancelled' });
+    h.cancelled({ turnId: 5, target: 'active', reason: 'aborted' });
+
+    expect(h.dispatched).toEqual([]);
     expect(h.notifications).toEqual([]);
   });
 });

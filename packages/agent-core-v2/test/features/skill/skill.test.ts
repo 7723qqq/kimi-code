@@ -427,7 +427,10 @@ describe('AgentSkillService fire-and-forget', () => {
       {} as unknown as IEventService,
       { sessionId: 'session-test' } as unknown as ISessionContext,
       { track2: () => undefined } as unknown as ITelemetryService,
-      dispatcher as unknown as IEventDispatcher,
+      {
+        onDidDispatch: () => ({ dispose: () => {} }),
+        ...dispatcher,
+      } as unknown as IEventDispatcher,
       { agentContext: { agentId: 'sub' } } as unknown as IAgentScopeContext,
       { clientKind: undefined } as unknown as IBootstrapService,
     );

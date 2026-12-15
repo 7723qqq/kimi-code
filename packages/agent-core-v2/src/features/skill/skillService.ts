@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 
 import { createDecorator } from '#/_base/di/instantiation';
+import { Disposable } from '#/_base/di/lifecycle';
+import { userCancellationReason } from '#/_base/utils/abort';
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import type {
   BundledSkillActivation,
@@ -8,6 +10,7 @@ import type {
   SkillActivationOrigin,
 } from '#/agent/contextMemory/types';
 import { IAgentLoopService, type PromptLaunchResult, type Turn } from '#/agent/loop/loop';
+import { TurnCancel } from '#/agent/loop/turnOps';
 import { loopUserEntry } from '#/agent/loop/userEntry';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
@@ -52,7 +55,7 @@ export interface IAgentSkillService {
 
 export const IAgentSkillService = createDecorator<IAgentSkillService>('agentSkillService');
 
-export class AgentSkillService implements IAgentSkillService {
+export class AgentSkillService extends Disposable implements IAgentSkillService {
   declare readonly _serviceBrand: undefined;
   private modelToolParent?: { readonly turnId: number; readonly workspaceDir?: string };
   private ambiguousModelToolTurnId?: number;
@@ -72,7 +75,18 @@ export class AgentSkillService implements IAgentSkillService {
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
     @IBootstrapService private readonly bootstrap: IBootstrapService,
-  ) {}
+  ) {
+    super();
+    this._register(this.dispatcher.onDidDispatch(TurnCancel, (event) => {
+      if (event.target !== 'active' || event.reason !== 'user_cancelled') return;
+      for (const entry of this.loop.snapshot().queue) {
+        if (entry.attributes?.origin?.kind !== 'skill_activation') continue;
+        const promptId = entry.attributes.promptId;
+        if (promptId === undefined) continue;
+        this.loop.cancel({ promptId }, userCancellationReason());
+      }
+    }));
+  }
 
   async activate(input: SkillActivationInput): Promise<PromptLaunchResult> {
     const catalog = this.catalog;

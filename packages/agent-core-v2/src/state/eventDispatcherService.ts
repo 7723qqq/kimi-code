@@ -491,7 +491,10 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
     listeners.add(entry);
     this.didDispatchListeners.set(cls.type, listeners);
     return toDisposable(() => {
-      listeners.delete(entry);
+      const current = this.didDispatchListeners.get(cls.type);
+      if (current === undefined) return;
+      current.delete(entry);
+      if (current.size === 0) this.didDispatchListeners.delete(cls.type);
     });
   }
 
@@ -796,6 +799,7 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
         }
       }
     }
+    if (this.didDispatchListeners.has(event.type)) this.dispatchedEvents.push(event);
     if (cls.observable && !this.disposed) {
       this.eventBus.publish(event, this.agentScope?.agentContext);
     }

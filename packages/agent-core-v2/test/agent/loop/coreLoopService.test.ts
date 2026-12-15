@@ -1,12 +1,12 @@
 import { loopUserEntry } from '#/agent/loop/userEntry';
 import { createControlledPromise } from '@antfu/utils';
-import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
 
 import type { Message, ToolCall } from '@moonshot-ai/core/llm/message';
 import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import type { LoopRecordedEvent } from '#/agent/contextMemory/loopEventFold';
 import { IAgentLoopService, isMaxStepsExceededError } from '#/agent/loop/loop';
-import { isError2 } from '#/errors';
+import { ErrorCodes, isError2 } from '#/errors';
 import { LOOP_CONTROL_SECTION } from '#/agent/loop/configSection';
 import { CoreLoopEvent, onCoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { LoopJournal, restoreLoopJournal } from '#/agent/loop/journal';
@@ -25,14 +25,18 @@ import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
 import { IWireService } from '#/wire/wire';
 import { TOOLS_SECTION } from '#/agent/toolPolicy/configSection';
 import {
+  AssistantDelta,
   TurnStarted,
   TurnStepCompleted,
   TurnStepRetrying,
   TurnStepStarted,
   TurnStepStreamReset,
 } from '#/agent/loop/turnEvents';
-import { TurnEnded } from '#/agent/loop/turnOps';
-import { PromptCompleted, PromptStarted, PromptSubmitted } from '#/agent/prompt/promptEvents';
+import { TurnCancel, TurnEnded } from '#/agent/loop/turnOps';
+import { PromptAborted, PromptCompleted, PromptStarted, PromptSubmitted } from '#/agent/prompt/promptEvents';
+import type { PromptOrigin } from '#/agent/contextMemory/types';
+import { InterruptionCancellationRequested } from '#/features/interruptionReminder/interruptionReminderOps';
+import { IEventDispatcher } from '#/state/eventDispatcher';
 import type { ExecutableTool } from '#/tool/toolContract';
 import type { ProcessTaskInfo } from '#/agent/task/types';
 
@@ -45,6 +49,32 @@ import {
 } from '../../harness';
 import { submitPromptTurn } from './stubs';
 import { waitForAssertion } from '#test/helpers/waitFor';
+
+
+function expectPromptNotFound(fn: () => unknown): void {
+  let error: unknown;
+  try {
+    fn();
+  } catch (caught) {
+    error = caught;
+  }
+  expect(isError2(error) && error.code === ErrorCodes.PROMPT_NOT_FOUND).toBe(true);
+}
+
+function lastUserText(call: { readonly history: readonly unknown[] }): string | undefined {
+  for (let index = call.history.length - 1; index >= 0; index -= 1) {
+    const message = call.history[index] as {
+      readonly role?: string;
+      readonly content?: readonly { readonly type?: string; readonly text?: string }[];
+    } | undefined;
+    if (message?.role !== 'user') continue;
+    return (message.content ?? [])
+      .filter((part) => part.type === 'text')
+      .map((part) => part.text ?? '')
+      .join('');
+  }
+  return undefined;
+}
 
 function makeStaticPairTool(name: string): ExecutableTool<{ value: string }> {
   return {
@@ -1061,6 +1091,377 @@ describe('core LoopService integration', () => {
 
     expect(() => handle.accessor.get(IAgentScopeContext)).toThrow();
     (subject as unknown as { root: { dispose(): void } }).root.dispose();
+  });
+  it('settles queued prompt cancellation from core prompt.canceled and enforces PROMPT_NOT_FOUND', async () => {
+    const loop = ctx.get(IAgentLoopService);
+    const aborted: string[] = [];
+    const subscription = ctx.get(IEventBus).subscribe(PromptAborted, (event) => aborted.push(event.promptId));
+    const entered = createControlledPromise<void>();
+    const release = createControlledPromise<void>();
+    const gate = loop.hooks.onWillBeginStep.register('hold-active-turn', async (hookCtx, next) => {
+      if (hookCtx.turnId === 0) {
+        entered.resolve();
+        await release;
+      }
+      await next();
+    });
+    try {
+      ctx.mockNextResponse({ type: 'text', text: 'first answer' });
+      ctx.mockNextResponse({ type: 'text', text: 'tail answer' });
+      loop.submit(loopUserEntry({
+        message: { role: 'user', content: [{ type: 'text', text: 'first' }] },
+        meta: { promptId: 'p_first', origin: { kind: 'user' } },
+      }));
+      await entered;
+      loop.submit(loopUserEntry({
+        message: { role: 'user', content: [{ type: 'text', text: 'queued' }] },
+        meta: { promptId: 'p_queued', origin: { kind: 'user' } },
+      }));
+      loop.submit(loopUserEntry({
+        message: { role: 'user', content: [{ type: 'text', text: 'tail' }] },
+        meta: { promptId: 'p_tail', origin: { kind: 'user' } },
+      }));
+      const queuedHandle = loop.promptHandle('p_queued')!;
+
+      expect(loop.cancel({ promptId: 'p_queued' })).toBe(true);
+      await expect(queuedHandle.launched).resolves.toBeUndefined();
+      await expect(queuedHandle.completion).resolves.toEqual({
+        promptId: 'p_queued',
+        result: undefined,
+        state: 'cancelled',
+      });
+      expect(queuedHandle.state).toBe('cancelled');
+      expect(aborted).toEqual(['p_queued']);
+      expectPromptNotFound(() => loop.cancel({ promptId: 'p_queued' }));
+      expectPromptNotFound(() => loop.cancel({ promptId: 'p_unknown' }));
+
+      release.resolve();
+      await expect(loop.promptHandle('p_first')!.completion).resolves.toMatchObject({ state: 'completed' });
+      await expect(loop.promptHandle('p_tail')!.completion).resolves.toMatchObject({ state: 'completed' });
+      expectPromptNotFound(() => loop.cancel({ promptId: 'p_first' }));
+      expect(ctx.llmCalls.map(lastUserText)).toEqual(['first', 'tail']);
+      expect(aborted).toEqual(['p_queued']);
+    } finally {
+      release.resolve();
+      gate.dispose();
+      subscription.dispose();
+    }
+  });
+
+  it('commits TurnCancel before PromptAborted and clears per-turn bookkeeping on starting-window cancel', async () => {
+    const loop = ctx.get(IAgentLoopService);
+    const internals = loop as unknown as {
+      prompts: {
+        hasPendingTurns(): boolean;
+        pending(turnId: number): unknown;
+        entryForTurn(turnId: number): unknown;
+        materializedTurnIds: Map<string, number>;
+      };
+    };
+    const entered = createControlledPromise<void>();
+    const gate = loop.hooks.onBeforeSubmitPrompt.register('hold-starting-prompt', async (hookCtx, next) => {
+      if (hookCtx.promptMessage.id !== 'p_starting') {
+        await next();
+        return;
+      }
+      entered.resolve();
+      await new Promise<void>((resolve) => {
+        if (hookCtx.signal.aborted) resolve();
+        else hookCtx.signal.addEventListener('abort', () => resolve(), { once: true });
+      });
+      await next();
+    });
+    try {
+      loop.submit(loopUserEntry({
+        message: { role: 'user', content: [{ type: 'text', text: 'starting prompt' }] },
+        meta: { promptId: 'p_starting', origin: { kind: 'user' } },
+      }));
+      await entered;
+      expect(internals.prompts.hasPendingTurns()).toBe(true);
+      expect(internals.prompts.pending(0)).toBeDefined();
+
+      const wireTypes: string[] = [];
+      const wire = ctx.get(IWireService);
+      const appendRecord = wire.appendRecord.bind(wire);
+      const wireSpy = spyOn(wire, 'appendRecord').mockImplementation((record, dehydrate) => {
+        wireTypes.push(record.type);
+        return appendRecord(record, dehydrate);
+      });
+      const handle = loop.promptHandle('p_starting')!;
+      expect(loop.cancel({ promptId: 'p_starting' })).toBe(true);
+      await expect(handle.launched).resolves.toBeUndefined();
+      wireSpy.mockRestore();
+
+      expect(wireTypes).toEqual(['turn.cancel', 'prompt.aborted']);
+      await expect(handle.completion).resolves.toEqual({
+        promptId: 'p_starting',
+        result: undefined,
+        state: 'cancelled',
+      });
+      expect(internals.prompts.hasPendingTurns()).toBe(false);
+      expect(internals.prompts.pending(0)).toBeUndefined();
+      expect(internals.prompts.entryForTurn(0)).toBeUndefined();
+      expect(internals.prompts.materializedTurnIds.size).toBe(0);
+
+      ctx.mockNextResponse({ type: 'text', text: 'survivor answer' });
+      loop.submit(loopUserEntry({
+        message: { role: 'user', content: [{ type: 'text', text: 'survivor prompt' }] },
+        meta: { promptId: 'p_survivor', origin: { kind: 'user' } },
+      }));
+      await expect(loop.promptHandle('p_survivor')!.completion).resolves.toMatchObject({ state: 'completed' });
+      expect(ctx.llmCalls.map(lastUserText)).toEqual(['survivor prompt']);
+    } finally {
+      gate.dispose();
+    }
+  });
+
+  it('settles prompts and notifications cancelled or dropped before the loop starts', async () => {
+    const aborted: string[] = [];
+    const subscription = ctx.get(IEventBus).subscribe(PromptAborted, (event) => aborted.push(event.promptId));
+    const loop = ctx.get(IAgentLoopService);
+    const lease = loop.tryAcquireQuiescence();
+    expect(lease).toBeDefined();
+    try {
+      loop.submit(loopUserEntry({
+        message: { role: 'user', content: [{ type: 'text', text: 'parked before start' }] },
+        meta: { promptId: 'p_parked', origin: { kind: 'user' } },
+      }));
+      const parkedHandle = loop.promptHandle('p_parked')!;
+      expect(loop.cancel({ promptId: 'p_parked' })).toBe(true);
+      await expect(parkedHandle.launched).resolves.toBeUndefined();
+      await expect(parkedHandle.completion).resolves.toEqual({
+        promptId: 'p_parked',
+        result: undefined,
+        state: 'cancelled',
+      });
+      expectPromptNotFound(() => loop.cancel({ promptId: 'p_parked' }));
+
+      const onDrop = mock(() => {});
+      const note = loop.notify({
+        message: { role: 'user', id: 'n_parked', content: [{ type: 'text', text: 'parked notification' }], toolCalls: [] },
+        onDrop,
+      });
+      const noteHandle = loop.promptHandle('n_parked')!;
+      note.drop();
+      expect(note.dropped).toBe(true);
+      expect(onDrop).toHaveBeenCalledTimes(1);
+      await expect(noteHandle.launched).resolves.toBeUndefined();
+      await expect(noteHandle.completion).resolves.toEqual({
+        promptId: 'n_parked',
+        result: undefined,
+        state: 'cancelled',
+      });
+      expect(aborted).toEqual(['p_parked', 'n_parked']);
+    } finally {
+      lease?.dispose();
+    }
+
+    ctx.mockNextResponse({ type: 'text', text: 'live answer' });
+    loop.submit(loopUserEntry({
+      message: { role: 'user', content: [{ type: 'text', text: 'live prompt' }] },
+      meta: { promptId: 'p_live', origin: { kind: 'user' } },
+    }));
+    await expect(loop.promptHandle('p_live')!.completion).resolves.toMatchObject({ state: 'completed' });
+    expect(ctx.llmCalls.map(lastUserText)).toEqual(['live prompt']);
+    const records = await ctx.persistedWireRecords();
+    const prompts = records.filter((record) => record.type === 'turn.prompt');
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toMatchObject({ promptId: 'p_live', turnId: 0 });
+    subscription.dispose();
+  });
+
+  it('settles a queued notification waiter and emits PromptAborted when dropped before materialization', async () => {
+    const loop = ctx.get(IAgentLoopService);
+    const aborted: string[] = [];
+    const subscription = ctx.get(IEventBus).subscribe(PromptAborted, (event) => aborted.push(event.promptId));
+    const entered = createControlledPromise<void>();
+    const release = createControlledPromise<void>();
+    const gate = loop.hooks.onBeforeSubmitPrompt.register('hold-blocker-step', async (hookCtx, next) => {
+      if (hookCtx.promptMessage.id === 'p_blocker') {
+        entered.resolve();
+        await release;
+      }
+      await next();
+    });
+    try {
+      ctx.mockNextResponse({ type: 'text', text: 'blocker answer' });
+      ctx.mockNextResponse({ type: 'text', text: 'tail answer' });
+      loop.submit(loopUserEntry({
+        message: { role: 'user', content: [{ type: 'text', text: 'blocker' }] },
+        meta: { promptId: 'p_blocker', origin: { kind: 'user' } },
+      }));
+      await entered;
+      const onDrop = mock(() => {});
+      const note = loop.notify({
+        message: { role: 'user', id: 'n_drop', content: [{ type: 'text', text: 'drop before consume' }], toolCalls: [] },
+        onDrop,
+      });
+      const noteHandle = loop.promptHandle('n_drop')!;
+      note.drop();
+
+      expect(note.dropped).toBe(true);
+      expect(onDrop).toHaveBeenCalledTimes(1);
+      await expect(noteHandle.launched).resolves.toBeUndefined();
+      await expect(noteHandle.completion).resolves.toEqual({
+        promptId: 'n_drop',
+        result: undefined,
+        state: 'cancelled',
+      });
+      expect(aborted).toEqual(['n_drop']);
+
+      loop.submit(loopUserEntry({
+        message: { role: 'user', content: [{ type: 'text', text: 'tail' }] },
+        meta: { promptId: 'p_tail', origin: { kind: 'user' } },
+      }));
+      release.resolve();
+      await expect(loop.promptHandle('p_blocker')!.completion).resolves.toMatchObject({ state: 'completed' });
+      await expect(loop.promptHandle('p_tail')!.completion).resolves.toMatchObject({ state: 'completed' });
+      expect(ctx.llmCalls.map(lastUserText)).toEqual(['blocker', 'tail']);
+      expect(aborted).toEqual(['n_drop']);
+    } finally {
+      release.resolve();
+      gate.dispose();
+      subscription.dispose();
+    }
+  });
+
+  it('returns false when cancelling a stale Turn handle or non-active turnId', async () => {
+    const loop = ctx.get(IAgentLoopService);
+    ctx.mockNextResponse({ type: 'text', text: 'first answer' });
+    loop.submit(loopUserEntry({
+      message: { role: 'user', content: [{ type: 'text', text: 'first' }] },
+      meta: { promptId: 'p_first', origin: { kind: 'user' } },
+    }));
+    const firstTurn = await loop.promptHandle('p_first')!.launched;
+    await loop.promptHandle('p_first')!.completion;
+    expect(firstTurn?.id).toBe(0);
+
+    const entered = createControlledPromise<void>();
+    const release = createControlledPromise<void>();
+    const gate = loop.hooks.onWillBeginStep.register('hold-stale-second', async (hookCtx, next) => {
+      if (hookCtx.turnId === 1) {
+        entered.resolve();
+        await release;
+      }
+      await next();
+    });
+    try {
+      ctx.mockNextResponse({ type: 'text', text: 'second answer' });
+      loop.submit(loopUserEntry({
+        message: { role: 'user', content: [{ type: 'text', text: 'second' }] },
+        meta: { promptId: 'p_second', origin: { kind: 'user' } },
+      }));
+      await entered;
+      const secondTurn = await loop.promptHandle('p_second')!.launched;
+      expect(secondTurn?.id).toBe(1);
+
+      expect(firstTurn!.cancel()).toBe(false);
+      expect(loop.cancel({ turnId: 0 })).toBe(false);
+      expect(secondTurn!.signal.aborted).toBe(false);
+      expect(loop.snapshot()).toMatchObject({ state: 'running', activeTurnId: 1 });
+
+      release.resolve();
+      await expect(secondTurn!.result).resolves.toMatchObject({ type: 'completed' });
+      expect(secondTurn!.cancel()).toBe(false);
+    } finally {
+      release.resolve();
+      gate.dispose();
+    }
+  });
+
+  it('delegates skill queue cancellation and interruption reminders to TurnCancel exactly once', async () => {
+    const loop = ctx.get(IAgentLoopService);
+    const dispatcher = ctx.get(IEventDispatcher);
+    const bus = ctx.get(IEventBus);
+    const turnCancels: TurnCancel[] = [];
+    const reminders: number[] = [];
+    const aborted: string[] = [];
+    const turnCancelSub = dispatcher.onDidCommit(TurnCancel, (event) => turnCancels.push(event));
+    const reminderSub = dispatcher.onDidCommit(InterruptionCancellationRequested, (event) => reminders.push(event.turnId));
+    const abortedSub = bus.subscribe(PromptAborted, (event) => aborted.push(event.promptId));
+    const skillOrigin: PromptOrigin = {
+      kind: 'skill_activation',
+      activationId: 'act_cancel',
+      skillName: 'queued-skill',
+      trigger: 'model-tool',
+    };
+    const results: boolean[] = [];
+    let endingAfterFirst: boolean | undefined;
+    let cancelled = false;
+    const deltaSub = bus.subscribe(AssistantDelta, () => {
+      if (cancelled) return;
+      cancelled = true;
+      results.push(loop.cancel());
+      endingAfterFirst = loop.snapshot().turn?.ending;
+      results.push(loop.cancel());
+    });
+    try {
+      ctx.mockNextResponse({ type: 'text', text: 'partial' }, { type: 'text', text: ' more' });
+      ctx.mockNextResponse({ type: 'text', text: 'explicit answer' });
+      loop.submit(loopUserEntry({
+        message: { role: 'user', content: [{ type: 'text', text: 'active user prompt' }] },
+        meta: { promptId: 'p_active', origin: { kind: 'user' } },
+      }));
+      loop.submit(loopUserEntry({
+        message: { role: 'user', content: [{ type: 'text', text: 'queued skill' }] },
+        meta: { promptId: 'p_skill', origin: skillOrigin, tracked: true },
+      }));
+      loop.submit(loopUserEntry({
+        message: { role: 'user', content: [{ type: 'text', text: 'explicit follow up' }] },
+        meta: { promptId: 'p_explicit', origin: { kind: 'user' } },
+      }));
+      const activeHandle = loop.promptHandle('p_active')!;
+      const activeTurn = await activeHandle.launched;
+      await expect(activeHandle.completion).resolves.toMatchObject({ state: 'cancelled' });
+      await expect(loop.promptHandle('p_skill')!.completion).resolves.toEqual({
+        promptId: 'p_skill',
+        result: undefined,
+        state: 'cancelled',
+      });
+      await expect(loop.promptHandle('p_explicit')!.completion).resolves.toMatchObject({ state: 'completed' });
+      expect(activeTurn).toBeDefined();
+
+      expect(results).toEqual([true, true]);
+      expect(endingAfterFirst).toBe(true);
+      expect(turnCancels).toHaveLength(1);
+      expect(turnCancels[0]).toMatchObject({ turnId: 0, target: 'active', reason: 'user_cancelled' });
+      expect(reminders).toEqual([0]);
+      expect(aborted).toEqual(['p_skill', 'p_active']);
+    } finally {
+      deltaSub.dispose();
+    }
+
+    let stopped = false;
+    const secondDeltaSub = bus.subscribe(AssistantDelta, () => {
+      if (stopped) return;
+      stopped = true;
+      expect(loop.cancel(undefined, new Error('programmatic stop'))).toBe(true);
+    });
+    try {
+      ctx.mockNextResponse({ type: 'text', text: 'partial programmatic' }, { type: 'text', text: ' more' });
+      ctx.mockNextResponse({ type: 'text', text: 'skill answer' });
+      loop.submit(loopUserEntry({
+        message: { role: 'user', content: [{ type: 'text', text: 'programmatic active' }] },
+        meta: { promptId: 'p_prog', origin: { kind: 'user' } },
+      }));
+      loop.submit(loopUserEntry({
+        message: { role: 'user', content: [{ type: 'text', text: 'kept skill' }] },
+        meta: { promptId: 'p_skill_kept', origin: { ...skillOrigin, activationId: 'act_kept' }, tracked: true },
+      }));
+      await expect(loop.promptHandle('p_prog')!.completion).resolves.toMatchObject({ state: 'cancelled' });
+      await expect(loop.promptHandle('p_skill_kept')!.completion).resolves.toMatchObject({ state: 'completed' });
+
+      expect(reminders).toEqual([0]);
+      expect(turnCancels).toHaveLength(2);
+      expect(turnCancels[1]).toMatchObject({ turnId: 2, target: 'active', reason: 'aborted' });
+      expect(aborted).toEqual(['p_skill', 'p_active', 'p_prog']);
+      expect(ctx.llmCalls).toHaveLength(4);
+    } finally {
+      secondDeltaSub.dispose();
+      turnCancelSub.dispose();
+      reminderSub.dispose();
+      abortedSub.dispose();
+    }
   });
 });
 

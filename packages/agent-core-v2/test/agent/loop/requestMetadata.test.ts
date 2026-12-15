@@ -87,6 +87,14 @@ class DispatcherStub implements IEventDispatcher {
     return { dispose: () => {} };
   }
 
+  onDidCommit(): IDisposable {
+    return { dispose: () => {} };
+  }
+
+  onDidDispatch(): IDisposable {
+    return { dispose: () => {} };
+  }
+
   async dispatch(event: Event2): Promise<void> {
     this.apply(event, false);
     if (REPLAY_CLASSES.includes(event.constructor as Event2Class)) {

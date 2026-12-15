@@ -1,10 +1,11 @@
 import { Disposable } from '#/_base/di/lifecycle';
+import { userCancellationReason } from '#/_base/utils/abort';
 import { ILogService } from '#/_base/log/log';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import { isUndoAnchor } from '#/agent/contextMemory/conversationTime';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { isVacuousContentPart } from '#/agent/contextMemory/vacuousContent';
-import { TurnEnded } from '#/agent/loop/turnOps';
+import { TurnCancel, TurnEnded } from '#/agent/loop/turnOps';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import type { Event2 } from '#/app/event/event2';
@@ -32,8 +33,10 @@ export class AgentInterruptionReminderService
 {
 
   declare readonly _serviceBrand: undefined;
+  private readonly recordedTurns = new Set<number>();
 
   notifyUserCancellation(turnId: number, _reason?: unknown): void {
+    if (!this.markRecorded(turnId)) return;
     const ownerPromptId = this.context.get().findLast(isUndoAnchor)?.id;
     this.dispatch(
       new InterruptionCancellationRequested({
@@ -50,6 +53,12 @@ export class AgentInterruptionReminderService
     );
   }
 
+  private markRecorded(turnId: number): boolean {
+    if (this.recordedTurns.has(turnId)) return false;
+    this.recordedTurns.add(turnId);
+    return true;
+  }
+
   constructor(
     @IEventBus eventBus: IEventBus,
     @IAgentContextMemoryService private readonly context: IAgentContextMemoryService,
@@ -61,6 +70,11 @@ export class AgentInterruptionReminderService
   ) {
     super();
     agentState.contributeState(interruptionReminderKey);
+    this._register(this.dispatcher.onDidDispatch(TurnCancel, (event) => {
+      if (event.target !== 'active' || event.reason !== 'user_cancelled') return;
+      if (event.turnId === undefined) return;
+      this.notifyUserCancellation(event.turnId, userCancellationReason());
+    }));
     this._register(
       eventBus.subscribe(TurnEnded, (event) => {
         if (event.reason !== 'cancelled' || event.interruptReason !== 'user_cancelled') return;
@@ -69,23 +83,28 @@ export class AgentInterruptionReminderService
         if (origin?.kind === 'injection' && origin.variant === INTERRUPTION_REMINDER_VARIANT)
           return;
         const ownerPromptId = history.findLast(isUndoAnchor)?.id;
-        this.dispatch(
-          new InterruptionCancellationRequested({
-            agentId: this.scope.agentId,
-            turnId: event.turnId,
-            ownerPromptId,
-          }),
-        );
+        const recorded = this.markRecorded(event.turnId);
+        if (recorded) {
+          this.dispatch(
+            new InterruptionCancellationRequested({
+              agentId: this.scope.agentId,
+              turnId: event.turnId,
+              ownerPromptId,
+            }),
+          );
+        }
         this.reminder.notify(INTERRUPTION_REMINDER, {
           variant: INTERRUPTION_REMINDER_VARIANT,
           ownerPromptId,
         });
-        this.dispatch(
-          new InterruptionReminderRecorded({
-            agentId: this.scope.agentId,
-            turnId: event.turnId,
-          }),
-        );
+        if (recorded) {
+          this.dispatch(
+            new InterruptionReminderRecorded({
+              agentId: this.scope.agentId,
+              turnId: event.turnId,
+            }),
+          );
+        }
       }),
     );
   }
