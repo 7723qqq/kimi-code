@@ -25,7 +25,7 @@ import { useAppearance, useContextInspector } from '@moonshot-ai/app-core';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import ContextSummaryBody from './ContextSummaryBody.vue';
 import { resolveCompactPhase } from './compactPhase';
-import type { IconName } from '@moonshot-ai/app-client/icons';
+import type { IconName } from '@moonshot-ai/app-ui/icons';
 import type { PermissionMode, ToolMedia, TurnAttachment } from '@moonshot-ai/app-core/client/types';
 import {
   commitLevel,

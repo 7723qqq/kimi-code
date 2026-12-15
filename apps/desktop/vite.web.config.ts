@@ -12,7 +12,7 @@ const serverTarget = process.env.KIMI_SERVER_URL || 'http://127.0.0.1:58627';
 
 const requireFromConfig = createRequire(import.meta.url);
 const iconsDir = resolve(
-  dirname(requireFromConfig.resolve('@moonshot-ai/app-client/package.json')),
+  dirname(requireFromConfig.resolve('@moonshot-ai/app-ui/package.json')),
   'src/icons/kimi',
 );
 

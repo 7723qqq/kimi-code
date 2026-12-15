@@ -8093,7 +8093,7 @@
     "packages/agent-core-v2/test/features/cron/cron-tools.test.ts": 3,
     "packages/agent-core-v2/test/features/gitMemory/gitMemoryService.test.ts": 1,
     "packages/app-client/src/composables/useMentionMenu.ts": 1,
-    "packages/app-client/src/icons/icons.ts": 1,
+    "packages/app-ui/src/icons/icons.ts": 1,
     "packages/app-client/src/lib/quoteSelection.ts": 1,
     "packages/app-client/src/lib/sessionReferences.ts": 1,
     "packages/app-components/src/chat/TurnFilesSummary.vue": 1,
