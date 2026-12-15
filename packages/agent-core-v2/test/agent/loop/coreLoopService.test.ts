@@ -1477,7 +1477,7 @@ describe('loop settled baseline tools', () => {
     }
   });
 
-  it('aligns retry stepId across core event, projection events, and wire journal retries', async () => {
+  it('unifies step.started stepId across projection and a single durable step pair across retries', async () => {
     const agent = createTestAgent();
     await agent.restorePersisted();
     const bus = agent.get(IEventBus);
@@ -1520,23 +1520,85 @@ describe('loop settled baseline tools', () => {
       const ends = loopEvents.filter((event) => event.type === 'step.end');
       const parts = loopEvents.filter((event) => event.type === 'content.part');
 
-      expect(begins).toHaveLength(3);
-      expect(begins[0]!.uuid).toBe(stepId);
-      expect(begins[1]!.uuid).not.toBe(stepId);
-      expect(begins[2]!.uuid).not.toBe(stepId);
-      expect(new Set(begins.map((event) => event.uuid)).size).toBe(3);
-      expect(ends).toMatchObject([
-        { uuid: stepId, finishReason: 'error' },
-        { uuid: begins[1]!.uuid, finishReason: 'error' },
-        { uuid: begins[2]!.uuid, finishReason: 'end_turn' },
-      ]);
+      expect(begins).toMatchObject([{ uuid: stepId, turnId: '0', step: 1 }]);
+      expect(ends).toMatchObject([{ uuid: stepId, finishReason: 'end_turn' }]);
       expect(parts).toMatchObject([
         { stepUuid: stepId, part: { text: 'partial-429' } },
-        { stepUuid: begins[2]!.uuid, part: { text: 'recovered after retries' } },
+        { stepUuid: stepId, part: { text: 'recovered after retries' } },
       ]);
     } finally {
       await agent.dispose();
     }
+  });
+
+  it('persists setup reminders before step.begin so a wire 1.5 rollback keeps request history order', async () => {
+    const agent = createTestAgent();
+    await agent.restorePersisted();
+    const loop = agent.get(IAgentLoopService);
+    let injected = false;
+    loop.hooks.onWillBeginStep.register('inject-setup-reminder', async (_hookCtx, next) => {
+      if (!injected) {
+        injected = true;
+        loop.remind({ role: 'user', content: [{ type: 'text', text: '<setup-reminder>' }] });
+      }
+      await next();
+    });
+
+    agent.mockNextResponse({ type: 'text', text: 'answer after reminder' });
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'hello' }] });
+    await agent.untilTurnEnd();
+    await agent.get(IWireService).flush();
+
+    const records = await agent.persistedWireRecords();
+    const reminderIndex = records.findIndex(
+      (record) =>
+        record.type === 'context.append_message' &&
+        JSON.stringify(record['message']).includes('<setup-reminder>'),
+    );
+    const stepBeginIndex = records.findIndex(
+      (record) =>
+        record.type === 'context.append_loop_event' &&
+        (record['event'] as LoopRecordedEvent).type === 'step.begin',
+    );
+    expect(reminderIndex).toBeGreaterThan(-1);
+    expect(stepBeginIndex).toBeGreaterThan(-1);
+    expect(reminderIndex).toBeLessThan(stepBeginIndex);
+
+    const legacyHistory: Array<{ role: string; text: string }> = [];
+    let openAssistant: { role: string; text: string } | undefined;
+    for (const record of records) {
+      if (record.type === 'context.append_message') {
+        const message = record['message'] as {
+          role: string;
+          content: Array<{ type: string; text?: string }>;
+        };
+        legacyHistory.push({
+          role: message.role,
+          text: message.content
+            .filter((part) => part.type === 'text')
+            .map((part) => part.text ?? '')
+            .join(''),
+        });
+      } else if (record.type === 'context.append_loop_event') {
+        const event = record['event'] as LoopRecordedEvent;
+        if (event.type === 'step.begin') {
+          openAssistant = { role: 'assistant', text: '' };
+          legacyHistory.push(openAssistant);
+        } else if (event.type === 'content.part' && event.part.type === 'text' && openAssistant !== undefined) {
+          openAssistant.text += event.part.text;
+        } else if (event.type === 'step.end') {
+          openAssistant = undefined;
+        }
+      }
+    }
+    expect(legacyHistory[0]).toEqual({ role: 'user', text: 'hello' });
+    const setupIndex = legacyHistory.findIndex((entry) => entry.text === '<setup-reminder>');
+    expect(setupIndex).toBeGreaterThan(0);
+    expect(legacyHistory.slice(setupIndex)).toEqual([
+      { role: 'user', text: '<setup-reminder>' },
+      { role: 'assistant', text: 'answer after reminder' },
+    ]);
+    await agent.dispose();
   });
 
   it('does not publish CoreLoopEvent after the agent context is deactivated while still journaling', async () => {

@@ -570,7 +570,7 @@ describe('Agent loop', () => {
     );
   });
 
-  it('keeps retried partial content and records failed-attempt metadata on the step end', async () => {
+  it('keeps retried partial content under one logical wire step and records the final step end', async () => {
     profile.update({ activeToolNames: [] });
     ctx.mockNextProviderResponse({
       parts: [{ type: 'text', text: 'first attempt partial' }],
@@ -587,10 +587,11 @@ describe('Agent loop', () => {
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Hello' }] });
     await ctx.untilTurnEnd();
 
-    const loopEvents = (await ctx.persistedWireRecords())
+    const records = await ctx.persistedWireRecords();
+    const loopEvents = records
       .filter((record) => record.type === 'context.append_loop_event')
       .map((record) => record['event'] as LoopRecordedEvent)
-      .filter((event) => event.type === 'step.end' || event.type === 'content.part');
+      .filter((event) => event.type === 'step.begin' || event.type === 'step.end' || event.type === 'content.part');
 
     const partialTexts = loopEvents.flatMap((event) =>
       event.type === 'content.part' && event.part.type === 'text' ? [event.part.text] : [],
@@ -601,13 +602,23 @@ describe('Agent loop', () => {
       (event): event is Extract<LoopRecordedEvent, { type: 'step.end' }> =>
         event.type === 'step.end',
     );
-    expect(stepEnds).toHaveLength(2);
+    expect(stepEnds).toHaveLength(1);
     expect(stepEnds[0]).toMatchObject({
       step: 1,
       finishReason: 'error',
-      usage: { inputOther: 7, output: 3, inputCacheCreation: 0 },
+      usage: { inputOther: 11, output: 5, inputCacheCreation: 0 },
     });
-    expect(stepEnds[1]).toMatchObject({ step: 1, finishReason: 'error' });
+    const begunSteps = loopEvents.filter(
+      (event): event is Extract<LoopRecordedEvent, { type: 'step.begin' }> =>
+        event.type === 'step.begin',
+    );
+    expect(begunSteps).toHaveLength(1);
+    expect(begunSteps[0]!.uuid).toBe(stepEnds[0]!.uuid);
+    expect(
+      loopEvents
+        .filter((event) => event.type === 'content.part')
+        .every((event) => event.stepUuid === begunSteps[0]!.uuid),
+    ).toBe(true);
 
     const assistantTexts = ctx
       .contextData()
@@ -615,7 +626,7 @@ describe('Agent loop', () => {
       .map((message) =>
         message.content.map((part) => (part.type === 'text' ? part.text : '')).join(''),
       );
-    expect(assistantTexts).toEqual(['first attempt partial', 'final attempt partial']);
+    expect(assistantTexts).toEqual(['first attempt partialfinal attempt partial']);
 
     const local = await openTestAgent({
       initialConfig: { providers: {}, loopControl: { maxAttemptsPerStep: 2 } },

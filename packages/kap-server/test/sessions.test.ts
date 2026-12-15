@@ -52,6 +52,7 @@ import {
   SESSION_INDEX_STORE_FILE,
   closeSessionById,
   ContextAppendMessage,
+  CoreLoopEvent,
   drainQueryStoreDisposals,
   drainSessionIndexMirror,
   getLiveSessionById,
@@ -77,8 +78,8 @@ import { sessionWarningsResponseSchema } from '@moonshot-ai/agent-core-v2/app/se
 import { FakeEnvironment } from '@moonshot-ai/agent-core-v2/environment/fakeEnvironment';
 import { kapFixtures, kapTest } from '@moonshot-ai/testkit/bun';
 import { createGitWorktree, slashPathOf } from '@moonshot-ai/testkit/fixtures';
-import { KapEnvelopeError } from '@moonshot-ai/testkit/kap';
-import { fakeModelConfig, say } from '@moonshot-ai/testkit/model';
+import { KapEnvelopeError, type KapFrame, type KapItem } from '@moonshot-ai/testkit/kap';
+import { bash, fakeModelConfig, httpError, reply, say, streamError, think } from '@moonshot-ai/testkit/model';
 import type { AgentTranscriptSnapshot } from '@moonshot-ai/transcript';
 
 import type { ConversationTurnsPage } from '../src/protocol/conversation';
@@ -4711,6 +4712,120 @@ kapTest(
   wire!.flush = flush;
   expect(failure).toBeInstanceOf(KapEnvelopeError);
   expect((failure as KapEnvelopeError).code).toBe(ErrorCode.INTERNAL_ERROR);
+});
+
+kapTest(
+  kapFixtures({ startServer, env: { KIMI_CODE_WATCH: '0' } }),
+  30_000,
+)('streams live conversation deltas from core loop events across backoff and recovery retries with REST and replay parity', async ({ kap, model }) => {
+  model.script(
+    streamError(
+      reply(
+        think(['planning ', 'the call']),
+        bash({ command: "printf 'partial'", description: 'partial tool' }, { id: 'call_partial_retry', argumentChunks: 3 }),
+      ),
+      { status: 429, message: 'rate limited', retryAfterMs: 1 },
+    ),
+    say('recovered after backoff'),
+    httpError(400, { message: 'text content blocks must be non-empty' }),
+    say('recovered after structure recovery'),
+  );
+  const { id } = await kap.createSession();
+  const socket = await kap.connect();
+  await socket.subscribe(id);
+  const live = await ensureMainAgent((await resumeSessionById(kap.server.core.accessor, id))!);
+  const retryReasons: string[] = [];
+  const subscription = live.accessor.get(IEventBus).subscribe(CoreLoopEvent, (envelope) => {
+    if (envelope.event.type === 'llm.retry') retryReasons.push(envelope.event.reason);
+  });
+
+  await kap.prompt(id, 'trigger backoff');
+  expect((await kap.waitIdle(id)).last_turn_outcome).toBe('completed');
+  await kap.prompt(id, 'trigger recovery');
+  expect((await kap.waitIdle(id)).last_turn_outcome).toBe('completed');
+  subscription.dispose();
+
+  expect(retryReasons).toEqual(['backoff', 'recovery']);
+
+  const streamFrames = socket.frames.filter((frame) =>
+    frame['session_id'] === id && (frame.type.startsWith('turn.') || frame.type.startsWith('item.')),
+  );
+  const reasoningFrame = streamFrames.find((frame) => frame.type === 'item.started' && (frame['item'] as KapItem).type === 'reasoning');
+  if (reasoningFrame === undefined) throw new Error('expected a streamed reasoning item before the retry');
+  const reasoningId = (reasoningFrame['item'] as KapItem).item_id;
+  const normalizeItemId = (value: unknown): string => value === reasoningId ? '<partial-reasoning>' : String(value);
+  const summarize = (frames: readonly KapFrame[]): unknown[] =>
+    frames.map((frame) => {
+      if (frame.type === 'item.started' || frame.type === 'item.ended') {
+        const item = frame['item'] as KapItem;
+        if (item.type === 'reasoning' && item.item_id === reasoningId) return `${frame.type}:<partial-reasoning>`;
+        if (item.type === 'assistant_message') return `${frame.type}:assistant_message:${String(item['text'])}`;
+        if (item.type === 'tool_call') return `${frame.type}:${item.item_id}`;
+        return `${frame.type}:${item.type}`;
+      }
+      if (frame.type === 'item.removed') return `item.removed:${normalizeItemId(frame['item_id'])}`;
+      if (frame.type === 'item.delta') return `item.delta:${normalizeItemId(frame['item_id'])}:${String(frame['field'])}`;
+      if (frame.type === 'turn.updated') {
+        const step = frame['step'] as { outcome?: string } | undefined;
+        const retry = frame['retry'] as { attempt?: number } | undefined;
+        return { type: 'turn.updated', step: step?.outcome, retry: retry?.attempt };
+      }
+      return frame.type;
+    });
+
+  const secondTurnIndex = streamFrames.findIndex((frame) =>
+    frame.type === 'turn.started' && (frame['turn'] as { ordinal?: number }).ordinal === 1,
+  );
+  expect(summarize(streamFrames.slice(0, secondTurnIndex))).toEqual([
+    'turn.prompt',
+    'turn.started',
+    'item.ended:user_message',
+    'turn.step.started',
+    'item.started:<partial-reasoning>',
+    'item.delta:<partial-reasoning>:text',
+    'item.started:call_partial_retry',
+    'item.delta:call_partial_retry:input_text',
+    'item.delta:call_partial_retry:input_text',
+    'item.delta:call_partial_retry:input_text',
+    'item.removed:<partial-reasoning>',
+    'item.removed:call_partial_retry',
+    { type: 'turn.updated', step: undefined, retry: 1 },
+    'turn.step.stream_reset',
+    'turn.step.retrying',
+    { type: 'turn.updated', step: undefined, retry: undefined },
+    'turn.step.started',
+    'item.started:assistant_message:recovered after backoff',
+    'item.ended:assistant_message:recovered after backoff',
+    'turn.step.completed',
+    { type: 'turn.updated', step: 'completed', retry: undefined },
+    'turn.ended',
+    'turn.prompt',
+  ]);
+  expect(summarize(streamFrames.slice(secondTurnIndex))).toEqual([
+    'turn.started',
+    'item.ended:user_message',
+    'turn.step.started',
+    'turn.step.stream_reset',
+    'turn.step.started',
+    'item.started:assistant_message:recovered after structure recovery',
+    'item.ended:assistant_message:recovered after structure recovery',
+    'turn.step.completed',
+    { type: 'turn.updated', step: 'completed', retry: undefined },
+    'turn.ended',
+  ]);
+
+  const restTurns = await kap.turns(id);
+  expect(socket.turns(id)).toEqual(restTurns);
+  const turnsPath = `/api/v1/sessions/${id}/agents/main/turns`;
+  const newest = await kap.rest.get<ConversationTurnsPage>(turnsPath, { page_size: 1 });
+  expect(newest.has_more).toBe(true);
+  expect(newest.turns.map((turn) => turn.ordinal)).toEqual([1]);
+  const older = await kap.rest.get<ConversationTurnsPage>(turnsPath, { page_size: 1, before_ordinal: newest.turns[0]!.ordinal });
+  expect(older.has_more).toBe(false);
+  expect([...older.turns, ...newest.turns] as unknown).toEqual(restTurns as unknown);
+
+  await kap.restart();
+  expect(await kap.turns(id)).toEqual(restTurns);
 });
 
 describe('server-v2 request clientKind tagging', () => {

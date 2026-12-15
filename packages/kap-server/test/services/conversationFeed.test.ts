@@ -397,6 +397,183 @@ describe('recorded conversation feed', () => {
     }
   });
 
+  it('drops partial live items immediately on llm.retry and reuses the logical step id across attempts', async () => {
+    const t = await harness();
+    const flushed = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+    const summary = (events: readonly ConversationEvent[]): unknown[] =>
+      events.map((event) => {
+        if (event.type === 'item.started' || event.type === 'item.ended') {
+          return `${event.type}:${event.item.item_id}`;
+        }
+        if (event.type === 'item.removed') return `item.removed:${event.item_id}`;
+        if (event.type === 'item.delta') return `item.delta:${event.item_id}:${event.field}:${event.delta}`;
+        if (event.type === 'turn.updated') {
+          return {
+            type: 'turn.updated',
+            step: event.step === undefined ? undefined : { index: event.step.index, outcome: event.step.outcome },
+            retry: event.retry?.attempt,
+          };
+        }
+        return event.type;
+      });
+    const retryError = {
+      kind: 'rate_limit',
+      message: 'rate limited',
+      statusCode: 429,
+      requestId: null,
+      retryAfterMs: null,
+      headers: null,
+      retryable: true,
+    } as const;
+    const beginAttempt = () => {
+      t.core({
+        type: 'llm.requested',
+        turnId: 1,
+        step: 1,
+        provider: 'testkit',
+        model: 'testkit-model',
+        systemPromptHash: 'system',
+        toolsHash: 'tools',
+        messageCount: 1,
+        attempt: '2',
+      });
+    };
+    try {
+      await t.prompt();
+      await t.step();
+      await flushed();
+      t.events.length = 0;
+
+      t.core({ type: 'llm.delta.part', turnId: 1, step: 1, block: 0, part: { type: 'text', text: 'Affected: eu-west ' } });
+      t.core({ type: 'llm.delta.part', turnId: 1, step: 1, part: { type: 'function', id: 'call-retry', name: 'Bash', arguments: '{"command":', _streamIndex: 0 } });
+      t.core({ type: 'llm.delta.part', turnId: 1, step: 1, part: { type: 'tool_call_part', index: 0, argumentsPart: '"ls"}' } });
+
+      t.core({
+        type: 'llm.retry',
+        turnId: 1,
+        step: 1,
+        reason: 'backoff',
+        error: retryError,
+        failedAttempt: 1,
+        nextAttempt: 2,
+        maxAttempts: 10,
+        delayMs: 1,
+      });
+
+      expect(summary(t.events)).toEqual([
+        'item.started:s1:0',
+        'item.started:call-retry',
+        'item.delta:call-retry:input_text:"ls"}',
+        'item.removed:s1:0',
+        'item.removed:call-retry',
+      ]);
+
+      t.core({ type: 'llm.delta.part', turnId: 1, step: 1, part: { type: 'tool_call_part', index: 0, argumentsPart: 'ignored-after-retry' } });
+      await flushed();
+      expect(summary(t.events.slice(5))).toEqual([
+        { type: 'turn.updated', step: undefined, retry: 1 },
+      ]);
+
+      beginAttempt();
+      t.core({ type: 'llm.delta.part', turnId: 1, step: 1, block: 0, part: { type: 'text', text: 'Affected regions are eu-west and us-east.' } });
+      await t.loop({
+        type: 'content.part',
+        turnId: '1',
+        step: 1,
+        stepUuid: 's1',
+        block: 0,
+        part: { type: 'text', text: 'Affected regions are eu-west and us-east.' },
+      });
+      await t.loop({ type: 'step.end', uuid: 's1', turnId: '1', step: 1, finishReason: 'end_turn' });
+      await t.end('completed', 1);
+      await flushed();
+
+      expect(summary(t.events.slice(6))).toEqual([
+        { type: 'turn.updated', step: undefined, retry: undefined },
+        'item.started:s1:0',
+        'item.ended:s1:0',
+        { type: 'turn.updated', step: { index: 1, outcome: 'completed' }, retry: undefined },
+        'turn.ended',
+      ]);
+      const page = (await t.feed.page(undefined, 20)).turns;
+      expect(page[0]?.items.map((item) => item.item_id)).toEqual(['p1', 's1:0']);
+      expect(page[0]?.retry).toBeUndefined();
+    } finally {
+      t.feed.dispose();
+    }
+  });
+
+  it('resets partial live items on a recovery retry without emitting a backoff retry frame', async () => {
+    const t = await harness();
+    const flushed = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+    const summary = (events: readonly ConversationEvent[]): unknown[] =>
+      events.map((event) => {
+        if (event.type === 'item.started' || event.type === 'item.ended') {
+          return `${event.type}:${event.item.item_id}`;
+        }
+        if (event.type === 'item.removed') return `item.removed:${event.item_id}`;
+        if (event.type === 'item.delta') return `item.delta:${event.item_id}:${event.field}:${event.delta}`;
+        if (event.type === 'turn.updated') {
+          return {
+            type: 'turn.updated',
+            step: event.step === undefined ? undefined : { index: event.step.index, outcome: event.step.outcome },
+            retry: event.retry?.attempt,
+          };
+        }
+        return event.type;
+      });
+    try {
+      await t.prompt();
+      await t.step();
+      await flushed();
+      t.events.length = 0;
+
+      t.core({ type: 'llm.delta.part', turnId: 1, step: 1, block: 0, part: { type: 'text', text: 'partial before recovery' } });
+      t.core({
+        type: 'llm.retry',
+        turnId: 1,
+        step: 1,
+        reason: 'recovery',
+        strategy: 'structure',
+        action: 'strict',
+        error: {
+          kind: 'rate_limit',
+          message: 'rate limited',
+          statusCode: 429,
+          requestId: null,
+          retryAfterMs: null,
+          headers: null,
+          retryable: true,
+        },
+      });
+      await flushed();
+
+      expect(summary(t.events)).toEqual([
+        'item.started:s1:0',
+        'item.removed:s1:0',
+      ]);
+
+      t.core({
+        type: 'llm.requested',
+        turnId: 1,
+        step: 1,
+        provider: 'testkit',
+        model: 'testkit-model',
+        systemPromptHash: 'system',
+        toolsHash: 'tools',
+        messageCount: 1,
+        attempt: '2',
+      });
+      t.core({ type: 'llm.delta.part', turnId: 1, step: 1, block: 0, part: { type: 'text', text: 'recovered' } });
+      await flushed();
+
+      expect(summary(t.events.slice(2))).toEqual(['item.started:s1:0']);
+      expect((await t.feed.page(undefined, 20)).turns[0]?.items.map((item) => item.item_id)).toEqual(['p1', 's1:0']);
+    } finally {
+      t.feed.dispose();
+    }
+  });
+
   it('preserves history and recorded metadata across compaction and late replay', async () => {
     const t = await harness();
     try {

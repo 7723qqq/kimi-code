@@ -358,7 +358,7 @@ export class LoopJournal {
         };
         this.writeTurnPrompt();
         return;
-      case 'step.started':
+      case 'step.started': {
         this.writeTurnPrompt();
         this.steps.set(stepKey(event.turnId, event.step), {
           uuid: event.stepId,
@@ -367,6 +367,7 @@ export class LoopJournal {
         });
         this.requestingStep = { turnId: event.turnId, step: event.step };
         return;
+      }
       case 'llm.started': {
         const requesting = this.requestingStep;
         if (requesting === undefined) return;
@@ -377,22 +378,7 @@ export class LoopJournal {
       case 'llm.retry': {
         const requesting = this.requestingStep;
         if (requesting === undefined) return;
-        const key = stepKey(requesting.turnId, requesting.step);
-        const step = this.steps.get(key);
-        if (step !== undefined) {
-          this.writeLoopEvent({
-            type: 'step.end',
-            uuid: step.uuid,
-            turnId: String(requesting.turnId),
-            step: requesting.step,
-            finishReason: 'error',
-            usage: usageFromCore(step.assistant?.attributes?.usage),
-            messageId: step.assistant?.attributes?.messageId,
-            llmFirstTokenLatencyMs: event.timing?.firstTokenLatencyMs,
-            llmStreamDurationMs: event.timing?.streamDurationMs,
-          });
-          this.steps.delete(key);
-        }
+        this.steps.get(stepKey(requesting.turnId, requesting.step))?.streamedBlocks.clear();
         return;
       }
       case 'llm.requested': {
@@ -458,9 +444,7 @@ export class LoopJournal {
         this.requestingStep = undefined;
         if (step === undefined) return;
         const assistant = step.assistant;
-        if (step.started || assistant !== undefined) {
-          this.ensureStepStarted(event.turnId, event.step, step);
-        }
+        this.ensureStepStarted(event.turnId, event.step, step);
         this.steps.delete(key);
         this.writeLoopEvent({
           type: 'step.end',
