@@ -242,7 +242,6 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       prompts: this.prompts,
       hooks: this.hooks,
       errorHandlers: this.errorHandlers,
-      maxSteps: () => this.config.get<LoopControl>(LOOP_CONTROL_SECTION)?.maxStepsPerTurn,
       cache: () => this.observer.lastTurnCache(),
       cacheBreak: this.cacheBreak,
       cancel: (turnId, reason) => this.cancelActiveTurn(turnId, reason),

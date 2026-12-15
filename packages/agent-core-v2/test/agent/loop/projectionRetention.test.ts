@@ -26,7 +26,6 @@ function createTurnProjection(prompts: AgentPromptProjection): AgentTurnProjecti
       onDidFinishStep: { run: async () => {} },
     },
     errorHandlers: [],
-    maxSteps: () => undefined,
     cache: () => undefined,
     cacheBreak: { observe: () => undefined },
     cancel: () => true,

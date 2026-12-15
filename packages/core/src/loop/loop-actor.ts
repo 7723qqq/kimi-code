@@ -12,9 +12,10 @@ import type { LoopCommand, LoopInput, UnfinishedTurn } from './contract/command'
 import { llmMessageTiming, type LoopAck, type LoopEmitted, type TurnContinuation } from './contract/emitted';
 import type { HookPoint, LoopHooks } from './contract/hook';
 import type { Inbox, QueuedItem, RemindMessage } from './contract/inbox';
-import { CLOSED, CRASHED, STEERED, type AsyncToolOutcome, type StepOutcome, type TurnOutcome } from './contract/outcome';
+import { CLOSED, CRASHED, STEERED, convergeTurnOutcome, type AsyncToolOutcome, type StepOutcome, type TurnOutcome } from './contract/outcome';
 import type { LoopProfile } from './contract/profile';
 import { isMessage, isObject } from './guards';
+import { isPromiseLike } from '#/hook/result';
 import {
   hookFailedEvent,
   hookFailureMessage,
@@ -2082,10 +2083,16 @@ class LoopActor implements Loop {
         draft,
         messages: this.durable.messages,
       };
-      return runStepEndingHooks(this.hook, input, turn.scope.signal);
+      const ending = runStepEndingHooks(this.hook, input, turn.scope.signal);
+      const settle = (run: StepEndingRun): StepEndingRun => {
+        if (!run.stoppingDecided && isFilteredDraft(step, draft)) turn.filtered = true;
+        return run;
+      };
+      return isPromiseLike(ending) ? Promise.resolve(ending).then(settle) : settle(ending);
     } catch (error) {
       return {
         outcome: draft,
+        stoppingDecided: true,
         failures: [{ point: draft.type === 'continue' ? 'step.continuing' : 'step.stopping', failure: runtimeFailure(error) }],
       };
     }
@@ -2177,7 +2184,7 @@ class LoopActor implements Loop {
       this.tools.delete(key);
       this.notifyTool(slot);
     }
-    const outcome = turn.outcome ?? { type: 'aborted' as const };
+    const outcome = convergeTurnOutcome(turn.outcome ?? { type: 'aborted' as const }, turn.filtered === true);
     turn.outcome = outcome;
     turn.phase = 'finished';
     if (outcome.type === 'aborted') this.appendPendingReminders(turn);
@@ -2404,6 +2411,13 @@ class LoopActor implements Loop {
 
 export function createActorLoop(options: CreateLoopOptions): Loop {
   return new LoopActor(options);
+}
+
+function isFilteredDraft(step: StepState, draft: StepOutcome): boolean {
+  if (draft.type !== 'done' && draft.type !== 'continue') return false;
+  const llm = step.llm;
+  if (llm?.type !== 'done') return false;
+  return (llm.finish?.finishReason ?? llm.message.attributes?.finish?.finishReason) === 'filtered';
 }
 
 function anonymousMessageKey(message: Message): string {

@@ -68,6 +68,7 @@ export interface LiveTurn extends LoopTurn {
   onAbort?: () => void;
   abortGrace?: ReturnType<typeof setTimeout>;
   continueAfterAbort?: boolean;
+  filtered?: boolean;
 }
 
 export interface StepCall {
