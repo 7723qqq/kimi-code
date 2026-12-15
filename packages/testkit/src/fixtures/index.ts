@@ -14,6 +14,7 @@ export {
   bashPathOf,
   createGitRepository,
   createGitWorktree,
+  gitOutput,
   type GitRepositoryOptions,
   type GitWorktreeLayout,
 } from '#/fixtures/git';
