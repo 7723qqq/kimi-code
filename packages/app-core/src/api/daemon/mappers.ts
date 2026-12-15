@@ -762,10 +762,6 @@ export function toAppAgentState(state: WireAgentState): AppAgentState {
     swarmMode: state.swarm_mode,
     helloWorldMode: state.hello_world_mode,
     towerMode: state.tower_mode,
-    planModeAvailable: state.plan_mode_available,
-    swarmModeAvailable: state.swarm_mode_available,
-    towerModeAvailable: state.tower_mode_available,
-    goalModeAvailable: state.goal_mode_available,
     profileRevision: state.profile_revision,
   };
 }
@@ -1367,7 +1363,6 @@ export function toAppConfig(wire: WireConfig): AppConfig {
     defaultProvider: wire.default_provider,
     defaultModel: wire.default_model,
     secondaryModel: wire.secondary_model as AppConfig['secondaryModel'],
-    tools: wire.tools,
     models: wire.models,
     thinking: wire.thinking as { enabled?: boolean; effort?: string } | undefined,
     planMode: wire.plan_mode,

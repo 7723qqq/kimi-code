@@ -83,9 +83,6 @@
             "event_created_at": {
               "type": "string"
             },
-            "goal_mode_available": {
-              "type": "boolean"
-            },
             "hello_world_mode": {
               "type": "boolean"
             },
@@ -105,9 +102,6 @@
               "type": "string"
             },
             "plan_mode": {
-              "type": "boolean"
-            },
-            "plan_mode_available": {
               "type": "boolean"
             },
             "profile_revision": {
@@ -155,16 +149,10 @@
             "swarm_mode": {
               "type": "boolean"
             },
-            "swarm_mode_available": {
-              "type": "boolean"
-            },
             "thinking": {
               "type": "string"
             },
             "tower_mode": {
-              "type": "boolean"
-            },
-            "tower_mode_available": {
               "type": "boolean"
             },
             "type": {
@@ -178,10 +166,6 @@
             "plan_mode",
             "swarm_mode",
             "tower_mode",
-            "plan_mode_available",
-            "swarm_mode_available",
-            "tower_mode_available",
-            "goal_mode_available",
             "type",
             "session_id",
             "agent_id",
@@ -2380,23 +2364,6 @@
                           "type": "boolean"
                         },
                         "thinking": {},
-                        "tools": {
-                          "properties": {
-                            "disabled": {
-                              "items": {
-                                "type": "string"
-                              },
-                              "type": "array"
-                            },
-                            "enabled": {
-                              "items": {
-                                "type": "string"
-                              },
-                              "type": "array"
-                            }
-                          },
-                          "type": "object"
-                        },
                         "warnings": {
                           "items": {
                             "properties": {

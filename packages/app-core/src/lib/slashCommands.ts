@@ -251,20 +251,14 @@ export function buildSlashItems(
   skills: ReadonlyArray<{ name: string; description: string; source?: string; path?: string; workspaceDir?: string }> = [],
   opts?: {
     towerEnabled?: boolean;
-    planEnabled?: boolean;
-    swarmEnabled?: boolean;
-    goalEnabled?: boolean;
     extraBuiltins?: readonly SlashCommand[];
     pluginCommands?: ReadonlyArray<{ pluginId: string; name: string; description: string }>;
   },
 ): SlashCommand[] {
-  const builtins = SLASH_COMMANDS.filter((item) => {
-    if (item.name === '/tower') return opts?.towerEnabled === true;
-    if (item.name === '/plan') return opts?.planEnabled !== false;
-    if (item.name === '/swarm') return opts?.swarmEnabled !== false;
-    if (item.name === '/goal') return opts?.goalEnabled !== false;
-    return true;
-  });
+  const builtins =
+    opts?.towerEnabled === true
+      ? SLASH_COMMANDS
+      : SLASH_COMMANDS.filter((item) => item.name !== '/tower');
   const pluginItems: SlashCommand[] = (opts?.pluginCommands ?? []).map((c) => ({
     name: `/${c.pluginId}:${c.name}`,
     desc: c.description,

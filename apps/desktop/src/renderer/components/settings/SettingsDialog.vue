@@ -7,7 +7,7 @@ import { serverEndpointLabel } from '../../api/config';
 import { useDialogFocus } from '@moonshot-ai/app-components';
 import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
 import LanguageSwitcher from './LanguageSwitcher.vue';
-import { BrowserTabTitleSetting, DefaultToolsSetting, FontSettingsPage, FontSettingsRow, GlobalAgentsMdSetting, useSettingsSubpage } from '@moonshot-ai/app-components';
+import { BrowserTabTitleSetting, FontSettingsPage, FontSettingsRow, GlobalAgentsMdSetting, useSettingsSubpage } from '@moonshot-ai/app-components';
 import type { FontTarget } from '@moonshot-ai/app-core';
 import ShortcutsPanel from './ShortcutsPanel.vue';
 import type { ShortcutActionId } from '../../../shared/action-ids';
@@ -513,13 +513,6 @@ const PRIVACY_POLICY_URL = 'https://www.kimi.com/user/agreement/userPrivacy?vers
 function openAgreement(url: string): void {
   window.open(url, '_blank', 'noopener');
 }
-const permissionModes = ['manual', 'yolo', 'auto', 'unrestricted'] as const;
-const permissionLabelKey: Record<(typeof permissionModes)[number], string> = {
-  manual: 'status.permissionManual',
-  auto: 'status.permissionAuto',
-  yolo: 'status.permissionYolo',
-  unrestricted: 'status.permissionUnrestricted',
-};
 
 const dialogRef = ref<HTMLElement | null>(null);
 useDialogFocus(dialogRef);
@@ -716,23 +709,6 @@ const modelGroups = computed<Array<{ provider: string; options: ModelOption[] }>
     .map(([provider, options]) => ({ provider, options }));
 });
 
-const defaultModelSelectOptions = computed(() => {
-  const options: Array<{ value: string; label: string; group?: string; disabled?: boolean }> = modelGroups.value.flatMap((group) =>
-    group.options.map((model) => ({ value: model.id, label: model.label, group: providerDisplayName(group.provider, t) })),
-  );
-  if (!props.config?.defaultModel) {
-    options.unshift({ value: '', label: t('settings.noDefaultModel'), group: '', disabled: true });
-  }
-  return options;
-});
-
-const defaultPermissionMode = computed(() => {
-  const mode = props.config?.defaultPermissionMode;
-  return mode === 'auto' || mode === 'yolo' || mode === 'manual' || mode === 'unrestricted'
-    ? mode
-    : 'manual';
-});
-
 function extractConfigModelProvider(raw: unknown): string | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const source = raw as Record<string, unknown>;
@@ -752,16 +728,6 @@ function formatConfigModelLabel(id: string, raw: unknown, provider?: string): st
 
 function configBool(value: boolean | undefined): boolean {
   return value === true;
-}
-
-function setDefaultModel(value: string): void {
-  if (!value || value === props.config?.defaultModel) return;
-  emit('updateConfig', { defaultModel: value });
-}
-
-function setDefaultPermissionMode(mode: 'manual' | 'auto' | 'yolo' | 'unrestricted'): void {
-  if (mode === defaultPermissionMode.value) return;
-  emit('updateConfig', { defaultPermissionMode: mode });
 }
 
 const secondaryModel = computed(
@@ -848,11 +814,6 @@ function setAdvisorEffort(effort: string): void {
   });
 }
 
-function toggleConfigBoolean(key: 'defaultPlanMode'): void {
-  const current = props.config?.[key];
-  emit('updateConfig', { [key]: !configBool(current) } as Partial<AppConfig>);
-}
-
 const defaultModelInfo = computed(() =>
   props.config?.defaultModel ? modelInfoById.value[props.config.defaultModel] : undefined,
 );
@@ -900,13 +861,10 @@ function toggleAutoSessionTitle(): void {
 
 const globalAgentsMdSettingRef = ref<InstanceType<typeof GlobalAgentsMdSetting> | null>(null);
 const globalAgentsMdOpen = ref(false);
-const defaultToolsSettingRef = ref<InstanceType<typeof DefaultToolsSetting> | null>(null);
-const defaultToolsOpen = ref(false);
 
 async function setTab(tab: SettingsTab): Promise<void> {
   if (tab !== activeTab.value) {
     if (globalAgentsMdOpen.value && !(await globalAgentsMdSettingRef.value?.confirmDiscard())) return;
-    if (defaultToolsOpen.value && !(await defaultToolsSettingRef.value?.confirmDiscard())) return;
     clearHighlightTimer();
     highlightedSetting.value = null;
   }
@@ -915,7 +873,6 @@ async function setTab(tab: SettingsTab): Promise<void> {
 
 async function confirmDiscard(): Promise<boolean> {
   if (globalAgentsMdOpen.value && !(await globalAgentsMdSettingRef.value?.confirmDiscard())) return false;
-  if (defaultToolsOpen.value && !(await defaultToolsSettingRef.value?.confirmDiscard())) return false;
   return true;
 }
 
@@ -930,7 +887,6 @@ const fontPageTarget = fontPage.page;
 watch(activeTab, () => {
   fontPage.reset();
   globalAgentsMdSettingRef.value?.reset();
-  defaultToolsSettingRef.value?.reset();
 });
 
 const client = useKimiWebClient();
@@ -1396,7 +1352,7 @@ defineExpose({ confirmDiscard });
         </section>
 
         <section v-show="activeTab === 'agent'" class="panel">
-          <div v-show="!defaultToolsOpen && !globalAgentsMdOpen" class="panel-sections">
+          <div v-show="!globalAgentsMdOpen" class="panel-sections">
           <section class="sec">
             <div class="sec-head">
               <h3 class="sec-title">{{ t('settings.agentDefaults') }}</h3>
@@ -1406,43 +1362,11 @@ defineExpose({ confirmDiscard });
             <template v-if="config">
               <div class="row">
                 <span class="rlabel">
-                  {{ t('settings.defaultModel') }}
-                  <span class="hint">{{ t('settings.defaultModelHint') }}</span>
-                </span>
-                <div v-if="modelGroups.length > 0" class="select-wrap">
-                  <Select
-                    :model-value="config.defaultModel ?? ''"
-                    :options="defaultModelSelectOptions"
-                    :aria-label="t('settings.defaultModel')"
-                    @update:model-value="setDefaultModel"
-                  />
-                </div>
-                <span v-else class="rvalue mono">{{ config.defaultModel ?? t('settings.noDefaultModel') }}</span>
-              </div>
-
-              <div class="row">
-                <span class="rlabel">
-                  {{ t('settings.defaultPermission') }}
-                  <span class="hint">{{ t('settings.defaultPermissionHint') }}</span>
-                </span>
-                <SegmentedControl
-                  :model-value="defaultPermissionMode"
-                  :options="permissionModes.map((m) => ({ value: m, label: t(permissionLabelKey[m]) }))"
-                  @update:model-value="setDefaultPermissionMode($event as 'manual' | 'auto' | 'yolo' | 'unrestricted')"
-                />
-              </div>
-
-              <div class="row">
-                <span class="rlabel">
                   {{ t('settings.defaultThinking') }}
                   <span class="hint">{{ t('settings.defaultThinkingHint') }}</span>
                 </span>
                 <span
-                  v-if="!config.defaultModel"
-                  class="rvalue mono"
-                >{{ t('settings.noDefaultModel') }}</span>
-                <span
-                  v-else-if="defaultThinkingAvailability === 'unsupported'"
+                  v-if="defaultThinkingAvailability === 'unsupported'"
                   class="rvalue mono"
                 >{{ t('status.modeNotSupported') }}</span>
                 <SegmentedControl
@@ -1453,72 +1377,6 @@ defineExpose({ confirmDiscard });
                   @update:model-value="setDefaultThinkingSegment"
                 />
                 <span v-else class="rvalue mono">{{ effortLabel(defaultThinkingSegments[0] ?? 'on') }}</span>
-              </div>
-
-              <div class="row">
-                <span class="rlabel">
-                  {{ t('settings.defaultPlanMode') }}
-                  <span class="hint">{{ t('settings.defaultPlanModeHint') }}</span>
-                </span>
-                <Switch
-                  :model-value="configBool(config.defaultPlanMode)"
-                  :label="t('settings.defaultPlanMode')"
-                  @update:model-value="toggleConfigBoolean('defaultPlanMode')"
-                />
-              </div>
-            </template>
-
-            <div v-else class="empty-config">
-              {{ t('settings.configUnavailable') }}
-            </div>
-            </div>
-          </section>
-          </div>
-
-          <GlobalAgentsMdSetting v-show="!defaultToolsOpen" ref="globalAgentsMdSettingRef" @open-change="globalAgentsMdOpen = $event" />
-
-          <div v-show="!defaultToolsOpen && !globalAgentsMdOpen" class="panel-sections">
-          <section v-if="config" class="sec">
-            <div class="sec-head">
-              <h3 class="sec-title">{{ t('settings.secondaryModelSection') }}</h3>
-            </div>
-
-            <div class="settings-group">
-              <div class="row">
-                <span class="rlabel">
-                  {{ t('settings.secondaryModel') }}
-                  <span class="hint">{{ t(hostsStore().hosts.length > 0 ? 'settings.secondaryModelHintLocalOnly' : 'settings.secondaryModelHint') }}</span>
-                </span>
-                <div v-if="modelGroups.length > 0" class="select-wrap">
-                  <SecondaryModelPicker
-                    :model-value="secondaryModel"
-                    :effort="secondaryModelEffort"
-                    :groups="modelGroups"
-                    :model-info-by-id="modelInfoById"
-                    @select="setSecondaryModel"
-                  />
-                </div>
-                <span v-else class="rvalue mono">{{ secondaryModel || t('settings.noSecondaryModel') }}</span>
-              </div>
-            </div>
-          </section>
-
-          <section v-if="config" class="sec">
-            <div class="sec-head">
-              <h3 class="sec-title">{{ t('settings.advisorSection') }}</h3>
-            </div>
-
-            <div class="settings-group">
-              <div class="row">
-                <span class="rlabel">
-                  {{ t('settings.advisorEnabled') }}
-                  <span class="hint">{{ t('settings.advisorEnabledHint') }}</span>
-                </span>
-                <Switch
-                  :model-value="advisorEnabled"
-                  :label="t('settings.advisorEnabled')"
-                  @update:model-value="setAdvisorEnabled"
-                />
               </div>
 
               <div class="row">
@@ -1673,7 +1531,6 @@ defineExpose({ confirmDiscard });
           </section>
           </div>
 
-          <DefaultToolsSetting v-show="!globalAgentsMdOpen" ref="defaultToolsSettingRef" @open-change="defaultToolsOpen = $event" />
         </section>
 
         <section v-show="activeTab === 'advanced'" class="panel">

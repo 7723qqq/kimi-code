@@ -138,7 +138,6 @@ function mountWorkspace(renderPanel?: () => ReturnType<typeof h>): void {
     activeTurnEnd: ref(null),
     planMode: ref(false),
     planArmed: ref(false),
-    goalModeAvailable: ref(false),
     activeExternalOwner: ref(undefined),
     externalSessionSyncEnabled: ref(true),
     setExternalSessionSyncEnabled: vi.fn(),

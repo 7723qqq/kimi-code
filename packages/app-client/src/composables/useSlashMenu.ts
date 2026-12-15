@@ -21,9 +21,6 @@ export interface SlashMenuDeps {
   towerEnabled?: () => boolean;
   extraBuiltins?: () => readonly SlashCommand[] | undefined;
   pluginCommands?: () => ReadonlyArray<{ pluginId: string; name: string; description: string }> | undefined;
-  planEnabled?: () => boolean;
-  swarmEnabled?: () => boolean;
-  goalEnabled?: () => boolean;
   inlineSlashEnabled?: () => boolean;
 }
 
@@ -52,7 +49,7 @@ export function resolveSlashMenuToken(text: string, caret: number, runEnd = text
 }
 
 export function useSlashMenu(deps: SlashMenuDeps) {
-  const { text, editorRef, skills, currentDir, emitCommand, beforeExecute, historyPush, clearDraft, insertSkillMention, replaceText, resolveDesc, towerEnabled, extraBuiltins, pluginCommands, planEnabled, swarmEnabled, goalEnabled, inlineSlashEnabled } = deps;
+  const { text, editorRef, skills, currentDir, emitCommand, beforeExecute, historyPush, clearDraft, insertSkillMention, replaceText, resolveDesc, towerEnabled, extraBuiltins, pluginCommands, inlineSlashEnabled } = deps;
 
   const open = ref(false);
   const items = ref<SlashCommand[]>([]);
@@ -160,9 +157,6 @@ export function useSlashMenu(deps: SlashMenuDeps) {
     const menuSkills = token.query === '' ? sortSkillsForMenu(skills(), (skill) => skill, currentDir?.()) : skills();
     const all = buildSlashItems(menuSkills, {
       towerEnabled: towerEnabled?.() === true,
-      planEnabled: planEnabled?.() !== false,
-      swarmEnabled: swarmEnabled?.() !== false,
-      goalEnabled: goalEnabled?.() !== false,
       extraBuiltins: extraBuiltins?.(),
       pluginCommands: pluginCommands?.(),
     });

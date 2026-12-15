@@ -573,10 +573,6 @@ export interface WireAgentState {
   swarm_mode: boolean;
   hello_world_mode?: boolean;
   tower_mode: boolean;
-  plan_mode_available: boolean;
-  swarm_mode_available: boolean;
-  tower_mode_available: boolean;
-  goal_mode_available: boolean;
   profile_revision?: number;
 }
 
@@ -800,7 +796,6 @@ export interface WireConfig {
   default_provider?: string;
   default_model?: string;
   secondary_model?: unknown;
-  tools?: { enabled?: string[]; disabled?: string[] };
   models?: Record<string, unknown>;
   thinking?: unknown;
   plan_mode?: boolean;

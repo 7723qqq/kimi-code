@@ -30,7 +30,6 @@ import { readUserPermissionRules } from "#/agent/permissionRules/configSection";
 import { IProjectPermissionRulesService } from "#/agent/permissionRules/projectPermissionRules";
 import { IAgentPlanService } from "#/features/plan/plan";
 import { IAgentSwarmService, SWARM_MODE_ENV } from "#/features/swarm/agent/swarm";
-import { IAgentToolPolicyService } from "#/agent/toolPolicy/toolPolicy";
 import { LifecycleScope } from "#/app/scopes";
 import { IBootstrapService } from "#/app/bootstrap/bootstrap";
 import { IBusinessSystemPromptService } from "#/app/businessSystemPrompt/businessSystemPrompt";
@@ -256,7 +255,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         if (mainHandle === undefined) {
           throw new Error2(ErrorCodes.AGENT_NOT_FOUND, 'Main agent was not found');
         }
-        if (defaultPlanMode && mainHandle.accessor.get(IAgentToolPolicyService).isToolActive('ExitPlanMode')) {
+        if (defaultPlanMode) {
           const modeMutex = tryOptionalService(mainHandle.accessor, IAgentModeMutexService);
           if (modeMutex !== undefined) {
             await modeMutex.switchTo('plan');
