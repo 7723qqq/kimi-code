@@ -2,7 +2,7 @@ import type { IEnvironmentService } from '#/app/environment/environment';
 import type { McpServerConfig } from '#/mcpCore/config-schema';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import type { IProjectContext } from '#/project/projectContext/projectContext';
-import type { IProjectDirs } from '#/project/projectDirs/projectDirs';
+import type { McpDirs } from '#/project/projectMcpConfig/projectMcpConfig';
 import type { IProjectMcpService } from '#/project/projectMcp/projectMcp';
 import { WorkspaceMcpService } from '#/project/projectMcp/projectMcpService';
 import { WorkspaceMcpConfigService } from '#/project/projectMcpConfig/projectMcpConfigService';
@@ -31,7 +31,7 @@ export class ProgramMcp {
     private readonly context: IProjectContext,
     private readonly dependencies: ProgramDependencies,
     private readonly hostFs: IHostFileSystem,
-    private readonly dirs: IProjectDirs,
+    private readonly dirs: McpDirs,
     private readonly trust: IProjectTrust,
   ) {}
 

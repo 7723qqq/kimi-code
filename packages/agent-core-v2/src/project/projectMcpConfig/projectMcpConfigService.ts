@@ -14,6 +14,7 @@ import type { McpServerConfig } from "#/mcpCore/config-schema";
 import type { McpServerConfigEntry } from "#/mcpCore/config-override";
 import { IHostFileSystem } from "#/os/interface/hostFileSystem";
 import { IProjectDirs } from "#/project/projectDirs/projectDirs";
+import type { McpDirs } from '#/project/projectMcpConfig/projectMcpConfig';
 import { IProjectTrust } from "#/project/projectTrust/projectTrust";
 import { watch, watchCandidates } from "#human/utils/watch";
 import { loadMcpConfigLayers, mergeMcpServerEntries, resolveMcpJsonPaths } from "#/app/mcpConfig/configLoader";
@@ -49,7 +50,7 @@ export class WorkspaceMcpConfigService extends Disposable implements IProjectMcp
   private primaryReloadTail: Promise<void> = Promise.resolve();
 
   constructor(
-    @IProjectDirs private readonly dirs: IProjectDirs,
+    @IProjectDirs private readonly dirs: McpDirs,
     @IBootstrapService private readonly bootstrap: IBootstrapService,
     @IPluginService private readonly plugins: IPluginService,
     @ILogService private readonly log: ILogService,

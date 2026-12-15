@@ -28,7 +28,8 @@ import { EnvironmentSkillDiscovery } from "#/features/skill/project/environmentS
 import type { IProjectSkillCatalog } from "#/features/skill/project/projectSkillCatalog";
 import type { IEnvironmentService } from "#/app/environment/environment";
 import type { ProgramDependencies } from "./programDependencies";
-import { ProgramMcp, type ProgramMcpLease } from "./programMcp";
+import type { ProgramMcpLease } from "./programMcp";
+import { ProgramMcpSets } from "./programMcpSets";
 import { PROGRAM_CAPABILITIES, ProgramWorkdirs, type ProgramHarness } from "./programWorkdirs";
 
 export type { ProgramWorkdir } from './programWorkdirs';
@@ -75,7 +76,7 @@ export interface ProgramSnapshot {
 interface ProgramGeneration extends ProgramHarness {
   readonly id: string;
   readonly workdirs: ProgramWorkdirs;
-  readonly mcp: ProgramMcp;
+  readonly mcp: ProgramMcpSets;
   readonly trust: IProjectTrust;
   readonly trustDisclosure: IProjectTrustDisclosure;
   readonly pluginAgentProfiles: IPluginAgentProfileLoader;
@@ -120,7 +121,7 @@ export class Program {
   get fs(): IProjectFsService { return this.requireGeneration().workdirs.root.fs; }
   get git(): IProjectGitService { return this.requireGeneration().workdirs.root.git; }
   get instructions(): IProjectInstructionsService { return this.requireGeneration().workdirs.root.instructions; }
-  get mcp(): ProgramMcp { return this.requireGeneration().mcp; }
+  get mcp(): ProgramMcpSets { return this.requireGeneration().mcp; }
   get trust(): IProjectTrust { return this.requireGeneration().trust; }
   get trustDisclosure(): IProjectTrustDisclosure { return this.requireGeneration().trustDisclosure; }
   get skills(): IProjectSkillCatalog { return this.requireGeneration().workdirs.root.skills; }
@@ -128,8 +129,12 @@ export class Program {
   get userAgentProfiles(): IUserAgentProfileLoader { return this.requireGeneration().userAgentProfiles; }
   get sessionControllerGeneration(): string { return this.requireGeneration().id; }
 
-  async acquireMcp(): Promise<ProgramMcpLease> {
-    return this.requireGeneration().mcp.acquire();
+  async acquireMcp(workDir?: string): Promise<ProgramMcpLease> {
+    return this.requireGeneration().mcp.acquire(workDir);
+  }
+
+  async effectiveMcpWorkDir(workDir?: string): Promise<string> {
+    return this.requireGeneration().mcp.effectiveWorkDir(workDir);
   }
 
   private get rootKey(): string {
@@ -153,7 +158,7 @@ export class Program {
         userAgentProfiles: generation.userAgentProfiles,
         pluginAgentProfiles: generation.pluginAgentProfiles,
         managedPluginAgentProfiles: generation.managedPluginAgentProfiles,
-        acquireMcp: () => generation.mcp.acquire(),
+        acquireMcp: (workDir) => generation.mcp.acquire(workDir),
         trust: generation.trust,
         acquireWorkdir: (environmentId, cwd, followsPrimary) =>
           generation.workdirs.acquire(environmentId, cwd, followsPrimary),
@@ -294,7 +299,7 @@ export class Program {
       const explicitAgentProfiles = own(new ExplicitAgentProfileLoaderService(this.context, root.dirs, this.dependencies.bootstrap, hostFs, this.dependencies.log, userAgentProfiles, this.dependencies.agentProfiles));
       const extraAgentProfiles = own(new ExtraAgentProfileLoaderService(this.dependencies.config, this.context, root.dirs, this.dependencies.bootstrap, hostFs, this.dependencies.log, userAgentProfiles, this.dependencies.agentProfiles));
       const trust = own(new WorkspaceTrustService(root.dirs, this.dependencies.trustStore, root.state, this.dependencies.config));
-      const mcp = own(new ProgramMcp(this.environments, this.context, this.dependencies, hostFs, root.dirs, trust));
+      const mcp = own(new ProgramMcpSets(this.environments, this.context, this.dependencies, hostFs, root.dirs, trust));
       const trustDisclosure = new WorkspaceTrustDisclosureService(this.context, hostFs, this.dependencies.bootstrap, this.dependencies.config, root.localConfig, root.dirs, trust, root.skills, root.agentProfiles, this.dependencies.agentProfiles, root.instructions, this.dependencies.log);
       own(workdirs);
       return {

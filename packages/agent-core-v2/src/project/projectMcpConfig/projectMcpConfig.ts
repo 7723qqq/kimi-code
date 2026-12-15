@@ -3,8 +3,11 @@ import type { Event, IWaitUntil } from "#/_base/event";
 import type { McpTunables } from "#/app/mcpConfig/configSection";
 import type { McpServerConfig } from "#/mcpCore/config-schema";
 import type { McpServerConfigEntry } from "#/mcpCore/config-override";
+import type { IProjectDirs } from "#/project/projectDirs/projectDirs";
 
 export type { McpTunables };
+
+export type McpDirs = Pick<IProjectDirs, 'ready' | 'primary' | 'onDidChange'>;
 
 export type McpProjectSourceId = 'plugin' | 'user' | 'project-root' | 'workspace' | 'managed-plugin';
 

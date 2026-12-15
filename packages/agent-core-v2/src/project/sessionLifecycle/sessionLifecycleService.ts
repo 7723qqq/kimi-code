@@ -176,7 +176,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     private readonly userAgentProfileLoader: IUserAgentProfileLoader,
     @IPluginAgentProfileLoader
     private readonly pluginAgentProfileLoader: IPluginAgentProfileLoader,
-    private readonly acquireMcp: () => Promise<ProgramMcpLease>,
+    private readonly acquireMcp: (workDir?: string) => Promise<ProgramMcpLease>,
     @IModelService private readonly models: IModelService,
     @IProviderService private readonly providers: IProviderService,
     private readonly environments: IEnvironmentService,
@@ -852,7 +852,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     workDir: string,
     requiresCwd: boolean,
   ): Promise<WorkdirWithMcp> {
-    const mcp = await this.acquireMcp();
+    const mcp = await this.acquireMcp(environment === undefined ? undefined : workDir);
     try {
       const workdir = await this.connectWorkdir(environment, workDir, requiresCwd);
       return {
