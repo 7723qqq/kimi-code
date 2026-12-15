@@ -64,6 +64,7 @@ import {
   buildDaemonFileUrl,
   buildImageCompressionCaption,
   buildMediaPathTag,
+  IMAGE_COMPRESSION_CAPTION_OPENING,
   sessionMediaOriginalsDir,
 } from '@moonshot-ai/kimi-code-sdk';
 
@@ -564,7 +565,7 @@ export function makeExtractionResendable(
         }),
       };
       const previous = parts.at(-1);
-      if (previous?.type === 'text' && previous.text.startsWith(CAPTION_OPENING)) {
+      if (previous?.type === 'text' && previous.text.startsWith(IMAGE_COMPRESSION_CAPTION_OPENING)) {
         parts[parts.length - 1] = caption;
       } else {
         parts.push(caption);
@@ -881,9 +882,6 @@ function materializeImageToCache(att: ImageAttachment): string {
   return target;
 }
 
-/** Opening every compression caption starts with (see buildImageCompressionCaption). */
-const CAPTION_OPENING = '<system>Image compressed to fit model limits:';
-
 /**
  * The session-owned originals store for compression captions, when the
  * session's dir is known; undefined falls back to the shared temp dir.
@@ -1020,7 +1018,7 @@ export function resolveOriginalCaptions(
         originalReferences === undefined ? original.path : originalReferences.get(attachment.id),
     });
     const previous = out.at(-1);
-    if (previous?.type === 'text' && previous.text.startsWith(CAPTION_OPENING)) {
+    if (previous?.type === 'text' && previous.text.startsWith(IMAGE_COMPRESSION_CAPTION_OPENING)) {
       out[out.length - 1] = { type: 'text', text: caption };
     } else {
       out.push({ type: 'text', text: caption });

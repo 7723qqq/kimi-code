@@ -3,6 +3,7 @@ import { registerScopedService, ScopeActivation } from '#/_base/di/scope';
 import { Service } from '#/_base/di/service';
 import { IAgentProfileService } from '#/agent/profile/profile';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
+import { IImageLimitsService } from '#/agent/media/imageLimits';
 import type { MediaReadContext } from '#/agent/tools/read-media-file/execute-media-read';
 import type { VideoUploader } from '#/agent/tools/read-media-file/read-media-file';
 import { LifecycleScope } from '#/app/scopes';
@@ -69,6 +70,7 @@ export class MediaReadContextService extends Service implements IMediaReadContex
     @IModelCatalog private readonly modelCatalog: IModelCatalog,
     @IAgentEnvironmentService private readonly runtime: IAgentEnvironmentService,
     @ITelemetryService private readonly telemetry: ITelemetryService,
+    @IImageLimitsService private readonly imageLimits: IImageLimitsService,
   ) {
     super();
   }
@@ -100,6 +102,7 @@ export class MediaReadContextService extends Service implements IMediaReadContex
       inlineVideoSupported: model?.protocol !== 'openai' && model?.protocol !== 'openai_responses',
       providerType: model?.providerType,
       telemetry: this.telemetry,
+      imageLimits: this.imageLimits,
     };
   }
 }

@@ -107,15 +107,8 @@ export async function compressPromptImageParts(
   parts: readonly ContentPart[],
   options: {
     readonly originalsDir?: string | undefined;
-    /**
-     * Longest-edge ceiling (px) override. The ACP server runs the engine
-     * in-process, so the Agent-scope `ImageConfigBridge` has already pushed
-     * the env-resolved `[image]` config section into the compression module's
-     * global seam — leave this `undefined` (the default) and the configured /
-     * built-in cap applies. The override exists for tests.
-     */
-    readonly maxImageEdgePx?: number | undefined;
-  } = {},
+    readonly maxImageEdgePx: number;
+  },
 ): Promise<ContentPart[]> {
   const out: ContentPart[] = [];
   for (const part of parts) {

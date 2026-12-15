@@ -105,7 +105,6 @@ export default {
     promptPredictionHint: 'After a turn completes, predict what you might type next and show it as the composer placeholder. Press Tab or Right Arrow to insert it.',
     tower: 'Tower multi-agent mode',
     towerHint: 'Coordinate multiple agents on a shared objective with /tower. Takes effect after restarting Kimi Code.',
-    towerPendingRestart: 'Restart Kimi Code to apply changes.',
     allFlagsTitle: 'All experimental features',
     allFlagsHint: 'Every flag this Kimi Code instance exposes that has no switch above.',
     promptOptimizerTitle: 'Prompt Optimizer (Ctrl+G)',

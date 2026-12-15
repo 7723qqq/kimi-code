@@ -56,7 +56,13 @@ import {
   type SetSessionModeRequest,
   type SetSessionModeResponse,
 } from '@agentclientprotocol/sdk';
-import { ErrorCodes, isError2, sameDir, type VisibilityClientKind } from '@moonshot-ai/agent-core-v2';
+import {
+  ErrorCodes,
+  isError2,
+  sameDir,
+  type IImageLimitsService,
+  type VisibilityClientKind,
+} from '@moonshot-ai/agent-core-v2';
 import type {
   AgentHandle,
   Klient,
@@ -145,6 +151,7 @@ export interface AcpServerOptions {
    * scope. Absent → `persistOriginalImage`'s shared temp-dir fallback.
    */
   readonly resolveOriginalsDir?: (sessionId: string) => string | undefined;
+  readonly imageLimits: IImageLimitsService;
   /** Static or per-session host command palette. */
   readonly resolveSessionMode?: (sessionId: string) => AcpModeId | undefined;
   readonly slashCommands?: SlashCommandsResolver;
@@ -157,6 +164,7 @@ export class AcpServer {
   private readonly terminalAuthEnv: Readonly<Record<string, string>> | undefined;
   private readonly terminalAuthLegacyCommand: string | undefined;
   private readonly resolveOriginalsDir: ((sessionId: string) => string | undefined) | undefined;
+  private readonly imageLimits: IImageLimitsService;
   private readonly resolveSessionMode: AcpServerOptions['resolveSessionMode'];
   private readonly resolveSlashCommands: (
     session: SessionHandle,
@@ -172,13 +180,14 @@ export class AcpServer {
      * resolves it from the bootstrapped scope and passes it in.
      */
     private readonly acpConnection: IAcpConnection,
-    opts: AcpServerOptions = {},
+    opts: AcpServerOptions,
   ) {
     this.agentInfo = opts.agentInfo;
     this.disableAuth = opts.disableAuth ?? false;
     this.terminalAuthEnv = opts.terminalAuthEnv;
     this.terminalAuthLegacyCommand = opts.terminalAuthLegacyCommand;
     this.resolveOriginalsDir = opts.resolveOriginalsDir;
+    this.imageLimits = opts.imageLimits;
     this.resolveSessionMode = opts.resolveSessionMode;
     const slashCommands = opts.slashCommands;
     this.resolveSlashCommands =
@@ -664,6 +673,7 @@ export class AcpServer {
       this.acpConnection,
       Boolean(this.clientCapabilities?.elicitation?.form),
       this.resolveOriginalsDir,
+      this.imageLimits,
       hostCommands,
     );
     await acpSession.init(() => this.resolveSessionMode?.(sessionId));

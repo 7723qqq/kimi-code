@@ -70,6 +70,20 @@ function metaWith(contextEnabled: boolean): Record<string, unknown> {
   };
 }
 
+function towerFeature(enabled: boolean): Record<string, unknown> {
+  return {
+    id: 'tower',
+    title: 'Tower mode',
+    description: 'Multi-agent mode',
+    env: 'KIMI_CODE_EXPERIMENTAL_TOWER',
+    stage: 'experimental',
+    effectTiming: 'restart',
+    enabled,
+    active: false,
+    source: 'default',
+  };
+}
+
 interface ExperimentalPatch {
   readonly experimental?: { readonly desktop?: Readonly<Record<string, boolean>> };
 }
@@ -164,4 +178,79 @@ it('renders the context usage switch in Lab and writes the profile bucket when t
   expect(contextSwitch.getAttribute('aria-checked')).toBe('false');
   expect(useContextInspector().contextInspectorEnabled.value).toBe(false);
   expect(localStorage.getItem(STORAGE_KEYS.contextInspector)).toBeNull();
+}, 60_000);
+
+it('does not add extra hints when toggling Tower in Lab', async () => {
+  let towerEnabled = false;
+  const setConfig = vi.fn<(patch: ExperimentalPatch) => Promise<Record<string, unknown>>>(
+    (patch) => {
+      const desktop = patch.experimental?.desktop ?? {};
+      if ('tower' in desktop) towerEnabled = desktop['tower'] === true;
+      return Promise.resolve({ providers: {} });
+    },
+  );
+  const getConfig = vi.fn<() => Promise<unknown>>().mockResolvedValue({ providers: {} });
+  const getMeta = vi.fn<() => Promise<unknown>>(() =>
+    Promise.resolve({
+      ...metaWith(false),
+      experimentalFeatures: [towerFeature(towerEnabled)],
+    }),
+  );
+
+  const { IconResolverKey } = await import('@moonshot-ai/app-ui');
+  const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
+  const { setKimiClientDeps } = await import('@moonshot-ai/app-client/client');
+  const { clientPinia, configStore } = await import('@moonshot-ai/app-client/stores');
+  const { default: i18n } = await import('../../src/renderer/i18n');
+  const { default: SettingsDialog } = await import(
+    '../../src/renderer/components/settings/SettingsDialog.vue'
+  );
+
+  i18n.global.locale.value = 'zh';
+  setKimiClientDeps({
+    api: () => ({ setConfig, getConfig, getMeta }) as never,
+    t: (key: string) => key,
+  } as never);
+
+  const host = document.createElement('div');
+  document.body.append(host);
+  app = createApp({
+    render: () =>
+      h(SettingsDialog, {
+        colorScheme: 'light',
+        fontScale: 'medium',
+        notify: false,
+        notifySound: false,
+        onFetchUsage: async () => ({ kind: 'error' }) as never,
+      }),
+  });
+  app.use(i18n);
+  app.use(clientPinia);
+  app.provide(KimiI18nKey, { t: (key: string) => key });
+  app.provide(IconResolverKey, () => defineComponent({ render: () => h('svg') }));
+  app.mount(host);
+  await flush();
+
+  const store = configStore();
+  store.experimentalBeta = DESKTOP_BETA;
+  store.experimentalFeatures = [towerFeature(false)] as never;
+  await flush();
+
+  [...document.querySelectorAll<HTMLButtonElement>('button.tab')]
+    .find((btn) => btn.textContent?.includes('实验室'))!
+    .click();
+  await flush();
+
+  const towerSwitch = document.querySelector<HTMLButtonElement>(
+    'button[role="switch"][aria-label="Tower 多 Agent 协作模式"]',
+  )!;
+  const hints = () =>
+    [...towerSwitch.closest('.row')!.querySelectorAll('.hint')].map((el) => el.textContent?.trim());
+  const description = '通过 /tower 协调多个 agent 共同推进同一目标，重启 Kimi Code 后生效';
+
+  expect(hints()).toEqual([description]);
+  towerSwitch.click();
+  await vi.waitFor(() => expect(towerSwitch.getAttribute('aria-checked')).toBe('true'));
+  await flush();
+  expect(hints()).toEqual([description]);
 }, 60_000);

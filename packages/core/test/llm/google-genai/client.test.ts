@@ -2,7 +2,7 @@ import { afterAll, beforeEach, describe, expect, it, mock } from 'bun:test';
 import { getEventListeners } from 'node:events';
 
 const actualGoogleGenAI = await import('@google/genai');
-const genAIConstructor = mock();
+const genAIConstructor = mock(() => ({}));
 
 mock.module('@google/genai', () => ({
   ...actualGoogleGenAI,

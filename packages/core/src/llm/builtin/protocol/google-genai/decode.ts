@@ -9,6 +9,7 @@ import {
 } from '@moonshot-ai/core/llm/response';
 import { v4 as randomUUID } from 'uuid';
 
+import { parseRetryAfterMs, requestIdFromHeader } from '#/llm/protocol/kit/http';
 import type { DecodeSink, Decoder } from '#/llm/protocol/protocol';
 import {
   isTransientHttpStatus,
@@ -107,6 +108,14 @@ function extractChunkParts(response: Record<string, unknown>): StreamedMessagePa
   return parts;
 }
 
+const readRequestIdHeader = requestIdFromHeader('x-request-id');
+const errorHeaders = new WeakMap<object, Record<string, string>>();
+
+export function attachResponseHeaders(error: unknown, headers: Record<string, string>): void {
+  if (typeof error !== 'object' || error === null) return;
+  errorHeaders.set(error, headers);
+}
+
 export function replay(response: unknown): unknown[] {
   return [response];
 }
@@ -195,20 +204,27 @@ interface GoogleGenAIErrorBody {
 }
 
 export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMessage {
+  const capturedForError =
+    typeof error === 'object' && error !== null ? errorHeaders.get(error) : undefined;
+  const headerRequestId =
+    capturedForError === undefined ? undefined : readRequestIdHeader(capturedForError);
   if (error instanceof RawGoogleGenAISDKApiError) {
     const body = parseGoogleGenAIErrorBody(error.message);
     const message = typeof body?.error?.message === 'string' ? body.error.message : '';
     const code = body?.error?.code;
     const status = body?.error?.status;
     const statusCode = source === 'stream' ? undefined : error.status;
-    const retryAfterMs = parseRetryInfoDelayMs(body);
-    const requestId =
-      typeof body?.error?.requestId === 'string'
+    const capturedHeaders = capturedForError;
+    const bodyRequestId =
+      typeof body?.error?.requestId === 'string' && body.error.requestId.length > 0
         ? body.error.requestId
-        : typeof body?.error?.request_id === 'string'
+        : typeof body?.error?.request_id === 'string' && body.error.request_id.length > 0
           ? body.error.request_id
           : null;
-    const headers = requestId === null ? null : { 'x-request-id': requestId };
+    const requestId = headerRequestId ?? bodyRequestId;
+    const retryAfterMs = parseRetryInfoDelayMs(body) ?? parseRetryAfterMs(capturedHeaders);
+    const headers =
+      capturedHeaders ?? (bodyRequestId === null ? null : { 'x-request-id': bodyRequestId });
     if (code === 429 || status === 'RESOURCE_EXHAUSTED') {
       return {
         kind: 'rate_limit',
@@ -261,17 +277,26 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
     }
     const code = (error as { code?: number }).code;
     if (typeof code === 'number') {
+      const requestId = headerRequestId ?? null;
+      const retryAfterMs = parseRetryAfterMs(capturedForError);
+      const headers = capturedForError ?? null;
       if (source === 'stream') {
         return toLlmStreamErrorMessage({
           businessCode: code,
           message: msg,
           retryable: isTransientHttpStatus(code),
+          requestId,
+          retryAfterMs,
+          headers,
         });
       }
       return toLlmStatusErrorMessage({
         statusCode: code,
         message: msg,
         retryable: isTransientHttpStatus(code),
+        requestId,
+        retryAfterMs,
+        headers,
       });
     }
     return { kind: 'provider', message: `GoogleGenAI error: ${msg}`, retryable: true };

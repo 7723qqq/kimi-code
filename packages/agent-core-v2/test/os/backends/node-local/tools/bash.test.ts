@@ -1418,14 +1418,13 @@ describe('BashTool', () => {
       },
     });
     let finishStarting: (started: IHostProcess) => void = () => {};
-    const { runner, exec } = createTestRunner(
-      mock(
-        () =>
-          new Promise<IHostProcess>((resolve) => {
-            finishStarting = resolve;
-          }),
-      ),
+    const exec = mock(
+      () =>
+        new Promise<IHostProcess>((resolve) => {
+          finishStarting = resolve;
+        }),
     );
+    const { runner } = createTestRunner(exec);
     const controller = new AbortController();
     const tool = bashTool(runner);
 

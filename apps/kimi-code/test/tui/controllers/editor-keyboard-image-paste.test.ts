@@ -17,7 +17,7 @@ import { mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { ImageLimits, IMAGE_BYTE_BUDGET, type KimiHarness } from '@moonshot-ai/kimi-code-sdk';
+import { IMAGE_BYTE_BUDGET, type ImageLimitsReader, type KimiHarness } from '@moonshot-ai/kimi-code-sdk';
 import { Jimp } from 'jimp';
 
 import {
@@ -53,7 +53,7 @@ interface PasteHarness {
 function createPasteHarness(
   options: {
     sessionDir?: string;
-    imageLimits?: ImageLimits;
+    imageLimits?: ImageLimitsReader;
     uploadFile?: (
       data: Uint8Array,
       opts: { name: string; mimeType?: string; expiresInSec?: number },
@@ -206,7 +206,7 @@ describe('clipboard image paste compression', () => {
     readClipboardMedia.mockResolvedValue({ kind: 'image', bytes: big, mimeType: 'image/png' });
 
     const { store, pasteImage } = createPasteHarness({
-      imageLimits: new ImageLimits(process.env, { maxEdgePx: 800 }),
+      imageLimits: { maxEdgePx: () => 800, readByteBudget: () => 256 * 1024 },
     });
     await pasteImage();
 

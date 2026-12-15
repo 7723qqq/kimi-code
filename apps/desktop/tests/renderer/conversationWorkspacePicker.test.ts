@@ -158,6 +158,7 @@ function mountPane(component: unknown) {
     render: () =>
       h(component as never, {
         sessionId: 's1',
+        supportsReplyFeedback: false,
         status: { cwd: '/work/local', modelId: 'k2', contextUsage: 0, tokenUsage: { input: 0, output: 0 } },
         onSelectWorkspace,
         onAddWorkspace,

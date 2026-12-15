@@ -1,6 +1,8 @@
 import { describe, expect, it, mock, spyOn } from 'bun:test';
 
 import type { RequestPermissionResponse, ResumeSessionRequest } from '@agentclientprotocol/sdk';
+
+import { stubAcpImageLimits } from './helpers/imageLimits';
 import { RequestError } from '@agentclientprotocol/sdk';
 import type { Interaction } from '@moonshot-ai/agent-core-v2';
 import type { ToolInputDisplay } from '@moonshot-ai/agent-core-v2/contract';
@@ -558,7 +560,10 @@ describe('AcpServer session handover', () => {
       },
     } as unknown as Klient;
     const acpConnection = { onTerminalCreated: () => () => {} } as unknown as IAcpConnection;
-    const server = new AcpServer({} as AcpClient, klient, acpConnection, { disableAuth: true });
+    const server = new AcpServer({} as AcpClient, klient, acpConnection, {
+      disableAuth: true,
+      imageLimits: stubAcpImageLimits,
+    });
     const params = { sessionId: SESSION_ID, cwd: '/repo' } as ResumeSessionRequest;
 
     await server.resumeSession(params);

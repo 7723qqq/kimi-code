@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 
 import type { AcpClient } from '../src/acp-client';
+import { stubAcpImageLimits } from './helpers/imageLimits';
 import type { AcpTerminalCreatedEvent, IAcpConnection } from '../src/acp-fs';
 import { AcpSession } from '../src/session';
 
@@ -66,6 +67,8 @@ function makeHarness(): Harness {
     's1',
     acpConnection as unknown as IAcpConnection,
     false,
+    undefined,
+    stubAcpImageLimits,
   );
   return { session, updates, agentEvents, terminalCreated };
 }

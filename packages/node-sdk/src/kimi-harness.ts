@@ -4,7 +4,7 @@ import type { ServicesAccessor } from '@moonshot-ai/agent-core-v2';
 import type { KimiAuthFacade } from '#/auth';
 import { ErrorCodes, KimiError } from '#/errors';
 import type { ExperimentalFeatureState } from '#/flag';
-import type { ImageLimits } from '#/image';
+import type { ImageLimitsReader } from '#/image';
 import type { ConfigSectionChange, SDKRpcClientBase } from '#/rpc';
 import { capabilityRpc, Session } from '#/session';
 import { withTelemetryContext } from '#/telemetry';
@@ -92,7 +92,7 @@ export interface KimiHarnessEnvironmentOptions {
   readonly sessionStartedDynamicProperties?: (session: {
     sessionId: string;
   }) => TelemetryProperties | Promise<TelemetryProperties>;
-  readonly imageLimits?: ImageLimits | undefined;
+  readonly imageLimits?: ImageLimitsReader | undefined;
 }
 
 /** @deprecated Use {@link KimiHarnessEnvironmentOptions}. */
@@ -119,7 +119,7 @@ export class KimiHarness {
    * Ingestion-side [image] limits owned by this harness's core; undefined for
    * daemon-client hosts, where the env var / built-in defaults apply.
    */
-  readonly imageLimits: ImageLimits | undefined;
+  readonly imageLimits: ImageLimitsReader | undefined;
 
   constructor(
     private readonly rpc: SDKRpcClientBase,

@@ -42,6 +42,7 @@ export interface HostBrowserRunRequest {
   readonly args: unknown;
   readonly run?: HostBrowserRun;
   readonly signal: AbortSignal;
+  readonly imageMaxEdgePx: number;
 }
 
 export interface HostBrowserRunResult {

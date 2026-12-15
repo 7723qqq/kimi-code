@@ -1,6 +1,15 @@
-const CAPTION_OPENING = '<system>Image compressed to fit model limits:';
+export const IMAGE_COMPRESSION_CAPTION_LEAD = 'Image compressed to fit model limits:';
 
-const CAPTION_PATTERN = /<system>(Image compressed to fit model limits:[\s\S]*?)<\/system>/g;
+export const IMAGE_COMPRESSION_CAPTION_OPENING = `<system>${IMAGE_COMPRESSION_CAPTION_LEAD}`;
+
+function escapeRegExp(literal: string): string {
+  return literal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+const CAPTION_PATTERN = new RegExp(
+  String.raw`<system>(${escapeRegExp(IMAGE_COMPRESSION_CAPTION_LEAD)}[\s\S]*?)</system>`,
+  'g',
+);
 
 export interface ImageCompressionCaptionExtraction {
   readonly captions: readonly string[];
@@ -8,7 +17,7 @@ export interface ImageCompressionCaptionExtraction {
 }
 
 export function extractImageCompressionCaptions(text: string): ImageCompressionCaptionExtraction {
-  if (!text.includes(CAPTION_OPENING)) return { captions: [], text };
+  if (!text.includes(IMAGE_COMPRESSION_CAPTION_OPENING)) return { captions: [], text };
   const captions: string[] = [];
   const remainder = text.replace(CAPTION_PATTERN, (_match, body: string) => {
     captions.push(body);

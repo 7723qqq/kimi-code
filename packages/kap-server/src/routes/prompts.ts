@@ -33,6 +33,7 @@ import {
   visibilityClientKind,
   Error2,
   ErrorCodes,
+  IImageLimitsService,
   sessionMediaOriginalsDir,
   type ClientKind,
   type ISessionScopeHandle,
@@ -583,6 +584,7 @@ export async function runPromptSubmission(
           {
             telemetry,
             providerType: resolved.profile.getModelProviderType(body.model),
+            maxImageEdgePx: core.accessor.get(IImageLimitsService).maxEdgePx(),
             resolveOriginalsTarget:
               environmentMedia.resolveOriginalsTarget ??
               (async () => {

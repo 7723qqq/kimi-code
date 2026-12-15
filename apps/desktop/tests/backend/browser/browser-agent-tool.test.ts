@@ -15,6 +15,7 @@ import {
   IAgentProfileService,
   IAgentToolRegistryService,
   IAgentToolSelectService,
+  MAX_IMAGE_EDGE_PX,
   ISessionEventBus,
   ISessionManager,
   ISessionMcpHandle,
@@ -317,7 +318,7 @@ it('offers the browser as a deferred tool with the published schema and restores
     const result = await call(agent);
     expect(result.isError).not.toBe(true);
     expect(result.output).toContain('browser.get_state');
-    expect(runBrowserAutomation).toHaveBeenLastCalledWith(expect.objectContaining({ operation: 'browser.get_state' }), expect.any(AbortSignal), session.id, undefined);
+    expect(runBrowserAutomation).toHaveBeenLastCalledWith(expect.objectContaining({ operation: 'browser.get_state' }), expect.any(AbortSignal), session.id, undefined, MAX_IMAGE_EDGE_PX);
 
     await harness.sessions.close(session.id);
     const resumed = must(await harness.sessions.resume(session.id), 'resumed session');
@@ -663,6 +664,7 @@ it('passes trusted subagent runs through dynamic and direct tools without weaken
       expect.any(AbortSignal),
       session.id,
       { agentId: 'worker', generation: workerContext.generation, turnId: 7 },
+      MAX_IMAGE_EDGE_PX,
     );
     expect(runBrowserAutomation).toHaveBeenNthCalledWith(
       2,
@@ -670,6 +672,7 @@ it('passes trusted subagent runs through dynamic and direct tools without weaken
       expect.any(AbortSignal),
       session.id,
       { agentId: 'direct', generation: directContext.generation, turnId: 8 },
+      MAX_IMAGE_EDGE_PX,
     );
 
     const revoked = vi.fn<(sessionId: string, run: BrowserSubagentRun) => void>();
@@ -700,6 +703,7 @@ it('passes trusted subagent runs through dynamic and direct tools without weaken
       expect.any(AbortSignal),
       session.id,
       { agentId: 'worker', generation: workerContext.generation, turnId: 9 },
+      MAX_IMAGE_EDGE_PX,
     );
     expect(runBrowserAutomation).toHaveBeenNthCalledWith(
       4,
@@ -707,6 +711,7 @@ it('passes trusted subagent runs through dynamic and direct tools without weaken
       expect.any(AbortSignal),
       session.id,
       { agentId: 'direct', generation: directContext.generation, turnId: 8 },
+      MAX_IMAGE_EDGE_PX,
     );
 
     const workerRun = { agentId: 'worker', generation: workerContext.generation, turnId: 9 };

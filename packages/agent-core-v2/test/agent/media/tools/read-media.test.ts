@@ -1,13 +1,12 @@
-import { afterEach, describe, expect, it, mock } from 'bun:test';
+import { describe, expect, it, mock } from 'bun:test';
 import * as posixPath from 'node:path/posix';
 
 import { Jimp } from 'jimp';
 
+import { stubImageLimits } from '../stubs';
 import { sniffImageDimensions } from '#/agent/media/file-type';
-import {
-  MAX_IMAGE_DECODE_BYTES,
-  setConfiguredReadImageByteBudget,
-} from '#/agent/media/image-compress';
+import { MAX_IMAGE_DECODE_BYTES } from '#/agent/media/image-compress';
+import type { IImageLimitsService } from '#/agent/media/imageLimits';
 import type {
   IMediaReadContext} from '#/agent/media/mediaReadContext';
 import {
@@ -48,10 +47,6 @@ const WORKSPACE: WorkspaceConfig = { workspaceDir: '/workspace', additionalDirs:
 
 const PNG_WIDTH = 1920;
 const PNG_HEIGHT = 1080;
-
-afterEach(() => {
-  setConfiguredReadImageByteBudget(undefined);
-});
 
 function pngBuffer(width = PNG_WIDTH, height = PNG_HEIGHT): Buffer {
   const buf = Buffer.alloc(24);
@@ -230,6 +225,7 @@ function mediaContext(
   telemetry?: ITelemetryService,
   inlineVideoSupported?: boolean,
   providerType?: string,
+  imageLimits: IImageLimitsService = stubImageLimits(),
 ): MediaReadContext {
   return {
     capabilities: caps,
@@ -237,6 +233,7 @@ function mediaContext(
     inlineVideoSupported: inlineVideoSupported ?? false,
     providerType,
     telemetry,
+    imageLimits,
   };
 }
 
@@ -485,11 +482,13 @@ describe('Read tool media reads', () => {
   });
 
   it('does not treat the decode allocation cap as a hard limit when the configured delivery budget accepts the file', async () => {
-    setConfiguredReadImageByteBudget(70 * 1024 * 1024);
     const fs = createTestFs({
       '/workspace/large.png': { data: pngBuffer(), size: MAX_IMAGE_DECODE_BYTES + 1 },
     });
-    const tool = makeReadTool(fs, mediaContext(capabilities()));
+    const tool = makeReadTool(
+      fs,
+      mediaContext(capabilities(), undefined, undefined, undefined, undefined, stubImageLimits({ readByteBudget: 70 * 1024 * 1024 })),
+    );
 
     const result = await execute(tool, { path: '/workspace/large.png' });
 
@@ -617,10 +616,12 @@ describe('Read tool media reads', () => {
   });
 
   it('serves full_resolution up to a read byte budget configured above the per-image limit', async () => {
-    setConfiguredReadImageByteBudget(8 * 1024 * 1024);
     const data = Buffer.concat([pngBuffer(), Buffer.alloc(4 * 1024 * 1024, 1)]);
     const fs = createTestFs({ '/workspace/huge.png': { data } });
-    const tool = makeReadTool(fs, mediaContext(capabilities()));
+    const tool = makeReadTool(
+      fs,
+      mediaContext(capabilities(), undefined, undefined, undefined, undefined, stubImageLimits({ readByteBudget: 8 * 1024 * 1024 })),
+    );
     const result = await execute(tool, { path: '/workspace/huge.png', full_resolution: true });
 
     const parts = outputParts(result);
@@ -1056,6 +1057,7 @@ describe('MediaReadContextService', () => {
       modelCatalog,
       runtime,
       options?.telemetry ?? recordingTelemetry([]),
+      stubImageLimits(),
     );
   }
 

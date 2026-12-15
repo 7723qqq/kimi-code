@@ -14,7 +14,7 @@ import { BROWSER_AUTOMATION_PROTOCOL } from '../../../src/shared/browser-automat
 import type { BrowserSubagentRun } from '../../../src/shared/browser-run';
 
 const runBrowserAutomation = vi.fn<
-  (request: { operation: BrowserRunResult['operation'] }, signal?: AbortSignal, sessionId?: string, run?: BrowserSubagentRun) => Promise<BrowserRunResult>
+  (request: { operation: BrowserRunResult['operation'] }, signal?: AbortSignal, sessionId?: string, run?: BrowserSubagentRun, imageMaxEdgePx?: number) => Promise<BrowserRunResult>
 >(
   (request) => Promise.resolve({
     ok: true,
@@ -115,6 +115,7 @@ function callRun(
     sessionId: 'session-test',
     args,
     signal: new AbortController().signal,
+    imageMaxEdgePx: 1500,
     ...(run === undefined ? {} : { run }),
   });
 }
@@ -186,6 +187,7 @@ describe('Desktop browser tool', () => {
       expect.any(AbortSignal),
       'session-test',
       undefined,
+      1500,
     );
     expect(result.content[0]?.type).toBe('text');
     expect(() => JSON.parse(text(result))).toThrow(SyntaxError);
@@ -213,6 +215,7 @@ describe('Desktop browser tool', () => {
       expect.any(AbortSignal),
       'session-test',
       identity,
+      1500,
     );
 
     const stale = await callRun({ protocol: BROWSER_AUTOMATION_PROTOCOL, operation: 'browser.get_state' }, access, { ...identity, turnId: 8 });

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 
 import type { AcpClient } from '../src/acp-client';
+import { stubAcpImageLimits } from './helpers/imageLimits';
 import type { IAcpConnection } from '../src/acp-fs';
 import { AcpServer } from '../src/server';
 
@@ -44,6 +45,7 @@ function makeServer(
   } as unknown as Klient;
   const server = new AcpServer({} as AcpClient, klient, {} as IAcpConnection, {
     disableAuth: false,
+    imageLimits: stubAcpImageLimits,
   });
   return { server, queries };
 }
