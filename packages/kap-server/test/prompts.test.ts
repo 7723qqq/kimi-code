@@ -827,7 +827,8 @@ describe('server-v2 /api/v1 prompts', () => {
     expect(getLiveSessionById(server!.core.accessor, id)).not.toBe(handle);
   });
 
-  for (const withSkills of [false, true]) {
+  function registerPreparedPromptAbort(withSkills: boolean): void {
+    const skills = withSkills ? [{ name: 'update-config' }] : undefined;
     it(`answers an abort sent while the prompt is still being prepared at once and retracts the prompt (skills=${String(withSkills)})`, async () => {
       const id = await createSession(home as string);
       await createMainAgent(id);
@@ -854,7 +855,7 @@ describe('server-v2 /api/v1 prompts', () => {
         const submitted = call<PromptItemWire>('POST', `/api/v1/sessions/${id}/prompts`, {
           content: [{ type: 'text', text: 'stopped while it is prepared' }],
           model: 'example-model',
-          skills: withSkills ? [{ name: 'update-config' }] : undefined,
+          skills,
           prompt_id: 'submission-early-stop',
         });
         await prepareStarted;
@@ -875,6 +876,8 @@ describe('server-v2 /api/v1 prompts', () => {
       }
     });
   }
+  registerPreparedPromptAbort(false);
+  registerPreparedPromptAbort(true);
 
   it('answers 40402 to an abort sent while a direct steer is still being prepared', async () => {
     const id = await createSession(home as string);

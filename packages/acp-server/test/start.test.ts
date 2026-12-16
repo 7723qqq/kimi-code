@@ -29,7 +29,8 @@ describe('runAcpServer', () => {
       const running = runAcpServer({ homeDir, input, output, signal: shutdown.signal });
       shutdown.abort();
 
-      await expect(running).resolves.toBeUndefined();
+      const returned = await running.then(() => true);
+      expect(returned).toBe(true);
       input.destroy();
     },
     15_000,

@@ -598,8 +598,12 @@ export interface PromptHandOff {
 
 const UNSTOPPABLE_HAND_OFF: PromptHandOff = {
   handOff: () => false,
-  reopenHandOff: () => undefined,
-  enqueued: () => undefined,
+  reopenHandOff: () => {
+    return;
+  },
+  enqueued: () => {
+    return;
+  },
 };
 
 export async function runPromptSubmission(

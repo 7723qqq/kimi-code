@@ -136,7 +136,7 @@ export function isServiceAvailableInScope(
   return ROUTE_SCOPE_DEPTH[requested] >= SCOPE_DEPTH[serviceScope];
 }
 
-export async function resolveSessionAgentHandle(
+export function resolveSessionAgentHandle(
   session: ISessionScopeHandle,
   agentId: string,
 ): Promise<IAgentScopeHandle | undefined> {

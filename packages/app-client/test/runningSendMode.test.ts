@@ -10,7 +10,9 @@ function stubStorage(initial: Record<string, string> = {}) {
     getItem: (key: string) => map.get(key) ?? null,
     setItem: (key: string, value: string) => void map.set(key, value),
     removeItem: (key: string) => void map.delete(key),
-    clear: () => map.clear(),
+    clear: () => {
+      map.clear();
+    },
   });
   return map;
 }
@@ -168,8 +170,8 @@ describe('useRunningSendMode', () => {
       setKimiClientDeps({
         api: () =>
           ({
-            getUiPreferences: async () => ({ revision: 1, values: {} }),
-            patchUiPreferences: async () => ({ revision: 2, changed: {} }),
+            getUiPreferences: () => Promise.resolve({ revision: 1, values: {} }),
+            patchUiPreferences: () => Promise.resolve({ revision: 2, changed: {} }),
           }) as never,
         t: (key) => key,
       });

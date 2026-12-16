@@ -531,15 +531,22 @@ async function runServerInProcess(
 
   track('server_started', { daemon: false });
 
-  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
-    foregroundProcess.on(signal, () => {
-      if (stopping) {
-        foregroundProcess.exit(signalExitCode(signal));
-        return;
-      }
-      void shutdown(signal);
-    });
-  }
+  const handleSignal = (signal: NodeJS.Signals): void => {
+    if (stopping) {
+      foregroundProcess.exit(signalExitCode(signal));
+      return;
+    }
+    void shutdown(signal);
+  };
+  foregroundProcess.on('SIGINT', () => {
+    handleSignal('SIGINT');
+  });
+  foregroundProcess.on('SIGTERM', () => {
+    handleSignal('SIGTERM');
+  });
+  foregroundProcess.on('SIGHUP', () => {
+    handleSignal('SIGHUP');
+  });
 
   running.logger.info({ address: running.address }, 'server ready');
 

@@ -831,9 +831,11 @@ it('reports compaction as running immediately while compactSession is in flight 
 it('uses the server compaction start time across session switches and cold opens, and refreshes it for the next compaction', async () => {
   const h = await setup();
   const api = h.api as typeof h.api & { compactSession: ReturnType<typeof vi.fn> };
-  api.compactSession = vi.fn().mockResolvedValue({});
+  api.compactSession = vi.fn<() => Promise<Record<string, never>>>(() => Promise.resolve({}));
   await h.client.selectSession('a');
-  await vi.waitFor(() => expect(h.client.sessionLoading.value).toBe(false));
+  await vi.waitFor(() => {
+    expect(h.client.sessionLoading.value).toBe(false);
+  });
 
   vi.useFakeTimers();
   try {
@@ -850,20 +852,28 @@ it('uses the server compaction start time across session switches and cold opens
     const coldStartedAt = Date.now();
     h.compaction('c', 'started');
     await h.client.selectSession('b');
-    await vi.waitFor(() => expect(h.client.sessionLoading.value).toBe(false));
+    await vi.waitFor(() => {
+    expect(h.client.sessionLoading.value).toBe(false);
+  });
     expect(h.client.compaction.value).toBeNull();
 
     await vi.advanceTimersByTimeAsync(4_000);
     await h.client.selectSession('c');
-    await vi.waitFor(() => expect(h.client.sessionLoading.value).toBe(false));
+    await vi.waitFor(() => {
+    expect(h.client.sessionLoading.value).toBe(false);
+  });
     expect(h.client.compaction.value).toEqual({ status: 'running', startedAt: coldStartedAt });
 
     await h.client.selectSession('a');
-    await vi.waitFor(() => expect(h.client.sessionLoading.value).toBe(false));
+    await vi.waitFor(() => {
+    expect(h.client.sessionLoading.value).toBe(false);
+  });
     expect(h.client.compaction.value).toEqual({ status: 'running', startedAt });
 
     h.compaction('a', 'completed');
-    await vi.waitFor(() => expect(h.client.compaction.value).toBeNull());
+    await vi.waitFor(() => {
+      expect(h.client.compaction.value).toBeNull();
+    });
 
     await vi.advanceTimersByTimeAsync(5_000);
     const restartedAt = Date.now();

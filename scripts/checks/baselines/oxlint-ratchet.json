@@ -2118,7 +2118,7 @@
     "apps/kimi-code/test/cli/update/rollout.test.ts": 3,
     "apps/kimi-code/test/cli/update/source.test.ts": 3,
     "apps/kimi-code/test/cli/v2-run-print.test.ts": 9,
-    "apps/kimi-code/test/cli/web/foreground-shutdown.test.ts": 10,
+    "apps/kimi-code/test/cli/web/foreground-shutdown.test.ts": 9,
     "apps/kimi-code/test/cli/web/web.test.ts": 5,
     "apps/kimi-code/test/e2e/headless-error-surfacing.e2e.test.ts": 2,
     "apps/kimi-code/test/e2e/real-llm-smoke.e2e.test.ts": 5,
@@ -8159,7 +8159,7 @@
     "packages/kap-server/src/protocol/feedback-reasons.ts": 2,
     "packages/kap-server/src/routes/hosts.ts": 2,
     "packages/kap-server/src/routes/oauth.ts": 2,
-    "packages/kap-server/src/routes/prompts.ts": 3,
+    "packages/kap-server/src/routes/prompts.ts": 2,
     "packages/kap-server/src/routes/sessionList.ts": 1,
     "packages/kap-server/src/routes/superagent.ts": 1,
     "packages/kap-server/src/routes/tools.ts": 1,
@@ -8212,8 +8212,7 @@
     "scripts/lib/test-suite-lock.mjs": 2,
     "scripts/release.mjs": 1,
     "scripts/run-tests.mjs": 1,
-    "tools/review/check-strict-request-bodies.mjs": 1,
-    "packages/kap-server/src/routes/heldPromptDispatcher.ts": 1
+    "tools/review/check-strict-request-bodies.mjs": 1
   },
   "unicorn/prefer-array-find": {
     "apps/desktop/e2e/approval-decisions.spec.ts": 1,

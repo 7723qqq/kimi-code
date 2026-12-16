@@ -40,7 +40,7 @@ export async function holdPromptForWorktree(
         return undefined;
       }
       result.outcome = 'held';
-      if (stoppedBeforeHold()) return undefined;
+      if (stoppedBeforeHold()) return;
       return { ...current, held_prompt: held, held_request: request };
     },
     { held: 'replace' },

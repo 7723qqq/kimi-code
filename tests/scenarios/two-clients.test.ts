@@ -1,9 +1,14 @@
 import { describe, expect } from 'bun:test';
+import type { KapFrame } from '@moonshot-ai/testkit/kap';
 import { held, say } from '@moonshot-ai/testkit/model';
 
 import { scenarioTest } from './support/scenario';
 
 const test = scenarioTest({}, 30_000);
+
+function isCompactingAgentFrame(frame: KapFrame, sessionId: string, compacting: boolean): boolean {
+  return frame.type === 'agent' && frame['session_id'] === sessionId && frame['compacting'] === compacting;
+}
 
 describe('two clients over KAP', () => {
   test('reports the compaction start time to live and newly subscribed clients until compaction finishes', async ({ kap, model }) => {
@@ -21,7 +26,7 @@ describe('two clients over KAP', () => {
     const beforeRelease = clientA.mark();
     try {
       const liveFrame = await clientA.waitFor(
-        (frame) => frame.type === 'agent' && frame['session_id'] === session.id && frame['compacting'] === true,
+        (frame) => isCompactingAgentFrame(frame, session.id, true),
         { after: beforeCompact },
       );
       expect(liveFrame['compacting_started_at']).toEqual(expect.any(String));
@@ -30,7 +35,7 @@ describe('two clients over KAP', () => {
       const clientB = await kap.connect();
       await clientB.subscribe(session.id);
       const snapshotFrame = await clientB.waitFor(
-        (frame) => frame.type === 'agent' && frame['session_id'] === session.id && frame['compacting'] === true,
+        (frame) => isCompactingAgentFrame(frame, session.id, true),
       );
       expect(snapshotFrame['compacting_started_at']).toBe(liveFrame['compacting_started_at']);
     } finally {
@@ -39,7 +44,7 @@ describe('two clients over KAP', () => {
 
     await kap.waitIdle(session.id);
     const idleFrame = await clientA.waitFor(
-      (frame) => frame.type === 'agent' && frame['session_id'] === session.id && frame['compacting'] === false,
+      (frame) => isCompactingAgentFrame(frame, session.id, false),
       { after: beforeRelease },
     );
     expect(idleFrame['compacting_started_at']).toBeUndefined();

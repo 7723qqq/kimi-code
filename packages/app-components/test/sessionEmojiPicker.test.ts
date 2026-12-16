@@ -17,7 +17,9 @@ beforeEach(() => {
     getItem: (key: string) => memStorage.get(key) ?? null,
     setItem: (key: string, value: string) => void memStorage.set(key, value),
     removeItem: (key: string) => void memStorage.delete(key),
-    clear: () => memStorage.clear(),
+    clear: () => {
+      memStorage.clear();
+    },
   });
   host = document.createElement('div');
   document.body.append(host);

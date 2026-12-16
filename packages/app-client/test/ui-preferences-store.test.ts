@@ -297,7 +297,9 @@ describe('UI preferences store', () => {
     api.getUiPreferences.mockImplementationOnce(
       () =>
         new Promise((resolve) => {
-          release = () => resolve({ revision: state.revision, values: { ...state.values } });
+          release = () => {
+            resolve({ revision: state.revision, values: { ...state.values } });
+          };
         }),
     );
 
@@ -305,7 +307,9 @@ describe('UI preferences store', () => {
     saveRunningSendMode('queue');
     release();
     await loading;
-    await vi.waitFor(() => expect(uiPreferences.hasQueued()).toBe(false));
+    await vi.waitFor(() => {
+      expect(uiPreferences.hasQueued()).toBe(false);
+    });
 
     expect(loadRunningSendMode()).toBe('queue');
     expect(state.values[UI_PREFERENCE_KEYS.composerRunningSendMode]).toBe('queue');

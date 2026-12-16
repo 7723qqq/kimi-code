@@ -29,6 +29,19 @@ function sendSignal(server: TestProcess, signal: NodeJS.Signals): void {
   else process.kill(server.pid, signal);
 }
 
+function forcedSignalCommand(): ReturnType<typeof kimiCliCommand> {
+  const command = kimiCliCommand('source');
+  return {
+    ...command,
+    entry: hangingHookEntry,
+    imports: [...(command.imports ?? []), ...signalPreloads],
+  };
+}
+
+async function forceKillIfRunning(server: TestProcess | undefined): Promise<void> {
+  if (server !== undefined && server.exit() === undefined) await server.forceKill();
+}
+
 describe('kimi web foreground shutdown', () => {
   it.each([
     { failure: 'none', signal: 'SIGTERM', code: 0, stderr: null },
@@ -103,14 +116,9 @@ describe('kimi web foreground shutdown', () => {
       const home = await createTestHome('web-shutdown-forced');
       let server: TestProcess | undefined;
       try {
-        const command = kimiCliCommand('source');
         server = TestProcess.start({
           label: 'kimi web',
-          command: {
-            ...command,
-            entry: hangingHookEntry,
-            imports: [...(command.imports ?? []), ...signalPreloads],
-          },
+          command: forcedSignalCommand(),
           args: [],
           cwd: home.workspace,
           env: kimiCliEnv(home, { FORCE_COLOR: '0' }),
@@ -129,7 +137,7 @@ describe('kimi web foreground shutdown', () => {
         expect(exit, server.describe()).toEqual({ code, signal: null });
       } finally {
         try {
-          if (server !== undefined && server.exit() === undefined) await server.forceKill();
+          await forceKillIfRunning(server);
         } finally {
           await home.remove();
         }

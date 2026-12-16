@@ -23,7 +23,6 @@ void mock.module('@moonshot-ai/acp-server', () => ({
 import { runAcpServer } from '@moonshot-ai/acp-server';
 
 import { registerAcpCommand } from '#/cli/sub/acp';
-import { PROMPT_CLEANUP_TIMEOUT_MS } from '#/constant/app';
 import { getDataDir } from '#/utils/paths';
 
 // `mock.module` swaps the implementation at runtime, but the imported binding
@@ -225,17 +224,15 @@ describe('kimi acp', () => {
           if (signal === undefined) throw new Error('runAcpServer was started without an abort signal');
           started(signal);
           await new Promise<void>((resolve) => {
-            if (stop === 'abort') signal.addEventListener('abort', () => resolve(), { once: true });
+            if (stop === 'abort') signal.addEventListener('abort', () => {
+              resolve();
+            }, { once: true });
           });
         });
       });
     }
 
-    for (const [signal, code] of [
-      ['SIGINT', 130],
-      ['SIGTERM', 143],
-      ['SIGHUP', 129],
-    ] as const) {
+    function registerSignalExitTest(signal: NodeJS.Signals, code: number): void {
       it(`closes the server on ${signal}, exits ${code}, and drops its handlers`, async () => {
         const started = serveUntil('abort');
         const program = new Command('kimi').exitOverride();
@@ -253,6 +250,13 @@ describe('kimi acp', () => {
         for (const each of signals) expect(process.listeners(each) as unknown[]).toEqual(before.get(each) as unknown[]);
       });
     }
+    for (const [signal, code] of [
+      ['SIGINT', 130],
+      ['SIGTERM', 143],
+      ['SIGHUP', 129],
+    ] as const) {
+      registerSignalExitTest(signal, code);
+    }
 
     it('exits at once on a second signal while the server is still closing', async () => {
       const started = serveUntil('never');
@@ -264,11 +268,14 @@ describe('kimi acp', () => {
       ownHandler('SIGTERM')('SIGTERM');
       expect(exitSpy).not.toHaveBeenCalled();
 
-      expect(() => ownHandler('SIGINT')('SIGINT')).toThrow(ExitCalled);
+      expect(() => {
+        ownHandler('SIGINT')('SIGINT');
+      }).toThrow(ExitCalled);
       expect(exitSpy).toHaveBeenCalledWith(130);
     });
 
     it('exits once the server has had the headless cleanup budget to close', async () => {
+      const { PROMPT_CLEANUP_TIMEOUT_MS } = await import('#/constant/app');
       jest.useFakeTimers();
       try {
         const started = serveUntil('never');

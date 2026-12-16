@@ -46,7 +46,7 @@ describe('serviceRouter allowlist and scope visibility', () => {
     [LifecycleScope.Agent, 'agent', true],
   ];
   for (const [serviceScope, requested, expected] of cases) {
-    it(`service scope ${String(serviceScope)} visible from ${requested} => ${String(expected)}`, () => {
+    it(`service scope ${serviceScope} visible from ${requested} => ${expected}`, () => {
       expect(isServiceAvailableInScope(serviceScope, requested)).toBe(expected);
     });
   }

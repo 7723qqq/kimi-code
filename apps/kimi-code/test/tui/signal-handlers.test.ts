@@ -422,8 +422,9 @@ describe('KimiTUI signal handlers', () => {
         return () => {};
       });
       let countsAtExit: ReturnType<typeof listenerCounts> | undefined;
-      tui.onExit = jest.fn(async () => {
+      tui.onExit = jest.fn(() => {
         countsAtExit = listenerCounts();
+        return Promise.resolve();
       });
       const stopping = tui.stop();
       await waitForAssertion(() => {
