@@ -6,6 +6,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 
 import {
   assertLedgerClosure,
+  assertLedgerOpenVerdict,
   classifyCommitFiles,
   closureRowsToCheck,
   escapeTestNamePattern,
@@ -16,10 +17,12 @@ import {
   listTouchedPaths,
   loadForkState,
   readBunfigIgnorePatterns,
+  readTsvLedger,
   runFileCompletenessProbe,
   runPatternProbe,
   runProbe,
   runTestProbe,
+  setLedgerVerdict,
 } from '../lib/upstream-ledger-probes.mjs';
 
 const ROOT = join(import.meta.dirname, '..', '..');
@@ -244,6 +247,154 @@ describe('current checkout evidence', () => {
     expect(() => closureRowsToCheck([blocked], [blocked, blocked], forkFiles)).toThrow('duplicate ledger row');
     const batchDone = { ...blocked, batch_done: 'yes' };
     expect(() => closureRowsToCheck([blocked], [batchDone], forkFiles)).toThrow('cannot be marked batch_done');
+  });
+
+  const approvalLink = 'https://github.com/example/project/pull/42#issuecomment-1000';
+  const renewedLink = 'https://github.com/example/project/pull/42#issuecomment-1001';
+  const ledgerColumns = [
+    'pr',
+    'sha',
+    'title',
+    'cluster',
+    'verdict',
+    'probe',
+    'evidence',
+    'batch_done',
+    'approved_by',
+    'updated',
+    'files',
+  ];
+  const historicalLedger = readTsvLedger(join(ROOT, '.upstream', 'ledger.tsv'), ledgerColumns);
+
+  test('blocked and partial writes require a GitHub approval link instead of a spec name', () => {
+    const rows = [
+      {
+        ...decision,
+        sha: '3'.repeat(40),
+        verdict: 'pending',
+        probe: 'manual:checked',
+        evidence: '-',
+        approved_by: '-',
+      },
+    ];
+    expect(() =>
+      setLedgerVerdict(
+        rows,
+        '3'.repeat(40),
+        'blocked',
+        {
+          evidence: 'missing half',
+          approvedBy: 'user (spec nova-cable-black-widow approval 2026-12-16)',
+        },
+        '2026-12-03',
+      ),
+    ).toThrow('GitHub approval link');
+    expect(() =>
+      setLedgerVerdict(
+        rows,
+        '3'.repeat(40),
+        'partial',
+        { evidence: 'missing half', approvedBy: 'prior audit' },
+        '2026-12-03',
+      ),
+    ).toThrow('GitHub approval link');
+    expect(rows[0]?.verdict).toBe('pending');
+
+    const written = setLedgerVerdict(
+      rows,
+      '3'.repeat(40),
+      'blocked',
+      { evidence: 'missing half', approvedBy: approvalLink },
+      '2026-12-03',
+    );
+    expect(written.verdict).toBe('blocked');
+    expect(written.approved_by).toBe(approvalLink);
+  });
+
+  test('pending and closed rows cannot become blocked or partial without a new approval link', () => {
+    const pending = {
+      ...decision,
+      sha: '4'.repeat(40),
+      verdict: 'pending',
+      probe: 'manual:checked',
+      evidence: '-',
+      approved_by: '-',
+    };
+    const blocked = {
+      ...pending,
+      verdict: 'blocked',
+      evidence: 'blocked on the missing half',
+      approved_by: 'user (spec nova-cable-black-widow approval 2026-12-16)',
+    };
+    expect(() => closureRowsToCheck([pending], [blocked], forkFiles)).toThrow('approval link');
+    expect(() =>
+      closureRowsToCheck(
+        [pending],
+        [{ ...pending, verdict: 'partial', evidence: 'half carried', approved_by: 'prior audit' }],
+        forkFiles,
+      ),
+    ).toThrow('approval link');
+
+    const closed = {
+      ...decision,
+      sha: '5'.repeat(40),
+      evidence: 'equivalent with plain evidence',
+      approved_by: approvalLink,
+    };
+    expect(() =>
+      closureRowsToCheck(
+        [closed],
+        [{ ...closed, verdict: 'blocked', approved_by: closed.approved_by }],
+        forkFiles,
+      ),
+    ).toThrow('changed disposition requires a new approval link');
+    expect(() =>
+      closureRowsToCheck(
+        [closed],
+        [{ ...closed, verdict: 'partial', approved_by: 'prior audit' }],
+        forkFiles,
+      ),
+    ).toThrow('approval link');
+
+    const approved = { ...blocked, approved_by: approvalLink };
+    expect(closureRowsToCheck([pending], [approved], forkFiles)).toEqual([approved]);
+  });
+
+  test('editing the evidence or probe of an approved blocked row requires a new approval link', () => {
+    const blocked = {
+      ...decision,
+      sha: '6'.repeat(40),
+      verdict: 'blocked',
+      evidence: 'blocked on the missing half',
+      approved_by: approvalLink,
+    };
+    expect(() =>
+      closureRowsToCheck([blocked], [{ ...blocked, evidence: 'a different story' }], forkFiles),
+    ).toThrow('changed blocked row requires a new approval link');
+    expect(() =>
+      closureRowsToCheck([blocked], [{ ...blocked, probe: 'manual:other' }], forkFiles),
+    ).toThrow('changed blocked row requires a new approval link');
+    const renewed = { ...blocked, evidence: 'a different story', approved_by: renewedLink };
+    expect(closureRowsToCheck([blocked], [renewed], forkFiles)).toEqual([renewed]);
+  });
+
+  test('the historical blocked rows stay readable but cannot be edited under the legacy approver', () => {
+    const historical = historicalLedger.find((row) => row.verdict === 'blocked');
+    expect(historical?.approved_by).toBe(
+      'user (spec nova-cable-black-widow approval 2026-12-16)',
+    );
+    expect(() => assertLedgerClosure(historical!, () => [], new Set())).not.toThrow();
+    expect(() => assertLedgerOpenVerdict(historical!)).not.toThrow();
+
+    const pending = { ...historical!, verdict: 'pending', probe: '-', evidence: '-', approved_by: '-' };
+    expect(closureRowsToCheck([pending], [historical!], new Set())).toEqual([historical!]);
+    expect(() =>
+      closureRowsToCheck(
+        [historical!],
+        [{ ...historical!, evidence: 'edited under the legacy approval' }],
+        new Set(),
+      ),
+    ).toThrow('new approval link');
   });
 });
 

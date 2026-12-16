@@ -151,6 +151,7 @@ const mainRow = (sha: string, pr = '-'): Record<string, string> => ({
 
 const ledgerRowKeys = (row: Record<string, string> | undefined): string[] =>
   Object.keys(row ?? {});
+const APPROVAL_LINK = 'https://github.com/example/project/pull/42#issuecomment-1000';
 
 afterAll(() => {
   rmSync(fixture, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
@@ -384,7 +385,7 @@ describe('a release row verdict and probe', () => {
       'partial',
       {
         evidence: 'the tests/e2e half is not carried',
-        approvedBy: 'M110 file-level audit',
+        approvedBy: APPROVAL_LINK,
       },
       '2026-12-03',
     );
@@ -392,11 +393,39 @@ describe('a release row verdict and probe', () => {
     expect(rows[0]).toMatchObject({
       verdict: 'partial',
       evidence: 'the tests/e2e half is not carried',
-      approved_by: 'M110 file-level audit',
+      approved_by: APPROVAL_LINK,
       updated: '2026-12-03',
       tags: '9.9.0,9.9.1',
     });
     expect(Object.keys(rows[0])).toEqual(RELEASE_LEDGER_COLUMNS);
+  });
+
+  test('blocked and partial verdicts reject a free-text approver and accept a GitHub link', () => {
+    const rows = registry();
+    setLedgerProbe(rows, releaseFirst, 'grep:releaseOnlySymbol@src/release-only.ts', '2026-12-03');
+    expect(() =>
+      setLedgerVerdict(rows, releaseFirst, 'partial', {
+        evidence: 'the tests/e2e half is not carried',
+        approvedBy: 'M110 file-level audit',
+      }, '2026-12-03'),
+    ).toThrow('GitHub approval link');
+    expect(() =>
+      setLedgerVerdict(rows, releaseFirst, 'blocked', {
+        evidence: 'blocked on the missing half',
+        approvedBy: 'user (spec nova-cable-black-widow approval 2026-12-16)',
+      }, '2026-12-03'),
+    ).toThrow('GitHub approval link');
+    expect(rows[0]?.verdict).toBe('pending');
+
+    setLedgerVerdict(rows, releaseFirst, 'blocked', {
+      evidence: 'blocked on the missing half',
+      approvedBy: APPROVAL_LINK,
+    }, '2026-12-03');
+    expect(rows[0]).toMatchObject({
+      verdict: 'blocked',
+      approved_by: APPROVAL_LINK,
+      tags: '9.9.0,9.9.1',
+    });
   });
 });
 
@@ -447,7 +476,7 @@ describe('the release-ledger commands', () => {
       '--evidence',
       'the tests/e2e half is not carried',
       '--approved-by',
-      'fixture audit',
+      APPROVAL_LINK,
     );
 
     expect(result.exitCode).toBe(0);
@@ -455,9 +484,58 @@ describe('the release-ledger commands', () => {
     expect(row).toMatchObject({
       verdict: 'partial',
       evidence: 'the tests/e2e half is not carried',
-      approved_by: 'fixture audit',
+      approved_by: APPROVAL_LINK,
     });
     expect(ledgerRowKeys(row)).toEqual(RELEASE_LEDGER_COLUMNS);
+  });
+
+  test('--release-set refuses a free-text approver for blocked and partial rows', () => {
+    seed();
+    runCli('--release-probe', releaseFirst, 'grep:releaseOnlySymbol@src/release-only.ts');
+    const partial = runCli(
+      '--release-set',
+      releaseFirst,
+      'partial',
+      '--evidence',
+      'the tests/e2e half is not carried',
+      '--approved-by',
+      'fixture audit',
+    );
+    const blocked = runCli(
+      '--release-set',
+      releaseFirst,
+      'blocked',
+      '--evidence',
+      'blocked on the missing half',
+      '--approved-by',
+      'user (spec nova-cable-black-widow approval 2026-12-16)',
+    );
+
+    expect(partial.exitCode).toBe(1);
+    expect(partial.stderr.toString()).toContain('GitHub approval link');
+    expect(blocked.exitCode).toBe(1);
+    expect(blocked.stderr.toString()).toContain('GitHub approval link');
+    expect(load()[0]).toMatchObject({ verdict: 'pending', approved_by: '-' });
+  });
+
+  test('--release-set accepts a GitHub approval link for a blocked row', () => {
+    seed();
+    runCli('--release-probe', releaseFirst, 'grep:releaseOnlySymbol@src/release-only.ts');
+    const result = runCli(
+      '--release-set',
+      releaseFirst,
+      'blocked',
+      '--evidence',
+      'blocked on the missing half',
+      '--approved-by',
+      APPROVAL_LINK,
+    );
+
+    expect(result.exitCode).toBe(0);
+    expect(load()[0]).toMatchObject({
+      verdict: 'blocked',
+      approved_by: APPROVAL_LINK,
+    });
   });
 
   test('--release-set refuses to close a row as ported when the checkout cannot be read', () => {
@@ -520,6 +598,45 @@ describe('the release-ledger commands', () => {
       expect(verified.exitCode).toBe(0);
       expect(verified.stdout.toString()).toContain('verdict unchanged: pending');
       expect(readFileSync(join(checkout, mainLedgerPath), 'utf8')).toBe(serialized(pending));
+
+      const specBlocked = run(
+        '--set',
+        releaseFirst,
+        'blocked',
+        '--evidence',
+        'blocked on a missing module',
+        '--approved-by',
+        'user (spec nova-cable-black-widow approval 2026-12-16)',
+      );
+      expect(specBlocked.exitCode).toBe(1);
+      expect(specBlocked.stderr.toString()).toContain('GitHub approval link');
+      const linkedBlocked = run(
+        '--set',
+        releaseFirst,
+        'blocked',
+        '--evidence',
+        'blocked on a missing module',
+        '--approved-by',
+        APPROVAL_LINK,
+      );
+      expect(linkedBlocked.exitCode).toBe(0);
+      expect(readFileSync(join(checkout, mainLedgerPath), 'utf8')).toContain(APPROVAL_LINK);
+
+      const unapprovedBlocked = serialized({
+        ...pending,
+        verdict: 'blocked',
+        evidence: 'blocked on a missing module',
+        approved_by: 'user (spec nova-cable-black-widow approval 2026-12-16)',
+      });
+      writeFileSync(join(checkout, mainLedgerPath), unapprovedBlocked, 'utf8');
+      const openVerify = run('--verify');
+      expect(openVerify.exitCode).toBe(1);
+      expect(openVerify.stdout.toString()).toContain('blocked approval');
+      commit('claim blocked without an approval link', { [mainLedgerPath]: unapprovedBlocked }, checkout);
+      const blockedClosure = run('--check-closures', base);
+      expect(blockedClosure.exitCode).toBe(1);
+      expect(blockedClosure.stderr.toString()).toContain('approval link');
+
       const set = run('--set', releaseFirst, 'ported', '--evidence', 'claims the whole port');
       expect(set.exitCode).toBe(1);
       expect(set.stderr.toString()).toContain('missing current checkout evidence for: src/release-only.ts');
@@ -549,6 +666,19 @@ describe('the release-ledger commands', () => {
       const checked = run('--check-closures', base);
       expect(checked.exitCode).toBe(0);
       expect(checked.stdout.toString()).toContain('1 new or changed closure verdicts, 0 failed');
+
+      const closedBase = git(['rev-parse', 'HEAD'], checkout).trim();
+      commit('downgrade the closed row to blocked', {
+        [mainLedgerPath]: serialized({
+          ...pending,
+          verdict: 'blocked',
+          evidence: 'downgraded after closing',
+          approved_by: 'user (spec nova-cable-black-widow approval 2026-12-16)',
+        }),
+      }, checkout);
+      const downgraded = run('--check-closures', closedBase);
+      expect(downgraded.exitCode).toBe(1);
+      expect(downgraded.stderr.toString()).toContain('approval link');
     } finally {
       rmSync(checkout, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }

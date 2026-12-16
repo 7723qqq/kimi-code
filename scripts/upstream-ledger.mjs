@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 
 import {
   assertLedgerClosure,
+  assertLedgerOpenVerdict,
   closureRowsToCheck,
   collectReleaseCoverage,
   commitFilesForClosure,
@@ -369,6 +370,23 @@ function releaseVerify(rows) {
     process.stdout.write(`PASS ${label} ${outcome.detail} (verdict unchanged: ${row.verdict})\n`);
   }
 
+  const openRows = rows.filter((row) => row.verdict === 'blocked' || row.verdict === 'partial');
+  let approvedOpenRows = 0;
+  for (const row of openRows) {
+    try {
+      assertLedgerOpenVerdict(row);
+      approvedOpenRows += 1;
+    } catch (error) {
+      const label = `#${row.pr} ${row.sha.slice(0, 10)}`;
+      const detail = error instanceof Error ? error.message : String(error);
+      failures.push({ label, detail });
+      process.stdout.write(`FAIL ${label} ${row.verdict} approval: ${detail}\n`);
+    }
+  }
+  process.stdout.write(
+    `open dispositions: ${String(openRows.length)} blocked/partial rows, ${String(approvedOpenRows)} approved\n`,
+  );
+
   const closedRows = rows.filter((row) => isPortVerdict(row.verdict));
   let completeRows = 0;
   for (const row of closedRows) {
@@ -413,7 +431,7 @@ function releaseVerify(rows) {
     `release-ledger: ${String(commits.length)} release-only commits over ${String(RELEASE_VERSIONS.length)} tags, ${String(rows.length)} rows, ${String(coverage.tracked.length)} tracked by the main ledger\n`,
   );
   process.stdout.write(
-    `release-verify: ${String(passes)} probes pass (${String(historical)} of them historical), ${String(skipped)} skipped, ${String(probeFailures)} probe fail, ${String(failures.length - probeFailures)} completeness/missing-row fail\n`,
+    `release-verify: ${String(passes)} probes pass (${String(historical)} of them historical), ${String(skipped)} skipped, ${String(probeFailures)} probe fail, ${String(failures.length - probeFailures)} completeness/missing-row/approval fail\n`,
   );
   if (failures.length > 0) process.exit(1);
 }
@@ -422,6 +440,9 @@ function releaseVerify(rows) {
 function verify(rows, onlyBatch) {
   const inScope = (row) => onlyBatch === undefined || row.cluster === onlyBatch;
   const probeRows = rows.filter((row) => inScope(row) && isExecutableProbe(row.probe));
+  const openRows = rows.filter(
+    (row) => inScope(row) && (row.verdict === 'blocked' || row.verdict === 'partial'),
+  );
   const closedRows = rows.filter((row) => inScope(row) && isPortVerdict(row.verdict));
 
   // The historical file audit cannot distinguish omissions from later removals without a merge base.
@@ -481,8 +502,24 @@ function verify(rows, onlyBatch) {
     `completeness: ${String(closedRows.length)} closed rows, ${String(complete)} carry every file of their PR\n`,
   );
 
+  let approvedOpenRows = 0;
+  for (const row of openRows) {
+    try {
+      assertLedgerOpenVerdict(row);
+      approvedOpenRows += 1;
+    } catch (error) {
+      const label = `#${row.pr} ${row.cluster}`;
+      const detail = error instanceof Error ? error.message : String(error);
+      failures.push({ label, detail });
+      process.stdout.write(`FAIL ${label} ${row.verdict} approval: ${detail}\n`);
+    }
+  }
   process.stdout.write(
-    `verify: ${String(passes)} probes pass (${String(historical)} of them historical), ${String(skipped)} skipped, ${String(probeFailures)} probe fail, ${String(failures.length - probeFailures)} completeness fail\n`,
+    `open dispositions: ${String(openRows.length)} blocked/partial rows, ${String(approvedOpenRows)} approved\n`,
+  );
+
+  process.stdout.write(
+    `verify: ${String(passes)} probes pass (${String(historical)} of them historical), ${String(skipped)} skipped, ${String(probeFailures)} probe fail, ${String(failures.length - probeFailures)} completeness/approval fail\n`,
   );
   if (failures.length > 0) process.exit(1);
 }
@@ -645,9 +682,10 @@ function usage() {
       '                            check both committed ledgers against the base; fetch missing upstream objects only if requested',
       '  --files <sha|pr>           list what one PR did to each file and what the fork carries',
       '  --report                   batch x verdict matrix, plus remaining count',
-      '  --set <sha> <verdict> --evidence <text> [--approved-by <who>]',
+      '  --set <sha> <verdict> --evidence <text> [--approved-by <github-link>]',
+      '                            blocked/partial/not-applicable/equivalent need a GitHub approval link',
       '  --probe <sha> <probe>     attach test:/grep:/absent:/historical:/manual:  to a row',
-      '  --release-set <sha> <verdict> --evidence <text> [--approved-by <who>]',
+      '  --release-set <sha> <verdict> --evidence <text> [--approved-by <github-link>]',
       '                            the same verdict write against the release ledger',
       '  --release-probe <sha> <probe>',
       '                            the same probe write against the release ledger',

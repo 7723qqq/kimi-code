@@ -18,6 +18,57 @@ const COMMIT_SHA = /^[0-9a-f]{40}$/;
 const GITHUB_APPROVAL =
   /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(?:issues|pull)\/\d+#((?:issuecomment-|pullrequestreview-|discussion_r)\d+)$/;
 
+// The 2026-12-15/16 2.10.0 blocking pass recorded a spec approval as free text
+// before blocked/partial decisions required a GitHub approval link. These exact
+// rows stay readable as historical evidence for --verify, --release-verify and
+// --check-closures; the list is frozen and no new row may join it, and every
+// write or changed key field still requires a real approval link.
+const LEGACY_BLOCKED_APPROVAL = 'user (spec nova-cable-black-widow approval 2026-12-16)';
+const LEGACY_BLOCKED_SHAS = new Set(
+  `
+  01c673b5c70435bea95172f746795b0d47fdb299 029555ac695f432bde7db3b810b376b22d048ef0 06b2ad6f014d63f67604e8f6541ffc7948d88bc0 08327d6e09d33020d6200ec64a2c4179334b5868
+  0a9c794c0dadf383b9f19955280be8d6c7e26421 0b44c231c5ddbfcac529732d97ed7c7fac258e52 10cbda8cc3f4e39e860caba6f321c26023a4e196 15df3e301d170798b5a69491aa08361249a31d1d
+  1761319628ef63e3541218b04826007480456e54 185245529fc138603ee466a2a554f63039ea48e7 186b20b4a0ee5be9b905b6798d6f3fcc7bdc8417 19fed66d25e4f26798721a54ebe3fa13f987a7b2
+  1aa1b8808705e84cf7eaca6cf804a9f71c2eaee8 1c9310de1fde2217a57ce6d931014521f73a6762 1e1ceb608ce2ff2e10f4ff09b3894e4c73e56c01 1f5ed305582cac356ccc514235c730f64c292aaf
+  225868a3fa53498598f891e3a6acd7148e6c34de 23c7d20173826a4d21b6acbfdc9009143d859ade 242e7b704ed4172800d1595dedecbcfb28178d14 26c22409910da4366029937ae24255d3ddbcd48c
+  2818205583d9b9cdef9e0e88e30e03019cedb755 28503b0bee5ce729e85dfd983ca7615140eef5d9 2a6d1cf570d15174d6d5add04eaa8d9d6d45348b 2b0acc0bcc26e00dae09bd50a4208df5eae05ae4
+  2e15a7dc61600c83e48bf14e0fe7886317d91495 304a65a293d1f1c6ec273760f6c03d1ece9ced4f 348fa9794acec967cd1fcc3a7239dce371326f58 3509858e33f0d3c870fd959965d796b3216a7669
+  37e1da286b01c82b620b0ea740fb2b7280e10d81 38c4777b90c41890ce7595dd698152defa26058d 3cc88fad51f53796fa8db5db59cd283bc0de57db 482a458e345d28ec10afff46a0b8e17ede4be088
+  48ee2f2668d490af83f722e97a28384418932bd1 495289937107de20f36f644118f6e9c5d6649e38 4d21e4d4d148c673864c23176a5b5cf544336fc9 4f5c01048540908acee3bdd9e8fa982b66067a0f
+  4fb157616e7eac61f067a3943f38a8d6190fed8d 523bc8f74725dc68181df4ddef2fd6f91c0c4543 5772a97bfdd044608d86dbe5cc3f52934a406b6e 583a20875ed8b6119e22fd8f5fbd586b564cf4b0
+  59e0a41ab819b1e8d8e6bc697d2bd0ea4f83d9cd 5c3363a8c7eb15fa20551db8410372728ff84a8d 5c6e0e6f5ae3c1d08d0e1c9857ce8256477263ac 5d3480f3200c92220d84a6816b84910079f7d4e2
+  5d8332490b4e756ee116a76bd1b4bb05e13b92cb 5e82490dfe70a3ef717d462e1e10867315e31894 64ccf85fd0bf4dbc8e3793b63f10ffe6e8c6f7fa 674a829cf0cf934daeac7bfd5918d064248462e3
+  695365e704e1f71d6c2551eeb79aa85fa791ff49 6a0e400b5fa0c30d49f4206a3fe3b99a913a283f 6c573ed6a6f6c96093b57d12dd1af8638aac34a4 6c6021b89e556277b9456ab92f8c52e85143178a
+  6def98c150fcb50ef5f7ff6f29419fba3ae0228e 701c7d609785f220969d6a26e3bd2f6c011a3250 718868bef6d53729476368d02d768f421fc5d518 74518cbf6602e4deb769690eb1affe370b67a025
+  764ef23492816079796dd4c31fefb636c32baad5 7895ce4cd499070a475abc7b47141cbca1a79f1c 78f74c8be686a663f6baec8a715d3d0542f6e877 7980593a6d7f2f75b01260e5198f1b737a48aa63
+  7cfe46e0f0ba78735cbd658b4dfb84beea9367b9 7ed90a8684c90914a0459b9c2eaac07b38b9763d 8167ac38d8e9c655e5e16150525f3f576f46e249 827dc5f507be6660e63b772b3d28fa64bbedfea2
+  86a275816f08beb0462f91f4e0c4a8cceeb1857e 8a6d7a27094186f6ce55ef414a677a9e916e576b 8a9fe4c237463b05b3d9a54a7fb76969452b90e8 8c13e9d476e087ffdd7e9cd459781c525012b1bc
+  8fffd0ed92fddbaa511c39d1f27f818c1f2ef7e5 93a518d9c492e8fdc5ba708004c8eec11fa1fefc 952fd3fa5a750b1ca840ec919c758ae85fe78105 95f0232e8cba42a46d4ee091753da5d4f74f2289
+  98a97453273c9209aaf3fe224e28d1b2050dee9c 9a412f0a6ce7fd0ca762e60bca7d7906f21179ff 9a82686b0e91c532f4d49da0bc088a0eac9bdede 9a98feb557aabb471535fc738a843f93b8f8012a
+  9bb6fe6a958d67cc88feb738f7b80891a9c29ca2 9bc79dbe144f44a5f9d62978393e21e22ffe172b 9c123416783a6077ebfd720e4e49f0d070fad6b1 9c8a845014e3073c53e9ae58e224f64ccf66a50e
+  9d5cf5cd5d1c638d79982f941565ae4cb23fc039 9f60f3c566f42d8cc6f4829cfc0ce047c8029527 9f7046a1fc1b08613c886b158bfcff983b3b1dce a07b4a650d32bd355c282773ac62394a51289ed3
+  a29c2d0379e6ffe95b2bdeafe143bdf149815dac a33f335924664feb9c9517e3b833d1d05f23cde6 a3c2dd4ef7fbf2ddc91c0e85361b3f75cbc4c03e a59c079c50df056ebc08c4cc5857ebf7bd67bb28
+  a707dce698e2ce0fcac7c2e175ed44f16809c3a1 a7885e2e583bef8b6748060be85502557d0a56b8 b37c9bb857d556034afcb0004beaba6e2c2bb15a b43156c0b227ae9cf73a033380eabd96ecb6ebb2
+  b6e86fb582632926146e85138f12e37cb3cfacba b6fa9a94da49410ceca2d9c28da1d4ffdf47c8be b8249a981a2941c26eff6e1d64a75ec38fdd1723 b8b494542a9ebb76158d06ecd5ba59bea1f9e42b
+  b8b87dc567f24e36cc19c55b1c7e5607769ece79 b90ad00eafed6f63812dd40219dd69f86c08ff3d ba689f3990dedf62c9ebb3b95080dd14ab93abee bb10e80020e0205019f5940fe8e50c29138e2742
+  bb7cf3bd2b1b9b26070ab537b4f11ee0c9a409f7 bea2c5d3f5b6da7313f557428278b91a7583dfdb bf2ea6114fe3b07fbfef044f690107d50a5711b3 c181c3249e0aa3405bc7a6c32fa4ffea9c60b890
+  c2f038c01fce9ad9ce718b0b0d7ffbe1b43bccbd c63cd3ef9f5374d4772fe4c3fb50aeb4f10648dc c69bf8cf7887af1b3f60070e32b58d38856842f8 c6dec96ae1713925ba8d02b09f1ecdb21c9d2cab
+  c9ab8947206a48d3710b7edab03a5a180c617c9b ca5a5c217fa8d971ce7039f565303fffcaacb055 cbc9e5d417341d5c29b33c0719f2faaec703e8b6 cc2139d9cdab522ec859df5c513bf1efe5efc074
+  ccb3debae8108b8cdc63fc9d3d72dee0a5bb9eb5 ccc476ddd2ee5bdcf89f27cc6cdda14e96cc102b cfdd8806b23db2ea13211fefa40b9c86ec25d3bf d1b971670f2d487990cd678c3b9226566ee6f46b
+  d1f947383ee359b20c5b43378296f6fce985264c d219188653561c675768f45cab4aa1d0a732d333 d37f9ccc256fc594aac4bc513916cd73e68e4199 d41820b25f25e4accf8c30bac3b0f9c7fc0448d6
+  d4f14dda086bdede47bd656386500981e2ba85a5 d532f4f9adf8633a515d0628bc97247dd91dcfbc d6ad0ce80aeb3cc0c8a0f98beb4e2a996498a3ad dbdb891ddcfb9f8a6c6570fc18aa0aee93c914f9
+  dc32f7620c2ada77d16abe85e50f8b9afc7fff27 de5754c19cafb82ee73b7d1925ff8637553d0d82 df90d90ec0714db23dcc830acd2db6232f5c7426 e000517c172905942164cbd8664cfd0f4988f0e1
+  e0b1bbdb43faa3922d06777528a504e5d0fd128c e2d4834c3ceac4234b3fc387ef731e6b5404a847 e326f4e53740bec4bcc89145c67a1f2804a06205 e5a18dfbab7d7548e7e05c243ba4300a87d7c9c6
+  e5f5e2873f843d4b8cbda0d6c8eb81748143a4cf e9237048c9ece9b72ce287046d719f87f0f8d0e4 e9370caa1ea4124b6299190a4141b42092915b2c e9a080e3d2c63d40d2c085b19de3d84bc6fff6cc
+  ea359e3c490e7ef1cc44fdfbcab5511b514f90eb ed2ddb0f5d3ac6fd91046cc984b5d919b72f989f f0ea8ac1c02a3b37586d24c77c518c730a9afb2c f1cac9f29876fd21f1786ce85e4dceed870d0337
+  f35cc1165e89bf8d22bf4c78d7707c46714116bc f82e4ba5080551cb339b132432bf42d4fb325767 f94b9a2f3879f9e706310840b64f7dcd91177be1 fa05d60513ad87cee1055f73e1c87b87d782a182
+  fa8797a2febca0fde56b35b611a60b7e612ba318 fb9671004f15e994f35cdf56de8f55afd506d261 fd4913da25dd99738f6e24e5cfd9ff25b9521cc9 fe3f7394389c4bceb2a819073eec740cb81b3fe6
+  ff9b25f5c1dd5ddc6a4e639929006139fd2236de
+  `
+    .split(/\s+/)
+    .filter((sha) => sha !== ''),
+);
+
 function git(root, args) {
   const result = Bun.spawnSync(['git', ...args], { cwd: root, maxBuffer: 1 << 28 });
   return { code: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
@@ -516,17 +567,47 @@ function approvalId(row) {
   return GITHUB_APPROVAL.exec(row.approved_by)?.[1];
 }
 
+function isLegacyBlockedRow(row) {
+  return (
+    row.verdict === 'blocked' &&
+    row.approved_by === LEGACY_BLOCKED_APPROVAL &&
+    LEGACY_BLOCKED_SHAS.has(row.sha)
+  );
+}
+
+function isGrandfatheredLegacyBlocked(row, prior) {
+  return isLegacyBlockedRow(row) && (prior === undefined || prior.verdict !== 'blocked');
+}
+
+function assertApprovalLink(row) {
+  if (row.verdict === 'ported') return;
+  if (GITHUB_APPROVAL.test(row.approved_by) || isLegacyBlockedRow(row)) return;
+  throw new Error(`${row.verdict} requires an explicit maintainer approval link`);
+}
+
 function assertNewApproval(prior, row, before) {
   if (row.verdict === 'ported') return;
   const id = approvalId(row);
-  if (id === undefined) return;
+  if (id === undefined) {
+    if (isGrandfatheredLegacyBlocked(row, prior)) return;
+    throw new Error(`${row.sha}: ${row.verdict} requires a new approval link`);
+  }
   if (prior === undefined || approvalId(prior) !== id) {
     if (before.some((other) => other.sha !== row.sha && approvalId(other) === id)) {
       throw new Error(`${row.sha}: approval was recorded for a different upstream commit; obtain a new approval link`);
     }
     return;
   }
-  if (prior.verdict !== row.verdict || (row.verdict === 'not-applicable' && prior.evidence !== row.evidence)) {
+  if (prior.verdict !== row.verdict) {
+    throw new Error(`${row.sha}: changed disposition requires a new approval link`);
+  }
+  if (
+    (row.verdict === 'partial' || row.verdict === 'blocked') &&
+    (prior.evidence !== row.evidence || prior.probe !== row.probe || prior.approved_by !== row.approved_by)
+  ) {
+    throw new Error(`${row.sha}: changed ${row.verdict} row requires a new approval link`);
+  }
+  if (row.verdict === 'not-applicable' && prior.evidence !== row.evidence) {
     throw new Error(`${row.sha}: changed disposition requires a new approval link`);
   }
   const priorPaths = replacementPaths(prior);
@@ -549,7 +630,13 @@ export function closureRowsToCheck(before, after, currentFiles, approvalHistory 
       if (row.batch_done === 'yes' && (prior?.verdict !== row.verdict || prior.batch_done !== 'yes')) {
         throw new Error(`${row.sha}: ${row.verdict} cannot be marked batch_done`);
       }
-      return false;
+      if (row.verdict !== 'blocked' && row.verdict !== 'partial') return false;
+      const changed = prior === undefined || ['verdict', 'probe', 'evidence', 'approved_by'].some(
+        (field) => row[field] !== prior[field],
+      );
+      if (!changed) return false;
+      assertNewApproval(prior, row, approvalHistory);
+      return true;
     }
     const changed = prior === undefined || ['verdict', 'probe', 'evidence', 'approved_by'].some(
       (field) => row[field] !== prior[field],
@@ -577,9 +664,8 @@ export function commitFilesForClosure(root, sha, fetchMissing) {
 export function assertLedgerClosure(row, filesOfCommit, currentFiles) {
   if (!isEvidence(row.evidence)) throw new Error('closure requires non-empty evidence');
   assertLedgerProbeShape(row.probe);
-  if (row.verdict !== 'ported' && !GITHUB_APPROVAL.test(row.approved_by)) {
-    throw new Error(`${row.verdict} requires an explicit maintainer approval link`);
-  }
+  assertApprovalLink(row);
+  if (row.verdict === 'blocked' || row.verdict === 'partial') return;
   const originalFiles = filesOfCommit();
   if (row.verdict === 'not-applicable') return;
   const absent = new Set();
@@ -596,6 +682,12 @@ export function assertLedgerClosure(row, filesOfCommit, currentFiles) {
   if (absent.size > 0) {
     throw new Error(`missing current checkout evidence for: ${[...absent].join(', ')}; carry the files, record reviewed equivalents for this commit, or leave it incomplete`);
   }
+}
+
+export function assertLedgerOpenVerdict(row) {
+  if (!isEvidence(row.evidence)) throw new Error(`${row.verdict} requires non-empty evidence`);
+  assertLedgerProbeShape(row.probe);
+  assertApprovalLink(row);
 }
 
 /** Every verdict a row of either ledger may carry. */
@@ -668,7 +760,7 @@ export function setLedgerProbe(rows, sha, probe, today) {
  * Write a verdict and its evidence onto a row.
  *
  * Closed verdicts require current checkout evidence. Partial and blocked work
- * stays open with its evidence, probe, and recorded approver.
+ * stays open with its evidence, probe, and a GitHub approval link.
  */
 export function setLedgerVerdict(rows, sha, verdict, options, today) {
   if (!LEDGER_VERDICTS.has(verdict)) throw new Error(`unknown verdict ${verdict}`);
@@ -680,8 +772,15 @@ export function setLedgerVerdict(rows, sha, verdict, options, today) {
     throw new Error('refusing to close a row that has no probe; set probe first with --probe');
   }
   if (!isEvidence(evidence)) throw new Error('--evidence is required');
-  if ((verdict === 'partial' || verdict === 'blocked') && !isEvidence(approvedBy)) {
-    throw new Error(`${verdict} requires --approved-by`);
+  if (verdict === 'partial' || verdict === 'blocked') {
+    if (!isEvidence(approvedBy)) throw new Error(`${verdict} requires --approved-by`);
+    if (!GITHUB_APPROVAL.test(approvedBy)) {
+      throw new Error(
+        `${verdict} requires a GitHub approval link in --approved-by, not a free-text approver`,
+      );
+    }
+    const candidate = { ...row, verdict, evidence, approved_by: approvedBy };
+    assertNewApproval(row, candidate, options.approvalHistory ?? rows);
   }
   if (isClosedVerdict(verdict)) {
     if (typeof options.checkClosure !== 'function') {
