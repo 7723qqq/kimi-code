@@ -32,7 +32,7 @@ import { stubLog } from "../../_base/log/stubs";
 import { registerAgentIdentityStub, stubAgentIdentity } from "../../app/agentIdentity/stubs";
 import { waitForAssertion } from "#test/helpers/waitFor";
 import { stubManagedPolicyService } from "../../app/managedPolicy/stubs";
-import { createMemoryMcpOAuthStore, ManualMcpOAuthScheduler, mockStdioServer, startEchoHttpMcpServer } from "../../mcpCore/stubs";
+import { createMemoryMcpOAuthStore, ManualMcpOAuthScheduler, mockStdioServer } from "../../mcpCore/stubs";
 
 function stdioCommand(): { command: string; args: string[] } {
   return { ...mockStdioServer() };
