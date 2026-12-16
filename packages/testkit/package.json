@@ -32,6 +32,10 @@
     "./fixtures": {
       "types": "./src/fixtures/index.ts",
       "default": "./src/fixtures/index.ts"
+    },
+    "./vitest/global-setup": {
+      "types": "./src/vitest/global-setup.ts",
+      "default": "./src/vitest/global-setup.ts"
     }
   },
   "scripts": {

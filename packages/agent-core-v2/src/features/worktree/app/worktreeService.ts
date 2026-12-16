@@ -487,6 +487,11 @@ export class WorktreeService implements IWorktreeService {
     };
     const pruneRegistration = async (): Promise<void> => {
       if (removeFailure === undefined) return;
+      const unregistered = await this.git(['worktree', 'remove', '--force', '--force', plan.path], plan.sourceRoot);
+      if (unregistered.exitCode === 0) {
+        removeFailure = undefined;
+        return;
+      }
       const pruned = await this.git(['worktree', 'prune'], plan.sourceRoot);
       if (pruned.exitCode === 0) removeFailure = undefined;
     };

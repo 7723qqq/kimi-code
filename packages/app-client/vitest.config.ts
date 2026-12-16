@@ -13,5 +13,6 @@ export default defineConfig({
   test: {
     include: ['test/**/*.test.ts'],
     testTimeout: 1_000,
+    globalSetup: ['test/globalSetup.ts'],
   },
 });
