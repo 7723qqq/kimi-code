@@ -48,6 +48,7 @@
       "test/composerUndoDraft.test.ts",
       "test/copyFeedbackTimers.test.ts",
       "test/selectionActionBubble.test.ts",
+      "test/sessionEmojiPicker.test.ts",
       "test/hostsPanel.test.ts",
       "test/browserReceipts.test.ts",
       "test/sessionRowWorkspaceLabel.test.ts",

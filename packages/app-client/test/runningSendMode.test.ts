@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { nextTick } from 'vue';
 
 const KEY_MODE = 'kimi-web.running-send-mode';
 const KEY_TIP = 'kimi-web.running-send-steer-tip-seen';
@@ -8,6 +9,8 @@ function stubStorage(initial: Record<string, string> = {}) {
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => map.get(key) ?? null,
     setItem: (key: string, value: string) => void map.set(key, value),
+    removeItem: (key: string) => void map.delete(key),
+    clear: () => map.clear(),
   });
   return map;
 }
@@ -110,5 +113,130 @@ describe('useRunningSendMode', () => {
     state.dismissRunningSendTip();
     state.noteDefaultRunningSteerTriggered();
     expect(state.runningSendTipVisible.value).toBe(false);
+  });
+
+  it('waits for server preference sync and stays hidden when the server already dismissed the tip', async () => {
+    stubStorage();
+    const [{ uiPreferences, UI_PREFERENCE_KEYS }, { resetKimiClientDeps, setKimiClientDeps }, { uiPreferencesStore }] = await Promise.all([
+      import('@moonshot-ai/app-core/lib'),
+      import('../src/client/deps'),
+      import('../src/stores/uiPreferences'),
+    ]);
+    try {
+      let resolveSnapshot!: (value: { revision: number; values: Record<string, unknown> }) => void;
+      const snapshot = new Promise<{ revision: number; values: Record<string, unknown> }>((resolve) => {
+        resolveSnapshot = resolve;
+      });
+      setKimiClientDeps({ api: () => ({ getUiPreferences: () => snapshot }) as never, t: (key) => key });
+      uiPreferences.bind('http://127.0.0.1:59992');
+      uiPreferencesStore().synced = false;
+      uiPreferencesStore().liveSynced = false;
+
+      const { useRunningSendMode } = await import('../src/composables/useRunningSendMode');
+      const state = useRunningSendMode();
+      state.noteDefaultRunningSteerTriggered();
+      expect(state.runningSendTipVisible.value).toBe(false);
+      expect(uiPreferences.hasQueued()).toBe(false);
+
+      resolveSnapshot({
+        revision: 2,
+        values: {
+          [UI_PREFERENCE_KEYS.runningSendSteerTipDismissed]: true,
+          [UI_PREFERENCE_KEYS.composerRunningSendMode]: 'queue',
+        },
+      });
+      await uiPreferencesStore().refresh();
+      await nextTick();
+
+      expect(state.runningSendTipVisible.value).toBe(false);
+      expect(state.runningSendMode.value).toBe('queue');
+      state.noteDefaultRunningSteerTriggered();
+      expect(state.runningSendTipVisible.value).toBe(false);
+    } finally {
+      resetKimiClientDeps();
+    }
+  });
+
+  it('shows the tip once server sync confirms it is unseen and persists dismissal to uiPreferences', async () => {
+    const map = stubStorage();
+    const [{ uiPreferences, UI_PREFERENCE_KEYS }, { resetKimiClientDeps, setKimiClientDeps }, { uiPreferencesStore }] = await Promise.all([
+      import('@moonshot-ai/app-core/lib'),
+      import('../src/client/deps'),
+      import('../src/stores/uiPreferences'),
+    ]);
+    try {
+      setKimiClientDeps({
+        api: () =>
+          ({
+            getUiPreferences: async () => ({ revision: 1, values: {} }),
+            patchUiPreferences: async () => ({ revision: 2, changed: {} }),
+          }) as never,
+        t: (key) => key,
+      });
+      uiPreferences.bind('http://127.0.0.1:59993');
+      uiPreferences.applySnapshot({ revision: 1, values: {} });
+      uiPreferencesStore().synced = false;
+      uiPreferencesStore().liveSynced = false;
+
+      const { useRunningSendMode } = await import('../src/composables/useRunningSendMode');
+      const state = useRunningSendMode();
+      state.noteDefaultRunningSteerTriggered();
+      expect(state.runningSendTipVisible.value).toBe(false);
+
+      uiPreferencesStore().synced = true;
+      uiPreferencesStore().liveSynced = true;
+      await nextTick();
+
+      expect(state.runningSendTipVisible.value).toBe(true);
+      expect(uiPreferences.value(UI_PREFERENCE_KEYS.runningSendSteerTipDismissed)).toBe(true);
+      expect(map.get(KEY_TIP)).toBe('1');
+
+      state.dismissRunningSendTip();
+      expect(state.runningSendTipVisible.value).toBe(false);
+    } finally {
+      resetKimiClientDeps();
+    }
+  });
+
+  it('waits for the first live snapshot even when cached preferences are present', async () => {
+    const server = 'http://127.0.0.1:59996';
+    const map = stubStorage({
+      [`kimi-web.ui-preferences:${server}`]: JSON.stringify({ values: {} }),
+      [`kimi-web.ui-preferences-imported:${server}`]: '2',
+    });
+    const [{ uiPreferences, UI_PREFERENCE_KEYS }, { resetKimiClientDeps, setKimiClientDeps }, { uiPreferencesStore }] = await Promise.all([
+      import('@moonshot-ai/app-core/lib'),
+      import('../src/client/deps'),
+      import('../src/stores/uiPreferences'),
+    ]);
+    try {
+      let resolveSnapshot!: (value: { revision: number; values: Record<string, unknown> }) => void;
+      const snapshot = new Promise<{ revision: number; values: Record<string, unknown> }>((resolve) => {
+        resolveSnapshot = resolve;
+      });
+      setKimiClientDeps({ api: () => ({ getUiPreferences: () => snapshot }) as never, t: (key) => key });
+      uiPreferences.bind(server);
+      expect(uiPreferencesStore().synced).toBe(true);
+      void uiPreferencesStore().refresh();
+
+      const { useRunningSendMode } = await import('../src/composables/useRunningSendMode');
+      const state = useRunningSendMode();
+      state.noteDefaultRunningSteerTriggered();
+      expect(state.runningSendTipVisible.value).toBe(false);
+
+      resolveSnapshot({
+        revision: 4,
+        values: { [UI_PREFERENCE_KEYS.runningSendSteerTipDismissed]: true },
+      });
+      await vi.waitFor(() => {
+        expect(uiPreferences.value(UI_PREFERENCE_KEYS.runningSendSteerTipDismissed)).toBe(true);
+      });
+      await nextTick();
+
+      expect(state.runningSendTipVisible.value).toBe(false);
+      expect(map.get(KEY_TIP)).toBe('1');
+    } finally {
+      resetKimiClientDeps();
+    }
   });
 });
