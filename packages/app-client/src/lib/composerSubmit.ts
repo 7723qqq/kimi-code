@@ -58,10 +58,6 @@ export type SubmitKind =
   | { kind: 'unresolved-skill-command'; cmdToken: string }
   | { kind: 'submit' };
 
-export function steerHistoryText(trimmed: string): string {
-  return trimmed !== '' && removeAttachmentLinks(trimmed).trim() === '' ? '' : stripAttachmentLinks(trimmed);
-}
-
 const COMMAND_CONTROLS: Record<string, readonly string[]> = {
   '/plan': ['on', 'off', 'clear'],
   '/swarm': ['on', 'off'],

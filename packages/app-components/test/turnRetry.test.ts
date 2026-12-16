@@ -30,7 +30,6 @@ vi.mock('@moonshot-ai/app-composer/transcript', async () => {
     }),
     copyComposerSnapshot: vi.fn<() => void>(),
     copyTextWithFlavor: vi.fn<() => void>(),
-    isBubbleInternalScroll: () => false,
   };
 });
 
