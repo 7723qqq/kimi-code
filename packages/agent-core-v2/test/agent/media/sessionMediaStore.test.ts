@@ -12,7 +12,7 @@ import { renderToolResultForModel } from '#/agent/contextMemory/toolResultRender
 import { degradeLeadingMediaParts } from '#/agent/contextProjector/mediaProjection';
 import { mcpResultToExecutableOutput } from '#/agent/mcp/output';
 import { detectFileType, sniffImageDimensions } from '#/agent/media/file-type';
-import { parseDaemonFileUrl } from '#/agent/media/mediaRef';
+import { buildDaemonFileUrl, parseDaemonFileUrl } from '#/agent/media/mediaRef';
 import { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
 import { SessionMediaStoreService } from '#/agent/media/sessionMediaStoreService';
 import type { Message } from '#/llm-adapter/contract/message';
@@ -544,6 +544,16 @@ describe('SessionMediaStoreService', () => {
       data: BYTES,
       name: 'f_1.mp4',
     });
+  });
+
+  it('resolves budget-qualified daemon references against the single content-addressed file', async () => {
+    const plain = await store.put({ bytes: BYTES, mimeType: 'image/png', filename: 'shot.png' });
+    const ref = parseDaemonFileUrl(plain)!;
+    const readRef = buildDaemonFileUrl(ref.fileId, { budget: 'read' });
+
+    expect(parseDaemonFileUrl(plain)).toEqual({ fileId: ref.fileId });
+    expect(parseDaemonFileUrl(readRef)).toEqual({ fileId: ref.fileId, budget: 'read' });
+    expect(Buffer.from((await store.get(readRef))!.bytes)).toEqual(BYTES);
   });
 
   it('opens canonical media with its persisted download metadata', async () => {

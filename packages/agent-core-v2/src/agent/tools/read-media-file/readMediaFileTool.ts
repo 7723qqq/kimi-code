@@ -1,12 +1,18 @@
 import type { IImageLimitsService } from '#/agent/media/imageLimits';
+import type { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
+import {
+  buildDaemonFileUrl,
+  parseDaemonFileUrl,
+  type MediaDeliveryBudget,
+} from '#/agent/media/mediaRef';
 import { detectFileType, sniffImageDimensions } from '#/agent/media/file-type';
 import {
   IMAGE_BYTE_BUDGET,
   MAX_IMAGE_DECODE_BYTES,
-  compressImageForModel,
   cropImageForModel,
   formatByteSize,
   isRecodableImage,
+  verifyImageDecodable,
   type ImageCropRegion,
 } from '#/agent/media/image-compress';
 import {
@@ -47,14 +53,13 @@ export interface MediaReadContext {
   readonly providerType?: string;
   readonly telemetry?: ITelemetryService;
   readonly imageLimits: IImageLimitsService;
+  readonly attachmentStore?: ISessionMediaStore;
 }
 
 interface ImageDelivery {
-  readonly kind: 'untouched' | 'downsampled' | 'crop' | 'full';
+  readonly kind: 'crop' | 'full';
   readonly width: number;
   readonly height: number;
-  readonly byteLength: number;
-  readonly mimeType: string;
   readonly region?: ImageCropRegion;
   readonly resized?: boolean;
 }
@@ -77,15 +82,7 @@ function buildMediaNote(input: {
     );
   }
   const delivery = input.delivery;
-  if (delivery?.kind === 'downsampled') {
-    parts.push(
-      `The attached image was downsampled to ${String(delivery.width)}x${String(delivery.height)} pixels ` +
-        `(${delivery.mimeType}, ${formatByteSize(delivery.byteLength)}) to fit model limits; ` +
-        'fine detail may be lost.',
-      'To inspect fine detail, call Read again with the region parameter ' +
-        '(original-image pixel coordinates). Choose a small crop and check the delivered size.',
-    );
-  } else if (delivery?.kind === 'crop' && delivery.region) {
+  if (delivery?.kind === 'crop' && delivery.region) {
     const { x, y, width, height } = delivery.region;
     parts.push(
       `Showing region (x=${String(x)}, y=${String(y)}, width=${String(width)}, height=${String(height)}) ` +
@@ -115,12 +112,12 @@ function buildMediaNote(input: {
 
 function buildImageDeliveryLimitError(input: {
   readonly finalBytes: number;
-  readonly readByteBudget: number;
+  readonly byteLimit: number;
   readonly maxEdge: number;
 }): string {
   return (
     `Image is too large to send safely after compression (${String(input.finalBytes)} bytes; ` +
-    `limit ${String(input.readByteBudget)} bytes and ${String(input.maxEdge)}px on the longest edge). ` +
+    `limit ${String(input.byteLimit)} bytes and ${String(input.maxEdge)}px on the longest edge). ` +
     'The original image was not sent to the model. Do not retry the same file unchanged. ' +
     'Use Bash or an available image-processing tool to create a smaller copy within both limits, ' +
     'then call Read on the smaller copy.'
@@ -188,10 +185,10 @@ export async function executeMediaRead(
   env: HostEnvironmentInfo | undefined,
   header: Uint8Array,
   signal?: AbortSignal,
+  fallbackAttachmentStore?: ISessionMediaStore,
 ): Promise<ExecutableToolResult> {
   const telemetry = ctx.telemetry;
   const telemetrySource = 'read_media';
-  const inlineImageByteBudget = providerImagePolicy(ctx.providerType).inlineByteBudget;
   const safePath = source.name;
   const fs: Pick<IHostFileSystem, 'stat' | 'readBytes'> = {
     stat: () => source.stat(),
@@ -288,19 +285,18 @@ export async function executeMediaRead(
     }
 
     const imageDeliveryLimits = {
-      readByteBudget: ctx.imageLimits.readByteBudget(),
+      byteLimit: Math.max(IMAGE_BYTE_BUDGET, ctx.imageLimits.readByteBudget()),
       maxEdge: ctx.imageLimits.maxEdgePx(),
     };
-    const fullResolutionByteLimit = Math.max(IMAGE_BYTE_BUDGET, imageDeliveryLimits.readByteBudget);
     if (
       fileType.kind === 'image' &&
       args.region === undefined &&
       args.full_resolution === true &&
-      stat.size > fullResolutionByteLimit
+      stat.size > imageDeliveryLimits.byteLimit
     ) {
       return {
         isError: true,
-        output: buildFullResolutionLimitError(args.path, stat.size, fullResolutionByteLimit),
+        output: buildFullResolutionLimitError(args.path, stat.size, imageDeliveryLimits.byteLimit),
       };
     }
     if (
@@ -308,26 +304,32 @@ export async function executeMediaRead(
       args.region === undefined &&
       args.full_resolution !== true &&
       stat.size > MAX_IMAGE_DECODE_BYTES &&
-      stat.size > imageDeliveryLimits.readByteBudget
+      stat.size > imageDeliveryLimits.byteLimit
     ) {
       return {
         isError: true,
         output: buildImageDeliveryLimitError({
           finalBytes: stat.size,
-          ...imageDeliveryLimits,
+          byteLimit: imageDeliveryLimits.byteLimit,
+          maxEdge: imageDeliveryLimits.maxEdge,
         }),
       };
     }
 
     const data = Buffer.from(await fs.readBytes(safePath));
     let dimensions = fileType.kind === 'image' ? sniffImageDimensions(data) : null;
-    let mediaPart: ContentPart;
+    let partDimensions = dimensions;
+    let mediaBytes: Uint8Array = data;
+    let mediaMimeType: string = fileType.mimeType;
     let delivery: ImageDelivery | undefined;
+    let deliveryBudget: MediaDeliveryBudget | undefined;
     if (fileType.kind === 'image') {
       if (args.region !== undefined) {
         const outcome = await cropImageForModel(data, fileType.mimeType, args.region, {
           maxEdge: imageDeliveryLimits.maxEdge,
+          byteBudget: imageDeliveryLimits.byteLimit,
           skipResize: args.full_resolution === true,
+          signal,
           telemetry,
           telemetrySource,
         });
@@ -337,107 +339,98 @@ export async function executeMediaRead(
             output: `Cannot read region from "${args.path}": ${outcome.error}`,
           };
         }
-        const base64 = Buffer.from(outcome.data).toString('base64');
-        mediaPart = {
-          type: 'image_url',
-          imageUrl: {
-            url: `data:${outcome.mimeType};base64,${base64}`,
-            ...(outcome.width > 0 && outcome.height > 0
-              ? { dimensions: { width: outcome.width, height: outcome.height } }
-              : {}),
-          },
-        };
+        mediaBytes = outcome.data;
+        mediaMimeType = outcome.mimeType;
+        partDimensions =
+          outcome.width > 0 && outcome.height > 0
+            ? { width: outcome.width, height: outcome.height }
+            : null;
         delivery = {
           kind: 'crop',
           width: outcome.width,
           height: outcome.height,
-          byteLength: outcome.finalByteLength,
-          mimeType: outcome.mimeType,
           region: outcome.region,
           resized: outcome.resized,
         };
         dimensions = { width: outcome.originalWidth, height: outcome.originalHeight };
       } else if (args.full_resolution === true) {
-        if (data.length > fullResolutionByteLimit) {
+        if (data.length > imageDeliveryLimits.byteLimit) {
           return {
             isError: true,
-            output: buildFullResolutionLimitError(args.path, data.length, fullResolutionByteLimit),
+            output: buildFullResolutionLimitError(args.path, data.length, imageDeliveryLimits.byteLimit),
           };
         }
-        const base64 = data.toString('base64');
-        mediaPart = {
-          type: 'image_url',
-          imageUrl: {
-            url: `data:${fileType.mimeType};base64,${base64}`,
-            ...(dimensions !== null && dimensions.width > 0 && dimensions.height > 0
-              ? { dimensions: { width: dimensions.width, height: dimensions.height } }
-              : {}),
-          },
-        };
         delivery = {
           kind: 'full',
           width: dimensions?.width ?? 0,
           height: dimensions?.height ?? 0,
-          byteLength: data.length,
-          mimeType: fileType.mimeType,
         };
       } else {
-        const { readByteBudget, maxEdge } = imageDeliveryLimits;
-        const inlineOnly = !isRecodableImage(data, fileType.mimeType);
-        const compressed = await compressImageForModel(data, fileType.mimeType, {
-          byteBudget: readByteBudget,
-          maxEdge,
-          telemetry,
-          telemetrySource,
-        });
-        if (inlineOnly) {
-          const inlineLimit = Math.max(readByteBudget, inlineImageByteBudget);
-          if (compressed.finalByteLength > inlineLimit) {
+        const { byteLimit, maxEdge } = imageDeliveryLimits;
+        if (!isRecodableImage(data, fileType.mimeType)) {
+          const inlineLimit = Math.max(
+            ctx.imageLimits.readByteBudget(),
+            providerImagePolicy(ctx.providerType).inlineByteBudget,
+          );
+          if (data.length > inlineLimit) {
             return {
               isError: true,
               output: buildOversizedImageConversionGuidance(
                 args.path,
                 fileType.mimeType,
                 env?.osKind ?? '',
-                compressed.finalByteLength,
+                data.length,
                 inlineLimit,
               ),
             };
           }
-        } else if (
-          compressed.finalByteLength > readByteBudget ||
-          Math.max(compressed.width, compressed.height) > maxEdge
-        ) {
-          return {
-            isError: true,
-            output: buildImageDeliveryLimitError({
-              finalBytes: compressed.finalByteLength,
-              readByteBudget,
-              maxEdge,
-            }),
-          };
         }
-        const base64 = Buffer.from(compressed.data).toString('base64');
-        mediaPart = {
-          type: 'image_url',
-          imageUrl: {
-            url: `data:${compressed.mimeType};base64,${base64}`,
-            ...(compressed.width > 0 && compressed.height > 0
-              ? { dimensions: { width: compressed.width, height: compressed.height } }
-              : {}),
-          },
-        };
-        delivery = {
-          kind: compressed.changed ? 'downsampled' : 'untouched',
-          width: compressed.width,
-          height: compressed.height,
-          byteLength: compressed.finalByteLength,
-          mimeType: compressed.mimeType,
-        };
-        if (compressed.changed) {
-          dimensions = { width: compressed.originalWidth, height: compressed.originalHeight };
+        const longestEdge = dimensions === null ? 0 : Math.max(dimensions.width, dimensions.height);
+        const requiresCompression = data.length > byteLimit || longestEdge > maxEdge;
+        if (requiresCompression && isRecodableImage(data, fileType.mimeType)) {
+          const decoded = await verifyImageDecodable(data, fileType.mimeType, signal);
+          if (decoded === null) {
+            return {
+              isError: true,
+              output: buildImageDeliveryLimitError({
+                finalBytes: data.length,
+                byteLimit,
+                maxEdge,
+              }),
+            };
+          }
+          dimensions = decoded;
         }
+        deliveryBudget = 'read';
       }
+    }
+    let mediaPart: ContentPart;
+    if (fileType.kind === 'image') {
+      const store = ctx.attachmentStore ?? fallbackAttachmentStore;
+      let reference: string;
+      if (store !== undefined) {
+        const storedUrl = await store.put({
+          bytes: mediaBytes,
+          mimeType: mediaMimeType,
+          filename: safePath.split(/[\\/]/).at(-1) ?? safePath,
+          signal,
+        });
+        const storedFileId = parseDaemonFileUrl(storedUrl)?.fileId;
+        reference = deliveryBudget !== undefined && storedFileId !== undefined
+          ? buildDaemonFileUrl(storedFileId, { budget: deliveryBudget })
+          : storedUrl;
+      } else {
+        reference = `data:${mediaMimeType};base64,${Buffer.from(mediaBytes).toString('base64')}`;
+      }
+      mediaPart = {
+        type: 'image_url',
+        imageUrl: {
+          url: reference,
+          ...(partDimensions !== null && partDimensions.width > 0 && partDimensions.height > 0
+            ? { dimensions: { width: partDimensions.width, height: partDimensions.height } }
+            : {}),
+        },
+      };
     } else if (fileType.kind === 'document') {
       mediaPart = {
         type: 'document_url',

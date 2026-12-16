@@ -173,7 +173,7 @@ kimi
 | `KIMI_CODE_BACKGROUND_PRINT_WAIT_CEILING_S` | print 模式 drain/steer 等待的时长上限（秒），优先级高于 `[task] print_wait_ceiling_s` | 正整数；非法值被忽略 |
 | `KIMI_CODE_BACKGROUND_PRINT_MAX_TURNS` | print 模式下由后台任务完成触发的新轮次上限，优先级高于 `[task] print_max_turns` | 正整数；非法值被忽略 |
 | `KIMI_IMAGE_MAX_EDGE_PX` | 图片压缩的最长边上限（像素），优先级高于 `config.toml` 的 `[image] max_edge_px`（默认 `2000`） | 正整数；非法值被忽略 |
-| `KIMI_IMAGE_READ_BYTE_BUDGET` | 模型自行读图（`Read` 默认读取）的单图字节预算，优先级高于 `config.toml` 的 `[image] read_byte_budget`（默认 `262144`，即 256 KB） | 正整数；非法值被忽略 |
+| `KIMI_IMAGE_READ_BYTE_BUDGET` | 模型自行读取的图片以内嵌方式发送时的单图字节预算，优先级高于 `config.toml` 的 `[image] read_byte_budget`（默认 `512000`，即 500 KB） | 正整数；非法值被忽略 |
 | `KIMI_CODE_PLUGIN_MARKETPLACE_URL` | 覆盖 `/plugins` 加载的 plugin marketplace JSON，适合 dev loopback server、测试 CDN 文件或替换 marketplace 目录 | `https://code.kimi.com/kimi-code/plugins/marketplace.json`；也接受 `http://`、`file://` URL 和本地路径 |
 | `KIMI_CODE_SEARCH_H3` | 在 Bun 上用 HTTP/3（QUIC）抓取网页搜索页面；某个源走 HTTP/3 失败后会标记为 dead 并跳过 | `0` 关闭；不设置则开启 |
 | `KIMI_CODE_SEARCH_ENGINE` | 首选的本地网页搜索引擎；未设置或名称不是已注册的引擎时用 `bing` | 已注册的引擎名：`baidu`、`bing`、`brave`、`csdn`、`duckduckgo`、`exa`、`juejin`、`linuxdo`、`sogou`、`startpage`、`zhihu` |

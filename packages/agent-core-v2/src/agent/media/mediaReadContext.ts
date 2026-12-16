@@ -4,7 +4,8 @@ import { Service } from '#/_base/di/service';
 import { IAgentProfileService } from '#/agent/profile/profile';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { IImageLimitsService } from '#/agent/media/imageLimits';
-import type { MediaReadContext } from '#/agent/tools/read-media-file/execute-media-read';
+import { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
+import type { MediaReadContext } from '#/agent/tools/read-media-file/readMediaFileTool';
 import type { VideoUploader } from '#/agent/tools/read-media-file/read-media-file';
 import { LifecycleScope } from '#/app/scopes';
 import type { VideoUploadEvent } from '#/app/telemetry/events';
@@ -71,6 +72,7 @@ export class MediaReadContextService extends Service implements IMediaReadContex
     @IAgentEnvironmentService private readonly runtime: IAgentEnvironmentService,
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @IImageLimitsService private readonly imageLimits: IImageLimitsService,
+    @ISessionMediaStore private readonly mediaStore: ISessionMediaStore,
   ) {
     super();
   }
@@ -103,6 +105,7 @@ export class MediaReadContextService extends Service implements IMediaReadContex
       providerType: model?.providerType,
       telemetry: this.telemetry,
       imageLimits: this.imageLimits,
+      attachmentStore: this.mediaStore,
     };
   }
 }

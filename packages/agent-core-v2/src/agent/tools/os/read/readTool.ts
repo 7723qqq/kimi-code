@@ -33,7 +33,7 @@ import {
   withAttachmentLocation,
   type FileReadSource,
 } from '#/agent/tools/fileReadSource';
-import { executeMediaRead } from '#/agent/tools/read-media-file/execute-media-read';
+import { executeMediaRead } from '#/agent/tools/read-media-file/readMediaFileTool';
 import { MAX_MEDIA_MEGABYTES } from '#/agent/tools/read-media-file/read-media-file';
 import { IConfigService } from '#/app/config/config';
 import { EnvironmentWorkspaceView } from '#/environment/environmentWorkspaceView';
@@ -530,7 +530,7 @@ export class ReadTool implements IReadTool {
             output: 'Media reading is unavailable in the current runtime.',
           };
         }
-        return await executeMediaRead(mediaCtx, args, source, env, header, signal);
+        return await executeMediaRead(mediaCtx, args, source, env, header, signal, this.attachmentStore);
       }
       if (args.region !== undefined || args.full_resolution === true) {
         return {

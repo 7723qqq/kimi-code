@@ -110,3 +110,36 @@ test('gives the model an image above the read byte budget at native resolution w
     model.verify();
   }
 });
+
+test('fits a read image once for the inline channel within the read byte budget', async () => {
+  const homeDir = mkdtempSync(join(tmpdir(), 'read-media-inline-fit-'));
+  homeDirs.push(homeDir);
+  const model = await startFakeModel();
+  models.push(model);
+  const agent = await openTestAgent(homeDirServices(homeDir), permissionModeServices('yolo'), {
+    model: { baseUrl: model.baseUrl, apiKey: 'test-key', model: 'testkit-model' },
+  });
+  agents.push(agent);
+  {
+    agent.configure({
+      provider: { type: 'openai', apiKey: 'test-key', model: 'testkit-model', baseUrl: model.baseUrl },
+      modelCapabilities: capabilities,
+    });
+    const png = await noisePng(1024);
+    expect(png.length).toBeGreaterThan(READ_IMAGE_BYTE_BUDGET);
+    const pngPath = join(homeDir, 'inline-shot.png');
+    writeFileSync(pngPath, png);
+
+    model.script(call('Read', { path: pngPath }), say('image read'));
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'read the screenshot inline' }] });
+    expect(await agent.untilTurnEnd()).toContainEqual(completed);
+
+    const afterRead = model.requests('main')[1]!;
+    const toolText = afterRead.texts('tool').join('\n');
+    expect(toolText).toContain('original 1024x1024 image/png');
+    expect(toolText).toMatch(/Image compressed to fit model limits:/);
+    expect(toolText).not.toMatch(/downsampled to/i);
+    expect(afterRead.rawBody).toContain('data:image/jpeg;base64,');
+    model.verify();
+  }
+});

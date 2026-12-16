@@ -1,10 +1,13 @@
 import { describe, expect, it, mock } from 'bun:test';
 import * as posixPath from 'node:path/posix';
+import { Readable } from 'node:stream';
 
 import { Jimp } from 'jimp';
 
 import { stubImageLimits } from '../stubs';
 import { sniffImageDimensions } from '#/agent/media/file-type';
+import { parseDaemonFileUrl } from '#/agent/media/mediaRef';
+import type { ISessionMediaStore, SessionMediaContent } from '#/agent/media/sessionMediaStore';
 import { MAX_IMAGE_DECODE_BYTES } from '#/agent/media/image-compress';
 import type { IImageLimitsService } from '#/agent/media/imageLimits';
 import type {
@@ -19,7 +22,7 @@ import type { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import type { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { ReadInputSchema, type ReadInput } from '#/agent/tools/os/read/read';
 import { ReadTool } from '#/agent/tools/os/read/readTool';
-import type { MediaReadContext } from '#/agent/tools/read-media-file/execute-media-read';
+import type { MediaReadContext } from '#/agent/tools/read-media-file/readMediaFileTool';
 import { type VideoUploader } from '#/agent/tools/read-media-file/read-media-file';
 import type { ITelemetryService, TelemetryProperties } from '#/app/telemetry/telemetry';
 import type { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
@@ -119,6 +122,47 @@ function recordingTelemetry(records: TelemetryRecord[]): ITelemetryService {
     shutdown: async () => {},
   };
   return telemetry;
+}
+
+function storedBytes(content: SessionMediaContent | undefined): Buffer {
+  return Buffer.from(content === undefined ? [] : content.bytes);
+}
+
+function testMediaStore(): ISessionMediaStore {
+  let next = 0;
+  const files = new Map<string, SessionMediaContent>();
+  const store: ISessionMediaStore = {
+    _serviceBrand: undefined,
+    put(input) {
+      next += 1;
+      const id = `media-${String(next)}`;
+      files.set(id, { bytes: input.bytes, mimeType: input.mimeType, filename: input.filename });
+      return Promise.resolve(`kimi-file://${id}`);
+    },
+    get(reference) {
+      const id = parseDaemonFileUrl(reference)?.fileId;
+      return Promise.resolve(files.get(id ?? ''));
+    },
+    pathFor: () => undefined,
+    resolveDisplayPath: () => Promise.resolve().then(() => undefined),
+    read(fileId) {
+      const file = files.get(fileId);
+      return Promise.resolve(file && { data: file.bytes, name: file.filename });
+    },
+    async open(fileId) {
+      await Promise.resolve();
+      const file = files.get(fileId);
+      if (file === undefined) return;
+      return {
+        name: file.filename,
+        mediaType: file.mimeType,
+        size: file.bytes.byteLength,
+        stream: () => Readable.from([file.bytes]),
+      };
+    },
+    materialize: () => Promise.resolve().then(() => undefined),
+  };
+  return store;
 }
 
 function capabilities(overrides: Partial<ModelCapability> = {}): ModelCapability {
@@ -226,6 +270,7 @@ function mediaContext(
   inlineVideoSupported?: boolean,
   providerType?: string,
   imageLimits: IImageLimitsService = stubImageLimits(),
+  attachmentStore: ISessionMediaStore = testMediaStore(),
 ): MediaReadContext {
   return {
     capabilities: caps,
@@ -234,6 +279,7 @@ function mediaContext(
     providerType,
     telemetry,
     imageLimits,
+    attachmentStore,
   };
 }
 
@@ -263,10 +309,19 @@ function makeTool(
   telemetry?: ITelemetryService,
   inlineVideoSupported?: boolean,
   providerType?: string,
+  attachmentStore?: ISessionMediaStore,
 ): ReadTool {
   return makeReadTool(
     createTestFs(files),
-    mediaContext(caps, videoUploader, telemetry, inlineVideoSupported, providerType),
+    mediaContext(
+      caps,
+      videoUploader,
+      telemetry,
+      inlineVideoSupported,
+      providerType,
+      stubImageLimits(),
+      attachmentStore,
+    ),
   );
 }
 
@@ -393,40 +448,39 @@ describe('Read tool media reads', () => {
     const parts = outputParts(result);
     expect(parts).toHaveLength(3);
     expect(parts[0]).toEqual({ type: 'text', text: '<image path="/workspace/sample.png">' });
-    expect(parts[1]).toMatchObject({
-      type: 'image_url',
-      imageUrl: { url: expect.stringContaining('data:image/png;base64,') },
-    });
+    expect((parts[1] as { imageUrl: { url: string } }).imageUrl.url).toMatch(
+      /^kimi-file:\/\/[^?]+\?budget=read$/,
+    );
     expect(parts[2]).toEqual({ type: 'text', text: '</image>' });
   });
 
-  it('downsamples large images and points the model to region readback', async () => {
+  it('stores the lossless original and marks the reference for request-time fitting', async () => {
     const big = Buffer.from(
       await new Jimp({ width: 2200, height: 2200, color: 0x3366ccff }).getBuffer('image/png'),
     );
     expect(sniffImageDimensions(big)).toEqual({ width: 2200, height: 2200 });
+    const store = testMediaStore();
 
-    const result = await execute(makeTool({ '/workspace/big.png': { data: big } }), {
-      path: '/workspace/big.png',
-    });
+    const result = await execute(
+      makeTool({ '/workspace/big.png': { data: big } }, undefined, undefined, undefined, undefined, undefined, store),
+      { path: '/workspace/big.png' },
+    );
 
     const systemText = noteText(result);
-    expect(systemText).toContain('2200x2200');
+    expect(systemText).toContain('Original dimensions: 2200x2200 pixels.');
     expect(systemText).toContain(`${String(big.length)} bytes`);
-    expect(systemText).toMatch(/The attached image was downsampled to 2000x2000/);
-    expect(systemText).toMatch(/fine detail/i);
-    expect(systemText).toContain('region');
+    expect(systemText).not.toMatch(/downsampled|re-encoded/i);
 
     const parts = outputParts(result);
     const url = (parts[1] as { imageUrl: { url: string } }).imageUrl.url;
-    const match = /^data:(image\/[a-z]+);base64,(.+)$/.exec(url);
-    expect(match).not.toBeNull();
-    const dims = sniffImageDimensions(Buffer.from(match![2]!, 'base64'));
-    expect(Math.max(dims!.width, dims!.height)).toBeLessThanOrEqual(2000);
+    expect(url).toMatch(/\?budget=read$/);
+    const stored = await store.get(url);
+    expect(stored?.mimeType).toBe('image/png');
+    expect(storedBytes(stored)).toEqual(big);
   });
 
   it('returns an actionable error when compression cannot meet the byte budget', async () => {
-    const oversized = Buffer.concat([pngBuffer(), Buffer.alloc(256 * 1024, 1)]);
+    const oversized = Buffer.concat([pngBuffer(), Buffer.alloc(4 * 1024 * 1024, 1)]);
 
     const result = await execute(makeTool({ '/workspace/oversized.png': { data: oversized } }), {
       path: '/workspace/oversized.png',
@@ -436,7 +490,7 @@ describe('Read tool media reads', () => {
       isError: true,
       spillExempt: true,
       output:
-        'Image is too large to send safely after compression (262168 bytes; limit 262144 bytes and 2000px on the longest edge). ' +
+        'Image is too large to send safely after compression (4194328 bytes; limit 3932160 bytes and 2000px on the longest edge). ' +
         'The original image was not sent to the model. Do not retry the same file unchanged. ' +
         'Use Bash or an available image-processing tool to create a smaller copy within both limits, ' +
         'then call Read on the smaller copy.',
@@ -453,7 +507,7 @@ describe('Read tool media reads', () => {
       isError: true,
       spillExempt: true,
       output:
-        'Image is too large to send safely after compression (24 bytes; limit 262144 bytes and 2000px on the longest edge). ' +
+        'Image is too large to send safely after compression (24 bytes; limit 3932160 bytes and 2000px on the longest edge). ' +
         'The original image was not sent to the model. Do not retry the same file unchanged. ' +
         'Use Bash or an available image-processing tool to create a smaller copy within both limits, ' +
         'then call Read on the smaller copy.',
@@ -472,7 +526,7 @@ describe('Read tool media reads', () => {
       isError: true,
       spillExempt: true,
       output:
-        'Image is too large to send safely after compression (67108865 bytes; limit 262144 bytes and 2000px on the longest edge). ' +
+        'Image is too large to send safely after compression (67108865 bytes; limit 3932160 bytes and 2000px on the longest edge). ' +
         'The original image was not sent to the model. Do not retry the same file unchanged. ' +
         'Use Bash or an available image-processing tool to create a smaller copy within both limits, ' +
         'then call Read on the smaller copy.',
@@ -538,15 +592,20 @@ describe('Read tool media reads', () => {
     const big = Buffer.from(
       await new Jimp({ width: 2100, height: 2100, color: 0x3366ccff }).getBuffer('image/png'),
     );
-    const result = await execute(makeTool({ '/workspace/big.png': { data: big } }), {
-      path: '/workspace/big.png',
-      region: { x: 100, y: 50, width: 400, height: 300 },
-    });
+    const store = testMediaStore();
+    const result = await execute(
+      makeTool({ '/workspace/big.png': { data: big } }, undefined, undefined, undefined, undefined, undefined, store),
+      {
+        path: '/workspace/big.png',
+        region: { x: 100, y: 50, width: 400, height: 300 },
+      },
+    );
     const parts = outputParts(result);
     const url = (parts[1] as { imageUrl: { url: string } }).imageUrl.url;
-    const match = /^data:(image\/[a-z]+);base64,(.+)$/.exec(url);
-    expect(match).not.toBeNull();
-    expect(sniffImageDimensions(Buffer.from(match![2]!, 'base64'))).toEqual({
+    expect(url).toContain('kimi-file://');
+    const stored = await store.get(url);
+    expect(stored).toBeDefined();
+    expect(sniffImageDimensions(storedBytes(stored))).toEqual({
       width: 400,
       height: 300,
     });
@@ -597,36 +656,47 @@ describe('Read tool media reads', () => {
     });
 
     const parts = outputParts(result);
-    expect((parts[1] as { imageUrl: { url: string } }).imageUrl.url).toBe(
-      `data:image/png;base64,${big.toString('base64')}`,
-    );
+    expect((parts[1] as { imageUrl: { url: string } }).imageUrl.url).toContain('kimi-file://');
     expect(noteText(result)).toMatch(/native resolution/);
   });
 
   it('serves full_resolution above the read byte budget without compressing it', async () => {
     const data = Buffer.concat([pngBuffer(), Buffer.alloc(1024 * 1024, 1)]);
-    const fs = createTestFs({ '/workspace/screenshot.png': { data } });
-    const tool = makeReadTool(fs, mediaContext(capabilities()));
-    const result = await execute(tool, { path: '/workspace/screenshot.png', full_resolution: true });
+    const store = testMediaStore();
+    const result = await execute(
+      makeTool({ '/workspace/screenshot.png': { data } }, undefined, undefined, undefined, undefined, undefined, store),
+      { path: '/workspace/screenshot.png', full_resolution: true },
+    );
 
     const parts = outputParts(result);
     const url = (parts[1] as { imageUrl: { url: string } }).imageUrl.url;
-    expect(Buffer.from(url.slice('data:image/png;base64,'.length), 'base64').equals(data)).toBe(true);
+    const stored = await store.get(url);
+    expect(storedBytes(stored).equals(data)).toBe(true);
     expect(noteText(result)).toMatch(/native resolution/);
   });
 
   it('serves full_resolution up to a read byte budget configured above the per-image limit', async () => {
     const data = Buffer.concat([pngBuffer(), Buffer.alloc(4 * 1024 * 1024, 1)]);
     const fs = createTestFs({ '/workspace/huge.png': { data } });
+    const store = testMediaStore();
     const tool = makeReadTool(
       fs,
-      mediaContext(capabilities(), undefined, undefined, undefined, undefined, stubImageLimits({ readByteBudget: 8 * 1024 * 1024 })),
+      mediaContext(
+        capabilities(),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        stubImageLimits({ readByteBudget: 8 * 1024 * 1024 }),
+        store,
+      ),
     );
     const result = await execute(tool, { path: '/workspace/huge.png', full_resolution: true });
 
     const parts = outputParts(result);
     const url = (parts[1] as { imageUrl: { url: string } }).imageUrl.url;
-    expect(Buffer.from(url.slice('data:image/png;base64,'.length), 'base64').equals(data)).toBe(true);
+    const stored = await store.get(url);
+    expect(storedBytes(stored).equals(data)).toBe(true);
   });
 
   it('returns the per-image full_resolution limit error before loading an over-budget image', async () => {
@@ -689,7 +759,7 @@ describe('Read tool media reads', () => {
 
     const systemText = noteText(result);
     expect(systemText).toContain('Original dimensions: 1100x2200');
-    expect(systemText).toMatch(/downsampled to 1000x2000/);
+    expect(systemText).not.toMatch(/downsampled/i);
   }, 15000);
 
   it('reports the decoded size for a region read of an EXIF-rotated image', async () => {
@@ -740,19 +810,16 @@ describe('Read tool media reads', () => {
     );
 
     await execute(tool, { path: '/workspace/big.png' });
-    expect(records).toHaveLength(1);
-    expect(records[0]!.event).toBe('image_compress');
-    expect(records[0]!.properties?.['source']).toBe('read_media');
-    expect(records[0]!.properties?.['outcome']).toBe('compressed');
+    expect(records).toHaveLength(0);
 
     await execute(tool, {
       path: '/workspace/big.png',
       region: { x: 0, y: 0, width: 100, height: 100 },
     });
-    expect(records).toHaveLength(2);
-    expect(records[1]!.event).toBe('image_crop');
-    expect(records[1]!.properties?.['source']).toBe('read_media');
-    expect(records[1]!.properties?.['ok']).toBe(true);
+    expect(records).toHaveLength(1);
+    expect(records[0]!.event).toBe('image_crop');
+    expect(records[0]!.properties?.['source']).toBe('read_media');
+    expect(records[0]!.properties?.['ok']).toBe(true);
   });
 
   it('errors when reading an image without image input capability', async () => {
@@ -1058,6 +1125,7 @@ describe('MediaReadContextService', () => {
       runtime,
       options?.telemetry ?? recordingTelemetry([]),
       stubImageLimits(),
+      testMediaStore(),
     );
   }
 
@@ -1229,10 +1297,9 @@ describe('createVideoUploader', () => {
 
     expect(result.isError).toBeFalsy();
     const parts = outputParts(result);
-    expect(parts[1]).toEqual({
-      type: 'image_url',
-      imageUrl: { url: `data:image/heic;base64,${heicBytes().toString('base64')}` },
-    });
+    expect((parts[1] as { imageUrl: { url: string } }).imageUrl.url).toMatch(
+      /^kimi-file:\/\/[^?]+\?budget=read$/,
+    );
     expect(noteText(result)).toContain('Mime type: image/heic.');
   });
 
@@ -1244,7 +1311,7 @@ describe('createVideoUploader', () => {
 
     expect(result.isError).toBeFalsy();
     const url = (outputParts(result)[1] as { imageUrl: { url: string } }).imageUrl.url;
-    expect(url).toBe(`data:image/heic;base64,${heic.toString('base64')}`);
+    expect(url).toMatch(/^kimi-file:\/\/[^?]+\?budget=read$/);
   });
 
   it('refuses a HEIC above the kimi inline limit with a conversion command', async () => {
