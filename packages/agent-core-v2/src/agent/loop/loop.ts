@@ -216,6 +216,11 @@ export interface PromptPayload {
   readonly rejectIfBusy?: boolean;
 }
 
+export interface PromptAdmission {
+  readonly cancellation?: unknown;
+  dispose(): void;
+}
+
 export interface SteerPayload {
   readonly input: readonly ContentPart[];
   readonly promptId?: string;
@@ -333,6 +338,8 @@ export interface IAgentLoopService extends EffectiveProfileReader {
   steer(promptIds: readonly string[]): Promise<void>;
 
   cancel(target?: LoopCancelTarget, reason?: unknown, options?: LoopCancelOptions): boolean;
+
+  beginPromptAdmission(promptId?: string): PromptAdmission;
 
   detachTool(task: LoopDetachedTask, text?: string): void;
 

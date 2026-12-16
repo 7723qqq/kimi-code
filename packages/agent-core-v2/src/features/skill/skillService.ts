@@ -167,44 +167,56 @@ export class AgentSkillService extends Disposable implements IAgentSkillService 
     if (input.skills.length === 0) {
       throw new Error2(ErrorCodes.REQUEST_INVALID, 'promptWithSkills requires at least one skill');
     }
-    const catalog = this.catalog;
-    await catalog.ready;
-    const prepared = input.skills.map((skill) => this.prepareBundled(skill));
-    if (this.scopeContext.agentContext.agentId === MAIN_AGENT_ID) {
-      await applyPromptMetadataUpdate(
-        {
-          metadata: this.metadata,
-          eventService: this.eventService,
-          sessionId: this.sessionContext.sessionId,
-          clientKind: visibilityClientKind(this.bootstrap.clientKind),
-        },
-        promptMetadataTextFromBundledSkills(input),
-      );
+    const admission = this.loop.beginPromptAdmission(input.promptId);
+    let id: string;
+    let status: ReturnType<IAgentLoopService['snapshot']>;
+    let steerable: boolean;
+    let prepared: ReturnType<AgentSkillService['prepareBundled']>[];
+    try {
+      const catalog = this.catalog;
+      await catalog.ready;
+      prepared = input.skills.map((skill) => this.prepareBundled(skill));
+      if (this.scopeContext.agentContext.agentId === MAIN_AGENT_ID) {
+        await applyPromptMetadataUpdate(
+          {
+            metadata: this.metadata,
+            eventService: this.eventService,
+            sessionId: this.sessionContext.sessionId,
+            clientKind: visibilityClientKind(this.bootstrap.clientKind),
+          },
+          promptMetadataTextFromBundledSkills(input),
+        );
+      }
+      for (const activation of prepared) {
+        void this.recordActivation(activation.origin).catch(onUnexpectedError);
+      }
+      status = this.loop.snapshot();
+      steerable = input.steerIfActive === true && status.activeTurnId !== undefined;
+      ({ id } = this.loop.submit(
+        loopUserEntry({
+          message: {
+            role: 'user',
+            content: [...prepared.map((activation) => activation.part), ...input.input],
+          },
+          meta: {
+            promptId: input.promptId,
+            origin: {
+              kind: 'user',
+              skillActivations: prepared.map((activation) => activation.entry),
+              clientMetadata: input.clientMetadata,
+              attachments: input.attachments,
+            } as PromptOrigin,
+            tracked: true,
+          },
+        }),
+        { steerIfActive: input.steerIfActive },
+      ));
+      if (admission.cancellation !== undefined) {
+        this.loop.cancel({ promptId: id }, admission.cancellation);
+      }
+    } finally {
+      admission.dispose();
     }
-    for (const activation of prepared) {
-      void this.recordActivation(activation.origin).catch(onUnexpectedError);
-    }
-    const status = this.loop.snapshot();
-    const steerable = input.steerIfActive === true && status.activeTurnId !== undefined;
-    const { id } = this.loop.submit(
-      loopUserEntry({
-        message: {
-          role: 'user',
-          content: [...prepared.map((activation) => activation.part), ...input.input],
-        },
-        meta: {
-          promptId: input.promptId,
-          origin: {
-            kind: 'user',
-            skillActivations: prepared.map((activation) => activation.entry),
-            clientMetadata: input.clientMetadata,
-            attachments: input.attachments,
-          } as PromptOrigin,
-          tracked: true,
-        },
-      }),
-      { steerIfActive: input.steerIfActive },
-    );
     const handle = this.loop.promptHandle(id)!;
     if (!steerable && (status.state === 'running' || status.paused || status.queue.length > 0)) {
       if (prepared.length === 1) {
@@ -218,8 +230,13 @@ export class AgentSkillService extends Disposable implements IAgentSkillService 
     }
     await Promise.race([handle.launched, handle.completion]);
     const turn = await handle.launched;
-    if (turn === undefined && handle.state !== 'blocked') {
-      throw new Error2(ErrorCodes.INTERNAL, 'promptWithSkills failed to launch a turn');
+    if (turn === undefined) {
+      if (handle.state === 'cancelled') {
+        return { prompt_id: id, created_at: handle.createdAt, state: 'queued', steered: false };
+      }
+      if (handle.state !== 'blocked') {
+        throw new Error2(ErrorCodes.INTERNAL, 'promptWithSkills failed to launch a turn');
+      }
     }
     if (turn?.id !== undefined) {
       if (prepared.length === 1) this.rememberModelToolParent(prepared[0]!.origin, turn.id);

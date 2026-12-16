@@ -95,6 +95,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     mapSendAuthFailure,
   });
   const pendingSubmitBySession = new Map<string, { promise: Promise<void>; resolve: () => void }>();
+  const unsentPrompts = new Map<string, { stopped: boolean }>();
   const importedHeldFailures = new Set<string>();
   const sentToWorktreeHold = new Map<string, { promptId: string; prompt: PromptEnvelope }>();
   const worktreeWaitersBySession = new Map<string, Array<(ready: boolean) => void>>();
@@ -538,7 +539,14 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     promptStore().setInFlight(sid, true);
     const tempId = nextOptimisticMsgId();
     const promptId = newPromptId();
+    const unsent = { stopped: false };
+    unsentPrompts.set(promptId, unsent);
     let outcome: 'ok' | 'rejected' | null = null;
+    const withdraw = (): 'ok' | 'rejected' => {
+      rollBackSubmit(sid, tempId);
+      outcome = unsent.stopped ? 'ok' : 'rejected';
+      return outcome;
+    };
     try {
       const api = getKimiWebApi();
       if (hasUnresolvedSessionReferences(text)) await resolveSessionReferences(text);
@@ -554,7 +562,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
         modeStore().planArmedBySession = { ...modeStore().planArmedBySession, [sid]: false };
         modeStore().savePlanModeToStorage();
         if (!(modeStore().planModeBySession[sid] ?? false)) {
-          if (!(await persistSessionProfile({ planMode: true, towerMode: false }, sid))) return rollBackSubmit(sid, tempId);
+          if (!(await persistSessionProfile({ planMode: true, towerMode: false }, sid))) return withdraw();
           modeStore().planModeBySession = { ...modeStore().planModeBySession, [sid]: true };
           modeStore().towerModeBySession = { ...modeStore().towerModeBySession, [sid]: false };
           modeStore().saveTowerModeToStorage();
@@ -562,13 +570,13 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
       }
 
       if ((modeStore().goalModeBySession[sid] ?? false) && text) {
-        if (!(await persistSessionProfile({ goalObjective: text.trim(), planMode: false }, sid))) return rollBackSubmit(sid, tempId);
+        if (!(await persistSessionProfile({ goalObjective: text.trim(), planMode: false }, sid))) return withdraw();
         modeStore().planModeBySession = { ...modeStore().planModeBySession, [sid]: false };
         modeStore().goalModeBySession = { ...modeStore().goalModeBySession, [sid]: false };
         modeStore().saveGoalModeToStorage();
       }
 
-      if (!(await settleSessionSettings(sid))) return rollBackSubmit(sid, tempId);
+      if (!(await settleSessionSettings(sid))) return withdraw();
 
       const request = {
         promptId,
@@ -578,23 +586,27 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
       };
       const attempt = async () => {
         if (permissionsStore().sessionTeardownGenFor(sid) !== sessionGenAtEntry) return null;
+        if (unsent.stopped) return null;
+        unsentPrompts.delete(promptId);
         return submitWithNetworkRetry(() => api.submitPrompt(sid, request));
       };
       const result = opts?.recoverConflicts === true
         ? await retryWhileOccupied(sid, attempt)
         : await attempt();
-      if (result === null) return rollBackSubmit(sid, tempId);
+      if (result === null) return withdraw();
       if (result.status === 'failed') throw new PromptFailedError(promptId);
       if (opts?.throughWorktreeHold === true) sentToWorktreeHold.set(sid, { promptId, prompt });
 
       outcome = 'ok';
       return outcome;
     } catch (err) {
-      outcome = rollBackSubmit(sid, tempId);
+      const withdrawn = withdraw();
+      if (withdrawn === 'ok') return withdrawn;
       const dismissedOccupied = opts?.recoverConflicts === true && isSessionOccupiedError(err);
       if (!dismissedOccupied) pushSendFailure('sendPrompt', err, sid);
-      return outcome;
+      return withdrawn;
     } finally {
+      unsentPrompts.delete(promptId);
       submitReady.resolve();
       if (pendingSubmitBySession.get(sid) === submitReady) pendingSubmitBySession.delete(sid);
       promptStore().setInFlight(sid, false);
@@ -1002,7 +1014,9 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
 
     if (promptId !== undefined) {
       try {
-        if (!(await api.abortPrompt(sid, promptId)).aborted) return false;
+        const unsent = unsentPrompts.get(promptId);
+        if (unsent !== undefined) unsent.stopped = true;
+        else if (!(await api.abortPrompt(sid, promptId)).aborted) return false;
         const pending = promptStore().optimisticMessagesBySession[sid] ?? [];
         promptStore().setOptimisticMessages(sid, pending.filter((msg) => msg.metadata?.['kimiWeb.promptId'] !== promptId));
         resumeQueueIfIdle(sid);

@@ -414,7 +414,12 @@ describe('AgentSkillService busy delivery (harness)', () => {
 describe('AgentSkillService fire-and-forget', () => {
   function makeService(
     dispatcher: { dispatch: () => Promise<void> },
-    loop: { snapshot: () => unknown; submit: () => { id: string }; promptHandle: () => unknown },
+    loop: {
+      snapshot: () => unknown;
+      submit: () => { id: string };
+      promptHandle: () => unknown;
+      beginPromptAdmission: () => { dispose: () => void };
+    },
   ): AgentSkillService {
     return new AgentSkillService(
       {
@@ -440,6 +445,7 @@ describe('AgentSkillService fire-and-forget', () => {
     snapshot: () => ({ state: 'idle', activeTurnId: undefined, queue: [] }),
     submit: () => ({ id: 'prompt-1' }),
     promptHandle: () => undefined,
+    beginPromptAdmission: () => ({ dispose: () => {} }),
   };
 
   it('reports a failing activation dispatch instead of letting the rejection escape', async () => {
@@ -475,6 +481,7 @@ describe('AgentSkillService fire-and-forget', () => {
       {
         snapshot: () => ({ state: 'running', activeTurnId: 7, queue: [], paused: false }),
         submit: () => ({ id: 'prompt-1' }),
+        beginPromptAdmission: () => ({ dispose: () => {} }),
         promptHandle: () => ({
           launched: Promise.reject(new Error('launch failed')),
           completion: new Promise(() => undefined),

@@ -95,11 +95,16 @@ import type { LlmRequest, LlmRequestModel, ThinkingEffort } from "@moonshot-ai/c
 import { requesterContents, type InitializedLlmRequester, type InitializedLlmRequestPart, type LlmRequestPart } from "@moonshot-ai/core/llm/requester";
 import { createLlmRequesterExecution } from "@moonshot-ai/core/llm/policy/policy";
 import { withCompactionUsageBudget } from "#/agent/fullCompaction/compactionBudget";
-import { IAgentLoopSeed, IAgentLoopService, type LoopCancelOptions, type LoopCancelTarget, type LoopDetachedTask, type LoopErrorHandler, type LoopErrorHandlerRegistrationOptions, type LoopNotify, type LoopNotifyMessage, type LoopNotifyHandle, type LoopRequestContent, type LoopSnapshot, type LoopSubmitOptions, type LoopSubmitResult, type PromptHandle, type PromptLaunchResult, type PromptPayload, type PromptSubmitContext, type SteerResult, type TurnResult } from "./loop";
+import { IAgentLoopSeed, IAgentLoopService, type LoopCancelOptions, type LoopCancelTarget, type LoopDetachedTask, type LoopErrorHandler, type LoopErrorHandlerRegistrationOptions, type LoopNotify, type LoopNotifyMessage, type LoopNotifyHandle, type LoopRequestContent, type LoopSnapshot, type LoopSubmitOptions, type LoopSubmitResult, type PromptAdmission, type PromptHandle, type PromptLaunchResult, type PromptPayload, type PromptSubmitContext, type SteerResult, type TurnResult } from "./loop";
 import { EMPTY_LOOP_PROMPT, contextFromHistoryEntry, historyFromContext, historyFromContextPreservingToolNotes } from "./history";
 import { createLoop, createMaxStepsHook, normalizeLlmOutcome, outcomeForError, pairedRequestMessages, type Loop, type LoopEmitted, type FullLoopLlmRequester, type LoopHooks, type MessageAppendingEvent, type TurnStartingEvent } from "@moonshot-ai/core/loop/index";
 
 export type LoopInterruptReason = 'aborted' | 'max_steps' | 'error' | 'steered';
+
+interface ClientPromptAdmission {
+  readonly promptId?: string;
+  cancellation?: unknown;
+}
 
 const KIMI_CODE_INFINITE_RETRY_ENV = 'KIMI_CODE_INFINITE_RETRY';
 const REQUEST_CONFIG_SECTIONS: ReadonlySet<string> = new Set([
@@ -125,6 +130,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   };
 
   private readonly errorHandlers: LoopErrorHandler[] = [];
+  private readonly clientPromptAdmissions: ClientPromptAdmission[] = [];
   private readonly pendingSubmissions: UserMessage[] = [];
   private readonly pendingReminders: Message[] = [];
   private readonly pendingNotifications: UserMessage[] = [];
@@ -1185,17 +1191,27 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   private async submitClient(payload: PromptPayload): Promise<PromptLaunchResult | undefined> {
     const text = promptMetadataTextFromContentParts(payload.input);
     const rejectIfBusy = payload.rejectIfBusy === true;
-    if (!rejectIfBusy) await this.updatePromptMetadata(text);
-    const status = this.snapshot();
-    const wouldQueue = status.state === 'running' || status.paused || status.queue.length > 0;
-    if (rejectIfBusy && wouldQueue) {
-      throw new Error2(ErrorCodes.TURN_AGENT_BUSY, 'another turn is already in progress');
+    const admission = this.beginPromptAdmission(payload.promptId);
+    let id: string;
+    let wouldQueue: boolean;
+    try {
+      if (!rejectIfBusy) await this.updatePromptMetadata(text);
+      const status = this.snapshot();
+      wouldQueue = status.state === 'running' || status.paused || status.queue.length > 0;
+      if (rejectIfBusy && wouldQueue) {
+        throw new Error2(ErrorCodes.TURN_AGENT_BUSY, 'another turn is already in progress');
+      }
+      ({ id } = this.submit({
+        role: 'user',
+        content: [...payload.input],
+        attributes: { promptId: payload.promptId, origin: { kind: 'user' } },
+      }));
+    } finally {
+      admission.dispose();
     }
-    const { id } = this.submit({
-      role: 'user',
-      content: [...payload.input],
-      attributes: { promptId: payload.promptId, origin: { kind: 'user' } },
-    });
+    if (admission.cancellation !== undefined) {
+      this.cancel({ promptId: id }, admission.cancellation);
+    }
     if (rejectIfBusy) {
       await this.updatePromptMetadata(text).catch((error: unknown) => {
         this.logger.warn('failed to update metadata for an accepted prompt', { error });
@@ -1504,12 +1520,33 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     return undefined;
   }
 
+  beginPromptAdmission(promptId?: string): PromptAdmission {
+    const record: ClientPromptAdmission = promptId === undefined ? {} : { promptId };
+    this.clientPromptAdmissions.push(record);
+    return {
+      get cancellation() {
+        return record.cancellation;
+      },
+      dispose: () => {
+        const index = this.clientPromptAdmissions.indexOf(record);
+        if (index >= 0) this.clientPromptAdmissions.splice(index, 1);
+      },
+    };
+  }
+
   cancel(target?: LoopCancelTarget, reason?: unknown, options?: LoopCancelOptions): boolean {
     const cancellation = reason ?? userCancellationReason();
     if (target?.promptId === undefined) return this.cancelActiveTurn(target?.turnId, cancellation, options);
     const { promptId } = target;
     if (this.prompts.activePrompt()?.id === promptId) return this.cancelActiveTurn(undefined, cancellation, options);
     const handle = this.promptHandle(promptId);
+    if (handle === undefined) {
+      const admission = this.clientPromptAdmissions.find((candidate) => candidate.promptId === promptId);
+      if (admission !== undefined) {
+        admission.cancellation ??= cancellation;
+        return true;
+      }
+    }
     if (
       handle === undefined ||
       handle.state === 'completed' ||
