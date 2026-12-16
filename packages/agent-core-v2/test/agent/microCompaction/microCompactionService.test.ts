@@ -20,8 +20,8 @@ import {
   MicroCompactionApplied,
 } from '#/agent/microCompaction/microCompactionOps';
 import { AgentMicroCompactionService } from '#/agent/microCompaction/microCompactionService';
-import { AgentLoopProjector } from '#/agent/loop/projector';
-import { createStructureResolver } from '#/agent/loop/projectionPolicy';
+import { createStructureResolver } from '@moonshot-ai/core/llm/policy/structure';
+import type { Message as CoreMessage } from '@moonshot-ai/core/llm/message';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentProfileService } from '#/agent/profile/profile';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -412,11 +412,11 @@ describe('AgentMicroCompactionService', () => {
     const { svc, dispatcher } = createUnit(disposables, { minContentTokens: 1 });
     void dispatcher.dispatch(new MicroCompactionApplied({ cutoff: 3 }));
 
-    const projector = new AgentLoopProjector(
-      () => {},
-      (messages) => svc.compact(messages),
-    );
-    const resolver = createStructureResolver(projector);
+    const resolver = createStructureResolver({
+      renderWallTime: () => false,
+      compact: (messages) =>
+        svc.compact(messages as unknown as readonly ContextMessage[]) as unknown as readonly CoreMessage[],
+    });
     const request = {
       content: {
         messages: [

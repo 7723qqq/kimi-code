@@ -6,6 +6,7 @@ import { Readable, type Writable } from 'node:stream';
 
 import { createControlledPromise } from '@antfu/utils';
 import type { Message } from '@moonshot-ai/core/llm/message';
+import { projectMessages } from '@moonshot-ai/core/llm/protocol/rules/structure';
 
 import { IInstantiationService } from '#/_base/di/instantiation';
 import type { InstantiationService } from '#/_base/di/instantiationService';
@@ -25,6 +26,7 @@ import { IManagedPolicyOptions } from '#/app/managedPolicy/managedPolicy';
 import type { AgentCommandInfo } from '#/agent/command/agentCommand';
 import { IAgentCommandService } from '#/agent/command/agentCommand';
 import type { ContextMessage } from '#/agent/contextMemory/types';
+import { shouldRenderWallTime } from '#/agent/contextMemory/toolResultRender';
 import type { AgentContextData } from '#/agent/contextMemory/types';
 import type { LoopNotifyMessage, PromptLaunchResult, PromptPayload, SteerPayload, SteerResult } from '#/agent/loop/loop';
 import { IAgentLoopService } from '#/agent/loop/loop';
@@ -168,7 +170,6 @@ import {
   IBootstrapService,
   IConfigService,
   IAgentContextMemoryService,
-  IAgentContextProjectorService,
   IAgentExternalHooksService,
   IExternalHooksRunnerService,
   IAgentFullCompactionService,
@@ -2016,9 +2017,10 @@ export class AgentTestContext {
   }
 
   project(messages?: readonly ContextMessage[]) {
-    const context = this.get(IAgentContextMemoryService);
-    const projector = this.get(IAgentContextProjectorService);
-    return projector.project(messages ?? context.get());
+    const source = messages ?? this.get(IAgentContextMemoryService).get();
+    return projectMessages(source as unknown as readonly Message[], {
+      renderWallTime: shouldRenderWallTime,
+    });
   }
 
   toolsData(): Array<

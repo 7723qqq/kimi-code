@@ -18,7 +18,6 @@ import { renderToolResultForModel } from '#/agent/contextMemory/toolResultRender
 import { type ContextMessage } from '#/agent/contextMemory/types';
 import { buildImageCompressionCaption } from '#/agent/media/image-compress';
 import { IAgentContextMemoryService, IAgentProfileService } from '#/index';
-import type { Message } from '#/llm-adapter/contract/message';
 import { estimateTokens, estimateTokensForMessages } from '#/llm-adapter/contract/tokens';
 import { IWireService } from '#/wire/wire';
 import type { ToolCall } from '#/llm-adapter/contract/message';
@@ -171,7 +170,6 @@ describe('Agent context', () => {
       {
         role: 'user',
         content: [{ type: 'text', text: 'Run the tool' }],
-        toolCalls: [],
       },
       {
         role: 'assistant',
@@ -181,7 +179,6 @@ describe('Agent context', () => {
       {
         role: 'tool',
         content: [{ type: 'text', text: 'done' }],
-        toolCalls: [],
         toolCallId: 'call_empty',
       },
       {
@@ -221,7 +218,6 @@ describe('Agent context', () => {
       {
         role: 'tool',
         content: [{ type: 'text', text: '<system>Tool output is empty.</system>' }],
-        toolCalls: [],
         toolCallId: 'call_empty',
       },
     ]);
@@ -263,7 +259,6 @@ describe('Agent context', () => {
       {
         role: 'user',
         content: [{ type: 'text', text: 'hooked input' }],
-        toolCalls: [],
       },
       {
         role: 'user',
@@ -273,7 +268,6 @@ describe('Agent context', () => {
             text: '<hook_result hook_event="UserPromptSubmit">\nhook response\n</hook_result>',
           },
         ],
-        toolCalls: [],
       },
       {
         role: 'assistant',
@@ -288,7 +282,6 @@ describe('Agent context', () => {
       {
         role: 'user',
         content: [{ type: 'text', text: 'continue from stop hook' }],
-        toolCalls: [],
       },
     ]);
   });
@@ -313,7 +306,6 @@ describe('Agent context', () => {
       {
         role: 'user',
         content: [{ type: 'text', text: 'blocked prompt' }],
-        toolCalls: [],
       },
       {
         role: 'assistant',
@@ -328,7 +320,6 @@ describe('Agent context', () => {
       {
         role: 'user',
         content: [{ type: 'text', text: 'safe followup' }],
-        toolCalls: [],
       },
     ]);
   });
@@ -985,9 +976,9 @@ function userMessage(text: string, origin?: ContextMessage['origin']): ContextMe
   };
 }
 
-function textOf(message: Message): string {
+function textOf(message: { readonly content: readonly { readonly type: string; readonly text?: string }[] }): string {
   return message.content
-    .filter((part): part is { type: 'text'; text: string } => part.type === 'text')
+    .filter((part): part is { readonly type: 'text'; readonly text: string } => part.type === 'text')
     .map((part) => part.text)
     .join('');
 }
