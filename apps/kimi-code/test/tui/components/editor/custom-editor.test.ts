@@ -1265,14 +1265,19 @@ describe('CustomEditor alternate submit keys', () => {
   it.each([CTRL_ENTER, SUPER_ENTER, CTRL_Q])(
     'inserts a newline for %j inside a paste burst',
     (data) => {
-      const editor = makeEditor();
-      const submits = submitting(editor);
+      const nowSpy = spyOn(Date, 'now').mockReturnValue(1_000_000);
+      try {
+        const editor = makeEditor();
+        const submits = submitting(editor);
 
-      for (const char of 'pasted text') editor.handleInput(char);
-      editor.handleInput(data);
+        for (const char of 'pasted text') editor.handleInput(char);
+        editor.handleInput(data);
 
-      expect(submits).toEqual([]);
-      expect(editor.getText()).toBe('pasted text\n');
+        expect(submits).toEqual([]);
+        expect(editor.getText()).toBe('pasted text\n');
+      } finally {
+        nowSpy.mockRestore();
+      }
     },
   );
 

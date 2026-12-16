@@ -258,8 +258,10 @@ describe('conversation over KAP', () => {
     const session = await kap.createSession();
     await socket.subscribe(session.id);
 
+    const turnStart = socket.mark();
     await kap.prompt(session.id, 'hello');
     await kap.waitIdle(session.id);
+    await socket.waitFor((frame) => isMainTurnEnd(frame, session.id), { after: turnStart });
 
     expect(model.requests('main')).toHaveLength(2);
     const retries = socket.frames.filter((frame) => frame.type === 'turn.updated' && frame['retry'] !== undefined);

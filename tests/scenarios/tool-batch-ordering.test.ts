@@ -14,6 +14,10 @@ const test = scenarioTest();
 const mkfifoTest = scenarioTest({ skip: process.platform === 'win32' });
 const execFileAsync = promisify(execFile);
 
+function isMainTurnEnd(frame: KapFrame, sessionId: string): boolean {
+  return frame.type === 'turn.ended' && frame['session_id'] === sessionId && frame['agent_id'] === 'main';
+}
+
 function executionStartIndex(socket: KapSocket, toolCallId: string): number {
   return socket.frames.findIndex((frame) =>
     (frame.type === 'item.updated' && frame['item_id'] === toolCallId && (frame['set'] as { stage?: string } | undefined)?.stage === 'executing') ||
@@ -65,15 +69,19 @@ describe('same-message tool ordering over KAP', () => {
       const session = await kap.createSession({ cwd: workDir });
       await socket.subscribe(session.id);
 
+      const firstTurn = socket.mark();
       await kap.prompt(session.id, 'Create hello.sh and run it.');
       expect((await kap.waitIdle(session.id)).last_turn_outcome).toBe('completed');
+      await socket.waitFor((frame) => isMainTurnEnd(frame, session.id), { after: firstTurn });
       expect(executionStartIndex(socket, 'call_write')).toBeGreaterThanOrEqual(0);
       expect(executionStartIndex(socket, 'call_bash')).toBeGreaterThan(executionStartIndex(socket, 'call_write'));
       expect(modelToolText(model.request(1).body, 'call_bash')).toContain('batch-order-ok');
       expect(modelToolText(model.request(1).body, 'call_bash')).not.toContain('No such file');
 
+      const secondTurn = socket.mark();
       await kap.prompt(session.id, 'Increment config.txt twice and print it.');
       expect((await kap.waitIdle(session.id)).last_turn_outcome).toBe('completed');
+      await socket.waitFor((frame) => isMainTurnEnd(frame, session.id), { after: secondTurn });
       const edit1Start = executionStartIndex(socket, 'call_edit_1');
       const edit2Start = executionStartIndex(socket, 'call_edit_2');
       expect(edit1Start).toBeGreaterThanOrEqual(0);
@@ -139,6 +147,7 @@ describe('same-message tool ordering over KAP', () => {
       const session = await kap.createSession({ cwd: workDir });
       await socket.subscribe(session.id);
 
+      const turnStart = socket.mark();
       await kap.prompt(session.id, 'Write a.txt, write d.txt, then read b.txt and c.txt.');
       await socket.waitFor(toolOutputDelta(socket, 'call_exclusive', 'a-written'));
       for (const id of ['call_write_d', 'call_read_b', 'call_read_c']) {
@@ -148,6 +157,7 @@ describe('same-message tool ordering over KAP', () => {
 
       await writeFile(join(workDir, 'gate.pipe'), 'release\n');
       expect((await kap.waitIdle(session.id)).last_turn_outcome).toBe('completed');
+      await socket.waitFor((frame) => isMainTurnEnd(frame, session.id), { after: turnStart });
 
       const exclusiveStart = executionStartIndex(socket, 'call_exclusive');
       const writeDStart = executionStartIndex(socket, 'call_write_d');

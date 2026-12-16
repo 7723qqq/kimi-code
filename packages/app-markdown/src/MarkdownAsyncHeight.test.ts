@@ -65,6 +65,8 @@ it('keeps the code block structure when a large answer finishes streaming', asyn
     await nextTick();
     await nextTick();
     expect(codeBlockForms()).toEqual(streamed);
+    await vi.runAllTimersAsync();
+    expect(codeBlockForms()).toEqual(streamed);
   } finally {
     vi.useRealTimers();
   }
