@@ -30,7 +30,7 @@ import type { AssistantMessage, Message, ToolDescription, UserMessage } from '@m
 import { usageFromCore } from '#/human/llm/usage';
 
 import { turnOutcomeReason } from './coreLoopEvent';
-import { contextFromHistoryEntry, historyFromContext } from './history';
+import { contextFromHistoryEntry, historyFromContextPreservingToolNotes } from './history';
 import { ToolsSettled, TurnCancel, TurnPrompt } from './turnOps';
 import type {
   LoopEmitted,
@@ -208,7 +208,7 @@ export function restoreLoopJournal(records: readonly WireRecord[]): LoopJournalS
               ...(systemPrompt === undefined ? {} : { systemPrompt }),
               ...(tools === undefined ? {} : { tools }),
             },
-      messages: historyFromContext(
+      messages: historyFromContextPreservingToolNotes(
         context.map((message) => message.llmTiming === undefined ? message : { ...message, llmTiming: undefined }),
       ),
       inbox: { normal: [], notify: [], remind: [] },

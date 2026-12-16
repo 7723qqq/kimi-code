@@ -2,6 +2,10 @@ import { describe, expect, it } from 'bun:test';
 
 import { createToolMessage } from '@moonshot-ai/core/llm/message';
 import type { ContextMessage } from '#/agent/contextMemory/types';
+import {
+  contextFromHistoryEntry,
+  historyFromContextPreservingToolNotes,
+} from '#/agent/loop/history';
 import { project } from '#/agent/loop/projection';
 import { toLegacyToolReturn } from '#/tool/executor';
 import type { ExecutableToolResult } from '#/tool/toolContract';
@@ -60,4 +64,30 @@ describe('a tool result with a note', () => {
       expect(sentAfterResume(name, result, durationMs)).toEqual(sentLive(name, result, durationMs));
     },
   );
+});
+
+describe('tool result notes survive history round-trips exactly', () => {
+  const cases: readonly [string, string, string][] = [
+    ['empty output and empty note', '', ''],
+    ['output ending with the note text', `cat log.txt\n${NOTE}`, NOTE],
+    ['output equal to the note', NOTE, NOTE],
+    ['plain output with a note', 'plain output', NOTE],
+  ];
+  for (const [label, output, note] of cases) {
+    it(label, () => {
+      const original: ContextMessage = {
+        role: 'tool',
+        content: [{ type: 'text', text: output }],
+        toolCallId: CALL_ID,
+        toolCalls: [],
+        note,
+      };
+      const message = historyFromContextPreservingToolNotes([original])[0] as Parameters<
+        typeof contextFromHistoryEntry
+      >[0];
+      const restored = contextFromHistoryEntry(message);
+      expect(restored.content).toEqual(original.content);
+      expect(restored.note).toBe(note);
+    });
+  }
 });
