@@ -73,7 +73,7 @@ beforeEach(() => {
   // unhandled rejection from the runner's fire-and-forget `void shutdown()`).
   foregroundIO = {
     process: {
-      once: (signal, listener) => {
+      on: (signal, listener) => {
         signalHandlers.set(signal, listener);
       },
       exit: (code?: number) => {
