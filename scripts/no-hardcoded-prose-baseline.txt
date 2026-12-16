@@ -26,7 +26,7 @@ apps/kimi-code/src/cli/version-info.ts  1  34a22c6892eb
 apps/kimi-code/src/constant/region-urls.ts  1  25cc97d7b167
 apps/kimi-code/src/native/bun-assets.ts  1  2d46991e48a2
 apps/kimi-code/src/native/native-assets.ts  12  720eba71a5a3
-apps/kimi-code/src/native/smoke.ts  4  a856faa8c205
+apps/kimi-code/src/native/smoke.ts  4  6eaff094285a
 apps/kimi-code/src/native/web-assets.ts  3  3f6db5aa90b7
 apps/kimi-code/src/tui/commands/auth.ts  1  bb8655822004
 apps/kimi-code/src/tui/commands/plugins.ts  9  81007bf0a334

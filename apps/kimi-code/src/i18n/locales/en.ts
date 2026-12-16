@@ -3220,15 +3220,7 @@ export default {
       emptyFeedbackArchive: 'Cannot package an empty feedback archive.',
       // native/minidb-worker.ts
       minidbWorkerRuntimeNotConfigured: 'MiniDb worker runtime was not configured',
-      // native/smoke.ts
-      minidbWorkerSearchResultIncorrect:
-        'MiniDb worker-built text index returned an incorrect search result',
       nativeManifestNotAvailable: 'Native asset manifest is not available.',
-      // main.ts / native worker install
-      nativeWorkerInstallFailed:
-        'Native worker "{{worker}}" failed to install ({{code}}); its index runs in the degraded fallback.',
-      nativeWorkerAssetMissing:
-        'Native worker "{{worker}}" is missing from this build; its index runs in the degraded fallback.',
       // utils/clipboard/clipboard-text.ts
       clipboardUnavailable: 'Clipboard unavailable',
       clipboardUnavailableTermux:

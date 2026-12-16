@@ -34,8 +34,8 @@ describe('buildManifestKey', () => {
 
 describe('buildRuntimeAssetKey', () => {
   it('namespaces runtime files under the target', () => {
-    expect(buildRuntimeAssetKey('darwin-arm64', 'minidb-text-build-worker')).toBe(
-      'native/darwin-arm64/runtime/minidb-text-build-worker',
+    expect(buildRuntimeAssetKey('darwin-arm64', 'runtime-helper')).toBe(
+      'native/darwin-arm64/runtime/runtime-helper',
     );
   });
 });

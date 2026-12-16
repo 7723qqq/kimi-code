@@ -1,5 +1,5 @@
 import { t } from '@moonshot-ai/kimi-i18n';
-import { LockFile } from '@moonshot-ai/minidb';
+import { LockFile } from '#/_base/utils/fileLock';
 import { dirname, join } from 'pathe';
 import { z } from 'zod';
 

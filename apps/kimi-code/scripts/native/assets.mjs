@@ -6,7 +6,6 @@ import { pathToFileURL } from 'node:url';
 
 import { toPosixPath, listFiles, sha256 } from './fs-utils.mjs';
 import {
-  MINIDB_TEXT_BUILD_WORKER_ASSET,
   NATIVE_ASSET_MANIFEST_VERSION,
   SUPERAGENT_HOST_ASSET,
   buildAssetKey,
@@ -248,21 +247,6 @@ export async function collectNativeAssets({ appRoot, target }) {
   }
 
   const runtimeFiles = [];
-  for (const [fileName, asset] of [
-    ['text-build-worker.mjs', MINIDB_TEXT_BUILD_WORKER_ASSET],
-  ]) {
-    const workerSource = resolve(nativeIntermediatesDir(), fileName);
-    const workerBytes = await Bun.file(workerSource).bytes();
-    const workerAssetKey = buildRuntimeAssetKey(target, asset.key);
-    runtimeFiles.push({
-      key: asset.key,
-      assetKey: workerAssetKey,
-      relativePath: asset.relativePath,
-      sha256: sha256(workerBytes),
-      mode: asset.mode,
-    });
-    assets[workerAssetKey] = workerSource;
-  }
 
   const hostPlatform = target.split('-')[0];
   const hostSource = join(

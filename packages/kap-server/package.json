@@ -34,7 +34,6 @@
     "@moonshot-ai/kimi-code-product": "workspace:^",
     "@moonshot-ai/kimi-i18n": "workspace:^",
     "@moonshot-ai/migration-legacy": "workspace:^",
-    "@moonshot-ai/minidb": "workspace:*",
     "@moonshot-ai/remote-control": "workspace:^",
     "@moonshot-ai/runtime-shared": "workspace:^",
     "@moonshot-ai/session-import": "workspace:^",

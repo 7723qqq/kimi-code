@@ -11,8 +11,7 @@ import { runShell } from '#/cli/run-shell';
 import { formatStartupError } from '#/cli/startup-error';
 import { runUpdatePreflight } from '#/cli/update/preflight';
 import * as versionModule from '#/cli/version';
-import { handleMainCommand, handleUpgradeCommand, main, workerInstallWarnings } from '#/cli/main';
-import type { WorkerInstallDescriptor } from '#/cli/main';
+import { handleMainCommand, handleUpgradeCommand, main } from '#/cli/main';
 
 const mocks = (() => {
   const parse = mock();
@@ -411,10 +410,10 @@ describe('main entry command handling', () => {
     mocks.runUpdatePreflight.mockResolvedValue('continue');
     mocks.runShell.mockResolvedValue(void 0);
 
-    await handleMainCommand(opts, '0.0.1-alpha.2', ['minidb is degraded']);
+    await handleMainCommand(opts, '0.0.1-alpha.2', ['native asset is degraded']);
 
     expect(runShell).toHaveBeenCalledWith(opts, '0.0.1-alpha.2', {
-      startupWarnings: ['minidb is degraded'],
+      startupWarnings: ['native asset is degraded'],
     });
   });
 
@@ -557,46 +556,5 @@ describe('main entry command handling', () => {
         operation: 'run prompt',
       }),
     ).toBe('error: failed to run prompt: Provider not set\n');
-  });
-});
-
-describe('workerInstallWarnings', () => {
-  const installs = (
-    status: WorkerInstallDescriptor['status'],
-  ): readonly WorkerInstallDescriptor[] => [{ label: 'minidb-text-build', status }];
-
-  it('reports a failed install with its error code', () => {
-    const warnings = workerInstallWarnings(installs({ status: 'failed', errorCode: 'EACCES' }));
-
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toContain('minidb-text-build');
-    expect(warnings[0]).toContain('EACCES');
-  });
-
-  it('reports a missing native asset', () => {
-    const warnings = workerInstallWarnings(installs({ status: 'asset-missing' }));
-
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toContain('minidb-text-build');
-  });
-
-  it('stays silent for installed and not-packaged workers', () => {
-    expect(
-      workerInstallWarnings(
-        installs({ status: 'installed', assetSha256: 'abc', basename: 'worker.js' }),
-      ),
-    ).toEqual([]);
-    expect(workerInstallWarnings(installs({ status: 'not-packaged' }))).toEqual([]);
-  });
-
-  it('reports each degraded worker separately', () => {
-    const warnings = workerInstallWarnings([
-      { label: 'minidb-text-build', status: { status: 'failed', errorCode: 'ENOSPC' } },
-      { label: 'kap-search', status: { status: 'asset-missing' } },
-    ]);
-
-    expect(warnings).toHaveLength(2);
-    expect(warnings[0]).toContain('minidb-text-build');
-    expect(warnings[1]).toContain('kap-search');
   });
 });

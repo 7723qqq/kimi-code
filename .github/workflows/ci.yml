@@ -93,13 +93,13 @@ jobs:
       # position, so no file runs twice and none is left out.
       - run: bun run test --shard=${{ matrix.shard }}/5
 
-  # pi-tui, minidb and the remaining packages all run through the root
+  # pi-tui and the remaining packages all run through the root
   # `bun run test` (scripts/run-tests.mjs), which invokes each package's own
   # `bun test` inside that package so its bunfig preload/ignores still apply.
 
   # The heavy set is the work that needs real processes, real sockets or real
-  # git: minidb's `test/e2e/**` and `test/cluster/**`, and the `*.e2e.test.ts`
-  # files of agent-core-v2, apps/kimi-code, kap-server and acp-server. Each
+  # git: the `*.e2e.test.ts` files of agent-core-v2, apps/kimi-code, kap-server
+  # and acp-server. Each
   # package's bunfig excludes them via `pathIgnorePatterns`, so the sharded job
   # above never sees them — without this job they would simply never run.
   test-heavy:

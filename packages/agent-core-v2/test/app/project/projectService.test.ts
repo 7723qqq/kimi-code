@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-import { LockFile } from '@moonshot-ai/minidb';
+import { LockFile } from '#/_base/utils/fileLock';
 import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';

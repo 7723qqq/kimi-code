@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { tokenize } from '@moonshot-ai/minidb';
+import { tokenize } from '#/_base/utils/tokenize';
 
 import type { Atom, AssociativeMemoryParams } from './types';
 import { tfidf } from './vector';

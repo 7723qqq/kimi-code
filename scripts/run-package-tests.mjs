@@ -88,8 +88,8 @@ const shardArg = flag('shard');
 // tightly enough that a wider fan-out loses the race and reports a failure the
 // code does not have. `lspInstance` gives an LSP server 100 ms to answer
 // `initialize`, and a spawned `node` misses that once a core-count fan-out
-// competes for the machine; `minidb`'s stress tests lose their timing
-// assumptions the same way. 8 keeps the wall-clock win without manufacturing
+// competes for the machine; stress suites lose their timing assumptions the
+// same way. 8 keeps the wall-clock win without manufacturing
 // those failures, and it is already more than most machines have cores.
 const MAX_PARALLEL = 8;
 const defaultParallel = Math.max(

@@ -3078,13 +3078,7 @@ export default {
       emptyFeedbackArchive: '无法打包空的反馈归档。',
       // native/minidb-worker.ts
       minidbWorkerRuntimeNotConfigured: 'MiniDb worker 运行时未配置',
-      // native/smoke.ts
-      minidbWorkerSearchResultIncorrect: 'MiniDb worker 构建的文本索引返回了错误的搜索结果',
       nativeManifestNotAvailable: '原生资源清单不可用。',
-      // main.ts / native worker install
-      nativeWorkerInstallFailed:
-        '原生 worker "{{worker}}" 安装失败（{{code}}）；其索引已降级为回退实现。',
-      nativeWorkerAssetMissing: '此构建中缺少原生 worker "{{worker}}"；其索引已降级为回退实现。',
       // utils/clipboard/clipboard-text.ts
       clipboardUnavailable: '剪贴板不可用',
       clipboardUnavailableTermux: '剪贴板不可用：请安装 Termux:API 应用与 `termux-api` 包',

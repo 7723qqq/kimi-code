@@ -1,5 +1,8 @@
-import { MiniDb } from '@moonshot-ai/minidb';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'pathe';
+
+import { SqliteKv } from '#/_base/utils/sqliteKv';
+import { tokenize } from '#/_base/utils/tokenize';
 
 import { createDecorator } from '#/_base/di/instantiation';
 import { Disposable, toDisposable } from '#/_base/di/lifecycle';
@@ -11,7 +14,6 @@ import { LifecycleScope } from '#/app/scopes';
 import type { MemoryEntry, MemoryScope, MemorySearchResult } from './memoryPaths';
 import { buildSnippet, detectType, extractTitle, parseMemoryPath } from './memoryPaths';
 
-const TEXT_INDEX_NAME = 'memory_body';
 const META_PREFIX = '__meta__:';
 const RECONCILE_INTERVAL_MS = 600_000;
 const STORE_SUBDIR = 'memory';
@@ -47,7 +49,8 @@ export const IMemoryStore = createDecorator<IMemoryStore>('memoryStore');
 export class MemoryStore extends Disposable implements IMemoryStore {
   declare readonly _serviceBrand: undefined;
 
-  private dbPromise: Promise<MiniDb> | undefined;
+  private dbPromise: Promise<SqliteKv> | undefined;
+  private dbInstance: SqliteKv | undefined;
   private contentRevision = 0;
   private readOnlyFlag = false;
   private seeded = false;
@@ -64,19 +67,20 @@ export class MemoryStore extends Disposable implements IMemoryStore {
     this.memoryBaseDir = join(this.bootstrap.homeDir, 'memory');
     this._register(
       toDisposable(() => {
-        void this.close();
+        this.closeSync();
       }),
     );
   }
 
-  private async openDb(): Promise<MiniDb> {
+  private async openDb(): Promise<SqliteKv> {
     if (this.dbPromise !== undefined) return this.dbPromise;
-    this.dbPromise = MiniDb.open({
-      dir: this.dir,
-      valueCodec: 'json',
-      valueMode: 'memory',
-      fsyncPolicy: 'everysec',
-    }).catch((error) => {
+    this.dbPromise = (async () => {
+      const legacyIndexes = join(this.dir, 'db.indexes.json');
+      if (existsSync(legacyIndexes)) JSON.parse(readFileSync(legacyIndexes, 'utf8'));
+      const db = await SqliteKv.open(this.dir);
+      this.dbInstance = db;
+      return db;
+    })().catch((error) => {
       const wrapped = new Error(
         `memory store at ${this.dir} failed to open (${error instanceof Error ? error.message : String(error)}); user data was not touched and the memory feature stays unavailable until the store is repaired`,
         { cause: error },
@@ -84,15 +88,7 @@ export class MemoryStore extends Disposable implements IMemoryStore {
       this.log.error('memory.store.open.failed', { dir: this.dir, error: wrapped });
       throw wrapped;
     });
-    const db = await this.dbPromise;
-    try {
-      await db.createTextIndex(TEXT_INDEX_NAME, { fields: ['body'] });
-    } catch (error) {
-      if (!(error instanceof Error) || !error.message.includes('already exists')) {
-        this.log.warn('memory.store.textIndex.create.failed', { error });
-      }
-    }
-    return db;
+    return this.dbPromise;
   }
 
   private async ensureFresh(): Promise<void> {
@@ -164,21 +160,33 @@ export class MemoryStore extends Disposable implements IMemoryStore {
   ): Promise<readonly MemorySearchResult[]> {
     await this.ensureFresh();
     const db = await this.openDb();
+    const queryTerms = [...new Set(tokenize(query))];
+    if (queryTerms.length === 0) return [];
     const overFetch = Math.min(limit * 3, 50);
-    const hits = db.search(TEXT_INDEX_NAME, query, { op: 'OR', limit: overFetch });
+    const hits: { readonly key: string; readonly score: number }[] = [];
+    for (const entry of db.query({})) {
+      if (entry.key.startsWith(META_PREFIX)) continue;
+      const stored = entry.value as MemoryEntry | undefined;
+      if (stored === undefined || typeof stored.body !== 'string') continue;
+      const bodyTerms = new Set(tokenize(stored.body));
+      let matched = 0;
+      for (const term of queryTerms) {
+        if (bodyTerms.has(term)) matched += 1;
+      }
+      if (matched === 0) continue;
+      hits.push({ key: entry.key, score: matched / queryTerms.length });
+    }
+    hits.sort((left, right) => right.score - left.score || left.key.localeCompare(right.key));
 
     const results: MemorySearchResult[] = [];
-    for (const hit of hits) {
+    for (const hit of hits.slice(0, overFetch)) {
       const entry = db.get(hit.key) as MemoryEntry | undefined;
       if (entry === undefined) continue;
       const parsed = parseMemoryPath(entry.path);
       if (parsed === undefined) continue;
       if (filter !== undefined && (parsed.scope !== filter.scope || parsed.scopeId !== filter.scopeId))
         continue;
-
-      const normalizedScore = hit.score;
-      if (normalizedScore < 0.15) continue;
-
+      if (hit.score < 0.15) continue;
       results.push({
         path: entry.path,
         scope: entry.scope,
@@ -186,7 +194,7 @@ export class MemoryStore extends Disposable implements IMemoryStore {
         type: entry.type,
         title: entry.title,
         snippet: buildSnippet(entry.body, query),
-        score: normalizedScore,
+        score: hit.score,
       });
     }
 
@@ -281,13 +289,19 @@ export class MemoryStore extends Disposable implements IMemoryStore {
     return result;
   }
 
-  async close(): Promise<void> {
-    const db = await this.dbPromise?.catch(() => undefined);
-    await db?.close();
+  closeSync(): void {
+    this.dbInstance?.closeSync();
+    this.dbInstance = undefined;
+    this.dbPromise = undefined;
+  }
+
+  close(): Promise<void> {
+    this.closeSync();
+    return Promise.resolve();
   }
 }
 
-async function readFile(path: string): Promise<string> {
+function readFile(path: string): Promise<string> {
   return Bun.file(path).text();
 }
 

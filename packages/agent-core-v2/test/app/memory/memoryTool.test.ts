@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { getLocale, setLocale } from '@moonshot-ai/kimi-i18n';
-import { LockFile } from '@moonshot-ai/minidb';
+import { LockFile } from '#/_base/utils/fileLock';
 
 import { legacyProjectIdFromCwd, projectIdFromCwd } from '#/app/memory/memoryPaths';
 import { MemoryRepo } from '#/app/memory/memoryRepo';

@@ -1,4 +1,4 @@
-import { MiniDb } from '@moonshot-ai/minidb';
+import { SqliteKv } from '#/_base/utils/sqliteKv';
 import { join } from 'pathe';
 
 import type { Atom, Concept, Cooccurrence, Edge, NoteRecord, Procedure } from './types';
@@ -19,7 +19,7 @@ export interface ProjectMemory {
 }
 
 export class AssociativeMemoryStore {
-  private db: MiniDb | undefined;
+  private db: SqliteKv | undefined;
   private readonly atoms = new Map<string, Atom>();
   private readonly concepts = new Map<string, Concept>();
   private readonly edges = new Map<string, Edge>();
@@ -35,12 +35,7 @@ export class AssociativeMemoryStore {
 
   static async open(scopeKey: string, storeRoot: string): Promise<AssociativeMemoryStore> {
     const store = new AssociativeMemoryStore(scopeKey, join(storeRoot, scopeKey));
-    store.db = await MiniDb.open({
-      dir: store.dir,
-      valueCodec: 'json',
-      valueMode: 'memory',
-      fsyncPolicy: 'everysec',
-    });
+    store.db = await SqliteKv.open(store.dir);
     store.load();
     return store;
   }
@@ -244,7 +239,7 @@ export class AssociativeMemoryStore {
     this.db = undefined;
   }
 
-  private requireDb(): MiniDb {
+  private requireDb(): SqliteKv {
     if (this.db === undefined) throw new Error('associative memory store is closed');
     return this.db;
   }

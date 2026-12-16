@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { mkdir, stat } from 'node:fs/promises';
 
-import { LockFile } from '@moonshot-ai/minidb';
+import { LockFile } from '#/_base/utils/fileLock';
 import { dirname, join, normalize } from 'pathe';
 
 import { LifecycleScope } from '#/app/scopes';

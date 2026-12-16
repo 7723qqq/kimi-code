@@ -1,4 +1,4 @@
-import { tokenize } from '@moonshot-ai/minidb';
+import { tokenize } from '#/_base/utils/tokenize';
 
 import type {
   Atom,
