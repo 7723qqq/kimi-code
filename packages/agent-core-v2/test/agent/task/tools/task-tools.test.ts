@@ -1569,6 +1569,7 @@ describe('WaitForTool (harness)', () => {
       expect(output).toContain(`task_id: ${taskId}`);
       expect(output).toContain('[finished]');
       expect(output).toContain('[output]\nDONE-OUTPUT');
+      await new Promise((resolve) => setTimeout(resolve, 0));
       expect(ctx.allEvents.some((event) => event.event === 'task.waitDelivered')).toBe(true);
 
       expect(loop.snapshot().hasPendingRequests).toBe(false);
