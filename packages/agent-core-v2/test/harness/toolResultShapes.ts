@@ -49,10 +49,10 @@ export function shapeTool(name: string, results: Readonly<Record<string, Executa
     parameters: { type: 'object', properties: { shape: { type: 'string' } }, required: ['shape'], additionalProperties: false },
     resolveExecution: ({ shape }) => ({
       approvalRule: name,
-      execute: async () => {
+      execute: () => {
         const result = results[shape];
-        if (result === undefined) throw new Error(`the ${shape} tool crashed`);
-        return result;
+        if (result === undefined) return Promise.reject(new Error(`the ${shape} tool crashed`));
+        return Promise.resolve(result);
       },
     }),
   };

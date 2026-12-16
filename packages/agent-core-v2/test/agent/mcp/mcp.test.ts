@@ -271,7 +271,7 @@ describe('AgentMcpService', () => {
       inspect: () => { throw new Error('unused'); },
       isAvailable: () => false,
       acquire: () => { throw new Error('unused'); },
-      acquireWhenReady: async () => { throw new Error('unused'); },
+      acquireWhenReady: () => Promise.reject(new Error('unused')),
       workspaceRoots: () => ({ workDir: '/tmp', additionalDirs: [] }),
     });
     wire = registerTestAgentWire(ix, 'mcp-test', {
