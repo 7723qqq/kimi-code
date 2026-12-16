@@ -41,6 +41,9 @@ import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProce
 import { type IHostTimerHandle } from '#/os/interface/hostTimers';
 import { IHostTimers } from '#/os/interface/hostTimers';
 import { type ISessionContext, makeSessionContext } from '#/session/sessionContext/sessionContext';
+import { BashParserService } from '#/app/bashParser/bashParserService';
+import type { IBashParserService } from '#/app/bashParser/bashParser';
+import { isConcurrencySafe } from '#/tool/toolContract';
 import { SessionStateService } from '#/session/state/sessionStateService';
 import { AgentWorkspaceContextService } from '#/session/workspaceContext/agentWorkspaceContextService';
 import {
@@ -855,6 +858,7 @@ function bashTool(
   toolPolicy: IAgentToolPolicyService = stubToolPolicy(),
   config: IConfigService = stubConfig(),
   flags?: IFlagService,
+  bashParser?: IBashParserService,
 ): BashTool {
   const processService: IHostProcessService = {
     _serviceBrand: undefined,
@@ -880,10 +884,75 @@ function bashTool(
     toolPolicy,
     config,
     flags,
+    bashParser,
   );
 }
 
 describe('BashTool', () => {
+  describe('concurrency safety', () => {
+    function classifiedSafety(
+      command: string,
+      env: IHostEnvironment = createTestEnv(),
+      parser: IBashParserService | undefined = new BashParserService(),
+    ): boolean {
+      const { runner } = createTestRunner(processWithOutput());
+      const tool = bashTool(
+        runner,
+        env,
+        createTestCtx(),
+        createFakeTaskService().service,
+        stubToolPolicy(),
+        stubConfig(),
+        undefined,
+        parser,
+      );
+      const execution = tool.resolveExecution({ command });
+      if (!('execute' in execution)) throw new Error('expected runnable execution');
+      return isConcurrencySafe(execution);
+    }
+
+    for (const command of [
+      'ls',
+      'ls -la src',
+      'cat package.json',
+      'sed -n "1,5p" package.json',
+      'git status',
+      'git diff --stat',
+      'ls && cat package.json',
+    ]) {
+      it(`marks AST-proven read-only command ${JSON.stringify(command)} as concurrency-safe`, () => {
+        expect(classifiedSafety(command)).toBe(true);
+      });
+    }
+
+    for (const command of [
+      'npm test',
+      'node script.js',
+      'echo hi > out.txt',
+      'cat a.txt > b.txt',
+      'rm -f a.txt',
+      'ls &',
+      'cat $(whoami)',
+      'git commit -m "wip"',
+    ]) {
+      it(`marks non-read-only command ${JSON.stringify(command)} as an exclusive barrier`, () => {
+        expect(classifiedSafety(command)).toBe(false);
+      });
+    }
+
+    it('falls back to exclusive when no bash parser is provided', () => {
+      const { runner } = createTestRunner(processWithOutput());
+      const execution = bashTool(runner).resolveExecution({ command: 'ls' });
+      if (!('execute' in execution)) throw new Error('expected runnable execution');
+      expect(isConcurrencySafe(execution)).toBe(false);
+    });
+
+    it('treats risky Windows UNC path arguments as exclusive on win32 only', () => {
+      expect(classifiedSafety('cat //server/share/a.txt', windowsBashEnv)).toBe(false);
+      expect(classifiedSafety('cat //server/share/a.txt', createTestEnv())).toBe(true);
+    });
+  });
+
   it('exposes current metadata and schema', () => {
     const { runner } = createTestRunner(processWithOutput());
     const tool = bashTool(runner);

@@ -89,6 +89,7 @@ export interface ExecutableToolContext {
 export interface RunnableToolExecution {
   readonly isError?: false | undefined;
   readonly accesses?: ToolAccesses | undefined;
+  readonly concurrencySafe?: boolean;
   readonly display?: ToolInputDisplay | undefined;
   readonly description?: string;
   readonly stopBatchAfterThis?: boolean | undefined;
@@ -261,6 +262,15 @@ export const ToolAccesses = {
     );
   },
 };
+
+export function isConcurrencySafe(
+  execution: Pick<RunnableToolExecution, 'accesses' | 'concurrencySafe'>,
+): boolean {
+  if (execution.concurrencySafe !== undefined) return execution.concurrencySafe;
+  return (execution.accesses ?? ToolAccesses.all()).every(
+    (access) => access.kind === 'file' && (access.operation === 'read' || access.operation === 'search'),
+  );
+}
 
 function resourceAccessesConflict(left: ToolResourceAccess, right: ToolResourceAccess): boolean {
   if (left.kind === 'all' || right.kind === 'all') return true;
