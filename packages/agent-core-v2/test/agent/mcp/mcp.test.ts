@@ -14,6 +14,8 @@ import { abortError } from '#/_base/utils/abort';
 import { renderToolResultForModel } from '#/agent/contextMemory/toolResultRender';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentMcpService, MCP_INITIAL_LOAD_WAIT_MS } from '#/agent/mcp/mcp';
+import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
+import { IImageLimitsService } from '#/agent/media/imageLimits';
 import { AgentMcpService } from '#/agent/mcp/mcpService';
 import { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
 import { SessionMediaStoreService } from '#/agent/media/sessionMediaStoreService';
@@ -27,6 +29,7 @@ import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryServi
 import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
 import { Event2 } from '#/app/event/event2';
 import { IEventBus } from '#/app/event/eventBus';
+import { IConfigService } from '#/app/config/config';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { type McpServerConfig } from '#/mcpCore/config-schema';
 import { McpConnectionManager, type McpServerEntry } from '#/mcpCore/connection-manager';
@@ -51,6 +54,8 @@ import {
   registerTestEventDispatcher,
 } from '../../wire/stubs';
 import { stubLoopWithHooks } from '../loop/stubs';
+import { stubConfigService } from '../../app/config/stubs';
+import { stubImageLimits } from '../media/stubs';
 import { stubToolResultTruncationService } from '../toolResultTruncation/stubs';
 import { waitForAssertion } from '#test/helpers/waitFor';
 
@@ -258,6 +263,17 @@ describe('AgentMcpService', () => {
     ix.stub(IAgentLoopService, stubLoopWithHooks());
     ix.set(IAgentStateService, new AgentStateService());
     ix.stub(IAgentProfileService, { getModelProviderType: () => undefined });
+    ix.stub(IConfigService, stubConfigService());
+    ix.stub(IImageLimitsService, stubImageLimits());
+    ix.stub(IAgentEnvironmentService, {
+      _serviceBrand: undefined,
+      onDidChange: () => toDisposable(() => {}),
+      inspect: () => { throw new Error('unused'); },
+      isAvailable: () => false,
+      acquire: () => { throw new Error('unused'); },
+      acquireWhenReady: async () => { throw new Error('unused'); },
+      workspaceRoots: () => ({ workDir: '/tmp', additionalDirs: [] }),
+    });
     wire = registerTestAgentWire(ix, 'mcp-test', {
       eventBus: ix.get(IEventBus),
       log: recordingWireLog(records, (record) => {
