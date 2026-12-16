@@ -121,6 +121,7 @@ interface ActiveTurn {
   steps: number;
   gatedSteps: number;
   readonly steeredPromptIds: Set<string>;
+  readonly consumedSteerIds: Set<string>;
   readonly stepIds: Map<number, string>;
   current: CoreStepState | undefined;
   interruptStep: number | undefined;
@@ -434,6 +435,7 @@ export class AgentTurnProjection {
       case 'prompt.notified': {
         const promptId = event.message.attributes?.promptId;
         if (this.active === undefined || promptId === undefined) return event;
+        if ((event.message.attributes as { origin?: { kind?: string } } | undefined)?.origin?.kind === 'task') return event;
         return { type: 'prompt.steered', promptIds: [promptId], messages: [event.message] };
       }
       case 'turn.started': {
@@ -557,6 +559,12 @@ export class AgentTurnProjection {
       case 'llm.requested': {
         const turn = this.active;
         if (turn === undefined) return;
+        for (const message of loop.state.messages) {
+          if (message.role !== 'user') continue;
+          const promptId = (message.attributes as { promptId?: string } | undefined)?.promptId;
+          if (promptId !== undefined) turn.consumedSteerIds.add(promptId);
+        }
+        if (turn.steerController.signal.aborted) turn.steerController = new AbortController();
         this.activeRequestId = undefined;
         if (turn.retry === undefined && turn.current !== undefined) return;
         const stepNumber = turn.current?.number ?? turn.gatedSteps;
@@ -623,6 +631,10 @@ export class AgentTurnProjection {
         return;
       }
       case 'llm.ended': {
+        const active = this.active;
+        if (active !== undefined && active.steerController.signal.aborted) {
+          active.steerController = new AbortController();
+        }
         const outcome = event.outcome;
         const errorRequestId = outcome.type === 'failed' ? apiRequestId(outcome.error) : undefined;
         this.activeRequestId = outcome.requestId ?? errorRequestId ?? this.activeRequestId;
@@ -788,8 +800,12 @@ export class AgentTurnProjection {
       }
       case 'prompt.notified':
       case 'prompt.steered': {
+        if (event.type === 'prompt.notified' && (event.message.attributes as { origin?: { kind?: string } } | undefined)?.origin?.kind === 'task') return;
         if (this.options.prompts.projectSteered(event, this.active?.turn)) {
           const turn = this.active;
+          const ids = event.type === 'prompt.steered' ? event.promptIds : [];
+          const consumed = ids.length > 0 && ids.every((id) => turn?.consumedSteerIds.has(id) === true);
+          if (consumed) return;
           const step = turn?.current;
           if (turn !== undefined && step !== undefined && step.pendingToolIds.size === 0) {
             this.emitStepInterrupted(turn.id, step.number, 'steered', undefined, step.uuid);
@@ -827,6 +843,7 @@ export class AgentTurnProjection {
       prompt,
       controller,
       steerController: new AbortController(),
+      consumedSteerIds: new Set(),
       turn,
       ready,
       result,
