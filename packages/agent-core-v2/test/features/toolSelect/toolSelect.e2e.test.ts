@@ -120,7 +120,6 @@ describe('progressive tool disclosure end-to-end', () => {
           return mcpReady;
         },
         connectionManager: new McpConnectionManager(),
-        isBaselineServer: () => true,
       }),
     );
     await ctx.open();
@@ -548,7 +547,6 @@ async function createCappedAgent(ready: Promise<void>, onWait: () => void): Prom
         return ready;
       },
       connectionManager: new McpConnectionManager(),
-      isBaselineServer: () => true,
     }),
   );
   agent.get(IAgentToolSelectService);
@@ -721,7 +719,6 @@ describe('deferred tool argument validation', () => {
           return Promise.resolve();
         },
         connectionManager: new McpConnectionManager(),
-        isBaselineServer: () => true,
       }),
     );
     agent.get(IAgentToolSelectService);
@@ -841,7 +838,6 @@ describe('MCP startup reconciliation on session restore', () => {
               return nextManager.waitForInitialLoad();
             },
             connectionManager: nextManager,
-            isBaselineServer: () => true,
           }),
         );
         resumed.get(IAgentToolSelectService);
@@ -898,7 +894,6 @@ describe('MCP startup reconciliation on session restore', () => {
               return nextManager.waitForInitialLoad();
             },
             connectionManager: nextManager,
-            isBaselineServer: () => true,
           }),
         );
         resumed.get(IAgentToolSelectService);

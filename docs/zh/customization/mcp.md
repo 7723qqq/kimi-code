@@ -30,9 +30,9 @@ MCP server 配置写在 `mcp.json` 中，分三层：
 
 被禁用的 server，以及被更高优先级同名条目覆盖的低优先级 server，都不会拉起子进程或建立连接。同一项目下的多个会话会共享底层 MCP 连接，直到最后一个仍在使用该连接的会话退出时才真正关闭。
 
-在 TUI 中运行 `/mcp-config` 可以交互式地新增、编辑或删除 server，无需手动编辑 JSON 文件。运行 `/mcp` 可查看当前所有 server 的连接状态。
-
-从配置中删除某个 server 不会打断进行中的会话：该 server 在 `/mcp` 中仍显示为 `removed`，其工具在这些会话中保持可见，但调用会失败并返回移除提示；新会话则完全不会注册这些工具。反过来，编辑 `mcp.json` 或安装 plugin 新增的 server 也不会注册到已打开的会话，只会加入之后创建的会话。
+- **局部覆盖**：项目级条目若未写 `command`、`url`、`transport` 等连接字段，只能设置 `enabled`、`deferred`、`enabledTools`、`disabledTools`，用于复用用户级同名 server 的连接配置并按项目调整；例如写入 `{ "enabled": false }` 可在当前项目禁用该 server。局部条目一旦带 `env`、`headers` 等凭证字段也会报错。
+- **连接共享**：被禁用或被高优先级同名条目覆盖的 server 不会启动进程或连接。同一项目下的多个会话共享底层 MCP 连接，最后一个使用该连接的会话退出时才关闭。
+- **运行时增删改**：在 `/mcp-config`、`/plugins` 中操作或安装新 plugin，以及默认开启文件监听时直接编辑 `mcp.json`，都会在当前会话自动生效。新增或启用的 server 立即连接，并通过工具变更提醒披露（支持动态加载的模型可经 `select_tools` 加载调用）；禁用或删除的 server 立即断开并注销其工具，`/mcp` 分别显示 `disabled` 或 `removed`，残留调用在到达 server 前被拦截。当前会话已冻结的顶层工具列表保持不变；不支持动态加载的模型只收到文字提醒，直接调用基线外的新工具仍需新开会话。关闭文件监听（`[watch] enabled = false` 或 `KIMI_CODE_WATCH=false`）时，外部直接改 `mcp.json` 仍需 `/reload`。
 
 当 Kimi Code 在不受信任的文件夹中发现项目级 MCP server 时，工作区信任提示会显示待启动的 MCP server 数量及其配置文件路径。提示提供 `信任并继续` 和 `退出` 两个选项；选择 `信任并继续` 会为该工作区启用项目级 MCP server。
 

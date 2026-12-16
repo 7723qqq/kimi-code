@@ -25,6 +25,8 @@ import {
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { systemReminderContent, wrapSystemReminder } from '#/features/reminder/systemReminder';
+import { ISessionMcpHandle } from '#/session/mcp/sessionMcpHandle';
+import { mcpToolRemovedMessage } from '#/agent/mcp/tools/mcp';
 import { sanitizeMcpNamePart } from '#/mcpCore/tool-naming';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { defineState } from '#/state/state';
@@ -101,6 +103,7 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
     @IAgentMcpService private readonly mcp: IAgentMcpService,
     @IConfigService private readonly configService: IConfigService,
     @IAgentReminderService private readonly reminder: IAgentReminderService,
+    @ISessionMcpHandle private readonly mcpHandle: ISessionMcpHandle,
   ) {
     super();
     this.states.contributeState(toolSelectKey);
@@ -1113,6 +1116,14 @@ ${next.description}`;
 
   private describeMissingTool(name: string): string | undefined {
     if (this.toolRegistry.resolve(name) !== undefined) return undefined;
+    if (
+      isMcpToolName(name) &&
+      this.mcpHandle.connectionManager.list().some(
+        (entry) => entry.status === 'removed' && name.startsWith(`mcp__${sanitizeMcpNamePart(entry.name)}__`),
+      )
+    ) {
+      return mcpToolRemovedMessage(name);
+    }
     if (!this.historicallyLoadedToolNames().has(name)) return undefined;
     if (isMcpToolName(name)) {
       return (

@@ -567,7 +567,6 @@ describe('AgentLifecycleService', () => {
         log: noopLog,
         oauthService: new McpOAuthService({ store: createMcpOAuthStore(atomicDocsStore) }),
       }),
-      isBaselineServer: () => true,
     } satisfies ISessionMcpHandle);
     stopAllOnExit = jest.fn(async () => []);
     suppressAllTerminalNotifications = jest.fn(async () => {});
@@ -1414,7 +1413,6 @@ describe('AgentLifecycleService', () => {
       _serviceBrand: undefined,
       ready,
       connectionManager: new McpConnectionManager({ log: noopLog }),
-      isBaselineServer: () => true,
     } satisfies ISessionMcpHandle);
 
     const svc = ix.get(IAgentLifecycleService);

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 
 import { kimiOpenAIProtocol } from '@moonshot-ai/core/llm/builtin/provider/kimi/protocol';
 import { produce } from 'immer';
@@ -72,6 +72,8 @@ import { type ExecutableTool, type ToolDisclosure, type ToolExecution } from '#/
 import { IWireService } from '#/wire/wire';
 import type { ToolDescription as Tool, ToolCall } from '#human/llm/message';
 
+import { ISessionMcpHandle } from '#/session/mcp/sessionMcpHandle';
+import { McpConnectionManager } from '#/mcpCore/connection-manager';
 import { registerLogServices } from '../../_base/log/stubs';
 import { stubConfigService } from '../../app/config/stubs';
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
@@ -486,6 +488,11 @@ function registerSharedServices(
     IAgentReminderService,
     createReminderHarness(loop as unknown as IAgentLoopService, contextMemory, eventBus),
   );
+  reg.defineInstance(ISessionMcpHandle, {
+    _serviceBrand: undefined,
+    ready: Promise.resolve(),
+    connectionManager: new McpConnectionManager(),
+  } satisfies ISessionMcpHandle);
   reg.define(IAgentToolRegistryService, AgentToolRegistryService);
   reg.define(IAgentToolSelectService, AgentToolSelectService);
   reg.define(IAgentToolSelectAnnouncementsService, AgentToolSelectAnnouncementsService);
@@ -2383,6 +2390,25 @@ describe('AgentToolSelectService missing tool wording', () => {
       `Tool "${MCP_GONE}" was loaded but its MCP server is currently disconnected. ` +
         'It may become available again when the server reconnects; do not retry immediately.',
     );
+  });
+
+  it('reports a removed MCP server as permanently removed instead of reconnecting', async () => {
+    const h = createExecutorHarness();
+    h.contextMemory.entries.push(schemaMessage(MCP_GONE));
+    const connectionManager = h.ix.get(ISessionMcpHandle).connectionManager;
+    const spy = spyOn(connectionManager, 'list').mockReturnValue([
+      { name: 'srv', status: 'removed' } as never,
+    ]);
+    try {
+      const results = await execute(h, toolCall('call-1', MCP_GONE));
+      expect(results[0]!.result.isError).toBe(true);
+      expect(results[0]!.result.output).toBe(
+        `MCP server for tool "${MCP_GONE}" has been removed ` +
+          '(plugin uninstalled or config deleted). Do not call this tool again.',
+      );
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('keeps the default message for a name that was never loaded', async () => {

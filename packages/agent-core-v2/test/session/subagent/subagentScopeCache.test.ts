@@ -600,7 +600,6 @@ describe('SessionSubagentScopeCacheService', () => {
         log: noopLog,
         oauthService: new McpOAuthService({ store: createMcpOAuthStore(atomicDocsStore) }),
       }),
-      isBaselineServer: () => true,
     } satisfies ISessionMcpHandle);
     ix.stub(IAgentTaskService, {
       _serviceBrand: undefined,

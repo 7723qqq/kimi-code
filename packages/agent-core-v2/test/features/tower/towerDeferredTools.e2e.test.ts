@@ -98,7 +98,6 @@ async function withTowerAgent(
         _serviceBrand: undefined,
         ready: Promise.resolve(),
         connectionManager: new McpConnectionManager(),
-        isBaselineServer: () => true,
       }),
       appService(
         IFlagService,

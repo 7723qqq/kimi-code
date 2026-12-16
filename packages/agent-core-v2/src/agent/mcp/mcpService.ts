@@ -206,7 +206,6 @@ export class AgentMcpService extends Service implements IAgentMcpService {
   }
 
   private handleMcpServerStatusChange(entry: McpServerEntry): void {
-    if (!this.mcpHandle.isBaselineServer(entry.name)) return;
     void this.dispatcher.dispatch(
       new McpServerStatus({
         agentId: this.scopeContext.agentId,
@@ -237,12 +236,8 @@ export class AgentMcpService extends Service implements IAgentMcpService {
     if (entry.status === 'pending') {
       return;
     }
-    if (entry.status === 'removed') {
-      this.resolveServerFailure(entry, 'removed');
-      return;
-    }
-    if (entry.status === 'disabled') {
-      this.resolveServerFailure(entry, 'disabled');
+    if (entry.status === 'removed' || entry.status === 'disabled') {
+      this.resolveServerFailure(entry, entry.status);
       const removed = this.unregisterMcpServer(entry.name);
       if (removed) {
         void this.dispatcher.dispatch(
