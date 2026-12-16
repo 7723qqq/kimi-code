@@ -21,6 +21,7 @@ import { shutdownTelemetry, track } from '@moonshot-ai/kimi-telemetry';
 import chalk from 'chalk';
 
 import { resolvePluginNodeRunner } from '#/cli/plugin-node-runner';
+import { signalExitCode } from '#/cli/run-prompt';
 import {
   CLI_CLIENT_KIND,
   CLI_SHUTDOWN_TIMEOUT_MS,
@@ -84,7 +85,7 @@ export interface ForegroundControls {
 }
 
 export interface ForegroundProcess {
-  once(signal: NodeJS.Signals, listener: () => void): unknown;
+  on(signal: NodeJS.Signals, listener: () => void): unknown;
   exit(code?: number): never | void;
 }
 
@@ -530,12 +531,15 @@ async function runServerInProcess(
 
   track('server_started', { daemon: false });
 
-  foregroundProcess.once('SIGINT', () => {
-    void shutdown('SIGINT');
-  });
-  foregroundProcess.once('SIGTERM', () => {
-    void shutdown('SIGTERM');
-  });
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
+    foregroundProcess.on(signal, () => {
+      if (stopping) {
+        foregroundProcess.exit(signalExitCode(signal));
+        return;
+      }
+      void shutdown(signal);
+    });
+  }
 
   running.logger.info({ address: running.address }, 'server ready');
 

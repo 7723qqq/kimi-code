@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, jest, spyOn } from 'bun:test';
 
+import { waitForAssertion } from '#test/helpers/waitFor';
 import { KimiTUI, type KimiTUIStartupInput, type TUIState } from '#/tui/kimi-tui';
 
 interface SignalDriver {
@@ -125,7 +126,7 @@ function captureHandlers(driver: SignalDriver): CapturedHandlers {
   const prependSpy = jest.spyOn(process, 'prependListener');
   (prependSpy as unknown as { mockImplementation: (fn: unknown) => unknown }).mockImplementation(
     (event: string | symbol, listener: (...args: unknown[]) => void): NodeJS.Process => {
-      if (event === 'SIGTERM' || event === 'SIGHUP') {
+      if (event === 'SIGTERM' || event === 'SIGINT' || event === 'SIGHUP' || event === 'SIGCONT') {
         signalHandlers.set(event, listener);
       }
       return process;
@@ -195,13 +196,15 @@ describe('KimiTUI signal handlers', () => {
     expect(exitSpy).toHaveBeenCalledWith(129);
   });
 
-  it('registers SIGTERM and SIGHUP on POSIX, only SIGTERM on Windows', () => {
+  it('registers SIGTERM, SIGINT, SIGHUP, and SIGCONT on POSIX, only SIGTERM and SIGINT on Windows', () => {
     // POSIX
     Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true });
     const posix = makeDriver();
     const posixCaptured = captureHandlers(posix.driver);
     expect(posixCaptured.signalHandlers.has('SIGTERM')).toBe(true);
+    expect(posixCaptured.signalHandlers.has('SIGINT')).toBe(true);
     expect(posixCaptured.signalHandlers.has('SIGHUP')).toBe(true);
+    expect(posixCaptured.signalHandlers.has('SIGCONT')).toBe(true);
     posixCaptured.restore();
     posix.driver.unregisterSignalHandlers();
 
@@ -210,9 +213,46 @@ describe('KimiTUI signal handlers', () => {
     const win = makeDriver();
     const winCaptured = captureHandlers(win.driver);
     expect(winCaptured.signalHandlers.has('SIGTERM')).toBe(true);
+    expect(winCaptured.signalHandlers.has('SIGINT')).toBe(true);
     expect(winCaptured.signalHandlers.has('SIGHUP')).toBe(false);
+    expect(winCaptured.signalHandlers.has('SIGCONT')).toBe(false);
     winCaptured.restore();
     win.driver.unregisterSignalHandlers();
+  });
+
+  it('SIGINT from outside the terminal routes through stop(130) and exits 130', async () => {
+    Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true });
+    const { driver, tui } = makeDriver();
+    const stopSpy = jest.spyOn(tui, 'stop').mockResolvedValue(undefined);
+    const captured = captureHandlers(driver);
+
+    captured.signalHandlers.get('SIGINT')?.();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(stopSpy).toHaveBeenCalledWith(130);
+    expect(exitSpy).toHaveBeenCalledWith(130);
+
+    stopSpy.mockRestore();
+    captured.restore();
+    driver.unregisterSignalHandlers();
+  });
+
+  it('leaves SIGINT to the external editor while it runs', () => {
+    Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true });
+    const { driver, tui } = makeDriver();
+    const stopSpy = jest.spyOn(tui, 'stop').mockResolvedValue(undefined);
+    driver.state.externalEditorRunning = true;
+    const captured = captureHandlers(driver);
+
+    captured.signalHandlers.get('SIGINT')?.();
+
+    expect(stopSpy).not.toHaveBeenCalled();
+    expect(exitSpy).not.toHaveBeenCalled();
+
+    stopSpy.mockRestore();
+    captured.restore();
+    driver.unregisterSignalHandlers();
   });
 
   it('SIGHUP handler calls emergencyTerminalExit (process.exit(129)) without going through stop()', () => {
@@ -282,6 +322,129 @@ describe('KimiTUI signal handlers', () => {
     stopSpy.mockRestore();
     captured.restore();
     driver.unregisterSignalHandlers();
+  });
+
+  describe('while stop() is still closing the harness', () => {
+    let finishClose: () => void;
+    let closeHarness: ReturnType<typeof jest.fn>;
+    let tui: KimiTUI;
+    let driver: SignalDriver;
+    const listenerCounts = () => ({
+      SIGTERM: process.listenerCount('SIGTERM'),
+      SIGINT: process.listenerCount('SIGINT'),
+      SIGHUP: process.listenerCount('SIGHUP'),
+    });
+    let before: ReturnType<typeof listenerCounts>;
+
+    beforeEach(() => {
+      Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true });
+      before = listenerCounts();
+      const closed = new Promise<void>((resolve) => {
+        finishClose = resolve;
+      });
+      closeHarness = jest.fn(() => closed);
+      const harness = { ...makeHarness(), close: closeHarness };
+      tui = new KimiTUI(harness as never, makeStartupInput());
+      driver = tui as unknown as SignalDriver;
+      jest.spyOn(driver.state.terminal, 'write').mockImplementation(() => {});
+      jest.spyOn(driver.state.terminal, 'drainInput').mockResolvedValue(undefined);
+      jest.spyOn(driver.state.ui, 'stop').mockImplementation(() => {});
+      jest.spyOn(driver.state.ui, 'requestRender').mockImplementation(() => {});
+      driver.registerSignalHandlers();
+    });
+
+    afterEach(() => {
+      finishClose();
+      driver.unregisterSignalHandlers();
+    });
+
+    const ownHandler = (signal: NodeJS.Signals) =>
+      process.listeners(signal)[0] as (signal: NodeJS.Signals) => void;
+
+    it('keeps its handlers so a SIGHUP exits 129 at once instead of taking the default action', async () => {
+      const stopping = tui.stop();
+      await waitForAssertion(() => {
+        expect(closeHarness).toHaveBeenCalledTimes(1);
+      });
+      expect(exitSpy).not.toHaveBeenCalled();
+
+      expect(listenerCounts()).toEqual({
+        SIGTERM: before.SIGTERM + 1,
+        SIGINT: before.SIGINT + 1,
+        SIGHUP: before.SIGHUP + 1,
+      });
+      ownHandler('SIGHUP')('SIGHUP');
+      expect(exitSpy).toHaveBeenCalledWith(129);
+
+      finishClose();
+      await stopping;
+      expect(listenerCounts()).toEqual(before);
+    });
+
+    it('exits 130 at once on a second SIGINT', async () => {
+      ownHandler('SIGINT')('SIGINT');
+      await waitForAssertion(() => {
+        expect(closeHarness).toHaveBeenCalledTimes(1);
+      });
+      expect(exitSpy).not.toHaveBeenCalled();
+
+      ownHandler('SIGINT')('SIGINT');
+      expect(exitSpy).toHaveBeenCalledTimes(1);
+      expect(exitSpy).toHaveBeenCalledWith(130);
+
+      finishClose();
+      await waitForAssertion(() => {
+        expect(exitSpy).toHaveBeenCalledTimes(2);
+      });
+    });
+
+    it('exits 143 at once on a second SIGTERM', async () => {
+      ownHandler('SIGTERM')('SIGTERM');
+      await waitForAssertion(() => {
+        expect(closeHarness).toHaveBeenCalledTimes(1);
+      });
+      expect(exitSpy).not.toHaveBeenCalled();
+
+      ownHandler('SIGTERM')('SIGTERM');
+      expect(exitSpy).toHaveBeenCalledTimes(1);
+      expect(exitSpy).toHaveBeenCalledWith(143);
+
+      finishClose();
+      await waitForAssertion(() => {
+        expect(exitSpy).toHaveBeenCalledTimes(2);
+      });
+    });
+
+    it('hands the signals back before a forced quit with Ctrl+C runs the exit hook', async () => {
+      const inputListeners: Array<(data: string) => unknown> = [];
+      jest.spyOn(driver.state.ui, 'addInputListener').mockImplementation((listener) => {
+        inputListeners.push(listener);
+        return () => {};
+      });
+      let countsAtExit: ReturnType<typeof listenerCounts> | undefined;
+      tui.onExit = jest.fn(async () => {
+        countsAtExit = listenerCounts();
+      });
+      const stopping = tui.stop();
+      await waitForAssertion(() => {
+        expect(closeHarness).toHaveBeenCalledTimes(1);
+      });
+
+      inputListeners.at(-1)?.('\u0003');
+
+      expect(tui.onExit).toHaveBeenCalledWith(130);
+      expect(countsAtExit).toEqual(before);
+      finishClose();
+      await stopping;
+    });
+
+    it('drops its handlers once stop() finishes', async () => {
+      const stopping = tui.stop();
+      finishClose();
+      await stopping;
+
+      expect(listenerCounts()).toEqual(before);
+    });
   });
 
   it('SIGTERM stops without asking about the Kimi worktree it runs in', async () => {

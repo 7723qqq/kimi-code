@@ -23,6 +23,8 @@ export interface FakeMcpServerOptions extends FakeMcpCatalog {
   readonly startLog?: string;
   readonly startDelayMs?: number;
   readonly ignoreSigterm?: boolean;
+  readonly sigtermLog?: string;
+  readonly outliveStdin?: boolean;
   readonly exitBeforeConnect?: FakeMcpExit;
   readonly exitAfterConnect?: FakeMcpExit & { readonly whenFile: string };
   readonly closeStdoutAfterConnect?: { readonly whenFile: string };

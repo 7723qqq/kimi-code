@@ -301,6 +301,34 @@ class HostProcess implements IHostProcess {
     }
   }
 
+  forceKillSync(): void {
+    if (this.pid <= 0 || this._exitCode !== null) return;
+    if (isWindows) {
+      try {
+        Bun.spawnSync({
+          cmd: ['taskkill', '/T', '/F', '/PID', String(this.pid)],
+          stdin: 'ignore',
+          stdout: 'ignore',
+          stderr: 'ignore',
+          windowsHide: true,
+          timeout: TASKKILL_TIMEOUT_MS,
+        });
+      } catch {
+        return;
+      }
+      return;
+    }
+    try {
+      process.kill(-this.pid, 'SIGKILL');
+    } catch {
+      try {
+        this._proc.kill('SIGKILL');
+      } catch {
+        return;
+      }
+    }
+  }
+
   isProcessGroupAlive(): boolean {
     if (this.pid <= 0) return false;
     if (isWindows) return this._exitCode === null;

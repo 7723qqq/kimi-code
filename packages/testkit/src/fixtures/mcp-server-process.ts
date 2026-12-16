@@ -18,7 +18,13 @@ if (spec.startLog !== undefined) {
   appendFileSync(spec.startLog, `${JSON.stringify(start)}\n`);
 }
 if (spec.startDelayMs !== undefined) await sleep(spec.startDelayMs);
-if (spec.ignoreSigterm === true) process.on('SIGTERM', () => {});
+if (spec.ignoreSigterm === true) {
+  process.on('SIGTERM', () => {
+    if (spec.sigtermLog !== undefined) appendFileSync(spec.sigtermLog, `${process.pid}
+`);
+  });
+}
+if (spec.outliveStdin === true) setInterval(() => Date.now(), LEFT_CHILD_LIFETIME_MS);
 const sigtermMarker = spec.sigtermMarker;
 if (sigtermMarker !== undefined) {
   const sigtermExitDelayMs = spec.sigtermExitDelayMs;

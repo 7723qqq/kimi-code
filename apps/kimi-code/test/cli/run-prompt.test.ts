@@ -69,7 +69,7 @@ describe('runPrompt', () => {
     const stdout = { write: mock(() => true) };
     const stderr = { write: mock(() => true) };
     const processMock = {
-      once: mock(),
+      on: mock(),
       off: mock(),
       exit: mock(),
     };
@@ -116,7 +116,7 @@ describe('installPromptTerminationCleanup', () => {
   function fakeProcess() {
     const listeners = new Map<NodeJS.Signals, () => Promise<void> | void>();
     return {
-      once: mock((signal: NodeJS.Signals, listener: () => Promise<void> | void) => {
+      on: mock((signal: NodeJS.Signals, listener: () => Promise<void> | void) => {
         listeners.set(signal, listener);
       }),
       off: mock((signal: NodeJS.Signals, listener: () => Promise<void> | void) => {
@@ -145,26 +145,31 @@ describe('installPromptTerminationCleanup', () => {
     expect(processMock.exit).toHaveBeenCalledWith(130);
   });
 
-  it('deduplicates concurrent signals into one cleanup and exit', async () => {
+  it('exits at once with the later signal code when a signal arrives during cleanup', async () => {
     const processMock = fakeProcess();
-    let releaseCleanup!: () => void;
+    let finishCleanup!: () => void;
     const cleanup = mock(
       () =>
         new Promise<void>((resolve) => {
-          releaseCleanup = resolve;
+          finishCleanup = resolve;
         }),
     );
-
     installPromptTerminationCleanup(processMock, cleanup);
 
-    const first = processMock.listener('SIGINT')?.();
-    const second = processMock.listener('SIGTERM')?.();
-    await Promise.resolve();
-    releaseCleanup();
-    await Promise.all([first, second]);
+    const first = processMock.listener('SIGTERM')?.();
+    expect(processMock.exit).not.toHaveBeenCalled();
 
-    expect(cleanup).toHaveBeenCalledTimes(1);
+    await processMock.listener('SIGINT')?.();
+    expect(processMock.exit).toHaveBeenCalledTimes(1);
     expect(processMock.exit).toHaveBeenCalledWith(130);
+    expect(cleanup).toHaveBeenCalledTimes(1);
+
+    await processMock.listener('SIGTERM')?.();
+    expect(processMock.exit).toHaveBeenLastCalledWith(143);
+
+    finishCleanup();
+    await first;
+    expect(cleanup).toHaveBeenCalledTimes(1);
   });
 
   it('removes the handlers when the returned disposer runs', () => {

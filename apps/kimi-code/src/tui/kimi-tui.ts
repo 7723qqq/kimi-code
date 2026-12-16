@@ -53,6 +53,7 @@ import {
   shouldPromptMsys2,
 } from '#/cli/msys2-prompt';
 import type { CLIOptions } from '#/cli/options';
+import { signalExitCode } from '#/cli/run-prompt';
 import { CLI_MSH_PLATFORM } from '#/constant/app';
 import { getLocale, t } from '#/i18n';
 import { MigrationScreenComponent, type MigrationScreenResult } from '#/migration/index';
@@ -1662,7 +1663,6 @@ export class KimiTUI {
     if (this.isShuttingDown) return;
     this.isShuttingDown = true;
     this.programResume.clearForExit();
-    this.unregisterSignalHandlers();
     this.aborted = true;
     // A Ctrl+C during shutdown means "don't wait for slow hooks": skip the
     // remaining graceful close and get out immediately. Captured at the UI
@@ -1758,6 +1758,7 @@ export class KimiTUI {
       } catch {
         // best effort terminal restore.
       }
+      this.unregisterSignalHandlers();
     }
     await this.invokeOnExitOnce(exitCode);
   }
@@ -1789,6 +1790,7 @@ export class KimiTUI {
     } catch {
       restoreTerminalModes();
     }
+    this.unregisterSignalHandlers();
     if (this.onExit) {
       void this.invokeOnExitOnce(130);
     } else if (!this.exitInvoked) {
@@ -1802,26 +1804,32 @@ export class KimiTUI {
   private registerSignalHandlers(): void {
     this.unregisterSignalHandlers();
 
-    const signals: NodeJS.Signals[] = ['SIGTERM'];
+    const signals: NodeJS.Signals[] = ['SIGTERM', 'SIGINT'];
     if (process.platform !== 'win32') {
       signals.push('SIGHUP');
     }
 
     for (const signal of signals) {
+      const exitCode = signalExitCode(signal);
       const handler = (): void => {
+        if (this.isShuttingDown) {
+          this.emergencyTerminalExit(exitCode);
+          return;
+        }
+        if (signal === 'SIGINT' && this.state.externalEditorRunning) return;
         this.programResume.preserveForSignal();
         if (signal === 'SIGHUP') {
-          this.emergencyTerminalExit();
+          this.emergencyTerminalExit(exitCode);
           return;
         }
         // Registering a SIGTERM listener disables Node's default exit(143),
         // so we must reinstate it after stop() or on failure.
-        this.stop(143).then(
+        this.stop(exitCode).then(
           () => {
-            process.exit(143);
+            process.exit(exitCode);
           },
           () => {
-            this.emergencyTerminalExit(143);
+            this.emergencyTerminalExit(exitCode);
           },
         );
       };

@@ -8,7 +8,7 @@
  * import.
  */
 
-import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, jest, mock, spyOn } from 'bun:test';
 import type { Mock } from 'bun:test';
 
 import * as sdkModule from '@moonshot-ai/kimi-code-sdk';
@@ -23,6 +23,7 @@ void mock.module('@moonshot-ai/acp-server', () => ({
 import { runAcpServer } from '@moonshot-ai/acp-server';
 
 import { registerAcpCommand } from '#/cli/sub/acp';
+import { PROMPT_CLEANUP_TIMEOUT_MS } from '#/constant/app';
 import { getDataDir } from '#/utils/paths';
 
 // `mock.module` swaps the implementation at runtime, but the imported binding
@@ -192,5 +193,99 @@ describe('kimi acp', () => {
       process.exitCode = undefined;
       mock.restore();
     }
+  });
+
+  describe('on a termination signal', () => {
+    const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
+    let before: Map<NodeJS.Signals, readonly unknown[]>;
+
+    beforeEach(() => {
+      before = new Map(signals.map((signal) => [signal, process.listeners(signal)]));
+    });
+
+    afterEach(() => {
+      process.exitCode = undefined;
+      for (const signal of signals) {
+        for (const listener of process.listeners(signal)) {
+          if (!(before.get(signal) ?? []).includes(listener)) process.removeListener(signal, listener);
+        }
+      }
+    });
+
+    function ownHandler(signal: NodeJS.Signals): (signal: NodeJS.Signals) => void {
+      const handler = process.listeners(signal).find((listener) => !before.get(signal)?.includes(listener));
+      expect(handler).toBeDefined();
+      return handler as (signal: NodeJS.Signals) => void;
+    }
+
+    function serveUntil(stop: 'abort' | 'never'): Promise<AbortSignal> {
+      return new Promise((started) => {
+        runAcpServerMock.mockImplementationOnce(async (opts) => {
+          const signal = opts?.signal;
+          if (signal === undefined) throw new Error('runAcpServer was started without an abort signal');
+          started(signal);
+          await new Promise<void>((resolve) => {
+            if (stop === 'abort') signal.addEventListener('abort', () => resolve(), { once: true });
+          });
+        });
+      });
+    }
+
+    for (const [signal, code] of [
+      ['SIGINT', 130],
+      ['SIGTERM', 143],
+      ['SIGHUP', 129],
+    ] as const) {
+      it(`closes the server on ${signal}, exits ${code}, and drops its handlers`, async () => {
+        const started = serveUntil('abort');
+        const program = new Command('kimi').exitOverride();
+        registerAcpCommand(program);
+        const parsing = program.parseAsync(['node', 'kimi', 'acp']);
+        const abortSignal = await started;
+
+        ownHandler(signal)(signal);
+        await parsing;
+
+        expect(abortSignal.aborted).toBe(true);
+        expect(exitSpy).not.toHaveBeenCalled();
+        expect((finalizeSpy.mock.calls[0]?.[2] as (() => number) | undefined)?.()).toBe(code);
+        expect(process.exitCode).toBe(code);
+        for (const each of signals) expect(process.listeners(each) as unknown[]).toEqual(before.get(each) as unknown[]);
+      });
+    }
+
+    it('exits at once on a second signal while the server is still closing', async () => {
+      const started = serveUntil('never');
+      const program = new Command('kimi').exitOverride();
+      registerAcpCommand(program);
+      void program.parseAsync(['node', 'kimi', 'acp']).catch(() => undefined);
+      await started;
+
+      ownHandler('SIGTERM')('SIGTERM');
+      expect(exitSpy).not.toHaveBeenCalled();
+
+      expect(() => ownHandler('SIGINT')('SIGINT')).toThrow(ExitCalled);
+      expect(exitSpy).toHaveBeenCalledWith(130);
+    });
+
+    it('exits once the server has had the headless cleanup budget to close', async () => {
+      jest.useFakeTimers();
+      try {
+        const started = serveUntil('never');
+        const program = new Command('kimi').exitOverride();
+        registerAcpCommand(program);
+        void program.parseAsync(['node', 'kimi', 'acp']).catch(() => undefined);
+        await started;
+
+        ownHandler('SIGTERM')('SIGTERM');
+        jest.advanceTimersByTime(PROMPT_CLEANUP_TIMEOUT_MS - 1);
+        expect(exitSpy).not.toHaveBeenCalled();
+
+        expect(() => jest.advanceTimersByTime(1)).toThrow(ExitCalled);
+        expect(exitSpy).toHaveBeenCalledWith(143);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
   });
 });

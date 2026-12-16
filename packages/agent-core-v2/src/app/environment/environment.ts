@@ -14,7 +14,7 @@ export interface IEnvironmentService
     EnvironmentResolver,
     Pick<
       EnvironmentRegistry,
-      'onDidChange' | 'snapshot' | 'current' | 'register' | 'drainSession'
+      'onDidChange' | 'snapshot' | 'current' | 'register' | 'drainSession' | 'killTrackedProcessesSync'
     > {
   readonly ready: Promise<void>;
   addProvider(factory: EnvironmentProviderFactory): Promise<{ dispose(): Promise<void> }>;

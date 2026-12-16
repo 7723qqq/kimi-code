@@ -26,11 +26,14 @@
 import type { Command } from 'commander';
 
 import { finalizeHeadlessRun } from '#/cli/headless-exit';
+import { signalExitCode } from '#/cli/run-prompt';
 import { detectNativeInstall } from '#/cli/update/source';
 import { getVersion } from '#/cli/version';
-import { KIMI_CODE_HOME_ENV } from '#/constant/app';
+import { KIMI_CODE_HOME_ENV, PROMPT_CLEANUP_TIMEOUT_MS } from '#/constant/app';
 import { t } from '#/i18n';
 import { getDataDir } from '#/utils/paths';
+
+const ACP_SHUTDOWN_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
 
 export function registerAcpCommand(parent: Command): void {
   parent
@@ -83,6 +86,19 @@ export function registerAcpCommand(parent: Command): void {
         detectNativeInstall().native || argv1 === undefined || argv1.length === 0
           ? process.execPath
           : argv1;
+      const shutdown = new AbortController();
+      let exitCode = 0;
+      const onSignal = (signal: NodeJS.Signals): void => {
+        const code = signalExitCode(signal);
+        if (shutdown.signal.aborted) process.exit(code);
+        exitCode = code;
+        process.exitCode = code;
+        shutdown.abort();
+        setTimeout(() => {
+          process.exit(code);
+        }, PROMPT_CLEANUP_TIMEOUT_MS).unref();
+      };
+      for (const signal of ACP_SHUTDOWN_SIGNALS) process.on(signal, onSignal);
       try {
         const { runAcpServer } = await import('@moonshot-ai/acp-server');
         await runAcpServer({
@@ -92,13 +108,16 @@ export function registerAcpCommand(parent: Command): void {
           ...(legacyCommand !== undefined && legacyCommand.length > 0
             ? { terminalAuthLegacyCommand: legacyCommand }
             : {}),
+          signal: shutdown.signal,
         });
-        await finalizeHeadlessRun(process, [process.stdout, process.stderr], () => 0);
+        await finalizeHeadlessRun(process, [process.stdout, process.stderr], () => exitCode);
       } catch (error) {
         process.stderr.write(
           t('tui.statusMessages.acpFatalError', { error: String(error) }) + '\n',
         );
         process.exit(1);
+      } finally {
+        for (const signal of ACP_SHUTDOWN_SIGNALS) process.off(signal, onSignal);
       }
     });
 }
