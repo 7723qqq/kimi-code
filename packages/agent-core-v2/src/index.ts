@@ -9,6 +9,7 @@ export * from '#/_base/di/instantiationService';
 export * from '#/_base/di/lifecycle';
 export * from '#/_base/di/scope';
 export * from './app/scopes';
+export * from './app/serviceRouter';
 export {
   HOSTS_SECTION,
   hostEntrySchema,

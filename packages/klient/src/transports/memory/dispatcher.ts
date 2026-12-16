@@ -21,12 +21,13 @@ import type { ServiceIdentifier } from '@moonshot-ai/agent-core-v2';
 import type { IAgentScopeHandle } from '@moonshot-ai/agent-core-v2';
 import { IAgentLoopService } from '@moonshot-ai/agent-core-v2';
 import { getLiveSessionById } from '@moonshot-ai/agent-core-v2';
-import { ISessionManager } from '@moonshot-ai/agent-core-v2';
 import type { FileMeta, GetResult, SaveOptions } from '@moonshot-ai/agent-core-v2';
-import { IAgentLifecycleService } from '@moonshot-ai/agent-core-v2';
+import { IEventService } from '@moonshot-ai/agent-core-v2';
 import { MAIN_AGENT_ID } from '@moonshot-ai/agent-core-v2';
-import { ensureMainAgent } from '@moonshot-ai/agent-core-v2';
-import { getOrRestoreAgent } from '@moonshot-ai/agent-core-v2';
+import { isServiceAvailableInScope } from '@moonshot-ai/agent-core-v2';
+import { resolveRouteScope } from '@moonshot-ai/agent-core-v2';
+import { resolveServiceRoute } from '@moonshot-ai/agent-core-v2';
+import type { ResolvedRouteScope } from '@moonshot-ai/agent-core-v2';
 import { agentContextOf } from '@moonshot-ai/agent-core-v2';
 import { ITelemetryService } from '@moonshot-ai/agent-core-v2';
 import type { PromptWithSkillsInput, SkillActivationInput } from '@moonshot-ai/agent-core-v2';
@@ -47,7 +48,6 @@ import { ErrorCodes } from '@moonshot-ai/agent-core-v2/errors';
 
 import type { CallOptions, EventSourceRef, IDisposable, ScopeRef } from '../../core/channel.js';
 import { RPCError } from '../../core/errors.js';
-import { IEventService, serviceTokens } from './serviceRegistry.js';
 
 /** Structural minimum of an engine `Scope` / `IScopeHandle`. */
 export interface ScopeLike {
@@ -311,13 +311,7 @@ function rethrowMcpManagementErrorAsRpc(error: unknown): never {
   throw error;
 }
 
-type ScopeKind = 'core' | 'workspace' | 'session' | 'agent';
-
-interface ResolvedScope {
-  readonly kind: ScopeKind;
-  readonly like: ScopeLike;
-  readonly sessionId?: string;
-}
+type ResolvedScope = ResolvedRouteScope;
 
 /** Structural view of the engine's `IFileService` used by the wire adaptation. */
 type FileServiceWireTarget = {
@@ -347,29 +341,18 @@ export function createMemoryDispatcher(
         'workspace scope is not supported by the memory transport',
       );
     }
-    if (scope.sessionId === undefined) return { kind: 'core', like: root };
-    const session =
-      root.accessor.get(ISessionManager).get(scope.sessionId) ??
-      getLiveSessionById(root.accessor, scope.sessionId);
-    if (session === undefined) {
+    const resolved = await resolveRouteScope(root, scope);
+    if (resolved !== undefined) return resolved;
+    if (
+      scope.sessionId !== undefined &&
+      getLiveSessionById(root.accessor, scope.sessionId) === undefined
+    ) {
       throw new RPCError(NOT_FOUND, `session not found: ${scope.sessionId}`);
     }
-    if (scope.agentId === undefined) {
-      return { kind: 'session', like: session, sessionId: scope.sessionId };
+    if (scope.agentId === MAIN_AGENT_ID) {
+      throw new RPCError(NOT_FOUND, 'main agent was not found');
     }
-    if (scope.agentId === 'main') {
-      const context = await ensureMainAgent(session);
-      const handle = session.accessor.get(IAgentLifecycleService).handleOf(context.agentId);
-      if (handle === undefined) {
-        throw new RPCError(NOT_FOUND, 'main agent was not found');
-      }
-      return { kind: 'agent', like: handle };
-    }
-    const agent = await getOrRestoreAgent(session, scope.agentId);
-    if (agent === undefined) {
-      throw new RPCError(NOT_FOUND, `agent not found: ${scope.agentId}`);
-    }
-    return { kind: 'agent', like: agent };
+    throw new RPCError(NOT_FOUND, `agent not found: ${scope.agentId}`);
   }
 
   function sessionInteractionView(
@@ -406,7 +389,7 @@ export function createMemoryDispatcher(
           `service not available in ${resolved.kind} scope: ${service}`,
         );
       }
-      return agentSkillServiceView(resolved.like as IAgentScopeHandle);
+      return agentSkillServiceView(resolved.handle as IAgentScopeHandle);
     }
     if (service === 'agentLoopService') {
       if (resolved.kind !== 'agent') {
@@ -415,13 +398,19 @@ export function createMemoryDispatcher(
           `service not available in ${resolved.kind} scope: ${service}`,
         );
       }
-      return agentLoopServiceView(resolved.like as IAgentScopeHandle);
+      return agentLoopServiceView(resolved.handle as IAgentScopeHandle);
     }
-    const token = serviceTokens[service];
-    if (token === undefined) {
+    const route = resolveServiceRoute(service);
+    if (route === undefined) {
       throw new RPCError(REQUEST_INVALID, `unknown service: ${service}`);
     }
-    return resolved.like.accessor.get(token) as Record<string, unknown>;
+    if (!isServiceAvailableInScope(route.scope, resolved.kind)) {
+      throw new RPCError(
+        REQUEST_INVALID,
+        `service not available in ${resolved.kind} scope: ${service}`,
+      );
+    }
+    return resolved.handle.accessor.get(route.id) as Record<string, unknown>;
   }
 
   /** Mirrors kap-server's WS `eventMap` per scope kind. */
@@ -431,7 +420,7 @@ export function createMemoryDispatcher(
     handler: (data: unknown) => void,
   ): IDisposable {
     if (resolved.kind === 'core' && name === 'events') {
-      const bus = resolved.like.accessor.get(IEventService);
+      const bus = resolved.handle.accessor.get(IEventService);
       return bus.subscribe((event) => {
         handler(cloneEvent(event));
       });
@@ -466,7 +455,7 @@ export function createMemoryDispatcher(
       };
     }
     if (resolved.kind === 'agent' && name === 'events') {
-      const bus = resolved.like.accessor.get(IEventBus);
+      const bus = resolved.handle.accessor.get(IEventBus);
       return bus.subscribe((event) => {
         handler(cloneEvent(event));
       });
@@ -543,7 +532,7 @@ export function createMemoryDispatcher(
       }
       const clonedArgs = clonePayloads ? args.map(wireClone) : args;
       const callArgs = AGENT_CONTEXT_SERVICES.has(service)
-        ? [agentContextOf(resolved.like as IAgentScopeHandle), ...clonedArgs]
+        ? [agentContextOf(resolved.handle as IAgentScopeHandle), ...clonedArgs]
         : clonedArgs;
       try {
         const result = await (member as (...a: unknown[]) => unknown).apply(instance, callArgs);
