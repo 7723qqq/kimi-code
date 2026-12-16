@@ -983,6 +983,7 @@ describe('AgentLifecycleService', () => {
         promise,
         trigger: 'manual',
         tokenCount: 100,
+        startedAt: Date.now(),
       },
     } as unknown as IAgentFullCompactionService);
     const svc = ix.get(IAgentLifecycleService);

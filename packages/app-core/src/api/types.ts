@@ -757,6 +757,7 @@ export type AppSessionRatingReport =
 export interface AppAgentState {
   status: 'idle' | 'running' | 'ended';
   compacting: boolean;
+  compactingStartedAt?: number;
   model?: string;
   thinking?: string;
   permissionMode?: 'manual' | 'yolo' | 'auto' | 'unrestricted';

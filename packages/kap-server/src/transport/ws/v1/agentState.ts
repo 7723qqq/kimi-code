@@ -51,9 +51,11 @@ export function readAgentState(handle: IAgentScopeHandle, running: boolean): Age
     hello_world_mode: optionalService(handle, IAgentHelloWorldService)?.isActive === true,
     tower_mode: optionalService(handle, IAgentTowerService)?.isActive === true,
   };
+  const compacting = optionalService(handle, IAgentFullCompactionService)?.compacting ?? null;
   return {
     status: running ? 'running' : 'idle',
-    compacting: Boolean(optionalService(handle, IAgentFullCompactionService)?.compacting),
+    compacting: compacting !== null,
+    ...(compacting === null ? {} : { compacting_started_at: new Date(compacting.startedAt).toISOString() }),
     ...settings,
     profile_revision: profileRevision(handle, JSON.stringify(settings)),
     plan_mode_available: isMain && toolPolicy?.isToolActive('ExitPlanMode') === true,

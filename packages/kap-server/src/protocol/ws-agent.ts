@@ -12,6 +12,7 @@ const agentFrameFields = {
 export const agentStateSchema = z.object({
   status: z.enum(['idle', 'running']),
   compacting: z.boolean(),
+  compacting_started_at: isoDateTimeSchema.optional(),
   model: z.string().optional(),
   missing_model: z.string().optional(),
   thinking: z.string().optional(),

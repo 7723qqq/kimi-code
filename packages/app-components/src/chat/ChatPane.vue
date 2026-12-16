@@ -7,7 +7,7 @@ import { canUndoTurn, undoChoicePayloadOf, undoTurnSnapshotOf } from '@moonshot-
 import { computed, inject, nextTick, onMounted, onUnmounted, provide, reactive, ref, watch, watchSyncEffect, type Component } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { ChatTurn, ApprovalBlock, OpenMediaRequest, ToolMedia, QueuedPromptView, TurnAttachment, UIQuestion } from '@moonshot-ai/app-core/client/types';
-import type { AppSessionRatingResponse, AppSessionWorktree } from '@moonshot-ai/app-core/api';
+import type { AppSessionRatingResponse, AppSessionWorktree, CompactionStatus } from '@moonshot-ai/app-core/api';
 import { collectTurnImages, formatProviderErrorMessage, turnAttachmentToMedia } from '@moonshot-ai/app-core/client';
 import ToolCall from './ToolCall.vue';
 import { BrowserToolContextKey } from './tool-calls/browserToolContext';
@@ -138,7 +138,7 @@ const props = withDefaults(
     turnActive?: boolean;
     working?: boolean;
     sessionLoading?: boolean;
-    compaction?: { status: 'running' } | null;
+    compaction?: CompactionStatus | null;
     hasMoreMessages?: boolean;
     loadingMore?: boolean;
     loadingMoreError?: boolean;
@@ -1784,7 +1784,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
           :idle="!showWorking && !isCompacting"
           :static-label="isCompacting"
         >
-          <ActivityNotice v-if="isCompacting" />
+          <ActivityNotice v-if="isCompacting" :started-at="compaction?.startedAt" />
           <span v-else-if="showWorking && isRetrying" class="sending-retry-reason">{{ retryReason }}</span>
         </WorkingIndicator>
       </Tooltip>

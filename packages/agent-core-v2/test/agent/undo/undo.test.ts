@@ -294,6 +294,7 @@ describe('AgentConversationUndoService', () => {
         promise: new Promise<never>(() => {}),
         trigger: 'manual',
         tokenCount: 2,
+        startedAt: Date.now(),
       }),
     });
 

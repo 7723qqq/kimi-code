@@ -6299,6 +6299,7 @@ ws client message unsubscribe.type: const "unsubscribe"
 ws client message unsubscribe: object
 ws server message agent.agent_id: string minLength=1
 ws server message agent.compacting: boolean
+ws server message agent.compacting_started_at: string optional
 ws server message agent.event_created_at: string
 ws server message agent.goal_mode_available: boolean
 ws server message agent.hello_world_mode: boolean optional

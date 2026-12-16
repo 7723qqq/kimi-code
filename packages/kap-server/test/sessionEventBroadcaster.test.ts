@@ -994,7 +994,7 @@ describe('SessionEventBroadcaster', () => {
       'compaction.started',
       'compaction.cancelled',
     ]) {
-      compacting = type === 'compaction.started' ? {} : null;
+      compacting = type === 'compaction.started' ? { startedAt: 123 } : null;
       main.bus.emit(agentEvent(type));
       await settle();
       expect(stateFramesOf(view).findLast((frame) => frame.type === 'agent')).toMatchObject({
