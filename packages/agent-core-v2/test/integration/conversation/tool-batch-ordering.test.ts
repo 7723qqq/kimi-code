@@ -9,13 +9,6 @@ import { HostEnvironmentService } from '#/os/backends/host/hostEnvironmentServic
 
 import { appService, homeDirServices, openTestAgent, permissionModeServices, type TestAgentContext } from '../../harness';
 
-interface FakeUpload {
-  readonly id: string;
-  readonly filename: string;
-  readonly fileContentType: string;
-  readonly state: string;
-}
-
 interface ModelRequest {
   texts(role: string): readonly string[];
   readonly rawBody: string;

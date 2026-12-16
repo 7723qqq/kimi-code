@@ -26,22 +26,21 @@ test('closes only after the session index mirror has finished its last writes in
   const gate = new Promise<void>((resolve) => {
     release = resolve;
   });
-  let waiting = false;
+  let drainCalls = 0;
   let lastWritesDone = false;
   const spy = spyOn(mirror, 'drain').mockImplementation(async () => {
-    if (!waiting) {
-      waiting = true;
-      await gate;
-    }
+    drainCalls += 1;
+    await gate;
     await originalDrain();
     lastWritesDone = true;
   });
   let closed = false;
-  const closing = ctx.dispose().then(() => {
+  const closing = (async () => {
+    await ctx.dispose();
     closed = true;
-  });
+  })();
   await new Promise((resolve) => setTimeout(resolve, 10));
-  expect(waiting).toBe(true);
+  expect(drainCalls).toBe(1);
   expect(closed).toBe(false);
   expect(lastWritesDone).toBe(false);
   release();

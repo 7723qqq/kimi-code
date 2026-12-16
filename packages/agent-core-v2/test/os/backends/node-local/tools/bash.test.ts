@@ -1,5 +1,8 @@
 import { describe, expect, it, mock } from 'bun:test';
 import { PassThrough, Readable, type Writable } from 'node:stream';
+import { BashParserService } from '#/app/bashParser/bashParserService';
+import type { IBashParserService } from '#/app/bashParser/bashParser';
+import { isConcurrencySafe } from '#/tool/toolContract';
 
 const __envBackup = new Map<string, string | undefined>();
 function setEnvValue(name: string, value: string): void {
@@ -41,9 +44,6 @@ import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProce
 import { type IHostTimerHandle } from '#/os/interface/hostTimers';
 import { IHostTimers } from '#/os/interface/hostTimers';
 import { type ISessionContext, makeSessionContext } from '#/session/sessionContext/sessionContext';
-import { BashParserService } from '#/app/bashParser/bashParserService';
-import type { IBashParserService } from '#/app/bashParser/bashParser';
-import { isConcurrencySafe } from '#/tool/toolContract';
 import { SessionStateService } from '#/session/state/sessionStateService';
 import { AgentWorkspaceContextService } from '#/session/workspaceContext/agentWorkspaceContextService';
 import {
@@ -53,6 +53,7 @@ import {
 import type {
   ExecutableToolContext,
   ExecutableToolResult,
+  RunnableToolExecution,
   ToolExecution,
 } from '#/tool/toolContract';
 import { waitForAssertion } from '#test/helpers/waitFor';
@@ -888,6 +889,12 @@ function bashTool(
   );
 }
 
+function runnableExecution(tool: BashTool, args: BashInput): RunnableToolExecution {
+  const execution = tool.resolveExecution(args);
+  if (!('execute' in execution)) throw new Error('expected runnable execution');
+  return execution;
+}
+
 describe('BashTool', () => {
   describe('concurrency safety', () => {
     function classifiedSafety(
@@ -942,9 +949,7 @@ describe('BashTool', () => {
 
     it('falls back to exclusive when no bash parser is provided', () => {
       const { runner } = createTestRunner(processWithOutput());
-      const execution = bashTool(runner).resolveExecution({ command: 'ls' });
-      if (!('execute' in execution)) throw new Error('expected runnable execution');
-      expect(isConcurrencySafe(execution)).toBe(false);
+      expect(isConcurrencySafe(runnableExecution(bashTool(runner), { command: 'ls' }))).toBe(false);
     });
 
     it('treats risky Windows UNC path arguments as exclusive on win32 only', () => {

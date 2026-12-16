@@ -23,7 +23,6 @@ import { makeAgentScopeContext, IAgentScopeContext } from '#/agent/scopeContext/
 import type { IAgentTaskService } from '#/agent/task/task';
 import { IAgentToolExecutorService, type AgentToolExecutionHandler } from '#/agent/toolExecutor/toolExecutor';
 import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
-import type { ToolDidExecuteContext, WillExecuteToolEvent } from '#/agent/toolExecutor/toolHooks';
 import { stubTaskOutputService } from './stubs';
 import {
   ToolCallStarted,
@@ -1447,32 +1446,103 @@ describe('AgentToolExecutorService', () => {
   });
 });
 
-describe('same-batch tool ordering', () => {
-  function gatedTool(
-    name: string,
-    options: {
-      readonly accesses: ToolAccesses;
-      readonly concurrencySafe?: boolean;
-      readonly prepare?: () => Promise<unknown>;
-      readonly run?: (ctx: ExecutableToolContext) => Promise<ExecutableToolResult>;
-    },
-  ): ExecutableTool<Record<string, unknown>> {
-    return {
-      name,
-      description: name,
-      parameters: { type: 'object', additionalProperties: true },
-      async resolveExecution() {
-        await options.prepare?.();
-        return {
-          approvalRule: name,
-          accesses: options.accesses,
-          concurrencySafe: options.concurrencySafe,
-          execute: (ctx) => options.run?.(ctx) ?? Promise.resolve({ output: name }),
-        };
-      },
-    };
-  }
+interface GatedToolOptions {
+  readonly accesses: ToolAccesses;
+  readonly concurrencySafe?: boolean;
+  readonly prepare?: () => Promise<unknown>;
+  readonly run?: (ctx: ExecutableToolContext) => ExecutableToolResult | Promise<ExecutableToolResult>;
+}
 
+function gatedTool(name: string, options: GatedToolOptions): ExecutableTool<Record<string, unknown>> {
+  return {
+    name,
+    description: name,
+    parameters: { type: 'object', additionalProperties: true },
+    async resolveExecution() {
+      await options.prepare?.();
+      return {
+        approvalRule: name,
+        accesses: options.accesses,
+        concurrencySafe: options.concurrencySafe,
+        execute: (ctx) => Promise.resolve(options.run?.(ctx) ?? { output: name }),
+      };
+    },
+  };
+}
+
+function resolveOnCall<T extends { readonly call: { readonly name: string } }>(
+  name: string,
+  action: () => void,
+): (context: T) => void {
+  return (context) => {
+    if (context.call.name === name) action();
+  };
+}
+
+function waitOnCall(
+  name: string,
+  entered: { resolve(): void },
+  gate: Promise<unknown>,
+): (context: { readonly call: { readonly name: string } }) => Promise<void> {
+  return async (context) => {
+    if (context.call.name !== name) return;
+    entered.resolve();
+    await gate;
+  };
+}
+
+function failAfterGate(
+  name: string,
+  entered: { resolve(): void },
+  gate: Promise<unknown>,
+  message: string,
+): (context: { readonly call: { readonly name: string } }) => Promise<void> {
+  return async (context) => {
+    if (context.call.name !== name) return;
+    entered.resolve();
+    await gate;
+    throw new Error(message);
+  };
+}
+
+function vetoOnCall(
+  name: string,
+  reason: string,
+): (context: { readonly call: { readonly name: string } }) => { readonly reject: string } | undefined {
+  return (context) => (context.call.name === name ? { reject: reason } : undefined);
+}
+
+function gateOnCall<Decision>(
+  name: string,
+  gate: Promise<Decision>,
+): (context: { readonly call: { readonly name: string } }) => Promise<Decision> | undefined {
+  return (context) => (context.call.name === name ? gate : undefined);
+}
+
+function incrementTo(
+  count: { value: number },
+  target: number,
+  reached: { resolve(): void },
+): void {
+  count.value += 1;
+  if (count.value === target) reached.resolve();
+}
+
+function resolveWhenOtherCount(
+  entries: readonly string[],
+  excluded: string,
+  target: number,
+  reached: { resolve(): void },
+): void {
+  const count = entries.filter((entry) => entry !== excluded).length;
+  if (count >= target) reached.resolve();
+}
+
+function originLabel(ctx: ExecutableToolContext): string {
+  return ctx.origin === 'shellCommand' ? 'shell' : `step-${String(ctx.turnId)}`;
+}
+
+describe('same-batch tool ordering', () => {
   function runBatch<T extends ReadonlyArray<readonly [string, string]>>(
     ...calls: T
   ): { [K in keyof T]: AgentToolExecutionHandler } {
@@ -1492,22 +1562,22 @@ describe('same-batch tool ordering', () => {
     registry.register(gatedTool('writer', {
       accesses: ToolAccesses.writeFile('/repo/a.ts'),
       prepare: () => writeGate.promise,
-      run: async () => {
+      run: () => {
         order.push('write');
         return { output: 'written' };
       },
     }));
     registry.register(gatedTool('exclusive', {
       accesses: ToolAccesses.all(),
-      run: async () => {
+      run: () => {
         order.push('exclusive');
         return { output: 'ran' };
       },
     }));
     executor.registerHook({
-      beforeExecute: (context) => {
-        if (context.call.name === 'exclusive') exclusiveReady.resolve();
-      },
+      beforeExecute: resolveOnCall('exclusive', () => {
+        exclusiveReady.resolve();
+      }),
     });
 
     const [writer, exclusive] = runBatch(['call_write', 'writer'], ['call_exclusive', 'exclusive']);
@@ -1528,21 +1598,21 @@ describe('same-batch tool ordering', () => {
     registry.register(gatedTool('edit-first', {
       accesses: ToolAccesses.readWriteFile('/repo/a.ts'),
       prepare: () => firstGate.promise,
-      run: async () => {
+      run: () => {
         order.push('edit-first');
         return { output: 'first' };
       },
     }));
     registry.register(gatedTool('edit-second', {
       accesses: ToolAccesses.readWriteFile('/repo/a.ts'),
-      run: async () => {
+      run: () => {
         order.push('edit-second');
         return { output: 'second' };
       },
     }));
     registry.register(gatedTool('reader', {
       accesses: ToolAccesses.readFile('/repo/a.ts'),
-      run: async () => {
+      run: () => {
         order.push('read');
         return { output: 'read' };
       },
@@ -1562,27 +1632,23 @@ describe('same-batch tool ordering', () => {
     const order: string[] = [];
     registry.register(gatedTool('needs-approval', {
       accesses: ToolAccesses.writeFile('/repo/a.ts'),
-      run: async () => {
+      run: () => {
         order.push('approved');
         return { output: 'approved' };
       },
     }));
     registry.register(gatedTool('later-reader', {
       accesses: ToolAccesses.readFile('/repo/b.ts'),
-      run: async () => {
+      run: () => {
         order.push('later');
         return { output: 'later' };
       },
     }));
     executor.registerHook({
-      permitting: async (context) => {
-        if (context.call.name !== 'needs-approval') return;
-        approvalEntered.resolve();
-        await approvalGate.promise;
-      },
-      beforeExecute: (context) => {
-        if (context.call.name === 'later-reader') laterReady.resolve();
-      },
+      permitting: waitOnCall('needs-approval', approvalEntered, approvalGate.promise),
+      beforeExecute: resolveOnCall('later-reader', () => {
+        laterReady.resolve();
+      }),
     });
 
     const [first, later] = runBatch(['c1', 'needs-approval'], ['c2', 'later-reader']);
@@ -1605,17 +1671,17 @@ describe('same-batch tool ordering', () => {
     registry.register(gatedTool('vetoed', { accesses: ToolAccesses.all() }));
     registry.register(gatedTool('exclusive', {
       accesses: ToolAccesses.all(),
-      run: async () => {
+      run: () => {
         order.push('exclusive');
         return { output: 'ran' };
       },
     }));
     executor.registerHook({
-      starting: (context) => context.call.name === 'vetoed' ? { reject: 'vetoed by hook' } : undefined,
-      permitting: (context) => context.call.name === 'needs-approval' ? approvalGate.promise : undefined,
-      beforeExecute: (context) => {
-        if (context.call.name === 'exclusive') laterReady.resolve();
-      },
+      starting: vetoOnCall('vetoed', 'vetoed by hook'),
+      permitting: gateOnCall('needs-approval', approvalGate.promise),
+      beforeExecute: resolveOnCall('exclusive', () => {
+        laterReady.resolve();
+      }),
     });
 
     const [denied, vetoed, exclusive] = runBatch(
@@ -1629,9 +1695,9 @@ describe('same-batch tool ordering', () => {
 
     approvalGate.resolve({ reject: 'denied by user' });
     const results = await Promise.all([denied.wait(), vetoed.wait(), exclusive.wait()]);
-    expect(results[0]!.outcome.type).toBe('failed');
-    expect(results[1]!.outcome.type).toBe('failed');
-    expect(results[2]!.outcome.type).toBe('success');
+    expect(results[0].outcome.type).toBe('failed');
+    expect(results[1].outcome.type).toBe('failed');
+    expect(results[2].outcome.type).toBe('success');
     expect(order).toEqual(['exclusive']);
     executor.release(denied.taskId);
     executor.release(vetoed.taskId);
@@ -1646,21 +1712,16 @@ describe('same-batch tool ordering', () => {
     registry.register(gatedTool('throwing', { accesses: ToolAccesses.writeFile('/repo/a.ts') }));
     registry.register(gatedTool('exclusive', {
       accesses: ToolAccesses.all(),
-      run: async () => {
+      run: () => {
         order.push('exclusive');
         return { output: 'ran' };
       },
     }));
     executor.registerHook({
-      starting: async (context) => {
-        if (context.call.name !== 'throwing') return;
-        startingEntered.resolve();
-        await startingGate.promise;
-        throw new Error('starting boom');
-      },
-      beforeExecute: (context) => {
-        if (context.call.name === 'exclusive') laterReady.resolve();
-      },
+      starting: failAfterGate('throwing', startingEntered, startingGate.promise, 'starting boom'),
+      beforeExecute: resolveOnCall('exclusive', () => {
+        laterReady.resolve();
+      }),
     });
 
     const [throwing, exclusive] = runBatch(['c1', 'throwing'], ['c2', 'exclusive']);
@@ -1669,7 +1730,11 @@ describe('same-batch tool ordering', () => {
     expect(order).toEqual([]);
 
     startingGate.resolve();
-    await expect(throwing).rejects.toThrow('starting boom');
+    const rejection = await throwing.then(
+      () => 'resolved',
+      (error: unknown) => error,
+    );
+    expect(rejection).toMatchObject({ message: 'starting boom' });
     expect((await exclusive.wait()).outcome.type).toBe('success');
     expect(order).toEqual(['exclusive']);
     executor.release(throwing.taskId);
@@ -1682,9 +1747,7 @@ describe('same-batch tool ordering', () => {
     const order: string[] = [];
     registry.register(gatedTool('failing-prepare', {
       accesses: ToolAccesses.writeFile('/repo/a.ts'),
-      prepare: async () => {
-        throw new Error('prepare boom');
-      },
+      prepare: () => Promise.reject(new Error('prepare boom')),
     }));
     registry.register(gatedTool('aborted-prepare', {
       accesses: ToolAccesses.writeFile('/repo/a.ts'),
@@ -1695,7 +1758,7 @@ describe('same-batch tool ordering', () => {
     }));
     registry.register(gatedTool('exclusive', {
       accesses: ToolAccesses.all(),
-      run: async () => {
+      run: () => {
         order.push('exclusive');
         return { output: 'ran' };
       },
@@ -1713,9 +1776,9 @@ describe('same-batch tool ordering', () => {
     const stopping = aborted.stop('cancel');
     prepareGate.resolve();
     const results = await Promise.all([failing.wait(), stopping, exclusive.wait()]);
-    expect(results[0]!.outcome.type).toBe('failed');
-    expect(results[1]!.outcome.type).toBe('aborted');
-    expect(results[2]!.outcome.type).toBe('success');
+    expect(results[0].outcome.type).toBe('failed');
+    expect(results[1].outcome.type).toBe('aborted');
+    expect(results[2].outcome.type).toBe('success');
     expect(order).toEqual(['exclusive']);
     executor.release(failing.taskId);
     executor.release(aborted.taskId);
@@ -1730,7 +1793,7 @@ describe('same-batch tool ordering', () => {
     const secondStarted = deferred();
     const readsStarted = deferred();
     const order: string[] = [];
-    let activeReads = 0;
+    const activeReads = { value: 0 };
     registry.register(gatedTool('writer-a', {
       accesses: ToolAccesses.writeFile('/repo/a.ts'),
       prepare: () => firstPrepareGate.promise,
@@ -1752,10 +1815,9 @@ describe('same-batch tool ordering', () => {
     }));
     const reader = (name: string) => gatedTool(name, {
       accesses: ToolAccesses.readFile('/repo/c.ts'),
-      run: async () => {
-        activeReads += 1;
+      run: () => {
+        incrementTo(activeReads, 2, readsStarted);
         order.push(name);
-        if (activeReads === 2) readsStarted.resolve();
         return { output: name };
       },
     });
@@ -1790,7 +1852,7 @@ describe('same-batch tool ordering', () => {
     const barrierStarted = deferred();
     const safeStarted = deferred();
     const order: string[] = [];
-    let activeSafe = 0;
+    const activeSafe = { value: 0 };
     registry.register(gatedTool('barrier', {
       accesses: ToolAccesses.all(),
       run: async () => {
@@ -1803,10 +1865,9 @@ describe('same-batch tool ordering', () => {
     const readOnlyCommand = (name: string) => gatedTool(name, {
       accesses: ToolAccesses.all(),
       concurrencySafe: true,
-      run: async () => {
-        activeSafe += 1;
+      run: () => {
+        incrementTo(activeSafe, 2, safeStarted);
         order.push(name);
-        if (activeSafe === 2) safeStarted.resolve();
         return { output: name };
       },
     });
@@ -1836,16 +1897,16 @@ describe('same-batch tool ordering', () => {
     registry.register(gatedTool('blocked', {
       accesses: ToolAccesses.writeFile('/repo/a.ts'),
       prepare: () => gate.promise,
-      run: async () => {
+      run: () => {
         order.push('blocked');
         return { output: 'blocked' };
       },
     }));
     registry.register(gatedTool('exclusive', {
       accesses: ToolAccesses.all(),
-      run: async (ctx) => {
-        order.push(ctx.origin === 'shellCommand' ? 'shell' : `step-${String(ctx.turnId)}`);
-        if (order.filter((item) => item !== 'blocked').length === 2) independentStarted.resolve();
+      run: (ctx) => {
+        order.push(originLabel(ctx));
+        resolveWhenOtherCount(order, 'blocked', 2, independentStarted);
         return { output: 'ran' };
       },
     }));

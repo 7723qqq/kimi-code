@@ -206,7 +206,9 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
         if (context.signal.aborted) {
           this.settleTicket(context.taskId, context.signal.reason);
         } else {
-          ticket.abortListener = () => this.settleTicket(context.taskId, context.signal.reason);
+          ticket.abortListener = () => {
+            this.settleTicket(context.taskId, context.signal.reason);
+          };
           context.signal.addEventListener('abort', ticket.abortListener, { once: true });
           this.drainBatch(ticket.batch);
         }
@@ -524,7 +526,8 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
 
   private drainBatch(batch: SchedulerBatch): void {
     while (batch.tickets.length > 0) {
-      const ticket = batch.tickets[0]!;
+      const ticket = batch.tickets[0];
+      if (ticket === undefined) break;
       if (!ticket.done && !ticket.ready) return;
       batch.tickets.shift();
       if (ticket.done) continue;
@@ -532,10 +535,14 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
         ticket.signal.removeEventListener('abort', ticket.abortListener);
         ticket.abortListener = undefined;
       }
-      void batch.scheduler.lease(ticket.concurrencySafe, ticket.signal).then(
-        (release) => ticket.leased.resolve(release),
-        (error: unknown) => ticket.leased.reject(error instanceof Error ? error : new Error(toErrorMessage(error))),
-      );
+      void (async () => {
+        try {
+          const release = await batch.scheduler.lease(ticket.concurrencySafe, ticket.signal);
+          ticket.leased.resolve(release);
+        } catch (error: unknown) {
+          ticket.leased.reject(error instanceof Error ? error : new Error(toErrorMessage(error)));
+        }
+      })();
     }
   }
 
@@ -591,7 +598,7 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
       batch.handlers += 1;
       this.batchByTask.set(handler.taskId, key);
       const leased = createControlledPromise<() => void>();
-      void leased.catch(() => undefined);
+      void leased.catch(() => null);
       const ticket: LeaseTicket = { taskId: handler.taskId, batch, leased, concurrencySafe: false, ready: false, done: false };
       batch.tickets.push(ticket);
       this.tickets.set(handler.taskId, ticket);
