@@ -28,7 +28,6 @@ import { goalStore, setGoalHooks } from '../src/stores/goal';
 import { tasksStore } from '../src/stores/tasks';
 import { setApprovalsHooks } from '../src/stores/approvals';
 import { configStore } from '../src/stores/config';
-import { filesStore } from '../src/stores/files';
 import { warningsStore } from '../src/stores/warnings';
 import { workspacesStore } from '../src/stores/workspaces';
 import type { ExtendedState } from '../src/client/types';
@@ -36,6 +35,9 @@ import type { PersistSessionProfilePatch } from '../src/client/useModelProviderS
 import { createWorkspaceRig, type WorkspaceRig, type WorkspaceRigDeps } from '../src/testing/workspaceRig';
 import { useConfirmDialog } from '../src/composables/useConfirmDialog';
 import { useWorkspaceActions } from '../src/composables/useWorkspaceActions';
+import { useWorkspaceFiles } from '../src/composables/useWorkspaceFiles';
+
+const { resetFilesSearch, searchFiles } = useWorkspaceFiles();
 const apiMock = {
   abortPrompt: vi.fn(),
   cancelSession: vi.fn(),
@@ -152,12 +154,12 @@ function resetWorkspacesStore(): void {
   store.sessionsInitialCountByWorkspace = {};
   sessionsStore().setSessions([]);
   sessionsStore().setActiveSessionId(undefined);
-  sessionsStore().unpinSessions([...sessionsStore().pinnedSessionIds]);
+  sessionsStore().setPinnedSessionIds([]);
   sessionListStore().resetSessionList();
   modeStore().resetMode();
   goalStore().resetGoals();
   configStore().resetConfig();
-  filesStore().resetFilesSearch();
+  resetFilesSearch();
   tasksStore().resetTasks();
 }
 
@@ -4539,7 +4541,7 @@ describe('kimi.files — searchFiles (fs:suggest with fs:search fallback)', () =
     });
     setupSearch();
 
-    const items = await filesStore().searchFiles('app');
+    const items = await searchFiles('app');
 
     expect(apiMock.suggestFiles).toHaveBeenCalledWith('ws_1', { query: 'app', limit: 20 }, { signal: undefined });
     expect(apiMock.searchFiles).not.toHaveBeenCalled();
@@ -4551,7 +4553,7 @@ describe('kimi.files — searchFiles (fs:suggest with fs:search fallback)', () =
     setupSearch();
     const controller = new AbortController();
 
-    await filesStore().searchFiles('app', { signal: controller.signal });
+    await searchFiles('app', { signal: controller.signal });
 
     expect(apiMock.suggestFiles).toHaveBeenCalledWith('ws_1', { query: 'app', limit: 20 }, { signal: controller.signal });
   });
@@ -4566,8 +4568,8 @@ describe('kimi.files — searchFiles (fs:suggest with fs:search fallback)', () =
     });
     setupSearch();
 
-    const first = await filesStore().searchFiles('read');
-    const second = await filesStore().searchFiles('read');
+    const first = await searchFiles('read');
+    const second = await searchFiles('read');
 
     expect(first[0]?.path).toBe('README.md');
     expect(apiMock.searchFiles).toHaveBeenCalledTimes(2);
@@ -4581,14 +4583,14 @@ describe('kimi.files — searchFiles (fs:suggest with fs:search fallback)', () =
     );
     setupSearch();
 
-    expect(await filesStore().searchFiles('x')).toEqual([]);
+    expect(await searchFiles('x')).toEqual([]);
     expect(apiMock.searchFiles).not.toHaveBeenCalled();
-    expect(await filesStore().searchFiles('x')).toEqual([]);
+    expect(await searchFiles('x')).toEqual([]);
     expect(apiMock.suggestFiles).toHaveBeenCalledTimes(2);
   });
 
   it('returns [] when no workspace ref is active', async () => {
-    expect(await filesStore().searchFiles('x')).toEqual([]);
+    expect(await searchFiles('x')).toEqual([]);
     expect(apiMock.suggestFiles).not.toHaveBeenCalled();
   });
 });
