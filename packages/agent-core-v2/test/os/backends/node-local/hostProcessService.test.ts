@@ -134,6 +134,43 @@ describe('HostProcessService', () => {
     expect(code).not.toBe(0);
   });
 
+  it.skipIf(process.platform === 'win32')('force-kills the whole process group synchronously, including children that ignore SIGTERM', async () => {
+    const svc = ix.get(IHostProcessService);
+    const grandchild = "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)";
+    const proc = await svc.spawn('node', [
+      '-e',
+      `const child = require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(grandchild)}], { stdio: 'ignore' }); console.log(child.pid); process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)`,
+    ]);
+    let firstLine = '';
+    for await (const chunk of proc.stdout) {
+      firstLine += String(chunk);
+      if (firstLine.includes('\n')) break;
+    }
+    const grandchildPid = Number(firstLine.trim());
+    expect(grandchildPid).toBeGreaterThan(0);
+    const isAlive = (pid: number): boolean => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    expect(isAlive(grandchildPid)).toBe(true);
+
+    proc.forceKillSync?.();
+
+    expect(await proc.wait()).not.toBe(0);
+    await waitForAssertion(
+      () => {
+        expect(isAlive(grandchildPid)).toBe(false);
+      },
+      { timeout: 5_000 },
+    );
+    proc.forceKillSync?.();
+    await proc.dispose();
+  });
+
   it('spawns a process and captures stdout + exit code', async () => {
     const svc = ix.get(IHostProcessService);
     const proc = await svc.spawn(process.execPath, ['-e', 'process.stdout.write("ok")']);
@@ -334,12 +371,14 @@ describe.skipIf(process.platform !== 'win32')('HostProcessService on Windows', (
   let taskkills: Array<{ kill: ReturnType<typeof mock>; unref: ReturnType<typeof mock> }>;
 
   let spawnSpy: ReturnType<typeof spyOn> | undefined;
+  let resolveExit: ((code: number) => void) | undefined;
 
   beforeEach(() => {
     savedPlatform = process.platform;
     Object.defineProperty(process, 'platform', { value: 'win32' });
     spawnedCommands = [];
     taskkills = [];
+    resolveExit = undefined;
     spawnSpy = spyOn(Bun, 'spawn').mockImplementation(((options: { cmd: readonly string[] }) => {
       const [command, ...args] = options.cmd;
       spawnedCommands.push([command, ...args].join(' '));
@@ -358,7 +397,9 @@ describe.skipIf(process.platform !== 'win32')('HostProcessService on Windows', (
             controller.close();
           },
         }),
-        exited: new Promise<number>(() => {}),
+        exited: new Promise<number>((resolve) => {
+          resolveExit = resolve;
+        }),
         signalCode: null,
         kill: killed,
         unref,
@@ -398,5 +439,54 @@ describe.skipIf(process.platform !== 'win32')('HostProcessService on Windows', (
     expect(taskkills[0]?.kill).toHaveBeenCalled();
     expect(taskkills[0]?.unref).toHaveBeenCalled();
     await kill;
+  });
+
+  it('force-kills the process tree with a bounded synchronous taskkill until the process exits', async () => {
+    const syncSpawns: Array<{
+      cmd: readonly string[];
+      stdin?: string;
+      stdout?: string;
+      stderr?: string;
+      windowsHide?: boolean;
+      timeout?: number;
+    }> = [];
+    const spawnSyncSpy = spyOn(Bun, 'spawnSync').mockImplementation(((options: {
+      cmd: readonly string[];
+      stdin?: string;
+      stdout?: string;
+      stderr?: string;
+      windowsHide?: boolean;
+      timeout?: number;
+    }) => {
+      syncSpawns.push(options);
+      return { exitCode: 0 };
+    }) as never);
+    try {
+      const { HostProcessService: WindowsHostProcessService } =
+        await import('#/os/backends/host/hostProcessService');
+      const proc = await new WindowsHostProcessService().spawn(process.execPath, [
+        '-e',
+        'setTimeout(() => {}, 30000)',
+      ]);
+
+      proc.forceKillSync?.();
+
+      expect(syncSpawns).toEqual([
+        {
+          cmd: ['taskkill', '/T', '/F', '/PID', '4242'],
+          stdin: 'ignore',
+          stdout: 'ignore',
+          stderr: 'ignore',
+          windowsHide: true,
+          timeout: 5_000,
+        },
+      ]);
+      resolveExit?.(1);
+      expect(await proc.wait()).toBe(1);
+      proc.forceKillSync?.();
+      expect(syncSpawns).toHaveLength(1);
+    } finally {
+      spawnSyncSpy.mockRestore();
+    }
   });
 });

@@ -34,7 +34,8 @@ const mocks = vi.hoisted(() => {
     showMainWindow: vi.fn(),
     sendLaunchAction: vi.fn(),
     sendToRenderer: vi.fn(),
-    closeServerHandle: vi.fn(() => new Promise<void>(() => {})),
+    closeServerHandle: vi.fn((): Promise<void> => Promise.resolve()),
+    killServerChildProcessesSync: vi.fn<() => void>(),
     shutdownServerTelemetry: vi.fn((): Promise<void> | null => null),
     stopShellEnvProbe: vi.fn(),
     killAllTerminals: vi.fn(),
@@ -79,6 +80,7 @@ vi.mock('../../../src/main/server/connect', () => ({
   connect: mocks.connect,
   rendererDistRoot: '/renderer',
   closeServerHandle: mocks.closeServerHandle,
+  killServerChildProcessesSync: mocks.killServerChildProcessesSync,
   shutdownServerTelemetry: mocks.shutdownServerTelemetry,
 }));
 vi.mock('../../../src/main/server/session-continue', () => ({
@@ -155,6 +157,7 @@ describe('app second-instance routing', () => {
     mocks.app.getVersion.mockReturnValue('0.0.0-test');
     mocks.shutdownServerTelemetry.mockReturnValue(null);
     mocks.waitForTerminalExits.mockReturnValue(null);
+    mocks.closeServerHandle.mockImplementation(() => Promise.resolve());
     mocks.isMarkedQuitting.mockReturnValue(false);
     mocks.isQuitConfirmSkipped.mockReturnValue(false);
     mocks.shouldBlockQuit.mockResolvedValue(false);
@@ -388,7 +391,11 @@ describe('app second-instance routing', () => {
     );
   });
 
-  it('does not block quit while closing the embedded server', async () => {
+  it('holds quit until the embedded server has closed', async () => {
+    let closed = (): void => {};
+    mocks.closeServerHandle.mockImplementation(() => new Promise<void>((resolve) => {
+      closed = resolve;
+    }));
     main();
 
     const onBeforeQuit = mocks.listeners.get('before-quit');
@@ -403,7 +410,7 @@ describe('app second-instance routing', () => {
     const confirmed = { preventDefault: vi.fn() };
     onBeforeQuit?.(confirmed);
 
-    expect(confirmed.preventDefault).not.toHaveBeenCalled();
+    expect(confirmed.preventDefault).toHaveBeenCalledOnce();
     expect(mocks.finalizeWindowLifecycle).toHaveBeenCalledOnce();
     expect(mocks.closeServerHandle).toHaveBeenCalledOnce();
     expect(mocks.shutdownScreenshot).toHaveBeenCalledOnce();
@@ -414,6 +421,66 @@ describe('app second-instance routing', () => {
     expect(mocks.killAllTerminals).toHaveBeenCalledOnce();
     expect(mocks.destroyTray).toHaveBeenCalledOnce();
     expect(mocks.unregisterGlobalShortcuts).toHaveBeenCalledOnce();
+
+    await Promise.resolve();
+    expect(mocks.app.quit).toHaveBeenCalledOnce();
+    closed();
+    await vi.waitFor(() => {
+      expect(mocks.app.quit).toHaveBeenCalledTimes(2);
+    });
+    expect(mocks.killServerChildProcessesSync).not.toHaveBeenCalled();
+
+    const final = { preventDefault: vi.fn<() => void>() };
+    onBeforeQuit?.(final);
+    expect(final.preventDefault).not.toHaveBeenCalled();
+    expect(mocks.closeServerHandle).toHaveBeenCalledOnce();
+  });
+
+  it('kills the embedded server child processes and quits when the server close outlasts 5 seconds', async () => {
+    mocks.isQuitConfirmSkipped.mockReturnValue(true);
+    mocks.closeServerHandle.mockImplementation(() => new Promise<void>(() => {}));
+    vi.useFakeTimers();
+    try {
+      main();
+
+      const onBeforeQuit = mocks.listeners.get('before-quit');
+      const event = { preventDefault: vi.fn<() => void>() };
+      onBeforeQuit?.(event);
+      expect(event.preventDefault).toHaveBeenCalledOnce();
+
+      await vi.advanceTimersByTimeAsync(4_999);
+      expect(mocks.killServerChildProcessesSync).not.toHaveBeenCalled();
+      expect(mocks.app.quit).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(mocks.killServerChildProcessesSync).toHaveBeenCalledOnce();
+      expect(mocks.app.quit).toHaveBeenCalledOnce();
+      expect(mocks.killServerChildProcessesSync.mock.invocationCallOrder[0]).toBeLessThan(
+        mocks.app.quit.mock.invocationCallOrder[0]!,
+      );
+
+      const final = { preventDefault: vi.fn<() => void>() };
+      onBeforeQuit?.(final);
+      expect(final.preventDefault).not.toHaveBeenCalled();
+      expect(mocks.closeServerHandle).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('quits without the kill fallback when the server close fails', async () => {
+    mocks.isQuitConfirmSkipped.mockReturnValue(true);
+    mocks.closeServerHandle.mockImplementation(() => Promise.reject(new Error('close failed')));
+    main();
+
+    const event = { preventDefault: vi.fn<() => void>() };
+    mocks.listeners.get('before-quit')?.(event);
+
+    expect(event.preventDefault).toHaveBeenCalledOnce();
+    await vi.waitFor(() => {
+      expect(mocks.app.quit).toHaveBeenCalledOnce();
+    });
+    expect(mocks.killServerChildProcessesSync).not.toHaveBeenCalled();
   });
 
   it('marks quitting once the confirmation passes so an overlapping check cannot trap the window close', async () => {
@@ -474,7 +541,7 @@ describe('app second-instance routing', () => {
     );
   });
 
-  it('skips the active-session confirmation on an explicit quit path', () => {
+  it('skips the active-session confirmation on an explicit quit path', async () => {
     mocks.isQuitConfirmSkipped.mockReturnValue(true);
     main();
 
@@ -482,10 +549,13 @@ describe('app second-instance routing', () => {
     const event = { preventDefault: vi.fn() };
     onBeforeQuit?.(event);
 
-    expect(event.preventDefault).not.toHaveBeenCalled();
+    expect(event.preventDefault).toHaveBeenCalledOnce();
     expect(mocks.shouldBlockQuit).not.toHaveBeenCalled();
     expect(mocks.finalizeWindowLifecycle).toHaveBeenCalledOnce();
     expect(mocks.shutdownScreenshot).toHaveBeenCalledOnce();
+    await vi.waitFor(() => {
+      expect(mocks.app.quit).toHaveBeenCalledOnce();
+    });
   });
 
   it('keeps blocking duplicate quit requests while the busy-session check runs', async () => {
@@ -535,7 +605,7 @@ describe('app second-instance routing', () => {
     const explicit = { preventDefault: vi.fn() };
     onBeforeQuit?.(explicit);
 
-    expect(explicit.preventDefault).not.toHaveBeenCalled();
+    expect(explicit.preventDefault).toHaveBeenCalledOnce();
     expect(mocks.finalizeWindowLifecycle).toHaveBeenCalledOnce();
 
     resolveCheck(true);
@@ -562,8 +632,11 @@ describe('app second-instance routing', () => {
     const confirmed = { preventDefault: vi.fn() };
     onBeforeQuit?.(confirmed);
 
-    expect(confirmed.preventDefault).not.toHaveBeenCalled();
+    expect(confirmed.preventDefault).toHaveBeenCalledOnce();
     expect(mocks.finalizeWindowLifecycle).toHaveBeenCalledOnce();
+    await vi.waitFor(() => {
+      expect(mocks.app.quit).toHaveBeenCalledTimes(2);
+    });
   });
 
   it('still starts every cleanup step when another cleanup step fails', async () => {
@@ -580,10 +653,13 @@ describe('app second-instance routing', () => {
     const confirmed = { preventDefault: vi.fn() };
     onBeforeQuit?.(confirmed);
 
-    expect(confirmed.preventDefault).not.toHaveBeenCalled();
+    expect(confirmed.preventDefault).toHaveBeenCalledOnce();
     expect(mocks.killAllTerminals).toHaveBeenCalledOnce();
     expect(mocks.closeServerHandle).toHaveBeenCalledOnce();
     expect(mocks.unregisterGlobalShortcuts).toHaveBeenCalledOnce();
+    await vi.waitFor(() => {
+      expect(mocks.app.quit).toHaveBeenCalledTimes(2);
+    });
   });
 
   it('holds quit only for the bounded telemetry flush, then quits without re-arming', async () => {

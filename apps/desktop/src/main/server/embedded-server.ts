@@ -14,6 +14,7 @@ export interface DesktopServerHandle {
   readonly origin: string;
   readonly port: number;
   readonly shutdownTelemetry: () => Promise<void>;
+  readonly killChildProcessesSync: () => void;
   readonly close: () => Promise<void>;
 }
 
@@ -47,16 +48,26 @@ export async function startDesktopServer(opts: StartDesktopServerOptions): Promi
       ...(feedbackProxy === undefined ? {} : { feedbackProxy }),    });
     startDesktopSystemMetrics();
     const started = backend;
+    const killChildProcessesSync = (): void => {
+      started.killChildProcessesSync();
+    };
+    process.on('exit', killChildProcessesSync);
     return {
       origin: started.origin,
       port: started.port,
       shutdownTelemetry: started.shutdownTelemetry,
+      killChildProcessesSync,
       async close() {
         try {
           stopDesktopSystemMetrics();
           await started.close();
         } finally {
-          await bridge?.close();
+          try {
+            await bridge?.close();
+          } finally {
+            killChildProcessesSync();
+            process.off('exit', killChildProcessesSync);
+          }
         }
       },
     };

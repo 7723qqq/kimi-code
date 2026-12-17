@@ -8,7 +8,7 @@ import { markQuitStarted, startLaunchTracking } from './launch-state';
 import { installUncaughtErrorNotice } from './uncaught-error-notice';
 import { IPC } from '../ipc/ipc-channels';
 import { registerRendererProtocol } from './protocol';
-import { connect, rendererDistRoot, closeServerHandle, shutdownServerTelemetry } from '../server/connect';
+import { connect, rendererDistRoot, closeServerHandle, killServerChildProcessesSync, shutdownServerTelemetry } from '../server/connect';
 import { prepareSessionContinue } from '../server/session-continue';
 import { screenLocale, type ScreenAction } from './screens';
 import { getColorScheme } from './ui-state';
@@ -35,6 +35,29 @@ import { relaunchDesktop } from './relaunch';
 import { applyPreventSleepOnLaunch, restorePreventSleepBeforeQuit } from '../system/prevent-lid-sleep';
 
 const TERMINAL_EXIT_WAIT_MS = 5_000;
+const SERVER_CLOSE_WAIT_MS = 5_000;
+
+async function closeServerBeforeQuit(): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const closed = await Promise.race([
+    closeServerHandle().then(
+      () => true,
+      (error: unknown) => {
+        log.error('[kimi-desktop] shutdown step failed', error);
+        return true;
+      },
+    ),
+    new Promise<false>((resolve) => {
+      timer = setTimeout(() => {
+        resolve(false);
+      }, SERVER_CLOSE_WAIT_MS);
+    }),
+  ]);
+  clearTimeout(timer);
+  if (closed) return;
+  log.warn(`[kimi-desktop] embedded server still closing after ${SERVER_CLOSE_WAIT_MS} ms; killing its child processes`);
+  killServerChildProcessesSync();
+}
 
 function forwardLaunchArgs(argv: readonly string[]): void {
   const launch = parseLaunchArgs(argv);
@@ -151,6 +174,7 @@ export function main(): void {
 
   let telemetryFlushArmed = true;
   let terminalExitWaitArmed = true;
+  let serverCloseWaitArmed = true;
   let quitConfirmState: 'idle' | 'checking' | 'confirmed' = 'idle';
   app.on('before-quit', (event) => {
     if (quitConfirmState !== 'confirmed' && !isQuitConfirmSkipped()) {
@@ -195,7 +219,6 @@ export function main(): void {
       destroyTray,
       unregisterGlobalShortcuts,
       restorePreventSleepBeforeQuit,
-      closeServerHandle,
     ]) {
       try {
         void Promise.resolve(cleanup()).catch((error: unknown) => {
@@ -206,6 +229,10 @@ export function main(): void {
       }
     }
     const pendingShutdown: Promise<unknown>[] = [];
+    if (serverCloseWaitArmed) {
+      serverCloseWaitArmed = false;
+      pendingShutdown.push(closeServerBeforeQuit());
+    }
     if (telemetryFlushArmed) {
       const flush = shutdownServerTelemetry();
       if (flush !== null) {
