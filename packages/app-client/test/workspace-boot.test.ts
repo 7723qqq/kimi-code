@@ -125,9 +125,8 @@ function setup() {
   const deps = {
     modelProvider: { loadModels: vi.fn(async () => {}), loadProviders: vi.fn<() => Promise<void>>(() => Promise.resolve()) },
     bindSessionRoute: vi.fn(),
-    writeSessionUrl: vi.fn(),
+    leaveToDraft: vi.fn(() => sessionsStore().setActiveSessionId(undefined)),
     unpinSessions: vi.fn(),
-    setActiveSessionId: vi.fn((id: string | undefined) => sessionsStore().setActiveSessionId(id)),
     sessionSelection: { selectSession, fetchSessionIntoList, backfillPinnedSession },
     resumeObservationReads: vi.fn(),
   };
