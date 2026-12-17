@@ -41,7 +41,7 @@ import { ErrorBoundary } from '@moonshot-ai/app-components';
 import SettingsDialog from './components/settings/SettingsDialog.vue';
 import UpdateDialog from './components/UpdateDialog.vue';
 import { AddWorkspaceDialog, WorkspaceEditDialog } from '@moonshot-ai/app-components';
-import { ConfirmDialogHost, PastedTextDialog, WorktreeManageDialogHost, openPastedTextDialog, usePastedTextStats } from '@moonshot-ai/app-components';
+import { CliSessionImportDialog, ConfirmDialogHost, PastedTextDialog, WorktreeManageDialogHost, openPastedTextDialog, usePastedTextStats, type CliSessionImportDialogTrack } from '@moonshot-ai/app-components';
 import BrowserOverlayConfirmHost from './components/browser-overlay/BrowserOverlayConfirmHost.vue';
 import { StatusPanel } from '@moonshot-ai/app-components';
 import {
@@ -127,7 +127,7 @@ import { canUseBrowserOverlayDialog } from './lib/browserOverlayDialog';
 import { matchShortcutAction, shortcutTooltip, terminalPassesChordToPty } from './composables/useShortcuts';
 import { OpenShortcutSettingsKey } from './lib/shortcutSettings';
 import type { ShortcutActionId } from '../shared/action-ids';
-import { useAppDialogs, useWorkspaceFolderPicker } from '@moonshot-ai/app-client/composables';
+import { useAppDialogs, useCliSessionImportNotice, useWorkspaceFolderPicker } from '@moonshot-ai/app-client/composables';
 import { useWorkspaceTrust } from '@moonshot-ai/app-client/composables';
 import { useDeviceFs, useWorkspaceLoader } from '@moonshot-ai/app-client/composables';
 import { shortcutActionById } from './lib/keymap';
@@ -1718,6 +1718,37 @@ const {
   },
   openQuickModelMenu: (targetSid?: string) => conversationPaneRef.value?.openModelMenu(targetSid),
 });
+
+useCliSessionImportNotice({
+  enabled: computed(() => initialized.value && !showOnboarding.value),
+  onEvent: (event) => {
+    if (event === 'shown') track('cli_session_import_notice_shown', {});
+    else track('cli_session_import_notice_action', { action: event });
+  },
+});
+
+function cliImportCountBucket(n: number): '0' | '1-3' | '4-10' | '11-30' | '31+' {
+  if (n <= 0) return '0';
+  if (n <= 3) return '1-3';
+  if (n <= 10) return '4-10';
+  if (n <= 30) return '11-30';
+  return '31+';
+}
+
+function onCliSessionImportTrack(event: 'opened' | 'completed', payload: CliSessionImportDialogTrack): void {
+  if (event === 'opened') {
+    track('cli_session_import_dialog_opened', {
+      source: 'sidebar_menu',
+      candidate_count_bucket: cliImportCountBucket(payload.candidateCount),
+    });
+    return;
+  }
+  track('cli_session_import_completed', {
+    selected_count_bucket: cliImportCountBucket(payload.selectedCount ?? 0),
+    succeeded_count_bucket: cliImportCountBucket(payload.succeeded ?? 0),
+    failed_count_bucket: cliImportCountBucket(payload.failed ?? 0),
+  });
+}
 
 const offQuitConfirm = useQuitConfirm({
   confirm,
@@ -3928,6 +3959,7 @@ function openPr(url: string): void {
     <!-- Global modal-confirmation host (driven by useConfirmDialog) -->
     <BrowserOverlayConfirmHost :active="browserConfirmUsesNativeSurface" />
     <ConfirmDialogHost v-if="!browserConfirmUsesNativeSurface" />
+    <CliSessionImportDialog :on-track="onCliSessionImportTrack" />
     <WorktreeManageDialogHost />
     <PastedTextDialog />
 

@@ -60,6 +60,8 @@ const ROUTES = {
   sessionWorktreeAction: 'session',
   archiveSessions: 'custom',
   restoreSessions: 'custom',
+  listImportableSessions: 'local',
+  importCliSessions: 'local',
   createFeedback: 'custom',
   updateFeedback: 'custom',
   uploadFeedbackAttachment: 'local',

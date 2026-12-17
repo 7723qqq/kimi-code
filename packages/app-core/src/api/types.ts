@@ -472,6 +472,39 @@ export interface BatchSessionResponse {
   failed: number;
 }
 
+export interface AppImportableSession {
+  id: string;
+  title?: string;
+  clientKind?: AppClientKind;
+  workspaceId: string;
+  cwd?: string;
+  updatedAt: string;
+  archived: boolean;
+}
+
+export interface AppImportableSessionGroup {
+  key: string;
+  cwd?: string;
+  workspaceId: string;
+  total: number;
+  items: AppImportableSession[];
+}
+
+export interface AppImportableSessionsPage {
+  total: number;
+  groups: AppImportableSessionGroup[];
+  nextCursor?: string;
+}
+
+export interface ListImportableSessionsOptions {
+  target: AppVisibilityClientKind;
+  clientKinds?: AppClientKind[];
+  q?: string;
+  sessionId?: string;
+  limit?: number;
+  cursor?: string;
+}
+
 export interface AppWorkspace {
   id: string;
   root: string;
@@ -1588,6 +1621,8 @@ export interface KimiWebApi {
   sessionWorktreeAction(sessionId: string, action: SessionWorktreeAction, input?: SessionWorktreeRetryInput): Promise<AppSession>;
   archiveSessions(ids: string[]): Promise<BatchSessionResponse>;
   restoreSessions(ids: string[]): Promise<BatchSessionResponse>;
+  listImportableSessions(options: ListImportableSessionsOptions): Promise<AppImportableSessionsPage>;
+  importCliSessions(ids: string[], target: AppVisibilityClientKind): Promise<BatchSessionResponse>;
   getAgentTurns(
     sessionId: string,
     agentId: string,

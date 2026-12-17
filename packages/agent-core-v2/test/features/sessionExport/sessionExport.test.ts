@@ -1290,6 +1290,7 @@ function registerSessionExportServices(
     prepare: async () => ({ state: 'uninitialized' as const, degradedCount: 0 }),
     status: () => ({ state: 'uninitialized' as const, degradedCount: 0 }),
     listRecent: async () => ({ items: options.summary === undefined ? [] : [options.summary] }),
+    listByDirectory: () => Promise.resolve({ groups: [], total: 0 }),
     get: async () => options.summary,
     count: async () => (options.summary === undefined || options.summary.archived ? 0 : 1),
     remove: async () => {},

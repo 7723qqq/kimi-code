@@ -29,6 +29,7 @@ export const STORAGE_KEYS = {
   unread: 'kimi-web.unread',
   manualUnread: 'kimi-web.manual-unread',
   onboarded: 'kimi-web.onboarded',
+  cliSessionImportNoticeDismissed: 'kimi-web.cli-session-import-notice-dismissed',
   colorScheme: 'kimi-web.color-scheme',
   hiddenWorkspaces: 'kimi-web.hidden-workspaces',
   hiddenWorkspaceIds: 'kimi-web.hidden-workspace-ids',
@@ -227,6 +228,16 @@ const PREF = {
     {
       fromLegacyString: (raw) => (raw === '1' ? true : raw === '0' ? false : undefined),
       toLegacyString: (seen) => (seen ? '1' : '0'),
+    },
+  ),
+  cliSessionImportNoticeDismissed: binding(
+    UI_PREFERENCE_KEYS.cliSessionImportNoticeDismissed,
+    STORAGE_KEYS.cliSessionImportNoticeDismissed,
+    'string',
+    decodeBoolean,
+    {
+      fromLegacyString: (raw) => (raw === '1' ? true : raw === '0' ? false : undefined),
+      toLegacyString: (done) => (done ? '1' : '0'),
     },
   ),
 } as const;
@@ -572,6 +583,14 @@ export function loadRunningSendSteerTipSeen(): boolean {
 
 export function saveRunningSendSteerTipSeen(seen: boolean): void {
   writePreference(PREF.runningSendSteerTipSeen, seen);
+}
+
+export function loadCliSessionImportNoticeDismissed(): boolean {
+  return readPreference(PREF.cliSessionImportNoticeDismissed) === true;
+}
+
+export function saveCliSessionImportNoticeDismissed(done: boolean): void {
+  writePreference(PREF.cliSessionImportNoticeDismissed, done);
 }
 
 export function loadWorkspaceNameOverridesById(): Record<string, string> {

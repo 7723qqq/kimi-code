@@ -45,6 +45,7 @@ import worktreeManage from './zh/worktreeManage';
 import inspector from './zh/inspector';
 import feedback from './zh/feedback';
 import worktree from './zh/worktree';
+import cliSessionImport from './zh/cliSessionImport';
 
 export default {
   common,
@@ -94,6 +95,7 @@ export default {
   inspector,
   feedback,
   worktree,
+  cliSessionImport,
 };
 
 

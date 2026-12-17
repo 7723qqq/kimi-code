@@ -654,6 +654,7 @@ export * from '#/project/sessionLifecycle/sessionLifecycle';
 export * from '#/project/sessionLifecycle/sessionLifecycleEvents';
 export * from '#/project/sessionLifecycle/sessionLifecycleService';
 export * from '#/project/sessionLifecycle/coldSessionArchive';
+export * from '#/project/sessionLifecycle/importSessions';
 export * from '#/project/sessionLifecycle/sessionMetadataPatch';
 export * from '#/app/sessionAdmission/sessionAdmission';
 export { sliceMainRecordsAtTurn } from '#/wire/forkTurnSlice';

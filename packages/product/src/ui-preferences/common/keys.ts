@@ -28,6 +28,7 @@ export const UI_PREFERENCE_KEYS = {
   composerRunningSendMode: 'composer.running_send_mode',
   onboardingCompleted: 'onboarding.completed',
   runningSendSteerTipDismissed: 'notice.running_send_steer_tip_dismissed',
+  cliSessionImportNoticeDismissed: 'notice.cli_session_import_dismissed',
 } as const;
 
 export type UiPreferenceKey = (typeof UI_PREFERENCE_KEYS)[keyof typeof UI_PREFERENCE_KEYS];
@@ -50,6 +51,7 @@ export const UI_PREFERENCE_DEFINITIONS: Readonly<Record<UiPreferenceKey, UiPrefe
   'composer.running_send_mode': { merge: 'scalar' },
   'onboarding.completed': { merge: 'flag' },
   'notice.running_send_steer_tip_dismissed': { merge: 'flag' },
+  'notice.cli_session_import_dismissed': { merge: 'flag' },
 };
 
 const SCALAR: UiPreferenceDefinition = { merge: 'scalar' };

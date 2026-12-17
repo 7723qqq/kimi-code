@@ -165,6 +165,7 @@ function sessionIndexStub(): ISessionIndex {
     status: () => ({ state: 'ready', generation: 0, degradedCount: 0 }),
     get: () => Promise.resolve(undefined),
     listRecent: () => Promise.resolve({ items: [] }),
+    listByDirectory: () => Promise.resolve({ groups: [], total: 0 }),
     count: () => Promise.resolve(0),
     remove: () => Promise.resolve(),
   };

@@ -55,6 +55,10 @@ class FakeSessionIndex implements ISessionIndex {
     return { items: kept, nextCursor: window.length > query.limit ? kept.at(-1)!.id : undefined };
   }
 
+  listByDirectory() {
+    return Promise.resolve({ groups: [], total: 0 });
+  }
+
   async get(_id: string): Promise<SessionSummary | undefined> {
     return undefined;
   }
