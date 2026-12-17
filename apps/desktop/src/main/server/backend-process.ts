@@ -12,7 +12,9 @@ import { desktopServerSecret } from './server-auth';
 
 const READY_TIMEOUT_MS = 60_000;
 const EXIT_TIMEOUT_MS = 5_000;
+const ENGINE_STOP_TIMEOUT_MS = 2_000;
 const TASKKILL_TIMEOUT_MS = 5_000;
+const ENGINE_STOP_COMMAND = `${JSON.stringify({ type: 'engine.stop' })}\n`;
 
 export interface DesktopBackendProcessOptions {
   readonly webAssetsDir?: string;
@@ -34,6 +36,7 @@ export interface DesktopBackendProcessHandle {
   readonly port: number;
   readonly shutdownTelemetry: () => Promise<void>;
   readonly killChildProcessesSync: () => void;
+  readonly stopChildProcesses: () => Promise<void>;
   readonly close: () => Promise<void>;
 }
 
@@ -181,11 +184,14 @@ export async function startDesktopBackendProcess(
             KIMI_DESKTOP_FIRST_LAUNCH: options.telemetry.firstLaunch === true ? '1' : '0',
           }),
     },
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true,
   });
 
   let exited = false;
+  child.stdin?.on('error', (error: Error) => {
+    log.warn(`[kimi-desktop-backend] control pipe error: ${String(error)}`);
+  });
   const exitPromise = new Promise<void>((resolve) => {
     child.once('exit', () => {
       exited = true;
@@ -213,11 +219,30 @@ export async function startDesktopBackendProcess(
     }
   };
 
+  const sendEngineStop = (): void => {
+    if (exited) return;
+    try {
+      child.stdin?.write(ENGINE_STOP_COMMAND);
+    } catch (error) {
+      log.warn(`[kimi-desktop-backend] engine-stop command failed: ${String(error)}`);
+    }
+  };
+
+  const stopChildProcessesImpl = async (): Promise<void> => {
+    if (exited || child.pid === undefined) return;
+    sendEngineStop();
+    await waitOrTimeout(ENGINE_STOP_TIMEOUT_MS);
+    if (exited) return;
+    killChildProcessesSync();
+    await waitOrTimeout(EXIT_TIMEOUT_MS);
+  };
+  let stopChildProcessesPromise: Promise<void> | undefined;
+  const stopChildProcesses = (): Promise<void> => (stopChildProcessesPromise ??= stopChildProcessesImpl());
+
   const stopChild = async (): Promise<void> => {
     if (exited || child.pid === undefined) return;
     if (process.platform === 'win32') {
-      killChildProcessesSync();
-      await waitOrTimeout(EXIT_TIMEOUT_MS);
+      await stopChildProcesses();
       return;
     }
     try {
@@ -227,8 +252,7 @@ export async function startDesktopBackendProcess(
     }
     await waitOrTimeout(EXIT_TIMEOUT_MS);
     if (exited) return;
-    killChildProcessesSync();
-    await waitOrTimeout(EXIT_TIMEOUT_MS);
+    await stopChildProcesses();
   };
 
   child.stderr?.setEncoding('utf8');
@@ -317,6 +341,7 @@ export async function startDesktopBackendProcess(
     port: ready.port,
     shutdownTelemetry: close,
     killChildProcessesSync,
+    stopChildProcesses,
     close,
   };
 }

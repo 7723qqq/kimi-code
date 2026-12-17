@@ -71,12 +71,24 @@ function previewContext(backendExecutable: string): PrPreviewRuntimeContext {
   };
 }
 
+const ENGINE_STOP_LINE = `${JSON.stringify({ type: 'engine.stop' })}\n`;
+
 class FakeChild extends EventEmitter {
   stdout = Object.assign(new EventEmitter(), { setEncoding: vi.fn() });
   stderr = Object.assign(new EventEmitter(), { setEncoding: vi.fn() });
+  stdin = Object.assign(new EventEmitter(), {
+    write: vi.fn<(chunk: string) => boolean>(() => true),
+  });
   pid: number | undefined = 4242;
-  constructor(private readonly exitOnSignals: readonly string[] = ['SIGTERM', 'SIGKILL']) {
+  constructor(
+    private readonly exitOnSignals: readonly string[] = ['SIGTERM', 'SIGKILL'],
+    private readonly exitOnEngineStop = false,
+  ) {
     super();
+    this.stdin.write.mockImplementation(() => {
+      if (this.exitOnEngineStop) process.nextTick(() => this.emit('exit', 0, null));
+      return true;
+    });
   }
   kill = vi.fn((signal: string): boolean => {
     if (this.exitOnSignals.includes(signal)) process.nextTick(() => this.emit('exit', null, signal));
@@ -87,8 +99,8 @@ class FakeChild extends EventEmitter {
   }
 }
 
-function spawnFakeChild(exitOnSignals?: readonly string[]): FakeChild {
-  const child = new FakeChild(exitOnSignals);
+function spawnFakeChild(exitOnSignals?: readonly string[], exitOnEngineStop?: boolean): FakeChild {
+  const child = new FakeChild(exitOnSignals, exitOnEngineStop);
   mocks.spawn.mockReturnValue(child);
   mocks.exitActiveChild = () => {
     child.exit();
@@ -165,6 +177,7 @@ describe('startDesktopBackendProcess', () => {
         (error: Error) => error.message,
       );
       await vi.advanceTimersByTimeAsync(60_001);
+      await vi.advanceTimersByTimeAsync(2_000);
       expect(await pending).toContain('did not report ready');
       expect(stopEvidence(child)).toBe(expectedStopEvidence());
     } finally {
@@ -188,15 +201,21 @@ describe('startDesktopBackendProcess', () => {
 
   it('kills a spawned child when the spawn emits an error', async () => {
     const child = spawnFakeChild();
-    const pending = startDesktopBackendProcess({}).then(
-      () => 'resolved',
-      (error: Error) => error.message,
-    );
-    process.nextTick(() => {
-      child.emit('error', new Error('spawn failed'));
-    });
-    expect(await pending).toContain('spawn failed');
-    expect(stopEvidence(child)).toBe(expectedStopEvidence());
+    vi.useFakeTimers();
+    try {
+      const pending = startDesktopBackendProcess({}).then(
+        () => 'resolved',
+        (error: Error) => error.message,
+      );
+      process.nextTick(() => {
+        child.emit('error', new Error('spawn failed'));
+      });
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(await pending).toContain('spawn failed');
+      expect(stopEvidence(child)).toBe(expectedStopEvidence());
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('leaves no exit timer behind once the child exits on close', async () => {
@@ -206,7 +225,9 @@ describe('startDesktopBackendProcess', () => {
       const pending = startDesktopBackendProcess({});
       emitReady(child);
       const handle = await pending;
-      await handle.close();
+      const closing = handle.close();
+      await vi.advanceTimersByTimeAsync(2_000);
+      await closing;
       expect(stopEvidence(child)).toBe(expectedStopEvidence());
       expect(vi.getTimerCount()).toBe(0);
     } finally {
@@ -224,11 +245,68 @@ describe('startDesktopBackendProcess', () => {
       const first = handle.close();
       const second = handle.close();
       expect(second).toBe(first);
-      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(2_000);
       await first;
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('sends engine-stop over the control pipe before closing the sidecar on Windows', async () => {
+    await withPlatform('win32', async () => {
+      const child = spawnFakeChild(undefined, true);
+      const pending = startDesktopBackendProcess({});
+      emitReady(child);
+      const handle = await pending;
+
+      await handle.close();
+
+      expect(child.stdin.write).toHaveBeenCalledWith(ENGINE_STOP_LINE);
+      expect(mocks.spawnSync).not.toHaveBeenCalled();
+    });
+  });
+
+  it('sends engine-stop over the control pipe and waits briefly before force-killing a stalled sidecar', async () => {
+    await withPlatform('win32', async () => {
+      const child = spawnFakeChild();
+      const pending = startDesktopBackendProcess({});
+      expect(mocks.spawn).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.any(Array),
+        expect.objectContaining({ stdio: ['pipe', 'pipe', 'pipe'] }),
+      );
+      emitReady(child);
+      const handle = await pending;
+      vi.useFakeTimers();
+      try {
+        const stopping = handle.stopChildProcesses();
+        expect(child.stdin.write).toHaveBeenCalledWith(ENGINE_STOP_LINE);
+        await vi.advanceTimersByTimeAsync(1_999);
+        expect(mocks.spawnSync).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(mocks.spawnSync).toHaveBeenCalledWith(
+          'taskkill',
+          ['/T', '/F', '/PID', '4242'],
+          expect.objectContaining({ stdio: 'ignore', windowsHide: true, timeout: 5_000 }),
+        );
+        await vi.advanceTimersByTimeAsync(0);
+        await stopping;
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  it('does not force-kill when the sidecar exits after receiving engine-stop', async () => {
+    const child = spawnFakeChild(undefined, true);
+    const pending = startDesktopBackendProcess({});
+    emitReady(child);
+    const handle = await pending;
+
+    await handle.stopChildProcesses();
+
+    expect(child.stdin.write).toHaveBeenCalledWith(ENGINE_STOP_LINE);
+    expect(mocks.spawnSync).not.toHaveBeenCalled();
   });
 
   it('force-kills the backend process tree synchronously with a bounded taskkill on Windows', async () => {
@@ -284,6 +362,11 @@ describe('startDesktopBackendProcess', () => {
         expect(mocks.spawnSync).not.toHaveBeenCalled();
 
         await vi.advanceTimersByTimeAsync(1);
+        expect(child.stdin.write).toHaveBeenCalledWith(ENGINE_STOP_LINE);
+        expect(kills).toEqual([]);
+        expect(mocks.spawnSync).not.toHaveBeenCalled();
+
+        await vi.advanceTimersByTimeAsync(2_000);
         expect(kills).toEqual([
           { pid: 6000, signal: 'SIGKILL' },
           { pid: 5002, signal: 'SIGKILL' },
@@ -327,7 +410,7 @@ describe('startDesktopBackendProcess', () => {
     setPrPreviewRuntimeContext(previewContext(previewExecutable));
     mocks.app.isPackaged = true;
     mocks.existsSync.mockImplementation(existsForPreview(previewExecutable));
-    const child = spawnFakeChild();
+    const child = spawnFakeChild(undefined, true);
     const pending = startDesktopBackendProcess({});
     expect(mocks.spawn).toHaveBeenCalledWith(
       previewExecutable,

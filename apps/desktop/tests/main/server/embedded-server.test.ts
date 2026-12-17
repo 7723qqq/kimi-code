@@ -65,6 +65,7 @@ describe('startDesktopServer', () => {
       port: 54321,
       shutdownTelemetry: vi.fn(async () => undefined),
       killChildProcessesSync: vi.fn<() => void>(),
+      stopChildProcesses: vi.fn<() => Promise<void>>(() => Promise.resolve()),
       close,
     });
     mocks.startDesktopSystemMetrics.mockImplementationOnce(() => {
@@ -90,6 +91,7 @@ describe('startDesktopServer', () => {
       port: 54321,
       shutdownTelemetry: vi.fn<() => Promise<void>>(() => Promise.resolve()),
       killChildProcessesSync: vi.fn<() => void>(),
+      stopChildProcesses: vi.fn<() => Promise<void>>(() => Promise.resolve()),
       close,
     });
 
@@ -111,6 +113,7 @@ describe('startDesktopServer', () => {
       port: 54321,
       shutdownTelemetry: vi.fn<() => Promise<void>>(() => Promise.resolve()),
       killChildProcessesSync: vi.fn<() => void>(),
+      stopChildProcesses: vi.fn<() => Promise<void>>(() => Promise.resolve()),
       close,
     });
 
@@ -130,6 +133,7 @@ describe('startDesktopServer', () => {
       port: 54321,
       shutdownTelemetry: vi.fn<() => Promise<void>>(() => Promise.resolve()),
       killChildProcessesSync,
+      stopChildProcesses: vi.fn<() => Promise<void>>(() => Promise.resolve()),
       close: vi.fn<() => Promise<void>>(() => Promise.resolve()),
     });
 
@@ -152,6 +156,7 @@ describe('startDesktopServer', () => {
       port: 54321,
       shutdownTelemetry: vi.fn<() => Promise<void>>(() => Promise.resolve()),
       killChildProcessesSync,
+      stopChildProcesses: vi.fn<() => Promise<void>>(() => Promise.resolve()),
       close,
     });
 
@@ -171,6 +176,7 @@ describe('startDesktopServer', () => {
       port: 54321,
       shutdownTelemetry: vi.fn<() => Promise<void>>(() => Promise.resolve()),
       killChildProcessesSync,
+      stopChildProcesses: vi.fn<() => Promise<void>>(() => Promise.resolve()),
       close,
     });
 
@@ -180,6 +186,26 @@ describe('startDesktopServer', () => {
       expect(close).toHaveBeenCalledOnce();
     });
 
+    expect(killChildProcessesSync).not.toHaveBeenCalled();
+    expect(addedExitListeners()).toHaveLength(1);
+  });
+
+  it('stops the engine and kills its child processes through the bounded fallback', async () => {
+    const killChildProcessesSync = vi.fn<() => void>();
+    const stopChildProcesses = vi.fn<() => Promise<void>>(() => Promise.resolve());
+    mocks.startDesktopBackendProcess.mockResolvedValue({
+      origin: 'http://127.0.0.1:54321',
+      port: 54321,
+      shutdownTelemetry: vi.fn<() => Promise<void>>(() => Promise.resolve()),
+      killChildProcessesSync,
+      stopChildProcesses,
+      close: vi.fn<() => Promise<void>>(() => Promise.resolve()),
+    });
+
+    const handle = await startDesktopServer({});
+    await handle.stopChildProcesses?.();
+
+    expect(stopChildProcesses).toHaveBeenCalledOnce();
     expect(killChildProcessesSync).not.toHaveBeenCalled();
     expect(addedExitListeners()).toHaveLength(1);
   });
