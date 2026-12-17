@@ -530,6 +530,7 @@ export class KimiTUI {
   private fdDownloadStarted = false;
   sessionEventUnsubscribe: (() => void) | undefined;
   cancelInFlight: (() => void) | undefined;
+  private promptBeforeTurn: { readonly promptId: string; cancelRequested: boolean } | undefined;
   deferUserMessages = false;
   aborted = false;
   /** Trigger of the most recent compaction.started; paired with its completed. */
@@ -2394,10 +2395,12 @@ export class KimiTUI {
     };
     this.appendTranscriptEntry(entry);
     const skills = prepared.skills;
+    const promptId = randomUUID();
+    this.promptBeforeTurn = { promptId, cancelRequested: false };
     const request = this.messageDispatch.trackPendingEntries(
       [entry],
       this.dispatchPreparedInput(session, input, (parts) =>
-        session.promptWithSkills(parts, skills),
+        session.promptWithSkills(parts, skills, { promptId }),
       ),
     );
     this.staging.trackDispatch(stagingLease, request, (error) => {
@@ -3091,10 +3094,12 @@ export class KimiTUI {
       });
       return;
     }
+    const promptId = submissionId ?? randomUUID();
+    this.promptBeforeTurn = { promptId, cancelRequested: false };
     const request = this.messageDispatch.trackPendingEntries(
       [entry],
       this.dispatchPreparedInput(session, sdkInput, (parts) =>
-        session.prompt(parts, { promptId: submissionId }),
+        session.prompt(parts, { promptId }),
       ),
     );
     this.staging.trackDispatch(stagingLease, request, (error) => {
@@ -3442,6 +3447,31 @@ export class KimiTUI {
     sendNext();
   }
 
+  armPromptBeforeTurn(promptId: string): void {
+    this.promptBeforeTurn = { promptId, cancelRequested: false };
+  }
+
+  requestCancelBeforeTurn(): void {
+    if (this.promptBeforeTurn !== undefined) this.promptBeforeTurn.cancelRequested = true;
+  }
+
+  acknowledgePromptSubmitted(promptId: string): void {
+    const pending = this.promptBeforeTurn;
+    if (pending?.promptId !== promptId || !pending.cancelRequested) return;
+    void this.session?.cancel({ promptId }).catch(() => {});
+  }
+
+  settlePromptBeforeTurn(promptId: string): boolean {
+    if (this.promptBeforeTurn?.promptId !== promptId) return false;
+    this.promptBeforeTurn = undefined;
+    return true;
+  }
+
+  notePromptTurnStarted(promptId?: string): void {
+    if (this.promptBeforeTurn?.promptId !== promptId) return;
+    this.promptBeforeTurn = undefined;
+  }
+
   acknowledgePromptQueued(promptId: string): void {
     const request = this.queuedSteerRequests.get(promptId);
     if (request === undefined || request.admitted) return;
@@ -3570,6 +3600,7 @@ export class KimiTUI {
     if (currentTurnId !== undefined && prepared === undefined)
       this.staging.bindToTurn(stagingLease, currentTurnId);
     const steerPromptId = queuedRequest?.promptId ?? randomUUID();
+    if (startsNewTurn) this.promptBeforeTurn = { promptId: steerPromptId, cancelRequested: false };
     const dispatch = (items: readonly SteerInputItem[]) => {
       const payload = combineSteerInput(items);
       return this.messageDispatch.trackSteerSubmission(

@@ -34,6 +34,8 @@ function createHarness(options: { readonly busy: boolean }): {
         started: Promise.resolve(),
       }),
     }),
+    beginPromptAdmission: () => ({ cancellation: undefined, dispose: () => {} }),
+    cancel: () => true,
   } as unknown as IAgentLoopService;
   const metadata = {
     applyPromptMetadata: (lastPrompt: string) => {

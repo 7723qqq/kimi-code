@@ -4255,6 +4255,26 @@ describe('server-v2 /api/v1/sessions (minidb read model)', () => {
   });
 });
 
+const TIMEOUT_WARNING_NAMES = new Set(['TimeoutNegativeWarning', 'TimeoutOverflowWarning']);
+
+function isTimeoutWarningName(name: string): boolean {
+  return TIMEOUT_WARNING_NAMES.has(name);
+}
+
+function isNegativeDelay(timeout: number | undefined): boolean {
+  return typeof timeout === 'number' && timeout < 0;
+}
+
+function recordTimerDelays(): { readonly timeouts: Array<number | undefined>; restore(): void } {
+  const timeouts: Array<number | undefined> = [];
+  const originalSetTimeout = globalThis.setTimeout;
+  const spy = spyOn(globalThis, 'setTimeout').mockImplementation(((handler: (...args: never[]) => void, timeout?: number, ...args: never[]) => {
+    timeouts.push(timeout);
+    return originalSetTimeout(handler, timeout, ...args);
+  }) as unknown as typeof setTimeout);
+  return { timeouts, restore: () => { spy.mockRestore(); } };
+}
+
 describe('server-v2 /api/v1/sessions:btw', () => {
   const modelBase = 'https://model.example.test/v1';
   const mainAnswer = 'The main agent answered with a much longer explanation than the side chat.';
@@ -4408,6 +4428,38 @@ describe('server-v2 /api/v1/sessions:btw', () => {
     expect(own).toHaveLength(1);
     expect(answerOf(own[0]!)).toEqual([sideAnswer]);
     expect(new Set(turns.map((turn) => turn.turnId)).size).toBe(turns.length);
+  });
+
+  it('closes and archives unasked side chats without quiesce-timeout stalls or negative timer warnings', async () => {
+    const warnings: string[] = [];
+    const timer = recordTimerDelays();
+    const onWarning = (warning: Error): void => {
+      warnings.push(warning.name);
+    };
+    process.on('warning', onWarning);
+    try {
+      const created = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd: home } });
+      const sessionId = created.data.id;
+      const btw1 = await postJson<{ agent_id: string }>(`/api/v1/sessions/${sessionId}:btw`, {});
+      const closeStart = Date.now();
+      const closed = await postJson<{ closed: boolean }>(
+        `/api/v1/sessions/${sessionId}/agents/${encodeURIComponent(btw1.data.agent_id)}:close`,
+        {},
+      );
+      expect(closed.data.closed).toBe(true);
+      expect(Date.now() - closeStart).toBeLessThan(1_500);
+
+      await postJson<{ agent_id: string }>(`/api/v1/sessions/${sessionId}:btw`, {});
+      const archiveStart = Date.now();
+      const archived = await postJson<{ archived: boolean }>(`/api/v1/sessions/${sessionId}:archive`, {});
+      expect(archived.data.archived).toBe(true);
+      expect(Date.now() - archiveStart).toBeLessThan(1_500);
+      expect(timer.timeouts.filter(isNegativeDelay)).toEqual([]);
+      expect(warnings.filter(isTimeoutWarningName)).toEqual([]);
+    } finally {
+      timer.restore();
+      process.off('warning', onWarning);
+    }
   });
 });
 

@@ -149,6 +149,7 @@ export class AgentConversationUndoService extends Service implements IAgentConve
       await this.reconcileParticipants();
       await this.flushAfterReconcile();
       await this.reconcileParticipants('after-flush');
+      this.loop.flushReminders();
       await this.reconcileLastPromptSafely();
       this.telemetry.track2('conversation_undo', { count: turns });
       await this.dispatcher.dispatch(

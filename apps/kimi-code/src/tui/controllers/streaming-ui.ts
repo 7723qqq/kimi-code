@@ -663,6 +663,10 @@ export class StreamingUIController {
     this.finalizeAssistantStream();
   }
 
+  settlePromptWithoutTurn(sendQueued: (item: QueuedMessage) => void): void {
+    this.finalizeTurn(sendQueued);
+  }
+
   finalizeTurn(
     sendQueued: (item: QueuedMessage) => void,
     continuation: 'turn' | 'background' | 'none' = 'none',

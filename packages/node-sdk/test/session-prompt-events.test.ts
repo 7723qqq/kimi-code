@@ -896,6 +896,47 @@ describe('Session.prompt events', () => {
       restoreEnvs();
     }
   });
+
+  it('cancels only the prompt a cancel names while another turn keeps running', async () => {
+    const homeDir = await makeTempDir();
+    const workDir = await makeTempDir();
+    const harness = createKimiHarness({ identity: TEST_IDENTITY, homeDir });
+    let releaseGate!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseGate = resolve;
+    });
+
+    try {
+      await configureFakeProvider(harness);
+      const session = await harness.createSession({ id: 'ses_cancel_named_prompt', workDir });
+      fakeProviderState.responseText = 'first answer';
+      fakeProviderState.responseGate = gate;
+      const started = waitForEvent(session, (event) => event.type === 'turn.started');
+      const ended = waitForEvent(session, (event) => event.type === 'turn.ended');
+      await session.prompt('first question');
+      await started;
+      const queued = waitForEvent(session, (event) => event.type === 'prompt.queued');
+      await session.prompt('queued question', { promptId: 'queued-prompt' });
+      await queued;
+
+      const aborted = waitForEvent(session, promptAborted('queued-prompt'));
+      await session.cancel({ promptId: 'queued-prompt' });
+      await aborted;
+      expect(await rejectionOf(() => session.cancel({ promptId: 'queued-prompt' }))).toMatchObject({
+        code: 'prompt.not_found',
+      });
+      fakeProviderState.responseGate = undefined;
+      releaseGate();
+
+      expect(await ended).toMatchObject({ reason: 'completed' });
+      expect(fakeProviderState.calls).toHaveLength(1);
+    } finally {
+      fakeProviderState.responseGate = undefined;
+      releaseGate();
+      await harness.close();
+      restoreEnvs();
+    }
+  });
 });
 
 async function runPrompt(
@@ -952,6 +993,19 @@ async function configureFakeProvider(harness: KimiHarness): Promise<void> {
     },
     defaultModel: 'fake-model',
   });
+}
+
+function promptAborted(promptId: string): (event: Event) => boolean {
+  return (event) => event.type === 'prompt.aborted' && event.promptId === promptId;
+}
+
+async function rejectionOf(run: () => Promise<unknown>): Promise<unknown> {
+  try {
+    await run();
+  } catch (error) {
+    return error;
+  }
+  throw new Error('expected the call to reject');
 }
 
 function waitForEvent(

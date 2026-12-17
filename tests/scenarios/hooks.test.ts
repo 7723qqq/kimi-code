@@ -53,7 +53,59 @@ const gateTest = scenarioTest({
   },
 });
 
+const BLOCK_REASON = 'forbidden by policy';
+const blockedTest = scenarioTest({
+  config: {
+    hooks: [
+      {
+        event: 'UserPromptSubmit',
+        matcher: 'forbidden',
+        command: `"${process.execPath}" -e "process.stderr.write('${BLOCK_REASON}'); process.exit(2)"`,
+      },
+    ],
+  },
+});
+
 describe('hooks over KAP', () => {
+  blockedTest('runs the next prompt after a UserPromptSubmit hook block instead of failing busy', async ({ kap, model }) => {
+    model.script(say('answer after block'));
+    const session = await kap.createSession();
+
+    expect(await kap.prompt(session.id, 'say the forbidden word')).toMatchObject({ status: 'blocked' });
+    await kap.waitIdle(session.id);
+    expect(model.requests('main')).toEqual([]);
+
+    await kap.prompt(session.id, 'say something allowed');
+    await kap.waitIdle(session.id);
+    expect(model.requests('main')).toHaveLength(1);
+    const turns = await kap.turns(session.id);
+    expect(turns.at(-1)).toMatchObject({ outcome: 'completed' });
+    expect(turns.at(-1)?.items.at(-1)).toMatchObject({
+      type: 'assistant_message',
+      text: 'answer after block',
+    });
+  });
+
+  blockedTest('flushes the blocked hook reminder into manual compaction instead of failing busy', async ({ kap, model }) => {
+    model.script(say('answer after compaction'));
+    model.lane('compaction').script(say('compacted summary'));
+    const session = await kap.createSession();
+
+    expect(await kap.prompt(session.id, 'say the forbidden word')).toMatchObject({ status: 'blocked' });
+    await kap.waitIdle(session.id);
+
+    await kap.compact(session.id);
+    await kap.waitIdle(session.id);
+    const [compactionRequest] = model.requests('compaction');
+    expect(compactionRequest?.view.messages.some((message) => message.text.includes(BLOCK_REASON))).toBe(true);
+
+    await kap.prompt(session.id, 'say something allowed');
+    await kap.waitIdle(session.id);
+    const turns = await kap.turns(session.id);
+    expect(turns.at(-1)).toMatchObject({ outcome: 'completed' });
+    expect(turns.at(-1)?.items.at(-1)).toMatchObject({ type: 'assistant_message', text: 'answer after compaction' });
+  });
+
   for (const [label, submit] of STOPPED_EARLY) {
     gateTest(
       `retracts ${label} aborted while the server still prepares it, so the model never sees it and it leaves no turn`,

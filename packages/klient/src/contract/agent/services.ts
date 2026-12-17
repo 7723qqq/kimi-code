@@ -51,6 +51,7 @@ export const agentSkillContract = {
 
 export const agentLoopContract = {
   cancelFromUser: { input: z.tuple([z.number().optional()]), output: noResult },
+  cancelPrompt: { input: z.tuple([z.string()]), output: noResult },
 } satisfies ServiceContract;
 
 export const agentPermissionModeContract = {
