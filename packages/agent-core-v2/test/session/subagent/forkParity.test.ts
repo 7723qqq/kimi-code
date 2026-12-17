@@ -58,11 +58,15 @@ import {
   appService,
   createScriptedGenerate,
   llmGenerateServices,
+  permissionModeServices,
   sessionServices,
   telemetryServices,
   openTestAgent,
   type TestAgentContext,
 } from '../../harness';
+import { call, say, type ModelRequest } from '@moonshot-ai/testkit/model';
+import { testkitAgentFixtures, testkitAgentTest } from '../../harness/testkit';
+import { shapeTool, toolResultCombinations } from '../../harness/toolResultShapes';
 
 class ScopedAppendLogStore implements IAppendLogStore {
   declare readonly _serviceBrand: undefined;
@@ -683,3 +687,44 @@ describe('subagent task reminders and btw request parity', () => {
     expect(agentResult).toContain(STOPPED_CHILD_FINDING);
   }, 20_000);
 });
+
+describe('btw inherited tool results', () => {
+  const testWithBtw = testkitAgentTest(
+    testkitAgentFixtures(
+      permissionModeServices('yolo'),
+      appService(IAppendLogStore, new ScopedAppendLogStore()),
+    ),
+    30_000,
+  );
+
+  testWithBtw(
+    'hands a btw child every combination of tool result exactly as main sent it',
+    async ({ agent, model }) => {
+      const combinations = toolResultCombinations();
+      agent.get(IAgentToolRegistryService).register(shapeTool('Shape', combinations));
+      await agent.restorePersisted();
+      const shapes = Object.keys(combinations);
+      model.script(
+        ...shapes.map((shape, index) => call('Shape', { shape }, { id: `call_${String(index)}` })),
+        say('Every combination came back.'),
+      );
+      await agent.rpc.prompt({ input: [{ type: 'text', text: 'Return every combination.' }] });
+      await agent.untilTurnEnd();
+
+      const childId = await agent.get(ISessionBtwService).start();
+      const childLoop = agent.get(IAgentLifecycleService).handleOf(childId)!.accessor.get(IAgentLoopService);
+      model.lane('subagent').script(say('child'));
+      const prompt = childLoop.submit({ role: 'user', content: [{ type: 'text', text: 'side question' }] });
+      expect((await childLoop.promptHandle(prompt.id)!.completion).state).toBe('completed');
+
+      const sentByMain = sentToolMessages(model.requests('main').at(-1)!);
+      expect(sentByMain).toHaveLength(shapes.length);
+      expect(sentToolMessages(model.requests('subagent')[0]!)).toEqual(sentByMain);
+    },
+  );
+});
+
+function sentToolMessages(request: ModelRequest): readonly unknown[] {
+  const { messages } = request.body as { readonly messages: readonly { readonly role: string }[] };
+  return messages.filter((message) => message.role === 'tool');
+}

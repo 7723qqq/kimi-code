@@ -8,7 +8,7 @@ import type { ToolDescription as CoreToolDescription } from '@moonshot-ai/core/l
 import type { LLMRequestTrace } from '#/llm-adapter/contract/request-trace';
 import type { FullLoopLlmRequester } from '@moonshot-ai/core/loop/index';
 import type { LlmRequestModel } from '@moonshot-ai/core/llm/request';
-import { historyFromContext } from '#/agent/loop/history';
+import { historyFromContextPreservingToolNotes } from '#/agent/loop/history';
 import { runOperationRequest } from '#/agent/loop/operationRequest';
 import { unwrapErrorCause } from '#/errors';
 import { usageFromCore } from '#human/llm/usage';
@@ -144,7 +144,7 @@ export async function generateCompactionSummary(
         const outcome = await runOperationRequest(
           llmRequester,
           {
-            messages: historyFromContext(messages),
+            messages: historyFromContextPreservingToolNotes(messages),
             profile: tools === undefined
               ? undefined
               : { tools },

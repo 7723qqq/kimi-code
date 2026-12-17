@@ -802,9 +802,12 @@ function coreResultFromLegacy(
   stopTurnReason: string | undefined,
 ): CoreToolResult {
   const output = result.output;
-  const content: ContentPart[] = typeof output === 'string'
+  const parts: ContentPart[] = typeof output === 'string'
     ? [{ type: 'text', text: output }]
     : [...output];
+  const content: ContentPart[] = typeof result.note === 'string'
+    ? [...parts, { type: 'text', text: result.note }]
+    : parts;
   const text = typeof output === 'string'
     ? output
     : output
