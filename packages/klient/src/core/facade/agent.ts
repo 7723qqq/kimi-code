@@ -74,7 +74,7 @@ export interface AgentFacade {
    * unknown or the agent is busy.
    */
   activateSkill(input: { name: string; path?: string; args?: string }): Promise<PromptLaunchResult>;
-  cancel(input?: { turnId?: number }): Promise<void>;
+  cancel(input?: { turnId?: number; promptId?: string }): Promise<void>;
   runShellCommand(input: { command: string; commandId?: string }): Promise<ShellCommandResult>;
   cancelShellCommand(input: { commandId: string }): Promise<void>;
   getModel(): Promise<string>;
@@ -126,14 +126,14 @@ export function createAgentFacade(call: ScopedCaller, scope: ScopeRef): AgentFac
     activateSkill: (input) =>
       call(scope, 'agentSkillService', 'activate', [input]) as Promise<PromptLaunchResult>,
     cancel: (input) =>
-      // No turnId sends an empty arg list: `[undefined]` would cross the wire
-      // as `[null]`, and `cancelFromUser(null)` would not match the active turn.
-      call(
-        scope,
-        'agentLoopService',
-        'cancelFromUser',
-        input?.turnId === undefined ? [] : [input.turnId],
-      ) as Promise<void>,
+      (input?.promptId === undefined
+        ? call(
+            scope,
+            'agentLoopService',
+            'cancelFromUser',
+            input?.turnId === undefined ? [] : [input.turnId],
+          )
+        : call(scope, 'agentLoopService', 'cancelPrompt', [input.promptId])) as Promise<void>,
     runShellCommand: (input) =>
       call(scope, 'agentShellCommandService', 'run', [input]) as Promise<ShellCommandResult>,
     cancelShellCommand: (input) =>

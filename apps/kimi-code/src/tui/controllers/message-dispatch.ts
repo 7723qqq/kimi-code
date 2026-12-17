@@ -110,6 +110,7 @@ export interface MessageDispatchHost {
     input: T | Promise<T>,
     dispatch: (input: T) => Promise<R>,
   ): Promise<R>;
+  armPromptBeforeTurn?(promptId: string): void;
   track(event: string, properties?: Parameters<KimiHarness['track']>[1]): void;
   showSessionOccupancyPrompt(prompt: SessionOccupancyPrompt): void;
   restoreInputText(text: string): void;
@@ -462,8 +463,10 @@ export class MessageDispatchController {
         extraction.imageAttachmentIds.length > 0 ? extraction.imageAttachmentIds : undefined,
     });
     const skills = prepared.skills;
+    const promptId = randomUUID();
+    this.host.armPromptBeforeTurn?.(promptId);
     const request = this.host.dispatchPreparedInput(session, input, (parts) =>
-      session.promptWithSkills(parts, skills),
+      session.promptWithSkills(parts, skills, { promptId }),
     );
     this.staging.trackDispatch(stagingLease, request, (error: unknown) => {
       // A rejected bundle never reached a turn: hand the staged media back to
@@ -776,6 +779,7 @@ export class MessageDispatchController {
         !goalActive && stagingIds.length > 0 ? randomUUID() : undefined,
       );
     const submissionId = stagingLease?.submissionId;
+    const promptId = submissionId ?? randomUUID();
     // While a goal is being pursued the engine holds its active turn across the
     // whole continuation loop, so a fresh prompt races the goal driver at every
     // continuation boundary and is rejected with `turn.agent_busy`, dropping
@@ -798,10 +802,11 @@ export class MessageDispatchController {
       );
       return;
     }
+    this.host.armPromptBeforeTurn?.(promptId);
     this.staging.trackDispatch(
       stagingLease,
       this.host.dispatchPreparedInput(session, sdkInput, (parts) =>
-        session.prompt(parts, { promptId: submissionId }),
+        session.prompt(parts, { promptId }),
       ),
       (error) => {
         this.failSessionRequest(
@@ -1202,6 +1207,7 @@ export class MessageDispatchController {
       this.staging.bindToTurn(stagingLease, currentTurnId);
     }
     const steerPromptId = randomUUID();
+    if (startsNewTurn) this.host.armPromptBeforeTurn?.(steerPromptId);
     const dispatch = (items: readonly SteerInputItem[]) => {
       const payload = combineSteerInput(items);
       return this.trackSteerSubmission(steeredEntries, payload, steerPromptId, () =>

@@ -941,7 +941,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
         tools: [...tools],
       });
       for (const completion of completions) loop.recordNotification(completion);
-      this.drainPendingToLoop();
+      this.drainPendingToLoop(true);
       if (initialTools !== undefined) this.journal.settleTools(tools);
       await this.taskReconciliation;
       this.maybeSettle();
@@ -1005,7 +1005,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       }
     }
     for (const completion of completions) loop.recordNotification(completion);
-    this.drainPendingToLoop();
+    this.drainPendingToLoop(true);
     this.maybeSettle();
   }
 
@@ -1383,8 +1383,21 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
 
   remind(...messages: readonly Message[]): void {
     if (this.disposing) throw abortError('Agent loop disposed');
-    if (this.released && this.quiescenceDepth === 0) this.loop?.remind(...messages);
-    else this.pendingReminders.push(...messages);
+    const loop = this.loop;
+    if (!this.released || this.quiescenceDepth > 0 || loop === undefined) {
+      this.pendingReminders.push(...messages);
+      return;
+    }
+    loop.remind(...messages);
+    this.flushUnheldReminders(loop);
+  }
+
+  private flushUnheldReminders(loop: Loop): void {
+    const state = loop.state;
+    if (state.status !== 'idle' || state.held) return;
+    if (state.inbox.normal.length > 0 || state.inbox.notify.length > 0) return;
+    if (state.inbox.remind.length === 0) return;
+    loop.flushReminders();
   }
 
   flushReminders(): void {
@@ -1537,9 +1550,18 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
 
   cancel(target?: LoopCancelTarget, reason?: unknown, options?: LoopCancelOptions): boolean {
     const cancellation = reason ?? userCancellationReason();
-    if (target?.promptId === undefined) return this.cancelActiveTurn(target?.turnId, cancellation, options);
+    if (target?.promptId === undefined) {
+      if (target?.turnId !== undefined) return this.cancelActiveTurn(target.turnId, cancellation, options);
+      const awaitingPromptId = this.promptAwaitingItsTurn();
+      if (awaitingPromptId !== undefined) return this.cancel({ promptId: awaitingPromptId }, cancellation, options);
+      if (this.cancelActiveTurn(undefined, cancellation, options)) return true;
+      const admission = this.clientPromptAdmissions.find((candidate) => candidate.cancellation === undefined);
+      if (admission === undefined) return false;
+      admission.cancellation = cancellation;
+      return true;
+    }
     const { promptId } = target;
-    if (this.prompts.activePrompt()?.id === promptId) return this.cancelActiveTurn(undefined, cancellation, options);
+    if (this.prompts.isActive(promptId)) return this.cancelActiveTurn(undefined, cancellation, options);
     const handle = this.promptHandle(promptId);
     if (handle === undefined) {
       const admission = this.clientPromptAdmissions.find((candidate) => candidate.promptId === promptId);
@@ -1617,9 +1639,27 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
 
   tryAcquireQuiescence(): IDisposable | undefined {
     if (this.disposing) throw abortError('Agent loop disposed');
-    if (this.quiescenceDepth > 0 || this.historySnapshotDepth > 0 || this.hasPendingRequests()) return undefined;
+    if (this.quiescenceDepth > 0 || this.historySnapshotDepth > 0) return undefined;
+    if (!this.quiescent()) return undefined;
     this.quiescenceDepth += 1;
     return toDisposable(() => this.releaseQuiescence());
+  }
+
+  private quiescent(): boolean {
+    if (this.pendingSubmissions.length > 0 || this.pendingNotifications.length > 0) return false;
+    const loop = this.loop;
+    if (loop === undefined) return true;
+    const state = loop.state;
+    if (state.status !== 'idle' || state.resetting || state.turn !== undefined || state.completionPending) {
+      return false;
+    }
+    const inbox = state.inbox;
+    if (inbox.normal.length > 0) return false;
+    if (!state.held) {
+      if (inbox.notify.length > 0) return false;
+      if (inbox.remind.length > 0) loop.flushReminders();
+    }
+    return true;
   }
 
   tryAcquireHistorySnapshot(): IDisposable | undefined {
@@ -1635,11 +1675,11 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     if (this.quiescenceDepth === 0) return;
     this.quiescenceDepth -= 1;
     if (this.quiescenceDepth > 0 || this.disposing) return;
-    this.drainPendingToLoop();
+    this.drainPendingToLoop(false);
     this.maybeSettle();
   }
 
-  private drainPendingToLoop(): void {
+  private drainPendingToLoop(wakeOnHeldNotify: boolean): void {
     const loop = this.loop;
     if (loop === undefined || !this.released || this.quiescenceDepth > 0) return;
     const normal = new Set(loop.state.inbox.normal.map((item) => item.attributes?.promptId));
@@ -1661,7 +1701,30 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     if (this.quiescenceDepth > 0) return;
     if (this.pendingReminders.length > 0) loop.remind(...this.pendingReminders.splice(0));
     if (loop.state.status === 'interrupted') loop.resume();
-    if (loop.state.inbox.normal.length > 0 || loop.state.inbox.notify.length > 0) loop.start();
+    if (
+      loop.state.inbox.normal.length > 0 ||
+      (wakeOnHeldNotify && loop.state.inbox.notify.length > 0)
+    ) {
+      loop.start();
+    }
+    this.flushUnheldReminders(loop);
+  }
+
+  private promptAwaitingItsTurn(): string | undefined {
+    const state = this.loop?.state;
+    if (state !== undefined) {
+      const turnId = state.turn?.id;
+      if (turnId !== undefined) return this.prompts.pending(turnId)?.entry.attributes?.promptId;
+      for (const entry of state.inbox.normal) {
+        const promptId = entry.attributes?.promptId;
+        if (promptId !== undefined) return promptId;
+      }
+    }
+    for (const entry of this.pendingSubmissions) {
+      const promptId = entry.attributes?.promptId;
+      if (promptId !== undefined) return promptId;
+    }
+    return undefined;
   }
 
   private cancelActiveTurn(turnId: number | undefined, cancellation: unknown, options?: LoopCancelOptions): boolean {
@@ -1690,17 +1753,13 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
 
   private hasPendingRequests(): boolean {
     if (this.disposing) return false;
-    return (
-      this.pendingSubmissions.length > 0 ||
-      this.pendingNotifications.length > 0 ||
-      this.pendingReminders.length > 0 ||
-      (this.loop?.state.inbox.normal.length ?? 0) > 0 ||
-      (this.loop?.state.inbox.notify.length ?? 0) > 0 ||
-      (this.loop?.state.inbox.remind.length ?? 0) > 0 ||
-      (this.loop?.state.completionPending ?? false) ||
-      (this.loop?.state.resetting ?? false) ||
-      (this.loop !== undefined && this.loop.state.status !== 'idle')
-    );
+    if (this.pendingSubmissions.length > 0 || this.pendingNotifications.length > 0) return true;
+    const loop = this.loop;
+    if (loop === undefined) return false;
+    const state = loop.state;
+    if (state.status !== 'idle' || state.resetting || state.completionPending) return true;
+    if (state.inbox.normal.length > 0 || state.inbox.notify.length > 0) return true;
+    return !state.held && (state.inbox.remind.length > 0 || this.pendingReminders.length > 0);
   }
 
   async settled(): Promise<TurnResult | undefined> {

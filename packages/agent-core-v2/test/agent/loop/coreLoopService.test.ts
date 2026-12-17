@@ -2,7 +2,8 @@ import { loopUserEntry } from '#/agent/loop/userEntry';
 import { createControlledPromise } from '@antfu/utils';
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
 
-import type { Message, ToolCall } from '@moonshot-ai/core/llm/message';
+import { createUserMessage, type Message, type ToolCall } from '@moonshot-ai/core/llm/message';
+import { createUserMessage as createPromptMessage } from '#human/llm/message';
 import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import type { LoopRecordedEvent } from '#/agent/contextMemory/loopEventFold';
 import { IAgentLoopService, isMaxStepsExceededError } from '#/agent/loop/loop';
@@ -11,7 +12,9 @@ import { LOOP_CONTROL_SECTION } from '#/agent/loop/configSection';
 import { CoreLoopEvent, onCoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { LoopJournal, restoreLoopJournal } from '#/agent/loop/journal';
 import { IConfigService } from '#/app/config/config';
+import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
 import { IAgentConversationUndoService } from '#/agent/undo/undo';
+import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionRunGate } from '#/session/sessionActivity/sessionRunGate';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -2023,5 +2026,347 @@ describe('loop settled baseline tools', () => {
       inactive.mockRestore();
       await agent.dispose();
     }
+  });
+});
+
+interface CoreLoopProbe {
+  readonly state: {
+    readonly held: boolean;
+    readonly status: 'idle' | 'running' | 'interrupted';
+    readonly inbox: {
+      readonly normal: readonly unknown[];
+      readonly notify: readonly unknown[];
+      readonly remind: readonly unknown[];
+    };
+  };
+  recordNotification(message: ReturnType<typeof createUserMessage>): unknown;
+}
+
+function coreLoopOf(loop: IAgentLoopService): CoreLoopProbe {
+  return (loop as unknown as { loop: CoreLoopProbe }).loop;
+}
+
+function holdFirstStepUntilAbort(
+  loop: IAgentLoopService,
+  entered: { resolve(): void },
+): { dispose(): void } {
+  return loop.hooks.onWillBeginStep.register('hold-active', async (hookCtx, next) => {
+    if (hookCtx.turnId === 0) {
+      entered.resolve();
+      await new Promise<void>((done) => {
+        hookCtx.signal.addEventListener('abort', () => { done(); }, { once: true });
+      });
+    }
+    await next();
+  });
+}
+
+function holdFirstStepUntilRelease(
+  loop: IAgentLoopService,
+  entered: { resolve(): void },
+  release: Promise<void>,
+): { dispose(): void } {
+  return loop.hooks.onWillBeginStep.register('hold-active', async (hookCtx, next) => {
+    if (hookCtx.turnId === 0) {
+      entered.resolve();
+      await release;
+    }
+    await next();
+  });
+}
+
+function holdPromptSubmission(
+  loop: IAgentLoopService,
+  promptText: string,
+  entered: { resolve(): void },
+  release: Promise<void>,
+  captureSignal: (signal: AbortSignal) => void,
+): { dispose(): void } {
+  return loop.hooks.onBeforeSubmitPrompt.register('hold-starting-prompt', async (hookCtx, next) => {
+    const text = hookCtx.promptMessage.content[0];
+    if (text?.type === 'text' && text.text === promptText) {
+      captureSignal(hookCtx.signal);
+      entered.resolve();
+      await release;
+    }
+    await next();
+  });
+}
+
+describe('stop and quiescence semantics', () => {
+  let ctx: TestAgentContext;
+
+  beforeEach(async () => {
+    ctx = createTestAgent();
+    await ctx.open();
+    await ctx.restorePersisted();
+  });
+
+  afterEach(async () => {
+    try {
+      await ctx.expectResumeMatches();
+    } finally {
+      await ctx.dispose();
+    }
+  });
+
+  it('grants quiescence, undo and manual compaction for a parked prompt-only notification on a held loop', async () => {
+    const loop = ctx.get(IAgentLoopService);
+    const core = coreLoopOf(loop);
+    const undo = ctx.get(IAgentConversationUndoService);
+    const compaction = ctx.get(IAgentFullCompactionService);
+    ctx.mockNextResponse({ type: 'text', text: 'answer one' });
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'question one' }] });
+    await ctx.untilTurnEnd();
+    ctx.mockNextResponse({ type: 'text', text: 'answer two' });
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'question two' }] });
+    await ctx.untilTurnEnd();
+
+    core.recordNotification(createUserMessage('task completed notice', { promptId: 'n_parked' }));
+    expect(core.state.held).toBe(true);
+    expect(core.state.inbox.notify).toHaveLength(1);
+    expect(loop.snapshot().hasPendingRequests).toBe(true);
+
+    const hold = loop.tryAcquireQuiescence();
+    expect(hold).toBeDefined();
+    hold!.dispose();
+
+    expect(await undo.undo(1)).toBe(1);
+    expect(core.state.inbox.notify).toHaveLength(1);
+
+    ctx.mockNextResponse({ type: 'text', text: 'compaction summary' });
+    const completed = ctx.once('compaction.completed');
+    expect(compaction.begin({ source: 'manual' })).toBe(true);
+    await compaction.compacting?.promise;
+    await completed;
+  });
+
+  it('allows a second undo and manual compaction with only a parked reminder and flushes it into history', async () => {
+    const loop = ctx.get(IAgentLoopService);
+    const core = coreLoopOf(loop);
+    const undo = ctx.get(IAgentConversationUndoService);
+    const compaction = ctx.get(IAgentFullCompactionService);
+    const ask = async (promptId: string, text: string) => {
+      ctx.mockNextResponse({ type: 'text', text: `answer ${promptId}` });
+      const { id } = loop.submit(loopUserEntry({
+        message: { role: 'user', content: [{ type: 'text', text }] },
+        meta: { tracked: true, promptId, origin: { kind: 'user' } },
+      }));
+      expect(await loop.promptHandle(id)!.completion).toMatchObject({ state: 'completed' });
+    };
+    await ask('p_u1', 'question one');
+    await ask('p_u2', 'question two');
+    await undo.undo(1);
+    expect(core.state.held).toBe(true);
+
+    loop.remind({ role: 'user', content: [{ type: 'text', text: '<system-reminder>after-first-undo</system-reminder>' }] });
+    expect(core.state.inbox.remind).toHaveLength(1);
+    expect(loop.snapshot().hasPendingRequests).toBe(false);
+    const hold = loop.tryAcquireQuiescence();
+    expect(hold).toBeDefined();
+    hold!.dispose();
+
+    expect(await undo.undo(1)).toBe(1);
+    expect(JSON.stringify(loop.history())).toContain('after-first-undo');
+
+    await ask('p_u3', 'question three');
+    expect(JSON.stringify(ctx.llmCalls.at(-1))).toContain('after-first-undo');
+
+    loop.remind({ role: 'user', content: [{ type: 'text', text: '<system-reminder>before-compact</system-reminder>' }] });
+    expect(loop.snapshot().hasPendingRequests).toBe(false);
+    ctx.mockNextResponse({ type: 'text', text: 'compaction summary' });
+    const completed = ctx.once('compaction.completed');
+    expect(compaction.begin({ source: 'manual' })).toBe(true);
+    await compaction.compacting?.promise;
+    await completed;
+    expect(JSON.stringify(ctx.llmCalls.at(-1))).toContain('before-compact');
+  });
+
+  it('keeps a parked reminder passive on an unstarted loop and delivers it with the first prompt', async () => {
+    const fresh = createTestAgent();
+    await fresh.open();
+    try {
+      const loop = fresh.get(IAgentLoopService);
+      loop.remind({ role: 'user', content: [{ type: 'text', text: '<system-reminder>unstarted-note</system-reminder>' }] });
+      expect(loop.snapshot().state).toBe('idle');
+      expect(loop.snapshot().hasPendingRequests).toBe(false);
+      const hold = loop.tryAcquireQuiescence();
+      expect(hold).toBeDefined();
+      hold!.dispose();
+
+      await fresh.restorePersisted();
+      fresh.mockNextResponse({ type: 'text', text: 'first answer' });
+      await fresh.rpc.prompt({ input: [{ type: 'text', text: 'first question' }] });
+      await fresh.untilTurnEnd();
+      expect(fresh.llmCalls).toHaveLength(1);
+      expect(JSON.stringify(fresh.llmCalls[0])).toContain('unstarted-note');
+      expect(JSON.stringify(fresh.llmCalls[0])).toContain('first question');
+    } finally {
+      await fresh.dispose();
+    }
+  });
+
+  it('allows continueTurn after cancellation with a parked reminder and delivers it on the continued turn', async () => {
+    const loop = ctx.get(IAgentLoopService);
+    const core = coreLoopOf(loop);
+    const entered = createControlledPromise<void>();
+    const subscription = holdFirstStepUntilAbort(loop, entered);
+    try {
+      const first = loop.submit(loopUserEntry({
+        message: { role: 'user', content: [{ type: 'text', text: 'stream until cancelled' }] },
+        meta: { tracked: true, promptId: 'p_cancel', origin: { kind: 'user' } },
+      }));
+      await entered;
+      expect(loop.cancel({ turnId: 0 })).toBe(true);
+      expect(await loop.promptHandle(first.id)!.completion).toMatchObject({ state: 'cancelled' });
+      expect(core.state.held).toBe(true);
+
+      loop.remind({ role: 'user', content: [{ type: 'text', text: '<system-reminder>after-cancel-note</system-reminder>' }] });
+      expect(core.state.inbox.remind).toHaveLength(1);
+      expect(loop.snapshot().hasPendingRequests).toBe(false);
+      const hold = loop.tryAcquireQuiescence();
+      expect(hold).toBeDefined();
+      hold!.dispose();
+
+      ctx.mockNextResponse({ type: 'text', text: 'resumed after cancel' });
+      expect(() => { loop.continueTurn(); }).not.toThrow();
+      await loop.settled();
+      expect(ctx.llmCalls).toHaveLength(1);
+      expect(JSON.stringify(ctx.llmCalls[0])).toContain('after-cancel-note');
+    } finally {
+      subscription.dispose();
+    }
+  });
+
+  it('cancels a starting prompt when cancelled without a target', async () => {
+    const loop = ctx.get(IAgentLoopService);
+    const entered = createControlledPromise<void>();
+    const release = createControlledPromise<void>();
+    const firstPrompt = 'Cancel this prompt.';
+    const nextPrompt = 'Keep this prompt.';
+    let hookSignal: AbortSignal | undefined;
+    const hook = holdPromptSubmission(loop, firstPrompt, entered, release, (signal) => {
+      hookSignal = signal;
+    });
+    ctx.mockNextResponse({ type: 'text', text: 'Here is the reply.' });
+    try {
+      const starting = submitPromptTurn(loop, {
+        role: 'user',
+        content: [{ type: 'text', text: firstPrompt }],
+        attributes: { promptId: 'starting-prompt', origin: { kind: 'user' } },
+      }).turn;
+      await entered;
+      expect(loop.cancel()).toBe(true);
+      expect(hookSignal?.aborted).toBe(true);
+      release.resolve();
+      expect(await starting.result).toMatchObject({ type: 'cancelled' });
+      expect(await loop.promptHandle('starting-prompt')!.completion).toMatchObject({ state: 'cancelled' });
+
+      const next = submitPromptTurn(loop, createPromptMessage(nextPrompt)).turn;
+      expect(await next.result).toMatchObject({ type: 'completed' });
+      expect(ctx.llmCalls.map(lastUserText)).toEqual([nextPrompt]);
+    } finally {
+      release.resolve();
+      hook.dispose();
+    }
+  });
+
+  it('cancels the first queued prompt when cancelled without a target', async () => {
+    const loop = ctx.get(IAgentLoopService);
+    const hold = loop.tryAcquireQuiescence();
+    expect(hold).toBeDefined();
+    ctx.mockNextResponse({ type: 'text', text: 'Here is the reply.' });
+    try {
+      const queued = submitPromptTurn(loop, {
+        role: 'user',
+        content: [{ type: 'text', text: 'Cancel this prompt.' }],
+        attributes: { promptId: 'queued-first', origin: { kind: 'user' } },
+      }).turn;
+      expect(loop.snapshot().queue).toHaveLength(1);
+
+      expect(loop.cancel()).toBe(true);
+      expect(await queued.result).toMatchObject({ type: 'cancelled' });
+      expect(await loop.promptHandle('queued-first')!.completion).toMatchObject({ state: 'cancelled' });
+
+      const next = submitPromptTurn(loop, createPromptMessage('Keep this prompt.')).turn;
+      hold?.dispose();
+      expect(await next.result).toMatchObject({ type: 'completed' });
+      expect(ctx.llmCalls.map(lastUserText)).toEqual(['Keep this prompt.']);
+    } finally {
+      hold?.dispose();
+    }
+  });
+
+  it('cancels a client prompt admitted after a targetless cancel during metadata update', async () => {
+    const loop = ctx.get(IAgentLoopService);
+    const metadata = ctx.get(ISessionMetadata);
+    const entered = createControlledPromise<void>();
+    const release = createControlledPromise<void>();
+    const gates: Array<Promise<void> | undefined> = [release];
+    const update = spyOn(metadata, 'applyPromptMetadata').mockImplementation(async () => {
+      entered.resolve();
+      await gates.shift();
+      return false;
+    });
+    try {
+      const launching = loop.submit({
+        input: [{ type: 'text', text: 'Cancel this prompt.' }],
+        promptId: 'admitting-prompt',
+      });
+      await entered;
+
+      expect(loop.cancel()).toBe(true);
+      release.resolve();
+      expect(await launching).toBeUndefined();
+      expect(await loop.promptHandle('admitting-prompt')!.completion).toMatchObject({ state: 'cancelled' });
+
+      ctx.mockNextResponse({ type: 'text', text: 'kept' });
+      const next = loop.submit({
+        input: [{ type: 'text', text: 'Keep this prompt.' }],
+        promptId: 'next-prompt',
+      });
+      expect(await next).toMatchObject({ turn_id: expect.any(Number) });
+      expect(await loop.promptHandle('next-prompt')!.completion).toMatchObject({ state: 'completed' });
+      expect(ctx.llmCalls.map(lastUserText)).toEqual(['Keep this prompt.']);
+    } finally {
+      release.resolve();
+      update.mockRestore();
+    }
+  });
+
+  it('stops only the active turn when cancelled without a target and keeps queued prompts', async () => {
+    const loop = ctx.get(IAgentLoopService);
+    const entered = createControlledPromise<void>();
+    const release = createControlledPromise<void>();
+    const hook = holdFirstStepUntilRelease(loop, entered, release);
+    ctx.mockNextResponse({ type: 'text', text: 'Active reply.' });
+    ctx.mockNextResponse({ type: 'text', text: 'Queued reply.' });
+    try {
+      const active = submitPromptTurn(loop, createPromptMessage('Start the active turn.')).turn;
+      await entered;
+      const queuedHandle = loop.submit(loopUserEntry({
+        message: { role: 'user', content: [{ type: 'text', text: 'Run the queued turn.' }] },
+        meta: { promptId: 'queued-prompt', origin: { kind: 'user' } },
+      }));
+
+      expect(loop.cancel()).toBe(true);
+      release.resolve();
+      expect(await active.result).toMatchObject({ type: 'cancelled' });
+      expect(await loop.promptHandle(queuedHandle.id)!.completion).toMatchObject({ state: 'completed' });
+      expect(ctx.llmCalls).toHaveLength(1);
+      expect(lastUserText(ctx.llmCalls[0]!)).toContain('Run the queued turn.');
+    } finally {
+      release.resolve();
+      hook.dispose();
+    }
+  });
+
+  it('returns false for a targetless cancel while idle', async () => {
+    const loop = ctx.get(IAgentLoopService);
+    expect(loop.cancel()).toBe(false);
+    ctx.mockNextResponse({ type: 'text', text: 'Here is the reply.' });
+    const turn = submitPromptTurn(loop, createPromptMessage('Keep this prompt.')).turn;
+    expect(await turn.result).toMatchObject({ type: 'completed' });
+    expect(ctx.llmCalls.map(lastUserText)).toEqual(['Keep this prompt.']);
   });
 });

@@ -835,7 +835,7 @@ describe('KimiTUI message flow', () => {
     driver.handleUserInput('hello');
 
     await waitForAssertion(() => {
-      expect(session.prompt).toHaveBeenCalledWith('hello', { promptId: undefined });
+      expect(session.prompt).toHaveBeenCalledWith('hello', { promptId: expect.any(String) });
     });
     expect(harness.createSession).toHaveBeenCalledTimes(1);
     expect(harness.createSession).toHaveBeenCalledWith({
@@ -864,7 +864,7 @@ describe('KimiTUI message flow', () => {
     driver.handleUserInput('hello');
 
     await waitForAssertion(() => {
-      expect(session.prompt).toHaveBeenCalledWith('hello', { promptId: undefined });
+      expect(session.prompt).toHaveBeenCalledWith('hello', { promptId: expect.any(String) });
     });
     expect(harness.createSession).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -923,9 +923,11 @@ describe('KimiTUI message flow', () => {
     driver.handleUserInput('/skill:my-skill src/app.ts');
 
     await waitForAssertion(() => {
-      expect(session.promptWithSkills).toHaveBeenCalledWith('/skill:my-skill src/app.ts', [
-        { name: 'my-skill', args: 'src/app.ts' },
-      ]);
+      expect(session.promptWithSkills).toHaveBeenCalledWith(
+        '/skill:my-skill src/app.ts',
+        [{ name: 'my-skill', args: 'src/app.ts' }],
+        { promptId: expect.any(String) },
+      );
       expect(driver.state.transcriptEntries.filter((entry) => entry.kind === 'user')).toMatchObject(
         [{ content: '/skill:my-skill src/app.ts' }],
       );
@@ -965,6 +967,7 @@ describe('KimiTUI message flow', () => {
       expect(session.promptWithSkills).toHaveBeenCalledWith(
         'please /skill:review and /skill:security this change',
         [{ name: 'review' }, { name: 'security' }],
+        { promptId: expect.any(String) },
       );
     });
     expect(session.prompt).not.toHaveBeenCalled();
@@ -1000,9 +1003,11 @@ describe('KimiTUI message flow', () => {
     driver.handleUserInput('/skill:review');
 
     await waitForAssertion(() => {
-      expect(session.promptWithSkills).toHaveBeenCalledWith('/skill:review', [
-        expect.objectContaining({ name: 'review', path }),
-      ]);
+      expect(session.promptWithSkills).toHaveBeenCalledWith(
+        '/skill:review',
+        [expect.objectContaining({ name: 'review', path })],
+        { promptId: expect.any(String) },
+      );
     });
   });
 
@@ -1035,9 +1040,11 @@ describe('KimiTUI message flow', () => {
     driver.handleUserInput(command);
 
     await waitForAssertion(() => {
-      expect(session.promptWithSkills).toHaveBeenCalledWith(command, [
-        expect.objectContaining({ path }),
-      ]);
+      expect(session.promptWithSkills).toHaveBeenCalledWith(
+        command,
+        [expect.objectContaining({ path })],
+        { promptId: expect.any(String) },
+      );
     });
   });
 
@@ -1156,9 +1163,11 @@ describe('KimiTUI message flow', () => {
     driver.handleUserInput('/skill:review');
 
     await waitForAssertion(() => {
-      expect(session.promptWithSkills).toHaveBeenCalledWith('/skill:review', [
-        expect.objectContaining({ name: 'review', path }),
-      ]);
+      expect(session.promptWithSkills).toHaveBeenCalledWith(
+        '/skill:review',
+        [expect.objectContaining({ name: 'review', path })],
+        { promptId: expect.any(String) },
+      );
     });
     const entry = driver.state.transcriptEntries.find(
       (item) => item.kind === 'user' && item.content === '/skill:review',
@@ -1564,6 +1573,7 @@ describe('KimiTUI message flow', () => {
       expect(session.promptWithSkills).toHaveBeenCalledWith(
         '/skill:review check this /skill:security',
         [{ name: 'review' }, { name: 'security' }],
+        { promptId: expect.any(String) },
       );
     });
     expect(session.activateSkill).not.toHaveBeenCalled();
@@ -1590,9 +1600,11 @@ describe('KimiTUI message flow', () => {
     driver.handleUserInput('/skill:review check /skill:review');
 
     await waitForAssertion(() => {
-      expect(session.promptWithSkills).toHaveBeenCalledWith('/skill:review check /skill:review', [
-        { name: 'review' },
-      ]);
+      expect(session.promptWithSkills).toHaveBeenCalledWith(
+        '/skill:review check /skill:review',
+        [{ name: 'review' }],
+        { promptId: expect.any(String) },
+      );
     });
     expect(session.activateSkill).not.toHaveBeenCalled();
   });
@@ -1633,6 +1645,7 @@ describe('KimiTUI message flow', () => {
           { type: 'text', text: ' /skill:security' },
         ],
         [{ name: 'review' }, { name: 'security' }],
+        { promptId: expect.any(String) },
       );
     });
   });
@@ -1667,6 +1680,7 @@ describe('KimiTUI message flow', () => {
       expect(session.promptWithSkills).toHaveBeenCalledWith(
         '/skill:review\ncheck this /skill:security',
         [{ name: 'review' }, { name: 'security' }],
+        { promptId: expect.any(String) },
       );
     });
     expect(session.prompt).not.toHaveBeenCalled();
@@ -1693,9 +1707,11 @@ describe('KimiTUI message flow', () => {
     driver.handleUserInput('/dance please use /skill:review');
 
     await waitForAssertion(() => {
-      expect(session.promptWithSkills).toHaveBeenCalledWith('/dance please use /skill:review', [
-        { name: 'review' },
-      ]);
+      expect(session.promptWithSkills).toHaveBeenCalledWith(
+        '/dance please use /skill:review',
+        [{ name: 'review' }],
+        { promptId: expect.any(String) },
+      );
     });
     expect(session.prompt).not.toHaveBeenCalled();
   });
@@ -1736,7 +1752,9 @@ describe('KimiTUI message flow', () => {
     driver.state.editor.handleInput('\r');
 
     await waitForAssertion(() => {
-      expect(session.promptWithSkills).toHaveBeenCalledWith(input, skills);
+      expect(session.promptWithSkills).toHaveBeenCalledWith(input, skills, {
+        promptId: expect.any(String),
+      });
     });
     expect(driver.state.queuedMessages).toEqual([]);
     expect(driver.state.appState.goal?.status).toBe('active');
@@ -2921,7 +2939,7 @@ describe('KimiTUI message flow', () => {
 
     resolveCreate(lazySession);
     await waitForAssertion(() => {
-      expect(lazySession.prompt).toHaveBeenCalledWith('hello', { promptId: undefined });
+      expect(lazySession.prompt).toHaveBeenCalledWith('hello', { promptId: expect.any(String) });
       expect(stripSgr(renderTranscript(driver))).toContain('Cannot /new while streaming');
     });
     expect(harness.createSession).toHaveBeenCalledTimes(1);
@@ -2971,7 +2989,7 @@ describe('KimiTUI message flow', () => {
 
     resolveCreate(lazySession);
     await waitForAssertion(() => {
-      expect(lazySession.prompt).toHaveBeenCalledWith('hello', { promptId: undefined });
+      expect(lazySession.prompt).toHaveBeenCalledWith('hello', { promptId: expect.any(String) });
       expect(lazySession.setThinking).toHaveBeenCalledWith('low');
       expect(stripSgr(renderTranscript(driver))).toContain('Thinking set to low.');
       expect(stripSgr(renderTranscript(driver))).not.toContain('Takes effect from the next turn.');
@@ -3109,7 +3127,7 @@ describe('KimiTUI message flow', () => {
 
     resolveSetModel();
     await waitForAssertion(() =>
-      expect(session.prompt).toHaveBeenCalledWith('after switch', { promptId: undefined }),
+      expect(session.prompt).toHaveBeenCalledWith('after switch', { promptId: expect.any(String) }),
     );
     expect(calls).toEqual([
       'compact',
@@ -3189,7 +3207,7 @@ describe('KimiTUI message flow', () => {
 
     resolveSetModel();
     await waitForAssertion(() =>
-      expect(session.prompt).toHaveBeenCalledWith('first after', { promptId: undefined }),
+      expect(session.prompt).toHaveBeenCalledWith('first after', { promptId: expect.any(String) }),
     );
   });
 
@@ -3233,7 +3251,7 @@ describe('KimiTUI message flow', () => {
     driver.drainQueueIfIdle();
 
     await waitForAssertion(() =>
-      expect(session.prompt).toHaveBeenCalledWith('after switch', { promptId: undefined }),
+      expect(session.prompt).toHaveBeenCalledWith('after switch', { promptId: expect.any(String) }),
     );
     expect(session.setModel).not.toHaveBeenCalled();
   });
@@ -3323,7 +3341,7 @@ describe('KimiTUI message flow', () => {
 
     resolveCreate(lazySession);
     await waitForAssertion(() => {
-      expect(lazySession.prompt).toHaveBeenCalledWith('hello', { promptId: undefined });
+      expect(lazySession.prompt).toHaveBeenCalledWith('hello', { promptId: expect.any(String) });
       expect(stripSgr(renderTranscript(driver))).toContain(
         'Cannot switch sessions while streaming',
       );
@@ -3349,7 +3367,7 @@ describe('KimiTUI message flow', () => {
     driver.handleUserInput('hello');
 
     await waitForAssertion(() => {
-      expect(session.prompt).toHaveBeenCalledWith('hello', { promptId: undefined });
+      expect(session.prompt).toHaveBeenCalledWith('hello', { promptId: expect.any(String) });
     });
     expect(harness.createSession).toHaveBeenCalledWith(
       expect.objectContaining({ model: 'k2', thinking: 'high' }),
@@ -3380,7 +3398,7 @@ describe('KimiTUI message flow', () => {
     driver.handleUserInput('hello');
 
     await waitForAssertion(() => {
-      expect(session.prompt).toHaveBeenCalledWith('hello', { promptId: undefined });
+      expect(session.prompt).toHaveBeenCalledWith('hello', { promptId: expect.any(String) });
     });
     expect(harness.createSession).toHaveBeenCalledWith(
       expect.objectContaining({ planMode: undefined }),
@@ -3398,7 +3416,7 @@ describe('KimiTUI message flow', () => {
     driver.handleUserInput('hello');
 
     await waitForAssertion(() => {
-      expect(session.prompt).toHaveBeenCalledWith('hello', { promptId: undefined });
+      expect(session.prompt).toHaveBeenCalledWith('hello', { promptId: expect.any(String) });
     });
     expect(harness.createSession).toHaveBeenCalledWith(expect.objectContaining({ planMode: true }));
   });
@@ -3421,7 +3439,7 @@ describe('KimiTUI message flow', () => {
     driver.handleUserInput('ls');
 
     await waitForAssertion(() => {
-      expect(session.prompt).toHaveBeenCalledWith('hello', { promptId: undefined });
+      expect(session.prompt).toHaveBeenCalledWith('hello', { promptId: expect.any(String) });
     });
     expect(runShellCommand).not.toHaveBeenCalled();
     expect(driver.state.queuedMessages).toEqual([{ text: 'ls', agentId: 'main', mode: 'bash' }]);
@@ -3470,7 +3488,7 @@ describe('KimiTUI message flow', () => {
     driver.handleUserInput('/skill:my-skill');
 
     await waitForAssertion(() => {
-      expect(session.prompt).toHaveBeenCalledWith('hello', { promptId: undefined });
+      expect(session.prompt).toHaveBeenCalledWith('hello', { promptId: expect.any(String) });
     });
     expect(session.activateSkill).not.toHaveBeenCalled();
     expect(harness.createSession).toHaveBeenCalledTimes(1);
@@ -3738,7 +3756,7 @@ describe('KimiTUI message flow', () => {
     driver.handleUserInput('hello');
 
     await waitForAssertion(() => {
-      expect(session.prompt).toHaveBeenCalledWith('hello', { promptId: undefined });
+      expect(session.prompt).toHaveBeenCalledWith('hello', { promptId: expect.any(String) });
     });
     expect(harness.createSession).toHaveBeenCalledWith(
       expect.objectContaining({ planMode: undefined }),
@@ -3788,7 +3806,7 @@ describe('KimiTUI message flow', () => {
     driver.handleUserInput('hello');
 
     await waitForAssertion(() => {
-      expect(session.prompt).toHaveBeenCalledWith('hello', { promptId: undefined });
+      expect(session.prompt).toHaveBeenCalledWith('hello', { promptId: expect.any(String) });
     });
     expect(harness.createSession).toHaveBeenCalledWith(
       expect.objectContaining({ permission: 'yolo' }),
@@ -4428,7 +4446,7 @@ command = "vim"
     driver.handleUserInput('hello');
 
     await waitForAssertion(() => {
-      expect(session.prompt).toHaveBeenCalledWith('hello', { promptId: undefined });
+      expect(session.prompt).toHaveBeenCalledWith('hello', { promptId: expect.any(String) });
     });
     expect(driver.state.appState.streamingPhase).not.toBe('idle');
     expect(readStreamingPhase(driver)).toBe('waiting');
@@ -5355,9 +5373,11 @@ command = "vim"
             expect(session.promptWithSkills).toHaveBeenCalled();
           });
           if (delivery === 'enter')
-            expect(session.promptWithSkills).toHaveBeenCalledWith('/skill:review    explain this', [
-              { name: 'review', args: 'explain this' },
-            ]);
+            expect(session.promptWithSkills).toHaveBeenCalledWith(
+              '/skill:review    explain this',
+              [{ name: 'review', args: 'explain this' }],
+              { promptId: expect.any(String) },
+            );
           else
             expect(session.promptWithSkills).toHaveBeenCalledWith(
               '/skill:review    explain this',
@@ -5741,6 +5761,7 @@ command = "vim"
             { type: 'video_url', videoUrl: { url: 'kimi-file://file-skill-video' } },
           ],
           skills,
+          { promptId: expect.any(String) },
         );
       });
       expect(driver.state.transcriptEntries).toContainEqual(
@@ -6104,6 +6125,7 @@ command = "vim"
           { type: 'video_url', videoUrl: { url: 'kimi-file://file-retried-skill' } },
         ],
         [{ name: 'review' }],
+        { promptId: expect.any(String) },
       );
     });
     emitTurn(driver, 1);
@@ -6159,7 +6181,9 @@ command = "vim"
       const skills = input.startsWith('/skill:')
         ? [{ name: 'security', args: 'file.ts' }]
         : [{ name: 'security' }];
-      expect(session.promptWithSkills).toHaveBeenLastCalledWith(edited, skills);
+      expect(session.promptWithSkills).toHaveBeenLastCalledWith(edited, skills, {
+        promptId: expect.any(String),
+      });
       expect(driver.state.queuedMessages).toEqual([]);
     },
   );
@@ -6327,7 +6351,7 @@ command = "vim"
     await waitForAssertion(() => {
       expect(session.prompt).toHaveBeenCalledTimes(2);
     });
-    expect(session.prompt).toHaveBeenLastCalledWith('QUEUED_TAIL', { promptId: undefined });
+    expect(session.prompt).toHaveBeenLastCalledWith('QUEUED_TAIL', { promptId: expect.any(String) });
     expect(driver.state.queuedMessages.map((item) => item.text)).toEqual(['OUTSIDE']);
     expect(promptWithSkills).toHaveBeenCalledTimes(1);
   });
@@ -7092,7 +7116,7 @@ command = "vim"
     await waitForAssertion(() => {
       expect(session.prompt).toHaveBeenCalledTimes(1);
     });
-    expect(session.prompt).toHaveBeenCalledWith('newer', { promptId: undefined });
+    expect(session.prompt).toHaveBeenCalledWith('newer', { promptId: expect.any(String) });
     expect(promptWithSkills).toHaveBeenCalledTimes(2);
     expect(driver.state.queuedMessages).toEqual([]);
   });
@@ -7202,9 +7226,11 @@ command = "vim"
     driver.state.queuedMessages = [];
     driver.sendQueuedMessage(session, queued);
 
-    expect(session.promptWithSkills).toHaveBeenCalledWith('/demo refactor auth and ui', [
-      { name: 'demo', args: 'refactor auth and ui' },
-    ]);
+    expect(session.promptWithSkills).toHaveBeenCalledWith(
+      '/demo refactor auth and ui',
+      [{ name: 'demo', args: 'refactor auth and ui' }],
+      { promptId: expect.any(String) },
+    );
     expect(session.activateSkill).not.toHaveBeenCalled();
   });
 
@@ -7239,9 +7265,11 @@ command = "vim"
     driver.sendQueuedMessage(session, queued);
 
     await waitForAssertion(() => {
-      expect(session.promptWithSkills).toHaveBeenCalledWith(expect.any(Array), [
-        { name: 'review' },
-      ]);
+      expect(session.promptWithSkills).toHaveBeenCalledWith(
+        expect.any(Array),
+        [{ name: 'review' }],
+        { promptId: expect.any(String) },
+      );
     });
     expect(driver.state.queuedMessages).toEqual([]);
   });
@@ -7283,9 +7311,11 @@ command = "vim"
     driver.state.queuedMessages = [];
     driver.sendQueuedMessage(session, queued);
 
-    expect(session.promptWithSkills).toHaveBeenCalledWith('/demo refactor auth and ui', [
-      { name: 'demo', args: 'refactor auth and ui' },
-    ]);
+    expect(session.promptWithSkills).toHaveBeenCalledWith(
+      '/demo refactor auth and ui',
+      [{ name: 'demo', args: 'refactor auth and ui' }],
+      { promptId: expect.any(String) },
+    );
     expect(session.activateSkill).not.toHaveBeenCalled();
   });
 
@@ -7344,7 +7374,7 @@ command = "vim"
       sendQueued,
     );
     await waitForAssertion(() => {
-      expect(session.prompt).toHaveBeenCalledWith('first', { promptId: undefined });
+      expect(session.prompt).toHaveBeenCalledWith('first', { promptId: expect.any(String) });
     });
     expect(session.compact).not.toHaveBeenCalled();
 
@@ -7355,7 +7385,7 @@ command = "vim"
     await waitForAssertion(() => {
       expect(session.compact).toHaveBeenCalledWith({ instruction: 'tidy up' });
     });
-    expect(session.prompt).not.toHaveBeenCalledWith('second', { promptId: undefined });
+    expect(session.prompt).not.toHaveBeenCalledWith('second', { promptId: expect.any(String) });
 
     driver.sessionEventHandler.handleEvent(
       {
@@ -7376,7 +7406,7 @@ command = "vim"
       sendQueued,
     );
     await waitForAssertion(() => {
-      expect(session.prompt).toHaveBeenCalledWith('second', { promptId: undefined });
+      expect(session.prompt).toHaveBeenCalledWith('second', { promptId: expect.any(String) });
     });
     expect(driver.state.queuedMessages).toEqual([]);
   });
@@ -7583,7 +7613,7 @@ command = "vim"
 
     resolveCreate(lazySession);
     await waitForAssertion(() => {
-      expect(lazySession.prompt).toHaveBeenCalledWith('hello', { promptId: undefined });
+      expect(lazySession.prompt).toHaveBeenCalledWith('hello', { promptId: expect.any(String) });
     });
     expect(driver.state.queuedMessages).toEqual([
       expect.objectContaining({ mode: 'compact', text: '/compact' }),
@@ -7617,7 +7647,7 @@ command = "vim"
 
     resolveCreate(lazySession);
     await waitForAssertion(() => {
-      expect(lazySession.prompt).toHaveBeenCalledWith('hello', { promptId: undefined });
+      expect(lazySession.prompt).toHaveBeenCalledWith('hello', { promptId: expect.any(String) });
       expect(stripSgr(renderTranscript(driver))).toContain('A /compact is already queued.');
     });
     expect(driver.state.editor.getText()).toBe('/compact');
@@ -7651,7 +7681,7 @@ command = "vim"
     );
 
     await waitForAssertion(() => {
-      expect(session.prompt).toHaveBeenCalledWith('after compact', { promptId: undefined });
+      expect(session.prompt).toHaveBeenCalledWith('after compact', { promptId: expect.any(String) });
     });
     expect(session.compact).not.toHaveBeenCalled();
     expect(stripSgr(renderTranscript(driver))).toContain(
@@ -7832,7 +7862,7 @@ command = "vim"
       await advanceFakeTime(1000);
 
       expect(session.compact).toHaveBeenCalledTimes(3);
-      expect(session.prompt).toHaveBeenCalledWith('next', { promptId: undefined });
+      expect(session.prompt).toHaveBeenCalledWith('next', { promptId: expect.any(String) });
       expect(driver.state.queuedMessages).toEqual([]);
       expect(stripSgr(renderTranscript(driver))).toContain('Failed to run queued /compact');
     } finally {
@@ -8526,7 +8556,7 @@ command = "vim"
 
     driver.handleUserInput('first objective');
 
-    expect(session.prompt).toHaveBeenCalledWith('first objective', { promptId: undefined });
+    expect(session.prompt).toHaveBeenCalledWith('first objective', { promptId: expect.any(String) });
     expect(session.steer).not.toHaveBeenCalled();
   });
 
@@ -8658,7 +8688,7 @@ command = "vim"
     );
 
     await waitForAssertion(() => {
-      expect(session.prompt).toHaveBeenCalledWith('after the turn', { promptId: undefined });
+      expect(session.prompt).toHaveBeenCalledWith('after the turn', { promptId: expect.any(String) });
     });
     expect(session.steer).not.toHaveBeenCalled();
   });
@@ -12074,7 +12104,7 @@ capabilities = ["image_in", "video_in"]
     resolveInit?.();
 
     await waitForAssertion(() => {
-      expect(session.prompt).toHaveBeenCalledWith('apply after init', { promptId: undefined });
+      expect(session.prompt).toHaveBeenCalledWith('apply after init', { promptId: expect.any(String) });
     });
     expect(driver.state.queuedMessages).toEqual([]);
   });
@@ -14919,6 +14949,177 @@ max_context_size = 262144
     expect(transcript).toContain('UserPromptSubmit hook');
     expect(transcript).toContain('(empty)');
     expect(transcript).not.toContain('<hook_result');
+  });
+
+  it('resends a stop pressed before the engine accepted the prompt for that prompt only', async () => {
+    const { driver, session } = await makeDriver();
+    session.cancel.mockResolvedValueOnce(undefined).mockRejectedValueOnce(
+      Object.assign(new Error('prompt not found'), { code: 'prompt.not_found' }),
+    );
+
+    driver.handleUserInput('stop this prompt');
+    await waitForAssertion(() => {
+      expect(session.prompt).toHaveBeenCalledTimes(1);
+    });
+    const promptId = (session.prompt.mock.calls[0] as unknown as [unknown, { promptId: string }])[1].promptId;
+    expect(driver.state.appState.streamingPhase).toBe('waiting');
+    driver.state.editor.onEscape?.();
+    expect(session.cancel).toHaveBeenCalledTimes(1);
+    expect(session.cancel).toHaveBeenLastCalledWith();
+
+    driver.sessionEventHandler.handleEvent(
+      { type: 'prompt.submitted', agentId: 'main', sessionId: 'ses-1', promptId: 'other-prompt' } as unknown as Event,
+      () => {},
+    );
+    expect(session.cancel).toHaveBeenCalledTimes(1);
+
+    driver.sessionEventHandler.handleEvent(
+      { type: 'prompt.submitted', agentId: 'main', sessionId: 'ses-1', promptId } as unknown as Event,
+      () => {},
+    );
+
+    expect(session.cancel).toHaveBeenCalledTimes(2);
+    expect(session.cancel).toHaveBeenLastCalledWith({ promptId });
+    await waitForAssertion(() => {
+      expect(stripSgr(renderTranscript(driver))).not.toContain('prompt not found');
+    });
+  });
+
+  it('resends a pre-turn stop for an inline skill prompt and settles on prompt.aborted', async () => {
+    const session = makeSession({
+      listSkills: mock(() => Promise.resolve([
+        { name: 'review', description: 'Review skill', path: '/tmp/review', source: 'user' },
+      ])),
+    });
+    const { driver } = await makeDriver(session);
+    await (driver as unknown as { refreshSkillCommands(s: unknown): Promise<void> }).refreshSkillCommands(session);
+
+    driver.handleUserInput('/skill:review src/app.ts');
+    await waitForAssertion(() => {
+      expect(session.promptWithSkills).toHaveBeenCalledTimes(1);
+    });
+    const promptId = (session.promptWithSkills.mock.calls[0] as unknown as [unknown, unknown, { promptId: string }])[2].promptId;
+    expect(driver.state.appState.streamingPhase).toBe('waiting');
+
+    driver.state.editor.onEscape?.();
+    expect(session.cancel).toHaveBeenCalledTimes(1);
+    expect(session.cancel).toHaveBeenLastCalledWith();
+
+    driver.sessionEventHandler.handleEvent(
+      { type: 'prompt.submitted', agentId: 'main', sessionId: 'ses-1', promptId } as unknown as Event,
+      () => {},
+    );
+    expect(session.cancel).toHaveBeenCalledTimes(2);
+    expect(session.cancel).toHaveBeenLastCalledWith({ promptId });
+
+    driver.sessionEventHandler.handleEvent(
+      { type: 'prompt.aborted', agentId: 'main', sessionId: 'ses-1', promptId } as unknown as Event,
+      () => {},
+    );
+    expect(driver.state.appState.streamingPhase).toBe('idle');
+    expect(stripSgr(renderTranscript(driver))).toContain('Interrupted by user');
+  });
+
+  it('resends a pre-turn stop for an idle skill steer and clears its pending marker on prompt.aborted', async () => {
+    const session = makeSession({
+      promptWithSkills: mock((_input: unknown, _skills: unknown, options?: { promptId?: string }) => Promise.resolve({
+        promptId: options!.promptId!,
+        createdAt: new Date().toISOString(),
+        state: 'queued' as const,
+        steered: false,
+      })),
+      listSkills: mock(() => Promise.resolve([
+        { name: 'review', description: 'Review skill', path: '/tmp/review', source: 'user' },
+      ])),
+    });
+    const { driver } = await makeDriver(session);
+    await (driver as unknown as { refreshSkillCommands(s: unknown): Promise<void> }).refreshSkillCommands(session);
+
+    (
+      driver as unknown as {
+        steerMessage(
+          session: unknown,
+          input: ReadonlyArray<{
+            text: string;
+            inlineSkillActivations?: ReadonlyArray<{ skillName: string; start: number; args?: string }>;
+          }>,
+        ): void;
+      }
+    ).steerMessage(session, [
+      { text: '/skill:review src/app.ts', inlineSkillActivations: [{ skillName: 'review', start: 0, args: 'src/app.ts' }] },
+    ]);
+    await waitForAssertion(() => {
+      expect(session.promptWithSkills).toHaveBeenCalledTimes(1);
+      expect(driver.state.transcriptEntries.find((entry) => entry.kind === 'user')?.steerPending).toBe(true);
+    });
+    const promptId = (session.promptWithSkills.mock.calls[0] as unknown as [unknown, unknown, { promptId: string }])[2].promptId;
+    expect(driver.state.appState.streamingPhase).toBe('waiting');
+
+    driver.state.editor.onEscape?.();
+    driver.sessionEventHandler.handleEvent(
+      { type: 'prompt.submitted', agentId: 'main', sessionId: 'ses-1', promptId } as unknown as Event,
+      () => {},
+    );
+    expect(session.cancel).toHaveBeenLastCalledWith({ promptId });
+
+    driver.sessionEventHandler.handleEvent(
+      { type: 'prompt.aborted', agentId: 'main', sessionId: 'ses-1', promptId } as unknown as Event,
+      () => {},
+    );
+    expect(driver.state.appState.streamingPhase).toBe('idle');
+    expect(driver.state.transcriptEntries.find((entry) => entry.kind === 'user')?.steerPending).toBeUndefined();
+    expect(stripSgr(renderTranscript(driver))).toContain('Interrupted by user');
+  });
+
+  it('does not resend a pre-turn stop once turn.started has arrived', async () => {
+    const { driver, session } = await makeDriver();
+
+    driver.handleUserInput('already started');
+    await waitForAssertion(() => {
+      expect(session.prompt).toHaveBeenCalledTimes(1);
+    });
+    const promptId = (session.prompt.mock.calls[0] as unknown as [unknown, { promptId: string }])[1].promptId;
+    driver.state.editor.onEscape?.();
+    driver.sessionEventHandler.handleEvent(
+      { type: 'turn.started', agentId: 'main', sessionId: 'ses-1', turnId: 0, promptId, origin: { kind: 'user' } } as Event,
+      () => {},
+    );
+    driver.sessionEventHandler.handleEvent(
+      { type: 'prompt.submitted', agentId: 'main', sessionId: 'ses-1', promptId } as unknown as Event,
+      () => {},
+    );
+
+    expect(session.cancel).toHaveBeenCalledTimes(1);
+    expect(session.cancel).toHaveBeenLastCalledWith();
+  });
+
+  it('keeps pre-turn cancellation armed when another turn starts before this prompt is submitted', async () => {
+    const { driver, session } = await makeDriver();
+
+    driver.handleUserInput('queued behind notification turn');
+    await waitForAssertion(() => {
+      expect(session.prompt).toHaveBeenCalledTimes(1);
+    });
+    const promptId = (session.prompt.mock.calls[0] as unknown as [unknown, { promptId: string }])[1].promptId;
+
+    driver.sessionEventHandler.handleEvent(
+      {
+        type: 'turn.started',
+        agentId: 'main',
+        sessionId: 'ses-1',
+        turnId: 0,
+        promptId: 'task-notification',
+        origin: { kind: 'task' },
+      } as unknown as Event,
+      () => {},
+    );
+    driver.state.editor.onEscape?.();
+    driver.sessionEventHandler.handleEvent(
+      { type: 'prompt.submitted', agentId: 'main', sessionId: 'ses-1', promptId } as unknown as Event,
+      () => {},
+    );
+
+    expect(session.cancel).toHaveBeenCalledWith({ promptId });
   });
 });
 

@@ -68,6 +68,7 @@ export interface EditorKeyboardHost {
    * env/built-in default.
    */
   harness?: KimiHarness | undefined;
+  requestCancelBeforeTurn?(): void;
 
   handleUserInput(text: string, delivery?: FollowUpDelivery): void;
   readonly btwPanelController: BtwPanelController;
@@ -702,6 +703,7 @@ export class EditorKeyboardController {
     // Cancel any running `!` shell command (treated as a streaming phase) in
     // addition to the agent turn, so Esc / Ctrl+C interrupts it too.
     this.host.cancelRunningShellCommand();
+    this.host.requestCancelBeforeTurn?.();
     const session = this.host.session;
     if (session === undefined) return;
     // Cancel is best-effort and user-initiated; a rejection here is not worth

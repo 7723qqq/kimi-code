@@ -820,7 +820,9 @@ class LoopActor implements Loop {
     });
     this.check({ type: 'input.notify', message: normalized });
     if (!this.open()) return undefined;
-    return this.mailbox.notify(normalized);
+    const ack = this.mailbox.notify(normalized);
+    this.held = true;
+    return ack;
   }
 
   remind(...messages: readonly RemindMessage[]): LoopAck<'prompt.reminded'> | undefined {

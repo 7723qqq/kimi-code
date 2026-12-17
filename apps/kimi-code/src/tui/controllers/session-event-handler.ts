@@ -191,6 +191,9 @@ export interface SessionEventHost {
   steerQueuedMessagesIntoRunningTurn(): void;
   acknowledgeSteerDelivery?(input: unknown, promptIds?: readonly string[]): void;
   acknowledgePromptQueued?(promptId: string): void;
+  acknowledgePromptSubmitted?(promptId: string): void;
+  settlePromptBeforeTurn?(promptId: string): boolean;
+  notePromptTurnStarted?(promptId?: string): void;
   acknowledgeSteerTurnPrompt?(promptId: string | undefined, input: unknown, origin: unknown): void;
   acknowledgeSteerTurnStarted?(promptId?: string): void;
   releaseSteerDelivery?(promptId: string): void;
@@ -393,7 +396,10 @@ export class SessionEventHandler {
     }
 
     switch (event.type) {
+      case 'prompt.submitted': this.host.acknowledgePromptSubmitted?.(event.promptId); break;
+      case 'prompt.aborted': this.handlePromptAborted(event, sendQueued); break;
       case 'turn.started':
+        this.host.notePromptTurnStarted?.(event.promptId);
         this.handleTurnBegin(event);
         break;
       case 'turn.ended':
@@ -615,6 +621,16 @@ export class SessionEventHandler {
     if (this.host.state.appState.streamingPhase === 'idle') {
       this.host.handlePromptPredictionIdle?.();
     }
+  }
+
+  private handlePromptAborted(
+    event: Extract<Event, { type: 'prompt.aborted' }>,
+    sendQueued: (item: QueuedMessage) => void,
+  ): void {
+    if (this.host.settlePromptBeforeTurn?.(event.promptId) !== true) return;
+    this.host.releaseSteerDelivery?.(event.promptId);
+    this.host.showStatus(t('tui.statusMessages.interruptedByUser'), 'error');
+    this.host.streamingUI.settlePromptWithoutTurn(sendQueued);
   }
 
   private handlePromptCompleted(event: Extract<Event, { type: 'prompt.completed' }>): void {

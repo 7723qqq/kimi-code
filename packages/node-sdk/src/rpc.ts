@@ -147,6 +147,10 @@ export interface OptimizePromptRpcInput extends SessionIdRpcInput {
   readonly signal?: AbortSignal;
 }
 
+export interface CancelRpcInput extends SessionIdRpcInput {
+  readonly promptId?: string;
+}
+
 export interface ImportContextRpcInput extends SessionIdRpcInput {
   readonly content: string;
   readonly source: string;
@@ -496,7 +500,7 @@ export abstract class SDKRpcClientBase {
 
   abstract optimizePrompt(input: OptimizePromptRpcInput): Promise<string>;
 
-  abstract cancel(input: SessionIdRpcInput): Promise<void>;
+  abstract cancel(input: CancelRpcInput): Promise<void>;
 
   abstract clearContext(input: SessionIdRpcInput): Promise<void>;
 

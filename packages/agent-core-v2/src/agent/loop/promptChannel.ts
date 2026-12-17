@@ -48,16 +48,26 @@ export class AgentPromptChannel implements IAgentPromptChannel {
   async submit(payload: PromptPayload): Promise<PromptLaunchResult | undefined> {
     const text = promptMetadataTextFromContentParts(payload.input);
     const rejectIfBusy = payload.rejectIfBusy === true;
-    if (!rejectIfBusy) await this.updateMetadata(text);
-    const status = this.loop.snapshot();
-    const wouldQueue = status.state === 'running' || status.paused || status.queue.length > 0;
-    if (rejectIfBusy && wouldQueue) {
-      throw new Error2(ErrorCodes.TURN_AGENT_BUSY, 'another turn is already in progress');
+    const admission = this.loop.beginPromptAdmission(payload.promptId);
+    let id: string;
+    let wouldQueue: boolean;
+    try {
+      if (!rejectIfBusy) await this.updateMetadata(text);
+      const status = this.loop.snapshot();
+      wouldQueue = status.state === 'running' || status.paused || status.queue.length > 0;
+      if (rejectIfBusy && wouldQueue) {
+        throw new Error2(ErrorCodes.TURN_AGENT_BUSY, 'another turn is already in progress');
+      }
+      ({ id } = this.loop.submit(loopUserEntry({
+        message: { role: 'user', content: [...payload.input] },
+        meta: { promptId: payload.promptId, origin: { kind: 'user' }, tracked: true },
+      })));
+    } finally {
+      admission.dispose();
     }
-    const { id } = this.loop.submit(loopUserEntry({
-      message: { role: 'user', content: [...payload.input] },
-      meta: { promptId: payload.promptId, origin: { kind: 'user' }, tracked: true },
-    }));
+    if (admission.cancellation !== undefined) {
+      this.loop.cancel({ promptId: id }, admission.cancellation);
+    }
     if (rejectIfBusy) {
       await this.updateMetadata(text).catch((error: unknown) => {
         this.log.warn('failed to update metadata for an accepted prompt', { error });

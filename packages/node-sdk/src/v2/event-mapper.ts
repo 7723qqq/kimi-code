@@ -1,4 +1,5 @@
 import type { Event2 } from '@moonshot-ai/agent-core-v2';
+import { projectPromptContentParts } from '@moonshot-ai/agent-core-v2';
 /**
  * v2 → v1 event translation for the SDK event channel (pure mapping layer).
  *
@@ -23,11 +24,15 @@ import type { Event } from '@moonshot-ai/agent-core-v2/contract';
  *   `task.notified`, `plan.revision`, and the `permission.approval.*` pair
  *   (v1 surfaces approvals through the `requestApproval` callback, never as
  *   events).
- * - `prompt.*` other than `prompt.completed`: the v2 prompt service publishes
+ * - `prompt.started` and `prompt.steered`: the v2 prompt service publishes
  *   them on the agent bus, but in v1 they are synthesized by the daemon
  *   services layer onto the global `IEventService` — the in-process SDK client
- *   never sees them. `prompt.completed(blocked|failed)` remains visible because
- *   a pre-turn rejection has no `turn.ended` counterpart that could settle the UI.
+ *   never sees them. The other `prompt.*` events stay visible: `prompt.queued`
+ *   lets hosts reconcile local queues; `prompt.submitted` tells a host the
+ *   engine has accepted a prompt, so a cancel requested while the prompt was
+ *   still on its way can be sent again; `prompt.aborted` and
+ *   `prompt.completed(blocked|failed)` settle a prompt that ended before its
+ *   turn started, which has no `turn.ended` counterpart that could settle the UI.
  */
 const DROPPED_DOMAIN_EVENT_TYPES: ReadonlySet<string> = new Set([
   'context.spliced',
@@ -35,8 +40,6 @@ const DROPPED_DOMAIN_EVENT_TYPES: ReadonlySet<string> = new Set([
   'plan.revision',
   'permission.approval.requested',
   'permission.approval.resolved',
-  'prompt.submitted',
-  'prompt.aborted',
   'prompt.started',
   'prompt.steered',
 ]);
@@ -72,6 +75,15 @@ export function translateDomainEvent(
   }
   if (DROPPED_DOMAIN_EVENT_TYPES.has(event.type)) return undefined;
   const type = RENAMED_DOMAIN_EVENT_TYPES[event.type] ?? event.type;
+  if (event.type === 'prompt.submitted' || event.type === 'prompt.queued') {
+    const content = (event as { readonly content?: Parameters<typeof projectPromptContentParts>[0] }).content;
+    return Object.assign({}, event, {
+      ...(content === undefined ? {} : { content: projectPromptContentParts(content) }),
+      type,
+      sessionId,
+      agentId,
+    }) as unknown as Event;
+  }
   if (event.type === 'turn.started') {
     const { promptAttachments: _internal, ...publicFields } = event as Event2<any> & {
       promptAttachments?: unknown;
