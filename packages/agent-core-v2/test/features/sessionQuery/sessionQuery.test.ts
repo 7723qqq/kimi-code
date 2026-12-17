@@ -32,7 +32,7 @@ function record(id: string, overrides: Partial<SessionRecord> = {}): SessionReco
 function summary(id: string, overrides: Partial<SessionSummary> = {}): SessionSummary {
   return {
     id,
-    workspaceId: 'ws',
+    projectId: 'ws',
     createdAt: 1000,
     updatedAt: 1000,
     archived: false,

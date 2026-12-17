@@ -209,7 +209,7 @@ function toSessionRecord(
 ): SessionRecord {
   const record: SessionRecord = {
     id: summary.id,
-    workspaceId: summary.workspaceId,
+    workspaceId: summary.projectId,
     cwd: summary.cwd,
     createdAt: summary.createdAt,
     parentSessionId: parentSessionIdOf(summary),

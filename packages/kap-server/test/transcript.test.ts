@@ -1140,7 +1140,7 @@ describe('server-v2 /api/v1/sessions/{sid}/transcript', () => {
     const subWirePath = join(
       home as string,
       'sessions',
-      summary!.workspaceId,
+      summary!.projectId,
       id,
       'agents',
       'sub-1',

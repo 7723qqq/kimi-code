@@ -560,7 +560,7 @@ export class TranscriptService {
     let meta: SessionMeta;
     try {
       const raw = await Bun.file(
-        join(this.deps.homeDir, SESSIONS_ROOT, summary.workspaceId, sessionId, STATE_FILE),
+        join(this.deps.homeDir, SESSIONS_ROOT, summary.projectId, sessionId, STATE_FILE),
       ).text();
       meta = JSON.parse(raw) as SessionMeta;
     } catch {
@@ -578,7 +578,7 @@ export class TranscriptService {
     const liveSession = getLiveSessionById(this.deps.core.accessor, sessionId);
     const workspaceId =
       liveSession?.accessor.get(ISessionContext)?.workspaceId ??
-      (await this.deps.core.accessor.get(ISessionIndex).get(sessionId))?.workspaceId;
+      (await this.deps.core.accessor.get(ISessionIndex).get(sessionId))?.projectId;
     if (workspaceId === undefined) return undefined;
     if (!isPlainAgentId(agentId)) {
       return groupMessagesIntoSnapshot([]);

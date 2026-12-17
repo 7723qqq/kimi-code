@@ -204,10 +204,10 @@ async function readSessionWire(core: Scope, worktrees: SessionWorktreeService, s
   const summary = await core.accessor.get(ISessionIndex).get(sessionId);
   if (summary === undefined) return undefined;
   const cwd =
-    summary.cwd ?? (await core.accessor.get(IProjectService).get(summary.workspaceId))?.root;
+    summary.cwd ?? (await core.accessor.get(IProjectService).get(summary.projectId))?.root;
   if (cwd === undefined) return undefined;
   await worktrees.refreshFacts([summary]);
-  const workspaceRoot = await workspaceRootOf(core, summary.workspaceId);
+  const workspaceRoot = await workspaceRootOf(core, summary.projectId);
   const facts = await resolveSessionFactsAsync(core, sessionId);
   return toWireSession({ ...summary, workspaceRoot }, cwd, facts);
 }

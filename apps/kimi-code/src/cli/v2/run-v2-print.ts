@@ -528,7 +528,7 @@ async function resolveNativeSession(
       throw new Error(`Session "${opts.session}" not found.`);
     }
     if (target.cwd !== undefined && !sameDir(target.cwd, workDir)) {
-      if (await canResumeAcrossDirs(services, workDir, target.workspaceId)) {
+      if (await canResumeAcrossDirs(services, workDir, target.projectId)) {
         if (await isDirectoryAsync(target.cwd)) {
           stderr.write(`${t('tui.statusMessages.worktreeResumeSwitched', { path: target.cwd })}\n`);
         } else {

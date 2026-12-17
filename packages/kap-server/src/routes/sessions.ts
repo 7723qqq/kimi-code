@@ -255,7 +255,7 @@ async function loadSessionSummary(
   const context = handle.accessor.get(ISessionContext);
   return {
     id: meta.id,
-    workspaceId: context.workspaceId,
+    projectId: context.workspaceId,
     cwd: meta.cwd ?? context.cwd,
     environmentId: meta.environmentId,
     environmentCwd: meta.environmentCwd,
@@ -517,7 +517,7 @@ export function registerSessionsRoutes(
         return;
       }
       const cwd =
-        summary.cwd ?? (await core.accessor.get(IProjectService).get(summary.workspaceId))?.root;
+        summary.cwd ?? (await core.accessor.get(IProjectService).get(summary.projectId))?.root;
       if (cwd === undefined) {
         reply.send(
           errEnvelope(
@@ -774,7 +774,7 @@ export function registerSessionsRoutes(
             .map(async (summary) =>
               toWireSession(
                 summary,
-                summary.cwd ?? roots.get(summary.workspaceId) ?? '',
+                summary.cwd ?? roots.get(summary.projectId) ?? '',
                 await resolveSessionFactsAsync(core, summary.id),
               ),
             ),
@@ -822,7 +822,7 @@ export function registerSessionsRoutes(
             clientKind: requestClientKind(core, req),
           });
           const session = toWireSession(
-            { ...meta, workspaceId: lease.instance.program.workspaceId },
+            { ...meta, projectId: lease.instance.program.workspaceId },
             meta.cwd ?? '',
             resolveSessionFacts(core, meta.id),
           );
@@ -1306,7 +1306,7 @@ async function forkSessionAction(
           }))) ?? forked);
     const workspaceId = lease.instance.program.workspaceId;
     const session = toWireSession(
-      { ...meta, workspaceId, workspaceRoot: await workspaceRootOf(core, workspaceId) },
+      { ...meta, projectId: workspaceId, workspaceRoot: await workspaceRootOf(core, workspaceId) },
       meta.cwd ?? '',
       resolveSessionFacts(core, meta.id),
     );
@@ -1389,7 +1389,7 @@ async function cancelSessionAction(
       const metaScope = sessionScopeOf(
         workspacePersistenceScope(
           core.accessor.get(IBootstrapService).scope('sessions'),
-          summary.workspaceId,
+          summary.projectId,
         ),
         id,
       );
@@ -1484,12 +1484,12 @@ async function readWaitSnapshot(
       throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${id} does not exist`);
     }
     const cwd =
-      summary.cwd ?? (await core.accessor.get(IProjectService).get(summary.workspaceId))?.root;
+      summary.cwd ?? (await core.accessor.get(IProjectService).get(summary.projectId))?.root;
     if (cwd === undefined) {
       throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${id} has no recoverable cwd`);
     }
     baseSession = toWireSession(
-      { ...summary, workspaceRoot: await workspaceRootOf(core, summary.workspaceId) },
+      { ...summary, workspaceRoot: await workspaceRootOf(core, summary.projectId) },
       cwd,
       await resolveSessionFactsAsync(core, id),
     );
@@ -1942,7 +1942,7 @@ async function moveSessionAction(
   const handle = await manager.moveToWorkDir({
     sessionId: id,
     workDir: body.work_dir,
-    workspaceId: summary.workspaceId,
+    workspaceId: summary.projectId,
   });
   const session = await toLiveWireSession(core, handle);
   requestLog(req)?.info({ session_id: id, action: 'move' }, 'session action completed');
@@ -2010,7 +2010,7 @@ async function reloadSessionAction(ctx: SessionActionCtx): Promise<void> {
   } else if (indexEntry === undefined) {
     throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${id} does not exist`);
   }
-  const workspaceId = live?.accessor.get(ISessionContext).workspaceId ?? indexEntry?.workspaceId;
+  const workspaceId = live?.accessor.get(ISessionContext).workspaceId ?? indexEntry?.projectId;
   const reloadGuard = live
     ?.accessor.get(IAgentLifecycleService)
     .handleOf(MAIN_AGENT_ID)
@@ -2081,7 +2081,7 @@ export function toWireSession(
     (facts.live === false && facts.externalHolder === undefined ? fields.lastTurnReason : undefined);
   return {
     id: fields.id,
-    workspace_id: fields.workspaceId,
+    workspace_id: fields.projectId,
     workspace_root: fields.workspaceRoot,
     cwd,
     title: fields.title ?? '',
@@ -2118,10 +2118,10 @@ export async function readWireSession(
   const summary = await loadSessionSummary(core, sessionId);
   if (summary === undefined) return undefined;
   const cwd =
-    summary.cwd ?? (await core.accessor.get(IProjectService).get(summary.workspaceId))?.root;
+    summary.cwd ?? (await core.accessor.get(IProjectService).get(summary.projectId))?.root;
   if (cwd === undefined) return undefined;
   await worktrees.refreshFacts([summary]);
-  const workspaceRoot = await workspaceRootOf(core, summary.workspaceId);
+  const workspaceRoot = await workspaceRootOf(core, summary.projectId);
   return toWireSession(
     { ...summary, workspaceRoot },
     cwd,
@@ -2134,7 +2134,7 @@ async function toLiveWireSession(core: Scope, session: ISessionScopeHandle): Pro
   const ctx = session.accessor.get(ISessionContext);
   const workspaceRoot = await workspaceRootOf(core, ctx.workspaceId);
   return toWireSession(
-    { ...meta, workspaceId: ctx.workspaceId, workspaceRoot },
+    { ...meta, projectId: ctx.workspaceId, workspaceRoot },
     ctx.cwd,
     resolveSessionFacts(core, meta.id),
   );

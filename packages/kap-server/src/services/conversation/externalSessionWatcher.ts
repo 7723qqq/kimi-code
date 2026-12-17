@@ -626,7 +626,7 @@ export class ExternalSessionWatcher implements IDisposable {
       wirePath: join(
         homeDir,
         'sessions',
-        summary.workspaceId,
+        summary.projectId,
         sessionId,
         'agents',
         agentId,

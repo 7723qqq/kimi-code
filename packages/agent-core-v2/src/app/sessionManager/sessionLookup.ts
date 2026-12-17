@@ -32,7 +32,7 @@ export async function handlerForSession(
   try {
     return await accessor
       .get(IWorkspaceLifecycleService)
-      .handlerFor({ workspaceId: summary.workspaceId, root: summary.cwd });
+      .handlerFor({ workspaceId: summary.projectId, root: summary.cwd });
   } catch (error) {
     if (isError2(error) && error.code === ErrorCodes.WORKSPACE_NOT_FOUND) return undefined;
     throw error;
@@ -86,7 +86,7 @@ export async function programForSession(
   const summary = await accessor.get(ISessionIndex).get(sessionId);
   if (summary === undefined) return undefined;
   return accessor.get(IProjectInstanceManager).acquire({
-    workspaceId: summary.workspaceId,
+    workspaceId: summary.projectId,
     root: summary.cwd,
   });
 }

@@ -50,7 +50,7 @@ describe('SessionPresenceService', () => {
   });
 
   function indexSession(id: string, cwd: string): string {
-    indexed.push({ id, workspaceId: WORKSPACE_ID, cwd, createdAt: 0, updatedAt: 0, archived: false });
+    indexed.push({ id, projectId: WORKSPACE_ID, cwd, createdAt: 0, updatedAt: 0, archived: false });
     return sessionDirOf(home, projectPersistenceScope('sessions', WORKSPACE_ID), id);
   }
 

@@ -1,4 +1,6 @@
 import { ILogService } from '#/_base/log/log';
+import type { SessionIndexReconciledEvent } from '#/app/telemetry/events';
+import type { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { IQueryStore, type WriteOp } from '#/persistence/interface/queryStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
@@ -34,9 +36,10 @@ export interface SessionIndexProjectorDeps {
   readonly docs: IAtomicDocumentStore;
   readonly queryStore: IQueryStore;
   readonly log: ILogService;
+  readonly telemetry: ITelemetryService;
   readonly sessionsScope: string;
   readonly shutdownSignal: AbortSignal;
-  readonly ISessionProjectInfo: () => Promise<Readonly<Record<string, string>>>;
+  readonly primaryByProject: () => Promise<Readonly<Record<string, string>>>;
 }
 
 export interface ProjectionResult {
@@ -53,8 +56,8 @@ export interface ReconcileResult {
 export interface AuthoritativeScan {
   readonly summaries: SessionSummary[];
   readonly sourceSessionCount: number;
-  readonly workspaceSignals?: Record<string, number>;
-  readonly ISessionProjectInfo: Readonly<Record<string, string>>;
+  readonly projectSignals?: Record<string, number>;
+  readonly primaryByProject: Readonly<Record<string, string>>;
 }
 
 interface ScanSlot {
@@ -130,7 +133,7 @@ export class SessionIndexProjector {
   ): Promise<ProjectionResult> {
     const { queryStore, log } = this.deps;
     const epoch = queryStore.storeEpoch();
-    const { summaries, sourceSessionCount, workspaceSignals, ISessionProjectInfo } = await scan;
+    const { summaries, sourceSessionCount, projectSignals, primaryByProject } = await scan;
     const liveIds = new Set(summaries.map((summary) => summary.id));
     const unscanned = (await queryStore.listKeys(SESSION_COLLECTION)).filter(
       (key) => !liveIds.has(key),
@@ -172,8 +175,8 @@ export class SessionIndexProjector {
         seq: generation,
         sourceSessionCount,
         schemaVersion: SESSION_INDEX_SCHEMA_VERSION,
-        workspaceSignals,
-        workspacePrimaries: ISessionProjectInfo,
+        projectSignals,
+        projectPrimaries: primaryByProject,
       },
       epoch,
     );
@@ -191,33 +194,37 @@ export class SessionIndexProjector {
     if (unscanned.length === 0) return [];
     const stored = await queryStore.getMany<SessionSummary>(SESSION_COLLECTION, unscanned);
     const carried = await mapBounded(unscanned, SCAN_CONCURRENCY, async (key) => {
-      const workspaceId = stored.get(key)?.workspaceId;
-      if (workspaceId === undefined) return undefined;
-      if ((await statSessionStateFile(storage, sessionsScope, workspaceId, key)) === undefined) {
+      const projectId = stored.get(key)?.projectId;
+      if (projectId === undefined) return undefined;
+      if ((await statSessionStateFile(storage, sessionsScope, projectId, key)) === undefined) {
         return undefined;
       }
-      return readSessionSummary(docs, sessionsScope, workspaceId, key);
+      return readSessionSummary(docs, sessionsScope, projectId, key);
     });
     return carried.filter((summary): summary is SessionSummary => summary !== undefined);
   }
 
-  async reconcile(generation: number): Promise<ReconcileResult> {
-    const { queryStore, docs, storage, log, sessionsScope } = this.deps;
+  async reconcile(
+    generation: number,
+    trigger: SessionIndexReconciledEvent['trigger'],
+  ): Promise<ReconcileResult> {
+    const { queryStore, docs, storage, log, sessionsScope, telemetry } = this.deps;
+    const startedAt = Date.now();
     const epoch = queryStore.storeEpoch();
     const marks = await listDirtyMarks(storage, sessionsScope);
     const changed = dirtyMarkSessionIds(marks);
 
-    const workspaceIds = await listProjectIds(storage, sessionsScope);
-    const ISessionProjectInfo = await this.deps.ISessionProjectInfo();
+    const projectIds = await listProjectIds(storage, sessionsScope);
+    const primaryByProject = await this.deps.primaryByProject();
     const authoritative = new Map<string, string>();
-    const workspaceSignals: Record<string, number> = {};
+    const projectSignals: Record<string, number> = {};
     let signalsComplete = true;
-    for (const workspaceId of workspaceIds) {
-      const signal = await storage.mtime(sessionsScope, workspaceId);
+    for (const projectId of projectIds) {
+      const signal = await storage.mtime(sessionsScope, projectId);
       if (signal === undefined) signalsComplete = false;
-      else workspaceSignals[workspaceId] = signal;
-      for (const sessionId of await listSessionIds(storage, sessionsScope, workspaceId)) {
-        authoritative.set(sessionId, workspaceId);
+      else projectSignals[projectId] = signal;
+      for (const sessionId of await listSessionIds(storage, sessionsScope, projectId)) {
+        authoritative.set(sessionId, projectId);
       }
     }
     const storedKeys = await queryStore.listKeys(SESSION_COLLECTION);
@@ -233,16 +240,16 @@ export class SessionIndexProjector {
     const upserts: WriteOp[] = [];
     const removals: WriteOp[] = [];
     await mapBounded([...changed], SCAN_CONCURRENCY, async (sessionId) => {
-      const workspaceId = authoritative.get(sessionId);
+      const projectId = authoritative.get(sessionId);
       const summary =
-        workspaceId === undefined
+        projectId === undefined
           ? undefined
           : await readSessionSummary(
               docs,
               sessionsScope,
-              workspaceId,
+              projectId,
               sessionId,
-              ISessionProjectInfo[workspaceId],
+              primaryByProject[projectId],
             );
       if (summary === undefined) {
         if (olds.get(sessionId) !== undefined) {
@@ -270,8 +277,8 @@ export class SessionIndexProjector {
           seq: generation,
           sourceSessionCount: authoritative.size,
           schemaVersion: SESSION_INDEX_SCHEMA_VERSION,
-          workspaceSignals: signalsComplete ? workspaceSignals : undefined,
-          workspacePrimaries: ISessionProjectInfo,
+          projectSignals: signalsComplete ? projectSignals : undefined,
+          projectPrimaries: primaryByProject,
         },
         epoch,
       );
@@ -285,35 +292,42 @@ export class SessionIndexProjector {
     if (result.upserted > 0 || result.removed > 0) {
       log.info('session index reconciliation repaired drift', { generation, ...result });
     }
+    telemetry.track2('session_index_reconciled', {
+      trigger,
+      duration_ms: Date.now() - startedAt,
+      scanned_sessions: result.sessions,
+      upserted: result.upserted,
+      removed: result.removed,
+    });
     return result;
   }
 
   private async scanAuthoritative(): Promise<AuthoritativeScan> {
     const { storage, docs, sessionsScope } = this.deps;
-    const ISessionProjectInfo = await this.deps.ISessionProjectInfo();
+    const primaryByProject = await this.deps.primaryByProject();
     const cache = await readSessionScanCache(storage, sessionsScope);
     const nextCache = new Map<string, SessionScanCacheEntry>();
     const summaries: SessionSummary[] = [];
-    const workspaceSignals: Record<string, number> = {};
+    const projectSignals: Record<string, number> = {};
     let signalsComplete = true;
     let sourceSessionCount = 0;
-    for (const workspaceId of await listProjectIds(storage, sessionsScope)) {
-      const signal = await storage.mtime(sessionsScope, workspaceId);
+    for (const projectId of await listProjectIds(storage, sessionsScope)) {
+      const signal = await storage.mtime(sessionsScope, projectId);
       if (signal === undefined) signalsComplete = false;
-      else workspaceSignals[workspaceId] = signal;
-      const sessionIds = await listSessionIds(storage, sessionsScope, workspaceId);
+      else projectSignals[projectId] = signal;
+      const sessionIds = await listSessionIds(storage, sessionsScope, projectId);
       sourceSessionCount += sessionIds.length;
       const checks = await mapBounded(sessionIds, STAT_CONCURRENCY, async (sessionId) => {
         const cached = cache.get(sessionId);
-        const stat = await statSessionStateFile(storage, sessionsScope, workspaceId, sessionId);
+        const stat = await statSessionStateFile(storage, sessionsScope, projectId, sessionId);
         if (stat === undefined) return undefined;
         const hit =
           cached !== undefined &&
-          cached.ws === workspaceId &&
+          cached.projectId === projectId &&
           cached.meta === stat.meta &&
           cached.mtimeMs === stat.mtimeMs &&
           cached.size === stat.size &&
-          cached.primaryDir === ISessionProjectInfo[workspaceId];
+          cached.primaryDir === primaryByProject[projectId];
         return { sessionId, stat, cached: hit ? cached : undefined };
       });
       const found = await mapBounded(checks, SCAN_CONCURRENCY, async (check) => {
@@ -325,17 +339,17 @@ export class SessionIndexProjector {
         const summary = await readSessionSummary(
           docs,
           sessionsScope,
-          workspaceId,
+          projectId,
           check.sessionId,
-          ISessionProjectInfo[workspaceId],
+          primaryByProject[projectId],
         );
         if (summary === undefined) return undefined;
         nextCache.set(check.sessionId, {
-          ws: workspaceId,
+          projectId,
           meta: check.stat.meta,
           mtimeMs: check.stat.mtimeMs,
           size: check.stat.size,
-          primaryDir: ISessionProjectInfo[workspaceId],
+          primaryDir: primaryByProject[projectId],
           summary,
         });
         return summary;
@@ -352,8 +366,8 @@ export class SessionIndexProjector {
     return {
       summaries,
       sourceSessionCount,
-      workspaceSignals: signalsComplete ? workspaceSignals : undefined,
-      ISessionProjectInfo,
+      projectSignals: signalsComplete ? projectSignals : undefined,
+      primaryByProject,
     };
   }
 

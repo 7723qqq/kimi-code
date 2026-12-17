@@ -615,10 +615,10 @@ export async function toWireWorkspace(
   if (clientKind === undefined) {
     sessionCount = await core.accessor.get(IProjectSessions).count(ws.id);
   } else {
-    const workspaceIds = await core.accessor.get(IProjectAliases).resolveAliasIds(ws.id);
+    const projectIds = await core.accessor.get(IProjectAliases).resolveAliasIds(ws.id);
     const page = await core.accessor
       .get(ISessionIndex)
-      .listRecent({ workspaceIds, includeArchived: true });
+      .listRecent({ projectIds, includeArchived: true });
     sessionCount = page.items.filter((summary) => isVisibleToClient(summary.visibility, clientKind)).length;
   }
   return {
