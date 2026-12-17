@@ -106,6 +106,22 @@ describe('proxy utilities', () => {
       proxy: { type: 5, host: '127.0.0.1', port: 1080 },
       noProxy: 'corp,localhost,127.0.0.1,::1,[::1]',
     });
+
+    makeHttpAgent.mockClear();
+    makeSocksAgent.mockClear();
+    expect(
+      createProxyDispatcher(
+        { ALL_PROXY: 'socks5://127.0.0.1:1080' },
+        { makeHttpAgent, makeSocksAgent },
+        { headersTimeout: 15_000, bodyTimeout: 0 },
+      ),
+    ).toBe(socks);
+    expect(makeSocksAgent).toHaveBeenCalledWith({
+      proxy: { type: 5, host: '127.0.0.1', port: 1080 },
+      noProxy: 'localhost,127.0.0.1,::1,[::1]',
+      headersTimeout: 15_000,
+      bodyTimeout: 0,
+    });
   });
 
   it('installs the global dispatcher only when a proxy dispatcher exists', () => {

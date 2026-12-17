@@ -313,11 +313,15 @@ async function runAttempts(
       'llm attempt',
     );
     let encodedRequest: unknown;
+    let warmTransportReset = false;
     const result = await settleLlmRequest(resolvedRequest, {
       signal,
       onEvent,
       onEncoded: (value) => {
         encodedRequest = value;
+      },
+      onWarmTransportReset: () => {
+        warmTransportReset = true;
       },
     });
     if (result.type === 'done') {
@@ -334,6 +338,7 @@ async function runAttempts(
       appliedRecoveries: ledger.applied,
       endpoint: recoveryRequest.endpoint,
       rawError: result.rawError,
+      warmTransportReset,
       signal,
     });
     if (proposal !== undefined) {

@@ -2,6 +2,7 @@ import { resolveEndpoint } from '#/llm/endpoint';
 import { isAbortError, toLlmErrorMessage, toLlmSyntaxErrorMessage } from '@moonshot-ai/core/llm/protocol/errors';
 import type { DecodeSink, LlmModule, ProtocolReply } from '#/llm/protocol/protocol';
 import { createThinkingTagParser } from '#/llm/thinking-tags';
+import { resetLlmConnections, runWithLlmTransportScope } from '#/llm/transport/headers-timeout';
 import type { StreamedMessagePart } from '@moonshot-ai/core/llm/message';
 import { passthroughKey, type LlmRequest } from '@moonshot-ai/core/llm/request';
 import type {
@@ -19,6 +20,7 @@ export type LlmGenerateEvent = Exclude<LlmDeltaEvent, { readonly type: 'llm.delt
 export interface LlmGenerateFailure {
   readonly error: LlmErrorMessage;
   readonly rawError?: unknown;
+  readonly warmTransportReset?: boolean;
 }
 
 export interface LlmGenerateControl {
@@ -237,43 +239,52 @@ export async function generate(
   };
   signal.addEventListener('abort', abortAttempt, { once: true });
   if (signal.aborted) abortAttempt();
-  try {
-    const endpoint = await resolveEndpoint(request.endpoint);
-    const clientFactory = request.endpoint?.clientFactory;
-    const client =
-      clientFactory === undefined
-        ? base.client(endpoint, options)
-        : clientFactory(endpoint);
-    sink = createEventSink({ onEvent, onToolCallEnd }, attemptClock, request.model.responseFormat === undefined);
-    attemptClock.sent();
-    const chunks = stream
-      ? receive(request, await base.sendStream(client, encodedRequest, attempt.signal), onEvent)
-      : base.replay(receive(request, await base.send(client, encodedRequest, attempt.signal), onEvent));
-    streamStarted = stream;
-    const decoder = base.decoder(module, sink);
-    for await (const chunk of chunks) {
-      decoder.push(chunk);
-      const failure = sink.failure();
-      if (failure !== undefined) {
-        sink.flush();
-        emitTiming();
-        return failure;
+  return await runWithLlmTransportScope(async (transportState) => {
+    const withTransportReset = (result: LlmGenerateFailure): LlmGenerateFailure =>
+      transportState.warmPoolRejected ? { ...result, warmTransportReset: true } : result;
+    try {
+      const endpoint = await resolveEndpoint(request.endpoint);
+      const clientFactory = request.endpoint?.clientFactory;
+      const client =
+        clientFactory === undefined
+          ? base.client(endpoint, options)
+          : clientFactory(endpoint);
+      sink = createEventSink({ onEvent, onToolCallEnd }, attemptClock, request.model.responseFormat === undefined);
+      attemptClock.sent();
+      const chunks = stream
+        ? receive(request, await base.sendStream(client, encodedRequest, attempt.signal), onEvent)
+        : base.replay(receive(request, await base.send(client, encodedRequest, attempt.signal), onEvent));
+      streamStarted = stream;
+      const decoder = base.decoder(module, sink);
+      for await (const chunk of chunks) {
+        decoder.push(chunk);
+        const failure = sink.failure();
+        if (failure !== undefined) {
+          sink.flush();
+          emitTiming();
+          return withTransportReset(failure);
+        }
       }
+      decoder.end();
+      sink.flush();
+      emitTiming();
+      const settledFailure = sink.failure();
+      return settledFailure === undefined ? undefined : withTransportReset(settledFailure);
+    } catch (error) {
+      sink?.flush();
+      emitTiming();
+      const remoteError = remoteErrorOf(request, error, streamStarted ? 'stream' : undefined);
+      if (remoteError.kind === 'connection' || remoteError.kind === 'timeout') {
+        resetLlmConnections();
+      }
+      const failure: LlmGenerateFailure = withTransportReset({
+        error: remoteError,
+        rawError: error,
+      });
+      log.info({ ...failure, err: error }, 'llm transport failed');
+      return failure;
+    } finally {
+      signal.removeEventListener('abort', abortAttempt);
     }
-    decoder.end();
-    sink.flush();
-    emitTiming();
-    return sink.failure();
-  } catch (error) {
-    sink?.flush();
-    emitTiming();
-    const failure: LlmGenerateFailure = {
-      error: remoteErrorOf(request, error, streamStarted ? 'stream' : undefined),
-      rawError: error,
-    };
-    log.info({ ...failure, err: error }, 'llm transport failed');
-    return failure;
-  } finally {
-    signal.removeEventListener('abort', abortAttempt);
-  }
+  });
 }

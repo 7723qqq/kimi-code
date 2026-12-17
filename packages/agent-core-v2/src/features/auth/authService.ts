@@ -29,6 +29,7 @@ import { declaredProviderCredential } from '@moonshot-ai/kimi-code-oauth/provide
 import { Disposable } from '#/_base/di/lifecycle';
 import { Emitter } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
+import { resetLlmConnections } from '@moonshot-ai/core/llm/transport/headers-timeout';
 import { timeoutOutcome } from '#/_base/utils/promise';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
@@ -142,6 +143,7 @@ export class OAuthService extends Disposable implements IOAuthService {
   }
 
   notifyIdentityChanged(change: OAuthIdentityChange): void {
+    resetLlmConnections();
     this.identityChanges.fire(change);
   }
 

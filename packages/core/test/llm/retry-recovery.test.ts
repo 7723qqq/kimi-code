@@ -1,13 +1,22 @@
-import { describe, expect, it, vi } from 'bun:test';
+import http from 'node:http';
 
+import { afterEach, describe, expect, it, vi } from 'bun:test';
+
+import { openAIProtocol } from '#/llm/builtin/protocol/openai/index';
 import { createMediaDegradeRecovery } from '#/llm/builtin/policy/media-degrade';
 import { credentialRecovery, runWithCredentialRecovery } from '#/llm/policy/credentials';
+import { transportRecovery } from '#/llm/policy/transport';
 import { createUserMessage, type StreamedMessagePart, type ToolCall } from '#/llm/message';
 import type { LlmModule, Protocol } from '#/llm/protocol/protocol';
 import type { LlmCredentialProvider } from '#/llm/request';
 import type { FinishInfo, LlmRemoteErrorMessage } from '#/llm/response';
+import { createLlmHeadersTimeoutFetch, resetLlmConnections } from '#/llm/transport/headers-timeout';
 
-import { asyncChunks, doneOutcome, failedOutcome, runGenerate, testModule } from './harness';
+import { asyncChunks, doneOutcome, failedOutcome, openAIChunk, runGenerate, testModule } from './harness';
+
+afterEach(() => {
+  resetLlmConnections();
+});
 
 interface FakeChunk {
   readonly text?: string;
@@ -417,5 +426,157 @@ describe('LLM streamed blocks', () => {
 
     expect(parts.map((part) => part.type)).toEqual(['text', 'think', 'function', 'text']);
     expect(blocks).toEqual([0, 1, undefined, 2]);
+  });
+});
+
+describe('LLM transport recovery', () => {
+  async function startGeo403Server(ports: number[], queue: (200 | 403)[]) {
+    const server = http.createServer((req, res) => {
+      const remotePort = req.socket.remotePort ?? 0;
+      ports.push(remotePort);
+      const next = queue.shift() ?? 200;
+      if (next === 403) {
+        res.writeHead(403, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ error: { message: 'This model is not available in your country' } }));
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.end(
+        [
+          `data: ${JSON.stringify(openAIChunk({ content: 'recovered' }, { finishReason: 'stop' }))}`,
+          '',
+          'data: [DONE]',
+          '',
+          '',
+        ].join('\n'),
+      );
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (address === null || typeof address === 'string') {
+      throw new Error('Expected IPv4 server address');
+    }
+    return {
+      baseUrl: `http://127.0.0.1:${String(address.port)}/v1`,
+      close: () => server.close(),
+    };
+  }
+
+  it('does not retry cold HTTP 403 before any pool success, but rotates pool for the next turn', async () => {
+    const ports: number[] = [];
+    const queue: (200 | 403)[] = [403, 200];
+    const upstream = await startGeo403Server(ports, queue);
+    try {
+      const llmFetch = createLlmHeadersTimeoutFetch({});
+      const endpoint = { baseUrl: upstream.baseUrl, apiKey: 'test-key', fetch: llmFetch };
+
+      const first = await runGenerate(openAIProtocol, {
+        module: testModule(),
+        endpoint,
+        recoveries: [transportRecovery],
+      });
+      expect(failedOutcome(first.outcome).error).toMatchObject({
+        kind: 'auth',
+        statusCode: 403,
+        message: 'This model is not available in your country',
+      });
+      expect(first.events.some((event) => event.type === 'llm.retry')).toBe(false);
+      expect(ports).toHaveLength(1);
+
+      const second = await runGenerate(openAIProtocol, {
+        module: testModule(),
+        endpoint,
+        recoveries: [transportRecovery],
+      });
+      expect(doneOutcome(second.outcome).message.content).toEqual([{ type: 'text', text: 'recovered' }]);
+      expect(ports).toHaveLength(2);
+      expect(ports[1]).not.toBe(ports[0]);
+    } finally {
+      upstream.close();
+    }
+  });
+
+  it('automatically resets the warm pool and reconnects once on sudden mid-session HTTP 403', async () => {
+    const ports: number[] = [];
+    const queue: (200 | 403)[] = [200, 403, 200];
+    const upstream = await startGeo403Server(ports, queue);
+    try {
+      const llmFetch = createLlmHeadersTimeoutFetch({});
+      const endpoint = { baseUrl: upstream.baseUrl, apiKey: 'test-key', fetch: llmFetch };
+
+      const warmup = await runGenerate(openAIProtocol, {
+        module: testModule(),
+        endpoint,
+        recoveries: [transportRecovery],
+      });
+      expect(warmup.outcome.type).toBe('done');
+      await new Promise<void>((resolve) => setImmediate(resolve));
+
+      const midSession = await runGenerate(openAIProtocol, {
+        module: testModule(),
+        endpoint,
+        recoveries: [transportRecovery],
+      });
+      expect(doneOutcome(midSession.outcome).message.content).toEqual([
+        { type: 'text', text: 'recovered' },
+      ]);
+      expect(midSession.events).toContainEqual(
+        expect.objectContaining({
+          type: 'llm.retry',
+          reason: 'recovery',
+          strategy: 'transport',
+          action: 'reconnect',
+        }),
+      );
+      expect(ports).toHaveLength(3);
+      expect(ports[1]).toBe(ports[0]);
+      expect(ports[2]).not.toBe(ports[1]);
+    } finally {
+      upstream.close();
+    }
+  });
+
+  it('caps warm transport recovery at one attempt when 403 persists, while keeping pool fresh for later turns', async () => {
+    const ports: number[] = [];
+    const queue: (200 | 403)[] = [200, 403, 403, 200];
+    const upstream = await startGeo403Server(ports, queue);
+    try {
+      const llmFetch = createLlmHeadersTimeoutFetch({});
+      const endpoint = { baseUrl: upstream.baseUrl, apiKey: 'test-key', fetch: llmFetch };
+
+      const warmup = await runGenerate(openAIProtocol, {
+        module: testModule(),
+        endpoint,
+        recoveries: [transportRecovery],
+      });
+      expect(warmup.outcome.type).toBe('done');
+
+      const persistent = await runGenerate(openAIProtocol, {
+        module: testModule(),
+        endpoint,
+        recoveries: [transportRecovery],
+      });
+      expect(failedOutcome(persistent.outcome).error).toMatchObject({
+        kind: 'auth',
+        statusCode: 403,
+      });
+      expect(
+        persistent.events.filter((event) => event.type === 'llm.retry'),
+      ).toHaveLength(1);
+      expect(ports).toHaveLength(3);
+
+      const resumedTurn = await runGenerate(openAIProtocol, {
+        module: testModule(),
+        endpoint,
+        recoveries: [transportRecovery],
+      });
+      expect(doneOutcome(resumedTurn.outcome).message.content).toEqual([
+        { type: 'text', text: 'recovered' },
+      ]);
+      expect(ports).toHaveLength(4);
+      expect(ports[3]).not.toBe(ports[2]);
+    } finally {
+      upstream.close();
+    }
   });
 });

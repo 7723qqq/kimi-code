@@ -25,6 +25,7 @@ import { ISessionRequestAttributionService } from "#/session/requestAttribution/
 import { IBootstrapService } from "#/app/bootstrap/bootstrap";
 import { visibilityClientKind } from "#/app/clientKind/clientKind";
 import { credentialRecovery } from "@moonshot-ai/core/llm/policy/credentials";
+import { transportRecovery } from "@moonshot-ai/core/llm/policy/transport";
 import { IAgentToolExecutorService } from "#/agent/toolExecutor/toolExecutor";
 import { ToolCallStarted, ToolResultEvent } from "#/agent/toolExecutor/toolExecutorEvents";
 import { agentTaskInfo } from "#/agent/task/handler";
@@ -668,6 +669,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   private registerLoopPolicies(policy: PolicyRegistry): void {
     const structurePolicy = this.structurePolicy();
     policy.addRecovery(credentialRecovery);
+    policy.addRecovery(transportRecovery);
     policy.addRecovery(createStructureRecovery(structurePolicy));
     policy.addResolver(createToolSelectResolver(() => this.toolSelect));
     registerAgentMediaTools(policy);

@@ -43,7 +43,12 @@ import {
   type InitializedLlmRequester,
   type InitializedLlmRequestPart,
 } from '@moonshot-ai/core/llm/requester';
-import { createLlmHeadersTimeoutFetch } from '@moonshot-ai/core/llm/transport/headers-timeout';
+import {
+  createLlmHeadersTimeoutFetch,
+  resetLlmConnections,
+  setLlmProxyDispatcherFactory,
+} from '@moonshot-ai/core/llm/transport/headers-timeout';
+import { createProxyDispatcher } from '#/_base/utils/proxy';
 import {
   createLlmRequesterExecution,
   type LlmRequesterExecution,
@@ -221,6 +226,7 @@ export class ProviderCatalogService extends Disposable implements IProviderCatal
     @IInstantiationService private readonly instantiation?: IInstantiationService,
   ) {
     super();
+    ensureProxyDispatcherFactoryRegistered();
     this._register(
       this.onChanged((event) => {
         this.invalidate(event.providers);
@@ -314,6 +320,7 @@ export class ProviderCatalogService extends Disposable implements IProviderCatal
   }
 
   notifyConfigChanged(): void {
+    resetLlmConnections();
     this.resync();
   }
 
@@ -402,6 +409,7 @@ export class ProviderCatalogService extends Disposable implements IProviderCatal
 
   private invalidate(providerIds: readonly string[]): void {
     if (providerIds.length === 0) return;
+    resetLlmConnections();
     const changed = new Set(providerIds);
     for (const [alias, model] of this.cache) {
       if (changed.has(model.providerName)) {
@@ -807,7 +815,7 @@ export class ProviderCatalogService extends Disposable implements IProviderCatal
       fetch:
         protocolBase.usesEndpointFetch === false
           ? undefined
-          : ((input, init) => createLlmHeadersTimeoutFetch()(input, init)) as typeof fetch,
+          : createDynamicLlmFetch(),
     };
     const initialized = createCoreRequester(execution).with(route.requester).with({
       protocol: {
@@ -971,5 +979,21 @@ function hasConfiguredApiKey(provider: CatalogProviderInfo): boolean {
   if (apiKeyEnv !== undefined) return nonEmpty(process.env[apiKeyEnv]) !== undefined;
   if (provider.type === undefined) return false;
   return resolveProviderEndpoint(provider.type, provider.env ?? {}).apiKey !== undefined;
+}
+
+let proxyDispatcherFactoryRegistered = false;
+
+function ensureProxyDispatcherFactoryRegistered(): void {
+  if (proxyDispatcherFactoryRegistered) return;
+  proxyDispatcherFactoryRegistered = true;
+  setLlmProxyDispatcherFactory((env, options) => createProxyDispatcher(env, {}, options));
+}
+
+function createDynamicLlmFetch(): typeof fetch {
+  const fn = ((input, init) => createLlmHeadersTimeoutFetch()(input, init)) as typeof fetch & {
+    Response?: typeof Response;
+  };
+  fn.Response = Response;
+  return fn;
 }
 

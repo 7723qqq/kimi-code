@@ -149,7 +149,6 @@ async function* streamEvents(
 export const googleAIPlanProtocol = defineProtocol({
   ...googleAIPlanPipeline,
   capability: getGoogleAIPlanModelCapability,
-  usesEndpointFetch: false,
   client: createClient,
   send: async (client, request, signal): Promise<ProtocolReply<GoogleAIPlanStreamEvent[]>> => {
     const events: GoogleAIPlanStreamEvent[] = [];

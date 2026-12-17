@@ -106,6 +106,7 @@ export interface LlmSettleControl {
   readonly signal: AbortSignal;
   readonly onEvent?: (event: LlmDeltaEvent | LlmNoticeEvent) => void;
   readonly onEncoded?: (request: unknown) => void;
+  readonly onWarmTransportReset?: () => void;
 }
 
 export async function settleLlmRequest(
@@ -139,6 +140,9 @@ export async function settleLlmRequest(
   };
 
   const captureFailure = (result: LlmGenerateFailure): void => {
+    if (result.warmTransportReset === true) {
+      control.onWarmTransportReset?.();
+    }
     const statusError = llmStatusErrorMessage(result.error);
     const error =
       statusError === null

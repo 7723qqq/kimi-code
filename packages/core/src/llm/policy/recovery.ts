@@ -14,6 +14,7 @@ export interface LlmRecoveryContext {
   readonly appliedRecoveries: readonly LlmRecoveryRecord[];
   readonly endpoint?: LlmEndpoint;
   readonly rawError?: unknown;
+  readonly warmTransportReset?: boolean;
   readonly signal?: AbortSignal;
 }
 

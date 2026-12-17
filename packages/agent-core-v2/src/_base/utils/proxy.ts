@@ -84,13 +84,25 @@ function parseNoProxyEntry(entry: string): { host: string; port?: string } {
   return port === undefined ? { host } : { host, port };
 }
 
+export interface ProxyDispatcherTimeouts {
+  readonly headersTimeout?: number;
+  readonly bodyTimeout?: number;
+}
+
 export interface ProxyAgentFactories {
   readonly makeHttpAgent: (options: {
     httpProxy?: string;
     httpsProxy?: string;
     noProxy: string;
+    headersTimeout?: number;
+    bodyTimeout?: number;
   }) => Dispatcher;
-  readonly makeSocksAgent: (options: { proxy: SocksProxyConfig; noProxy: string }) => Dispatcher;
+  readonly makeSocksAgent: (options: {
+    proxy: SocksProxyConfig;
+    noProxy: string;
+    headersTimeout?: number;
+    bodyTimeout?: number;
+  }) => Dispatcher;
 }
 
 const proxyUsageListeners = new WeakMap<Dispatcher, Set<() => void>>();
@@ -126,8 +138,20 @@ function bypassOrigin(
   return bypass(url.hostname, port);
 }
 
-const defaultMakeHttpAgent: ProxyAgentFactories['makeHttpAgent'] = ({ httpProxy, httpsProxy, noProxy }) => {
-  const agent = new EnvHttpProxyAgent({ httpProxy, httpsProxy, noProxy });
+const defaultMakeHttpAgent: ProxyAgentFactories['makeHttpAgent'] = ({
+  httpProxy,
+  httpsProxy,
+  noProxy,
+  headersTimeout,
+  bodyTimeout,
+}) => {
+  const agent = new EnvHttpProxyAgent({
+    httpProxy,
+    httpsProxy,
+    noProxy,
+    ...(headersTimeout === undefined ? {} : { headersTimeout }),
+    ...(bodyTimeout === undefined ? {} : { bodyTimeout }),
+  });
   const bypass = makeNoProxyMatcher(noProxy);
   const dispatch = agent.dispatch.bind(agent);
   agent.dispatch = (options, handler) => {
@@ -138,7 +162,12 @@ const defaultMakeHttpAgent: ProxyAgentFactories['makeHttpAgent'] = ({ httpProxy,
   };
   return agent;
 };
-const defaultMakeSocksAgent: ProxyAgentFactories['makeSocksAgent'] = ({ proxy, noProxy }) => {
+const defaultMakeSocksAgent: ProxyAgentFactories['makeSocksAgent'] = ({
+  proxy,
+  noProxy,
+  headersTimeout,
+  bodyTimeout,
+}) => {
   const directConnect = buildConnector({});
   const bypass = makeNoProxyMatcher(noProxy);
   const connect: typeof directConnect = (options, callback) => {
@@ -176,13 +205,18 @@ const defaultMakeSocksAgent: ProxyAgentFactories['makeSocksAgent'] = ({ proxy, n
       }
     })();
   };
-  const agent = new Agent({ connect });
+  const agent = new Agent({
+    connect,
+    ...(headersTimeout === undefined ? {} : { headersTimeout }),
+    ...(bodyTimeout === undefined ? {} : { bodyTimeout }),
+  });
   return agent;
 };
 
 export function createProxyDispatcher(
   env: Env,
   factories: Partial<ProxyAgentFactories> = {},
+  timeouts?: ProxyDispatcherTimeouts,
 ): Dispatcher | undefined {
   const { makeHttpAgent = defaultMakeHttpAgent, makeSocksAgent = defaultMakeSocksAgent } =
     factories;
@@ -193,11 +227,12 @@ export function createProxyDispatcher(
         httpProxy: httpProxy ?? '',
         httpsProxy: httpsProxy ?? '',
         noProxy: resolveNoProxy(env),
+        ...timeouts,
       });
     }
     const socks = resolveSocksProxy(env);
     if (socks !== undefined) {
-      return makeSocksAgent({ proxy: socks, noProxy: resolveNoProxy(env) });
+      return makeSocksAgent({ proxy: socks, noProxy: resolveNoProxy(env), ...timeouts });
     }
     return undefined;
   } catch (error) {
