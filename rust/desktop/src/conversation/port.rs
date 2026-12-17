@@ -10,6 +10,6 @@ pub use conversation_rs::js::is_undefined;
 // function yet, so the port stays the single source of truth.
 #[allow(unused_imports)]
 pub use conversation_rs::port::{
-    apply_conversation_frame, find_prompt_message, merge_latest_page, prepend_older_page,
-    turn_result, undoable_opener,
+    apply_conversation_frame, empty_conversation, find_prompt_message, merge_latest_page,
+    prepend_older_page, turn_result, undoable_opener, CONVERSATION_FRAME_TYPES,
 };
