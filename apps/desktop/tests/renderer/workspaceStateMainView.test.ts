@@ -58,12 +58,14 @@ function deferSessionFetch() {
 }
 
 function useWorkspaces(...ids: string[]): void {
+  const [first] = ids;
+  if (first === undefined) throw new Error('useWorkspaces requires at least one workspace id');
   const store = workspacesStore();
   const previous = { workspaces: store.workspaces, stored: store.storedActiveWorkspaceId, hidden: store.hiddenWorkspaceIds };
   store.workspaces = ids.map((id) => ({
     id, root: `/repo/${id}`, name: id, kind: 'implicit', additionalDirs: [], sessionCount: 1,
   })) as never;
-  store.selectWorkspace(ids[0]);
+  store.selectWorkspace(first);
   onTestFinished(() => {
     store.workspaces = previous.workspaces;
     store.storedActiveWorkspaceId = previous.stored;

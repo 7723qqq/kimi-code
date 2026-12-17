@@ -52,6 +52,11 @@ function pathOf(location: string): string {
   return end < 0 ? location : location.slice(0, end);
 }
 
+function isDraftPathname(pathname: string): boolean {
+  const location = { pathname: stripRcDevicePrefix(pathname) };
+  return !isSessionAdminLocation(location) && readSessionIdFromLocation(location) === undefined;
+}
+
 function createSessionHistory(): SessionHistory {
   let state = (window.history.state ?? null) as HistoryEntryState | null;
   let location = currentLocation();
@@ -74,7 +79,9 @@ function createSessionHistory(): SessionHistory {
   }
 
   function replace(to: string, data?: DraftHistoryState): void {
-    const existing = window.history.state as HistoryEntryState | null | undefined;
+    const existing = isDraftPathname(pathOf(to))
+      ? (window.history.state as HistoryEntryState | null | undefined)
+      : undefined;
     const position = typeof state?.position === 'number' ? state.position : window.history.length - 1;
     const nextState: HistoryEntryState = { ...existing, ...data, position };
     write(nextState, to, true);
@@ -168,8 +175,7 @@ function landedDraftState(): DraftHistoryState {
 
 function onDraftPath(): boolean {
   if (typeof window === 'undefined') return false;
-  const location = routeLocation();
-  return !isSessionAdminLocation(location) && readSessionIdFromLocation(location) === undefined;
+  return isDraftPathname(routeLocation().pathname);
 }
 
 export interface SessionRouteDeps {

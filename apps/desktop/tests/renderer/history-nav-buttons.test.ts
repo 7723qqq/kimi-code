@@ -47,6 +47,7 @@ function mount(): { back: HTMLButtonElement; forward: HTMLButtonElement } {
   app = createApp({ render: () => h(HistoryNavButtons, { onNavigate: (direction: string) => navigated.push(direction) }) });
   app.mount(host);
   const [back, forward] = host.querySelectorAll('button');
+  if (back === undefined || forward === undefined) throw new Error('expected back and forward buttons');
   return { back, forward };
 }
 
