@@ -1,8 +1,8 @@
 #!/usr/bin/env bun
 
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, matchesGlob, resolve } from 'node:path';
 
 const ROOT = resolve(import.meta.dirname, '../..');
 const RATCHET_FILE = 'scripts/checks/ratchet.mjs';
@@ -10,6 +10,7 @@ const MAIN_CONFIG = '.oxlintrc.json';
 const RATCHET_CONFIG = '.oxlintrc.ratchet.json';
 const BASELINE_FILE = 'scripts/checks/baselines/oxlint-ratchet.json';
 const UNUSED_DIRECTIVE = /^Unused (?:eslint|oxlint)-disable directive/;
+const OXLINT = join(ROOT, 'node_modules/oxlint/bin/oxlint');
 const DIAGNOSTIC_SCOPES = new Map([
   ['react-hooks', 'react'],
   ['typescript-eslint', 'typescript'],
@@ -23,6 +24,28 @@ const DIAGNOSTIC_SCOPES = new Map([
   ['eslint-plugin-node', 'node'],
   ['eslint-plugin-jsx-a11y', 'jsx-a11y'],
 ]);
+const LEVELS = { 0: 'off', allow: 'off', off: 'off', 1: 'warn', warn: 'warn', 2: 'error', deny: 'error', error: 'error' };
+const LEVEL_RANKS = { off: 0, warn: 1, error: 2 };
+const UNCOMPARED_ROOT_KEYS = new Set(['$schema', 'extends', 'rules', 'overrides', 'options', 'categories', 'plugins', 'jsPlugins', 'settings', 'ignorePatterns']);
+const OVERRIDE_KEYS = new Set(['files', 'excludeFiles', 'plugins', 'rules']);
+const RAW_RATCHET_ROOT_KEYS = new Set(['$schema', 'extends', 'options', 'rules', 'overrides', 'ignorePatterns']);
+const OXLINT_CONFIG = /(?:^|\/)(?:\.oxlintrc\.json|oxlint\.config\.[cm]?[jt]s)$/;
+
+export function levelOf(setting) {
+  return LEVELS[Array.isArray(setting) ? setting[0] : setting] ?? 'off';
+}
+
+export function describeFiles(files) {
+  return files.length <= 2 ? files.join(', ') : `${files[0]} (+${files.length - 1} more)`;
+}
+
+export function normalizeRuleName(rule) {
+  return rule.includes('/') ? rule : `eslint/${rule}`;
+}
+
+function sameJson(a, b) {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
 
 export function ruleOf(code) {
   const match = /^([\w-]+)\((.+)\)$/.exec(code ?? '');
@@ -33,13 +56,12 @@ export function ratchetRules(config, catalog = [], inherited = undefined) {
   const rules = new Set();
   // oxlint's printed config names an `eslint` rule without its plugin prefix
   // (`require-await`), while a diagnostic code maps to `eslint/require-await`.
-  const nameOf = (rule) => (rule.includes('/') ? rule : `eslint/${rule}`);
+  const nameOf = (rule) => normalizeRuleName(rule);
   for (const source of [config, inherited]) {
     if (source === undefined || source === null) continue;
     for (const entries of [source.rules, ...(source.overrides ?? []).map((override) => override.rules)]) {
       for (const [rule, setting] of Object.entries(entries ?? {})) {
-        const level = Array.isArray(setting) ? setting[0] : setting;
-        if (level !== 'off' && level !== 'allow') rules.add(nameOf(rule));
+        if (levelOf(setting) !== 'off') rules.add(nameOf(rule));
       }
     }
     // An override that enables a plugin turns that plugin's other rules on in
@@ -57,13 +79,151 @@ export function ratchetRules(config, catalog = [], inherited = undefined) {
   return rules;
 }
 
-export function countFindings(diagnostics, rules) {
+export const enabledRules = ratchetRules;
+
+export function createMainResolver(mainConfig, catalog = []) {
+  const rootRules = new Map();
+  for (const [rule, setting] of Object.entries(mainConfig.rules ?? {})) {
+    rootRules.set(normalizeRuleName(rule), levelOf(setting));
+  }
+  const categories = mainConfig.categories ?? {};
+  const overrides = (mainConfig.overrides ?? []).map((override) => {
+    const rules = {};
+    for (const plugin of override.plugins ?? []) {
+      const scope = plugin.replaceAll('_', '-');
+      for (const rule of catalog) {
+        if (rule.scope.replaceAll('_', '-') !== scope) continue;
+        const level = levelOf(categories[rule.category]);
+        if (level !== 'off') rules[`${scope}/${rule.value}`] = level;
+      }
+    }
+    for (const [rule, setting] of Object.entries(override.rules ?? {})) {
+      rules[normalizeRuleName(rule)] = levelOf(setting);
+    }
+    return {
+      files: override.files ?? [],
+      excludeFiles: override.excludeFiles ?? [],
+      rules,
+    };
+  });
+  const matchingCache = new Map();
+  const matchingOverrides = (file) => {
+    const cached = matchingCache.get(file);
+    if (cached !== undefined) return cached;
+    const matched = overrides.filter(
+      (override) =>
+        override.files.length > 0 &&
+        override.files.some((pattern) => matchesGlob(file, pattern)) &&
+        !override.excludeFiles.some((pattern) => matchesGlob(file, pattern)),
+    );
+    matchingCache.set(file, matched);
+    return matched;
+  };
+  const levelAt = (file, rule) => {
+    let level = rootRules.get(rule) ?? 'off';
+    for (const override of matchingOverrides(file)) {
+      if (rule in override.rules) level = override.rules[rule];
+    }
+    return level;
+  };
+  const enforcedRules = new Set();
+  for (const [rule, level] of rootRules) {
+    if (level !== 'off') enforcedRules.add(rule);
+  }
+  for (const override of overrides) {
+    for (const [rule, level] of Object.entries(override.rules)) {
+      if (level !== 'off') enforcedRules.add(rule);
+    }
+  }
+  return {
+    enforcedRules,
+    levelAt,
+    isEnforced: (file, rule) => levelAt(file, rule) !== 'off',
+  };
+}
+
+function matchesOverride(override, file) {
+  const files = override.files ?? [];
+  if (files.length === 0 || !files.some((pattern) => matchesGlob(file, pattern))) return false;
+  return !(override.excludeFiles ?? []).some((pattern) => matchesGlob(file, pattern));
+}
+
+export function ratchetConfigProblems(main, ratchet, context = {}) {
+  const problems = [];
+  const files = context.files ?? [];
+  const resolver = context.resolver ?? createMainResolver(main, context.catalog ?? []);
+  const mainIgnores = JSON.stringify((main.ignorePatterns ?? []).toSorted());
+  const ratchetIgnores = JSON.stringify((ratchet.ignorePatterns ?? []).toSorted());
+  if (mainIgnores !== ratchetIgnores) problems.push(`ignorePatterns differs from ${MAIN_CONFIG}`);
+  for (const key of new Set([...Object.keys(main), ...Object.keys(ratchet)])) {
+    if (!UNCOMPARED_ROOT_KEYS.has(key) && !sameJson(main[key], ratchet[key])) {
+      problems.push(`${key} differs from ${MAIN_CONFIG}`);
+    }
+  }
+  const rulesOf = (config) => {
+    const map = new Map();
+    for (const [rule, setting] of Object.entries(config.rules ?? {})) {
+      map.set(normalizeRuleName(rule), levelOf(setting));
+    }
+    return map;
+  };
+  const mainRoot = rulesOf(main);
+  const ratchetRoot = rulesOf(ratchet);
+  for (const rule of new Set([...mainRoot.keys(), ...ratchetRoot.keys()])) {
+    const before = mainRoot.get(rule) ?? 'off';
+    const after = ratchetRoot.get(rule) ?? 'off';
+    if (before !== 'off') {
+      if (LEVEL_RANKS[after] < LEVEL_RANKS[before]) {
+        problems.push(`${rule} is enforced by ${MAIN_CONFIG} and weakened at the root`);
+      }
+    } else if (after === 'error') {
+      problems.push(`${rule} is not enforced by ${MAIN_CONFIG} and set to error at the root`);
+    }
+  }
+  for (const override of ratchet.overrides ?? []) {
+    if ((main.overrides ?? []).some((base) => sameJson(base, override))) continue;
+    const where = `override ${describeFiles(override.files ?? [])}`;
+    for (const key of Object.keys(override)) {
+      if (!OVERRIDE_KEYS.has(key) && override[key] !== null) problems.push(`${where}: sets ${key}`);
+    }
+    const matched = files.filter((file) => matchesOverride(override, file));
+    for (const [rule, setting] of Object.entries(override.rules ?? {})) {
+      const name = normalizeRuleName(rule);
+      const level = levelOf(setting);
+      if (level === 'off') {
+        if (resolver.enforcedRules.has(name)) {
+          problems.push(`${where}: ${name} is turned off but ${MAIN_CONFIG} enforces it`);
+        }
+        continue;
+      }
+      if (level === 'error' && !resolver.enforcedRules.has(name)) {
+        problems.push(`${where}: ${name} is set to error but ${MAIN_CONFIG} does not enforce it`);
+        continue;
+      }
+      if (level === 'warn' && resolver.enforcedRules.has(name) && matched.some((file) => resolver.isEnforced(file, name))) {
+        problems.push(`${where}: ${name} is weakened where ${MAIN_CONFIG} enforces it`);
+      }
+    }
+  }
+  return problems;
+}
+
+export function isUnreadConfig(file) {
+  return OXLINT_CONFIG.test(file) && file !== MAIN_CONFIG;
+}
+
+export function countFindings(diagnostics, rules, isEnforced = (diagnostic) => diagnostic.severity !== 'warning') {
   const counts = {};
   const unused = [];
+  const enforced = [];
   const unmatched = [];
   for (const diagnostic of diagnostics) {
     if (UNUSED_DIRECTIVE.test(diagnostic.message)) {
       unused.push(diagnostic);
+      continue;
+    }
+    if (isEnforced(diagnostic)) {
+      enforced.push(diagnostic);
       continue;
     }
     const rule = ruleOf(diagnostic.code);
@@ -74,7 +234,7 @@ export function countFindings(diagnostics, rules) {
     counts[rule] ??= {};
     counts[rule][diagnostic.filename] = (counts[rule][diagnostic.filename] ?? 0) + 1;
   }
-  return { counts, unused, unmatched };
+  return { counts, unused, enforced, unmatched };
 }
 
 export function compareCounts(baseline, current) {
@@ -125,18 +285,23 @@ function totals(counts) {
   return { findings, files: files.size };
 }
 
-function runOxlint(args) {
-  const result = spawnSync(process.execPath, [join(ROOT, 'node_modules/oxlint/bin/oxlint'), ...args], {
-    cwd: ROOT,
+function runOxlint(root, args) {
+  const result = spawnSync(process.execPath, [OXLINT, ...args], {
+    cwd: root,
     encoding: 'utf8',
     maxBuffer: 256 * 1024 * 1024,
   });
   try {
-    return JSON.parse(result.stdout);
+    return { status: result.status, output: JSON.parse(result.stdout) };
   } catch {
     const output = result.stderr === '' ? result.stdout : result.stderr;
     throw new Error(`oxlint ${args.join(' ')} exited with ${result.status}: ${output.slice(0, 2000)}`);
   }
+}
+
+export function exitMatchesFindings(status, diagnostics) {
+  if (!Array.isArray(diagnostics)) return false;
+  return (status !== 0) === diagnostics.some((diagnostic) => diagnostic.severity !== 'warning');
 }
 
 function describeLocation(diagnostic) {
@@ -145,14 +310,40 @@ function describeLocation(diagnostic) {
   return `    ${diagnostic.filename}:${span?.line}:${span?.column}  ${diagnostic.message}${help}`;
 }
 
+function byLocation(a, b) {
+  const byFile = a.filename.localeCompare(b.filename);
+  if (byFile !== 0) return byFile;
+  return (a.labels?.[0]?.span?.offset ?? 0) - (b.labels?.[0]?.span?.offset ?? 0);
+}
+
+function formatConfigProblems(problems) {
+  return [
+    `✗ ratchet: linting with ${RATCHET_CONFIG} would not enforce what ${MAIN_CONFIG} does`,
+    ...problems.map((problem) => `  - ${problem}`),
+    `  Why: \`bun run lint\` runs oxlint once, with ${RATCHET_CONFIG}. That run stands in for ${MAIN_CONFIG} only while the ratchet config adds frozen rules as warnings on top of it and changes nothing else; a rule it turned off, weakened or ignored would stop being checked without a word.`,
+    `  What to do: keep root settings other than rules, overrides and options identical to ${MAIN_CONFIG} (extends does not carry ignorePatterns over, so copy that list). Give a frozen rule the level warn; a rule that must have no findings belongs in ${MAIN_CONFIG}. An override here may set only files, excludeFiles, plugins and rules, and must not weaken a rule ${MAIN_CONFIG} enforces for the same files. Move the rules of any other oxlint config file into an override in ${MAIN_CONFIG}: this run reads no nested config.`,
+  ];
+}
+
+function formatEnforced(enforced) {
+  if (enforced.length === 0) return [];
+  return [
+    `✗ oxlint: ${enforced.length} finding(s) that must be fixed`,
+    ...enforced.toSorted(byLocation).map((diagnostic) => `${describeLocation(diagnostic)}  [${diagnostic.code ?? 'no rule code'}]`),
+    `  Why: these come from rules that ${MAIN_CONFIG} enforces with no findings allowed, or from code oxlint could not parse.`,
+    '  What to do: fix them in the code. `bunx oxlint --type-aware <file>` prints the same findings with their source lines.',
+  ];
+}
+
 function formatUnmatched(unmatched) {
+  if (unmatched.length === 0) return [];
   const shown = unmatched.slice(0, 20);
   return [
     `✗ ratchet: ${unmatched.length} finding(s) match no rule in ${RATCHET_CONFIG}`,
     ...shown.flatMap((diagnostic) => [`  ${diagnostic.code ?? 'no rule code'}`, describeLocation(diagnostic)]),
     ...(unmatched.length > shown.length ? [`  … and ${unmatched.length - shown.length} more`] : []),
     '  Why: the ratchet counts a finding only under a rule it can find in its config, so it would drop these without a word.',
-    `  What to do: if oxlint reports a frozen rule under another plugin name (it reports the react hooks rules as react-hooks), map that name in DIAGNOSTIC_SCOPES in ${RATCHET_FILE}. Otherwise fix the findings: they come from rules that must have none.`,
+    `  What to do: if oxlint reports a frozen rule under another plugin name (it reports the react hooks rules as react-hooks), map that name in DIAGNOSTIC_SCOPES in ${RATCHET_FILE}. Otherwise fix the findings or add the rule to ${RATCHET_CONFIG} as warn.`,
   ];
 }
 
@@ -194,7 +385,16 @@ function formatReport(changes, unused, diagnostics) {
   return lines;
 }
 
-export function main(args) {
+export function trackedFiles(root, keep, pathspecs = []) {
+  const output = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z', '--', ...pathspecs], {
+    cwd: root,
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  return output.split('\0').filter((file) => file !== '' && keep(file) && existsSync(join(root, file)));
+}
+
+export function main(args, root = ROOT) {
   const known = new Set(['--update', '--allow-increase']);
   const unknown = args.filter((arg) => !known.has(arg));
   if (unknown.length > 0 || (args.includes('--allow-increase') && !args.includes('--update'))) {
@@ -205,38 +405,64 @@ export function main(args) {
   }
   let mainConfig;
   let ratchetConfig;
-  let diagnostics;
+  let catalog;
   try {
-    mainConfig = runOxlint(['--type-aware', '--print-config']);
-    ratchetConfig = runOxlint(['-c', RATCHET_CONFIG, '--type-aware', '--print-config']);
-    diagnostics = runOxlint(['-c', RATCHET_CONFIG, '--type-aware', '--format', 'json']).diagnostics;
+    mainConfig = runOxlint(root, ['-c', MAIN_CONFIG, '--type-aware', '--print-config']).output;
+    ratchetConfig = runOxlint(root, ['-c', RATCHET_CONFIG, '--type-aware', '--print-config']).output;
+    catalog = runOxlint(root, ['--rules', '--format', 'json']).output;
+  } catch (error) {
+    process.stderr.write(`✗ ratchet: could not read the oxlint configs. ${error.message}\n`);
+    return 1;
+  }
+  let rawRatchet;
+  try {
+    rawRatchet = JSON.parse(readFileSync(join(root, RATCHET_CONFIG), 'utf8'));
+  } catch (error) {
+    process.stderr.write(`✗ ratchet: could not read ${RATCHET_CONFIG}. ${error.message}\n`);
+    return 1;
+  }
+  const resolver = createMainResolver(mainConfig, catalog);
+  const tracked = trackedFiles(root, () => true);
+  const problems = [
+    ...ratchetConfigProblems(mainConfig, ratchetConfig, { files: tracked, resolver }),
+    ...Object.keys(rawRatchet)
+      .filter((key) => !RAW_RATCHET_ROOT_KEYS.has(key))
+      .map((key) => `${key} is set in ${RATCHET_CONFIG}; it inherits root settings from ${MAIN_CONFIG}`),
+    ...trackedFiles(root, isUnreadConfig).map((file) => `${file} is an oxlint config that this run does not read`),
+  ];
+  if (problems.length > 0) {
+    process.stderr.write(`${formatConfigProblems(problems).join('\n')}\n`);
+    return 1;
+  }
+  let run;
+  try {
+    run = runOxlint(root, ['-c', RATCHET_CONFIG, '--type-aware', '--format', 'json']);
   } catch (error) {
     process.stderr.write(`✗ ratchet: could not run oxlint. ${error.message}\n`);
     return 1;
   }
-  const mainIgnores = JSON.stringify((mainConfig.ignorePatterns ?? []).toSorted());
-  const ratchetIgnores = JSON.stringify((ratchetConfig.ignorePatterns ?? []).toSorted());
-  if (mainIgnores !== ratchetIgnores) {
+  const { diagnostics } = run.output;
+  if (!exitMatchesFindings(run.status, diagnostics)) {
     process.stderr.write(
       [
-        `✗ ratchet: ignorePatterns in ${RATCHET_CONFIG} differ from ${MAIN_CONFIG}`,
-        '  Why: extends does not carry ignorePatterns over, so the ratchet would lint a different set of files than lint does.',
-        `  What to do: copy the ignorePatterns list from ${MAIN_CONFIG} into ${RATCHET_CONFIG}.`,
+        `✗ oxlint: exited with status ${run.status}, which does not match the findings it reported`,
+        '  Why: oxlint exits with 0 exactly when it reports no error. A different status means the run broke off or left findings out, so its result cannot be trusted.',
+        `  What to do: run \`bunx oxlint -c ${RATCHET_CONFIG} --type-aware\` and fix what it prints. If the installed dependencies are older than the lockfile, run \`bun install\` first.`,
       ].join('\n') + '\n',
     );
     return 1;
   }
-  const rules = ratchetRules(
-    ratchetConfig,
-    runOxlint(['--rules', '--format', 'json']),
-    mainConfig,
-  );
-  const { counts, unused, unmatched } = countFindings(diagnostics, rules);
-  if (unmatched.length > 0) {
-    process.stderr.write(`${formatUnmatched(unmatched).join('\n')}\n`);
+  const rules = ratchetRules(ratchetConfig, catalog, mainConfig);
+  const { counts, unused, enforced, unmatched } = countFindings(diagnostics, rules, (diagnostic) => {
+    const rule = ruleOf(diagnostic.code);
+    if (rule === undefined) return diagnostic.severity !== 'warning';
+    return resolver.isEnforced(diagnostic.filename, rule);
+  });
+  if (enforced.length > 0 || unmatched.length > 0) {
+    process.stderr.write(`${[...formatEnforced(enforced), ...formatUnmatched(unmatched)].join('\n')}\n`);
     return 1;
   }
-  const baselinePath = join(ROOT, BASELINE_FILE);
+  const baselinePath = join(root, BASELINE_FILE);
   const baseline = existsSync(baselinePath) ? JSON.parse(readFileSync(baselinePath, 'utf8')) : {};
   const changes = compareCounts(baseline, counts);
   if (args.includes('--update')) {
@@ -258,7 +484,7 @@ export function main(args) {
   }
   const { findings, files } = totals(counts);
   process.stdout.write(
-    `✓ ratchet: ${rules.size} rules frozen at ${findings} findings in ${files} files; nothing new, no unused suppressions\n`,
+    `✓ oxlint: ${run.output.number_of_files} files have no findings from the rules ${MAIN_CONFIG} enforces\n✓ ratchet: ${rules.size} rules frozen at ${findings} findings in ${files} files; nothing new, no unused suppressions\n`,
   );
   return 0;
 }
