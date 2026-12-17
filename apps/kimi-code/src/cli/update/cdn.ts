@@ -5,6 +5,7 @@ import {
   kimiCodeCdnCanaryChannelUrl,
   kimiCodeCdnLatestJsonUrl,
   kimiCodeCdnLatestUrl,
+  kimiCodeCdnStableChannelUrl,
 } from '#/constant/region-urls';
 import { SYSTEM_RENDER_CLOCK, type RenderClock } from '#/utils/render-clock';
 
@@ -93,6 +94,15 @@ export async function fetchLatestVersionFromCdn(
   });
 }
 
+class CdnHttpError extends Error {
+  constructor(
+    readonly status: number,
+    url: string,
+  ) {
+    super(`CDN ${url} returned HTTP ${status}`);
+  }
+}
+
 async function fetchManifestFromCdn(
   fetchImpl: typeof fetch,
   url: string,
@@ -101,7 +111,7 @@ async function fetchManifestFromCdn(
 ): Promise<UpdateManifest> {
   return fetchWithTimeout(fetchImpl, url, timeoutMs, clock, async (response) => {
     if (!response.ok) {
-      throw new Error(`CDN ${url} returned HTTP ${response.status}`);
+      throw new CdnHttpError(response.status, url);
     }
     return UpdateManifestSchema.parse(JSON.parse(await response.text()));
   });
@@ -133,19 +143,32 @@ export async function fetchLatestFromCdn(
   return { latest, manifest: null };
 }
 
-export interface ChannelFeed extends FetchLatestResult {
+export interface ChannelFeed {
   readonly channel: UpdateChannel;
+  readonly latest: string | null;
+  readonly manifest: UpdateManifest | null;
 }
 
-/** Canary failures stay failures because stable is a different release line. */
 export async function fetchChannelFeed(
   channel: UpdateChannel,
   fetchImpl: typeof fetch = fetch,
   timeoutMs: number = CDN_FETCH_TIMEOUT_MS,
   clock: RenderClock = SYSTEM_RENDER_CLOCK,
 ): Promise<ChannelFeed> {
-  if (channel === 'stable') {
+  if (channel === 'latest') {
     return { channel, ...(await fetchLatestFromCdn(fetchImpl, timeoutMs, clock)) };
+  }
+  if (channel === 'stable') {
+    const url = kimiCodeCdnStableChannelUrl();
+    try {
+      const manifest = await fetchManifestFromCdn(fetchImpl, url, timeoutMs, clock);
+      return { channel, latest: manifest.version, manifest };
+    } catch (error) {
+      if (error instanceof CdnHttpError && error.status === 404) {
+        return { channel, latest: null, manifest: null };
+      }
+      throw error;
+    }
   }
   const manifest = await fetchManifestFromCdn(
     fetchImpl,

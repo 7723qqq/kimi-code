@@ -22,7 +22,7 @@ const forcedUpgradeProperties = {
   current_version: shortStringSchema,
   minimum_version: shortStringSchema,
   target_version: optionalCappedStringSchema,
-  channel: z.enum(['stable', 'canary']),
+  channel: z.enum(['latest', 'canary', 'stable']),
 };
 
 const feedbackClientErrorProperties = {
@@ -117,7 +117,7 @@ export const rendererTrackEventSchema = z.discriminatedUnion('event', [
     event: z.literal('update_prompt_shown'),
     properties: z.object({
       version: optionalCappedStringSchema,
-      channel: z.enum(['stable', 'canary']).optional().catch(undefined),
+      channel: z.enum(['latest', 'canary', 'stable']).optional().catch(undefined),
     }),
   }),
   z.object({
@@ -125,7 +125,7 @@ export const rendererTrackEventSchema = z.discriminatedUnion('event', [
     properties: z.object({
       action: z.enum(['skip', 'download', 'restart', 'retry', 'open-installer']),
       version: optionalCappedStringSchema,
-      channel: z.enum(['stable', 'canary']).optional().catch(undefined),
+      channel: z.enum(['latest', 'canary', 'stable']).optional().catch(undefined),
     }),
   }),
   z.object({

@@ -1402,6 +1402,7 @@ export function toAppConfig(wire: WireConfig): AppConfig {
           },
     telemetry: wire.telemetry,
     disableFeedbackSurvey: wire.disable_feedback_survey,
+    updateChannel: wire.update_channel,
     raw: wire.raw,
     warnings: wire.warnings,
   };

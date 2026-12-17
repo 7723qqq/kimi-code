@@ -14,6 +14,7 @@ import '#/persistence/configSection';
 import '#/features/providerCatalog/config/configSection';
 import '#/agent/loop/configSection';
 import '#/app/watch/configSection';
+import '#/app/update/configSection';
 import '#/app/agentIdentity/configSection';
 import '#/features/externalHooks/configSection';
 import '#/features/swarm/configSection';

@@ -73,9 +73,20 @@ export async function handleMainCommand(
   }
 
   startupTrace('preflight:begin');
-  const updateOptions = validated.uiMode === 'print' ? { track, isTTY: false } : { track };
+  const configuredChannel =
+    validated.uiMode === 'print'
+      ? undefined
+      : await import('./update/config-channel')
+          .then(({ loadConfiguredUpdateChannel }) => loadConfiguredUpdateChannel(version))
+          .catch(() => null);
+  const updateOptions = validated.uiMode === 'print'
+    ? { track, isTTY: false }
+    : { track, configuredChannel: configuredChannel ?? undefined };
+  const shouldCheckUpdates = validated.uiMode !== 'print' && configuredChannel !== null;
   const { runForcedUpgradePreflight } = await import('./update/forced');
-  const forcedResult = await runForcedUpgradePreflight(version, updateOptions);
+  const forcedResult = shouldCheckUpdates
+    ? await runForcedUpgradePreflight(version, updateOptions)
+    : 'continue';
   if (forcedResult === 'interrupt') {
     process.exit(130);
   }
@@ -84,7 +95,7 @@ export async function handleMainCommand(
   }
   const { runUpdatePreflight } = await import('./update/preflight');
   const preflightResult =
-    forcedResult === 'skip-passive'
+    forcedResult === 'skip-passive' || !shouldCheckUpdates
       ? 'continue'
       : await runUpdatePreflight(version, updateOptions);
   startupTrace('preflight:end');
@@ -148,7 +159,7 @@ export async function handleUpgradeCommand(version: string, yes: boolean): Promi
       version,
       uiMode: CLI_UI_MODE,
     });
-    exitCode = await handleUpgrade(version, { track, logger: log, yes });
+    exitCode = await handleUpgrade(version, { track, logger: log, yes, configuredChannel: config.updateChannel });
   } finally {
     await shutdownTelemetry({ timeoutMs: CLI_SHUTDOWN_TIMEOUT_MS }).catch(() => {});
     await harness.close().catch(() => {});

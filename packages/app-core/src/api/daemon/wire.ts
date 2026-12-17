@@ -821,6 +821,7 @@ export interface WireConfig {
   advisor?: { enabled?: boolean; model?: string; effort?: string; timeout_ms?: number };
   telemetry?: boolean;
   disable_feedback_survey?: boolean;
+  update_channel?: 'latest' | 'canary' | 'stable';
   raw?: Record<string, unknown>;
   warnings?: readonly { domain?: string; message: string }[];
 }
