@@ -187,6 +187,9 @@ packages/kap-server/src/routes/v2/sessions.ts app/git/gitService
 packages/kap-server/src/routes/workspaceFs.ts _base/text/encoding
 packages/kap-server/src/routes/workspaceFs.ts _base/utils/fileMeta
 packages/kap-server/src/routes/workspaceFs.ts app/hostFolderBrowser/hostFolderBrowser
+packages/kap-server/src/routes/worktrees.ts _base/utils/workdir-slug
+packages/kap-server/src/routes/worktrees.ts app/git/workTree
+packages/kap-server/src/routes/worktrees.ts features/worktree/app/worktreeCheckout
 packages/kap-server/src/search/wireExtract.ts agent/media/mediaRef
 packages/kap-server/src/services/conversation/conversationFeed.ts agent/mcp/mcpEvents
 packages/kap-server/src/services/conversation/conversationFeed.ts agent/profile/profileOps
@@ -340,6 +343,7 @@ packages/migration-legacy/src/steps/config.ts agent/llmRequester/configSection
 packages/migration-legacy/src/steps/config.ts agent/tools/github/configSection
 packages/migration-legacy/src/steps/config.ts app/agentIdentity/configSection
 packages/migration-legacy/src/steps/config.ts app/hostsConfig/configSection
+packages/migration-legacy/src/steps/config.ts app/update/configSection
 packages/migration-legacy/src/steps/config.ts app/watch/configSection
 packages/migration-legacy/src/steps/config.ts features/advisor/configSection
 packages/migration-legacy/src/steps/config.ts features/cron/configSection

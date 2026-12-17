@@ -219,6 +219,12 @@ export default {
     mcpToolNameCollisionAction: '请重命名冲突的工具或禁用其中一个 server。',
     mcpOauthFailed: 'MCP OAuth 失败',
     mcpOauthFailedAction: '请重新向 MCP server 进行认证。',
+    mcpServerConflict: 'MCP server 已存在',
+    mcpServerConflictAction: '请使用其他 server 名称，或编辑现有的 MCP 配置。',
+    mcpServerReadOnly: 'MCP server 为只读状态',
+    mcpServerReadOnlyAction: '由插件或企业策略提供的 MCP server 无法编辑。',
+    mcpProjectUntrusted: '项目尚未受信任',
+    mcpProjectUntrustedAction: '请先信任该项目，再编辑其 MCP server 配置。',
     // message.*
     messageNotFound: '未找到消息',
     messageNotFoundAction: '请检查消息 ID。',

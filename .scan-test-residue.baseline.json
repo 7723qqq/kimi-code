@@ -4,6 +4,7 @@
     "packages/pi-tui/test/fixtures/clipboard-reader.cjs": "Standalone .cjs fixture executed as a child process by its test, not by bun test: it has no bun:test module to import, so node:assert is the only assertion available in that process.",
     "packages/pi-tui/test/fixtures/clipboard-worker-test.cjs": "Standalone .cjs fixture executed as a child process by its test, not by bun test: it has no bun:test module to import, so node:assert is the only assertion available in that process.",
     "scripts/checks/cli-dependencies.test.mjs": "Upstream 2.7.0 file kept verbatim so upstream syncs stay clean. The fork's Bun-only runner does not execute node:test files; the fork's own script suites live in scripts/test/ and run on bun:test.",
+    "scripts/checks/e2e-cache-sources.test.mjs": "Upstream script check test kept verbatim so upstream syncs stay clean. The fork's Bun-only runner executes scripts/checks/*.test.mjs in CI lint while the fork's own script suites live in scripts/test/ on bun:test.",
     "tools/bun-migrate/src/enumerate-errors.mjs": "The migrator enumerates Node error shapes; the require('node:assert') call is probe data executed by the tool, not a Bun test assertion."
   },
   "fake-timer-date": {
@@ -30,6 +31,7 @@
     "scripts/canary-version.test.mjs": "Upstream 2.7.0 file kept verbatim so upstream syncs stay clean. The fork's Bun-only runner does not execute node:test files; the fork's own script suites live in scripts/test/ and run on bun:test.",
     "scripts/check-comments.test.mjs": "Upstream 2.7.0 file kept verbatim so upstream syncs stay clean. The fork's Bun-only runner does not execute node:test files; the fork's own script suites live in scripts/test/ and run on bun:test.",
     "scripts/checks/cli-dependencies.test.mjs": "Upstream 2.7.0 file kept verbatim so upstream syncs stay clean. The fork's Bun-only runner does not execute node:test files; the fork's own script suites live in scripts/test/ and run on bun:test.",
+    "scripts/checks/e2e-cache-sources.test.mjs": "Upstream script check test kept verbatim so upstream syncs stay clean. The fork's Bun-only runner executes scripts/checks/*.test.mjs in CI lint while the fork's own script suites live in scripts/test/ on bun:test.",
     "scripts/checks/guards.test.mjs": "Upstream 2.7.0 file kept verbatim so upstream syncs stay clean. The fork's Bun-only runner does not execute node:test files; the fork's own script suites live in scripts/test/ and run on bun:test.",
     "scripts/checks/instructions.test.mjs": "Upstream 2.7.0 file kept verbatim so upstream syncs stay clean. The fork's Bun-only runner does not execute node:test files; the fork's own script suites live in scripts/test/ and run on bun:test.",
     "scripts/checks/ratchet.test.mjs": "Upstream 2.7.0 file kept verbatim so upstream syncs stay clean. The fork's Bun-only runner does not execute node:test files; the fork's own script suites live in scripts/test/ and run on bun:test.",
@@ -44,6 +46,7 @@
     "scripts/canary-provider.test.mjs": "Upstream 2.7.0 file kept verbatim so upstream syncs stay clean; the node:test context helpers it uses do not exist in bun:test, and the fork's Bun-only runner does not execute this file.",
     "scripts/canary-release.test.mjs": "Upstream 2.7.0 file kept verbatim so upstream syncs stay clean; the node:test context helpers it uses do not exist in bun:test, and the fork's Bun-only runner does not execute this file.",
     "scripts/checks/instructions.test.mjs": "Upstream 2.7.0 file kept verbatim so upstream syncs stay clean; the node:test context helpers it uses do not exist in bun:test, and the fork's Bun-only runner does not execute this file.",
+    "scripts/checks/ratchet.test.mjs": "Upstream script check test kept verbatim so upstream syncs stay clean; the node:test context helpers (t.after) it uses live under CI's scripts/checks/*.test.mjs check rather than the fork's bun:test suites.",
     "scripts/desktop-canary-publish.test.mjs": "Upstream 2.7.0 file kept verbatim so upstream syncs stay clean; the node:test context helpers it uses do not exist in bun:test, and the fork's Bun-only runner does not execute this file.",
     "scripts/verify-macos-installers.test.mjs": "Upstream 2.7.0 file kept verbatim so upstream syncs stay clean; the node:test context helpers it uses do not exist in bun:test, and the fork's Bun-only runner does not execute this file."
   },

@@ -712,7 +712,7 @@ describe('TowerExecTool', () => {
       expect(result.isError, outputText(result)).not.toBe(true);
       expect(result.output).toContain('"ok":false');
       expect(result.output).toContain('denied in test');
-      expect(requestToolApproval).toHaveBeenCalledOnce();
+      expect(requestToolApproval).toHaveBeenCalledTimes(1);
       const store = new TowerStore(repo);
       expect(await store.readUnreadInbox('all', 10)).toEqual([]);
     }, { permission: 'manual', approval });

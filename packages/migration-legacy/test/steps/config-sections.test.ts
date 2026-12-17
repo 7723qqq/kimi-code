@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'bun:test';
 
 import { domainsBeforeEngine, registeredConfigDomains } from './sections-before-engine.js';
 import '@moonshot-ai/agent-core-v2';

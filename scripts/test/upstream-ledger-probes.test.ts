@@ -199,27 +199,35 @@ describe('current checkout evidence', () => {
   };
 
   test('moving code can account for a missing path, but ported cannot use the same map', () => {
-    expect(() => assertLedgerClosure(decision, upstream, forkFiles)).not.toThrow();
-    expect(() => assertLedgerClosure({ ...decision, verdict: 'ported' }, upstream, forkFiles))
-      .toThrow('requires an equivalent verdict');
+    expect(() => {
+      assertLedgerClosure(decision, upstream, forkFiles);
+    }).not.toThrow();
+    expect(() => {
+      assertLedgerClosure({ ...decision, verdict: 'ported' }, upstream, forkFiles);
+    }).toThrow('requires an equivalent verdict');
   });
 
   test('a mapping covers only its exact obligation, not a different module or later change', () => {
     const nextUpstream = () => [...upstream(), { status: 'M', path: 'src/new-registration.ts' }];
-    expect(() => assertLedgerClosure(decision, nextUpstream, forkFiles))
-      .toThrow('src/new-registration.ts');
+    expect(() => {
+      assertLedgerClosure(decision, nextUpstream, forkFiles);
+    }).toThrow('src/new-registration.ts');
   });
 
   test('an unwired missing file cannot be replaced by a reference to a nonexistent path', () => {
-    expect(() => assertLedgerClosure(decision, upstream, new Set(['src/consumer.ts'])))
-      .toThrow('missing upstream path and a tracked replacement');
+    expect(() => {
+      assertLedgerClosure(decision, upstream, new Set(['src/consumer.ts']));
+    }).toThrow('missing upstream path and a tracked replacement');
   });
 
   test('a waiver needs a current approval link rather than an author name', () => {
     const unapproved = { ...decision, approved_by: 'prior audit' };
-    expect(() => assertLedgerClosure(unapproved, upstream, forkFiles)).toThrow('approval link');
-    expect(() => assertLedgerClosure({ ...unapproved, verdict: 'not-applicable' }, upstream, forkFiles))
-      .toThrow('approval link');
+    expect(() => {
+      assertLedgerClosure(unapproved, upstream, forkFiles);
+    }).toThrow('approval link');
+    expect(() => {
+      assertLedgerClosure({ ...unapproved, verdict: 'not-applicable' }, upstream, forkFiles);
+    }).toThrow('approval link');
   });
 
   test('a subsequent patch cannot redirect the approved mapping with the same approval', () => {
@@ -383,8 +391,12 @@ describe('current checkout evidence', () => {
     expect(historical?.approved_by).toBe(
       'user (spec nova-cable-black-widow approval 2026-12-16)',
     );
-    expect(() => assertLedgerClosure(historical!, () => [], new Set())).not.toThrow();
-    expect(() => assertLedgerOpenVerdict(historical!)).not.toThrow();
+    expect(() => {
+      assertLedgerClosure(historical!, () => [], new Set());
+    }).not.toThrow();
+    expect(() => {
+      assertLedgerOpenVerdict(historical!);
+    }).not.toThrow();
 
     const pending = { ...historical!, verdict: 'pending', probe: '-', evidence: '-', approved_by: '-' };
     expect(closureRowsToCheck([pending], [historical!], new Set())).toEqual([historical!]);

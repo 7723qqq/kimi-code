@@ -46,9 +46,9 @@ describe('KimiAuthFacade identity notifications', () => {
   });
 
   it('notifies after login provisions the managed config', async () => {
-    spyOn(toolkit, 'login').mockImplementation(async (_provider, options) => {
+    spyOn(toolkit, 'login').mockImplementation((_provider, options) => {
       (options as { onTokenGranted?: () => void }).onTokenGranted?.();
-      return {
+      return Promise.resolve({
         providerName: KIMI_CODE_PROVIDER_NAME,
         ok: true,
         provision: {
@@ -57,7 +57,7 @@ describe('KimiAuthFacade identity notifications', () => {
           defaultThinking: false,
           models: [],
         },
-      };
+      });
     });
 
     await facade.login();
@@ -69,19 +69,31 @@ describe('KimiAuthFacade identity notifications', () => {
   });
 
   it('clears the previous identity when login provisioning fails after token grant', async () => {
-    spyOn(toolkit, 'login').mockImplementation(async (_provider, options) => {
+    spyOn(toolkit, 'login').mockImplementation((_provider, options) => {
       (options as { onTokenGranted?: () => void }).onTokenGranted?.();
-      throw new Error('config is read-only');
+      return Promise.reject(new Error('config is read-only'));
     });
 
-    await expect(facade.login()).rejects.toThrow('config is read-only');
+    try {
+      await facade.login();
+      expect.unreachable();
+    } catch (error) {
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).message).toContain('config is read-only');
+    }
     expect(changes).toEqual([{ providerName: KIMI_CODE_PROVIDER_NAME, kind: 'logged_out' }]);
   });
 
   it('keeps the previous identity when login fails before token grant', async () => {
     spyOn(toolkit, 'login').mockRejectedValue(new Error('device authorization expired'));
 
-    await expect(facade.login()).rejects.toThrow('device authorization expired');
+    try {
+      await facade.login();
+      expect.unreachable();
+    } catch (error) {
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).message).toContain('device authorization expired');
+    }
     expect(changes).toEqual([]);
   });
 

@@ -121,6 +121,7 @@ export default {
     settingsAndAccount: 'Settings and account',
     backToMenu: 'Back to menu',
     signInFailed: 'Sign-in failed. Check the logs for details.',
+    notSet: 'Not set',
   },
   sessionList: {
     deleteConversation: 'Delete Conversation?',

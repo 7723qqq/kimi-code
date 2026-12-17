@@ -229,6 +229,12 @@ export default {
     mcpToolNameCollisionAction: 'Rename the conflicting tool or disable one of the servers.',
     mcpOauthFailed: 'MCP OAuth failed',
     mcpOauthFailedAction: 'Re-authenticate with the MCP server.',
+    mcpServerConflict: 'MCP server already exists',
+    mcpServerConflictAction: 'Use a different server name or update the existing MCP configuration.',
+    mcpServerReadOnly: 'MCP server is read-only',
+    mcpServerReadOnlyAction: 'Plugin-provided or organization-managed MCP servers cannot be edited.',
+    mcpProjectUntrusted: 'Project is not trusted',
+    mcpProjectUntrustedAction: 'Trust this project before editing its MCP servers.',
     // message.*
     messageNotFound: 'Message not found',
     messageNotFoundAction: 'Check the message id.',

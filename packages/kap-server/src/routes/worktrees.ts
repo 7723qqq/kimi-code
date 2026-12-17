@@ -5,6 +5,7 @@ import {
   ISessionIndex,
   IProjectService,
   IWorktreeService,
+  sameDir,
   visibilityClientKind,
   type CreatedWorktree,
   type KimiWorktree,
@@ -12,7 +13,7 @@ import {
   type WorktreeListing,
   type WorktreeRemovalCheck,
 } from '@moonshot-ai/agent-core-v2';
-import { sameDir, toAbsoluteDir } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
+import { toAbsoluteDir } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 import { locateCheckout } from '@moonshot-ai/agent-core-v2/app/git/workTree';
 import { canonicalPath } from '@moonshot-ai/agent-core-v2/features/worktree/app/worktreeCheckout';
 import { z } from 'zod';

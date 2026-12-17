@@ -120,7 +120,7 @@ describe('runTowerSandbox', () => {
     const result = await runTowerSandbox(makeOptions('while (true) {}', { onInterrupt }));
     expect(result.isError).toBe(true);
     expect(result.errorMessage).toContain('Script execution timed out');
-    expect(onInterrupt).toHaveBeenCalledOnce();
+    expect(onInterrupt).toHaveBeenCalledTimes(1);
   });
 
   it('enforces the wall-clock timeout on hung async calls and interrupts', async () => {

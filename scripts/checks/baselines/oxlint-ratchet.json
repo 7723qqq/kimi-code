@@ -4777,7 +4777,6 @@
     "scripts/run-package-tests.mjs": 4,
     "scripts/test/bun-vitest-compat.ts": 3,
     "scripts/test/release-trigger.test.ts": 8,
-    "scripts/test/upstream-ledger-probes.test.ts": 6,
     "scripts/test/upstream-ledger-release.test.ts": 2,
     "scripts/verify-macos-installers.test.mjs": 1,
     "tests/scenarios/conversation.test.ts": 4,

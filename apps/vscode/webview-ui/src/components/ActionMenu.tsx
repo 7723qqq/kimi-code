@@ -28,11 +28,10 @@ import type { ManagedWorkspaceItem } from "shared/types";
 const INLINE_WORKSPACE_THRESHOLD = 3;
 const COLLAPSED_INLINE_COUNT = 2;
 const EMPTY_WORKSPACES: readonly ManagedWorkspaceItem[] = [];
-const UNNAMED_BUSINESS_WORKSPACE_NAME = "Not set";
 
 function workspaceDisplayName(workspace: ManagedWorkspaceItem): string {
   if (workspace.kind === "business" && workspace.name.trim().length === 0) {
-    return UNNAMED_BUSINESS_WORKSPACE_NAME;
+    return t('actionMenu.notSet');
   }
   return workspace.name;
 }

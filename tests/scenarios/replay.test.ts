@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { expectGolden, until } from '@moonshot-ai/testkit/fixtures';
 import { KapRecorder, type KapTurnsPage } from '@moonshot-ai/testkit/kap';
 import { edit, held, say, withUsage } from '@moonshot-ai/testkit/model';
-import { expect } from 'vitest';
+import { expect } from 'bun:test';
 
 import { scenarioTest } from './support/scenario';
 

@@ -5,7 +5,7 @@ import { createTestHome, until, writeKimiConfig, type TestHome } from '@moonshot
 import { KapProcess, type KapSocket, type KapTurn } from '@moonshot-ai/testkit/kap';
 import { fakeModelConfig, say, type FakeModel } from '@moonshot-ai/testkit/model';
 import { modelFixtures, modelTest } from '@moonshot-ai/testkit/bun';
-import { expect } from 'vitest';
+import { expect } from 'bun:test';
 
 import { corpusProblems, installCorpus, releasedCorpora, RELEASED_ANSWER, RELEASED_PROMPT, type ReleasedCorpus } from './support/released-corpus';
 
@@ -44,7 +44,7 @@ async function continueAndRecover(corpus: ReleasedCorpus, home: TestHome, model:
   try {
     expect(second.pid).not.toBe(first.pid);
     const channel = await subscribe(second, id);
-    expect(channel.turns(id), `history written by ${writer} after a restart`).toEqual(history);
+    expect<readonly KapTurn[]>(channel.turns(id), `history written by ${writer} after a restart`).toEqual(history);
     model.script(say('The previous greeting is still here.'));
     await second.prompt(id, 'Continue the greeting.');
     await second.waitIdle(id);
@@ -65,7 +65,7 @@ async function continueAndRecover(corpus: ReleasedCorpus, home: TestHome, model:
   const recovered = await startServer(home);
   try {
     expect(recovered.pid).not.toBe(second.pid);
-    expect((await subscribe(recovered, id)).turns(id), `turns continuing ${writer} after a crash`).toEqual(completed);
+    expect<readonly KapTurn[]>((await subscribe(recovered, id)).turns(id), `turns continuing ${writer} after a crash`).toEqual(completed);
   } finally {
     await recovered.close();
   }

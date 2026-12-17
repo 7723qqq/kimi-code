@@ -121,6 +121,7 @@ export default {
     settingsAndAccount: '设置与账号',
     backToMenu: '返回菜单',
     signInFailed: '登录失败。请查看日志了解详情。',
+    notSet: '未设置',
   },
   sessionList: {
     deleteConversation: '删除对话？',
