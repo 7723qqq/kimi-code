@@ -496,6 +496,35 @@ describe('FileSessionIndex (legacy)', () => {
     expect(unarchived.groups.flatMap((g) => g.items.map((s) => s.id))).toEqual(['cli-active']);
   });
 
+  it('listByDirectory re-reads legacy sessions from disk when the read model is disabled', async () => {
+    await seedSession('cli-active', {
+      cwd: '/repo/cli',
+      createdAt: 5,
+      updatedAt: 50,
+      lastPrompt: 'p',
+      clientKind: 'cli',
+      visibility: ['cli'],
+    });
+    const store = build();
+    const query = {
+      includeArchived: true,
+      clientKinds: ['cli'],
+      target: 'desktop',
+      limit: 10,
+    } as const;
+    expect((await store.listByDirectory(query)).total).toBe(1);
+
+    await seedSession('cli-active', {
+      cwd: '/repo/cli',
+      createdAt: 5,
+      updatedAt: 50,
+      lastPrompt: 'p',
+      clientKind: 'cli',
+      visibility: ['cli', 'desktop'],
+    });
+    expect((await store.listByDirectory(query)).total).toBe(0);
+  });
+
   it('listByDirectory groups, searches, and paginates without the read model', async () => {
     await seedSession('a1', { cwd: '/repo/alpha', title: 'alpha one', lastPrompt: 'p', updatedAt: 10, clientKind: 'cli', visibility: ['cli'] });
     await seedSession('a2', { cwd: '/repo/alpha', title: 'alpha two', lastPrompt: 'p', updatedAt: 30, clientKind: 'cli', visibility: ['cli'] });

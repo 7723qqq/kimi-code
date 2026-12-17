@@ -72,7 +72,7 @@ import {
   SESSION_INDEX_SCHEMA_VERSION,
 } from './sessionIndexModel';
 import { normalizeSessionDirs } from '#/session/workspaceContext/workspaceRoots';
-import { SessionIndexProjector } from './sessionIndexProjector';
+import { SessionIndexProjector, type AuthoritativeScan } from './sessionIndexProjector';
 import {
   listProjectIds,
   listSessionIds,
@@ -325,16 +325,26 @@ export class FileSessionIndex implements ISessionIndex {
     return samePrimaryByProject(manifest.workspacePrimaries, await this.ISessionProjectInfo());
   }
 
-  private async manifestFresh(manifest: Checkpoint): Promise<boolean> {
-    const signals = manifest.workspaceSignals;
+  private manifestFresh(manifest: Checkpoint): Promise<boolean> {
+    return this.workspaceSignalsFresh(manifest.workspaceSignals, manifest.workspacePrimaries);
+  }
+
+  private authoritativeScanFresh(scan: AuthoritativeScan): Promise<boolean> {
+    return this.workspaceSignalsFresh(scan.workspaceSignals, scan.ISessionProjectInfo);
+  }
+
+  private async workspaceSignalsFresh(
+    signals: Record<string, number> | undefined,
+    primaries: Readonly<Record<string, string>> | undefined,
+  ): Promise<boolean> {
     if (signals === undefined) return false;
     try {
-      const [marks, workspaceIds, primaries] = await Promise.all([
+      const [marks, workspaceIds, currentPrimaries] = await Promise.all([
         listDirtyMarks(this.storage, this.sessionsScope),
         listProjectIds(this.storage, this.sessionsScope),
         this.ISessionProjectInfo(),
       ]);
-      if (!samePrimaryByProject(manifest.workspacePrimaries, primaries)) return false;
+      if (!samePrimaryByProject(primaries, currentPrimaries)) return false;
       if (marks.length > 0) return false;
       if (workspaceIds.length !== Object.keys(signals).length) return false;
       const mtimes = await Promise.all(
@@ -844,12 +854,16 @@ export class FileSessionIndex implements ISessionIndex {
   private async listByDirectoryLegacy(query: SessionDirectoryQuery): Promise<SessionDirectoryPage> {
     const limit = Math.max(1, query.limit);
     const cursor = query.cursor === undefined ? undefined : decodeGroupCursor(query.cursor);
-    const scan = await this.projector.sharedScanForRead();
+    const summaries = this.readModelEnabled()
+      ? (
+          await this.projector.sharedScanForRead((value) => this.authoritativeScanFresh(value))
+        ).summaries
+      : await this.collectAuthoritative();
     const pendingById = new Map(this.mirror.pending().map((summary) => [summary.id, summary]));
     const stats = new Map<string, { latestAt: number; total: number }>();
     const matched: SessionSummary[] = [];
     const sources: readonly (readonly [readonly SessionSummary[], boolean])[] = [
-      [scan.summaries, true],
+      [summaries, true],
       [[...pendingById.values()], false],
     ];
     for (const [list, skipPending] of sources) {
@@ -1117,7 +1131,7 @@ export class FileSessionIndex implements ISessionIndex {
   }
 
   private async collectAuthoritative(
-    workspaceIds: readonly string[] | undefined,
+    workspaceIds?: readonly string[],
   ): Promise<SessionSummary[]> {
     const ISessionProjectInfo = await this.ISessionProjectInfo();
     let collected: SessionSummary[];
