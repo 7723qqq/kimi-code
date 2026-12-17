@@ -1,6 +1,10 @@
 export const PR_PREVIEW_REPO_FULL_NAME = 'MoonshotAI/kimi-code';
 export const PR_PREVIEW_PACKAGE_NAME = '@moonshot-ai/kimi-code-desktop-preview';
 
+export function prPreviewBackendExecutableName(platform: string): string {
+  return platform === 'win32' ? 'kimi-desktop-backend.exe' : 'kimi-desktop-backend';
+}
+
 export interface HostCompatFingerprint {
   desktopVersion: string;
   electronVersion: string;
@@ -8,6 +12,7 @@ export interface HostCompatFingerprint {
   nodePtyVersion: string;
   nativeSourceHash: string;
   windowsBashLockHash: string;
+  backendSourceHash: string;
 }
 
 export interface PrPreviewManifest {
@@ -26,6 +31,8 @@ export interface PrPreviewManifest {
   nativeSourceHash: string;
   nativePlatforms: string[];
   windowsBashLockHash: string;
+  backendSourceHash: string;
+  backendPlatforms: string[];
 }
 
 export interface PrPreviewActiveInfo {
@@ -144,7 +151,9 @@ export function asPrPreviewManifest(v: unknown): PrPreviewManifest | null {
     !isCommitSha(v['commitSha']) || !isStr(v['branch']) || v['branch'].trim() === '' ||
     !isStr(v['builtAt']) || !isStr(v['desktopVersion']) || !isStr(v['electronVersion']) || !isPosInt(v['electronMajor']) ||
     !isStr(v['nodePtyVersion']) || !isStr(v['nativeSourceHash']) || !Array.isArray(v['nativePlatforms']) ||
-    !v['nativePlatforms'].every(isStr) || !isStr(v['windowsBashLockHash'])
+    !v['nativePlatforms'].every(isStr) || !isStr(v['windowsBashLockHash']) ||
+    !isStr(v['backendSourceHash']) || !Array.isArray(v['backendPlatforms']) ||
+    !v['backendPlatforms'].every(isStr)
   ) return null;
   return {
     schemaVersion: 1,
@@ -162,6 +171,8 @@ export function asPrPreviewManifest(v: unknown): PrPreviewManifest | null {
     nativeSourceHash: v['nativeSourceHash'],
     nativePlatforms: [...v['nativePlatforms']],
     windowsBashLockHash: v['windowsBashLockHash'],
+    backendSourceHash: v['backendSourceHash'],
+    backendPlatforms: [...v['backendPlatforms']],
   };
 }
 

@@ -15,6 +15,7 @@ function parseCliArgs(argv) {
     if (token === '--out-dir') options.outDir = argv[++i];
     else if (token === '--desktop-root') options.desktopRoot = argv[++i];
     else if (token === '--native-artifacts-dir') options.nativeArtifactsDir = argv[++i];
+    else if (token === '--backend-artifacts-dir') options.backendArtifactsDir = argv[++i];
     else if (token === '--pr') options.pr = Number(argv[++i]);
     else if (token === '--commit-sha') options.commitSha = argv[++i];
     else if (token === '--branch') options.branch = argv[++i];
@@ -46,6 +47,40 @@ async function copyNativeTargets(nativeArtifactsDir, targetNativeRoot) {
       }
     }
     platforms.push(entry.name);
+  }
+  return platforms;
+}
+
+function backendExecutableName(target) {
+  return target.startsWith('win32-') ? 'kimi-desktop-backend.exe' : 'kimi-desktop-backend';
+}
+
+async function copyBackendTargets(backendArtifactsDir, targetBackendRoot) {
+  if (!backendArtifactsDir || !existsSync(backendArtifactsDir)) {
+    throw new Error('Missing required backend artifacts directory');
+  }
+  const entries = await readdir(backendArtifactsDir, { withFileTypes: true });
+  const platforms = [];
+  for (const entry of entries.toSorted((a, b) => a.name.localeCompare(b.name))) {
+    if (!entry.isDirectory()) continue;
+    const target = entry.name;
+    const executableName = backendExecutableName(target);
+    const sourcePath = join(backendArtifactsDir, target, executableName);
+    const info = await stat(sourcePath).catch(() => null);
+    if (!info?.isFile()) {
+      throw new Error(`Missing required backend executable for ${target}: ${sourcePath}`);
+    }
+    const destDir = join(targetBackendRoot, target);
+    const destPath = join(destDir, executableName);
+    await mkdir(destDir, { recursive: true });
+    await cp(sourcePath, destPath);
+    if (!target.startsWith('win32-')) {
+      await chmod(destPath, 0o755);
+    }
+    platforms.push(target);
+  }
+  if (platforms.length === 0) {
+    throw new Error(`No backend artifacts found in ${backendArtifactsDir}`);
   }
   return platforms;
 }
@@ -93,6 +128,10 @@ export async function stagePrPreviewPackage(options) {
     options.nativeArtifactsDir ? resolve(options.nativeArtifactsDir) : undefined,
     join(outDir, 'native'),
   );
+  const backendPlatforms = await copyBackendTargets(
+    options.backendArtifactsDir ? resolve(options.backendArtifactsDir) : undefined,
+    join(outDir, 'backend'),
+  );
 
   const compat = computeHostCompat(desktopRoot);
   const builtAt = options.builtAt ?? new Date().toISOString();
@@ -114,9 +153,11 @@ export async function stagePrPreviewPackage(options) {
     nativeSourceHash: compat.nativeSourceHash,
     nativePlatforms,
     windowsBashLockHash: compat.windowsBashLockHash,
+    backendSourceHash: compat.backendSourceHash,
+    backendPlatforms,
   };
 
-  const files = ['manifest.json', 'out', 'desktop-dist'];
+  const files = ['manifest.json', 'out', 'desktop-dist', 'backend'];
   if (nativePlatforms.length > 0) {
     files.push('native');
   }
@@ -147,6 +188,7 @@ if (isDirectRun) {
     outDir: cli.outDir,
     desktopRoot: cli.desktopRoot,
     nativeArtifactsDir: cli.nativeArtifactsDir,
+    backendArtifactsDir: cli.backendArtifactsDir,
     pr: cli.pr ?? Number(process.env.KIMI_PR_NUMBER),
     commitSha: cli.commitSha ?? process.env.KIMI_PR_HEAD_SHA,
     branch: cli.branch ?? process.env.KIMI_PR_HEAD_REF,

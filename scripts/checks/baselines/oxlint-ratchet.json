@@ -1530,7 +1530,6 @@
     "apps/desktop/tests/main/release/canary-updater.test.ts": 2,
     "apps/desktop/tests/main/release/canary.test.ts": 2,
     "apps/desktop/tests/main/release/updater.test.ts": 6,
-    "apps/desktop/tests/main/server/backend-process.test.ts": 1,
     "apps/desktop/tests/main/server/embedded-server.test.ts": 1,
     "apps/desktop/tests/main/server/region.test.ts": 1,
     "apps/desktop/tests/main/server/server-auth.test.ts": 2,

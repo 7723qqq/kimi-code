@@ -258,6 +258,7 @@ export function bootActivePrPreview(deps: BootPrPreviewDeps = {}): boolean {
     hostCompat,
     bundleDir,
     nativeDir: compat.nativeDir,
+    backendExecutable: compat.backendExecutable,
     active: activeInfo,
   };
 

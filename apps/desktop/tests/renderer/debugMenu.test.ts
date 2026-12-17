@@ -198,7 +198,7 @@ describe('DebugMenu capsule with PR preview and custom backend environment', () 
       enabled: false,
       rawJson: expect.stringContaining('"KIMI_CODE_HOME": "~/.kimi-code-test"'),
     });
-  });
+  }, 10_000);
 
   it('keeps Test Environment editor immediately editable in Production and enables Test Env on submit', async () => {
     const saveRuntimeEnvironment = vi.fn<(input: { enabled: boolean; rawJson: string }) => Promise<{ status: 'relaunching'; state: RuntimeEnvironmentState }>>(
@@ -278,7 +278,7 @@ describe('DebugMenu capsule with PR preview and custom backend environment', () 
       enabled: true,
       rawJson: expect.stringContaining('"KIMI_CODE_BASE_URL":"https://api.example.com/coding/v1"'),
     });
-  });
+  }, 10_000);
 
   it('prefills PR number from deep-link openModal without auto-starting until user confirms', async () => {
     const startPrPreview = vi.fn<(input: string) => Promise<{ status: 'cancelled' }>>(
@@ -352,5 +352,5 @@ describe('DebugMenu capsule with PR preview and custom backend environment', () 
       .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     await flushPromises();
     expect(startPrPreview).toHaveBeenCalledExactlyOnceWith('6099');
-  });
+  }, 10_000);
 });

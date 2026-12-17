@@ -6,6 +6,7 @@ import {
   asPrPreviewManifest,
   asPrPreviewRollbackNotice,
   PR_PREVIEW_REPO_FULL_NAME,
+  prPreviewBackendExecutableName,
   type HostCompatFingerprint,
   type PrPreviewActiveInfo,
   type PrPreviewManifest,
@@ -31,6 +32,7 @@ export type ManifestCompatibilityResult =
       nativeDir: string | null;
       nativeIncluded: boolean;
       nativeFallback: boolean;
+      backendExecutable: string;
     }
   | {
       ok: false;
@@ -194,16 +196,35 @@ export function checkBundleCompatibility(
     };
   }
 
+  const targetKey = `${platform}-${arch}`;
+  if (!manifest.backendPlatforms.includes(targetKey)) {
+    return {
+      ok: false,
+      code: 'incompatible-abi',
+      message: 'Preview bundle does not include a backend executable for this platform',
+      detail: `No ${targetKey} backend in bundle`,
+    };
+  }
+  const backendExecutable = join(bundleDir, 'backend', targetKey, prPreviewBackendExecutableName(platform));
+  if (!existsSync(backendExecutable)) {
+    return {
+      ok: false,
+      code: 'corrupt-bundle',
+      message: 'Preview bundle is missing its backend executable',
+      detail: `Missing backend executable for ${targetKey}`,
+    };
+  }
+
   if (platform === 'linux' || manifest.nativeSourceHash === hostCompat.nativeSourceHash) {
     return {
       ok: true,
       nativeDir: null,
       nativeIncluded: false,
       nativeFallback: false,
+      backendExecutable,
     };
   }
 
-  const targetKey = `${platform}-${arch}`;
   const candidateNativeDir = join(bundleDir, 'native', targetKey);
   if (manifest.nativePlatforms.includes(targetKey) && existsSync(candidateNativeDir)) {
     return {
@@ -211,6 +232,7 @@ export function checkBundleCompatibility(
       nativeDir: candidateNativeDir,
       nativeIncluded: true,
       nativeFallback: false,
+      backendExecutable,
     };
   }
 
@@ -219,6 +241,7 @@ export function checkBundleCompatibility(
     nativeDir: null,
     nativeIncluded: false,
     nativeFallback: true,
+    backendExecutable,
   };
 }
 

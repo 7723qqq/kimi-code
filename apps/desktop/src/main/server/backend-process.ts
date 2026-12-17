@@ -1,11 +1,12 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import { app } from 'electron';
 
 import { log } from '../diagnostics/log';
 import { setDesktopTrackImpl } from '../diagnostics/track';
+import { isPrPreviewActive, resolvePrPreviewBackendExecutable } from '../release/pr-preview-runtime';
 import { descendantsOf, parseUnixProcessMemory } from '../terminal/processes';
 import { desktopServerSecret } from './server-auth';
 
@@ -80,7 +81,14 @@ export function parseBackendReady(line: string): ReadyMessage | null {
   return { type: 'ready', origin, port, ...(browserTestEndpoint === undefined ? {} : { browserTestEndpoint }) };
 }
 
-function backendExecutable(): { command: string; args: string[]; cwd: string } {
+export function backendExecutable(): { command: string; args: string[]; cwd: string } {
+  if (isPrPreviewActive()) {
+    const command = resolvePrPreviewBackendExecutable();
+    if (command === null) {
+      throw new Error('PR preview backend executable is missing; refusing to fall back to the host backend');
+    }
+    return { command, args: [], cwd: dirname(command) };
+  }
   if (app.isPackaged) {
     const name = process.platform === 'win32' ? 'kimi-desktop-backend.exe' : 'kimi-desktop-backend';
     const command = join(process.resourcesPath, 'backend', name);

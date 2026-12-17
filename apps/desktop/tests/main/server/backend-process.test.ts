@@ -1,20 +1,26 @@
 import { EventEmitter } from 'node:events';
+import { dirname } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { setPrPreviewRuntimeContext, type PrPreviewRuntimeContext } from '../../../src/main/release/pr-preview-runtime';
+import { startDesktopBackendProcess } from '../../../src/main/server/backend-process';
 
 const mocks = vi.hoisted(() => ({
   spawn: vi.fn(),
   spawnSync: vi.fn<(command: string, args?: readonly string[], options?: unknown) => { status: number | null; stdout?: string }>(),
+  existsSync: vi.fn<(path: string) => boolean>(() => true),
+  app: { isPackaged: false, getAppPath: () => '/app', getVersion: () => '1.2.3' },
   setDesktopTrackImpl: vi.fn(),
   exitActiveChild: undefined as (() => void) | undefined,
 }));
 
 vi.mock('electron', () => ({
-  app: { isPackaged: false, getAppPath: () => '/app', getVersion: () => '1.2.3' },
+  app: mocks.app,
 }));
 vi.mock('node:child_process', () => ({ spawn: mocks.spawn, spawnSync: mocks.spawnSync, execFile: vi.fn<() => unknown>() }));
 vi.mock('node:fs', async (importOriginal) => ({
   ...(await importOriginal<typeof import('node:fs')>()),
-  existsSync: () => true,
+  existsSync: mocks.existsSync,
 }));
 vi.mock('../../../src/main/diagnostics/log', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
@@ -24,7 +30,46 @@ vi.mock('../../../src/main/diagnostics/track', () => ({
 }));
 vi.mock('../../../src/main/server/server-auth', () => ({ desktopServerSecret: () => 'launch-secret' }));
 
-import { startDesktopBackendProcess } from '../../../src/main/server/backend-process';
+const HOST_BACKEND_TARGET = `${process.platform}-${process.arch}`;
+function hostBackendExecutableName(): string {
+  if (process.platform === 'win32') return 'kimi-desktop-backend.exe';
+  return 'kimi-desktop-backend';
+}
+
+function existsForPreview(previewExecutable: string): (path: string) => boolean {
+  return (path) => path === previewExecutable || path.startsWith('/host/resources');
+}
+
+function previewContext(backendExecutable: string): PrPreviewRuntimeContext {
+  return {
+    bootstrapped: true,
+    hostVersion: '1.6.0-canary.42',
+    hostAppPath: '/host/app.asar',
+    hostResourcesPath: '/host/resources',
+    hostCompat: {
+      desktopVersion: '1.6.0',
+      electronVersion: '45.1.0',
+      electronMajor: 45,
+      nodePtyVersion: '1.1.0',
+      nativeSourceHash: 'native-hash',
+      windowsBashLockHash: '',
+      backendSourceHash: 'backend-hash',
+    },
+    bundleDir: '/preview/bundle',
+    nativeDir: null,
+    backendExecutable,
+    active: {
+      pr: 5970,
+      commitSha: '90c8b741228f670ec739a902b9c2f4d7c094391c',
+      shortSha: '90c8b74',
+      branch: 'feat/preview',
+      builtAt: '2026-12-04T00:00:00.000Z',
+      activatedAt: '2026-12-04T00:01:00.000Z',
+      nativeIncluded: false,
+      nativeFallback: false,
+    },
+  };
+}
 
 class FakeChild extends EventEmitter {
   stdout = Object.assign(new EventEmitter(), { setEncoding: vi.fn() });
@@ -95,6 +140,10 @@ async function withPlatform(platform: NodeJS.Platform, run: () => Promise<void>)
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.exitActiveChild = undefined;
+  mocks.app.isPackaged = false;
+  mocks.existsSync.mockReset();
+  mocks.existsSync.mockReturnValue(true);
+  setPrPreviewRuntimeContext(undefined);
   mocks.spawnSync.mockImplementation(() => {
     mocks.exitActiveChild?.();
     return { status: 0 };
@@ -102,6 +151,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setPrPreviewRuntimeContext(undefined);
   vi.restoreAllMocks();
 });
 
@@ -270,5 +320,31 @@ describe('startDesktopBackendProcess', () => {
 
       expect(child.kill).toHaveBeenCalledWith('SIGKILL');
     });
+  });
+
+  it('prefers the preview bundle backend executable when a PR preview is active', async () => {
+    const previewExecutable = `/preview/bundle/backend/${HOST_BACKEND_TARGET}/${hostBackendExecutableName()}`;
+    setPrPreviewRuntimeContext(previewContext(previewExecutable));
+    mocks.app.isPackaged = true;
+    mocks.existsSync.mockImplementation(existsForPreview(previewExecutable));
+    const child = spawnFakeChild();
+    const pending = startDesktopBackendProcess({});
+    expect(mocks.spawn).toHaveBeenCalledWith(
+      previewExecutable,
+      [],
+      expect.objectContaining({ cwd: dirname(previewExecutable) }),
+    );
+    emitReady(child);
+    const handle = await pending;
+    await handle.close();
+  });
+
+  it('refuses to fall back to the host backend when the preview backend executable is missing', async () => {
+    const previewExecutable = `/preview/bundle/backend/${HOST_BACKEND_TARGET}/${hostBackendExecutableName()}`;
+    setPrPreviewRuntimeContext(previewContext(previewExecutable));
+    mocks.app.isPackaged = true;
+    mocks.existsSync.mockImplementation((path) => path !== previewExecutable);
+    await expect(startDesktopBackendProcess({})).rejects.toThrow(/refusing to fall back to the host backend/);
+    expect(mocks.spawn).not.toHaveBeenCalled();
   });
 });

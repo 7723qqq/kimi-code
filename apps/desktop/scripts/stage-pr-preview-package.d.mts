@@ -4,6 +4,7 @@ export interface StagePrPreviewOptions {
   outDir?: string;
   desktopRoot?: string;
   nativeArtifactsDir?: string;
+  backendArtifactsDir?: string;
   pr: number;
   commitSha: string;
   branch: string;

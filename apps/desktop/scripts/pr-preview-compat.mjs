@@ -10,7 +10,7 @@ function normalizeTextLF(text) {
   return text.replaceAll('\r\n', '\n');
 }
 
-function walkNativeSourceFiles(dir, relativePrefix = '') {
+function walkSourceFiles(dir, relativePrefix = '') {
   if (!existsSync(dir)) return [];
   const entries = readdirSync(dir, { withFileTypes: true }).toSorted((a, b) => a.name.localeCompare(b.name));
   const files = [];
@@ -19,7 +19,7 @@ function walkNativeSourceFiles(dir, relativePrefix = '') {
     const rel = relativePrefix === '' ? entry.name : posix.join(relativePrefix, entry.name);
     const full = join(dir, entry.name);
     if (entry.isDirectory()) {
-      files.push(...walkNativeSourceFiles(full, rel));
+      files.push(...walkSourceFiles(full, rel));
     } else if (entry.isFile()) {
       files.push({ rel, full });
     }
@@ -27,14 +27,28 @@ function walkNativeSourceFiles(dir, relativePrefix = '') {
   return files;
 }
 
-export function computeNativeSourceHash(desktopRoot = DEFAULT_DESKTOP_ROOT) {
-  const nativeRoot = join(desktopRoot, 'native');
-  const hash = createHash('sha256');
-  for (const file of walkNativeSourceFiles(nativeRoot)) {
+function hashSourceFiles(hash, files) {
+  for (const file of files) {
     const content = normalizeTextLF(readFileSync(file.full, 'utf8'));
     hash.update(`${file.rel}\0${Buffer.byteLength(content, 'utf8')}\0`);
     hash.update(content, 'utf8');
     hash.update('\0');
+  }
+}
+
+export function computeNativeSourceHash(desktopRoot = DEFAULT_DESKTOP_ROOT) {
+  const nativeRoot = join(desktopRoot, 'native');
+  const hash = createHash('sha256');
+  hashSourceFiles(hash, walkSourceFiles(nativeRoot));
+  return hash.digest('hex');
+}
+
+export function computeBackendSourceHash(desktopRoot = DEFAULT_DESKTOP_ROOT) {
+  const hash = createHash('sha256');
+  hashSourceFiles(hash, walkSourceFiles(join(desktopRoot, 'src', 'backend'), 'src/backend'));
+  const buildScript = join(desktopRoot, 'scripts', 'build-backend.mjs');
+  if (existsSync(buildScript)) {
+    hashSourceFiles(hash, [{ rel: 'scripts/build-backend.mjs', full: buildScript }]);
   }
   return hash.digest('hex');
 }
@@ -77,6 +91,7 @@ export function computeHostCompat(desktopRoot = DEFAULT_DESKTOP_ROOT) {
     nodePtyVersion,
     nativeSourceHash: computeNativeSourceHash(desktopRoot),
     windowsBashLockHash: computeWindowsBashLockHash(desktopRoot),
+    backendSourceHash: computeBackendSourceHash(desktopRoot),
   };
 }
 

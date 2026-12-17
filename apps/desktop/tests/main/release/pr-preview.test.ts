@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { computeNativeSourceHash } from '../../../scripts/pr-preview-compat.mjs';
+import { computeBackendSourceHash, computeNativeSourceHash } from '../../../scripts/pr-preview-compat.mjs';
 import { stagePrPreviewPackage } from '../../../scripts/stage-pr-preview-package.mjs';
 import {
   parsePrNumberInput,
@@ -15,11 +15,13 @@ import {
 import { extractNpmTarballToDirectory } from '../../../src/main/release/pr-preview-tgz';
 import {
   getPrPreviewRuntimeContext,
+  resolvePrPreviewBackendExecutable,
   resolvePrPreviewNativeResource,
   resolvePrPreviewRendererDistRoot,
   setPrPreviewRuntimeContext,
 } from '../../../src/main/release/pr-preview-runtime';
 import {
+  checkBundleCompatibility,
   prPreviewBundleDir,
   pruneCachedBundlesSync,
   readPersistedPrPreviewState,
@@ -64,6 +66,14 @@ const SHA_B = 'abcdef0123456789abcdef0123456789abcdef01';
 const SHA_C = '1111111111111111111111111111111111111111';
 const SHA_D = '2222222222222222222222222222222222222222';
 
+const HOST_BACKEND_TARGET = `${process.platform}-${process.arch}`;
+const BACKEND_TARGETS = [...new Set([HOST_BACKEND_TARGET, 'darwin-arm64', 'win32-x64'])];
+
+function backendExecutableName(target: string): string {
+  if (target.startsWith('win32-')) return 'kimi-desktop-backend.exe';
+  return 'kimi-desktop-backend';
+}
+
 const BASE_COMPAT: HostCompatFingerprint = {
   desktopVersion: '1.6.0',
   electronVersion: '45.1.0',
@@ -71,6 +81,7 @@ const BASE_COMPAT: HostCompatFingerprint = {
   nodePtyVersion: '1.1.0',
   nativeSourceHash: 'native-hash-base',
   windowsBashLockHash: 'win-bash-hash-base',
+  backendSourceHash: 'backend-hash-base',
 };
 
 const requestUrl = (input: RequestInfo | URL): string =>
@@ -170,6 +181,8 @@ function makeManifest(overrides: Partial<PrPreviewManifest> = {}): PrPreviewMani
     nativeSourceHash: BASE_COMPAT.nativeSourceHash,
     nativePlatforms: [],
     windowsBashLockHash: BASE_COMPAT.windowsBashLockHash,
+    backendSourceHash: BASE_COMPAT.backendSourceHash,
+    backendPlatforms: BACKEND_TARGETS,
     ...overrides,
   };
 }
@@ -185,6 +198,13 @@ function buildValidBundleTarball(manifestOverrides: Partial<PrPreviewManifest> =
     { path: 'package/out/preload.cjs', content: 'module.exports = {};' },
     { path: 'package/desktop-dist/index.html', content: '<!doctype html><html></html>' },
   ];
+  for (const target of manifest.backendPlatforms) {
+    entries.push({
+      path: `package/backend/${target}/${backendExecutableName(target)}`,
+      content: '#!/bin/sh\necho backend\n',
+      mode: 0o755,
+    });
+  }
   if (includeDarwinNative) {
     entries.push({
       path: 'package/native/darwin-arm64/screenshot-window-list/screenshot-window-list',
@@ -205,6 +225,11 @@ function writeBundleOnDisk(userDataDir: string, manifestOverrides: Partial<PrPre
   writeFileSync(join(bundleDir, 'out', 'main.cjs'), 'module.exports = {};\n');
   writeFileSync(join(bundleDir, 'out', 'preload.cjs'), '');
   writeFileSync(join(bundleDir, 'desktop-dist', 'index.html'), '<html></html>');
+  for (const target of manifest.backendPlatforms) {
+    const backendDir = join(bundleDir, 'backend', target);
+    mkdirSync(backendDir, { recursive: true });
+    writeFileSync(join(backendDir, backendExecutableName(target)), '#!/bin/sh\necho backend\n', { mode: 0o755 });
+  }
   return bundleDir;
 }
 
@@ -282,18 +307,23 @@ describe('parsePrNumberInput and extractNpmTarballToDirectory', () => {
 });
 
 describe('stagePrPreviewPackage and computeNativeSourceHash', () => {
-  it('normalizes CRLF in nativeSourceHash, stages native artifacts, and rejects fork headRepo', async () => {
+  it('normalizes CRLF in source hashes, stages native and backend artifacts, and rejects fork headRepo', async () => {
     const rootLf = join(tempRoot, 'root-lf');
     const rootCrlf = join(tempRoot, 'root-crlf');
     mkdirSync(join(rootLf, 'native', 'tool', 'dist'), { recursive: true });
     mkdirSync(join(rootCrlf, 'native', 'tool'), { recursive: true });
+    mkdirSync(join(rootLf, 'src', 'backend'), { recursive: true });
+    mkdirSync(join(rootCrlf, 'src', 'backend'), { recursive: true });
     writeFileSync(join(rootLf, 'native', 'tool', 'main.c'), 'int main() {\n  return 0;\n}\n');
     writeFileSync(join(rootLf, 'native', 'tool', 'dist', 'compiled.node'), 'noise');
     writeFileSync(join(rootCrlf, 'native', 'tool', 'main.c'), 'int main() {\r\n  return 0;\r\n}\r\n');
+    writeFileSync(join(rootLf, 'src', 'backend', 'entry.ts'), 'export const value = 1;\n');
+    writeFileSync(join(rootCrlf, 'src', 'backend', 'entry.ts'), 'export const value = 1;\r\n');
     expect(computeNativeSourceHash(rootLf)).toBe(computeNativeSourceHash(rootCrlf));
+    expect(computeBackendSourceHash(rootLf)).toBe(computeBackendSourceHash(rootCrlf));
 
     const fakeDesktop = join(tempRoot, 'fake-desktop');
-    for (const sub of ['out', 'desktop-dist', 'native/clamshell-tool', 'build']) {
+    for (const sub of ['out', 'desktop-dist', 'native/clamshell-tool', 'build', 'src/backend']) {
       mkdirSync(join(fakeDesktop, sub), { recursive: true });
     }
     writeFileSync(
@@ -304,28 +334,45 @@ describe('stagePrPreviewPackage and computeNativeSourceHash', () => {
     writeFileSync(join(fakeDesktop, 'out/preload.cjs'), 'module.exports = {};');
     writeFileSync(join(fakeDesktop, 'desktop-dist/index.html'), '<html></html>');
     writeFileSync(join(fakeDesktop, 'native/clamshell-tool/main.c'), 'int x = 1;\n');
+    writeFileSync(join(fakeDesktop, 'src/backend/entry.ts'), 'export const value = 1;\n');
     writeFileSync(join(fakeDesktop, 'build/windows-bash-packages.lock.json'), '{}\n');
 
     const nativeArtifacts = join(tempRoot, 'native-artifacts');
     mkdirSync(join(nativeArtifacts, 'darwin-arm64/clamshell-tool'), { recursive: true });
     writeFileSync(join(nativeArtifacts, 'darwin-arm64/clamshell-tool/clamshell-tool'), '#!/bin/sh\n');
 
+    const backendArtifacts = join(tempRoot, 'backend-artifacts');
+    mkdirSync(join(backendArtifacts, 'darwin-arm64'), { recursive: true });
+    mkdirSync(join(backendArtifacts, 'win32-x64'), { recursive: true });
+    writeFileSync(join(backendArtifacts, 'darwin-arm64/kimi-desktop-backend'), '#!/bin/sh\n', { mode: 0o755 });
+    writeFileSync(join(backendArtifacts, 'win32-x64/kimi-desktop-backend.exe'), 'MZ');
+
     const stagedOut = join(tempRoot, 'staged-pkg');
     const staged = await stagePrPreviewPackage({
       desktopRoot: fakeDesktop,
       outDir: stagedOut,
       nativeArtifactsDir: nativeArtifacts,
+      backendArtifactsDir: backendArtifacts,
       pr: 5970,
       commitSha: SHA_A,
       branch: 'feat/pr-preview',
       headRepo: 'MoonshotAI/kimi-code',
     });
     expect(staged.manifest.nativePlatforms).toEqual(['darwin-arm64']);
+    expect(staged.manifest.backendPlatforms).toEqual(['darwin-arm64', 'win32-x64']);
+    expect(staged.manifest.backendSourceHash).toBe(computeBackendSourceHash(fakeDesktop));
     expect(staged.packageJson.files).toContain('native');
+    expect(staged.packageJson.files).toContain('backend');
+    expect(readFileSync(join(stagedOut, 'backend/darwin-arm64/kimi-desktop-backend'), 'utf8')).toBe('#!/bin/sh\n');
+    expect(readFileSync(join(stagedOut, 'backend/win32-x64/kimi-desktop-backend.exe'), 'utf8')).toBe('MZ');
+    expect(treeMode(join(stagedOut, 'backend/darwin-arm64/kimi-desktop-backend'))).not.toBe(0);
 
     await expect(
       stagePrPreviewPackage({ desktopRoot: fakeDesktop, outDir: stagedOut, pr: 5970, commitSha: SHA_A, branch: 'feat/pr-preview', headRepo: 'attacker/kimi-code' }),
     ).rejects.toThrow(/non-first-party/i);
+    await expect(
+      stagePrPreviewPackage({ desktopRoot: fakeDesktop, outDir: stagedOut, backendArtifactsDir: join(tempRoot, 'missing-backend'), pr: 5970, commitSha: SHA_A, branch: 'feat/pr-preview' }),
+    ).rejects.toThrow(/backend artifacts/i);
   });
 });
 
@@ -357,6 +404,9 @@ describe('bootActivePrPreview', () => {
     expect(process.env['NODE_PATH']).toBeUndefined();
     expect(getPrPreviewRuntimeContext()?.active.pr).toBe(5970);
     expect(resolvePrPreviewRendererDistRoot()).toBe(join(bundleDir, 'desktop-dist'));
+    expect(resolvePrPreviewBackendExecutable()).toBe(
+      join(bundleDir, 'backend', HOST_BACKEND_TARGET, backendExecutableName(HOST_BACKEND_TARGET)),
+    );
     expect(readPersistedPrPreviewState(tempRoot).bootFailures).toBe(1);
   });
 
@@ -408,6 +458,69 @@ describe('bootActivePrPreview', () => {
       }),
     ).toBe(false);
     expect(readPersistedPrPreviewState(tempRoot).lastRollback?.reason).toBe('disabled-by-flag');
+  });
+
+  it('rolls back an active preview when the bundle has no backend platform entry', () => {
+    writeBundleOnDisk(tempRoot, { backendPlatforms: [] });
+    seedActiveState(tempRoot);
+    expect(
+      bootActivePrPreview({
+        userDataDir: tempRoot,
+        argv: ['electron'],
+        env: {},
+        hostVersion: '1.6.0-canary.42',
+        isPackaged: true,
+        hostCompat: BASE_COMPAT,
+        installHooks: () => undefined,
+        loadBundleMain: () => undefined,
+      }),
+    ).toBe(false);
+    const rollback = readPersistedPrPreviewState(tempRoot).lastRollback;
+    expect(rollback).toMatchObject({ reason: 'incompatible-host' });
+    expect(rollback?.detail).toContain('backend');
+  });
+
+  it('rolls back an active preview when its backend executable file is missing', () => {
+    const bundleDir = writeBundleOnDisk(tempRoot);
+    rmSync(join(bundleDir, 'backend'), { recursive: true, force: true });
+    seedActiveState(tempRoot);
+    expect(
+      bootActivePrPreview({
+        userDataDir: tempRoot,
+        argv: ['electron'],
+        env: {},
+        hostVersion: '1.6.0-canary.42',
+        isPackaged: true,
+        hostCompat: BASE_COMPAT,
+        installHooks: () => undefined,
+        loadBundleMain: () => undefined,
+      }),
+    ).toBe(false);
+    const rollback = readPersistedPrPreviewState(tempRoot).lastRollback;
+    expect(rollback).toMatchObject({ reason: 'incompatible-host' });
+    expect(rollback?.detail).toContain('backend executable');
+  });
+});
+
+describe('checkBundleCompatibility backend resolution', () => {
+  it('requires the bundled backend executable for the target platform', () => {
+    const bundleDir = writeBundleOnDisk(tempRoot);
+    const manifest = makeManifest();
+    const expectedBackend = join(bundleDir, 'backend', HOST_BACKEND_TARGET, backendExecutableName(HOST_BACKEND_TARGET));
+    expect(checkBundleCompatibility(bundleDir, manifest, BASE_COMPAT, process.platform, process.arch)).toMatchObject({
+      ok: true,
+      backendExecutable: expectedBackend,
+    });
+
+    rmSync(expectedBackend, { force: true });
+    expect(checkBundleCompatibility(bundleDir, manifest, BASE_COMPAT, process.platform, process.arch)).toMatchObject({
+      ok: false,
+      code: 'corrupt-bundle',
+    });
+
+    expect(
+      checkBundleCompatibility(bundleDir, makeManifest({ backendPlatforms: [] }), BASE_COMPAT, process.platform, process.arch),
+    ).toMatchObject({ ok: false, code: 'incompatible-abi' });
   });
 });
 
@@ -481,6 +594,25 @@ describe('startPrPreview, exitPrPreview, and cache GC', () => {
       ),
     });
     expect(abiRes).toMatchObject({ status: 'error', code: 'incompatible-abi' });
+  });
+
+  it('rejects preview bundles without a backend executable for the target platform', async () => {
+    const tgz = buildValidBundleTarball({ pr: 5970, commitSha: SHA_A, backendPlatforms: ['win32-x64'] });
+    const res = await startPrPreview('5970', {
+      ...baseDeps(),
+      platform: 'darwin',
+      arch: 'arm64',
+      triggerRelaunch: vi.fn<() => void>(),
+      fetchImpl: fetchApiOrTarball(
+        () => githubPullResponse(SHA_A, 'feat/backend', 'MoonshotAI/kimi-code'),
+        () => new Response(new Uint8Array(tgz), { status: 200 }),
+      ),
+    });
+    expect(res).toMatchObject({
+      status: 'error',
+      code: 'incompatible-abi',
+      message: expect.stringContaining('backend'),
+    });
   });
 
   it('reuses cached bundle without downloading, respects busy-session cancel, prunes cache, and exits', async () => {

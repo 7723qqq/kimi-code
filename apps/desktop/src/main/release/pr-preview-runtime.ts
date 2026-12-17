@@ -10,6 +10,7 @@ export interface PrPreviewRuntimeContext {
   hostCompat: HostCompatFingerprint;
   bundleDir: string;
   nativeDir: string | null;
+  backendExecutable: string;
   active: PrPreviewActiveInfo;
 }
 
@@ -52,4 +53,10 @@ export function resolvePrPreviewNativeResource(...segments: string[]): string | 
   if (ctx?.nativeDir === null || ctx === null) return null;
   const candidate = join(ctx.nativeDir, ...segments);
   return existsSync(candidate) ? candidate : null;
+}
+
+export function resolvePrPreviewBackendExecutable(): string | null {
+  const ctx = getPrPreviewRuntimeContext();
+  if (ctx === null) return null;
+  return existsSync(ctx.backendExecutable) ? ctx.backendExecutable : null;
 }
