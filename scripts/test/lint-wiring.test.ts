@@ -21,10 +21,12 @@ test('every registered check is wired where the registry says it runs', () => {
   expect(findings.map((finding) => `${finding.kind}: ${finding.entry.run} @ ${finding.entry.in}`)).toEqual([]);
 });
 
-test('lint denies warnings so a warn-level rule fails the gate', () => {
+test('lint runs oxlint once through the ratchet gate', () => {
   const manifest = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as {
     scripts: Record<string, string>;
   };
 
-  expect(manifest.scripts['lint']).toContain('oxlint --type-aware --deny-warnings');
+  expect(manifest.scripts['lint']).toContain('bun scripts/checks/ratchet.mjs');
+  expect(manifest.scripts['lint']).not.toContain('oxlint --type-aware --deny-warnings');
+  expect(manifest.scripts['lint']).not.toMatch(/(?:^|&&)\s*oxlint\b/);
 });

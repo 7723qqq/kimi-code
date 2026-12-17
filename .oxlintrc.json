@@ -101,10 +101,10 @@
     "typescript/no-duplicate-type-constituents": "off",
     "import/max-dependencies": "off",
     // Rules that already have findings are frozen: they are off here and turned
-    // back on as errors in .oxlintrc.ratchet.json, where
+    // back on as warnings in .oxlintrc.ratchet.json, where
     // scripts/checks/ratchet.mjs holds every file to its recorded count. Lint
-    // runs `oxlint --type-aware --deny-warnings`, so every other rule — the
-    // ones with no finding today — fails the build on its first occurrence.
+    // runs oxlint once with the ratchet config, so every other rule — the ones
+    // with no finding today — fails the build on its first occurrence.
     "eslint/no-extend-native": "off",
     "eslint/no-fallthrough": "off",
     "eslint/no-inner-declarations": "off",
