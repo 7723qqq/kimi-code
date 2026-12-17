@@ -54,3 +54,6 @@ export * from './useDeviceFs';
 export * from './useWorkspaceLoader';
 export * from './useCliSessionImportNotice';
 export * from './useCliSessionImportActions';
+export * from './usePinnedOrdering';
+export * from './useWorkspaceFiles';
+export * from './useFileDiffs';

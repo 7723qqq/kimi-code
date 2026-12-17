@@ -41,7 +41,6 @@ it('restarts same-session and same-workspace observations after boot', async () 
   const { modelsStore } = await import('../src/stores/models');
   const { authStore } = await import('../src/stores/auth');
   const { configStore } = await import('../src/stores/config');
-  const { filesStore } = await import('../src/stores/files');
   const { warningsStore } = await import('../src/stores/warnings');
   const { sessionReadScope, workspaceReadScope } = await import('../src/client/observationScope');
   const oldSessionSkills = deferred<AppSkill[]>();
@@ -63,6 +62,7 @@ it('restarts same-session and same-workspace observations after boot', async () 
     })),
     getHealth: vi.fn().mockResolvedValue({ ok: true }),
     getWorkspaceTrust: vi.fn().mockResolvedValue({ trusted: true }),
+    getGitStatus: vi.fn<() => Promise<unknown>>().mockResolvedValue({ branch: 'main', ahead: 0, behind: 0, entries: {}, additions: 0, deletions: 0, pullRequest: null }),
     listModels: vi.fn().mockResolvedValue([]),
     getSession: vi.fn().mockResolvedValue(session),
     listSessionGroups: vi.fn().mockReturnValue(groups.promise),
@@ -83,7 +83,7 @@ it('restarts same-session and same-workspace observations after boot', async () 
   vi.spyOn(configStore(), 'refreshServerMeta').mockResolvedValue(undefined);
   vi.spyOn(configStore(), 'loadConfig').mockResolvedValue('committed');
   vi.spyOn(warningsStore(), 'pushOperationFailure').mockImplementation(() => {});
-  const git = vi.spyOn(filesStore(), 'loadGitStatus').mockResolvedValue(undefined);
+  const git = api.getGitStatus;
   const warnings = vi.spyOn(warningsStore(), 'refreshSessionWarnings').mockImplementation(() => {});
   const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
   const client = useKimiWebClient();
@@ -124,7 +124,7 @@ it('restarts same-session and same-workspace observations after boot', async () 
   expect(newWorkspaceOptions.signal).not.toBe(oldWorkspaceOptions.signal);
   expect(newSessionOptions.signal?.aborted).toBe(false);
   expect(newWorkspaceOptions.signal?.aborted).toBe(false);
-  expect(git).toHaveBeenLastCalledWith('same', newSessionOptions);
+  expect(git).toHaveBeenLastCalledWith('same', undefined, newSessionOptions);
   expect(warnings).toHaveBeenLastCalledWith('same', newSessionOptions);
 
   oldSessionSkills.resolve([{ name: 'obsolete session skill' } as AppSkill]);
