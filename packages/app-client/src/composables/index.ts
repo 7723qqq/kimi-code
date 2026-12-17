@@ -35,6 +35,8 @@ export * from './useWorkspaceTrust';
 export * from './useWorkspaceTrustActions';
 export * from './useWorkspaceActions';
 export * from './useWorkspaceFolderPicker';
+export * from './useDeviceFs';
+export * from './useWorkspaceLoader';
 export * from './usePlugins';
 export * from './useMcpAuthorization';
 export * from './useWorktrees';
