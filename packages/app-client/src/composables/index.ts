@@ -34,7 +34,6 @@ export * from './useActivityRunFolding';
 export * from './useWorkspaceTrust';
 export * from './useWorkspaceTrustActions';
 export * from './useWorkspaceActions';
-export * from './useWorkspaceFiles';
 export * from './useWorkspaceFolderPicker';
 export * from './usePlugins';
 export * from './useMcpAuthorization';
