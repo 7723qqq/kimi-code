@@ -713,7 +713,7 @@ export default {
       switchStageMustBeManual: 'switch-channel stages must be manual',
       switchStageRequiresManual: 'channel switch staging requires manual confirmation',
       channelIgnored:
-        'warning: ignoring {{name}}={{raw}}; expected "stable" or "canary". Using {{channel}}.',
+        'warning: ignoring {{name}}={{raw}}; expected "latest" or "canary". Using {{channel}}.',
     },
     errors: {
       unknownCommand: "unknown command '{{command}}'. See '{{cliName}} --help'.",

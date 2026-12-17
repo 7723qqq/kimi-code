@@ -338,6 +338,7 @@ describe('client_upgrade_policy', () => {
     ).resolves.toEqual({
       cliMinVersion: '0.6.0',
       desktopMinVersion: '1.2.0',
+      channels: {},
     });
   });
 });

@@ -22,7 +22,7 @@ import {
   stageNativeUpdate,
 } from '#/cli/update/native-stage';
 import { detectNativeInstall } from '#/cli/update/source';
-import type { InstallIntent, UpdateChannel } from '#/cli/update/types';
+import { UPDATE_CHANNELS, type InstallIntent, type UpdateChannel } from '#/cli/update/types';
 import { t } from '#/i18n';
 import { SYSTEM_RENDER_CLOCK, type RenderClock } from '#/utils/render-clock';
 
@@ -153,7 +153,7 @@ export async function runUpdateDownloadCommand(
   version: string,
   manual: boolean = false,
   intent: InstallIntent = 'upgrade',
-  channel: UpdateChannel = 'stable',
+  channel: UpdateChannel = 'latest',
   deps: UpdateDownloadDeps = {},
 ): Promise<number> {
   const clock = deps.clock ?? SYSTEM_RENDER_CLOCK;
@@ -162,7 +162,7 @@ export async function runUpdateDownloadCommand(
     process.stderr.write(t('tui.statusMessages.updateDownloadNativeOnly') + '\n');
     return 1;
   }
-  if (channel !== 'stable' && channel !== 'canary') {
+  if (!UPDATE_CHANNELS.includes(channel)) {
     process.stderr.write(
       t('tui.statusMessages.updateDownloadInvalidChannel', { channel: JSON.stringify(channel) }) +
         '\n',

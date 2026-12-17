@@ -54,7 +54,7 @@ describe('update cache', () => {
   it('writes and reads back the cache from updates/latest.json', async () => {
     const cache = {
       source: 'cdn',
-      channel: 'stable',
+      channel: 'latest',
       checkedAt: '2026-04-23T08:00:00.000Z',
       latest: '0.5.0',
       manifest: null,
@@ -69,7 +69,7 @@ describe('update cache', () => {
   it('writes and reads back a cache carrying a rollout manifest', async () => {
     const cache = {
       source: 'cdn',
-      channel: 'stable',
+      channel: 'latest',
       checkedAt: '2026-04-23T08:00:00.000Z',
       latest: '0.5.0',
       manifest: {
@@ -106,7 +106,7 @@ describe('update cache', () => {
     await expect(readUpdateCache()).resolves.toEqual(cache);
   });
 
-  it('reads a legacy cache file without channel or manifest fields as stable with manifest null', async () => {
+  it('reads a legacy cache file without channel or manifest fields as latest with manifest null', async () => {
     mkdirSync(join(dir, 'updates'), { recursive: true });
     writeFileSync(
       getUpdateStateFile(),
@@ -120,7 +120,7 @@ describe('update cache', () => {
 
     await expect(readUpdateCache()).resolves.toEqual({
       source: 'cdn',
-      channel: 'stable',
+      channel: 'latest',
       checkedAt: '2026-04-23T08:00:00.000Z',
       latest: '0.5.0',
       manifest: null,
@@ -142,7 +142,7 @@ describe('update cache', () => {
 
     await expect(readUpdateCache()).resolves.toEqual({
       source: 'cdn',
-      channel: 'stable',
+      channel: 'latest',
       checkedAt: '2026-04-23T08:00:00.000Z',
       latest: '0.5.0',
       manifest: null,

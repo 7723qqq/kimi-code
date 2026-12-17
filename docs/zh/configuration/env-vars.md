@@ -254,7 +254,7 @@ kimi
 | `KIMI_CODE_NO_AUTO_UPDATE` | 完全禁用更新预检：不检查、不后台安装、不提示。同时兼容旧名 `KIMI_CLI_NO_AUTO_UPDATE` | 真值：`1`/`true`/`yes`/`on` |
 | `KIMI_CODE_CLIPBOARD_OSC52` | 复制时同时交给终端（OSC 52），远程连接下复制不生效时可以试试。tmux 中还需设置 `set -g set-clipboard on` | `1` 表示启用 |
 | `KIMI_CODE_TUI_ANIMATION_FPS` | 终端界面中进行中标题扫光的帧率 | `1` 到 `60` 的整数；非法值被忽略，并在启动时提示 |
-| `KIMI_CODE_UPDATE_CHANNEL` | 更新预检和 `kimi upgrade` 使用的发布通道：`stable` 或 `canary`。未设置时跟随已安装版本所属的通道，因此 canary 构建会继续从 canary 更新；取值不可用时会给出警告并保留已安装的通道 | `stable` 或 `canary` |
+| `KIMI_CODE_UPDATE_CHANNEL` | 更新预检和 `kimi upgrade` 使用的发布通道：`latest` 或 `canary`。这里不接受 `stable`；如需使用稳定通道，请在 `config.toml` 的 `update_channel`（或受管策略）中设置，且该配置优先于本环境变量。未设置时跟随已安装版本所属的通道，因此 canary 构建会继续从 canary 更新；取值不可用时会给出警告并保留已安装的通道 | `latest` 或 `canary` |
 | `KIMI_DISABLE_CRON` | 禁用定时任务工具（`CronCreate` 拒绝新计划，已有任务不触发） | `1` 表示禁用 |
 | `KIMI_CRON_DEBUG` | 把 cron 调度器诊断信息写到 stderr | `1` 开启 |
 | `KIMI_CRON_NO_JITTER` | 关闭计划触发时间上的防拥挤抖动 | `1` 关闭 |

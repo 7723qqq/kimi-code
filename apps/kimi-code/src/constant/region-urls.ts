@@ -34,6 +34,11 @@ export function kimiCodeCdnLatestJsonUrl(): string {
 export function kimiCodeCdnCanaryChannelUrl(): string {
   return `${kimiCodeCdnBase()}/channels/canary.json`;
 }
+// Managed stable channel pointer, same wire shape as `latest.json`. Only a
+// client on the stable channel reads it; latest never requests it.
+export function kimiCodeCdnStableChannelUrl(): string {
+  return `${kimiCodeCdnBase()}/channels/stable.json`;
+}
 // Per-release native artifacts: `/binaries/<version>/manifest.json` +
 // `/binaries/<version>/kimi-code-<target>[.exe]` — the bare platform binary
 // (same layout install.ps1 consumes).

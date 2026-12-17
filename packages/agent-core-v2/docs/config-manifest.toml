@@ -8,7 +8,7 @@
 # commented "# field: type" lines describe the remaining schema fields.
 # Values resolve as: default -> config.toml -> env overlay -> memory.
 
-# Index (46 sections · 3 overlay(s))
+# Index (47 sections · 3 overlay(s))
 #   advisor                  (unresolved)
 #   background               src/agent/task/configSection.ts
 #   builtinProductSkills     src/features/skill/catalog/configSection.ts
@@ -53,6 +53,7 @@
 #   thinking                 src/features/providerCatalog/config/configSection.ts
 #   tokenCounting            src/features/tokenCounting/agent/configSection.ts
 #   tools                    src/agent/toolPolicy/configSection.ts
+#   updateChannel            src/app/update/configSection.ts
 #   watch                    src/app/watch/configSection.ts
 #   workspace                src/project/projectTrust/configSection.ts
 #   (overlay) githubEnvOverlay  src/agent/tools/github/envOverlay.ts
@@ -776,6 +777,14 @@ strategy = "measured+estimated"
 [tools]
 # enabled: string[]
 # disabled: string[]
+
+# ##########################################################################
+# updateChannel (config.toml: update_channel)
+#   owner: src/app/update/configSection.ts
+#   scope: core
+# ##########################################################################
+
+# update_channel: "latest" | "canary" | "stable"
 
 # ##########################################################################
 # watch

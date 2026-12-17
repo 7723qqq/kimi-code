@@ -71,6 +71,7 @@ export interface RunUpdatePreflightOptions {
   readonly spawn?: typeof spawn;
   /** Clock for the user-visible refresh budget; defaults to the system clock. */
   readonly clock?: RenderClock;
+  readonly configuredChannel?: UpdateChannel;
 }
 
 const AUTO_INSTALL_FAILURE_PROMPT_THRESHOLD = 2;
@@ -97,12 +98,15 @@ export function installCommandFor(
   source: InstallSource,
   version: string,
   platform: NodeJS.Platform,
-  channel: UpdateChannel = 'stable',
+  channel: UpdateChannel = 'latest',
 ): string {
   if (source === 'native' && channel === 'canary') {
     return platform === 'win32'
       ? `$env:KIMI_CODE_UPDATE_CHANNEL='canary'; ${CLI_COMMAND_NAME} update --yes`
       : `KIMI_CODE_UPDATE_CHANNEL=canary ${CLI_COMMAND_NAME} update --yes`;
+  }
+  if (source === 'native' && channel === 'stable') {
+    return `${CLI_COMMAND_NAME} update --yes`;
   }
   switch (source) {
     case 'npm-global':
@@ -219,7 +223,7 @@ function resolveInstallSpawn(
     // A user-confirmed install marks the stage as manual so the startup swap
     // applies it even when automatic updates are opted out via env.
     const nativeArgs = [...args];
-    if (plan.target.channel === 'canary') nativeArgs.push('--channel', 'canary');
+    if (plan.target.channel !== 'latest') nativeArgs.push('--channel', plan.target.channel);
     if (options?.manual === true) nativeArgs.push('--manual');
     if (plan.kind === 'switch-channel') nativeArgs.push('--switch-channel');
     return { resolvedCmd: cmd, args: nativeArgs, shell: false };
@@ -886,7 +890,12 @@ export async function runUpdatePreflight(
     const isInteractive = options.isTTY ?? (process.stdin.isTTY && process.stdout.isTTY);
     const deviceId = resolveUpdateDeviceId();
     const sourceHint = await detectInstallSource({ allowGlobalPrefix: false }).catch(() => null);
-    const selection = resolveUpdateChannel(currentVersion, sourceHint ?? 'unsupported');
+    const selection = resolveUpdateChannel(
+      currentVersion,
+      sourceHint ?? 'unsupported',
+      process.env,
+      options.configuredChannel,
+    );
     const channelWarning = formatUpdateChannelWarning(selection);
     if (channelWarning !== null) stderr.write(channelWarning);
     const check: UpdateCheckContext = {
@@ -929,7 +938,11 @@ export async function runUpdatePreflight(
       // one (an explicitly requested switch, or an env override), so refresh
       // once within the user-visible budget instead of waiting for the next
       // background cycle.
-      if (!isInteractive || selection.channel === updateChannelForVersion(currentVersion)) {
+      if (
+        !isInteractive ||
+        selection.channel === 'stable' ||
+        selection.channel === updateChannelForVersion(currentVersion)
+      ) {
         refreshAndMaybeInstallInBackground(
           currentVersion,
           deviceId,

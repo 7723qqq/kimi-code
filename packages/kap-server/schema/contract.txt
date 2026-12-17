@@ -222,6 +222,7 @@ GET /api/v1/config response 200.data.tools.disabled[]: string
 GET /api/v1/config response 200.data.tools.enabled: array optional
 GET /api/v1/config response 200.data.tools.enabled[]: string
 GET /api/v1/config response 200.data.tools: object closed optional
+GET /api/v1/config response 200.data.update_channel: enum "canary"|"latest"|"stable" optional
 GET /api/v1/config response 200.data.warnings: array optional
 GET /api/v1/config response 200.data.warnings[].domain: string optional
 GET /api/v1/config response 200.data.warnings[].message: string
@@ -3028,6 +3029,7 @@ POST /api/v1/config request.tools.disabled[]: string
 POST /api/v1/config request.tools.enabled: array optional
 POST /api/v1/config request.tools.enabled[]: string
 POST /api/v1/config request.tools: object optional
+POST /api/v1/config request.update_channel: enum "canary"|"latest"|"stable" optional
 POST /api/v1/config request.watch: any optional
 POST /api/v1/config request.workspace: any optional
 POST /api/v1/config request.yolo: boolean optional
@@ -3089,6 +3091,7 @@ POST /api/v1/config response 200<code=0>.data.tools.disabled[]: string
 POST /api/v1/config response 200<code=0>.data.tools.enabled: array optional
 POST /api/v1/config response 200<code=0>.data.tools.enabled[]: string
 POST /api/v1/config response 200<code=0>.data.tools: object closed optional
+POST /api/v1/config response 200<code=0>.data.update_channel: enum "canary"|"latest"|"stable" optional
 POST /api/v1/config response 200<code=0>.data.warnings: array optional
 POST /api/v1/config response 200<code=0>.data.warnings[].domain: string optional
 POST /api/v1/config response 200<code=0>.data.warnings[].message: string
@@ -6520,6 +6523,7 @@ ws server message session_event.payload<event.config.changed>.config.tools.disab
 ws server message session_event.payload<event.config.changed>.config.tools.enabled: array optional
 ws server message session_event.payload<event.config.changed>.config.tools.enabled[]: string
 ws server message session_event.payload<event.config.changed>.config.tools: object optional
+ws server message session_event.payload<event.config.changed>.config.update_channel: enum "canary"|"latest"|"stable" optional
 ws server message session_event.payload<event.config.changed>.config.warnings: array optional
 ws server message session_event.payload<event.config.changed>.config.warnings[].domain: string optional
 ws server message session_event.payload<event.config.changed>.config.warnings[].message: string

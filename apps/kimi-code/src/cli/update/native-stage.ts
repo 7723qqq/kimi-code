@@ -466,7 +466,7 @@ export async function stageNativeUpdate(
   if (options.intent === 'switch-channel' && options.manual !== true) {
     throw new Error(t('cli.updates.switchStageRequiresManual'));
   }
-  const channel = options.channel ?? 'stable';
+  const channel = options.channel ?? 'latest';
   // Validate BEFORE anything derives a filesystem path from the version: the
   // hidden download command takes it from argv, and a non-semver could carry
   // path traversal into the cleanup paths below.

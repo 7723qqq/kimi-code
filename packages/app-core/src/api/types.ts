@@ -1220,6 +1220,7 @@ export interface AppConfig {
   github?: { token?: string };
   telemetry?: boolean;
   disableFeedbackSurvey?: boolean;
+  updateChannel?: 'latest' | 'canary' | 'stable';
   raw?: Record<string, unknown>;
   warnings?: readonly { domain?: string; message: string }[];
 }

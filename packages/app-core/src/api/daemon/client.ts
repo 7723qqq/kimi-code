@@ -2099,6 +2099,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
       github: 'github',
       telemetry: 'telemetry',
       disableFeedbackSurvey: 'disable_feedback_survey',
+      updateChannel: 'update_channel',
       warnings: 'warnings',
       raw: 'raw',
     };

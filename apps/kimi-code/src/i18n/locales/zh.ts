@@ -681,7 +681,7 @@ export default {
     updates: {
       switchStageMustBeManual: 'switch-channel 阶段必须标记为手动',
       switchStageRequiresManual: '切换通道的暂存需要用户手动确认',
-      channelIgnored: '警告：忽略 {{name}}={{raw}}；应为 "stable" 或 "canary"。改用 {{channel}}。',
+      channelIgnored: '警告：忽略 {{name}}={{raw}}；应为 "latest" 或 "canary"。改用 {{channel}}。',
     },
     errors: {
       unknownCommand: "未知命令 '{{command}}'。参见 '{{cliName}} --help'。",

@@ -187,7 +187,7 @@ describe('stageNativeUpdate', () => {
     expect(result.status).toBe('staged');
     expect(result.staged).toMatchObject({
       version: VERSION,
-      channel: 'stable',
+      channel: 'latest',
       target: 'linux-x64',
       sha256: sha256Hex(PAYLOAD),
       exeSize: PAYLOAD.length,
@@ -875,7 +875,7 @@ describe('stageNativeUpdate', () => {
             sha256: sha256Hex(otherPayload),
             exeSize: otherPayload.length,
             stagedAt: new Date().toISOString(),
-            channel: 'stable',
+            channel: 'latest',
           })}\n`,
         );
         // …then this attempt's download fails.

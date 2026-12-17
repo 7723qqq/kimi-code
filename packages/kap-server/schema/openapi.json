@@ -3292,6 +3292,14 @@
                 },
                 "type": "object"
               },
+              "update_channel": {
+                "enum": [
+                  "latest",
+                  "canary",
+                  "stable"
+                ],
+                "type": "string"
+              },
               "warnings": {
                 "items": {
                   "additionalProperties": false,
@@ -11118,6 +11126,14 @@
                       }
                     },
                     "type": "object"
+                  },
+                  "update_channel": {
+                    "enum": [
+                      "latest",
+                      "canary",
+                      "stable"
+                    ],
+                    "type": "string"
                   },
                   "watch": {},
                   "workspace": {},

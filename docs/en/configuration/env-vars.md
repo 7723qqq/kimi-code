@@ -255,7 +255,7 @@ Switches that control the behavior of subsystems such as telemetry, background t
 | `KIMI_CODE_NO_AUTO_UPDATE` | Fully disable the update preflight: no check, background install, or prompt. Legacy alias `KIMI_CLI_NO_AUTO_UPDATE` also honored | Truthy: `1`/`true`/`yes`/`on` |
 | `KIMI_CODE_CLIPBOARD_OSC52` | Also copy through your terminal (OSC 52); try it when copying does not work over a remote connection. In tmux, also add `set -g set-clipboard on` | `1` to enable |
 | `KIMI_CODE_TUI_ANIMATION_FPS` | Frame rate of the shimmer on in-progress titles in the terminal UI | Integer from `1` to `60`; invalid values are ignored with a notice at startup |
-| `KIMI_CODE_UPDATE_CHANNEL` | Release channel the update preflight and `kimi upgrade` follow: `stable` or `canary`. Unset follows the channel of the installed build, so a canary build keeps updating from canary; an unusable value warns and keeps the installed channel | `stable` or `canary` |
+| `KIMI_CODE_UPDATE_CHANNEL` | Release channel the update preflight and `kimi upgrade` follow: `latest` or `canary`. `stable` is not accepted here; set `update_channel` in `config.toml` (or managed policy) instead, which also overrides this variable. Unset follows the channel of the installed build, so a canary build keeps updating from canary; an unusable value warns and keeps the installed channel | `latest` or `canary` |
 | `KIMI_DISABLE_CRON` | Disable the scheduled-task tool (`CronCreate` rejects new schedules; existing tasks do not fire) | `1` to disable |
 | `KIMI_CRON_DEBUG` | Write cron scheduler diagnostics to stderr | `1` enables |
 | `KIMI_CRON_NO_JITTER` | Turn off the anti-congestion jitter on scheduled fire times | `1` disables |

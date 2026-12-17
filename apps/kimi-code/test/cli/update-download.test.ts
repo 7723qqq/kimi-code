@@ -141,7 +141,7 @@ describe('runUpdateDownloadCommand', () => {
 
   const stagedRecord = (overrides: Record<string, unknown> = {}) => ({
     version: '0.7.0',
-    channel: 'stable',
+    channel: 'latest',
     target: 'win32-x64',
     exeFileName: 'kimi-0.7.0.4242.1700000000000.0.exe',
     sha256: STAGED_HASH,
@@ -177,7 +177,7 @@ describe('runUpdateDownloadCommand', () => {
     mocks.readUpdateInstallLockVersion.mockResolvedValue('0.0.0-canary.42');
     mocks.readStagedNativeUpdate.mockResolvedValue({
       version: '0.0.0-canary.42',
-      channel: 'stable',
+      channel: 'latest',
       sha256: STAGED_HASH,
     });
 
@@ -196,7 +196,7 @@ describe('runUpdateDownloadCommand', () => {
     // The other worker's staged update is verified on disk on the first poll.
     mocks.readStagedNativeUpdate.mockResolvedValue({
       version: '0.7.0',
-      channel: 'stable',
+      channel: 'latest',
       sha256: STAGED_HASH,
     });
     const stdoutSpy = spyOn(process.stdout, 'write').mockImplementation(() => true);
@@ -212,7 +212,7 @@ describe('runUpdateDownloadCommand', () => {
     mocks.readUpdateInstallLockVersion.mockResolvedValue('0.7.0');
     mocks.readStagedNativeUpdate.mockResolvedValue({
       version: '0.7.0',
-      channel: 'stable',
+      channel: 'latest',
       sha256: STAGED_HASH,
     });
     spyOn(process.stdout, 'write').mockImplementation(() => true);
@@ -229,7 +229,7 @@ describe('runUpdateDownloadCommand', () => {
     mocks.readUpdateInstallLockVersion.mockResolvedValue('0.7.0');
     mocks.readStagedNativeUpdate.mockResolvedValue({
       version: '0.7.0',
-      channel: 'stable',
+      channel: 'latest',
       sha256: STAGED_HASH,
     });
     mocks.promoteStagedUpdateToManual
@@ -237,7 +237,7 @@ describe('runUpdateDownloadCommand', () => {
       .mockResolvedValueOnce(true);
     spyOn(process.stdout, 'write').mockImplementation(() => true);
     const clock = createFakeClock();
-    const pending = runUpdateDownloadCommand('0.7.0', true, 'upgrade', 'stable', { clock });
+    const pending = runUpdateDownloadCommand('0.7.0', true, 'upgrade', 'latest', { clock });
     // The failed promotion costs one 2 s poll; drive it on the injected clock
     // so the wait never becomes a real sleep.
     await advanceUntil(clock, 2_000, 8, () => mocks.promoteStagedUpdateToManual.mock.calls.length >= 2);
@@ -251,7 +251,7 @@ describe('runUpdateDownloadCommand', () => {
     mocks.readUpdateInstallLockVersion.mockResolvedValue('0.7.0');
     mocks.readStagedNativeUpdate.mockResolvedValue({
       version: '0.7.0',
-      channel: 'stable',
+      channel: 'latest',
       sha256: STAGED_HASH,
     });
     // First poll: the recorded payload is corrupt (the holder is re-staging
@@ -260,7 +260,7 @@ describe('runUpdateDownloadCommand', () => {
     mocks.hashFileSha256.mockResolvedValueOnce('corrupt').mockResolvedValue(STAGED_HASH);
     spyOn(process.stdout, 'write').mockImplementation(() => true);
     const clock = createFakeClock();
-    const pending = runUpdateDownloadCommand('0.7.0', false, 'upgrade', 'stable', { clock });
+    const pending = runUpdateDownloadCommand('0.7.0', false, 'upgrade', 'latest', { clock });
     // The corrupt first poll costs one 2 s poll; drive it on the injected clock
     // so the wait never becomes a real sleep.
     await advanceUntil(clock, 2_000, 8, () => mocks.hashFileSha256.mock.calls.length >= 2);
@@ -277,7 +277,7 @@ describe('runUpdateDownloadCommand', () => {
     mocks.readUpdateInstallLockVersion.mockResolvedValueOnce('0.7.0');
     mocks.readStagedNativeUpdate.mockResolvedValue({
       version: '0.7.0',
-      channel: 'stable',
+      channel: 'latest',
       sha256: STAGED_HASH,
     });
     // The recorded payload never verifies: the lock poll takes over and
@@ -318,7 +318,7 @@ describe('runUpdateDownloadCommand', () => {
     mocks.promoteStagedUpdateToManual.mockResolvedValue(false);
     const stderrSpy = spyOn(process.stderr, 'write').mockImplementation(() => true);
     spyOn(process.stdout, 'write').mockImplementation(() => true);
-    const pending = runUpdateDownloadCommand('0.7.0', true, 'upgrade', 'stable', { clock });
+    const pending = runUpdateDownloadCommand('0.7.0', true, 'upgrade', 'latest', { clock });
     // Each poll arms the next one only after it settles, so advance window by window.
     for (let poll = 0; poll < 6; poll += 1) {
       await advanceAsync(clock, 2_000);
@@ -344,7 +344,7 @@ describe('runUpdateDownloadCommand', () => {
     mocks.readStagedNativeUpdate.mockResolvedValue(null);
     const stderrSpy = spyOn(process.stderr, 'write').mockImplementation(() => true);
     spyOn(process.stdout, 'write').mockImplementation(() => true);
-    const pending = runUpdateDownloadCommand('0.7.0', undefined, 'upgrade', 'stable', { clock });
+    const pending = runUpdateDownloadCommand('0.7.0', undefined, 'upgrade', 'latest', { clock });
     await advanceAsync(clock, 7 * 60 * 60 * 1000);
     await expect(pending).resolves.toBe(1);
     expect(stderrSpy).toHaveBeenCalledWith(expect.stringContaining('already downloading'));

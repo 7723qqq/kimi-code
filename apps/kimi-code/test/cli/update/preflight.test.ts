@@ -125,7 +125,7 @@ jest.mock('node:child_process', () => ({
 function cacheWith(version: string): UpdateCache {
   return {
     source: 'cdn',
-    channel: 'stable',
+    channel: 'latest',
     checkedAt: '2026-04-23T08:00:00.000Z',
     latest: version,
     manifest: null,
@@ -144,7 +144,7 @@ function manifestFor(version: string, overrides: Partial<UpdateManifest> = {}): 
 function cacheWithManifest(manifest: UpdateManifest): UpdateCache {
   return {
     source: 'cdn',
-    channel: 'stable',
+    channel: 'latest',
     checkedAt: '2026-04-23T08:00:00.000Z',
     latest: manifest.version,
     manifest,
@@ -473,7 +473,7 @@ describe('runUpdatePreflight', () => {
     expect(refreshUpdateCache).toHaveBeenCalledTimes(1);
     expect(mocks.promptForInstallChoice).toHaveBeenCalledWith(
       expect.objectContaining({
-        plan: upgradePlan('stable', '0.6.0'),
+        plan: upgradePlan('latest', '0.6.0'),
         installCommand: 'npm install -g @moonshot-ai/kimi-code@0.6.0',
       }),
     );
@@ -495,7 +495,7 @@ describe('runUpdatePreflight', () => {
 
     expect(mocks.promptForInstallChoice).toHaveBeenCalledWith(
       expect.objectContaining({
-        plan: upgradePlan('stable', '0.6.0'),
+        plan: upgradePlan('latest', '0.6.0'),
         installCommand: 'npm install -g @moonshot-ai/kimi-code@0.6.0',
       }),
     );
@@ -551,7 +551,7 @@ describe('runUpdatePreflight', () => {
     await expect(result).resolves.toBe('exit');
     expect(mocks.promptForInstallChoice).toHaveBeenCalledWith(
       expect.objectContaining({
-        plan: upgradePlan('stable', '0.6.0'),
+        plan: upgradePlan('latest', '0.6.0'),
         installCommand: 'npm install -g @moonshot-ai/kimi-code@0.6.0',
       }),
     );
@@ -1109,7 +1109,7 @@ describe('runUpdatePreflight', () => {
 
     expect(promptForInstallChoice).toHaveBeenCalledWith(
       expect.objectContaining({
-        plan: upgradePlan('stable', '0.5.0'),
+        plan: upgradePlan('latest', '0.5.0'),
         installSource: 'npm-global',
       }),
     );
@@ -1300,7 +1300,7 @@ describe('runUpdatePreflight', () => {
       await expect(runUpdatePreflight('0.4.0', { ...options, track })).resolves.toBe('continue');
 
       expect(mocks.promptForInstallChoice).toHaveBeenCalledWith(
-        expect.objectContaining({ plan: upgradePlan('stable', '0.5.0') }),
+        expect.objectContaining({ plan: upgradePlan('latest', '0.5.0') }),
       );
       expect(track).toHaveBeenCalledWith(
         'update_prompted',
@@ -1339,7 +1339,7 @@ describe('runUpdatePreflight', () => {
       await expect(runUpdatePreflight('0.5.0', { ...options, track })).resolves.toBe('continue');
 
       expect(mocks.promptForInstallChoice).toHaveBeenCalledWith(
-        expect.objectContaining({ plan: upgradePlan('stable', '0.6.0') }),
+        expect.objectContaining({ plan: upgradePlan('latest', '0.6.0') }),
       );
       expect(track).toHaveBeenCalledWith(
         'update_prompted',
@@ -1394,7 +1394,7 @@ describe('runUpdatePreflight', () => {
       await expect(runUpdatePreflight('0.5.0', options)).resolves.toBe('continue');
 
       expect(mocks.promptForInstallChoice).toHaveBeenCalledWith(
-        expect.objectContaining({ plan: upgradePlan('stable', '0.6.0') }),
+        expect.objectContaining({ plan: upgradePlan('latest', '0.6.0') }),
       );
       expect(refreshUpdateCache).toHaveBeenCalledTimes(1);
       expect(stdout.join('')).toBe('');
@@ -1465,7 +1465,7 @@ describe('runUpdatePreflight', () => {
       await expect(runUpdatePreflight('0.4.0', options)).resolves.toBe('continue');
 
       expect(mocks.promptForInstallChoice).toHaveBeenCalledWith(
-        expect.objectContaining({ plan: upgradePlan('stable', '0.5.0') }),
+        expect.objectContaining({ plan: upgradePlan('latest', '0.5.0') }),
       );
     });
   });
@@ -1479,7 +1479,7 @@ describe('runUpdatePreflight', () => {
       return { ...cacheWithManifest(manifest), channel: 'canary' };
     }
 
-    it('reads the stable feed for a stable installation when the channel is unset', async () => {
+    it('reads the latest feed for a latest installation when the channel is unset', async () => {
       mocks.readUpdateCache.mockResolvedValue(emptyUpdateCache());
       mocks.refreshUpdateCache.mockResolvedValue(cacheWith('0.4.0'));
       const { options } = captureOutput();
@@ -1487,10 +1487,10 @@ describe('runUpdatePreflight', () => {
       await expect(runUpdatePreflight('0.4.0', options)).resolves.toBe('continue');
       await flushBackgroundInstall();
 
-      expect(refreshUpdateCache).toHaveBeenCalledWith({ channel: 'stable' });
+      expect(refreshUpdateCache).toHaveBeenCalledWith({ channel: 'latest' });
       expect(mocks.appendRolloutDecisionLog).toHaveBeenCalledWith(expect.objectContaining({
         phase: 'startup-cache',
-        channel: 'stable',
+        channel: 'latest',
         reason: 'no-latest',
       }));
     });
@@ -1538,7 +1538,7 @@ describe('runUpdatePreflight', () => {
 
       expect(mocks.spawn).not.toHaveBeenCalled();
       expect(mocks.promptForInstallChoice).toHaveBeenCalledWith(expect.objectContaining({
-        plan: switchPlan('stable', 'canary', FIXED_DEV),
+        plan: switchPlan('latest', 'canary', FIXED_DEV),
       }));
     });
 
@@ -1554,7 +1554,7 @@ describe('runUpdatePreflight', () => {
 
       expect(refreshUpdateCache).toHaveBeenCalledWith({ channel: 'canary' });
       expect(mocks.promptForInstallChoice).toHaveBeenCalledWith(expect.objectContaining({
-        plan: switchPlan('stable', 'canary', FIXED_DEV),
+        plan: switchPlan('latest', 'canary', FIXED_DEV),
       }));
       expect(mocks.spawn).not.toHaveBeenCalled();
     });
@@ -1606,7 +1606,7 @@ describe('runUpdatePreflight', () => {
       }));
     });
 
-    it('keeps Homebrew on stable when canary is explicitly selected', async () => {
+    it('keeps Homebrew on latest when canary is explicitly selected', async () => {
       setEnv('KIMI_CODE_UPDATE_CHANNEL', 'canary');
       mocks.readUpdateCache.mockResolvedValue(cacheWith('0.6.0'));
       mocks.refreshUpdateCache.mockResolvedValue(cacheWith('0.6.0'));
@@ -1622,7 +1622,7 @@ describe('runUpdatePreflight', () => {
 
     it('native channel switch passes the canary channel and switch flag to the staged downloader', async () => {
       mockSpawnExit(0);
-      const plan = switchPlan('stable', 'canary', FIXED_DEV);
+      const plan = switchPlan('latest', 'canary', FIXED_DEV);
       expect(installCommandFor('native', FIXED_DEV, 'darwin', 'canary')).toBe(
         'KIMI_CODE_UPDATE_CHANNEL=canary kimi update --yes',
       );
@@ -1688,7 +1688,7 @@ describe('runForcedUpgradePreflight', () => {
     expect(mocks.fetchClientConfig).toHaveBeenCalledWith('client_upgrade_policy', expect.anything(), {
       timeoutMs: 2_000,
     });
-    expect(mocks.refreshUpdateCache).toHaveBeenCalledWith({ channel: 'stable', timeoutMs: 10_000 });
+    expect(mocks.refreshUpdateCache).toHaveBeenCalledWith({ channel: 'latest', timeoutMs: 10_000 });
     expect(mocks.promptForForcedUpgradeChoice).toHaveBeenCalledWith(
       expect.objectContaining({
         currentVersion: '0.5.0',
@@ -1723,5 +1723,165 @@ describe('runForcedUpgradePreflight', () => {
         error_class: 'target_below_minimum',
       }),
     );
+  });
+
+  it('accepts a channel-switch plan during a forced upgrade', async () => {
+    const target = '2.5.0-canary.20261026004300-fedcba9';
+    setEnv('KIMI_CODE_UPDATE_CHANNEL', 'canary');
+    mocks.fetchClientConfig.mockResolvedValue({
+      cliMinVersion: '2.4.1',
+      desktopMinVersion: null,
+      channels: {},
+    });
+    mocks.refreshUpdateCache.mockResolvedValue({ ...cacheWith(target), channel: 'canary' });
+    mocks.promptForForcedUpgradeChoice.mockResolvedValue('install');
+    mockSpawnExit(0);
+
+    expect(await runForcedUpgradePreflight('2.4.0', { isTTY: true })).toBe('exit');
+
+    expect(mocks.promptForForcedUpgradeChoice).toHaveBeenCalledWith(
+      expect.objectContaining({
+        targetVersion: target,
+        error: undefined,
+        canInstall: true,
+      }),
+    );
+    expectNpmSpawn(['install', '-g', `@moonshot-ai/kimi-code@${target}`], { stdio: 'inherit' });
+  });
+
+  it('ignores the global minimum on stable when no channel minimum is configured', async () => {
+    setEnv('KIMI_CODE_UPDATE_CHANNEL', '');
+    mocks.fetchClientConfig.mockResolvedValue({
+      cliMinVersion: '0.9.0',
+      desktopMinVersion: null,
+      channels: {},
+    });
+    expect(
+      await runForcedUpgradePreflight('0.5.0', {
+        isTTY: true,
+        configuredChannel: 'stable',
+      }),
+    ).toBe('continue');
+    expect(mocks.refreshUpdateCache).not.toHaveBeenCalled();
+    expect(mocks.promptForForcedUpgradeChoice).not.toHaveBeenCalled();
+  });
+
+  it('uses the stable minimum and fetches the stable feed when configured', async () => {
+    setEnv('KIMI_CODE_UPDATE_CHANNEL', '');
+    mocks.fetchClientConfig.mockResolvedValue({
+      cliMinVersion: '0.9.0',
+      desktopMinVersion: null,
+      channels: { stable: { cliMinVersion: '0.6.0', desktopMinVersion: null } },
+    });
+    mocks.refreshUpdateCache.mockResolvedValue({
+      ...cacheWithManifest(heldForEveryone('0.6.0')),
+      channel: 'stable',
+    });
+    const track = jest.fn();
+    expect(
+      await runForcedUpgradePreflight('0.5.0', {
+        isTTY: true,
+        track,
+        configuredChannel: 'stable',
+      }),
+    ).toBe('skip-passive');
+
+    expect(mocks.refreshUpdateCache).toHaveBeenCalledWith({ channel: 'stable', timeoutMs: 10_000 });
+    expect(track).toHaveBeenCalledWith(
+      'forced_upgrade_prompt_shown',
+      expect.objectContaining({
+        channel: 'stable',
+        minimum_version: '0.6.0',
+      }),
+    );
+  });
+});
+
+describe('runUpdatePreflight stable channel', () => {
+  beforeEach(() => {
+    setEnv('KIMI_CODE_EXPERIMENTAL_FLAG', '');
+    setEnv('KIMI_CODE_UPDATE_CHANNEL', '');
+    setEnv('KIMI_CODE_OAUTH_HOST', 'https://auth.kimi.com');
+    resetKimiRegionCache();
+    mocks.readUpdateInstallState.mockResolvedValue(emptyUpdateInstallState());
+    mocks.writeUpdateInstallState.mockResolvedValue(undefined);
+    mocks.loadTuiConfig.mockResolvedValue(tuiConfig());
+    mocks.resolveUpdateDeviceId.mockReturnValue('test-device');
+    mocks.detectInstallSource.mockResolvedValue('unsupported');
+    mocks.appendRolloutDecisionLog.mockResolvedValue(undefined);
+    mocks.tryAcquireUpdateInstallLock.mockResolvedValue({
+      filePath: '/tmp/kimi-update-install.lock',
+      release: jest.fn().mockResolvedValue(undefined),
+    });
+    mocks.resolveCommandPath.mockImplementation((cmd: string) => cmd);
+  });
+
+  afterEach(() => {
+    releasePendingRefresh?.();
+    releasePendingRefresh = undefined;
+    jest.clearAllMocks();
+    restoreEnvs();
+    resetKimiRegionCache();
+  });
+
+  it('auto-installs a newer stable release on native with --channel stable', async () => {
+    mocks.detectInstallSource.mockResolvedValue('native');
+    const feed = { ...cacheWithManifest(releasedForEveryone('0.6.0')), channel: 'stable' as const };
+    mocks.readUpdateCache.mockResolvedValue(feed);
+    mocks.refreshUpdateCache.mockResolvedValue(feed);
+    mockSpawnExit(0);
+    const { options } = captureOutput();
+
+    expect(
+      await runUpdatePreflight('0.5.0', {
+        ...options,
+        configuredChannel: 'stable',
+      }),
+    ).toBe('continue');
+    await flushBackgroundInstall();
+
+    expect(mocks.promptForInstallChoice).not.toHaveBeenCalled();
+    expect(mocks.spawn).toHaveBeenCalledWith(
+      process.execPath,
+      ['__update_download', '0.6.0', '--channel', 'stable'],
+      expect.objectContaining({ detached: true }),
+    );
+  });
+
+  it('waits without prompting or downgrading when the stable pointer is older', async () => {
+    mocks.detectInstallSource.mockResolvedValue('npm-global');
+    const feed = { ...cacheWithManifest(releasedForEveryone('0.4.0')), channel: 'stable' as const };
+    mocks.readUpdateCache.mockResolvedValue(feed);
+    mocks.refreshUpdateCache.mockResolvedValue(feed);
+    const { options } = captureOutput();
+
+    expect(
+      await runUpdatePreflight('0.5.0', {
+        ...options,
+        configuredChannel: 'stable',
+      }),
+    ).toBe('continue');
+    await flushBackgroundInstall();
+
+    expect(mocks.promptForInstallChoice).not.toHaveBeenCalled();
+    expect(mocks.spawn).not.toHaveBeenCalled();
+  });
+
+  it('refreshes a caught-up stable pointer in the background', async () => {
+    mocks.detectInstallSource.mockResolvedValue('npm-global');
+    const feed = { ...cacheWithManifest(releasedForEveryone('0.5.0')), channel: 'stable' as const };
+    mocks.readUpdateCache.mockResolvedValue(feed);
+    mocks.refreshUpdateCache.mockReturnValue(new Promise(() => {}));
+    const { options } = captureOutput();
+
+    expect(
+      await runUpdatePreflight('0.5.0', {
+        ...options,
+        configuredChannel: 'stable',
+      }),
+    ).toBe('continue');
+
+    expect(mocks.refreshUpdateCache).toHaveBeenCalledWith({ channel: 'stable' });
+    expect(mocks.promptForInstallChoice).not.toHaveBeenCalled();
   });
 });
