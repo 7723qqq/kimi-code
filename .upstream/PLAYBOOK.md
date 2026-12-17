@@ -2,7 +2,12 @@
 
 上游 `MoonshotAI/kimi-code` 用 pnpm + Node 构建，本 fork 用 Bun。**这不是排除上游功能的理由，是翻译的理由。** 每搬一条上游提交，先在这里找到对应形态，再动手。
 
-规则：发现表中没有的形态，先补一行再改代码。改完的门槛见 `specs/upstream-sync-ledger/design.md` 的 Gate 一节。
+规则：
+1. **功能与结果必须完全一致；禁止替代/近似实现，不能改名，不能变更文件位置，缺什么就完整补什么**（见 `CONVENTIONS.md` → `No substitute or approximate implementations`）：
+   - 上游引入新包、新模块、新测试夹具（如 `fakeKimiWebApi.ts`）或新校验逻辑而当前分支尚未具备时，**必须按原名、原路径完整补齐该依赖/模块/校验与接线**；严禁以“fork 当前未装该包 / 缺该文件 / 不在初始 scope”为由用原生 API 仿写、自研 shim、局部假对象或删减逻辑来绕过。
+   - **不能改名、不能变更文件位置**：禁止擅自更改上游的符号名、API/路由名、`operationId`、配置键或文件路径/存放位置；遇到重名冲突先停下来请用户拍板处理旧冲突，不许偷偷改新接口名字。
+   - **提速前提**：允许优化性能以提升速度，但功能、边界行为与输出结果必须 100% 完全一致（严禁删校验或牺牲缓存一致性换速度）。
+2. 发现表中没有的工具链形态，先补一行再改代码。改完的门槛见 `specs/upstream-sync-ledger/design.md` 的 Gate 一节。
 
 ## 工具链
 
@@ -10,7 +15,7 @@
 | --- | --- | --- |
 | `pnpm-workspace.yaml` 增删成员 | 根 `package.json` → `workspaces.packages` | `bun install` |
 | 同上，且影响 Nix 构建 | 同步 `flake.nix` 的 workspace 列表 | `bun run check:nix-workspace` |
-| `pnpm-lock.yaml` 依赖变更 | 根 `package.json` → 改依赖后用 `bun install` 重生成 `bun.lock` | `bun install --frozen-lockfile` |
+| `pnpm-lock.yaml` 依赖变更 / 新增依赖（如 `vue-router` 等） | 在对应 `package.json` 增改依赖后用 `bun install` 重生成 `bun.lock`（必要时同步 `flake.nix`） | `bun install --frozen-lockfile`（严禁不装依赖手写替代实现） |
 | `pnpm-lock.yaml` 里的 `catalog:` 引用 | 根 `package.json` → `workspaces.catalog` | `bun run check:catalog-versions` |
 | `pnpm -r <script>` | `bun run --filter './packages/*' <script>` | 根 `package.json` scripts |
 | `pnpm --filter <pkg> <script>` | `bun run --filter '<glob>' <script>` | 同上 |
@@ -74,12 +79,14 @@
 - `tools/review/silent-catch-baseline.txt` 里 `packages/kap-server/src/transport/ws/v1/sessionEventBroadcaster.ts` 的配额是 8（原 5）。`4306e8396b` 提高了配额但提交说明未写明：多出的 3 处 `catch {}` 来自 `e1f0d5c5c8` 的会话 feed 推送路径（`turns.failed`、`turns` 分页快照、单条 conversation 事件），语义是单个 WebSocket 目标发送失败只放弃该次推送、不中断广播器，可接受。这不是历史欠账；后续重构该文件时应重新评估并收窄配额。
 - `tools/review/silent-catch-baseline.txt` 里 `apps/kimi-code/src/utils/clipboard/clipboard-text.ts` 的配额是 2（原 1）。`Bun.spawn` 改写带入的第二处 `catch {}` 是 `spawnClipboardProcess` 的 `kill` 适配层：`Bun` 的 `Subprocess.kill` 在写入进程已经退出时会抛错，而超时路径要的正是"进程不再占用剪贴板选择区"，该错误既无补救动作也不影响随后 `claim()` 返回 `false`，与 `clipboard-common.ts` 已登记的同类适配层语义相同；另一处是原生剪贴板 `setText` 失败后继续走平台命令回退，错误本身就是控制流。两处都必须忽略，不是历史欠账；若以后给适配层接入诊断日志，应同步收窄配额。
 
-## 已知差异（每次都要记住）
+## 已知差异（历史冻结边界；新改动须先服从规则 1）
+
+> **边界说明**：下表中涉及“未搬、路径搬迁、目录保留或仅部分落地”的历史条目（包括 `node-local -> host`、`app-client` 图标、`browser-mcp`、`B12` 期间历史决定等）均属于**已经审批冻结的历史记录**。任何**新移植、返工或重构**必须严格遵守顶部规则 1（[CONVENTIONS.md](../CONVENTIONS.md#no-substitute-or-approximate-implementations)）：**缺依赖即补装、缺模块/夹具/守卫即按原名原路径完整补齐，严禁引用下表中的历史特例作为新建替代实现、擅自改名或挪动文件路径的依据**。
 
 | 差异 | 影响 | 处置 |
 | --- | --- | --- |
 | 本地独自 2276 条提交，远超上游 61 条未合入 | 上游改动落在本地改过的文件上时，不能照搬 | 先读本地实现，判断等价与否，再决定改哪里 |
-| 本地多 `apps/kimi-inspect` | 上游 #4514 删除了它 | 已决定跟着删除（B12） |
+| `apps/kimi-inspect`（历史遗留目录已随上游 #4514 删除，B12） | 上游与本地均已移除该包（工作区偶发残留空构建目录不属于源码包） | 已完成删除（见 B12）；不要恢复或引用它 |
 | 本地多 `.github/workflows/codeql.yml`、`release-native.yml`；少 `canary-release.yml` | 上游 CI 改动不能整文件搬 | 只提取"检查什么"，落到本地 workflow 结构里 |
 | 本 fork 有完整 i18n（中英双语），上游没有 | 任何新增用户可见字符串都要走 `t()` | 触发 i18n 三项检查 |
 | `packages/agent-core-v2`、`kap-server`、`transcript` 是零注释区 | 照搬上游代码会带进注释，直接卡 gate | 搬完删注释，`bun run check:no-comments` |
@@ -164,7 +171,7 @@
 1. `git show <sha>` 读上游改动
 2. **在动笔前，把这条提交触及的每个源文件的上游完整 post-image 读一遍**（`git show <sha>:<path>`），并与本地同路径文件逐行对比；新增的测试文件同样整份读。只看 diff hunk 不够：hunk 之外的本地文件可能早已与上游 pre-image 分叉，diff 不会显示这部分差异，照 hunk 改会漏搬或搬错。写完后必须能逐条说明"本地与上游 post-image 的差异只剩哪些 fork 自有块"
 3. 在本表找到对应形态
-4. 读本地同类实现，判断是"原样搬""需翻译"还是"已经等价"
+4. 读本地同类实现，判断是"原样搬""需翻译"还是"已经等价"；若本地缺少上游新增的依赖包、前置模块、测试夹具或守卫函数，**按原名与原文件位置直接补齐该依赖/模块后再搬**，禁止改名、挪位置或用替代方案绕过；做性能优化也必须保证功能与结果完全一致
 5. 改代码，同时补测试（测试用 `bun:test`）
 6. 跑 `design.md` 的 Gate
 7. 按 `CONVENTIONS.md` 的范围与模块完整性规则记录接线和行为证据；`--probe` 记探针，`--verify` 只校验证据，再用 `--set` 写判定（命令见 `DEVELOP.md` → Upstream Gap Tracking）。
