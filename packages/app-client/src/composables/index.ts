@@ -50,5 +50,7 @@ export * from './useTerminalFonts';
 export * from './useNewSessionEnvironment';
 export * from './useSessionInfo';
 export * from './useWorktreeManageDialogs';
-
-
+export * from './useDeviceFs';
+export * from './useWorkspaceLoader';
+export * from './useCliSessionImportNotice';
+export * from './useCliSessionImportActions';

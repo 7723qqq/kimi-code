@@ -4,6 +4,7 @@ import { getLiveSessionById } from '#/app/sessionManager/sessionLookup';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import type { SessionMeta } from '#/session/sessionMetadata/sessionMetadata';
 
+import { mapBatchOrdered } from './internal/batch';
 import { withColdSessionMeta } from './internal/coldSessionMeta';
 import { SessionArchived, SessionRestored } from './sessionLifecycleEvents';
 
@@ -51,13 +52,12 @@ export type SessionArchiveBatchItemOutcome =
   | { id: string; ok: true }
   | { id: string; ok: false; reason: 'not_found' | 'error'; message: string };
 
-export async function setSessionArchivedBatch(
+export function setSessionArchivedBatch(
   accessor: ServicesAccessor,
   ids: readonly string[],
   archived: boolean,
 ): Promise<SessionArchiveBatchItemOutcome[]> {
-  const outcomes: (SessionArchiveBatchItemOutcome | undefined)[] = ids.map(() => undefined);
-  const applyOne = async (id: string): Promise<SessionArchiveBatchItemOutcome> => {
+  return mapBatchOrdered(ids, async (id): Promise<SessionArchiveBatchItemOutcome> => {
     try {
       const outcome = await setSessionArchived(accessor, id, archived);
       return outcome === 'updated'
@@ -71,16 +71,5 @@ export async function setSessionArchivedBatch(
         message: error instanceof Error ? error.message : String(error),
       };
     }
-  };
-
-  const BATCH_CONCURRENCY = 8;
-  let next = 0;
-  const workers = Array.from({ length: Math.min(BATCH_CONCURRENCY, ids.length) }, async () => {
-    while (next < ids.length) {
-      const index = next++;
-      outcomes[index] = await applyOne(ids[index] as string);
-    }
   });
-  await Promise.all(workers);
-  return outcomes as SessionArchiveBatchItemOutcome[];
 }

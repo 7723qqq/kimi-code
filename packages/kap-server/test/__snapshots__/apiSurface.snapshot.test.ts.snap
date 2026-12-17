@@ -182,6 +182,10 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     ],
     [
       "GET",
+      "/api/v1/mcp/entries",
+    ],
+    [
+      "GET",
       "/api/v1/mcp/servers",
     ],
     [
@@ -234,6 +238,10 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     ],
     [
       "GET",
+      "/api/v1/plugins/updates",
+    ],
+    [
+      "GET",
       "/api/v1/providers",
     ],
     [
@@ -255,6 +263,10 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     [
       "GET",
       "/api/v1/sessions:import-candidates",
+    ],
+    [
+      "GET",
+      "/api/v1/sessions:importable",
     ],
     [
       "GET",
@@ -379,6 +391,10 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     [
       "GET",
       "/api/v1/sessions/{session_id}/warnings",
+    ],
+    [
+      "GET",
+      "/api/v1/skills",
     ],
     [
       "GET",
@@ -618,6 +634,26 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     ],
     [
       "POST",
+      "/api/v1/mcp/entries:parse",
+    ],
+    [
+      "POST",
+      "/api/v1/mcp/entries:read",
+    ],
+    [
+      "POST",
+      "/api/v1/mcp/entries:save",
+    ],
+    [
+      "POST",
+      "/api/v1/mcp/entries:set-enabled",
+    ],
+    [
+      "POST",
+      "/api/v1/mcp/entries:test",
+    ],
+    [
+      "POST",
       "/api/v1/mcp/servers",
     ],
     [
@@ -650,6 +686,14 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     ],
     [
       "POST",
+      "/api/v1/plugins:reload",
+    ],
+    [
+      "POST",
+      "/api/v1/plugins/{plugin_id}/mcp-servers/{tail}",
+    ],
+    [
+      "POST",
       "/api/v1/plugins/{tail}",
     ],
     [
@@ -678,10 +722,6 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     ],
     [
       "POST",
-      "/api/v1/search",
-    ],
-    [
-      "POST",
       "/api/v1/sessions",
     ],
     [
@@ -691,6 +731,10 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     [
       "POST",
       "/api/v1/sessions:import",
+    ],
+    [
+      "POST",
+      "/api/v1/sessions:import-external",
     ],
     [
       "POST",
@@ -883,6 +927,10 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     [
       "POST",
       "/api/v1/shutdown",
+    ],
+    [
+      "POST",
+      "/api/v1/skills:set-enabled",
     ],
     [
       "POST",

@@ -24,7 +24,7 @@ import {
 } from '@moonshot-ai/app-core/lib';
 import { useSidebarTabs, useAppearance } from '@moonshot-ai/app-core';
 import { SESSIONS_EXPAND_BATCH, useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { hostsStore, sessionViewsStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
+import { cliSessionImportStore, hostsStore, sessionViewsStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import WorkspaceIcon from '../WorkspaceIcon.vue';
 import { useOverlayScrollbar } from '@moonshot-ai/app-client/composables';
 import { track } from '@moonshot-ai/app-client/contracts';
@@ -509,6 +509,13 @@ function chooseSortMode(mode: WorkspaceSortMode): void {
 function openSessionAdmin(): void {
   client.openSessionAdmin();
   closeViewMenu();
+}
+
+const cliImport = cliSessionImportStore();
+
+function openCliSessionImport(): void {
+  closeViewMenu();
+  void cliImport.openDialog();
 }
 
 const renamingFlatId = ref<string | null>(null);
@@ -1128,6 +1135,13 @@ defineExpose({
           <MenuItem @click="openSessionAdmin">
             <Icon name="session-admin" size="sm" />
             {{ t('sidebar.sessionAdmin') }}
+          </MenuItem>
+        </template>
+        <template v-if="cliImport.desktopApp">
+          <MenuItem separator />
+          <MenuItem class="view-menu-import-cli" @click="openCliSessionImport">
+            <Icon name="download" size="sm" />
+            {{ t('cliSessionImport.menuImport') }}
           </MenuItem>
         </template>
       </Menu>

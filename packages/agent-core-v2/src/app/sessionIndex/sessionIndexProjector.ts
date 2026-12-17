@@ -59,8 +59,9 @@ export interface AuthoritativeScan {
 
 interface ScanSlot {
   readonly promise: Promise<AuthoritativeScan>;
-  readonly reusableUntil: number;
+  reusableUntil: number;
   settled: boolean;
+  value?: AuthoritativeScan;
 }
 
 export class SessionIndexProjector {
@@ -80,18 +81,29 @@ export class SessionIndexProjector {
     return this.startScan();
   }
 
-  sharedScanForRead(): Promise<AuthoritativeScan> {
-    return this.sharedScan();
+  async sharedScanForRead(
+    isFresh?: (scan: AuthoritativeScan) => Promise<boolean>,
+  ): Promise<AuthoritativeScan> {
+    if (isFresh === undefined) return this.sharedScan();
+    const slot = this.scanSlot;
+    if (slot !== undefined && !slot.settled) return slot.promise;
+    if (slot?.value !== undefined && Date.now() < slot.reusableUntil) {
+      if (await isFresh(slot.value)) return slot.value;
+      if (this.scanSlot !== slot && this.scanSlot !== undefined) return this.scanSlot.promise;
+    }
+    return this.startScan();
   }
 
   private startScan(): Promise<AuthoritativeScan> {
     this.deps.shutdownSignal.throwIfAborted();
     const slot: ScanSlot = {
       promise: this.scanAuthoritative(),
-      reusableUntil: Date.now() + SHARED_SCAN_REUSE_MS,
+      reusableUntil: 0,
       settled: false,
     };
-    const markResolved = (): void => {
+    const markResolved = (value: AuthoritativeScan): void => {
+      slot.value = value;
+      slot.reusableUntil = Date.now() + SHARED_SCAN_REUSE_MS;
       slot.settled = true;
     };
     const markRejected = (): void => {

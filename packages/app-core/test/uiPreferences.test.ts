@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'bun:test';
 
 import {
   legacyUiPreferenceValues,
+  loadCliSessionImportNoticeDismissed,
   loadOnboarded,
   loadPinnedSessions,
   loadRecentEmojis,
@@ -10,6 +11,7 @@ import {
   loadRunningSendSteerTipSeen,
   loadSidebarViewMode,
   loadWorkspaceRecencyFloor,
+  saveCliSessionImportNoticeDismissed,
   saveOnboarded,
   savePinnedSessions,
   saveRecentEmojis,
@@ -268,6 +270,17 @@ describe('UI preference sync', () => {
     expect(loadRunningSendSteerTipSeen()).toBe(false);
     saveRunningSendMode('queue');
     expect(loadRunningSendSteerTipSeen()).toBe(true);
+  });
+
+  it('persists the CLI session import notice dismissal locally and from server snapshots', () => {
+    expect(loadCliSessionImportNoticeDismissed()).toBe(false);
+
+    saveCliSessionImportNoticeDismissed(true);
+    expect(loadCliSessionImportNoticeDismissed()).toBe(true);
+    expect(memStorage.get(STORAGE_KEYS.cliSessionImportNoticeDismissed)).toBe('1');
+
+    serverMode({ [UI_PREFERENCE_KEYS.cliSessionImportNoticeDismissed]: true });
+    expect(loadCliSessionImportNoticeDismissed()).toBe(true);
   });
 });
 

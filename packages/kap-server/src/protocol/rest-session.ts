@@ -9,7 +9,12 @@ import { z } from 'zod';
 
 import { ErrorCode } from './error-codes';
 import { goalSnapshotSchema } from './goal';
-import { workspaceIdSchema } from './workspace';
+import {
+  clientKindSchema,
+  importableClientKindSchema,
+  visibilityClientKindSchema,
+  workspaceIdSchema,
+} from './workspace';
 import { pendingInteractionSchema } from './interaction';
 import { deleteSessionWorktreeOutcomeSchema } from './rest-worktree';
 import { cursorQuerySchema, pageResponseSchema } from './pagination';
@@ -276,19 +281,23 @@ export const listSessionsResponseSchema = z.union([
 ]);
 export type ListSessionsResponse = z.infer<typeof listSessionsResponseSchema>;
 
+const batchSessionIdsSchema = z.array(z.string().min(1)).min(1);
+
+function refineBatchSessionIds(value: { ids: string[] }, ctx: z.RefinementCtx): void {
+  if (new Set(value.ids).size > SESSIONS_BATCH_IDS_MAX) {
+    ctx.addIssue({
+      code: 'custom',
+      message: `ids must contain at most ${SESSIONS_BATCH_IDS_MAX} unique entries`,
+      path: ['ids'],
+      params: { code: ErrorCode.VALIDATION_FAILED },
+    });
+  }
+}
+
 export const batchSessionsRequestSchema = z
-  .object({ ids: z.array(z.string().min(1)).min(1) })
+  .object({ ids: batchSessionIdsSchema })
   .strict()
-  .superRefine((value, ctx) => {
-    if (new Set(value.ids).size > SESSIONS_BATCH_IDS_MAX) {
-      ctx.addIssue({
-        code: 'custom',
-        message: `ids must contain at most ${SESSIONS_BATCH_IDS_MAX} unique entries`,
-        path: ['ids'],
-        params: { code: ErrorCode.VALIDATION_FAILED },
-      });
-    }
-  });
+  .superRefine(refineBatchSessionIds);
 export type BatchSessionsRequest = z.infer<typeof batchSessionsRequestSchema>;
 
 export const batchSessionsResponseSchema = z.object({
@@ -303,6 +312,51 @@ export const batchSessionsResponseSchema = z.object({
   failed: z.number().int(),
 });
 export type BatchSessionsResponse = z.infer<typeof batchSessionsResponseSchema>;
+
+export const importableSessionsQuerySchema = z
+  .object({
+    target: visibilityClientKindSchema,
+    client_kinds: repeatedParam(importableClientKindSchema),
+    q: z.string().max(200).optional(),
+    session_id: z.string().min(1).max(200).optional(),
+    limit: z.coerce.number().int().min(1).max(100).optional(),
+    cursor: z.string().min(1).optional(),
+  })
+  .strict();
+export type ImportableSessionsQuery = z.infer<typeof importableSessionsQuerySchema>;
+
+export const importableSessionSchema = z.object({
+  id: z.string(),
+  title: z.string().optional(),
+  client_kind: clientKindSchema.optional(),
+  workspace_id: z.string(),
+  cwd: z.string().optional(),
+  updated_at: z.string(),
+  archived: z.boolean(),
+});
+export type ImportableSession = z.infer<typeof importableSessionSchema>;
+
+export const importableSessionGroupSchema = z.object({
+  key: z.string(),
+  cwd: z.string().optional(),
+  workspace_id: z.string(),
+  total: z.number().int().nonnegative(),
+  items: z.array(importableSessionSchema),
+});
+export type ImportableSessionGroup = z.infer<typeof importableSessionGroupSchema>;
+
+export const importableSessionsResponseSchema = z.object({
+  total: z.number().int().nonnegative(),
+  groups: z.array(importableSessionGroupSchema),
+  next_cursor: z.string().optional(),
+});
+export type ImportableSessionsResponse = z.infer<typeof importableSessionsResponseSchema>;
+
+export const importSessionsRequestSchema = z
+  .object({ ids: batchSessionIdsSchema, target: visibilityClientKindSchema })
+  .strict()
+  .superRefine(refineBatchSessionIds);
+export type ImportSessionsRequest = z.infer<typeof importSessionsRequestSchema>;
 
 export const getSessionResponseSchema = sessionSchema;
 export type GetSessionResponse = z.infer<typeof getSessionResponseSchema>;
@@ -785,14 +839,14 @@ export const listImportCandidatesResponseSchema = z.object({
 });
 export type ListImportCandidatesResponse = z.infer<typeof listImportCandidatesResponseSchema>;
 
-export const runImportSessionsRequestSchema = z
+export const runImportExternalSessionsRequestSchema = z
   .object({
     session_ids: z.array(z.string().min(1)).optional(),
     days: z.number().int().min(1).max(365).optional(),
   })
   .strict();
 
-export const runImportSessionsResponseSchema = z.object({
+export const runImportExternalSessionsResponseSchema = z.object({
   imported: z.array(z.string()),
   already_imported: z.number().int().nonnegative(),
   missing_folder: z.number().int().nonnegative(),
@@ -801,7 +855,9 @@ export const runImportSessionsResponseSchema = z.object({
   unsupported: z.number().int().nonnegative(),
   failed: z.array(z.object({ path: z.string(), message: z.string() })),
 });
-export type RunImportSessionsResponse = z.infer<typeof runImportSessionsResponseSchema>;
+export type RunImportExternalSessionsResponse = z.infer<
+  typeof runImportExternalSessionsResponseSchema
+>;
 
 function fitsUtf8ByteLimit(value: string, limit: number): boolean {
   let bytes = 0;
