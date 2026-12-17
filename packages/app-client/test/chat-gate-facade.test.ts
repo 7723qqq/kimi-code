@@ -1025,6 +1025,23 @@ describe('send-failure → verdict channel (§2.2)', () => {
     });
   });
 
+  it('skill activation claims the session before it looks up a referenced session', async () => {
+    const f = await freshFacade();
+    await seedIdleSession(f);
+    const { promptStore } = await import('../src/stores/prompt');
+    const lookup = Promise.withResolvers<AppSession>();
+    clientApiMock.getSession = vi.fn<() => Promise<AppSession>>(() => lookup.promise);
+    clientApiMock.activateSkill = vi.fn<() => Promise<Record<string, never>>>(() => Promise.resolve({}));
+
+    const activating = f.client.activateSkill('agent-browser', 'compare [Other](kimi-code://sessions/s_other)');
+    await vi.waitFor(() => { expect(clientApiMock.getSession).toHaveBeenCalled(); });
+    expect(promptStore().inFlightBySession.s1).toBe(true);
+
+    lookup.resolve(session('s_other'));
+    await expect(activating).resolves.toBe(true);
+    expect(promptStore().inFlightBySession.s1).toBeFalsy();
+  });
+
   it('skill activation 40113 toasts the default-model guidance like a plain send', async () => {
     const f = await freshFacade();
     await seedIdleSession(f);
