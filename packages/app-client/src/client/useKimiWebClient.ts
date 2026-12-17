@@ -1,13 +1,12 @@
 
 import { computed, h, reactive, ref, watch, watchEffect, type Component } from 'vue';
 import { formatDuration as formatTaskDuration } from '@moonshot-ai/app-core/lib';
+import { getKimiWebApi, t } from './deps';
 import {
-  getKimiWebApi,
   notifySessionDeleted,
   notifySessionDestroyed,
   notifyWorkspaceDestroyed,
-  t,
-} from './deps';
+} from './sessionLifecycle';
 import { traceClientEvent, traceKeyEvent } from '../lib/trace';
 import { dismissToastByKey, onToast, toast, toastReplaceRevision } from './toast';
 import { planAdminBatchToast, undoBatchDirectionOf, type AdminBatchToastPlan } from './adminBatchToast';

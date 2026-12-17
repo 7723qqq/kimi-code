@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { effectScope, watch } from 'vue';
-import { notifySessionDestroyed, notifyWorkspaceDestroyed, resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
+import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
+import { notifySessionDestroyed, notifyWorkspaceDestroyed, setSessionLifecycleHandlers } from '../src/client/sessionLifecycle';
 import {
   createObservationScope,
   resetObservationScopes,
@@ -11,6 +12,7 @@ import {
 import type { KimiWebApi } from '@moonshot-ai/app-core/api';
 
 afterEach(() => {
+  setSessionLifecycleHandlers(null);
   resetKimiClientDeps();
   resetObservationScopes();
 });

@@ -13,6 +13,7 @@ export {
   t,
   type KimiClientDeps,
 } from './deps';
+export { setSessionLifecycleHandlers, type SessionLifecycleHandlers } from './sessionLifecycle';
 export { SESSIONS_EXPAND_BATCH, FLAT_SESSIONS_PAGE_SIZE } from '../stores/sessionList';
 export { SESSIONS_INITIAL_PAGE_SIZE } from '../stores/workspaces';
 export * from './useSessionAdmin';

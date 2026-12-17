@@ -1,6 +1,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSession, KimiWebApi } from '@moonshot-ai/app-core/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
+import { setSessionLifecycleHandlers, type SessionLifecycleHandlers } from '../src/client/sessionLifecycle';
 
 beforeAll(async () => {
   vi.resetModules();
@@ -15,6 +16,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setSessionLifecycleHandlers(null);
   resetKimiClientDeps();
 });
 
@@ -28,9 +30,11 @@ function stubEventConnection(): void {
   }));
 }
 
-async function freshFacade() {
+async function freshFacade(lifecycle?: SessionLifecycleHandlers) {
   vi.stubGlobal('WebSocket', class {});
   vi.resetModules();
+  const { setSessionLifecycleHandlers: setFreshSessionLifecycleHandlers } = await import('../src/client/sessionLifecycle');
+  setFreshSessionLifecycleHandlers(lifecycle ?? null);
   const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
   const { sessionsStore } = await import('../src/stores/sessions');
   const { useConfirmDialog } = await import('../src/composables/useConfirmDialog');
@@ -69,11 +73,11 @@ describe('session deletion hook', () => {
   it('reports a deletion only for sessions that are really deleted, not archived ones', async () => {
     const destroyed = vi.fn();
     const deleted = vi.fn();
-    setKimiClientDeps({ api: () => clientApiMock as unknown as KimiWebApi, t: (key) => key, onSessionDestroyed: destroyed, onSessionDeleted: deleted });
+    setKimiClientDeps({ api: () => clientApiMock as unknown as KimiWebApi, t: (key) => key });
     stubEventConnection();
     clientApiMock.deleteSession = vi.fn().mockResolvedValue({ deleted: true });
     clientApiMock.archiveSession = vi.fn().mockResolvedValue(undefined);
-    const { client, sessions, confirmDialog } = await freshFacade();
+    const { client, sessions, confirmDialog } = await freshFacade({ onSessionDestroyed: destroyed, onSessionDeleted: deleted });
     sessions.setSessions([session('s1'), session('s2'), session('s3')]);
 
     await client.archiveSessionWithToast('s2');

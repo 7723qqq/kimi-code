@@ -2,6 +2,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { KimiWebApi } from '@moonshot-ai/app-core/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
+import { setSessionLifecycleHandlers } from '../src/client/sessionLifecycle';
 import type { ToastEvent } from '../src/client/toast';
 
 beforeAll(async () => {
@@ -17,8 +18,8 @@ beforeEach(() => {
   setKimiClientDeps({
     api: () => clientApiMock as unknown as KimiWebApi,
     t: (key) => key,
-    onSessionDestroyed: destroyed,
   });
+  setSessionLifecycleHandlers({ onSessionDestroyed: destroyed });
   for (const key of Object.keys(clientApiMock)) delete clientApiMock[key];
   clientApiMock.connectEvents = vi.fn(() => ({
     subscribeConversation: vi.fn(),
@@ -35,10 +36,13 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   resetKimiClientDeps();
+  setSessionLifecycleHandlers(null);
 });
 
 async function freshFacade() {
   vi.resetModules();
+  const { setSessionLifecycleHandlers: setFreshSessionLifecycleHandlers } = await import('../src/client/sessionLifecycle');
+  setFreshSessionLifecycleHandlers({ onSessionDestroyed: destroyed });
   const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
   const { dismissToastByKey, onToast } = await import('../src/client/toast');
   const events: ToastEvent[] = [];
