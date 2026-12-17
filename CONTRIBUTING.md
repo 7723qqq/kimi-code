@@ -8,7 +8,7 @@ Thanks for taking the time to contribute! This project moves quickly, and though
 
 Kimi Code already has opinions on CLI/TUI behavior, agent workflows, and public APIs. If your change shifts that direction, open an issue first so we can align before you invest time in a PR.
 
-We hold AI-assisted contributions to the same standard as hand-written ones. **You should understand what you submit** — what changed, how it behaves at the edges, and why it fits this codebase. If you cannot explain that, the PR is not ready for review. For ports, migrations, and missing dependencies, follow [Scope and module completeness](CONVENTIONS.md#scope-and-module-completeness).
+We hold AI-assisted contributions to the same standard as hand-written ones. **You should understand what you submit** — what changed, how it behaves at the edges, and why it fits this codebase. If you cannot explain that, the PR is not ready for review. For ports, migrations, and missing dependencies, follow [No substitute or approximate implementations](CONVENTIONS.md#no-substitute-or-approximate-implementations) and [Scope and module completeness](CONVENTIONS.md#scope-and-module-completeness).
 
 We only merge PRs aligned with the roadmap. Drive-by refactors without context are unlikely to land.
 
@@ -59,7 +59,7 @@ Useful scripts:
 
 - `bun run dev:local` — run the CLI in dev mode from a fresh bundle (incremental, ~2s). Add `:watch` (`bun run dev:local:watch`) to rebuild and re-run on every source change. Two other paths exist: `bun run dev:cli` delegates to `apps/kimi-code/scripts/dev.mjs` (starts a local plugin marketplace server, then runs the CLI) and is what `start-native.bat` uses; `dev:cli-only` is the one that executes `src/main.ts` directly and works on Bun 1.4.4, which resolves the `#/*` subpath imports the packages rely on; earlier Bun versions aborted with `Cannot find module '#/kimi-harness'`.
 - `bun run test` — run tests with Bun's native `bun:test` runner. **This is the canonical command and what CI runs** (`.github/workflows/ci.yml`). It walks every package and runs that package's own pooled `bun test --parallel=N --timeout <n> --max-concurrency=1`; `--parallel` implies `--isolate`, so each test file still gets its own global and module registry, and each package's `bunfig.toml` preload/ignores still apply. `--isolate` is for file-scoped re-runs: inside one package, `bun test --isolate <paths>` is the narrowest scope.
-- `bun run typecheck` — TypeScript check (note: builds packages first). Covers `packages/*` plus the `kimi-code`, `kimi-inspect`, `vscode`, `vis/server` and `vis/web` apps. It does **not** cover `docs/` (VitePress content).
+- `bun run typecheck` — TypeScript check (note: builds packages first). Covers `packages/*` plus the `desktop`, `kimi-code`, `vscode`, `vis/server` and `vis/web` apps. It does **not** cover `docs/` (VitePress content).
 - `bun run build:docs` — build the user documentation. VitePress fails on dead internal links, so run this after editing anything under `docs/`.
 - `bun run lint` — oxlint
 - `bun run lint:fix` — oxlint with auto-fix

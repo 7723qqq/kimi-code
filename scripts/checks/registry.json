@@ -28,7 +28,7 @@
     {
       "run": "bun scripts/checks/instructions.mjs",
       "in": "package.json#scripts.lint",
-      "why": "Agents follow the paths and links in AGENTS.md files, and every session loads the root one; this check fails on a dead reference and keeps the root file within its byte budget."
+      "why": "Agents follow the paths and links in AGENTS.md files, and every session loads the root one; this check fails on any dead reference."
     },
     {
       "run": "bun run check:lint",

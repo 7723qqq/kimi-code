@@ -8,7 +8,7 @@
 
 Kimi Code 对 CLI/TUI 行为、agent 工作流和公开 API 已有自己的主张。如果你的改动会改变这些方向，请先开 issue 对齐，再投入时间写 PR。
 
-我们对 AI 辅助贡献与手写代码一视同仁。**你应该理解自己提交的内容**——改了什么、边界情况下表现如何、为什么适合这个代码库。如果你解释不清楚，这个 PR 就还没准备好接受评审。移植、迁移或遇到缺失依赖时，遵循[范围与模块完整性规则](CONVENTIONS.md#scope-and-module-completeness)。
+我们对 AI 辅助贡献与手写代码一视同仁。**你应该理解自己提交的内容**——改了什么、边界情况下表现如何、为什么适合这个代码库。如果你解释不清楚，这个 PR 就还没准备好接受评审。移植、迁移或遇到缺失依赖时，遵循[禁止替代或近似替代实现](CONVENTIONS.md#no-substitute-or-approximate-implementations)与[范围与模块完整性规则](CONVENTIONS.md#scope-and-module-completeness)。
 
 我们只合入与路线图一致的 PR。缺乏上下文背景的顺手重构很难被接受。
 
@@ -37,7 +37,7 @@ Kimi Code 对 CLI/TUI 行为、agent 工作流和公开 API 已有自己的主�
 
 ## 开发环境
 
-前置要求：Bun >= 1.4.5、Git。Bun 开发流程不再需要 Node.js——测试套件由 Bun 的原生 `bun test` 执行（`bun run test` 逐包跑完整套件，不需要 Node）。Nix 构建路径（`flake.nix`、`nix-build.yml`）仍要求 Node.js >= 24.15.0。
+前置要求：Bun >= 1.4.5、Git。Bun 开发流程不再需要 Node.js——测试套件由 Bun 的原生 `bun test` 执行（`bun run test` 逐包跑完整套件，不需要 Node）。Nix 构建路径（`flake.nix`、`nix-build.yml`）仍要求 Node.js >= 24.16.0。
 
 ```sh
 git clone https://github.com/7723qqq/kimi-code.git
@@ -56,9 +56,8 @@ bun install
 常用脚本：
 
 - `bun run dev:local` — 从全新 bundle 以开发模式运行 CLI（增量，约 2 秒）。加 `:watch`（`bun run dev:local:watch`）可在源码变化时自动重建并重跑。另外两条路径：`bun run dev:cli` 转到 `apps/kimi-code/scripts/dev.mjs`（先起本地插件市场服务，再运行 CLI），`start-native.bat` 走的就是这条；真正直接执行 `src/main.ts` 的是 `dev:cli-only`，它在 Bun 1.4.4 下可用 —— 该版本能解析各包依赖的 `#/*` 子路径导入；更早的 Bun 版本会在启动时报 `Cannot find module '#/kimi-harness'`。
-- `bun run test` — 运行测试（bun）
 - `bun run test` — 用 Bun 原生 `bun:test` 跑测试。**这是规范命令，也是 CI 使用的命令**（`.github/workflows/ci.yml`）。它会遍历每个包并在包内执行该包自己的池化 `bun test --parallel=N --timeout <n> --max-concurrency=1`；`--parallel` 隐含 `--isolate`，因此每个测试文件仍有独立的全局与模块注册表，各包 `bunfig.toml` 的 preload / ignore 仍然生效。`--isolate` 用于按文件复测：只跑某个包时，在该包内用 `bun test --isolate <路径>` 是范围最小的做法。
-- `bun run typecheck` — TypeScript 检查（注意：会先构建各包）。覆盖 `packages/*` 与 `kimi-code`、`kimi-inspect`、`vscode`、`vis/server`、`vis/web` 五个 app；**不覆盖** `docs/`（VitePress 内容）。
+- `bun run typecheck` — TypeScript 检查（注意：会先构建各包）。覆盖 `packages/*` 与 `desktop`、`kimi-code`、`vscode`、`vis/server`、`vis/web` 五个 app；**不覆盖** `docs/`（VitePress 内容）。
 - `bun run build:docs` — 构建用户文档。VitePress 遇到失效的内部链接会直接失败，因此改动 `docs/` 下任何内容后请运行它。
 - `bun run lint` — oxlint
 - `bun run lint:fix` — oxlint 自动修复
@@ -204,7 +203,7 @@ PR 标题由 `pr-title-checker` 工作流强制校验——不合规的标题会
 
 ### 本 fork 的发版流程
 
-每次向 `main` 推送都会运行 Release 工作流：安装依赖、构建全部 workspace 包，并构建内置目录。此前用于打开或更新 **「ci: release packages」** PR（分支 `changeset-release/main`）的 `changesets/action@v1` 步骤在本 fork 上**已被注释停用**，因此不会再打开该 PR，也不会向 npm 发布任何内容。
+Release 工作流仅绑定于 `release/*` 分支推送与手动触发，且每个 job 都限定在 MoonshotAI 仓库才会运行，因此在本 fork 上不会自动运行。在上游，它的 `version` job 通过 `changesets/action@v1` 步骤创建或更新 **「ci: release packages」** PR；本 fork 的工作流副本也将 `release` job 中的发布步骤**注释停用**，因此这里不会向 npm 发布任何内容。
 
 - changeset 仍然是 PR 的必备项：它是 changelog 的来源，将来需要独立发版时会重新启用该 action。
 - 有意发版前，用 `pre-changelog` 技能预览面向用户的 changelog，并从 `main` 清理掉累积的非用户向 changesets。

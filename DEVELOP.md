@@ -187,7 +187,6 @@ packages/
   klient/              — Client SDK (contract-driven facade over agent-core-v2)
   kosong/              — Frozen legacy LLM / provider kernel (published SDK + oauth only)
   migration-legacy/    — Data migration from kimi-cli (~/.kimi/) to kimi-code (~/.kimi-code/)
-  minidb/              — Embedded JSON document store (snapshot + WAL, full-text index)
   node-sdk/            — Public TypeScript SDK (@moonshot-ai/kimi-code-sdk)
   oauth/               — Kimi OAuth and managed auth utilities
   pi-tui/              — Terminal UI framework (upstream dependency, bun:test suite)
@@ -217,8 +216,6 @@ packages/
 **`kap-server`** — The Kimi Code local server. Backed by DI × Scope agent engine. Exposes sessions over REST + WebSocket (`/api/v1` + `/api/v1/ws`) and the `/api/v1/debug/*` debug surface. Bootstrapped from `src/start.ts`.
 
 **`transcript`** (v0.0.2) — Isomorphic transcript rendering data layer. Pure TypeScript (browser-safe). Agent-granular L1 store, idempotent L2 operations, granularity-gated L3 subscriptions (`off/turn/block/delta`), framework-free L4 view registry. Owns all transcript contract types in `src/contract/`.
-
-**`minidb`** (v0.2.0) — Pure-Node.js embedded key-value database. Combines Redis-style in-memory KV with SQLite-style WAL + snapshot persistence. Includes cluster support.
 
 **`node-sdk`** (v0.25.0) — Public SDK, and the one package whose `tsconfig.json` deliberately differs from what its compiler and bundler read. Its `#/*` subpath imports are resolved by Bun from `compilerOptions.paths` (Bun does not honour `package.json#imports` here), so the package tsconfig keeps them for the test run. A project-wide alias also captures the `#/*` specifiers inside the `agent-core-v2` sources this package pulls in, so both readers that see those sources use a view with an empty `paths`: `tsconfig.build.json` for `tsdown`, `tsconfig.typecheck.json` for `tsc`, and `tsconfig.dts.json` for the declaration build. Its engine dependencies are `devDependencies` because `tsdown` bundles them (`alwaysBundle: [/^@moonshot-ai\//]`), not because they are optional at runtime.
 
@@ -334,9 +331,11 @@ cd tools/review && zig build          # needs Zig 0.17 (the devShell provides it
 | `workflow-triggers` | A CI job the docs list that no pull request ever runs |
 | `dangling-refs` | A tool name in a `*TOOLS` list that no tool registers |
 | `scripts-wiring` | A package script nothing invokes |
+| `text-as-protocol` | String literals compared across a layer boundary (`===` / `!==`) against prose-shaped text rather than stable identifiers |
 | `bun-native` | A `node:` API call where Bun's own native API has the same semantics |
 | `node-launch` | A command, script, or launcher that starts Node by name |
 | `bun-gap` | A `node:` endpoint Bun does not implement, or implements wrongly |
+| `goal-judge-wiring` | Goal judge registration and its two completion-gate call sites (`UpdateGoal` and `goalService`) stay wired |
 
 Findings at `error` severity fail the run; `warn` and `info` do not. Eight
 baseline ledgers record findings someone has already looked at:
@@ -608,7 +607,7 @@ The macOS and Windows signing steps degrade safely when their secrets are unset:
 - **Six client packages split their files between the two runners.** `app-core`, `app-client`, `app-components`, `app-composer`, `app-ui` and `app-markdown` delegate to `scripts/run-split-suite.mjs` instead: every file that calls `vi.resetModules()`, plus whatever the package lists under `kimi.vitestSuites` in its `package.json`, goes to Vitest with `kimi.vitestEnvironment` as its environment; the rest run on `bun:test` with the compatibility preload, one process per file so a partial `vi.mock()` cannot leak into the next file. Both legs bound a test with `DEFAULT_TEST_TIMEOUT_MS` (30s) from `scripts/lib/test-timeout-guard.mjs` — the same default the package runner documents — and `--timeout=MS` overrides it on both legs. A timeout marker aborts the leg with exit 125 on the spot; the split runner does not retry, because at 30s a legitimate test has headroom and a second attempt could only mask a real failure.
 - **Isolation.** In the pooled default Bun's `--parallel` implies `--isolate`, so each test file still gets a fresh global and module registry; the worker process and its module cache are what is reused across files. In the per-file path every file gets its own process.
 - Each package's `bunfig.toml` still supplies `[test] preload`, which Bun honours for every file the wrapper spawns.
-- **`--timeout` is the only knob that reaches hooks.** Bun's `bunfig.toml` `[test] timeout` applies to test bodies only; a `beforeEach` that builds a real `git` fixture still dies at the built-in 5s. The wrapper therefore always passes a CLI `--timeout`, defaulting to 30s, lowered to 1s by `kap-server`, `node-sdk` and `remote-control` and to 5s by `minidb` and `product`, via `--test-timeout`. `node-sdk` also runs one process per file (`--per-file`): a pooled worker could still be compacting a previous file's session when the next file reloaded one. On a Windows host the first external spawn in a process also costs a one-off ~3s, which lands inside whichever hook spawns first.
+- **`--timeout` is the only knob that reaches hooks.** Bun's `bunfig.toml` `[test] timeout` applies to test bodies only; a `beforeEach` that builds a real `git` fixture still dies at the built-in 5s. The wrapper therefore always passes a CLI `--timeout`, defaulting to 30s, lowered to 1s by `kap-server`, `node-sdk` and `remote-control` and to 5s by `product`, via `--test-timeout`. `node-sdk` also runs one process per file (`--per-file`): a pooled worker could still be compacting a previous file's session when the next file reloaded one. On a Windows host the first external spawn in a process also costs a one-off ~3s, which lands inside whichever hook spawns first.
 - **Platform gates are runtime probes, not platform branches.** A case that needs a capability the host may lack probes it and skips visibly instead of failing, so the case still runs on a host that has it: `test/_support/symlinkSupport.ts` and `test/helpers/symlinks.ts` probe symlink creation (`EPERM` on Windows without Developer Mode) and feed the `it.skipIf(!SYMLINKS)` sites. A handful of cases gate on `process.platform` directly because they assert platform-specific behavior rather than probe a capability — POSIX directory modes (`task/persist.test.ts`), worktree/rebase failure modes (`features/tower/store.test.ts`), and the Windows-only `HostProcessService` suite, which skips everywhere else.
 - **Coverage**: `bun test --coverage` (lcov reporter), per package.
 
@@ -641,7 +640,6 @@ bun run test                  # All selected suites, one project at a time
 bun run test:scripts          # Repository scripts and prompt optimizer only
 bun run test:watch            # Every selected project's watcher, concurrently
 bun run test:coverage         # With an lcov coverage report per package
-bun run test:minidb           # minidb only — see below
 bun run test:heavy            # Includes the heavy/e2e sets (KIMI_TEST_HEAVY=1, KIMI_E2E=1)
 bun run test:timings          # Same run, and append every file's duration to test-timings.jsonl
 ```
@@ -658,10 +656,6 @@ records and drops the oldest, which is roughly a hundred full runs — enough hi
 before/after without letting the file grow without bound. The same
 `--timings=<path>` option works on a single package
 (`bun run test --package=<name> --timings=...`) when only one suite needs a before/after.
-
-`minidb`'s `bunfig.toml` ignores `test/e2e/**`, `test/cluster/**` and `test/bench-json.test.ts` for
-speed; `bun run test:heavy` — or `bun test --isolate --path-ignore-patterns='**/node_modules/**'`
-inside the package — runs them.
 
 `agent-core-v2` ignores its real-I/O suites the same way: the four tower suites
 (`test/features/tower/store.test.ts`, `towerService.test.ts`,

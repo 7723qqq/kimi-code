@@ -60,18 +60,6 @@ const MODULES = [
     tImportName: 't',
   },
   {
-    name: 'kimi-inspect',
-    srcDir: 'apps/kimi-inspect/src',
-    localeDir: 'apps/kimi-inspect/src/i18n/locales',
-    localeEn: 'apps/kimi-inspect/src/i18n/locales/en.ts',
-    localeZh: 'apps/kimi-inspect/src/i18n/locales/zh.ts',
-    tPattern: /\bt\(['"]/,
-    importPattern: /from\s+['"].*i18n['"]/,
-    skipDirs: ['i18n'],
-    fileTypes: ['.ts', '.tsx'],
-    tImportName: 't',
-  },
-  {
     name: 'vis-web',
     srcDir: 'apps/vis/web/src',
     localeDir: 'apps/vis/web/src/i18n/locales',

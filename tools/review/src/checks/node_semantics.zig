@@ -157,7 +157,6 @@ const NON_BUN_PATHS = [_][]const u8{
     "packages/product/src/shared/node",
     "packages/testkit/src/fixtures",
     "apps/vscode",
-    "apps/kimi-inspect",
     "apps/vis/web",
     "apps/desktop/src/main",
     "apps/desktop/src/preload",

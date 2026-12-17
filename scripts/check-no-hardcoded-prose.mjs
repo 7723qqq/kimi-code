@@ -40,7 +40,6 @@ const ROOTS = [
   // once left `utils/`, `native/`, `migration/` and the root entry files
   // unscanned, so copy there passed every gate.
   'apps/kimi-code/src',
-  'apps/kimi-inspect/src',
   'apps/vscode/src',
   'apps/vscode/webview-ui/src',
   'apps/vis/web/src',
@@ -329,7 +328,6 @@ const PROTOCOL_LITERAL_FILES = new Set([
   'apps/kimi-code/src/utils/git/git-status.ts',
   'apps/kimi-code/src/constant/app.ts',
   'apps/kimi-code/src/tui/components/messages/tool-renderers/protocol-anchors.ts',
-  'apps/kimi-inspect/src/channel/channels.ts',
 ]);
 
 function collectCounts() {
