@@ -54,7 +54,7 @@ async function runImport(sessionIds?: string[]): Promise<void> {
   importing.value = true;
   errorText.value = null;
   try {
-    const res = await getKimiWebApi().importSessions(
+    const res = await getKimiWebApi().importExternalSessions(
       sessionIds ? { sessionIds } : undefined,
     );
     report.value = res;

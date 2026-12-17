@@ -1622,7 +1622,7 @@ export interface KimiWebApi {
   archiveSessions(ids: string[]): Promise<BatchSessionResponse>;
   restoreSessions(ids: string[]): Promise<BatchSessionResponse>;
   listImportableSessions(options: ListImportableSessionsOptions): Promise<AppImportableSessionsPage>;
-  importCliSessions(ids: string[], target: AppVisibilityClientKind): Promise<BatchSessionResponse>;
+  importSessions(ids: string[], target: AppVisibilityClientKind): Promise<BatchSessionResponse>;
   getAgentTurns(
     sessionId: string,
     agentId: string,
@@ -1863,7 +1863,7 @@ export interface KimiWebApi {
     input: { pluginId: string; commandName: string; args?: string },
   ): Promise<{ activated: true }>;
   listImportCandidates(): Promise<AppImportCandidatesResult>;
-  importSessions(input?: { sessionIds?: string[]; days?: number }): Promise<AppImportSessionsReport>;
+  importExternalSessions(input?: { sessionIds?: string[]; days?: number }): Promise<AppImportSessionsReport>;
   addWorkspaceDir(
     workspaceId: string,
     input: { path: string; persist?: boolean },

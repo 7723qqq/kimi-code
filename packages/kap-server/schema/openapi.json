@@ -2715,7 +2715,7 @@
           },
           "details": {
             "items": {
-              "$ref": "#/components/schemas/PostSessionsImportResponseOkFailedItem"
+              "$ref": "#/components/schemas/PostSessionsImportExternalResponseOkFailedItem"
             },
             "nullable": true,
             "type": "array"
@@ -8767,7 +8767,23 @@
         ],
         "type": "string"
       },
-      "PostSessionsImportCliResponse": {
+      "PostSessionsImportExternalResponseOkFailedItem": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "message"
+        ],
+        "type": "object"
+      },
+      "PostSessionsImportResponse": {
         "oneOf": [
           {
             "additionalProperties": false,
@@ -8856,22 +8872,6 @@
             "$ref": "#/components/schemas/ErrorValidationFailedWithDetails"
           }
         ]
-      },
-      "PostSessionsImportResponseOkFailedItem": {
-        "additionalProperties": false,
-        "properties": {
-          "message": {
-            "type": "string"
-          },
-          "path": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "path",
-          "message"
-        ],
-        "type": "object"
       },
       "PostSessionsOperationsUndoResponse": {
         "oneOf": [
@@ -30129,7 +30129,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PostSessionsImportCliResponse"
+                  "$ref": "#/components/schemas/PostSessionsImportResponse"
                 }
               }
             },
@@ -30143,7 +30143,7 @@
     },
     "/api/v1/sessions:import": {
       "post": {
-        "description": "Import selected external sessions into Kimi Code",
+        "description": "Batch-import sessions into the target client by adding it to their visibility and to their project visibility, without materializing cold sessions. Sessions already visible to the target succeed unchanged.",
         "operationId": "importSessions",
         "requestBody": {
           "content": {
@@ -30151,19 +30151,28 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
-                  "days": {
-                    "maximum": 365,
-                    "minimum": 1,
-                    "type": "integer"
-                  },
-                  "session_ids": {
+                  "ids": {
                     "items": {
                       "minLength": 1,
                       "type": "string"
                     },
+                    "minItems": 1,
                     "type": "array"
+                  },
+                  "target": {
+                    "enum": [
+                      "desktop",
+                      "cli",
+                      "vscode",
+                      "acp"
+                    ],
+                    "type": "string"
                   }
                 },
+                "required": [
+                  "ids",
+                  "target"
+                ],
                 "type": "object"
               }
             }
@@ -30175,88 +30184,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "oneOf": [
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "enum": [
-                            0
-                          ],
-                          "type": "number"
-                        },
-                        "data": {
-                          "additionalProperties": false,
-                          "properties": {
-                            "already_imported": {
-                              "maximum": 9007199254740991,
-                              "minimum": 0,
-                              "type": "integer"
-                            },
-                            "empty": {
-                              "maximum": 9007199254740991,
-                              "minimum": 0,
-                              "type": "integer"
-                            },
-                            "failed": {
-                              "items": {
-                                "$ref": "#/components/schemas/PostSessionsImportResponseOkFailedItem"
-                              },
-                              "type": "array"
-                            },
-                            "imported": {
-                              "items": {
-                                "type": "string"
-                              },
-                              "type": "array"
-                            },
-                            "in_use": {
-                              "maximum": 9007199254740991,
-                              "minimum": 0,
-                              "type": "integer"
-                            },
-                            "missing_folder": {
-                              "maximum": 9007199254740991,
-                              "minimum": 0,
-                              "type": "integer"
-                            },
-                            "unsupported": {
-                              "maximum": 9007199254740991,
-                              "minimum": 0,
-                              "type": "integer"
-                            }
-                          },
-                          "required": [
-                            "imported",
-                            "already_imported",
-                            "missing_folder",
-                            "in_use",
-                            "empty",
-                            "unsupported",
-                            "failed"
-                          ],
-                          "type": "object"
-                        },
-                        "details": {},
-                        "msg": {
-                          "type": "string"
-                        },
-                        "request_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "msg",
-                        "data",
-                        "request_id"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "$ref": "#/components/schemas/ErrorValidationFailedWithDetails"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/PostSessionsImportResponse"
                 }
               }
             },
@@ -30377,38 +30305,29 @@
         ]
       }
     },
-    "/api/v1/sessions:import-cli": {
+    "/api/v1/sessions:import-external": {
       "post": {
-        "description": "Batch-import sessions into the target client by adding it to their visibility and to their project visibility, without materializing cold sessions. Sessions already visible to the target succeed unchanged.",
-        "operationId": "importCliSessions",
+        "description": "Import selected external sessions into Kimi Code",
+        "operationId": "importExternalSessions",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
                 "additionalProperties": false,
                 "properties": {
-                  "ids": {
+                  "days": {
+                    "maximum": 365,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "session_ids": {
                     "items": {
                       "minLength": 1,
                       "type": "string"
                     },
-                    "minItems": 1,
                     "type": "array"
-                  },
-                  "target": {
-                    "enum": [
-                      "desktop",
-                      "cli",
-                      "vscode",
-                      "acp"
-                    ],
-                    "type": "string"
                   }
                 },
-                "required": [
-                  "ids",
-                  "target"
-                ],
                 "type": "object"
               }
             }
@@ -30420,7 +30339,88 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PostSessionsImportCliResponse"
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "already_imported": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "empty": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "failed": {
+                              "items": {
+                                "$ref": "#/components/schemas/PostSessionsImportExternalResponseOkFailedItem"
+                              },
+                              "type": "array"
+                            },
+                            "imported": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "in_use": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "missing_folder": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "unsupported": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "imported",
+                            "already_imported",
+                            "missing_folder",
+                            "in_use",
+                            "empty",
+                            "unsupported",
+                            "failed"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailedWithDetails"
+                    }
+                  ]
                 }
               }
             },
@@ -30665,7 +30665,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PostSessionsImportCliResponse"
+                  "$ref": "#/components/schemas/PostSessionsImportResponse"
                 }
               }
             },

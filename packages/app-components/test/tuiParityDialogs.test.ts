@@ -34,7 +34,7 @@ const apiMocks = vi.hoisted(() => ({
   createCronTask: vi.fn<(sid: string, input: { cron: string; prompt: string; recurring?: boolean }) => Promise<AppCronTask>>(),
   deleteCronTask: vi.fn<(sid: string, id: string) => Promise<{ deleted: boolean }>>(),
   listImportCandidates: vi.fn<() => Promise<AppImportCandidatesResult>>(),
-  importSessions: vi.fn<(input?: { sessionIds?: string[] }) => Promise<AppImportSessionsReport>>(),
+  importExternalSessions: vi.fn<(input?: { sessionIds?: string[] }) => Promise<AppImportSessionsReport>>(),
   getUsage: vi.fn<() => Promise<ManagedQuotaResult>>(),
   getSession: vi.fn<(sid: string) => Promise<AppSession>>(),
   getSessionHelloWorld: vi.fn<(sid: string) => Promise<AppHelloWorldStatus>>(),
@@ -54,7 +54,7 @@ vi.mock('@moonshot-ai/app-client/client', () => ({
     createCronTask: apiMocks.createCronTask,
     deleteCronTask: apiMocks.deleteCronTask,
     listImportCandidates: apiMocks.listImportCandidates,
-    importSessions: apiMocks.importSessions,
+    importExternalSessions: apiMocks.importExternalSessions,
     getSession: apiMocks.getSession,
     getSessionHelloWorld: apiMocks.getSessionHelloWorld,
     advanceSessionHelloWorld: apiMocks.advanceSessionHelloWorld,
@@ -221,7 +221,7 @@ describe('ImportSessionsDialog', () => {
         missingFolder: 0,
       })
       .mockRejectedValueOnce(new Error('rescan failed'));
-    apiMocks.importSessions.mockResolvedValue({
+    apiMocks.importExternalSessions.mockResolvedValue({
       imported: ['ses_abc'],
       alreadyImported: 0,
       missingFolder: 0,
@@ -244,7 +244,7 @@ describe('ImportSessionsDialog', () => {
     importBtn?.click();
     await flushUi();
 
-    expect(apiMocks.importSessions).toHaveBeenCalledWith({ sessionIds: ['ses_abc'] });
+    expect(apiMocks.importExternalSessions).toHaveBeenCalledWith({ sessionIds: ['ses_abc'] });
     expect(onImported).toHaveBeenCalledTimes(1);
     expect(document.body.textContent).toContain('rescan failed');
   });

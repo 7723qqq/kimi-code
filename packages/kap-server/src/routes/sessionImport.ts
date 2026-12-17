@@ -31,8 +31,8 @@ import { detailsSchema } from '../protocol/common';
 import { ErrorCode } from '../protocol/error-codes';
 import {
   listImportCandidatesResponseSchema,
-  runImportSessionsRequestSchema,
-  runImportSessionsResponseSchema,
+  runImportExternalSessionsRequestSchema,
+  runImportExternalSessionsResponseSchema,
 } from '../protocol/rest-session';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -106,15 +106,15 @@ export function registerSessionImportRoutes(app: SessionImportRouteHost, core: S
   const importRoute = defineRoute(
     {
       method: 'POST',
-      path: '/sessions::import',
-      body: runImportSessionsRequestSchema,
-      success: { data: runImportSessionsResponseSchema },
+      path: '/sessions::import-external',
+      body: runImportExternalSessionsRequestSchema,
+      success: { data: runImportExternalSessionsResponseSchema },
       errors: {
         [ErrorCode.VALIDATION_FAILED]: { detailsSchema },
       },
       description: 'Import selected external sessions into Kimi Code',
       tags: ['sessions'],
-      operationId: 'importSessions',
+      operationId: 'importExternalSessions',
     },
     async (req, reply) => {
       const scan = await scanCandidates(core, req.body.days ?? DEFAULT_SCAN_DAYS);

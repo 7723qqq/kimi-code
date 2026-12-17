@@ -936,8 +936,8 @@ export class DaemonKimiWebApi implements KimiWebApi {
     };
   }
 
-  importCliSessions(ids: string[], target: AppVisibilityClientKind): Promise<BatchSessionResponse> {
-    return this.http.post<WireBatchSessionResponse>('/sessions:import-cli', { ids, target });
+  importSessions(ids: string[], target: AppVisibilityClientKind): Promise<BatchSessionResponse> {
+    return this.http.post<WireBatchSessionResponse>('/sessions:import', { ids, target });
   }
 
   async createFeedback(input: CreateFeedbackInput): Promise<{ feedback_id: number }> {
@@ -2628,7 +2628,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
     };
   }
 
-  async importSessions(input?: {
+  async importExternalSessions(input?: {
     sessionIds?: string[];
     days?: number;
   }): Promise<AppImportSessionsReport> {
@@ -2643,7 +2643,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
       empty: number;
       unsupported: number;
       failed: Array<{ path: string; message: string }>;
-    }>('/sessions:import', body);
+    }>('/sessions:import-external', body);
     return {
       imported: data.imported,
       alreadyImported: data.already_imported,

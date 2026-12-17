@@ -752,7 +752,7 @@ export function registerSessionListAndBatchRoutes(
   const importRoute = defineRoute(
     {
       method: 'POST',
-      path: '/sessions::import-cli',
+      path: '/sessions::import',
       body: importSessionsRequestSchema,
       success: { data: batchSessionsResponseSchema },
       errors: {
@@ -761,7 +761,7 @@ export function registerSessionListAndBatchRoutes(
       description:
         'Batch-import sessions into the target client by adding it to their visibility and to their project visibility, without materializing cold sessions. Sessions already visible to the target succeed unchanged.',
       tags: ['sessions'],
-      operationId: 'importCliSessions',
+      operationId: 'importSessions',
     },
     async (req, reply) => {
       const ids = [...new Set(req.body.ids)];

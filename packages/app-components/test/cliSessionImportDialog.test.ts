@@ -179,7 +179,7 @@ describe('CliSessionImportDialog', () => {
     });
     const api = {
       listImportableSessions,
-      importCliSessions: importSessions,
+      importSessions,
       listSessions,
       listWorkspaces: () => Promise.resolve([]),
       getWorkspaceTrust: () => Promise.resolve({ trusted: true }),

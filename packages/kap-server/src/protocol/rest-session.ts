@@ -839,14 +839,14 @@ export const listImportCandidatesResponseSchema = z.object({
 });
 export type ListImportCandidatesResponse = z.infer<typeof listImportCandidatesResponseSchema>;
 
-export const runImportSessionsRequestSchema = z
+export const runImportExternalSessionsRequestSchema = z
   .object({
     session_ids: z.array(z.string().min(1)).optional(),
     days: z.number().int().min(1).max(365).optional(),
   })
   .strict();
 
-export const runImportSessionsResponseSchema = z.object({
+export const runImportExternalSessionsResponseSchema = z.object({
   imported: z.array(z.string()),
   already_imported: z.number().int().nonnegative(),
   missing_folder: z.number().int().nonnegative(),
@@ -855,7 +855,9 @@ export const runImportSessionsResponseSchema = z.object({
   unsupported: z.number().int().nonnegative(),
   failed: z.array(z.object({ path: z.string(), message: z.string() })),
 });
-export type RunImportSessionsResponse = z.infer<typeof runImportSessionsResponseSchema>;
+export type RunImportExternalSessionsResponse = z.infer<
+  typeof runImportExternalSessionsResponseSchema
+>;
 
 function fitsUtf8ByteLimit(value: string, limit: number): boolean {
   let bytes = 0;

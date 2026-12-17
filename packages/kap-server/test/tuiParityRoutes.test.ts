@@ -118,6 +118,24 @@ describe('kap-server TUI parity routes', () => {
     expect(typeof res.data.already_imported).toBe('number');
   });
 
+  it('imports external sessions via POST /api/v1/sessions:import-external', async () => {
+    const res = await requestJson<{
+      imported: string[];
+      already_imported: number;
+      missing_folder: number;
+      in_use: number;
+      empty: number;
+      unsupported: number;
+      failed: unknown[];
+    }>('/api/v1/sessions:import-external', {
+      method: 'POST',
+      body: JSON.stringify({ session_ids: [] }),
+    });
+    expect(res.code).toBe(0);
+    expect(Array.isArray(res.data.imported)).toBe(true);
+    expect(Array.isArray(res.data.failed)).toBe(true);
+  });
+
   it('toggles spec_mode and reads GET /api/v1/sessions/:id/spec', async () => {
     const sessionId = await createSession();
     const initial = await requestJson<{ active: boolean; spec: unknown; run: unknown }>(
@@ -324,7 +342,7 @@ describe('session import budget fallback', () => {
     );
 
     const sent: unknown[] = [];
-    await requiredHandler(handlers, 'POST /sessions::import')(
+    await requiredHandler(handlers, 'POST /sessions::import-external')(
       { id: 'req-import-1', body: { session_ids: [] } },
       { send: (payload: unknown) => sent.push(payload) },
     );

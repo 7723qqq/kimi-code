@@ -7,7 +7,7 @@ import ImportSessionsDialog from '../src/dialogs/ImportSessionsDialog.vue';
 
 const fakes = vi.hoisted(() => ({
   listImportCandidates: vi.fn<() => Promise<AppImportCandidatesResult>>(),
-  importSessions: vi.fn<
+  importExternalSessions: vi.fn<
     (input?: { sessionIds?: string[]; days?: number }) => Promise<AppImportSessionsReport>
   >(),
 }));
@@ -15,7 +15,7 @@ const fakes = vi.hoisted(() => ({
 vi.mock('@moonshot-ai/app-client/client', () => ({
   getKimiWebApi: () => ({
     listImportCandidates: fakes.listImportCandidates,
-    importSessions: fakes.importSessions,
+    importExternalSessions: fakes.importExternalSessions,
   }),
 }));
 
@@ -59,7 +59,7 @@ beforeEach(() => {
   host = document.createElement('div');
   document.body.append(host);
   fakes.listImportCandidates.mockReset();
-  fakes.importSessions.mockReset().mockResolvedValue(report);
+  fakes.importExternalSessions.mockReset().mockResolvedValue(report);
 });
 
 afterEach(() => {
@@ -102,9 +102,9 @@ describe('ImportSessionsDialog candidate refresh after an import', () => {
 
     document.querySelector<HTMLButtonElement>('.ui-button--primary')!.click();
     await vi.waitFor(() => {
-      expect(fakes.importSessions).toHaveBeenCalledTimes(1);
+      expect(fakes.importExternalSessions).toHaveBeenCalledTimes(1);
     });
-    expect(fakes.importSessions).toHaveBeenCalledWith({ sessionIds: ['ses_1', 'ses_2'] });
+    expect(fakes.importExternalSessions).toHaveBeenCalledWith({ sessionIds: ['ses_1', 'ses_2'] });
     await settled();
     await settled();
 

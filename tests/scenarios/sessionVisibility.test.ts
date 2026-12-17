@@ -329,7 +329,7 @@ describe('session visibility matrix over KAP', () => {
         expect(await errorCodeOf(await desktop.client.rest.raw('/api/v1/sessions:importable?target=desktop&client_kinds=vscode'))).toBe(40001);
         expect(
           await errorCodeOf(
-            await desktop.client.rest.raw('/api/v1/sessions:import-cli', { method: 'POST', body: { ids: [cliA!.id] } }),
+            await desktop.client.rest.raw('/api/v1/sessions:import', { method: 'POST', body: { ids: [cliA!.id] } }),
           ),
         ).toBe(40001);
 
@@ -340,7 +340,7 @@ describe('session visibility matrix over KAP', () => {
           succeeded: number;
           failed: number;
           results: { id: string; ok: boolean; error?: { code: number } }[];
-        }>('/api/v1/sessions:import-cli', { ids: [cliA!.id, 'missing-session'], target: 'desktop' });
+        }>('/api/v1/sessions:import', { ids: [cliA!.id, 'missing-session'], target: 'desktop' });
         expect(imported.succeeded).toBe(1);
         expect(imported.failed).toBe(1);
         expect(imported.results).toMatchObject([
@@ -372,7 +372,7 @@ describe('session visibility matrix over KAP', () => {
         expect(forDesktop.groups.flatMap((group) => group.items.map((item) => item.id))).toEqual([cliB!.id]);
         expect(await listImportable(cliWeb.client, { target: 'cli' })).toEqual({ total: 0, groups: [] });
 
-        const intoCli = await cliWeb.client.rest.post<{ succeeded: number; failed: number }>('/api/v1/sessions:import-cli', {
+        const intoCli = await cliWeb.client.rest.post<{ succeeded: number; failed: number }>('/api/v1/sessions:import', {
           ids: [cliB!.id],
           target: 'cli',
         });

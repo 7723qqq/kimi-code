@@ -157,7 +157,7 @@ export const useCliSessionImportStore = defineStore('kimi.cliSessionImport', () 
     }
     importing.value = true;
     try {
-      const result = await getKimiWebApi().importCliSessions(ids, IMPORT_TARGET);
+      const result = await getKimiWebApi().importSessions(ids, IMPORT_TARGET);
       const succeededIds = new Set(
         result.results.filter((item) => item.ok).map((item) => item.id),
       );
