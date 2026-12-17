@@ -2,7 +2,7 @@ import {
   DRAFT_REVIEW_AGENT_HELPER,
   isSubagentCancellationMessage,
   PROMPT_OPTIMIZER_AGENT_HELPER,
-} from '@moonshot-ai/kimi-code-sdk';
+} from '@moonshot-ai/kimi-code-sdk/lite';
 import type { BackgroundTaskInfo, Event } from '@moonshot-ai/kimi-code-sdk';
 import type { Component } from '@moonshot-ai/pi-tui';
 

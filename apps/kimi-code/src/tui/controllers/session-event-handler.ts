@@ -10,7 +10,7 @@ import {
   BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
   isBusinessMembershipRevokedCode,
   log,
-} from '@moonshot-ai/kimi-code-sdk';
+} from '@moonshot-ai/kimi-code-sdk/lite';
 import type { Component, Focusable } from '@moonshot-ai/pi-tui';
 
 import { revokeCliBusinessMembership } from '../utils/business-membership';

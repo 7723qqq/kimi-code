@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { configureDiagnosticLogging, flushDiagnosticLogs } from '@moonshot-ai/kimi-code-sdk';
+import { configureDiagnosticLogging, flushDiagnosticLogs } from '@moonshot-ai/kimi-code-sdk/lite';
 import { ProcessTerminal, Text, TuiAltScreen, TuiMainScreen } from '@moonshot-ai/pi-tui';
 
 import { t } from '#/i18n';

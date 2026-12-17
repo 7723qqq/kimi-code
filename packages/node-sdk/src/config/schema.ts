@@ -3,10 +3,10 @@ import { PermissionConfigSchema } from '@moonshot-ai/agent-core-v2/agent/permiss
 import { HookDefSchema } from '@moonshot-ai/agent-core-v2/features/externalHooks/hookConfig';
 import { ProtocolSchema } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/protocol/protocol';
 import {
-  EnvironmentsSectionSchema,
   ExperimentalBucketSchema as CoreExperimentalBucketSchema,
   ExperimentalConfigSchema as CoreExperimentalConfigSchema,
-} from '@moonshot-ai/agent-core-v2';
+} from '@moonshot-ai/agent-core-v2/app/flag/experimentalConfig';
+import { EnvironmentsSectionSchema } from '@moonshot-ai/agent-core-v2/remote/declaration/remoteEnvironmentDeclaration';
 /**
  * Localized port of the v1 config document schema
  * (`agent-core/src/config/schema.ts`) — the `KimiConfig` TOML document shape

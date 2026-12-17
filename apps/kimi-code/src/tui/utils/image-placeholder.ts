@@ -66,7 +66,7 @@ import {
   buildMediaPathTag,
   IMAGE_COMPRESSION_CAPTION_OPENING,
   sessionMediaOriginalsDir,
-} from '@moonshot-ai/kimi-code-sdk';
+} from '@moonshot-ai/kimi-code-sdk/lite';
 
 import { t } from '#/i18n';
 import { documentMimeFromPath, parseImageMeta } from '#/utils/image/image-mime';

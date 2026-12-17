@@ -11,7 +11,7 @@ import {
   type PermissionMode,
   type SessionStatus,
   type ThinkingEffort,
-} from '@moonshot-ai/kimi-code-sdk';
+} from '@moonshot-ai/kimi-code-sdk/lite';
 import { visibleWidth } from '@moonshot-ai/pi-tui';
 
 import { PRODUCT_NAME } from '#/constant/app';

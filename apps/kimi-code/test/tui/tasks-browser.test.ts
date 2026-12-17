@@ -1,6 +1,6 @@
 import { describe, expect, it, mock } from 'bun:test';
 
-import { type BackgroundTaskInfo } from '@moonshot-ai/kimi-code-sdk';
+import type { BackgroundTaskInfo } from '@moonshot-ai/kimi-code-sdk';
 
 import { mouse, pastSettlingWindow } from '#test/helpers/mouse';
 import { t } from '#/i18n';

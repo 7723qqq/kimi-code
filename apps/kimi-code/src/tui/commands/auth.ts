@@ -13,7 +13,7 @@ import {
   type ManagedKimiConfigShape,
   type OpenPlatformDefinition,
 } from '@moonshot-ai/kimi-code-oauth';
-import { log, type ManagedAccountProfile } from '@moonshot-ai/kimi-code-sdk';
+import { log, type ManagedAccountProfile } from '@moonshot-ai/kimi-code-sdk/lite';
 
 import { t } from '#/i18n';
 import { KIMI_CODE_GLOBAL_PLATFORM_VALUE, refreshKimiRegion } from '#/utils/region';

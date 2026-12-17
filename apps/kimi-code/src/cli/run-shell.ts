@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { homedir } from 'node:os';
 
-import { flushDiagnosticLogsSync, log, type KimiHarness } from '@moonshot-ai/kimi-code-sdk';
+import { flushDiagnosticLogsSync, log, type KimiHarness } from '@moonshot-ai/kimi-code-sdk/lite';
 import {
   setCrashPhase,
   shutdownTelemetry,

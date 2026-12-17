@@ -1,6 +1,6 @@
 import { describe, expect, it, mock } from 'bun:test';
 
-import { type Event } from '@moonshot-ai/kimi-code-sdk';
+import type { Event } from '@moonshot-ai/kimi-code-sdk';
 
 import { AssistantMessageComponent } from '#/tui/components/messages/assistant-message';
 import { StepSummaryComponent } from '#/tui/components/messages/step-summary';

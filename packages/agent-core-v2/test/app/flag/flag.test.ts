@@ -8,14 +8,14 @@ import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigRegistry, IConfigService } from '#/app/config/config';
 import { ConfigRegistry, ConfigService } from '#/app/config/configService';
 import {
-  EXPERIMENTAL_SECTION,
   experimentalFromToml,
   experimentalToToml,
-  IFlagService,
-} from '#/app/flag/flag';
+  MASTER_ENV,
+} from '#/app/flag/experimentalConfig';
+import { EXPERIMENTAL_SECTION, IFlagService } from '#/app/flag/flag';
 import { IFlagRegistry, type FlagDefinitionInput } from '#/app/flag/flagRegistry';
 import { FlagRegistryService } from '#/app/flag/flagRegistryService';
-import { FlagService, MASTER_ENV } from '#/app/flag/flagService';
+import { FlagService } from '#/app/flag/flagService';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { TomlAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';
 import { IAtomicTomlDocumentStore } from '#/persistence/interface/atomicDocumentStore';

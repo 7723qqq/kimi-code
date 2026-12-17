@@ -6,7 +6,7 @@ import {
   APIStatusError,
   APITimeoutError,
   ChatProviderError,
-} from '@moonshot-ai/agent-core-v2';
+} from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/errors';
 
 import { log } from '#/logging/logger';
 

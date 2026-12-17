@@ -1,5 +1,5 @@
 import type { ContextMessage } from '@moonshot-ai/kimi-code-sdk';
-import { isKimiError } from '@moonshot-ai/kimi-code-sdk';
+import { isKimiError } from '@moonshot-ai/kimi-code-sdk/lite';
 import type { Component } from '@moonshot-ai/pi-tui';
 
 import { t } from '#/i18n';

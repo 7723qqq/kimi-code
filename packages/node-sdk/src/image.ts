@@ -2,7 +2,7 @@ import type { ITelemetryService } from '@moonshot-ai/agent-core-v2';
 import {
   compressBase64ForModel as v2CompressBase64ForModel,
   compressImageForModel as v2CompressImageForModel,
-} from '@moonshot-ai/agent-core-v2';
+} from '@moonshot-ai/agent-core-v2/agent/media/image-compress';
 import type {
   CompressBase64Result,
   CompressImageResult,

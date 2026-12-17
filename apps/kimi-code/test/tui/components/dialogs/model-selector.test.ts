@@ -1,6 +1,6 @@
 import { describe, expect, it, mock } from 'bun:test';
 
-import { type ModelAlias } from '@moonshot-ai/kimi-code-sdk';
+import type { ModelAlias } from '@moonshot-ai/kimi-code-sdk';
 import { visibleWidth } from '@moonshot-ai/pi-tui';
 
 import { ModelSelectorComponent, effortLabel, segmentsFor } from '#/tui/components/dialogs/model-selector';

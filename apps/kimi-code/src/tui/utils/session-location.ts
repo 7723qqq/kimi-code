@@ -3,7 +3,7 @@ import {
   type KimiHarness,
   type SessionSummary,
   type WorkLocation,
-} from '@moonshot-ai/kimi-code-sdk';
+} from '@moonshot-ai/kimi-code-sdk/lite';
 
 import { t } from '#/i18n';
 import { abbreviateHome } from '#/utils/paths';

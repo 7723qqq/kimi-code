@@ -1,4 +1,4 @@
-import { isDaemonFileUrl } from '@moonshot-ai/kimi-code-sdk';
+import { isDaemonFileUrl } from '@moonshot-ai/kimi-code-sdk/lite';
 import { hyperlink } from '@moonshot-ai/pi-tui';
 
 export type MediaUrlKind = 'audio' | 'image' | 'video' | 'document';

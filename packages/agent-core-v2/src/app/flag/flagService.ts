@@ -11,10 +11,9 @@ import {
 import { IConfigService } from '#/app/config/config';
 import { LifecycleScope } from '#/app/scopes';
 
+import { BETA_MASTER_CONFIG_KEY, type ExperimentalConfig, MASTER_ENV } from './experimentalConfig';
 import {
-  BETA_MASTER_CONFIG_KEY,
   type BetaMasterSwitchState,
-  type ExperimentalConfig,
   type ExperimentalFeatureState,
   type ExperimentalFlagConfig,
   type ExperimentalFlagMap,
@@ -30,8 +29,6 @@ import {
   type FlagId,
   IFlagRegistry,
 } from './flagRegistry';
-
-export const MASTER_ENV = 'KIMI_CODE_EXPERIMENTAL_FLAG';
 
 export class FlagService extends Disposable implements IFlagService {
   declare readonly _serviceBrand: undefined;

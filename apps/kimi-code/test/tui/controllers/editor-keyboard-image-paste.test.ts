@@ -17,7 +17,7 @@ import { mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { IMAGE_BYTE_BUDGET, type ImageLimitsReader, type KimiHarness } from '@moonshot-ai/kimi-code-sdk';
+import { IMAGE_BYTE_BUDGET, type ImageLimitsReader, type KimiHarness } from '@moonshot-ai/kimi-code-sdk/lite';
 import { Jimp } from 'jimp';
 
 import {

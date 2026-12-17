@@ -14,7 +14,7 @@ import {
   normalizeThinkingTags,
   SKILL_ACTIVATION_PART_SOURCE,
   USER_PROMPT_SUBMIT_HOOK_SOURCE,
-} from '@moonshot-ai/kimi-code-sdk';
+} from '@moonshot-ai/kimi-code-sdk/lite';
 
 import type {
   AppState,

@@ -11,7 +11,7 @@
 import { access, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { resolveKimiHome } from '@moonshot-ai/kimi-code-sdk';
+import { resolveKimiHome } from '@moonshot-ai/kimi-code-sdk/lite';
 
 import { t } from '#/i18n';
 import { resolveCommandPath } from '#/utils/process/resolve-command';

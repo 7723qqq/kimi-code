@@ -34,7 +34,7 @@ import { IEventBus } from '#/app/event/eventBus';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';
 import { IAgentToolSelectAnnouncementsService } from '#/features/toolSelect/toolSelectAnnouncements';
-import { MASTER_ENV } from '#/app/flag/flagService';
+import { MASTER_ENV } from '#/app/flag/experimentalConfig';
 import type { IExternalHooksRunnerService } from '#/features/externalHooks/app/externalHooksRunner';
 import { IAgentGoalService } from '#/features/goal/goalService';
 import { PERSISTENT_INJECTION_VARIANT } from '#/features/persistent/persistent';

@@ -12,7 +12,7 @@ import {
   type KimiConfig,
   type RefreshProviderModelsResponse,
   type ThinkingEffort,
-} from '@moonshot-ai/kimi-code-sdk';
+} from '@moonshot-ai/kimi-code-sdk/lite';
 
 import { createKimiCodeUserAgent } from '#/cli/version';
 import { t } from '#/i18n';

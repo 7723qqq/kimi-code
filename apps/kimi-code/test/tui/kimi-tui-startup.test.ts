@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 
-import { log, type GoalSnapshot } from '@moonshot-ai/kimi-code-sdk';
+import { log, type GoalSnapshot } from '@moonshot-ai/kimi-code-sdk/lite';
 import type { MigrationPlan } from '@moonshot-ai/migration-legacy';
 import { TuiMainScreen, type Component } from '@moonshot-ai/pi-tui';
 
