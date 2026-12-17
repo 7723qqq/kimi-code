@@ -1,4 +1,5 @@
 import { EnvironmentError } from '#/environment/environmentRegistry';
+import { isOpenHarmonyEnvironment } from '#/environment/shareBinRg';
 
 import {
   type FsBatchError,
@@ -166,6 +167,7 @@ export class WorkspaceFsService implements IProjectFsService {
   >();
   private rgResolution: RgResolution | null | undefined = undefined;
   private fdResolution: FdResolution | null | undefined = undefined;
+  private fdDownload: Promise<void> | undefined = undefined;
   private realRootsCache:
     | { readonly key: string; readonly roots: readonly { dir: string; real: string }[] }
     | undefined = undefined;
@@ -1730,6 +1732,7 @@ export class WorkspaceFsService implements IProjectFsService {
 
   private async resolveFd(signal: AbortSignal): Promise<FdResolution | null> {
     if (this.fdResolution !== undefined) return this.fdResolution;
+    if (this.fdDownload !== undefined) return null;
     const lease = this.resolver.acquire({ environmentId: this.environmentId }, ['process']);
     try {
       this.fdResolution = await ensureFdPath(
@@ -1739,13 +1742,43 @@ export class WorkspaceFsService implements IProjectFsService {
         },
         { environment: lease.environment, signal },
       );
+      return this.fdResolution;
     } catch (error) {
       if (signal.aborted) throw error;
-      this.fdResolution = null;
+      if (!isOpenHarmonyEnvironment(lease.environment)) {
+        this.fdResolution = null;
+        return null;
+      }
     } finally {
       lease.dispose();
     }
-    return this.fdResolution;
+    this.downloadFd();
+    return null;
+  }
+
+  private downloadFd(): void {
+    this.fdDownload ??= (async (): Promise<void> => {
+      const lease = this.resolver.acquire({ environmentId: this.environmentId }, ['process']);
+      try {
+        const processService = lease.environment.process;
+        if (processService === undefined) {
+          throw new Error2(ErrorCodes.OS_FS_UNAVAILABLE, 'environment does not provide process');
+        }
+        const resolution = await ensureFdPath(
+          {
+            exec: (args) => runCommand(processService, args, { cwd: this.workDir }),
+          },
+          { environment: lease.environment, allowDownload: true },
+        );
+        this.fdResolution = resolution;
+      } catch {
+        this.fdResolution = null;
+      } finally {
+        lease.dispose();
+      }
+    })().finally(() => {
+      this.fdDownload = undefined;
+    });
   }
 
   private async resolveRg(): Promise<RgResolution | null> {
