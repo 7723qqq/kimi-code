@@ -58,6 +58,7 @@ export class FileProjectPersistence extends Disposable implements IProjectPersis
   private catalogCache: { readonly version: string; readonly catalog: WorkspaceCatalog } | undefined;
   private readonly catalogLock: LockFile;
   private readonly catalogLockPath: string;
+  private lockQueue: Promise<unknown> = Promise.resolve();
 
   constructor(
     @IAtomicDocumentStore private readonly docs: IAtomicDocumentStore,
@@ -235,7 +236,16 @@ export class FileProjectPersistence extends Disposable implements IProjectPersis
     }
   }
 
-  private async withLock<T>(operation: () => Promise<T>): Promise<T> {
+  private withLock<T>(operation: () => Promise<T>): Promise<T> {
+    const result = this.lockQueue.then(() => this.withLocked(operation));
+    this.lockQueue = result.then(
+      () => null,
+      () => null,
+    );
+    return result;
+  }
+
+  private async withLocked<T>(operation: () => Promise<T>): Promise<T> {
     await mkdir(dirname(this.catalogLockPath), { recursive: true });
     const deadline = Date.now() + WORKSPACE_CATALOG_LOCK_WAIT_MS;
     let acquired = false;

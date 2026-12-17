@@ -1,22 +1,29 @@
-import { afterEach, describe, expect, it } from 'bun:test';
-import { existsSync, readdirSync, realpathSync } from 'node:fs';
+import { afterEach, describe, expect, it, mock } from 'bun:test';
+import * as nodeFs from 'node:fs';
+import { existsSync, readdirSync, realpathSync, type FSWatcher } from 'node:fs';
 import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 
 import { shortPathOf } from '@moonshot-ai/testkit/fixtures';
 
-import {
-  createWatchService,
-  setWatchEnabled,
-  watch,
-  watchCandidates,
-  type WatchChange,
-  type WatchHandle,
-  type WatchRuntime,
-} from '#/utils/watch';
+import type { WatchChange, WatchHandle, WatchRuntime } from '#/utils/watch';
 
 import { waitForAssertion } from '../../../../test/helpers/waitFor';
+
+const realNodeFs = { ...nodeFs };
+const realWatch = nodeFs.watch;
+const openedWatchers: FSWatcher[] = [];
+void mock.module('node:fs', () => ({
+  ...realNodeFs,
+  watch: ((...args: Parameters<typeof realWatch>) => {
+    const watcher = (realWatch as (...inner: unknown[]) => FSWatcher)(...args);
+    openedWatchers.push(watcher);
+    return watcher;
+  }) as typeof realWatch,
+}));
+
+const { createWatchService, setWatchEnabled, watch, watchCandidates } = await import('#/utils/watch');
 
 const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const longTempDir = (prefix: string): Promise<string> =>
@@ -477,6 +484,34 @@ describe('watch chokidar mode', () => {
 
     expect(events.some((e) => e.path === preexisting)).toBe(false);
     expect(events.find((e) => e.path === file)?.kind).toBe('file');
+  });
+
+  it('reports an error from the file watch on a watched file instead of throwing it', async () => {
+    root = await mkdtemp(join(tmpdir(), 'watch-error-'));
+    const file = join(root, 'projects.json');
+    await writeFile(file, '{}');
+    openedWatchers.length = 0;
+    const reported: unknown[] = [];
+    handle = createWatchService({
+      platform: process.platform,
+      watchNative: () => {
+        throw new Error('a plain file watch does not use the native signal watch');
+      },
+      scheduleRetry: () => ({ dispose: () => {} }),
+      reportError: (error) => reported.push(error),
+    }).watch(file);
+    await handle.ready;
+    expect(openedWatchers.length).toBeGreaterThan(0);
+
+    const failure = Object.assign(new Error('EPERM: operation not permitted, watch'), {
+      code: 'EPERM',
+      errno: -4048,
+      syscall: 'watch',
+    });
+    expect(() => openedWatchers[0].emit('error', failure)).not.toThrow();
+    await waitForAssertion(() => {
+      expect(reported).toEqual([failure]);
+    });
   });
 
   it('does not emit sibling flood names when watching candidate paths', async () => {
