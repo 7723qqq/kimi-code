@@ -3,7 +3,7 @@ import {
   type KimiConfig,
   type ModelAlias,
   type ThinkingEffort,
-} from '@moonshot-ai/kimi-code-sdk';
+} from '@moonshot-ai/kimi-code-sdk/lite';
 
 import { t } from '#/i18n';
 

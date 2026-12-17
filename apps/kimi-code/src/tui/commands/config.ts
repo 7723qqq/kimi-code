@@ -5,7 +5,7 @@ import {
   type PermissionMode,
   type Session,
   type ThinkingEffort,
-} from '@moonshot-ai/kimi-code-sdk';
+} from '@moonshot-ai/kimi-code-sdk/lite';
 import { TuiAltScreen, isKittyProtocolActive } from '@moonshot-ai/pi-tui';
 
 import type { Locale } from '#/i18n';

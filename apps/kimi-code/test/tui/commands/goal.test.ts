@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, mock, type Mock } from 'bun:test';
 
-import { ErrorCodes, KimiError } from '@moonshot-ai/kimi-code-sdk';
+import { ErrorCodes, KimiError } from '@moonshot-ai/kimi-code-sdk/lite';
 
 import type { SlashCommandHost } from '#/tui/commands/dispatch';
 import {

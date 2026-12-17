@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
 
-import { ErrorCodes, KimiError } from '@moonshot-ai/kimi-code-sdk';
 import * as sdkModule from '@moonshot-ai/kimi-code-sdk';
+import { ErrorCodes, KimiError } from '@moonshot-ai/kimi-code-sdk/lite';
+import * as liteModule from '@moonshot-ai/kimi-code-sdk/lite';
 
 import * as optionsModule from '#/cli/options';
 import { validateOptions } from '#/cli/options';
@@ -66,6 +67,16 @@ void mock.module('@moonshot-ai/kimi-telemetry', () => ({
 }));
 
 void mock.module('@moonshot-ai/kimi-code-sdk', () => {
+  return {
+    ...sdkModule,
+    createKimiHarness: (...args: unknown[]) => {
+      mocks.createKimiHarness(...args);
+      return mocks.harness;
+    },
+  };
+});
+
+void mock.module('@moonshot-ai/kimi-code-sdk/lite', () => {
   class MockKimiHarness {
     readonly homeDir = mocks.harness.homeDir;
     readonly ensureConfigFile = mocks.harness.ensureConfigFile;
@@ -78,11 +89,7 @@ void mock.module('@moonshot-ai/kimi-code-sdk', () => {
     }
   }
   return {
-    ...sdkModule,
-    createKimiHarness: (...args: unknown[]) => {
-      mocks.createKimiHarness(...args);
-      return mocks.harness;
-    },
+    ...liteModule,
     flushDiagnosticLogs: mocks.flushDiagnosticLogs,
     KimiHarness: MockKimiHarness,
     log: mocks.log,

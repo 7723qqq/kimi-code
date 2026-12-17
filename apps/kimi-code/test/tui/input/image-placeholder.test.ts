@@ -4,7 +4,7 @@ import { mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { parseDaemonFileUrl, type PromptPart, type Session } from '@moonshot-ai/kimi-code-sdk';
+import { parseDaemonFileUrl, type PromptPart, type Session } from '@moonshot-ai/kimi-code-sdk/lite';
 
 import { KIMI_CODE_HOME_ENV } from '#/constant/app';
 import { ImageAttachmentStore } from '#/tui/utils/image-attachment-store';

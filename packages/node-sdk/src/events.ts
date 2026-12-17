@@ -9,17 +9,19 @@ export type { KimiErrorPayload } from '#/errors';
 
 export type { Event, ToolResultEvent } from '@moonshot-ai/agent-core-v2/events';
 
+export { DRAFT_REVIEW_AGENT_HELPER } from '@moonshot-ai/agent-core-v2/features/draftReview/draftReview';
 export {
-  DRAFT_REVIEW_AGENT_HELPER,
   GoalPauseReason,
   isGoalPauseReason,
   isSubagentCancellationMessage,
+} from '@moonshot-ai/agent-core-v2/features/interaction/engineMessages';
+export { ReviewDecision } from '@moonshot-ai/agent-core-v2/features/interaction/reviewDecisions';
+export {
   NOTIFY_USER_DELIVERED_OUTPUT,
   NOTIFY_USER_SUPPRESSED_OUTPUT,
-  PROMPT_OPTIMIZER_AGENT_HELPER,
-  ReviewDecision,
-  TODO_LIST_HEADER,
-} from '@moonshot-ai/agent-core-v2';
+} from '@moonshot-ai/agent-core-v2/features/notify/tools/notify-user/notifyOutput';
+export { PROMPT_OPTIMIZER_AGENT_HELPER } from '@moonshot-ai/agent-core-v2/features/promptOptimizer/promptOptimizer';
+export { TODO_LIST_HEADER } from '@moonshot-ai/agent-core-v2/features/todo/todoItem';
 
 export { MCP_OAUTH_AUTHORIZATION_URL_TOOL_UPDATE } from '@moonshot-ai/agent-core-v2/tool/toolContract';
 

@@ -3,7 +3,7 @@
  * Renders a round-bordered box with the logo, session, model, and version.
  */
 
-import { effectiveModelAlias } from '@moonshot-ai/kimi-code-sdk';
+import { effectiveModelAlias } from '@moonshot-ai/kimi-code-sdk/lite';
 import type { Component } from '@moonshot-ai/pi-tui';
 import { truncateToWidth, visibleWidth } from '@moonshot-ai/pi-tui';
 import chalk from 'chalk';

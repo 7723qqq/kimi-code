@@ -14,11 +14,9 @@
 #     are reported, not baselined, because redirecting them is mechanical.
 #
 # Two baseline shapes are deliberate, not rot. Re-check both before removing:
-#   * a module evaluated on every CLI invocation (apps/kimi-code/src/constant/,
-#     startup utils) imports the narrow module so the root entry's module
-#     graph stays out of CLI startup — constant/app.ts and
-#     utils/plugin-marketplace.ts are there for this reason (see efa3556);
-#     node-sdk/src/runtime.ts is the same shape: it is the SDK's published
+#   * a module evaluated on every CLI invocation imports the narrow module so
+#     the root entry's module graph stays out of CLI startup;
+#     node-sdk/src/runtime.ts is that shape: it is the SDK's published
 #     entry-light surface (@moonshot-ai/kimi-code-sdk/runtime) consumed by the
 #     CLI's statically-evaluated entry layer, and routing it through the
 #     engine root would pull the whole engine into `--version`;
@@ -67,8 +65,6 @@ apps/kimi-code/src/cli/v2/validate-config.ts app/config/allSections
 apps/kimi-code/src/cli/v2/validate-config.ts app/config/deprecations
 apps/kimi-code/src/cli/v2/validate-config.ts app/config/configService
 apps/kimi-code/src/cli/v2/validate-config.ts app/config/toml
-apps/kimi-code/src/constant/app.ts app/plugin/marketplace
-apps/kimi-code/src/utils/plugin-marketplace.ts app/plugin/marketplace
 apps/kimi-code/src/utils/process/fd-detect.ts os/backends/host/tools/fdLocator
 apps/kimi-code/test/cli/doctor.test.ts features/featureRegistry
 apps/kimi-code/test/cli/v2-run-print.test.ts app/mcpConfig/configLoader
@@ -325,13 +321,32 @@ packages/migration-legacy/test/steps/sections-before-engine.ts app/config/config
 packages/migration-legacy/test/v2-session-scan.ts app/sessionIndex/sessionIndexSource
 packages/migration-legacy/test/v2-session-scan.ts persistence/backends/node-fs/atomicDocumentStore
 packages/migration-legacy/test/v2-session-scan.ts persistence/backends/node-fs/fileStorageService
+# node-sdk's /lite entry must stay free of the engine root: its auth, error, image,
+# flag, config-schema and event modules import the narrow agent-core-v2 modules
+# directly, and lite.test.ts imports the registration probes directly to assert
+# that loading /lite registers no config section or scoped service (see #5955).
+packages/node-sdk/src/auth.ts _base/utils/promise
 packages/node-sdk/src/config/schema.ts agent/permissionRules/matchesRule
+packages/node-sdk/src/config/schema.ts app/flag/experimentalConfig
+packages/node-sdk/src/config/schema.ts remote/declaration/remoteEnvironmentDeclaration
+packages/node-sdk/src/config/toml.ts app/flag/experimentalConfig
+packages/node-sdk/src/errors.ts features/providerCatalog/catalog/errors
+packages/node-sdk/src/events.ts features/draftReview/draftReview
+packages/node-sdk/src/events.ts features/interaction/engineMessages
+packages/node-sdk/src/events.ts features/interaction/reviewDecisions
+packages/node-sdk/src/events.ts features/notify/tools/notify-user/notifyOutput
+packages/node-sdk/src/events.ts features/promptOptimizer/promptOptimizer
+packages/node-sdk/src/events.ts features/todo/todoItem
 packages/node-sdk/src/events.ts tool/toolContract
 packages/node-sdk/src/exec-server.ts remote/server
+packages/node-sdk/src/flag.ts app/flag/experimentalConfig
+packages/node-sdk/src/flag.ts app/flag/flagRegistry
+packages/node-sdk/src/image.ts agent/media/image-compress
 packages/node-sdk/src/index.ts agent/contextMemory/hookParts
 packages/node-sdk/src/index.ts agent/media/mediaRef
 packages/node-sdk/src/index.ts human/agent/origin
 packages/node-sdk/src/index.ts session/subagent/configSection
+packages/node-sdk/src/lite.ts app/bootstrap/home
 packages/node-sdk/src/proxy.ts _base/utils/proxy
 packages/node-sdk/src/runtime.ts _base/utils/proxyEnv
 packages/remote-control/src/remote-control.ts _base/utils/proxy
@@ -351,6 +366,8 @@ packages/node-sdk/src/v2/global-mcp.ts mcpCore/config-schema
 packages/node-sdk/src/v2/import-context.ts llm-adapter/contract/tokens
 packages/node-sdk/test/export-session.test.ts features/sessionExport/sessionExportService
 packages/node-sdk/test/export-session.test.ts wire/migration/migration
+packages/node-sdk/test/lite.test.ts _base/di/scope
+packages/node-sdk/test/lite.test.ts app/config/configSectionContributions
 packages/node-sdk/test/mcp-config.test.ts mcpCore/oauth/store
 packages/node-sdk/test/sdk-rpc-client-v2.test.ts _base/execEnv/environmentProbe
 packages/node-sdk/test/sdk-rpc-client-v2.test.ts agent/tools/fileReadSource
@@ -418,7 +435,6 @@ packages/node-sdk/src/lite.ts agent/media/image-format-policy
 packages/node-sdk/src/lite.ts agent/media/image-originals
 packages/node-sdk/src/lite.ts agent/media/mediaRef
 packages/node-sdk/src/lite.ts agent/tools/os/powershell/powershell
-packages/node-sdk/src/lite.ts app/bootstrap/bootstrap
 packages/node-sdk/src/lite.ts app/plugin/availability
 packages/node-sdk/src/lite.ts app/plugin/marketplace
 packages/node-sdk/src/lite.ts app/plugin/nodeFallback

@@ -21,7 +21,7 @@ import { readdir, rename, rmdir, stat, unlink, utimes } from 'node:fs/promises';
 import { constants as osConstants } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 
-import { log } from '@moonshot-ai/kimi-code-sdk/logging';
+import { log } from '@moonshot-ai/kimi-code-sdk/lite';
 import { takeProgramResumeToken } from '@moonshot-ai/pi-tui';
 
 import {

@@ -13,7 +13,7 @@
 import { homedir } from 'node:os';
 import { relative, sep } from 'node:path';
 
-import { effectiveModelAlias } from '@moonshot-ai/kimi-code-sdk';
+import { effectiveModelAlias } from '@moonshot-ai/kimi-code-sdk/lite';
 import type { Component, TuiMouseEvent, TuiMouseEventResult } from '@moonshot-ai/pi-tui';
 import { truncateToWidth, visibleWidth } from '@moonshot-ai/pi-tui';
 import chalk from 'chalk';

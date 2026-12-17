@@ -3,7 +3,7 @@ import type {
   PluginInfo,
   PluginMcpServerInfo,
   PluginSummary,
-} from '@moonshot-ai/kimi-code-sdk';
+} from '@moonshot-ai/kimi-code-sdk/lite';
 import {
   Container,
   Input,

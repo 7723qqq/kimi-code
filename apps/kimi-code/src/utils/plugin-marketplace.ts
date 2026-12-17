@@ -1,27 +1,27 @@
 /**
  * `#/utils/plugin-marketplace` — CLI-side wrapper over the shared plugin
- * marketplace client/parser (`@moonshot-ai/agent-core-v2`,
- * `app/plugin/marketplace`). The shared module owns catalog reading, the
- * lenient entry normalization, source resolution, and version derivation;
- * this wrapper adds only the CLI's configured-source resolution (option →
- * env → production default), the source-checkout fallback for offline dev,
- * and the caller-supplied built-in capability entry injection.
+ * marketplace client/parser (`@moonshot-ai/kimi-code-sdk/lite`). The shared
+ * module owns catalog reading, the lenient entry normalization, source
+ * resolution, and version derivation; this wrapper adds only the CLI's
+ * configured-source resolution (option → env → production default), the
+ * source-checkout fallback for offline dev, and the caller-supplied built-in
+ * capability entry injection.
  */
 
 import { stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
-import { PluginAvailabilityStore } from '@moonshot-ai/agent-core-v2';
 import {
   parsePluginMarketplace,
+  PluginAvailabilityStore,
   readPluginMarketplace,
+  resolveKimiHome,
   withBuiltInEntries,
   withLatestVersions,
   type MarketplaceLocation,
   type PluginMarketplace,
   type PluginMarketplaceEntry,
-} from '@moonshot-ai/agent-core-v2/app/plugin/marketplace';
-import { resolveKimiHome } from '@moonshot-ai/kimi-code-sdk/runtime';
+} from '@moonshot-ai/kimi-code-sdk/lite';
 
 import {
   KIMI_CODE_PLUGIN_MARKETPLACE_URL_ENV,
@@ -32,13 +32,15 @@ import { kimiCodePluginMarketplaceUrl } from '#/constant/region-urls';
 export {
   computeUpdateStatus,
   marketplaceEntryVisibleOnHost,
+  PLUGIN_MARKETPLACE_CLASSIFICATIONS,
   PLUGIN_MARKETPLACE_TIERS,
   withBuiltInEntries,
   type PluginMarketplace,
+  type PluginMarketplaceClassification,
   type PluginMarketplaceEntry,
   type PluginMarketplaceTier,
   type MarketplaceUpdateStatus,
-} from '@moonshot-ai/agent-core-v2/app/plugin/marketplace';
+} from '@moonshot-ai/kimi-code-sdk/lite';
 
 export interface LoadPluginMarketplaceOptions {
   readonly workDir: string;

@@ -64,12 +64,13 @@ export {
   PLUGIN_MARKETPLACE_CLIENTS,
   PLUGIN_MARKETPLACE_TIERS,
   readPluginMarketplace,
+  withBuiltInEntries,
   withLatestVersions,
 } from '@moonshot-ai/agent-core-v2/app/plugin/marketplace';
 export { PluginAvailabilityStore } from '@moonshot-ai/agent-core-v2/app/plugin/availability';
 export { KIMI_NODE_FALLBACK_SUBCOMMAND } from '@moonshot-ai/agent-core-v2/app/plugin/nodeFallback';
 export { removeProviderFromConfig } from '#/v2/config-mapper';
-export { resolveConfigPath, resolveKimiHome } from '@moonshot-ai/agent-core-v2/app/bootstrap/bootstrap';
+export { resolveConfigPath, resolveKimiHome } from '@moonshot-ai/agent-core-v2/app/bootstrap/home';
 export { sameDir } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 export type { LogContext, LogLevel, LogPayload, Logger } from '#/logging/index';
 

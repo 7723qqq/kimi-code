@@ -1,5 +1,5 @@
 import type { Session } from '@moonshot-ai/kimi-code-sdk';
-import { isKimiError } from '@moonshot-ai/kimi-code-sdk';
+import { isKimiError } from '@moonshot-ai/kimi-code-sdk/lite';
 
 import { t } from '#/i18n';
 

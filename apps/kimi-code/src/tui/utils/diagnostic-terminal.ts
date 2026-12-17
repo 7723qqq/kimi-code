@@ -1,6 +1,6 @@
 import { formatWithOptions } from 'node:util';
 
-import { log, onDiagnosticLogFailure, redact } from '@moonshot-ai/kimi-code-sdk';
+import { log, onDiagnosticLogFailure, redact } from '@moonshot-ai/kimi-code-sdk/lite';
 import { ProcessTerminal } from '@moonshot-ai/pi-tui';
 
 import { t } from '#/i18n';

@@ -12,7 +12,7 @@ import { describe, expect, it, jest } from 'bun:test';
  * harness/authFlow boundaries stubbed by a small host rig.
  * Run: pnpm -C apps/kimi-code exec vitest run test/tui/commands/provider.test.ts
  */
-import type { ModelAlias, RefreshProviderModelsResponse } from '@moonshot-ai/kimi-code-sdk';
+import type { ModelAlias, RefreshProviderModelsResponse } from '@moonshot-ai/kimi-code-sdk/lite';
 
 import type { SlashCommandHost } from '#/tui/commands';
 import { handleProviderCommand, setDefaultModel } from '#/tui/commands/provider';

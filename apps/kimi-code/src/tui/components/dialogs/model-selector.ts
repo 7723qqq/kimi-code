@@ -2,7 +2,7 @@ import {
   effectiveModelAlias,
   type ModelAlias,
   type ThinkingEffort,
-} from '@moonshot-ai/kimi-code-sdk';
+} from '@moonshot-ai/kimi-code-sdk/lite';
 import {
   Key,
   matchesKey,

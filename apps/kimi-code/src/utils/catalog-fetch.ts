@@ -4,7 +4,7 @@ import {
   fetchCatalog,
   type FetchCatalogOptions,
   loadBuiltInCatalog,
-} from '@moonshot-ai/kimi-code-sdk/catalog';
+} from '@moonshot-ai/kimi-code-sdk/lite';
 
 import { BUILT_IN_CATALOG_JSON } from '#/built-in-catalog';
 

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
 
-import * as sdkModule from '@moonshot-ai/kimi-code-sdk';
+import * as sdkModule from '@moonshot-ai/kimi-code-sdk/lite';
 
 import { createDownloadProgress, runUpdateDownloadCommand } from '#/cli/sub/update-download';
 import * as nativeStageModule from '#/cli/update/native-stage';
@@ -57,7 +57,7 @@ void mock.module('#/cli/update/native-stage', () => ({
   stagedExePath: mocks.stagedExePath,
 }));
 
-void mock.module('@moonshot-ai/kimi-code-sdk', () => {
+void mock.module('@moonshot-ai/kimi-code-sdk/lite', () => {
   return {
     ...sdkModule,
     log: { ...sdkModule.log, warn: mock() },

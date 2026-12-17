@@ -3,7 +3,7 @@ import {
   type QuestionHandler,
   type QuestionRequest,
   type QuestionResult,
-} from '@moonshot-ai/kimi-code-sdk';
+} from '@moonshot-ai/kimi-code-sdk/lite';
 
 import type { ProgramStatusInteractionTracker } from '#/tui/controllers/program-status';
 import type { QuestionPanelData, QuestionPanelResponse } from '#/tui/reverse-rpc/types';

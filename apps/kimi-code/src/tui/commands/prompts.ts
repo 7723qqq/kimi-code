@@ -14,7 +14,7 @@ import {
   type FeedbackSessionPreview,
   type ModelAlias,
   type ThinkingEffort,
-} from '@moonshot-ai/kimi-code-sdk';
+} from '@moonshot-ai/kimi-code-sdk/lite';
 
 import { t } from '#/i18n';
 import { toTerminalHyperlink } from '#/utils/terminal-hyperlink';

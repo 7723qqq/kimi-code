@@ -126,8 +126,6 @@ jest.mock('@moonshot-ai/kimi-code-sdk', () => {
   };
   return {
     ...requireReal('@moonshot-ai/kimi-code-sdk'),
-    resolveKimiHome: mocks.resolveKimiHome,
-    flushDiagnosticLogsSync: mocks.flushDiagnosticLogsSync,
     createKimiHarness: (...args: unknown[]) => {
       const options = args[0] as { readonly homeDir?: string } | undefined;
       const homeDir = options?.homeDir ?? '/tmp/kimi-code-test-home';
@@ -139,6 +137,12 @@ jest.mock('@moonshot-ai/kimi-code-sdk', () => {
     },
   };
 });
+
+jest.mock('@moonshot-ai/kimi-code-sdk/lite', () => ({
+  ...requireReal('@moonshot-ai/kimi-code-sdk/lite'),
+  resolveKimiHome: mocks.resolveKimiHome,
+  flushDiagnosticLogsSync: mocks.flushDiagnosticLogsSync,
+}));
 
 jest.mock('@moonshot-ai/kimi-code-oauth', () => ({
   ...requireReal('@moonshot-ai/kimi-code-oauth'),

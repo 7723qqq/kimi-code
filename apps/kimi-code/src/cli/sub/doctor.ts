@@ -1,10 +1,10 @@
 import { existsSync } from 'node:fs';
-import { isAbsolute, join, resolve } from 'node:path';
+import { isAbsolute, resolve } from 'node:path';
 
+import { resolveConfigPath } from '@moonshot-ai/kimi-code-sdk/lite';
 import type { z } from 'zod';
 
 import { t } from '#/i18n';
-import { getDataDir } from '#/utils/paths';
 
 interface WritableLike {
   write(chunk: string): boolean;
@@ -85,7 +85,7 @@ export { registerDoctorCommand } from './doctor-command';
 function resolveDeps(deps: Partial<DoctorDeps> | DoctorDeps | undefined): ResolvedDoctorDeps {
   return {
     cwd: deps?.cwd ?? (() => process.cwd()),
-    defaultConfigPath: deps?.defaultConfigPath ?? (() => join(getDataDir(), 'config.toml')),
+    defaultConfigPath: deps?.defaultConfigPath ?? (() => resolveConfigPath({})),
     // `#/tui/config` pulls the zod schema stack; resolve the default lazily so
     // registering the command group stays free of it.
     defaultTuiConfigPath:

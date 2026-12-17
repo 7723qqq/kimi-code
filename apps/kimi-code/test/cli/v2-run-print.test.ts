@@ -104,8 +104,8 @@ jest.mock('@moonshot-ai/kimi-code-oauth', () => ({
   createKimiDeviceId: mocks.createKimiDeviceId,
 }));
 
-jest.mock('@moonshot-ai/kimi-code-sdk', () => ({
-  ...requireReal('@moonshot-ai/kimi-code-sdk'),
+jest.mock('@moonshot-ai/kimi-code-sdk/lite', () => ({
+  ...requireReal('@moonshot-ai/kimi-code-sdk/lite'),
   resolveKimiHome: mocks.resolveKimiHome,
 }));
 

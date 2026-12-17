@@ -7,7 +7,7 @@ import {
   type PluginInfo,
   type PluginSummary,
   type Session,
-} from '@moonshot-ai/kimi-code-sdk';
+} from '@moonshot-ai/kimi-code-sdk/lite';
 import { Spacer } from '@moonshot-ai/pi-tui';
 
 import { KIMI_CODE_PLUGIN_MARKETPLACE_URL_ENV, QUOTA_CONSUMING_PLUGIN_IDS } from '#/constant/app';

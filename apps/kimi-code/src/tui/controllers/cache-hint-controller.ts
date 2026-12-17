@@ -6,12 +6,7 @@
  * activity baseline; the pure trigger rule lives in `../utils/cache-hint`.
  */
 
-import {
-  type Event,
-  type KimiHarness,
-  type Session,
-  type TokenUsage,
-} from '@moonshot-ai/kimi-code-sdk';
+import type { Event, KimiHarness, Session, TokenUsage } from '@moonshot-ai/kimi-code-sdk';
 import type { Component, Focusable } from '@moonshot-ai/pi-tui';
 
 import { t } from '#/i18n';

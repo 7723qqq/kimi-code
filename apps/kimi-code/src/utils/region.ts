@@ -12,7 +12,7 @@ import {
   loadRuntimeConfigSafe,
   resolveConfigPath,
   resolveKimiHome,
-} from '@moonshot-ai/kimi-code-sdk';
+} from '@moonshot-ai/kimi-code-sdk/lite';
 
 const MANAGED_KIMI_CODE_PROVIDER_KEY = 'managed:kimi-code';
 

@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 
-import { log } from '@moonshot-ai/kimi-code-sdk/logging';
+import { log } from '@moonshot-ai/kimi-code-sdk/lite';
 import type { TelemetryProperties } from '@moonshot-ai/kimi-telemetry';
 
 import { CLI_COMMAND_NAME } from '#/constant/app';

@@ -8,14 +8,14 @@ import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigRegistry, IConfigService } from '#/app/config/config';
 import { ConfigRegistry, ConfigService } from '#/app/config/configService';
 import {
-  EXPERIMENTAL_SECTION,
   experimentalFromToml,
   experimentalToToml,
-  IFlagService,
-} from '#/app/flag/flag';
+  MASTER_ENV,
+} from '#/app/flag/experimentalConfig';
+import { EXPERIMENTAL_SECTION, IFlagService } from '#/app/flag/flag';
 import { IFlagRegistry, type FlagDefinitionInput } from '#/app/flag/flagRegistry';
 import { FlagRegistryService } from '#/app/flag/flagRegistryService';
-import { FlagService, MASTER_ENV } from '#/app/flag/flagService';
+import { FlagService } from '#/app/flag/flagService';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { TomlAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';
 import { IAtomicTomlDocumentStore } from '#/persistence/interface/atomicDocumentStore';
@@ -52,11 +52,33 @@ const betaFlag: FlagDefinitionInput = {
 };
 
 describe('experimental config section', () => {
-  it('migrates every legacy flat key into both profile buckets', () => {
-    expect(experimentalFromToml({ notify_user: true, wait_for: false })).toEqual({
-      cli: { notify_user: true, wait_for: false },
-      desktop: { notify_user: true, wait_for: false },
+  it('normalizes legacy flat [experimental] TOML keys without leaking CLI-only keys into desktop', () => {
+    const parsed = experimentalFromToml({
+      notify_user: true,
+      wait_for: true,
+      prompt_prediction: true,
+      tower: false,
+      desktop: {
+        prompt_prediction: false,
+      },
     });
+    expect(parsed).toEqual({
+      cli: {
+        notify_user: true,
+        wait_for: true,
+        prompt_prediction: true,
+        tower: false,
+      },
+      desktop: {
+        wait_for: true,
+        prompt_prediction: false,
+        tower: false,
+      },
+    });
+    expect(experimentalToToml({ cli: {}, desktop: { notify_user: true } })).toEqual({
+      desktop: { notify_user: true },
+    });
+    expect(experimentalToToml({})).toEqual({});
   });
 
   it('keeps an explicit bucket value over the legacy flat key', () => {

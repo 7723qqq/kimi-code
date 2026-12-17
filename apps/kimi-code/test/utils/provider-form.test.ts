@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 
-import { type KimiConfig } from '@moonshot-ai/kimi-code-sdk';
+import type { KimiConfig } from '@moonshot-ai/kimi-code-sdk';
 
 import { CAPABILITY_NAMES } from '#/utils/provider-form';
 import {

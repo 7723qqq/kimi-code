@@ -37,7 +37,7 @@ jest.mock('@moonshot-ai/kimi-telemetry', () => ({
 }));
 
 const realOAuth = requireReal('@moonshot-ai/kimi-code-oauth');
-const realSdk = requireReal('@moonshot-ai/kimi-code-sdk');
+const realSdk = requireReal('@moonshot-ai/kimi-code-sdk/lite');
 
 jest.mock('@moonshot-ai/kimi-code-oauth', () => ({
   // Spread the real module: the SDK's v2 client pulls agent-core-v2 into the
@@ -47,7 +47,7 @@ jest.mock('@moonshot-ai/kimi-code-oauth', () => ({
   KIMI_CODE_PROVIDER_NAME: 'managed:kimi-code',
 }));
 
-jest.mock('@moonshot-ai/kimi-code-sdk', () => ({
+jest.mock('@moonshot-ai/kimi-code-sdk/lite', () => ({
   ...realSdk,
   resolveKimiHome: mocks.resolveKimiHome,
   resolveConfigPath: mocks.resolveConfigPath,

@@ -1,4 +1,4 @@
-import { ReviewDecision } from '@moonshot-ai/kimi-code-sdk';
+import { ReviewDecision } from '@moonshot-ai/kimi-code-sdk/lite';
 import type {
   ApprovalRequest,
   ApprovalResponse,
