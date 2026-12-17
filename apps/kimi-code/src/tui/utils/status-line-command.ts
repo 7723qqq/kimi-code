@@ -49,7 +49,7 @@ export function runStatusLineCommand(
     try {
       proc = Bun.spawn({
         cmd: isWin
-          ? [process.env['ComSpec'] ?? 'cmd.exe', '/d', '/s', '/c', command]
+          ? [process.env['ComSpec'] ?? 'cmd.exe', '/d', '/s', '/c', `"${command}"`]
           : ['sh', '-c', command],
         stdin: 'pipe',
         stdout: 'pipe',

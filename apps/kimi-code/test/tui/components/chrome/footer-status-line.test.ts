@@ -200,10 +200,7 @@ const mkTempDir = (prefix: string): string => {
   return dir;
 };
 
-const nodeCommand = (args: string) =>
-  process.platform === 'win32'
-    ? `""${process.execPath}" ${args}"`
-    : `"${process.execPath}" ${args}`;
+const nodeCommand = (args: string) => `"${process.execPath}" ${args}`;
 
 describe('runStatusLineCommand', () => {
   it('passes the payload as JSON on stdin and returns the first stdout line', async () => {
@@ -225,6 +222,18 @@ describe('runStatusLineCommand', () => {
       expect(parsed.model).toBe('kimi-k2');
       expect(parsed.gitBranch).toBe('main');
       expect(parsed.cwd).toBe('/tmp/project');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('runs a command whose executable and script paths are quoted', async () => {
+    const dir = mkTempDir('sl-quoted');
+    try {
+      const scriptFile = join(dir, 'quoted.mjs');
+      writeFileSync(scriptFile, "process.stdout.write('quoted-path');\n");
+      const command = `${JSON.stringify(process.execPath)} ${JSON.stringify(scriptFile)}`;
+      expect(await runStatusLineCommand(command, payload)).toBe('quoted-path');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

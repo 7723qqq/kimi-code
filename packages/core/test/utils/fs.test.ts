@@ -4,9 +4,9 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, describe, expect, it, spyOn } from 'bun:test';
+import { afterEach, describe, expect, it, jest, spyOn } from 'bun:test';
 
-import { atomicWrite, atomicWriteStream } from '#/utils/fs';
+import { atomicWrite, atomicWriteStream, forceReplaceFile, replaceFile } from '#/utils/fs';
 
 const directories: string[] = [];
 
@@ -24,6 +24,36 @@ afterEach(async () => {
 
 async function* singleChunk(text: string): AsyncGenerator<Uint8Array> {
   yield new TextEncoder().encode(text);
+}
+
+async function advanceTimers(ms: number): Promise<void> {
+  const step = 2;
+  for (let elapsed = 0; elapsed < ms; elapsed += step) {
+    jest.advanceTimersByTime(Math.min(step, ms - elapsed));
+    for (let index = 0; index < 20; index += 1) await Promise.resolve();
+  }
+}
+
+function onPlatform(platform: NodeJS.Platform): () => void {
+  const descriptor = Object.getOwnPropertyDescriptor(process, 'platform')!;
+  Object.defineProperty(process, 'platform', { value: platform, configurable: true });
+  return () => {
+    Object.defineProperty(process, 'platform', descriptor);
+  };
+}
+
+function failure(code: string): NodeJS.ErrnoException {
+  return Object.assign(new Error(`${code}: rename failed`), { code });
+}
+
+function rejectRenameTimes(
+  rename: { mockRejectedValueOnce(error: unknown): unknown },
+  count: number,
+  code: string,
+): void {
+  for (let index = 0; index < count; index += 1) {
+    rename.mockRejectedValueOnce(failure(code));
+  }
 }
 
 describe('atomicWrite', () => {
@@ -83,5 +113,129 @@ describe('atomicWrite', () => {
     expect(observations).toHaveLength(1);
     expect(observations[0]?.existedAtRename).toBe(true);
     expect(observations[0]?.unlinkedDestination).toBe(false);
+  });
+});
+
+describe('replaceFile', () => {
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('retries a blocked replace on Windows without unlinking the target', async () => {
+    const directory = await temporaryDirectory();
+    const source = join(directory, 'state.json.tmp');
+    const target = join(directory, 'state.json');
+    await writeFile(source, 'new');
+    await writeFile(target, 'old');
+    const restorePlatform = onPlatform('win32');
+    const originalRename = fsPromises.rename;
+    const rename = spyOn(fsPromises, 'rename')
+      .mockRejectedValueOnce(failure('EPERM'))
+      .mockRejectedValueOnce(failure('EBUSY'))
+      .mockImplementation((from, to) => originalRename(from, to));
+    const unlink = spyOn(fsPromises, 'unlink');
+    try {
+      await replaceFile(source, target);
+      expect(rename).toHaveBeenCalledTimes(3);
+      expect(unlink).not.toHaveBeenCalled();
+      expect(readFileSync(target, 'utf8')).toBe('new');
+    } finally {
+      rename.mockRestore();
+      unlink.mockRestore();
+      restorePlatform();
+    }
+  });
+
+  it('gives up after every retry is blocked on Windows and leaves the target in place', async () => {
+    const restorePlatform = onPlatform('win32');
+    jest.useFakeTimers();
+    const rename = spyOn(fsPromises, 'rename').mockRejectedValue(failure('EACCES'));
+    const unlink = spyOn(fsPromises, 'unlink');
+    try {
+      const replacing = replaceFile('state.json.tmp', 'state.json').then(
+        () => undefined,
+        (error: unknown) => (error as NodeJS.ErrnoException).code,
+      );
+      await advanceTimers(100 * 10 + 20);
+      expect(rename).toHaveBeenCalledTimes(100);
+      expect(unlink).not.toHaveBeenCalled();
+      expect(await replacing).toBe('EACCES');
+    } finally {
+      rename.mockRestore();
+      unlink.mockRestore();
+      restorePlatform();
+      jest.useRealTimers();
+    }
+  });
+
+  it('reports a non-transient failure and a blocked replace outside Windows at once', async () => {
+    let restorePlatform = onPlatform('win32');
+    const rename = spyOn(fsPromises, 'rename').mockRejectedValueOnce(failure('EXDEV'));
+    const unlink = spyOn(fsPromises, 'unlink');
+    try {
+      const outcome = await replaceFile('state.json.tmp', 'state.json').then(
+        () => 'resolved',
+        (error: unknown) => (error as NodeJS.ErrnoException).code,
+      );
+      expect(outcome).toBe('EXDEV');
+      expect(rename).toHaveBeenCalledTimes(1);
+      expect(unlink).not.toHaveBeenCalled();
+    } finally {
+      rename.mockRestore();
+      unlink.mockRestore();
+      restorePlatform();
+    }
+    restorePlatform = onPlatform('linux');
+    const renameAgain = spyOn(fsPromises, 'rename').mockRejectedValueOnce(failure('EPERM'));
+    try {
+      const outcome = await replaceFile('state.json.tmp', 'state.json').then(
+        () => 'resolved',
+        (error: unknown) => (error as NodeJS.ErrnoException).code,
+      );
+      expect(outcome).toBe('EPERM');
+      expect(renameAgain).toHaveBeenCalledTimes(1);
+    } finally {
+      renameAgain.mockRestore();
+      restorePlatform();
+    }
+  });
+});
+
+describe('forceReplaceFile', () => {
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('unlinks the target only after every retry is blocked on Windows', async () => {
+    const directory = await temporaryDirectory();
+    const source = join(directory, 'state.json.tmp');
+    const target = join(directory, 'state.json');
+    await writeFile(source, 'new');
+    await writeFile(target, 'old');
+    const restorePlatform = onPlatform('win32');
+    jest.useFakeTimers();
+    const originalRename = fsPromises.rename;
+    const originalUnlink = fsPromises.unlink;
+    let unlinked = 0;
+    const rename = spyOn(fsPromises, 'rename');
+    rejectRenameTimes(rename, 100, 'EACCES');
+    rename.mockImplementation((from, to) => originalRename(from, to));
+    const unlink = spyOn(fsPromises, 'unlink').mockImplementation((path) => {
+      unlinked += 1;
+      return originalUnlink(path);
+    });
+    try {
+      const replacing = forceReplaceFile(source, target);
+      await advanceTimers(100 * 10 + 20);
+      await replacing;
+      expect(rename).toHaveBeenCalledTimes(101);
+      expect(unlinked).toBe(1);
+      expect(readFileSync(target, 'utf8')).toBe('new');
+    } finally {
+      rename.mockRestore();
+      unlink.mockRestore();
+      restorePlatform();
+      jest.useRealTimers();
+    }
   });
 });

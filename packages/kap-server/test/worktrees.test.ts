@@ -26,7 +26,11 @@ import {
   SessionWorktreeService,
   type SessionWorktreeServiceOptions,
 } from '../src/services/worktrees/sessionWorktreeService';
-import { writeStoredWorktree } from '../src/services/worktrees/sessionWorktreeState';
+import {
+  checkoutRelocation,
+  writeStoredWorktree,
+  type StoredSessionWorktree,
+} from '../src/services/worktrees/sessionWorktreeState';
 import { WorktreeCreation } from '../src/services/worktrees/worktreeSetup';
 import { commitAll, git, useHangingRemote } from './helpers/gitRepo';
 import { REMOTE_CONTROL_ACCESS_HEADER } from '@moonshot-ai/remote-control';
@@ -1156,6 +1160,34 @@ describe('server-v2 session worktree recovery', () => {
       stopped_step: 'prune',
     });
     expect(existsSync(ready.worktree!.path!)).toBe(true);
+  });
+});
+
+describe('checkoutRelocation', () => {
+  const stored = {
+    repo_root: 'C:/repo',
+    path: 'C:/worktree',
+    setup: {
+      status: 'ready',
+      purpose: 'create',
+      request: { source_branch: 'main' },
+      steps: [],
+      commands_ran: 1,
+      started_at: '2026-01-01T00:00:00.000Z',
+    },
+  } as StoredSessionWorktree;
+
+  it('relocates a main checkout path into the worktree with the same separator style', () => {
+    const relocate = checkoutRelocation(stored);
+    expect(relocate).toBeDefined();
+    expect(relocate!('C:/repo/packages/app/SKILL.md')).toBe('C:/worktree/packages/app/SKILL.md');
+    expect(relocate!('C:/other/SKILL.md')).toBe('C:/other/SKILL.md');
+  });
+
+  it.skipIf(process.platform !== 'win32')('keeps backslash separators for a Windows path', () => {
+    const relocate = checkoutRelocation(stored);
+    expect(relocate).toBeDefined();
+    expect(relocate!('C:\\repo\\packages\\app\\SKILL.md')).toBe('C:\\worktree\\packages\\app\\SKILL.md');
   });
 });
 
