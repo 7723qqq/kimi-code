@@ -114,6 +114,29 @@ describe('atomicWrite', () => {
     expect(observations[0]?.existedAtRename).toBe(true);
     expect(observations[0]?.unlinkedDestination).toBe(false);
   });
+
+  it('waits for a reader that blocks the replace instead of removing the file', async () => {
+    const directory = await temporaryDirectory();
+    const target = join(directory, 'state.json');
+    await writeFile(target, 'old');
+    const restorePlatform = onPlatform('win32');
+    const originalRename = fsPromises.rename;
+    const rename = spyOn(fsPromises, 'rename')
+      .mockRejectedValueOnce(failure('EPERM'))
+      .mockRejectedValueOnce(failure('EBUSY'))
+      .mockImplementation((from, to) => originalRename(from, to));
+    const unlink = spyOn(fsPromises, 'unlink');
+    try {
+      await atomicWrite(target, 'new');
+      expect(rename).toHaveBeenCalledTimes(3);
+      expect(unlink).not.toHaveBeenCalledWith(target);
+      expect(readFileSync(target, 'utf8')).toBe('new');
+    } finally {
+      rename.mockRestore();
+      unlink.mockRestore();
+      restorePlatform();
+    }
+  });
 });
 
 describe('replaceFile', () => {
@@ -236,6 +259,24 @@ describe('forceReplaceFile', () => {
       unlink.mockRestore();
       restorePlatform();
       jest.useRealTimers();
+    }
+  });
+
+  it('reports a replace that fails for another reason without removing the target', async () => {
+    const restorePlatform = onPlatform('win32');
+    const rename = spyOn(fsPromises, 'rename').mockRejectedValueOnce(failure('EXDEV'));
+    const unlink = spyOn(fsPromises, 'unlink');
+    try {
+      const outcome = await forceReplaceFile('state.json.tmp', 'state.json').then(
+        () => 'resolved',
+        (error: unknown) => (error as NodeJS.ErrnoException).code,
+      );
+      expect(outcome).toBe('EXDEV');
+      expect(unlink).not.toHaveBeenCalled();
+    } finally {
+      rename.mockRestore();
+      unlink.mockRestore();
+      restorePlatform();
     }
   });
 });

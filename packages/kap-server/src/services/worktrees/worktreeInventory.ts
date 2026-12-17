@@ -1,5 +1,5 @@
 import { lstat, readdir, realpath, stat } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 
 import {
   ErrorCodes,
@@ -104,7 +104,7 @@ function sessionActive(core: Scope, sessionId: string): boolean {
 }
 
 export async function canonical(path: string): Promise<string> {
-  const resolved = await realpath(path).catch(() => path);
+  const resolved = await realpath(path).catch(() => resolve(path));
   return resolved.replaceAll('\\', '/');
 }
 

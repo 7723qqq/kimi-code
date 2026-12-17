@@ -3,6 +3,8 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { nodeShellCommand } from '@moonshot-ai/testkit/fixtures';
+
 import { FooterComponent } from '#/tui/components/chrome/footer';
 import type { AppState } from '#/tui/types';
 import { createEmptySessionStats } from '#/tui/utils/session-stats';
@@ -237,6 +239,17 @@ describe('runStatusLineCommand', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it('runs a nodeShellCommand whose source carries shell metacharacters unchanged', async () => {
+    const source = 'process.stdout.write("a&b%c\\"d")';
+    expect(await runStatusLineCommand(nodeShellCommand(source), payload)).toBe('a&b%c"d');
+  });
+
+  it('pipes the payload through a nodeShellCommand', async () => {
+    const line = await runStatusLineCommand(nodeShellCommand('process.stdin.pipe(process.stdout)'), payload);
+    expect(line).not.toBeNull();
+    expect(JSON.parse(line!).model).toBe('kimi-k2');
   });
 
   it('returns null on a nonzero exit', async () => {

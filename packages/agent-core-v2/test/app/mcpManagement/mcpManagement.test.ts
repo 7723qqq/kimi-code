@@ -50,6 +50,7 @@ import {
 import { stubLog } from '../../_base/log/stubs';
 import {
   createMemoryMcpOAuthStore,
+  hostPathClass,
   startEchoHttpMcpServer,
   mockStdioServer,
 } from '../../mcpCore/stubs';
@@ -189,7 +190,7 @@ describe('McpManagementService', () => {
         {
           capabilities: ['process'],
           host: { homeDir: home },
-          pathClass: process.platform === 'win32' ? 'win32' : 'posix',
+          pathClass: hostPathClass,
         },
       ),
       { process: hostProcess },
@@ -216,7 +217,7 @@ describe('McpManagementService', () => {
           osVersion: 'test',
           shellName: 'bash',
           shellPath: '/bin/bash',
-          pathClass: process.platform === 'win32' ? 'win32' : 'posix',
+          pathClass: hostPathClass,
           homeDir: home,
           ready: Promise.resolve(),
         });
