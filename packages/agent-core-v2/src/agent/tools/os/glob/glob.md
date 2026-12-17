@@ -1,4 +1,4 @@
-Find files by glob pattern, sorted by modification time (most recent first).
+Find files by glob pattern, sorted by modification time (most recent first). Glob finds paths; use Read on relevant matches before editing or concluding.
 
 Matches are files only. Use `ls` for directory entries, including empty directories. A pattern like `**/fixtures/**` finds files inside matching directories, not the directories themselves.
 

@@ -1,7 +1,8 @@
 Execute a `${SHELL_NAME}` command. Use this for shell semantics — pipes, env, and anything the dedicated tools do not cover.
 
-- File patterns → `Glob`. Use `ls` for directory entries, including empty directories.
-- File contents → `Grep` to locate matches or `Read` for a known file.
+- File paths → `Glob`. Use `ls` for directory entries, including empty directories.
+- File contents → `Grep` to locate matches or `Read` to inspect a known file. Use `Read` on matched files before editing; never patch from search output.
+- File edits → `Edit`/`Write`. Do not use `grep`, `cat`, `sed`, or shell redirection for file work.
 - Communicate directly, not through `echo` or `printf`.
 
 Each call runs in a fresh shell: variables and `cd` do not persist, so pass `cwd` or use absolute paths. stdout and stderr are combined and may be truncated; a non-zero exit ends the output with `Command failed with exit code: N`. Do not run interactive commands or commands that never exit. ${TIMEOUT_GUIDANCE}

@@ -86,5 +86,5 @@ export function shouldNudgeNotifyUser(
 }
 
 export function renderNotifyUserNudge(count: number): string {
-  return `You have run ${String(count)} rounds of tool calls without calling NotifyUser. Send a brief update now — a short title with your current conclusion, plus key findings and next steps — batched with your next tool calls.`;
+  return `You have run ${String(count)} rounds of tool calls without calling NotifyUser. Send a brief update now — a short title with your current conclusion, plus key findings and next steps — batched with your next tool calls. Keep working after the update; this is not a stopping point.`;
 }

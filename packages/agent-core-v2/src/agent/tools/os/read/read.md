@@ -1,5 +1,6 @@
 Read a known file directly, or pass a `kimi-file://` attachment reference from the current session. Attachments live in session storage; preserve the reference when paging. For directory entries use `ls` in Bash; to discover files by pattern use `Glob`.
 
+- Grep and Glob locate code; they do not read it for you. Before editing a file, read the affected region and enough surrounding context, callers, and tests to understand the change — search snippets are not the file.
 - Text is displayed as `<line-number>\t<content>`. The prefix and trailing `<system>` status are not file content. The default is ${DEFAULT_MAX_CHARS} characters, capped at ${MAX_CHARS} and also subject to a token limit.
 - If you need more of an incomplete range, copy its `Next Read` arguments exactly. Join fragments of the same line without adding a newline. Tail continuations can point to earlier lines. Do not infer what an unread portion contains.
 - Images, videos and PDFs (up to ${MAX_MEDIA_MEGABYTES}MB, subject to format and model limits) require matching input support (`image_in`, `video_in`, `pdf_in`). Text paging does not apply to media. A binary attachment may require a converter with access to the reported server-local path.

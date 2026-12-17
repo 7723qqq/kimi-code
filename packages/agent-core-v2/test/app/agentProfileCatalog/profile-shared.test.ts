@@ -374,6 +374,14 @@ describe('renderSystemPromptResult', () => {
     expect(overridden).not.toContain('Kimi Code CLI');
   });
 
+  it('renders completion, read-before-edit and verification-cadence guidance', () => {
+    const prompt = renderSystemPromptResult('', {}, { skillActive: false }).text;
+    expect(prompt).toContain('A plan, a first working item, a checked-off todo, or one passing narrow test is not completion');
+    expect(prompt).toContain('do not rewrite the whole file with `Write` to make a small change');
+    expect(prompt).toContain('run the narrowest check that can falsify the current edit');
+    expect(prompt).toContain("Completion is judged against the user's whole request");
+  });
+
   it('places the writing rules in the communication section for full and read-only profiles', () => {
     const communicationSection = (prompt: string) =>
       prompt.slice(prompt.indexOf('# Communicating with the user'), prompt.indexOf('# Tool use'));

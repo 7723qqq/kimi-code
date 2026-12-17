@@ -28,7 +28,9 @@ These silently break the build or ship a regression if ignored.
 
 ## Working Principles
 
-- Code is the source of truth. If the goal is unclear, discuss it with the user first. Before changing behavior, read the relevant code, the nearest `DEVELOP.md`/`AGENTS.md`, and [`CONVENTIONS.md`](CONVENTIONS.md); keep changes focused, with no unrelated refactors.
+- Code is the source of truth. If the goal is unclear, discuss it with the user first. Before changing behavior, read the relevant code, the nearest `DEVELOP.md`/`AGENTS.md`, and [`CONVENTIONS.md`](CONVENTIONS.md). Grep/Glob locate code; Read the matched files and callers before editing; change existing files with `Edit` for the affected lines instead of rewriting the whole file.
+- Carry the request to completion. A plan, a first working item, a checked todo, or one narrow passing test is progress, not completion: re-read the original request and verify every explicit requirement; never shrink scope or accept a smaller result on the user's behalf. Keep changes focused on the request, with no unrelated refactors.
+- Verify in proportion to the change. While iterating, run the narrowest check that can falsify the current edit; run package or repository gates at a coherent batch boundary and once before final delivery, not after every edit. Repeating an identical tool call or failure is not progress — diagnose and change approach.
 - Prefer `rg` / `rg --files` when reading code.
 - Never run two test suites at once. The runners enforce a single-instance lock (see [`DEVELOP.md`](DEVELOP.md#suite-concurrency-and-cpu)).
 - When committing, do not add co-author attribution and do not reveal the agent's identity in commit messages, PR descriptions, or explanatory text. Push every commit to `origin` immediately after `git commit` — never let local and remote diverge.

@@ -288,7 +288,7 @@ export class WaitForTool implements IWaitForTool {
     if (this.goals.getGoal().goal?.status === 'active') {
       return 'Stop waiting by reflex: repeated waits stall the goal. Before calling WaitFor again, do every piece of remaining goal work that does not depend on the running background task — there is almost always some. Wait again only if nothing else can proceed until it finishes; even then, WaitFor beats polling with Bash sleep or ending the turn only to be continued again.';
     }
-    return "Stop calling WaitFor. Repeated waiting wastes the user's time and is almost never the right move. Do not call it again in this turn unless the user explicitly asked you to wait. Do something useful now — another part of the task, or verifying earlier work — or end your turn with a progress update. Finished background tasks notify you automatically, so you will not miss the result.";
+    return "Stop calling WaitFor. Repeated waiting wastes the user's time and is almost never the right move. Do not call it again in this turn unless the user explicitly asked you to wait. Do something useful now — continue another part of the task or verify earlier work. End your turn only when the request is complete or genuinely blocked; a progress update is not a stopping point. Finished background tasks notify you automatically, so you will not miss the result.";
   }
 
   private async waitAny(

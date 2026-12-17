@@ -19,6 +19,22 @@ it('forbids guessing code or reasoning backward from an assumed target', () => {
   expect(clause.full).toContain('never draw the target before shooting the arrow');
 });
 
+it('requires carrying the whole request to completion instead of a first slice', () => {
+  const clause = behaviorContractClause('act_and_verify');
+  expect(clause.full).toContain('Ending the turn stops the work');
+  expect(clause.full).toContain(
+    'A checked todo, a written plan, or one passing narrow test is progress, not completion',
+  );
+  expect(clause.full).toContain('Never shrink scope');
+});
+
+it('requires reading code before editing and reading a module before reusing it', () => {
+  const clause = behaviorContractClause('tools_and_repository_context');
+  expect(clause.full).toContain('Grep and Glob locate code');
+  expect(clause.full).toContain('Before editing, Read the affected file');
+  expect(clause.full).toContain('Reuse an existing module only after reading its implementation');
+});
+
 it('carries the safety_and_scope clause by default', () => {
   const projection = renderFullBehaviorContract();
   expect(projection.text).toContain('Weigh reversibility and blast radius before acting');

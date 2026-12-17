@@ -1,6 +1,10 @@
 Launch a subagent to handle a task in its own context.
 
-Large or multi-part tasks and requests for depth, thoroughness, research, or investigation do not authorize launching one; do that work yourself. Agent type descriptions below guide selection only after authorization. Resuming already-authorized work needs no new request. Each subagent starts cold and re-derives context, costing time and tokens.
+Run subagents in the foreground by default. Set `run_in_background=true` only when the user explicitly asks for a background subagent or when you have independent work to do meanwhile; otherwise wait for the result in the foreground rather than backgrounding the subagent and ending the turn.
+
+Large or multi-part tasks and requests for depth, thoroughness, research, or investigation do not authorize launching one; do that work yourself, and still read the code and finish every requirement instead of skimming. Agent type descriptions below guide selection only after authorization. Resuming already-authorized work needs no new request. Each subagent starts cold and re-derives context, costing time and tokens.
+
+Trust but verify: a subagent's report describes what it intended to do, not necessarily what it did. When it reports edits or findings, inspect the actual files or results before reporting the work as done.
 
 Writing the prompt:
 - Brief it like a colleague who just walked into the room: state the goal, list what you already know, hand over the specifics.

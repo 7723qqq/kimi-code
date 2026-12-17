@@ -11,7 +11,10 @@
 - Think from first principles. Start from real requirements, code facts, and verification results; if the goal is unclear, discuss it with the user first.
 - Treat code, not documentation, as the source of truth. Unless the user explicitly says otherwise, do not read ordinary Markdown just to understand the implementation.
 - Before making code changes, read the relevant code and the most recent constraints, and follow the nearest `DEVELOP.md` in the directory tree.
+- Read before you edit: Grep and Glob locate code; Read the affected file region, callers, and tests before editing, and change existing files with `Edit` for the affected lines instead of rewriting the whole file.
+- Carry the request to completion. A plan, a first working item, a checked todo, or one narrow passing test is progress, not completion: re-read the original request and verify every explicit requirement; never shrink scope or accept a smaller result on the user's behalf.
 - Keep changes focused. Do not slip in unrelated refactors along the way.
+- Run the narrowest check while iterating; run package or repository gates at a coherent batch boundary and before final delivery, not after every edit. Repeating an identical tool call or failure is not progress — diagnose and change approach.
 - When committing, do not add any co-author attribution, and do not reveal the identity of the agent in commit messages, PR descriptions, or any explanatory text.
 - Push every commit to `origin` immediately after `git commit`. Never let local and remote diverge — applies to feature, fix, and experimental branches alike, so local work is never lost and the remote does not fall behind.
 
@@ -264,6 +267,7 @@ A change that makes the product silently ignore configuration, silently approve 
 
 ## Completion and Reporting
 
+- A passing narrow test, a checked todo, or a completed batch is not completion of the user's request; keep working while any explicit requirement remains unverified, and report only when the whole request is done or a real blocker remains.
 - When evidence invalidates a task premise, stop the dependent implementation, finish only independently unblocked work, and report the evidence and decision needed instead of substituting a local patch or degraded path, because silently changing the premise changes the requested deliverable.
 - Close with the outcome first, then changed files, exact verification commands and results, remaining risks, and explicit verified versus unverified boundaries, because a conclusion without its evidence is not auditable.
 - Separate unrelated pre-existing failures from failures introduced or fixed by the batch and never count them as green, because otherwise the report hides the actual acceptance state.

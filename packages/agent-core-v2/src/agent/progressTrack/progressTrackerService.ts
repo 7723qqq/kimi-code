@@ -16,8 +16,11 @@ export const EBM_BLIND_MUTATION_THRESHOLD = 3;
 const EBM_REMINDER = [
   `You have made ${EBM_BLIND_MUTATION_THRESHOLD} or more changes since the last time`,
   'a test or check was run, and none of your recent commands could have verified',
-  'them. Run a verification command (tests, typecheck, linter) before making',
-  'further changes, so failures are caught while they are still attributable.',
+  'them. Run a verification command for the narrowest scope that covers the current',
+  'edit (the relevant test file or case, or a targeted typecheck) before making further',
+  'changes, so failures are caught while they are still attributable. Save the package',
+  'or full-suite gates for a coherent milestone and final delivery; a narrow green check',
+  'does not prove the whole request is complete.',
 ].join(' ');
 
 export interface IProgressTrackerService {

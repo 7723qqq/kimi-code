@@ -40,20 +40,21 @@ export const REPEAT_BREAKER_ENV = 'KIMI_CODE_REPEAT_BREAKER';
 const REMINDER_TEXT_1 =
   '\n\n' +
   wrapSystemReminder(
-    'The same tool call has been repeated several times in a row. ' +
-      'Before making your next call, write one sentence stating what new information you expect it to produce. ' +
-      'Then act on that sentence: if it names something this result does not already give you, choose the action that best provides it; otherwise, continue with the evidence you already have.',
+    'The same tool call has been repeated several times in a row, and repeating it is not progress. ' +
+      'Before making your next call, state what new information you expect this call to produce. ' +
+      'If the result already gives you that information, act on it and continue the task with a different step; otherwise choose the action that best provides it. ' +
+      'Do not repeat the identical call again.',
   );
 
 function makeReminderText2(repeatCount: number): string {
   return (
     '\n\n' +
     wrapSystemReminder(
-      `The same tool call has now been issued ${String(repeatCount)} times in a row. ` +
+      `The same tool call has now been issued ${String(repeatCount)} times in a row, and repeating it further is not progress. ` +
         'Choose exactly one of the following and state your choice before acting:\n' +
         '(1) Falsification check: run the cheapest test that could conclusively disprove your current approach, if such a test exists.\n' +
         '(2) Missing input: tell the user precisely what information or decision you need to proceed, and ask for it.\n' +
-        '(3) Conclude: deliver your best result based on the evidence already gathered, listing anything that remains uncertain.',
+        '(3) Change approach: stop repeating this call, act on the evidence you already have, and continue the remaining work by a different route. Do not report the request complete while any requirement remains unfinished or unverified.',
     )
   );
 }
@@ -62,7 +63,7 @@ const REMINDER_TEXT_3 =
   '\n\n' +
   wrapSystemReminder(
     'Write your final response now, without any further tool calls. ' +
-      'Cover: the current blocker, each approach you have tried and what it established, and the specific information or decision you need from the user to unblock progress. ' +
+      'State the concrete blocker, each approach you have tried and what it established, and what remains unfinished or unverified; do not claim the request is complete or present partial work as done. ' +
       'Text only.',
   );
 
@@ -78,7 +79,7 @@ const ABAB_REMINDER_TEXT_1 =
   '\n\n' +
   wrapSystemReminder(
     'An alternating A/B tool-call cycle has been repeated across steps without breaking the loop. ' +
-      'Stop alternating between these two actions: identify what assumption keeps failing, inspect a different source, or pivot to a falsification check before calling tools again.',
+      'Repeating these calls is not progress. Stop alternating between these two actions: identify what assumption keeps failing, inspect a different source, or pivot to a falsification check before calling tools again.',
   );
 
 function makeAbabReminderText2(cycleCount: number): string {
@@ -86,7 +87,7 @@ function makeAbabReminderText2(cycleCount: number): string {
     '\n\n' +
     wrapSystemReminder(
       `The same alternating A/B tool-call cycle has now persisted for ${String(cycleCount)} checks in a row. ` +
-        'Do not repeat either action again. Either state what missing input you need from the user or conclude directly with what you have established.',
+        'Do not repeat either action again. Diagnose what keeps failing, switch approach or source, and continue the remaining work; only ask the user for input that is genuinely missing, and never report the request complete while requirements remain unfinished or unverified.',
     )
   );
 }
@@ -94,8 +95,8 @@ function makeAbabReminderText2(cycleCount: number): string {
 const HANDOFF_VETO_TEXT =
   'This turn was ended by the repeat breaker after the same tool call was issued ' +
   `${String(REPEAT_FORCE_STOP_STREAK)} times in a row. This step accepts a text response only, ` +
-  'so the tool call was not executed. Reply in text: the current blocker, what you tried, ' +
-  'and what you need next.';
+  'so the tool call was not executed. Reply in text with the current blocker, what you tried, ' +
+  'and what remains unfinished or unverified; do not claim the request is complete.';
 
 const HANDOFF_VETO_RESULT: ToolDedupeResult = {
   output: HANDOFF_VETO_TEXT,

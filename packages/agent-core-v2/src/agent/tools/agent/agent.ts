@@ -46,7 +46,7 @@ export const SubagentToolInputSchema = z.preprocess(
       .boolean()
       .optional()
       .describe(
-        'If true, return immediately without waiting for completion. Prefer false unless the task can run independently and there is a clear benefit to not waiting.',
+        'If true, return immediately without waiting for completion. Default to foreground (false): set this only when the user explicitly asks for a background subagent or when you have independent work to do meanwhile; do not background a subagent just to avoid waiting or to end the turn early.',
       ),
     model: z
       .string()
