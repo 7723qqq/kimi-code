@@ -491,6 +491,8 @@ describe('SessionSubagentScopeCacheService', () => {
       }),
       cancel: () => true,
       settled: async () => undefined,
+      loop: { tryAcquireHold: () => ({ dispose: () => {} }) },
+      tryAcquireHold: () => ({ dispose: () => {} }),
       close: async () => undefined,
       start: async () => undefined,
       setProfile: async () => undefined,
@@ -501,8 +503,10 @@ describe('SessionSubagentScopeCacheService', () => {
       promptHandle: () => undefined,
       history: () => [],
       initializeHistory: async () => undefined,
-      tryAcquireQuiescence: () => ({ dispose: () => {} }),
       resetLoop: async () => {},
+      quiesceAndClose: async () => {
+        await Promise.all(ix.get(IAgentToolExecutorService).handlers().map((handler) => handler.stop()));
+      },
     } as unknown as IAgentLoopService);
     ix.stub(ITelemetryService, {
       _serviceBrand: undefined,

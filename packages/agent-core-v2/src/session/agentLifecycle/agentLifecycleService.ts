@@ -39,6 +39,7 @@ import {
   type ProfileBindingSnapshot,
 } from '#/agent/profile/profile';
 import { abortError, isAbortError } from '#/_base/utils/abort';
+import { timeoutOutcome } from '#/_base/utils/promise';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 
 import { historyFromContextPreservingToolNotes } from '#/agent/loop/history';
@@ -82,11 +83,9 @@ import {
 let nextAgentId = 0;
 
 const REMOVE_PROMPT_QUIESCE_TIMEOUT_MS = 3_000;
-const REMOVE_PROMPT_QUIESCE_POLL_MS = 10;
 
 export const agentLifecycleTiming = {
   removePromptQuiesceTimeoutMs: REMOVE_PROMPT_QUIESCE_TIMEOUT_MS,
-  removePromptQuiescePollMs: REMOVE_PROMPT_QUIESCE_POLL_MS,
 };
 
 export class AgentLifecycleService extends Disposable implements IAgentLifecycleService {
@@ -602,70 +601,28 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
     if (compaction !== null && !compaction.abortController.signal.aborted) {
       compaction.abortController.abort(reason);
     }
-    const promptIdleDeadline = Date.now() + agentLifecycleTiming.removePromptQuiesceTimeoutMs;
-    let releaseQuiescence: (() => void) | undefined;
-    for (;;) {
-      for (const queueId of loop.snapshot().queue.map((item) => item.attributes?.promptId)) {
-        if (queueId !== undefined) loop.cancel({ promptId: queueId }, reason);
-      }
-      loop.cancel(undefined, reason);
-      let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
-      let settled: boolean;
-      try {
-        settled = await Promise.race([
-          Promise.all([loop.settled(), compactionSettled]).then(() => true),
-          new Promise<false>((resolve) => {
-            deadlineTimer = setTimeout(() => {
-              resolve(false);
-            }, Math.max(0, promptIdleDeadline - Date.now()));
-          }),
-        ]);
-      } finally {
-        clearTimeout(deadlineTimer);
-      }
-      if (!settled) break;
-      let idle = true;
-      try {
-        const snapshot = loop.snapshot();
-        idle = snapshot.state === 'idle' && snapshot.queue.length === 0;
-      } catch {
-        idle = true;
-      }
-      if (idle) {
-        try {
-          const guard = loop.tryAcquireQuiescence();
-          if (guard !== undefined) {
-            releaseQuiescence = () => guard.dispose();
-            break;
-          }
-        } catch {
-          break;
-        }
-      }
-      if (Date.now() >= promptIdleDeadline) break;
-      await new Promise((resolve) => setTimeout(resolve, agentLifecycleTiming.removePromptQuiescePollMs));
-    }
     let stopError: Error | undefined;
+    const closing = loop.quiesceAndClose({ reason, timeoutMs: agentLifecycleTiming.removePromptQuiesceTimeoutMs });
+    const deadline = timeoutOutcome(agentLifecycleTiming.removePromptQuiesceTimeoutMs, null);
     try {
-      await loop.close();
+      await Promise.race([compactionSettled, deadline]);
+      await closing;
     } catch (error) {
       stopError = error instanceof Error ? error : new Error(String(error));
+    } finally {
+      deadline.clear();
     }
     try {
       await handle.accessor.get(IAgentTaskService).stopAllOnExit('Session closed');
     } catch (error) {
-      stopError = error instanceof Error ? error : new Error(String(error));
+      stopError ??= error instanceof Error ? error : new Error(String(error));
     }
+    await handle.accessor.get(IEventDispatcher).flush().catch(onUnexpectedError);
+    managed.killSpace();
     try {
-      await handle.accessor.get(IEventDispatcher).flush().catch(onUnexpectedError);
-      managed.killSpace();
-      try {
-        await managed.handle.dispose();
-      } catch (error) {
-        stopError ??= error instanceof Error ? error : new Error(String(error));
-      }
-    } finally {
-      releaseQuiescence?.();
+      await managed.handle.dispose();
+    } catch (error) {
+      stopError ??= error instanceof Error ? error : new Error(String(error));
     }
     if (this.roster.get(agent.agentId) === managed) this.roster.delete(agent.agentId);
     detachInteractionAgent(agent.agentId, this.ctx.sessionId);

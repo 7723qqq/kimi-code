@@ -5,6 +5,7 @@ import type { WaitOpts } from '#/utils/wait';
 import { createActorLoop } from './loop-actor';
 import type { LoopInput } from './contract/command';
 import type { LoopAck, LoopEmitted } from './contract/emitted';
+import type { LoopGate, LoopHold, LoopHoldKind, QuiesceAndCloseOptions } from './contract/hold';
 import type { LoopHooks } from './contract/hook';
 import type { RemindMessage } from './contract/inbox';
 import type { TurnOutcome } from './contract/outcome';
@@ -82,6 +83,9 @@ export interface Loop {
   runTurn(message: UserMessage, opts?: { readonly signal?: AbortSignal }): Promise<TurnOutcome>;
   waitForIdle(): Promise<void>;
   close(): Promise<void>;
+  tryAcquireHold(kind: LoopHoldKind): LoopHold | undefined;
+  acquireGate(): LoopGate | undefined;
+  quiesceAndClose(options?: QuiesceAndCloseOptions): Promise<void>;
 }
 
 export function createLoop(options: CreateLoopOptions): Loop {

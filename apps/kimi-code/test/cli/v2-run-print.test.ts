@@ -254,7 +254,8 @@ function makeFakeHarness() {
         })),
         cancel: jest.fn(() => false),
         settled: jest.fn(async () => {}),
-        tryAcquireQuiescence: jest.fn(() => ({ dispose: jest.fn() })),
+        loop: { tryAcquireHold: jest.fn(() => ({ dispose: jest.fn() })) },
+        tryAcquireHold: jest.fn(() => ({ dispose: jest.fn() })),
       },
     ],
     [IAgentScopeContext, makeAgentScopeContext({ agentId: 'main', agentScope: 'agents/main' })],
@@ -1084,7 +1085,7 @@ describe('runV2Print', () => {
       snapshot: ReturnType<typeof jest.fn>;
       cancel: ReturnType<typeof jest.fn>;
       settled: ReturnType<typeof jest.fn>;
-      tryAcquireQuiescence: ReturnType<typeof jest.fn>;
+      tryAcquireHold: ReturnType<typeof jest.fn>;
     };
     loop.snapshot.mockReturnValue({
       state: 'running',
@@ -1105,7 +1106,7 @@ describe('runV2Print', () => {
       if (!order.includes('settled')) order.push('settled');
     });
     const guardDispose = jest.fn();
-    loop.tryAcquireQuiescence = jest.fn(() => ({ dispose: guardDispose }));
+    loop.tryAcquireHold = jest.fn(() => ({ dispose: guardDispose }));
     const taskService = agentServices.get(IAgentTaskService) as {
       stopAllOnExit: ReturnType<typeof jest.fn>;
     };
@@ -1218,7 +1219,7 @@ describe('runV2Print', () => {
 
     expect(order).toEqual(['stop', 'cancel', 'settled', 'flush', 'exit:130']);
     // The guard taken during quiesce is only released after app.dispose().
-    expect(loop.tryAcquireQuiescence).toHaveBeenCalled();
+    expect(loop.tryAcquireHold).toHaveBeenCalledWith('quiescence');
     const lastGuardRelease = guardDispose.mock.invocationCallOrder.at(-1);
     const appDisposeOrder = app.dispose.mock.invocationCallOrder[0];
     expect(lastGuardRelease).toBeGreaterThan(appDisposeOrder!);

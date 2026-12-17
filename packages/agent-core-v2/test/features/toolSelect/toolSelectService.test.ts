@@ -335,13 +335,15 @@ class FakeLoopService {
     throw new Error('unused in this suite');
   }
 
-  tryAcquireQuiescence(): IDisposable | undefined {
-    return toDisposable(() => {});
-  }
+  readonly loop = {
+    tryAcquireHold: () => toDisposable(() => {}),
+  } as unknown as IAgentLoopService['loop'];
 
-  tryAcquireHistorySnapshot(): IDisposable | undefined {
-    return toDisposable(() => {});
-  }
+  readonly tryAcquireHold = () => ({ kind: 'quiescence' as const, dispose: () => {} });
+
+  readonly beginPromptAdmission = () => ({ dispose: () => {} });
+
+  async quiesceAndClose(): Promise<void> {}
 
   buildAttachBundle(): never {
     throw new Error('unused in this suite');

@@ -1,12 +1,13 @@
 import {
   daemonFileRefFromPart,
   parseDaemonFileUrl,
-  projectPromptContentParts as projectAgentPromptContentParts,
   type ContentPart,
   type ContextMessage,
 } from '@moonshot-ai/agent-core-v2';
 
 import type { Message, MessageContent, MessageRole, ToolUseContent } from '../../protocol/message';
+
+export { projectPromptContentParts } from '@moonshot-ai/agent-core-v2';
 
 function deriveMessageId(sessionId: string, index: number): string {
   const padded = String(index).padStart(6, '0');
@@ -183,10 +184,6 @@ function buildProtocolContent(msg: ContextMessage): MessageContent[] {
   }
 
   return base;
-}
-
-export function projectPromptContentParts(content: readonly ContentPart[]): MessageContent[] {
-  return projectAgentPromptContentParts(content) as MessageContent[];
 }
 
 export function toProtocolMessage(

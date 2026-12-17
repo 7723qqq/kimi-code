@@ -1310,7 +1310,7 @@ describe('SessionManager move', () => {
       ({
         id: 'main',
         accessor: accessorOf([
-          [IAgentLoopService, { tryAcquireQuiescence: () => ({ dispose: () => {} }) }],
+          [IAgentLoopService, { tryAcquireHold: () => ({ dispose: () => {} }) }],
           [IAgentCronService, { list: () => [] }],
           ...extra,
         ]),

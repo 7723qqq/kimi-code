@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, spyOn } from 'bun:test';
 
+import { deferred } from '@moonshot-ai/testkit/fixtures';
+
 import { type IDisposable } from '#/_base/di/lifecycle';
 import {
   resetUnexpectedErrorHandler,
@@ -38,6 +40,8 @@ import { TodoUpdated, ToolsUpdateStore } from '#/features/todo/todoOps';
 import { IAgentTodoService } from '#/features/todo/todoService';
 import { APIRequestTooLargeError, APIStatusError } from '#/llm-adapter/contract/errors';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
+import { ISessionMcpHandle } from '#/session/mcp/sessionMcpHandle';
+import { McpConnectionManager } from '#/mcpCore/connection-manager';
 import { ISessionRunGate } from '#/session/sessionActivity/sessionRunGate';
 import type { DurableAgentRuntimeParticipant } from '#/state/eventDispatcher';
 import { IEventDispatcher } from '#/state/eventDispatcher';
@@ -47,6 +51,7 @@ import { IWireService } from '#/wire/wire';
 
 import { stubFlag } from '../../app/flag/stubs';
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
+import { sessionService } from '../../harness/agent';
 import {
   agentService,
   appService,
@@ -1414,3 +1419,39 @@ function legacyWireFold(records: readonly WireRecord[]): {
     skippedUnknownTypes,
   };
 }
+
+
+describe('AgentLoopService disposing hold guard', () => {
+  it('rejects undo and manual compaction once loop close begins during startup', async () => {
+    const mcpReady = deferred();
+    const ctx = createTestAgent(
+      sessionService(ISessionMcpHandle, {
+        _serviceBrand: undefined,
+        ready: mcpReady.promise,
+        connectionManager: new McpConnectionManager(),
+      }),
+    );
+    await ctx.restorePersisted(false);
+    const loop = ctx.get(IAgentLoopService);
+    ctx.appendTurnExchange('kept', 'answer');
+    const starting = loop.ready();
+    const closing = loop.close();
+    try {
+      expect(() => loop.tryAcquireHold('quiescence')).toThrow(/disposed/i);
+      let undoError: unknown;
+      try {
+        await ctx.get(IAgentConversationUndoService).undo(1);
+      } catch (error) {
+        undoError = error;
+      }
+      expect(String(undoError)).toMatch(/disposed/i);
+      expect(() => ctx.get(IAgentFullCompactionService).begin({ source: 'manual' })).toThrow(/disposed/i);
+      expect(ctx.llmCalls).toHaveLength(0);
+    } finally {
+      mcpReady.resolve();
+      await starting.catch(() => undefined);
+      await closing;
+      await ctx.dispose();
+    }
+  });
+});

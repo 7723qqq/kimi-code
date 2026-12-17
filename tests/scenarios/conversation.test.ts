@@ -1,10 +1,12 @@
 import { once } from 'node:events';
-import { readFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { readdir, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 
 import { describe, expect } from 'bun:test';
 import { poll } from '@moonshot-ai/testkit/bun';
-import { deferred, solidPng } from '@moonshot-ai/testkit/fixtures';
-import { agent, bash, call, held, httpError, say, think, withUsage } from '@moonshot-ai/testkit/model';
+import { deferred, solidPng, type TestHome } from '@moonshot-ai/testkit/fixtures';
+import { agent, bash, call, held, httpError, say, streamError, think, withUsage } from '@moonshot-ai/testkit/model';
 
 import { scenarioTest } from './support/scenario';
 
@@ -433,6 +435,143 @@ describe('conversation over KAP', () => {
     expect(JSON.stringify(wsUserItems)).not.toContain(firstPath);
     expect(JSON.stringify(wsUserItems)).not.toContain(secondPath);
   });
+  test('keeps live step ids unified with wire step.begin across 429, 503 and 400 recovery retries without synthetic error closures', async ({ kap, model }) => {
+    model.script(
+      streamError(say('partial-429'), { status: 429, message: 'temporary upstream busy', retryAfterMs: 1 }),
+      say('recovered from 429'),
+      httpError(503, { message: 'temporary upstream unavailable', retryAfterMs: 1 }),
+      say('recovered from 503'),
+      bash(printLine('before-structure-error'), { id: 'call_before_structure' }),
+      httpError(400, { message: 'text content blocks must be non-empty' }),
+      say('recovered from 400 structure'),
+    );
+    const socket = await kap.connect();
+    const session = await kap.createSession();
+    await socket.subscribe(session.id);
+
+    const runRetryTurn = async (text: string) => {
+      const mark = socket.mark();
+      await kap.prompt(session.id, text);
+      expect((await kap.waitIdle(session.id)).last_turn_outcome).toBe('completed');
+      const frames = socket.frames.slice(mark);
+      const failedStepUpdates = countFailedStepUpdates(frames);
+      const removed = frames.findIndex((frame) => frame.type === 'item.removed');
+      const retry = frames.findIndex(isRetryUpdate);
+      const restarted = findRestartedAssistantIndex(frames, removed);
+      return { failedStepUpdates, removed, retry, restarted };
+    };
+
+    const turn429 = await runRetryTurn('trigger 429');
+    expect(turn429.failedStepUpdates).toBe(0);
+    expect(turn429.removed).toBeGreaterThanOrEqual(0);
+    expect(turn429.retry).toBeGreaterThan(turn429.removed);
+    expect(turn429.restarted).toBeGreaterThan(turn429.retry);
+
+    const turn503 = await runRetryTurn('trigger 503');
+    expect(turn503.failedStepUpdates).toBe(0);
+    expect(turn503.removed).toBe(-1);
+    expect(turn503.retry).toBeGreaterThanOrEqual(0);
+    expect(turn503.restarted).toBeGreaterThan(turn503.retry);
+
+    const turn400 = await runRetryTurn('trigger 400 structure');
+    expect(turn400.failedStepUpdates).toBe(0);
+    expect(turn400.retry).toBe(-1);
+    expect(model.requests('main')).toHaveLength(7);
+
+    const wire = await readMainWireRecords(kap.home, session.id);
+    const loopEvents = wire
+      .filter((record) => record['type'] === 'context.append_loop_event')
+      .map((record) => record['event'] as Record<string, unknown>);
+    const begins = loopEvents.filter((event) => event['type'] === 'step.begin');
+    const ends = loopEvents.filter((event) => event['type'] === 'step.end');
+    expect(begins).toHaveLength(4);
+    expect(ends).toHaveLength(4);
+    expect(ends.filter((event) => event['finishReason'] === 'error')).toEqual([]);
+
+    const wireStepIds = new Set(begins.map((event) => String(event['uuid'])));
+    const liveStepIds = liveAssistantStepIds(socket.frames, session.id);
+    expect(liveStepIds.length).toBeGreaterThanOrEqual(3);
+    for (const stepId of liveStepIds) expect(wireStepIds.has(stepId)).toBe(true);
+  });
+
+  test('retries a mid-stream failure after a partial tool call without executing it or leaking it into wire', async ({ kap, model }) => {
+    model.script(
+      streamError(call('Write', { path: 'never-written.txt', content: 'never' }, { id: 'call_partial_never_ran' }), {
+        status: 400,
+        message: 'mid-stream failure',
+      }),
+      say('recovered after stream failure'),
+    );
+    const session = await kap.createSession();
+
+    await kap.prompt(session.id, 'start a write that breaks mid-stream');
+    expect((await kap.waitIdle(session.id)).last_turn_outcome).toBe('completed');
+
+    expect(model.requests('main')).toHaveLength(2);
+    expect(model.request(1).view.messages).toEqual(model.request(0).view.messages);
+    expect(existsSync(join(kap.home.workspace, 'never-written.txt'))).toBe(false);
+
+    const wire = await readMainWireRecords(kap.home, session.id);
+    const loopEvents = wire
+      .filter((record) => record['type'] === 'context.append_loop_event')
+      .map((record) => record['event'] as Record<string, unknown>);
+    expect(loopEvents.filter((event) => event['type'] === 'step.begin')).toHaveLength(1);
+    expect(loopEvents.filter((event) => event['type'] === 'step.end')).toHaveLength(1);
+    expect(loopEvents.filter(isErrorStepEnd)).toEqual([]);
+    expect(loopEvents.filter((event) => event['type'] === 'tool.call')).toEqual([]);
+    expect(JSON.stringify(wire)).not.toContain('call_partial_never_ran');
+  });
+
+  test('persists turn.ended before deferred token counting records and prompt.completed', async ({ kap, model }) => {
+    model.script(withUsage({ input: 64, output: 12 }, say('counted answer')));
+    const session = await kap.createSession();
+    await kap.prompt(session.id, 'count this turn');
+    await kap.waitIdle(session.id);
+
+    const wire = await readMainWireRecords(kap.home, session.id);
+    const types = wire.map((record) => String(record['type']));
+    const turnEnded = types.indexOf('turn.ended');
+    const tokenRecorded = types.indexOf('token_counting.turn_recorded');
+    const promptCompleted = types.indexOf('prompt.completed');
+    expect(turnEnded).toBeGreaterThanOrEqual(0);
+    expect(tokenRecorded).toBeGreaterThan(turnEnded);
+    expect(promptCompleted).toBeGreaterThan(tokenRecorded);
+    expect(types.slice(turnEnded, promptCompleted + 1)).toEqual(['turn.ended', 'token_counting.turn_recorded', 'prompt.completed']);
+  });
+
+  test('replays identical turns after compaction, undo, fork and a server restart', async ({ kap, model }) => {
+    model.script(
+      withUsage({ input: 80, output: 12 }, say('first answer')),
+      withUsage({ input: 90, output: 12 }, say('second answer')),
+      withUsage({ input: 100, output: 12 }, say('replacement second answer')),
+      withUsage({ input: 60, output: 8 }, say('forked answer')),
+    );
+    model.lane('compaction').script(withUsage({ input: 120, output: 30 }, say('summary of first answer')));
+    const session = await kap.createSession();
+
+    await kap.prompt(session.id, 'first question');
+    await kap.waitIdle(session.id);
+    await kap.compact(session.id);
+    await kap.waitIdle(session.id);
+    await kap.prompt(session.id, 'second question');
+    await kap.waitIdle(session.id);
+
+    const secondTurn = findSecondAgentTurn(await kap.turns(session.id));
+    await kap.undo(session.id, secondTurn.turn_id);
+    await kap.prompt(session.id, 'replacement second question');
+    await kap.waitIdle(session.id);
+
+    const forked = await kap.fork(session.id, { turn_index: 0, title: 'fork at first turn' });
+    await kap.prompt(forked.id, 'forked follow up');
+    await kap.waitIdle(forked.id);
+
+    const beforeRestart = await kap.turns(session.id);
+    const forkedBeforeRestart = await kap.turns(forked.id);
+    await kap.restart();
+
+    expect(await kap.turns(session.id)).toEqual(beforeRestart);
+    expect(await kap.turns(forked.id)).toEqual(forkedBeforeRestart);
+  });
 });
 
 function isMainAgentFrame(frame: Record<string, unknown>, sessionId: string): boolean {
@@ -484,4 +623,63 @@ async function uploadImageFile(
   };
   expect(body.code).toBe(0);
   return body.data;
+}
+
+function itemOf(frame: Record<string, unknown>): { readonly type?: unknown; readonly item_id?: unknown } | undefined {
+  const item = frame['item'];
+  return typeof item === 'object' && item !== null ? (item as { readonly type?: unknown; readonly item_id?: unknown }) : undefined;
+}
+
+function printLine(line: string): string {
+  return `printf '%s\\n' '${line.trimEnd()}'`;
+}
+
+async function readMainWireRecords(home: TestHome, sessionId: string): Promise<readonly Record<string, unknown>[]> {
+  const sessions = join(home.dataDir, 'sessions');
+  for (const workspace of await readdir(sessions)) {
+    const wire = join(sessions, workspace, sessionId, 'agents', 'main', 'wire.jsonl');
+    if (!existsSync(wire)) continue;
+    const text = (await readFile(wire, 'utf8')).trim();
+    return text === '' ? [] : text.split('\n').map((line) => JSON.parse(line) as Record<string, unknown>);
+  }
+  return [];
+}
+
+
+function isRetryUpdate(frame: Record<string, unknown>): boolean {
+  return frame.type === 'turn.updated' && frame['retry'] !== undefined;
+}
+
+function countFailedStepUpdates(frames: readonly Record<string, unknown>[]): number {
+  return frames.filter((frame) => {
+    const step = frame['step'] as { readonly outcome?: string; readonly status?: string } | undefined;
+    return frame.type === 'turn.updated' && (step?.outcome === 'failed' || step?.status === 'failed');
+  }).length;
+}
+
+function findRestartedAssistantIndex(frames: readonly Record<string, unknown>[], removed: number): number {
+  return frames.findIndex(
+    (frame, index) => index > removed && frame.type === 'item.started' && itemOf(frame)?.type === 'assistant_message',
+  );
+}
+
+function liveAssistantStepIds(frames: readonly Record<string, unknown>[], sessionId: string): string[] {
+  return frames
+    .filter((frame) => {
+      const type = itemOf(frame)?.type;
+      return frame.type === 'item.started' && frame['session_id'] === sessionId && (type === 'assistant_message' || type === 'reasoning');
+    })
+    .map((frame) => String(itemOf(frame)?.item_id).split(':')[0] ?? '');
+}
+
+function isErrorStepEnd(event: Record<string, unknown>): boolean {
+  return event['type'] === 'step.end' && event['finishReason'] === 'error';
+}
+
+function findSecondAgentTurn<T extends { readonly turn_id: string; readonly [key: string]: unknown }>(
+  turns: readonly T[],
+): T {
+  const found = turns.find((turn) => turn['kind'] === 'agent' && turn['turn_number'] === 1);
+  if (found === undefined) throw new Error('second agent turn not found');
+  return found;
 }

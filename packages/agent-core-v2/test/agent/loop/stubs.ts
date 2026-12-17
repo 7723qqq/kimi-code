@@ -310,8 +310,10 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
       active.cancel(reason);
       return true;
     },
-    tryAcquireQuiescence: () => toDisposable(() => {}),
-    tryAcquireHistorySnapshot: () => toDisposable(() => {}),
+    loop: { tryAcquireHold: () => toDisposable(() => {}) } as unknown as StubLoop['loop'],
+    tryAcquireHold: () => ({ kind: 'quiescence', dispose: () => {} }),
+    beginPromptAdmission: () => ({ dispose: () => {} }),
+    quiesceAndClose: () => Promise.resolve(),
     resetLoop: async () => {},
     registerLoopErrorHandler: errorHandlers.register,
     settled: () => Promise.resolve(undefined),

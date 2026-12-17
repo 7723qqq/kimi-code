@@ -1462,7 +1462,7 @@ describe('server-v2 /api/v1/sessions', () => {
       .get(IAgentLifecycleService)
       .handleOf('main')!
       .accessor.get(IAgentLoopService);
-    const pause = loop.tryAcquireQuiescence()!;
+    const pause = loop.loop.tryAcquireHold('quiescence')!;
     try {
       const result = await postJson<SessionWire>(
         `/api/v1/sessions/${created.body.data.id}/profile`,

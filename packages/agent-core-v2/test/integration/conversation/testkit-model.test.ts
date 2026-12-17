@@ -1,8 +1,18 @@
+import { PassThrough, Readable } from 'node:stream';
 import { afterEach, expect, test } from 'bun:test';
 
+import { deferred } from '@moonshot-ai/testkit/fixtures';
+
+import type { IHostProcess } from '#/os/interface/hostProcess';
 import { IAgentUserToolService } from '#/agent/userTool/userTool';
 
-import { openTestAgent, type TestAgentContext } from '../../harness';
+import {
+  createCommandRunner,
+  execEnvServices,
+  openTestAgent,
+  permissionModeServices,
+  type TestAgentContext,
+} from '../../harness';
 
 interface ModelMessage {
   readonly role: string;
@@ -26,6 +36,7 @@ interface ModelRequest {
 interface FakeModel {
   readonly baseUrl: string;
   script(...steps: readonly unknown[]): unknown;
+  lane(name: string): { script(...steps: readonly unknown[]): unknown };
   hold(name: string): {
     reached(options?: { readonly timeoutMs?: number }): Promise<void>;
     release(): void;
@@ -37,12 +48,14 @@ interface FakeModel {
 
 interface TestkitModelModule {
   startFakeModel(): Promise<FakeModel>;
+  call(name: string, args: Readonly<Record<string, unknown>>, options?: { readonly id?: string }): unknown;
+  reply(...steps: readonly unknown[]): unknown;
   say(text: string | readonly string[]): unknown;
   held(name: string, step: unknown, beforeUnit?: number): unknown;
 }
 
 const testkit = (await import('@moonshot-ai/testkit/model' as string)) as TestkitModelModule;
-const { held, say, startFakeModel } = testkit;
+const { call, held, reply, say, startFakeModel } = testkit;
 
 const agents: TestAgentContext[] = [];
 const models: FakeModel[] = [];
@@ -152,4 +165,123 @@ test('fails an engine test that leaves a reached hold unreleased', async () => {
   await agent.rpc.prompt({ input: [{ type: 'text', text: 'go' }] });
   await model.hold('forgotten').reached();
   expect(() => model.verify()).toThrow(/hold "forgotten" was reached by request #0 but never released, failed, or cut/);
+});
+
+
+async function withStoppedTurnAfterBackgroundCompletion(
+  run: (context: {
+    readonly agent: TestAgentContext;
+    readonly model: FakeModel;
+  }) => Promise<void>,
+): Promise<void> {
+  const bgStarted = deferred();
+  const bgExit = deferred<number>();
+  const stdout = new PassThrough();
+  let exitCode: number | null = null;
+  const heldProcess: IHostProcess = {
+    _serviceBrand: undefined,
+    pid: 101,
+    get exitCode() {
+      return exitCode;
+    },
+    stdin: new PassThrough(),
+    stdout,
+    stderr: Readable.from(['']),
+    wait: () => bgExit.promise,
+    kill: () => {
+      if (exitCode !== null) return Promise.resolve();
+      exitCode = 137;
+      bgExit.resolve(137);
+      return Promise.resolve();
+    },
+    dispose: () => {},
+  };
+  const immediate = createCommandRunner('ok');
+  const model = await startFakeModel();
+  const agent = await openTestAgent(
+    { model: { baseUrl: model.baseUrl, apiKey: 'test-key', model: 'testkit-model' } },
+    permissionModeServices('yolo'),
+    execEnvServices({
+      processRunner: {
+        _serviceBrand: undefined,
+        spawn: (command, args, options) => {
+          if (args?.some((arg) => arg.includes('hold-background-task')) !== true) {
+            return immediate.spawn(command, args, options);
+          }
+          bgStarted.resolve();
+          return Promise.resolve(heldProcess);
+        },
+      },
+    }),
+  );
+  try {
+    model.script(
+      reply(call('Bash', { command: 'hold-background-task', description: 'Hold background task', run_in_background: true }, { id: 'call_bg' })),
+      say('Background task started.'),
+    );
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'Start a background task.' }] });
+    expect(await agent.untilTurnEnd()).toContainEqual(completed);
+    await bgStarted.promise;
+
+    model.script(held('second-turn', say(['Working on it']), 1));
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'Second turn to cancel.' }] });
+    await model.hold('second-turn').reached();
+
+    const terminated = agent.once('task.terminated');
+    stdout.end('background output');
+    exitCode = 0;
+    bgExit.resolve(0);
+    await terminated;
+
+    const cancelledTurn = agent.untilTurnEnd();
+    const cancelledEvent = agent.once('turn.ended');
+    await agent.rpc.cancel({});
+    model.hold('second-turn').release();
+    expect(await cancelledTurn).toContainEqual(
+      expect.objectContaining({
+        event: 'turn.ended',
+        args: expect.objectContaining({ reason: 'cancelled', interruptReason: 'user_cancelled' }),
+      }),
+    );
+    await cancelledEvent;
+    await run({ agent, model });
+    model.verify();
+  } finally {
+    await agent.dispose();
+    await model.close();
+  }
+}
+
+test('allows undo after stopping a turn whose background task just finished', async () => {
+  await withStoppedTurnAfterBackgroundCompletion(async ({ agent, model }) => {
+    model.script(say('Background task acknowledged.'));
+    const noticeTurn = agent.untilTurnEnd();
+    expect(await agent.rpc.undoHistory({ count: 1 })).toBe(1);
+    expect(await noticeTurn).toContainEqual(completed);
+
+    const noticeTexts = model.requests('main').at(-1)!.texts('user').join(' ');
+    expect(noticeTexts).toContain('Start a background task.');
+    expect(noticeTexts).not.toContain('Second turn to cancel.');
+    expect(noticeTexts).toContain('task.completed');
+  });
+});
+
+test('allows manual compaction after stopping a turn whose background task just finished and delivers the notice on the next prompt', async () => {
+  await withStoppedTurnAfterBackgroundCompletion(async ({ agent, model }) => {
+    const requestsBeforeCompact = model.requests('main').length;
+    model.script(say('Summary with the background start.'));
+    const compacted = agent.once('compaction.completed');
+    await agent.rpc.beginCompaction({});
+    await compacted;
+    expect(model.requests('main')).toHaveLength(requestsBeforeCompact + 1);
+
+    model.script(say('Acknowledged the background result.'));
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'What happened?' }] });
+    await agent.untilTurnEnd();
+    expect(await agent.untilTurnEnd()).toContainEqual(completed);
+
+    const userTexts = model.requests('main').at(-1)!.texts('user').join(' ');
+    expect(userTexts).toContain('What happened?');
+    expect(userTexts).toContain('task.completed');
+  });
 });

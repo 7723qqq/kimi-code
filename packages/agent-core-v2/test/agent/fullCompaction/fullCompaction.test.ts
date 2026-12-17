@@ -669,11 +669,11 @@ describe('FullCompaction', () => {
 
     expect(ctx.get(IAgentFullCompactionService).begin({ source: 'manual' })).toBe(true);
     await compactionStarted;
-    expect(ctx.get(IAgentLoopService).tryAcquireQuiescence()).toBeUndefined();
+    expect(ctx.get(IAgentLoopService).loop.tryAcquireHold('quiescence')).toBeUndefined();
 
     release();
     await ctx.get(IAgentFullCompactionService).compacting?.promise;
-    const lease = ctx.get(IAgentLoopService).tryAcquireQuiescence();
+    const lease = ctx.get(IAgentLoopService).loop.tryAcquireHold('quiescence');
     expect(lease).toBeDefined();
     lease?.dispose();
     hook.dispose();

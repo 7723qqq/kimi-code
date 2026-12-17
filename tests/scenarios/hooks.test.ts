@@ -1,8 +1,10 @@
+import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { describe, expect } from 'bun:test';
-import { say } from '@moonshot-ai/testkit/model';
+import { until } from '@moonshot-ai/testkit/fixtures';
+import { held, say } from '@moonshot-ai/testkit/model';
 
 import { scenarioTest, type ScenarioFixtures } from './support/scenario';
 
@@ -104,6 +106,45 @@ describe('hooks over KAP', () => {
     const turns = await kap.turns(session.id);
     expect(turns.at(-1)).toMatchObject({ outcome: 'completed' });
     expect(turns.at(-1)?.items.at(-1)).toMatchObject({ type: 'assistant_message', text: 'answer after compaction' });
+  });
+
+  gateTest('retracts a prompt aborted during UserPromptSubmit and reuses turn number zero', async ({ kap, model }) => {
+    model.script(
+      held('survivor-stream', say(['survivor part one ', 'survivor part two']), 1),
+      say('survivor steered reply'),
+    );
+    const session = await kap.createSession();
+    const enteredPath = join(kap.home.workspace, 'hook-entered');
+    const gatePath = join(kap.home.workspace, 'gate');
+
+    const retractedPrompt = kap.prompt(session.id, 'hold-at-gate and retract me', { promptId: 'p_retracted' });
+    await until('UserPromptSubmit hook entered', () => existsSync(enteredPath));
+    const abortAck = await kap.rest.post<{ readonly aborted: boolean }>(
+      `/api/v1/sessions/${session.id}/prompts/p_retracted:abort`,
+      {},
+    );
+    expect(abortAck).toEqual({ aborted: true });
+    await writeFile(gatePath, 'open' + String.fromCodePoint(10));
+    await retractedPrompt;
+    await kap.waitIdle(session.id);
+    expect(model.requests('main')).toEqual([]);
+
+    await kap.prompt(session.id, 'surviving question', { promptId: 'p_survivor' });
+    await model.hold('survivor-stream').reached();
+    try {
+      await kap.steer(session.id, 'steer the survivor', { promptId: 'p_steer' });
+    } finally {
+      model.hold('survivor-stream').release();
+    }
+    await kap.waitIdle(session.id);
+
+    const turns = await kap.turns(session.id);
+    expect(turns.map((turn) => [turn.ordinal, turn['turn_number']])).toEqual([[0, 0]]);
+    expect(turns.at(-1)).toMatchObject({ outcome: 'completed' });
+    const requests = model.requests('main');
+    expect(requests).toHaveLength(2);
+    expect(JSON.stringify(requests)).not.toContain('hold-at-gate and retract me');
+    expect(requests[1]?.userTextsSinceReply.at(-1)).toBe('steer the survivor');
   });
 
   for (const [label, submit] of STOPPED_EARLY) {

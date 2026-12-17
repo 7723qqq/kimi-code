@@ -222,7 +222,7 @@ describe('AgentTaskService Wire history', () => {
   it('restores an undelivered terminal notification through Core once', async () => {
     const completed = processInfo({ status: 'completed', endedAt: 200, exitCode: 0 });
     const loop = ctx.get(IAgentLoopService);
-    const quiescence = loop.tryAcquireQuiescence();
+    const quiescence = loop.loop.tryAcquireHold('quiescence');
     expect(quiescence).toBeDefined();
 
     await restoreTaskHistory(ctx, [completed]);
