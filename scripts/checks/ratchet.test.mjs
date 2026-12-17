@@ -16,6 +16,7 @@ import {
   main,
   ratchetConfigProblems,
   ratchetRules,
+  rawConfigProblems,
   ruleOf,
   trackedFiles,
 } from './ratchet.mjs';
@@ -175,8 +176,8 @@ await test('ratchetConfigProblems reports root settings that differ from the mai
   ]);
 });
 
-await test('ratchetConfigProblems reports a root rule that turns off or downgrades a rule the main config enforces', () => {
-  const changed = (rule) => [`${rule} is enforced by .oxlintrc.json and weakened at the root`];
+await test('ratchetConfigProblems reports a root rule that turns off or changes a rule the main config enforces', () => {
+  const changed = (rule) => [`${rule} is enforced by .oxlintrc.json and changed at the root`];
   assert.deepEqual(ratchetConfigProblems(MAIN_CONFIG, ratchetConfig({ rules: { 'eslint/eqeqeq': 'allow' } })), changed('eslint/eqeqeq'));
   assert.deepEqual(ratchetConfigProblems(MAIN_CONFIG, ratchetConfig({ rules: { 'eslint/no-var': 'warn' } })), changed('eslint/no-var'));
   assert.deepEqual(
@@ -185,10 +186,64 @@ await test('ratchetConfigProblems reports a root rule that turns off or downgrad
   );
 });
 
+await test('ratchetConfigProblems reports a root rule that touches a rule the main config enforces only inside an override', () => {
+  assert.deepEqual(
+    ratchetConfigProblems(MAIN_CONFIG, ratchetConfig({ rules: { 'vitest/no-focused-tests': 'warn' } })),
+    ['vitest/no-focused-tests is enforced by .oxlintrc.json and changed at the root'],
+  );
+});
+
 await test('ratchetConfigProblems reports a frozen rule set to error at the root', () => {
   assert.deepEqual(ratchetConfigProblems(MAIN_CONFIG, ratchetConfig({ rules: { 'eslint/prefer-const': 'error' } })), [
-    'eslint/prefer-const is not enforced by .oxlintrc.json and set to error at the root',
+    'eslint/prefer-const is set to error at the root',
   ]);
+});
+
+await test('ratchetConfigProblems rejects disabling or weakening a main jsPlugin rule hidden from print-config', () => {
+  const rawMain = { jsPlugins: ['./scripts/plugin.mjs'], rules: { 'kimi/no-crypto-random-uuid': 'error' } };
+  const disabled = ratchetConfig({ overrides: [{ files: ['src/**'], rules: { 'kimi/no-crypto-random-uuid': 'off' } }] });
+  assert.deepEqual(ratchetConfigProblems(MAIN_CONFIG, disabled, { rawMain }), [
+    'override src/**: kimi/no-crypto-random-uuid is turned off but .oxlintrc.json enforces it',
+  ]);
+  const weakened = ratchetConfig({ overrides: [{ files: ['src/**'], rules: { 'kimi/no-crypto-random-uuid': 'warn' } }] });
+  assert.deepEqual(ratchetConfigProblems(MAIN_CONFIG, weakened, { rawMain, files: ['src/a.ts'] }), [
+    'override src/**: kimi/no-crypto-random-uuid is weakened where .oxlintrc.json enforces it',
+  ]);
+});
+
+await test('rawConfigProblems requires the exact extends, jsPlugins parity and untouched main jsPlugin rules', () => {
+  const printed = { ...MAIN_CONFIG, jsPlugins: ['./scripts/plugin.mjs'] };
+  const rawMain = {
+    jsPlugins: ['./scripts/plugin.mjs'],
+    rules: { 'eslint/eqeqeq': 'error', 'eslint/no-var': 'error', 'kimi/no-crypto-random-uuid': 'error' },
+  };
+  const rawRatchet = {
+    extends: ['./.oxlintrc.json'],
+    rules: { 'eslint/prefer-const': 'warn' },
+    overrides: [{ files: ['legacy/**'], rules: { 'eslint/eqeqeq': 'warn' } }],
+  };
+  assert.deepEqual(rawConfigProblems(rawMain, rawRatchet, printed), []);
+  assert.deepEqual(rawConfigProblems(rawMain, { ...rawRatchet, extends: ['./other.json'] }, printed), [
+    'extends in .oxlintrc.ratchet.json must be ["./.oxlintrc.json"]',
+  ]);
+  assert.deepEqual(rawConfigProblems(rawMain, { rules: rawRatchet.rules, overrides: rawRatchet.overrides }, printed), [
+    'extends in .oxlintrc.ratchet.json must be ["./.oxlintrc.json"]',
+  ]);
+  assert.deepEqual(rawConfigProblems(rawMain, { ...rawRatchet, jsPlugins: [] }, printed), [
+    'jsPlugins in .oxlintrc.ratchet.json differs from .oxlintrc.json',
+  ]);
+  assert.deepEqual(
+    rawConfigProblems(
+      rawMain,
+      { ...rawRatchet, overrides: [{ files: ['src/**'], rules: { 'kimi/no-crypto-random-uuid': 'off' } }] },
+      printed,
+    ),
+    ['override src/**: kimi/no-crypto-random-uuid is changed from .oxlintrc.json'],
+  );
+  assert.deepEqual(
+    rawConfigProblems(rawMain, { ...rawRatchet, rules: { 'kimi/no-crypto-random-uuid': 'warn' } }, printed),
+    ['kimi/no-crypto-random-uuid is enforced by .oxlintrc.json and changed at the root'],
+  );
 });
 
 await test('ratchetConfigProblems reports an override that sets error for a rule the main config does not enforce', () => {
@@ -320,12 +375,12 @@ function fixtureRunner(root) {
   return (args = []) => capture(() => main(args, root));
 }
 
-function createFixture() {
+function createFixture({ git = true } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'ratchet-main-'));
   const previousTsgolint = process.env.OXLINT_TSGOLINT_PATH;
   process.env.OXLINT_TSGOLINT_PATH = TSGOLINT;
   const run = fixtureRunner(root);
-  execFileSync('git', ['init', '-q'], { cwd: root });
+  if (git) execFileSync('git', ['init', '-q'], { cwd: root });
   const mainConfig = {
     categories: { correctness: 'off' },
     ignorePatterns: [],
@@ -384,7 +439,7 @@ await test('main passes a repository that matches its baseline and fails on enfo
   );
   const weakened = fixture.run();
   assert.equal(weakened.code, 1);
-  assert.match(weakened.text, /eslint\/eqeqeq is enforced by \.oxlintrc\.json and weakened at the root/);
+  assert.match(weakened.text, /eslint\/eqeqeq is enforced by \.oxlintrc\.json and changed at the root/);
 
   writeFixtureFile(
     fixture.root,
@@ -394,6 +449,16 @@ await test('main passes a repository that matches its baseline and fails on enfo
   const rootKey = fixture.run();
   assert.equal(rootKey.code, 1);
   assert.match(rootKey.text, /categories is set in \.oxlintrc\.ratchet\.json/);
+});
+
+await test('main reports a formatted error when git ls-files fails', (t) => {
+  const fixture = createFixture({ git: false });
+  t.after(() => {
+    cleanupFixture(fixture.root, fixture.previousTsgolint);
+  });
+  const result = fixture.run();
+  assert.equal(result.code, 1);
+  assert.match(result.text, /✗ ratchet: could not list repository files with git ls-files\./);
 });
 
 await test('compareCounts reports nothing when every file holds its count', () => {

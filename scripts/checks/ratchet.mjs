@@ -25,8 +25,7 @@ const DIAGNOSTIC_SCOPES = new Map([
   ['eslint-plugin-jsx-a11y', 'jsx-a11y'],
 ]);
 const LEVELS = { 0: 'off', allow: 'off', off: 'off', 1: 'warn', warn: 'warn', 2: 'error', deny: 'error', error: 'error' };
-const LEVEL_RANKS = { off: 0, warn: 1, error: 2 };
-const UNCOMPARED_ROOT_KEYS = new Set(['$schema', 'extends', 'rules', 'overrides', 'options', 'categories', 'plugins', 'jsPlugins', 'settings', 'ignorePatterns']);
+const UNCOMPARED_ROOT_KEYS = new Set(['$schema', 'extends', 'rules', 'overrides', 'options', 'categories', 'plugins', 'jsPlugins', 'ignorePatterns']);
 const OVERRIDE_KEYS = new Set(['files', 'excludeFiles', 'plugins', 'rules']);
 const RAW_RATCHET_ROOT_KEYS = new Set(['$schema', 'extends', 'options', 'rules', 'overrides', 'ignorePatterns']);
 const OXLINT_CONFIG = /(?:^|\/)(?:\.oxlintrc\.json|oxlint\.config\.[cm]?[jt]s)$/;
@@ -45,6 +44,41 @@ export function normalizeRuleName(rule) {
 
 function sameJson(a, b) {
   return JSON.stringify(a) === JSON.stringify(b);
+}
+
+function stripJsonComments(text) {
+  let output = '';
+  let index = 0;
+  let inString = false;
+  let escaped = false;
+  while (index < text.length) {
+    const char = text[index];
+    if (inString) {
+      output += char;
+      if (escaped) escaped = false;
+      else if (char === '\\') escaped = true;
+      else if (char === '"') inString = false;
+      index += 1;
+    } else if (char === '"') {
+      inString = true;
+      output += char;
+      index += 1;
+    } else if (char === '/' && text[index + 1] === '/') {
+      while (index < text.length && text[index] !== '\n') index += 1;
+    } else if (char === '/' && text[index + 1] === '*') {
+      index += 2;
+      while (index < text.length && !(text[index] === '*' && text[index + 1] === '/')) index += 1;
+      index += 2;
+    } else {
+      output += char;
+      index += 1;
+    }
+  }
+  return output;
+}
+
+function parseJsonc(text) {
+  return JSON.parse(stripJsonComments(text));
 }
 
 export function ruleOf(code) {
@@ -81,10 +115,14 @@ export function ratchetRules(config, catalog = [], inherited = undefined) {
 
 export const enabledRules = ratchetRules;
 
-export function createMainResolver(mainConfig, catalog = []) {
+export function createMainResolver(mainConfig, catalog = [], rawMain) {
   const rootRules = new Map();
   for (const [rule, setting] of Object.entries(mainConfig.rules ?? {})) {
     rootRules.set(normalizeRuleName(rule), levelOf(setting));
+  }
+  for (const [rule, setting] of Object.entries(rawMain?.rules ?? {})) {
+    const name = normalizeRuleName(rule);
+    if (!rootRules.has(name)) rootRules.set(name, levelOf(setting));
   }
   const categories = mainConfig.categories ?? {};
   const overrides = (mainConfig.overrides ?? []).map((override) => {
@@ -148,13 +186,63 @@ function matchesOverride(override, file) {
   return !(override.excludeFiles ?? []).some((pattern) => matchesGlob(file, pattern));
 }
 
+export function rawConfigProblems(rawMain, rawRatchet, mainConfig) {
+  const problems = [];
+  const expectedExtends = `./${MAIN_CONFIG}`;
+  const extendsList = rawRatchet.extends;
+  if (!Array.isArray(extendsList) || extendsList.length !== 1 || extendsList[0] !== expectedExtends) {
+    problems.push(`extends in ${RATCHET_CONFIG} must be ["${expectedExtends}"]`);
+  }
+  const mainJsPlugins = rawMain.jsPlugins ?? mainConfig.jsPlugins ?? [];
+  if (mainConfig.jsPlugins !== undefined && !sameJson(mainConfig.jsPlugins, mainJsPlugins)) {
+    problems.push(`jsPlugins in ${MAIN_CONFIG} differs from its raw config`);
+  }
+  if (rawRatchet.jsPlugins !== undefined && !sameJson(rawRatchet.jsPlugins, mainJsPlugins)) {
+    problems.push(`jsPlugins in ${RATCHET_CONFIG} differs from ${MAIN_CONFIG}`);
+  }
+  const printedMainRules = new Set(Object.keys(mainConfig.rules ?? {}).map((rule) => normalizeRuleName(rule)));
+  const jsPluginRules = new Map();
+  for (const [rule, setting] of Object.entries(rawMain.rules ?? {})) {
+    const name = normalizeRuleName(rule);
+    if (!printedMainRules.has(name) && levelOf(setting) !== 'off') jsPluginRules.set(name, setting);
+  }
+  if (jsPluginRules.size === 0) return problems;
+  const optionsOf = (setting) => (Array.isArray(setting) ? setting.slice(1) : []);
+  const ratchetEntries = [
+    ...Object.entries(rawRatchet.rules ?? {}).map(([rule, setting]) => ({
+      where: 'the root',
+      rule: normalizeRuleName(rule),
+      setting,
+    })),
+    ...(rawRatchet.overrides ?? []).flatMap((override) =>
+      Object.entries(override.rules ?? {}).map(([rule, setting]) => ({
+        where: `override ${describeFiles(override.files ?? [])}`,
+        rule: normalizeRuleName(rule),
+        setting,
+      })),
+    ),
+  ];
+  for (const [rule, mainSetting] of jsPluginRules) {
+    for (const entry of ratchetEntries) {
+      if (entry.rule !== rule) continue;
+      if (levelOf(entry.setting) === levelOf(mainSetting) && sameJson(optionsOf(entry.setting), optionsOf(mainSetting))) continue;
+      if (entry.where === 'the root') problems.push(`${rule} is enforced by ${MAIN_CONFIG} and changed at the root`);
+      else problems.push(`${entry.where}: ${rule} is changed from ${MAIN_CONFIG}`);
+    }
+  }
+  return problems;
+}
+
 export function ratchetConfigProblems(main, ratchet, context = {}) {
   const problems = [];
   const files = context.files ?? [];
-  const resolver = context.resolver ?? createMainResolver(main, context.catalog ?? []);
+  const resolver = context.resolver ?? createMainResolver(main, context.catalog ?? [], context.rawMain);
   const mainIgnores = JSON.stringify((main.ignorePatterns ?? []).toSorted());
   const ratchetIgnores = JSON.stringify((ratchet.ignorePatterns ?? []).toSorted());
   if (mainIgnores !== ratchetIgnores) problems.push(`ignorePatterns differs from ${MAIN_CONFIG}`);
+  if (ratchet.jsPlugins !== undefined && !sameJson(ratchet.jsPlugins, main.jsPlugins)) {
+    problems.push(`jsPlugins differs from ${MAIN_CONFIG}`);
+  }
   for (const key of new Set([...Object.keys(main), ...Object.keys(ratchet)])) {
     if (!UNCOMPARED_ROOT_KEYS.has(key) && !sameJson(main[key], ratchet[key])) {
       problems.push(`${key} differs from ${MAIN_CONFIG}`);
@@ -163,21 +251,19 @@ export function ratchetConfigProblems(main, ratchet, context = {}) {
   const rulesOf = (config) => {
     const map = new Map();
     for (const [rule, setting] of Object.entries(config.rules ?? {})) {
-      map.set(normalizeRuleName(rule), levelOf(setting));
+      map.set(normalizeRuleName(rule), setting);
     }
     return map;
   };
   const mainRoot = rulesOf(main);
   const ratchetRoot = rulesOf(ratchet);
   for (const rule of new Set([...mainRoot.keys(), ...ratchetRoot.keys()])) {
-    const before = mainRoot.get(rule) ?? 'off';
-    const after = ratchetRoot.get(rule) ?? 'off';
-    if (before !== 'off') {
-      if (LEVEL_RANKS[after] < LEVEL_RANKS[before]) {
-        problems.push(`${rule} is enforced by ${MAIN_CONFIG} and weakened at the root`);
+    if (resolver.enforcedRules.has(rule)) {
+      if (!sameJson(mainRoot.get(rule), ratchetRoot.get(rule))) {
+        problems.push(`${rule} is enforced by ${MAIN_CONFIG} and changed at the root`);
       }
-    } else if (after === 'error') {
-      problems.push(`${rule} is not enforced by ${MAIN_CONFIG} and set to error at the root`);
+    } else if (levelOf(ratchetRoot.get(rule)) === 'error') {
+      problems.push(`${rule} is set to error at the root`);
     }
   }
   for (const override of ratchet.overrides ?? []) {
@@ -414,21 +500,32 @@ export function main(args, root = ROOT) {
     process.stderr.write(`✗ ratchet: could not read the oxlint configs. ${error.message}\n`);
     return 1;
   }
+  let rawMain;
   let rawRatchet;
   try {
-    rawRatchet = JSON.parse(readFileSync(join(root, RATCHET_CONFIG), 'utf8'));
+    rawMain = parseJsonc(readFileSync(join(root, MAIN_CONFIG), 'utf8'));
+    rawRatchet = parseJsonc(readFileSync(join(root, RATCHET_CONFIG), 'utf8'));
   } catch (error) {
-    process.stderr.write(`✗ ratchet: could not read ${RATCHET_CONFIG}. ${error.message}\n`);
+    process.stderr.write(`✗ ratchet: could not read the oxlint configs. ${error.message}\n`);
     return 1;
   }
-  const resolver = createMainResolver(mainConfig, catalog);
-  const tracked = trackedFiles(root, () => true);
+  const resolver = createMainResolver(mainConfig, catalog, rawMain);
+  let tracked;
+  let unreadConfigs;
+  try {
+    tracked = trackedFiles(root, () => true);
+    unreadConfigs = trackedFiles(root, isUnreadConfig);
+  } catch (error) {
+    process.stderr.write(`✗ ratchet: could not list repository files with git ls-files. ${error.message}\n`);
+    return 1;
+  }
   const problems = [
     ...ratchetConfigProblems(mainConfig, ratchetConfig, { files: tracked, resolver }),
+    ...rawConfigProblems(rawMain, rawRatchet, mainConfig),
     ...Object.keys(rawRatchet)
       .filter((key) => !RAW_RATCHET_ROOT_KEYS.has(key))
       .map((key) => `${key} is set in ${RATCHET_CONFIG}; it inherits root settings from ${MAIN_CONFIG}`),
-    ...trackedFiles(root, isUnreadConfig).map((file) => `${file} is an oxlint config that this run does not read`),
+    ...unreadConfigs.map((file) => `${file} is an oxlint config that this run does not read`),
   ];
   if (problems.length > 0) {
     process.stderr.write(`${formatConfigProblems(problems).join('\n')}\n`);

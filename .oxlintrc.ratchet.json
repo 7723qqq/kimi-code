@@ -18,6 +18,26 @@
     "eslint/no-sequences": "warn",
     "eslint/no-useless-constructor": "warn",
     "eslint/prefer-const": "warn",
+    "eslint/no-restricted-imports": [
+      "error",
+      {
+        "paths": [
+          {
+            "name": "undici",
+            "message": "Bun resolves bare 'undici' to its built-in stub ahead of node_modules (oven-sh/bun#38840); import from the package-local undici-npm compat module instead."
+          }
+        ]
+      }
+    ],
+    "import/extensions": [
+      "error",
+      "ignorePackages",
+      {
+        "js": "never",
+        "ts": "never",
+        "tsx": "never"
+      }
+    ],
     "import/no-named-as-default": "warn",
     "import/no-named-as-default-member": "warn",
     "oxc/bad-array-method-on-arguments": "warn",
