@@ -1,8 +1,18 @@
-import { drainSessionIndexMirror, drainSessionMetadataWrites, ISessionIndex, ISessionIndexMirror } from '@moonshot-ai/agent-core-v2';
+import {
+  drainSessionIndexMirror,
+  drainSessionMetadataWrites,
+  ISessionIndex,
+  ISessionIndexMirror,
+  PERSISTENCE_MINIDB_READMODEL_ENV,
+} from '@moonshot-ai/agent-core-v2';
 import { expect } from 'bun:test';
 
 import type { RunningServer } from '../../src/start';
 import { waitForAssertion } from './waitFor';
+
+export const PRODUCT_DEFAULT_READ_MODEL: Readonly<Record<string, undefined>> = {
+  [PERSISTENCE_MINIDB_READMODEL_ENV]: undefined,
+};
 
 interface SessionIndexFlights {
   readonly primaryRefreshTail?: Promise<void>;

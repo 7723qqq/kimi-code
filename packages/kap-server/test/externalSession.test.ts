@@ -18,6 +18,7 @@ import { kapFixtures, kapTest } from '@moonshot-ai/testkit/bun';
 import type { ConversationTurnsPage } from '../src/protocol/conversation';
 import type { Session } from '../src/protocol/session';
 import { startServer } from '../src/start';
+import { PRODUCT_DEFAULT_READ_MODEL } from './helpers/readModel';
 import { waitUntil } from './helpers/waitFor';
 
 interface SessionPageWire {
@@ -146,7 +147,7 @@ async function appendExternalTurnEnd(wirePath: string, baseTime: number): Promis
 }
 
 kapTest(
-  kapFixtures({ startServer, env: { KIMI_CODE_WATCH: '0' } }),
+  kapFixtures({ startServer, env: { KIMI_CODE_WATCH: '0', ...PRODUCT_DEFAULT_READ_MODEL } }),
   30_000,
 )('mirrors an external turn, filters it as active, waits for it, and rejects undo', async ({ kap }) => {
   const created = await kap.rest.post<Session>('/api/v1/sessions', {
@@ -234,7 +235,7 @@ kapTest(
 });
 
 kapTest(
-  kapFixtures({ startServer, env: { KIMI_CODE_WATCH: '0' } }),
+  kapFixtures({ startServer, env: { KIMI_CODE_WATCH: '0', ...PRODUCT_DEFAULT_READ_MODEL } }),
   30_000,
 )('keeps the last external work state when the wire log becomes unreadable', async ({ kap }) => {
   const created = await kap.rest.post<Session>('/api/v1/sessions', {
@@ -262,7 +263,7 @@ kapTest(
 });
 
 kapTest(
-  kapFixtures({ startServer, env: { KIMI_CODE_WATCH: '0' } }),
+  kapFixtures({ startServer, env: { KIMI_CODE_WATCH: '0', ...PRODUCT_DEFAULT_READ_MODEL } }),
   30_000,
 )('takes over an external lock and resumes the session from its wire log', async ({ kap }) => {
   const created = await kap.rest.post<Session>('/api/v1/sessions', {

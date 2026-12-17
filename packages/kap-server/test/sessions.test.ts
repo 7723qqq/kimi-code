@@ -86,7 +86,7 @@ import type { ConversationTurnsPage } from '../src/protocol/conversation';
 import { ErrorCode } from '../src/protocol/error-codes';
 import { ConversationFeed } from '../src/services/conversation/conversationFeed';
 import { type RunningServer, startServer } from '../src/start';
-import { settleSessionIndexReadModel } from './helpers/readModel';
+import { PRODUCT_DEFAULT_READ_MODEL, settleSessionIndexReadModel } from './helpers/readModel';
 import { ensureMainAgent } from '../src/transport/mainAgent';
 import { readAgentState, readUsageState } from '../src/transport/ws/v1/agentState';
 import { authHeaders } from './helpers/auth';
@@ -191,7 +191,7 @@ describe('server-v2 /api/v1/sessions', () => {
     }
   });
 
-  async function restartWithFreshHome(): Promise<void> {
+  async function restartWithFreshHome(seed?: (home: string) => Promise<void>): Promise<void> {
     if (server !== undefined) {
       await server.close();
       server = undefined;
@@ -206,6 +206,7 @@ describe('server-v2 /api/v1/sessions', () => {
       } as never).catch(() => undefined);
     }
     home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-sessions-'));
+    await seed?.(home);
     server = await startServer({
       hostIdentity: TEST_HOST_IDENTITY,
       host: '127.0.0.1',
@@ -3583,42 +3584,47 @@ describe('server-v2 /api/v1/sessions', () => {
   });
 
   it('lists the union of legacy split buckets for one workspace, in recency order', async () => {
-    await restartWithFreshHome();
     const typedRoot = 'C:\\Users\\Foo\\Proj';
     const lowerRoot = 'c:\\users\\foo\\proj';
     const typedId = encodeWorkDirKey(typedRoot);
     const lowerId = encodeWorkDirKey(lowerRoot);
-    await server!.core.accessor.get(IAtomicDocumentStore).set('', 'projects.json', {
-      schema_version: 2,
-      projects: {
-        [typedId]: {
-          root: typedRoot,
-          name: 'proj',
-          kind: 'implicit',
-          created_at: '2024-01-01T00:00:00.000Z',
-          last_opened_at: '2024-01-01T00:00:00.000Z',
-        },
-        [lowerId]: {
-          root: lowerRoot,
-          name: 'proj',
-          kind: 'implicit',
-          created_at: '2024-01-01T00:00:00.000Z',
-          last_opened_at: '2024-01-01T00:00:00.000Z',
-        },
-      },
-      deleted_project_ids: [],
-    });
-    const seedBucket = async (wsId: string, sid: string, updatedAt: number): Promise<void> => {
-      const dir = join(home as string, 'sessions', wsId, sid);
-      await mkdir(dir, { recursive: true });
+    const seedBucket = async (dir: string, wsId: string, sid: string, updatedAt: number): Promise<void> => {
+      const sessionDir = join(dir, 'sessions', wsId, sid);
+      await mkdir(sessionDir, { recursive: true });
       await writeFile(
-        join(dir, 'state.json'),
+        join(sessionDir, 'state.json'),
         JSON.stringify({ version: 2, cwd: typedRoot, createdAt: 1, updatedAt }),
         'utf8',
       );
     };
-    await seedBucket(typedId, 's-typed', 50);
-    await seedBucket(lowerId, 's-lower', 60);
+    await restartWithFreshHome(async (dir) => {
+      await writeFile(
+        join(dir, 'projects.json'),
+        JSON.stringify({
+          schema_version: 2,
+          projects: {
+            [typedId]: {
+              root: typedRoot,
+              name: 'proj',
+              kind: 'implicit',
+              created_at: '2024-01-01T00:00:00.000Z',
+              last_opened_at: '2024-01-01T00:00:00.000Z',
+            },
+            [lowerId]: {
+              root: lowerRoot,
+              name: 'proj',
+              kind: 'implicit',
+              created_at: '2024-01-01T00:00:00.000Z',
+              last_opened_at: '2024-01-01T00:00:00.000Z',
+            },
+          },
+          deleted_project_ids: [],
+        }),
+        'utf8',
+      );
+      await seedBucket(dir, typedId, 's-typed', 50);
+      await seedBucket(dir, lowerId, 's-lower', 60);
+    });
 
     const workspaces = await getJson<{ items: { id: string }[] }>('/api/v1/workspaces');
     const rep = workspaces.body.data.items[0]?.id as string;
@@ -4130,7 +4136,7 @@ describe('server-v2 /api/v1/sessions (minidb read model)', () => {
   });
 
   afterAll(async () => {
-    process.env[READ_MODEL_ENV] = 'false';
+    delete process.env[READ_MODEL_ENV];
     if (server !== undefined) {
       await server.close();
       server = undefined;
@@ -4215,6 +4221,40 @@ describe('server-v2 /api/v1/sessions (minidb read model)', () => {
     base = `http://127.0.0.1:${server.port}`;
     const relisted = await getJson<PageWire>('/api/v1/sessions?include_archive=true');
     expect(relisted.body.data.items.map((s) => s.id)).toEqual([id]);
+  });
+
+  it('keeps the first session of a new project listed after the read model rebuilds for that project', async () => {
+    const project = await mkdtemp(join(tmpdir(), 'kimi-server-v2-sessions-rm-project-'));
+    try {
+      const status = async () =>
+        (await getJson<{ state: string; generation?: number }>('/api/v1/debug/sessionIndex/status')).body.data;
+      const generation = async (): Promise<number> => Number((await status()).generation);
+      const before = await generation();
+      const created = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd: project } });
+      expect(created.body.code).toBe(0);
+      const { id, workspace_id: workspaceId } = created.body.data;
+      await waitForAssertion(
+        async () => {
+          expect(await generation()).toBeGreaterThan(before);
+        },
+        { timeout: 10_000 },
+      );
+      expect((await status()).state).toBe('ready');
+
+      await waitForAssertion(
+        async () => {
+          const listed = await getJson<PageWire>('/api/v1/sessions');
+          expect(listed.body.data.items.map((s) => s.id)).toContain(id);
+          const workspaces = await getJson<{ items: { id: string; session_count: number }[] }>(
+            '/api/v1/workspaces',
+          );
+          expect(workspaces.body.data.items.find((w) => w.id === workspaceId)?.session_count).toBe(1);
+        },
+        { timeout: 5_000 },
+      );
+    } finally {
+      await rm(project, { recursive: true, force: true });
+    }
   });
 
   it('serves session routes from the authoritative store when the read model cannot open', async () => {
@@ -4464,7 +4504,7 @@ describe('server-v2 /api/v1/sessions:btw', () => {
 });
 
 kapTest(
-  kapFixtures({ startServer, env: { KIMI_CODE_WATCH: '0' } }),
+  kapFixtures({ startServer, env: { KIMI_CODE_WATCH: '0', ...PRODUCT_DEFAULT_READ_MODEL } }),
   30_000,
 )('reports the project root and where the agent works on every view of a session', async ({ kap }) => {
   const root = join(kap.home.workspace, 'repo');
@@ -4503,7 +4543,7 @@ kapTest(
 });
 
 kapTest(
-  kapFixtures({ startServer, env: { KIMI_CODE_WATCH: '0' } }),
+  kapFixtures({ startServer, env: { KIMI_CODE_WATCH: '0', ...PRODUCT_DEFAULT_READ_MODEL } }),
   30_000,
 )('streams live updates for an externally locked CLI session and upgrades when unlocked', async ({ kap }) => {
   const root = kap.home.workspace;
@@ -4636,7 +4676,7 @@ kapTest(
 });
 
 kapTest(
-  kapFixtures({ startServer, env: { KIMI_CODE_WATCH: '0' } }),
+  kapFixtures({ startServer, env: { KIMI_CODE_WATCH: '0', ...PRODUCT_DEFAULT_READ_MODEL } }),
   30_000,
 )('reports a model whose provider is gone as missing instead of throwing', async ({ kap }) => {
   const config = {
@@ -4666,7 +4706,7 @@ kapTest(
 });
 
 kapTest(
-  kapFixtures({ startServer, env: { KIMI_CODE_WATCH: '0' } }),
+  kapFixtures({ startServer, env: { KIMI_CODE_WATCH: '0', ...PRODUCT_DEFAULT_READ_MODEL } }),
   30_000,
 )('pushes missing_model to a connected client when the saved model is removed from the config', async ({
   kap,
@@ -4719,7 +4759,7 @@ function hookTurnEndWrite(
 }
 
 kapTest(
-  kapFixtures({ startServer, env: { KIMI_CODE_WATCH: '0' } }),
+  kapFixtures({ startServer, env: { KIMI_CODE_WATCH: '0', ...PRODUCT_DEFAULT_READ_MODEL } }),
   30_000,
 )(':wait replies settled only after the finished turn is on disk', async ({ kap, model }) => {
   const storage = kap.server.core.accessor.get(IFileSystemStorageService);
@@ -4745,7 +4785,7 @@ kapTest(
 });
 
 kapTest(
-  kapFixtures({ startServer, env: { KIMI_CODE_WATCH: '0' } }),
+  kapFixtures({ startServer, env: { KIMI_CODE_WATCH: '0', ...PRODUCT_DEFAULT_READ_MODEL } }),
   30_000,
 )(':wait fails instead of reporting a settled session when the session writes cannot be flushed', async ({ kap, model }) => {
   model.script(say('Saved answer.'));
@@ -4767,7 +4807,7 @@ kapTest(
 });
 
 kapTest(
-  kapFixtures({ startServer, env: { KIMI_CODE_WATCH: '0' } }),
+  kapFixtures({ startServer, env: { KIMI_CODE_WATCH: '0', ...PRODUCT_DEFAULT_READ_MODEL } }),
   30_000,
 )('streams live conversation deltas from core loop events across backoff and recovery retries with REST and replay parity', async ({ kap, model }) => {
   model.script(

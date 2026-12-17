@@ -162,6 +162,22 @@ function trackClearedTimers(
   }) as typeof globalThis.clearTimeout;
 }
 
+function flushMirrorOnGet(
+  store: IQueryStore,
+  targetKey: string,
+  mirror: ISessionIndexMirror,
+): () => void {
+  const storedGet = store.get.bind(store);
+  store.get = async <T,>(collection: string, key: string): Promise<T | undefined> => {
+    const value = await storedGet<T>(collection, key);
+    if (key === targetKey) await mirror.drain();
+    return value;
+  };
+  return () => {
+    store.get = storedGet;
+  };
+}
+
 describe('FileSessionIndex (legacy)', () => {
   let homeDir: string;
   let sessionsDir: string;
@@ -1257,6 +1273,49 @@ describe('FileSessionIndex (read model)', () => {
     const after = await store.listRecent({ projectIds: [projectId], limit: 20 });
     expect(after.items.map((s) => s.id)).toEqual(['pending-one', 'a']);
     expect(await store.count({ projectIds: [projectId] })).toBe(2);
+  });
+
+  it('counts a queued session once when its mirror flush lands before the stored count', async () => {
+    await seedSession('existing', { createdAt: 1, updatedAt: 2 });
+    const store = build();
+    await store.prepare();
+    mirror.record(summary('fresh', { createdAt: 3, updatedAt: 10 }));
+    const storedCount = queryStore.count.bind(queryStore);
+    queryStore.count = async (collection: string, filter?: Record<string, unknown>) => {
+      await mirror.drain();
+      return storedCount(collection, filter);
+    };
+
+    expect(await store.count({ projectIds: [projectId] })).toBe(2);
+  });
+
+  it('counts a queued session once when its mirror flush lands after the stored count', async () => {
+    await seedSession('existing', { createdAt: 1, updatedAt: 2 });
+    const store = build();
+    await store.prepare();
+    mirror.record(summary('fresh', { createdAt: 3, updatedAt: 10 }));
+    const storedCount = queryStore.count.bind(queryStore);
+    queryStore.count = async (collection: string, filter?: Record<string, unknown>) => {
+      const total = await storedCount(collection, filter);
+      await mirror.drain();
+      return total;
+    };
+
+    expect(await store.count({ projectIds: [projectId] })).toBe(2);
+  });
+
+  it('pages before a queued session whose mirror flush lands while the cursor is read', async () => {
+    await seedSession('older', { createdAt: 1, updatedAt: 2 });
+    const store = build();
+    await store.prepare();
+    mirror.record(summary('fresh', { createdAt: 3, updatedAt: 10 }));
+    const restoreGet = flushMirrorOnGet(queryStore, 'fresh', mirror);
+    try {
+      const page = await store.listRecent({ projectIds: [projectId], before: 'fresh' });
+      expect(page.items.map((s) => s.id)).toEqual(['older']);
+    } finally {
+      restoreGet();
+    }
   });
 
   it('resolves a keyset cursor that is still queued in the mirror', async () => {
