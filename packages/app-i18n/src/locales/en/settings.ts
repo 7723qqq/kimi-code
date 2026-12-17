@@ -404,8 +404,6 @@ export default {
   noDefaultModel: 'No default model',
   defaultPermission: 'Default permission',
   defaultPermissionHint: 'Only affects newly-created sessions',
-  defaultThinking: 'Thinking by default',
-  defaultThinkingHint: 'Whether new sessions start with thinking enabled',
   defaultPlanMode: 'Plan mode by default',
   defaultPlanModeHint: 'Whether new sessions start in plan mode',
   defaultTools: 'Built-in tools',

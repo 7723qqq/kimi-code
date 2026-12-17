@@ -2813,6 +2813,7 @@ const webModelMenuMaxHeight = ref(480);
 const modelDropdownRef = ref<ModelMenuHandle | null>(null);
 const menuDraftModelId = ref<string | undefined>(status.value?.modelId);
 const menuDraftEffortSegment = ref<string>();
+let menuSelectionPicked = false;
 let menuOpenedSessionId: string | null | undefined;
 let menuTargetSessionId: string | null | undefined;
 let menuOpenedInSheet = false;
@@ -2858,6 +2859,7 @@ function prepareModelMenu(targetSid?: string): void {
   const initialModel = catalog.find((model) => model.id === initialModelId);
   menuDraftModelId.value = initialModelId;
   menuDraftEffortSegment.value = undefined;
+  menuSelectionPicked = false;
   menuProvider.value = initialModel?.provider || currentProvider.value || orderedModelProviders(catalog)[0] || '';
   recentModelsSnapshot.value = recentModelsForMenu(catalog, recentIds.value ?? [], initialModelId);
   providerModelsSnapshot.value = menuProvider.value
@@ -2914,8 +2916,10 @@ function onQuickModelAction(action: QuickModelMenuAction): void {
   }
   if (action.type === 'select-effort') {
     menuDraftEffortSegment.value = action.effort;
+    menuSelectionPicked = true;
     return;
   }
+  menuSelectionPicked = true;
   if (action.modelId !== menuDraftModelId.value) menuDraftEffortSegment.value = undefined;
   menuDraftModelId.value = action.modelId;
   if (action.effort !== undefined) menuDraftEffortSegment.value = action.effort;
@@ -2945,7 +2949,7 @@ function commitModelMenuDraft(): void {
       ? menuThinkingLevel.value
       : undefined;
   void applyModelMenuDraft(
-    { modelId, ...(effort === undefined ? {} : { effort }) },
+    { modelId, ...(effort === undefined ? {} : { effort }), picked: menuSelectionPicked },
     {
       currentModelId: status.value?.modelId,
       currentSessionId: sessionId.value,
@@ -2953,6 +2957,7 @@ function commitModelMenuDraft(): void {
       getCurrentSessionId: () => sessionId.value,
       selectModel: (id) => client.selectModel(id),
       setThinking: (level) => client.setThinking(level),
+      saveSelection: (id) => client.saveModelSelection(id),
     },
   );
 }
