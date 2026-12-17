@@ -1,4 +1,47 @@
-import { headerValue } from '#/llm/endpoint';
+import { headerValue, type ResolvedEndpoint } from '#/llm/endpoint';
+
+const MAX_ENDPOINT_CLIENTS = 16;
+
+function endpointCacheKey(endpoint: ResolvedEndpoint, extraKey: string | undefined): string {
+  const headers =
+    endpoint.headers === undefined
+      ? null
+      : Object.entries(endpoint.headers).sort(([left], [right]) =>
+          left < right ? -1 : left > right ? 1 : 0,
+        );
+  return JSON.stringify([endpoint.baseUrl ?? null, endpoint.apiKey ?? null, headers, extraKey ?? null]);
+}
+
+export function createEndpointClientCache<TClient>(
+  create: (endpoint: ResolvedEndpoint) => TClient,
+  extraKey?: () => string | undefined,
+): (endpoint: ResolvedEndpoint) => TClient {
+  const buckets = new WeakMap<object, Map<string, TClient>>();
+  let withoutFetch: Map<string, TClient> | undefined;
+  return (endpoint) => {
+    const fetch = endpoint.fetch;
+    let bucket = fetch === undefined ? withoutFetch : buckets.get(fetch);
+    if (bucket === undefined) {
+      bucket = new Map();
+      if (fetch === undefined) withoutFetch = bucket;
+      else buckets.set(fetch, bucket);
+    }
+    const key = endpointCacheKey(endpoint, extraKey?.());
+    const cached = bucket.get(key);
+    if (cached !== undefined) {
+      bucket.delete(key);
+      bucket.set(key, cached);
+      return cached;
+    }
+    const client = create(endpoint);
+    bucket.set(key, client);
+    if (bucket.size > MAX_ENDPOINT_CLIENTS) {
+      const oldest = bucket.keys().next();
+      if (!oldest.done) bucket.delete(oldest.value);
+    }
+    return client;
+  };
+}
 
 export function headersToRecord(headers: unknown): Record<string, string> | null {
   if (
