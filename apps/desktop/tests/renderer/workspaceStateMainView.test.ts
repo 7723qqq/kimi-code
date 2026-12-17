@@ -216,7 +216,7 @@ function createState({ initialPath = '/', sessions = [], activeSessionId }: Setu
     fileDiffEmptyFile: ref(false),
   };
   const ws = createWorkspaceRig(rawState as never, deps as never);
-  onTestFinished(() => { ws.sessionRouter().destroy(); });
+  onTestFinished(() => { ws.sessionRouter().options.history.destroy(); });
   return { rawState, url, api, ws };
 }
 

@@ -333,7 +333,7 @@ describe('startSessionAndActivateSkill', () => {
     const entries = window.history.length;
     const { rawState, ws } = createWorkspaceState();
     Object.assign(rawState, { mainView: 'chat' });
-    onTestFinished(() => { ws.sessionRouter().destroy(); });
+    onTestFinished(() => { ws.sessionRouter().options.history.destroy(); });
 
     await ws.startSessionAndActivateSkill('workspace', 'agent-browser', undefined);
 
@@ -349,7 +349,7 @@ describe('startSessionAndActivateSkill', () => {
     const entries = window.history.length;
     const { api, rawState, ws } = createWorkspaceState();
     Object.assign(rawState, { mainView: 'chat' });
-    onTestFinished(() => { ws.sessionRouter().destroy(); });
+    onTestFinished(() => { ws.sessionRouter().options.history.destroy(); });
     const store = workspacesStore();
     store.workspaces = [...store.workspaces, { id: 'other', root: '/other', name: 'other', sessionCount: 0 }];
     const created = Promise.withResolvers<AppSession>();
@@ -371,7 +371,7 @@ describe('startSessionAndActivateSkill', () => {
     const entries = window.history.length;
     const { api, rawState, ws } = createWorkspaceState();
     Object.assign(rawState, { mainView: 'chat' });
-    onTestFinished(() => { ws.sessionRouter().destroy(); });
+    onTestFinished(() => { ws.sessionRouter().options.history.destroy(); });
     const created = Promise.withResolvers<AppSession>();
     api.createSession.mockReturnValueOnce(created.promise);
 
