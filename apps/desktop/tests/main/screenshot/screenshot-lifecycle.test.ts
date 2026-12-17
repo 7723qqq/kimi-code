@@ -86,7 +86,7 @@ vi.mock('../../../src/main/window/main-window', () => ({ showMainWindow: vi.fn()
 vi.mock('../../../src/main/app/quit-confirm', () => ({ shouldBlockQuit }));
 vi.mock('../../../src/main/diagnostics/log', () => ({ log: { info: vi.fn(), warn: vi.fn() } }));
 vi.mock('../../../src/main/screenshot/screenshot-native', () => ({ configureScreenshotOverlay, captureNativeScreenshotFrames }));
-vi.mock('node:os', () => ({ release: () => '23.0.0' }));
+vi.mock('node:os', () => ({ release: () => '23.0.0', homedir: () => '/tmp' }));
 vi.mock('../../../src/main/screenshot/screenshot-windows', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../../src/main/screenshot/screenshot-windows')>(), listScreenshotWindows,
 }));

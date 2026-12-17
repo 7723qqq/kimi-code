@@ -1,0 +1,356 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createApp, defineComponent, h, nextTick, type App } from 'vue';
+import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { IconResolverKey } from '@moonshot-ai/app-ui';
+import type * as AppClientComposables from '@moonshot-ai/app-client/composables';
+import type { RuntimeEnvironmentState } from '../../src/shared/runtime-environment';
+
+const confirmMock = vi.fn<(options: unknown) => Promise<boolean>>().mockResolvedValue(true);
+
+vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
+  const actual = await importOriginal<typeof AppClientComposables>();
+  return { ...actual, useConfirmDialog: () => ({ confirm: confirmMock }) };
+});
+
+let app: App | undefined;
+let host: HTMLDivElement | undefined;
+
+const flushPromises = async (): Promise<void> => {
+  await Promise.resolve();
+  await nextTick();
+  await Promise.resolve();
+  await nextTick();
+};
+
+const mockResolved = <T>(value: T) => vi.fn<() => Promise<T>>(() => Promise.resolve(value));
+const mockVoid = () => vi.fn<() => Promise<void>>(() => Promise.resolve());
+const mockSubscription = () => vi.fn<() => () => void>(() => () => {});
+
+function parseRuntimeOverrides(rawJson: string): RuntimeEnvironmentState['overrides'] {
+  if (rawJson.trim() === '') return {};
+  return JSON.parse(rawJson) as RuntimeEnvironmentState['overrides'];
+}
+
+function createSaveRuntimeEnvironmentMock(
+  setState: (state: RuntimeEnvironmentState) => void,
+  status: 'saved' | 'relaunching',
+) {
+  return vi.fn<(input: { enabled: boolean; rawJson: string }) => Promise<{ status: 'saved' | 'relaunching'; state: RuntimeEnvironmentState }>>(
+    ({ enabled, rawJson }) => {
+      const overrides = parseRuntimeOverrides(rawJson);
+      let appliedOverrides: RuntimeEnvironmentState['overrides'] = {};
+      if (enabled) appliedOverrides = overrides;
+      const state: RuntimeEnvironmentState = {
+        available: true,
+        enabled,
+        overrides,
+        appliedEnabled: enabled,
+        appliedOverrides,
+      };
+      setState(state);
+      return Promise.resolve({ status, state });
+    },
+  );
+}
+
+function menuTexts(selector: string): string[] {
+  return Array.from(document.body.querySelectorAll<HTMLElement>(selector)).map((el) =>
+    (el.textContent ?? '').trim(),
+  );
+}
+
+describe('DebugMenu capsule with PR preview and custom backend environment', () => {
+  beforeEach(() => {
+    vi.resetModules();
+    confirmMock.mockClear();
+    vi.stubGlobal('ResizeObserver', class {
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    });
+  });
+
+  afterEach(() => {
+    app?.unmount();
+    app = undefined;
+    host?.remove();
+    host = undefined;
+    document.body.innerHTML = '';
+    delete (globalThis as { kimiDesktop?: unknown }).kimiDesktop;
+    vi.unstubAllGlobals();
+  });
+
+  it('displays concise capsule state, opens minimal PR preview and backend environment dialogs', async () => {
+    let runtimeState: RuntimeEnvironmentState = {
+      available: true,
+      enabled: true,
+      overrides: { KIMI_CODE_HOME: '~/.kimi-code-test', KIMI_CODE_BASE_URL: 'https://api.example.com/coding/v1' },
+      appliedEnabled: true,
+      appliedOverrides: { KIMI_CODE_HOME: '/Users/dev/.kimi-code-test', KIMI_CODE_BASE_URL: 'https://api.example.com/coding/v1' },
+    };
+    const saveRuntimeEnvironment = createSaveRuntimeEnvironmentMock((next) => {
+      runtimeState = next;
+    }, 'saved');
+
+    (globalThis as { kimiDesktop?: unknown }).kimiDesktop = {
+      getCanaryInfo: mockResolved({ enabled: true, isCanaryBuild: true, isRealCanaryBuild: true }),
+      getUpdateStatus: mockResolved({ state: 'idle' }),
+      checkForUpdates: mockResolved({ outcome: 'latest' }),
+      onUpdateStatus: mockSubscription(),
+      downloadUpdate: mockVoid(),
+      installUpdate: mockVoid(),
+      getPrPreviewState: mockResolved({
+        available: true,
+        hostVersion: '1.40.0-canary.2',
+        active: {
+          pr: 5970,
+          commitSha: 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2',
+          shortSha: 'a1b2c3d',
+          branch: 'feat/preview',
+          builtAt: '2026-12-04T00:00:00.000Z',
+          activatedAt: '2026-12-04T00:01:00.000Z',
+          nativeIncluded: false,
+          nativeFallback: false,
+        },
+        lastRollback: null,
+      }),
+      startPrPreview: mockResolved({ status: 'cancelled' as const }),
+      cancelPrPreviewDownload: mockVoid(),
+      exitPrPreview: mockResolved({ status: 'relaunching' }),
+      dismissPrPreviewRollback: mockVoid(),
+      onPrPreviewProgress: mockSubscription(),
+      getRuntimeEnvironmentState: vi.fn<() => Promise<RuntimeEnvironmentState>>(() => Promise.resolve(runtimeState)),
+      saveRuntimeEnvironment,
+    };
+
+    const { default: DebugMenu } = await import('../../src/renderer/components/DebugMenu.vue');
+    host = document.createElement('div');
+    document.body.append(host);
+    app = createApp({ render: () => h(DebugMenu) });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.provide(IconResolverKey, (name: string) =>
+      defineComponent({ name: `StubIcon_${name}`, render: () => h('span', { 'data-icon': name }) }),
+    );
+    app.mount(host);
+    await flushPromises();
+
+    expect(host.querySelector('.dbg')?.classList.contains('dbg--pr')).toBe(true);
+    expect(host.querySelector('.dbg')?.classList.contains('dbg--test')).toBe(true);
+    const pill = host.querySelector<HTMLButtonElement>('.dbg-pill');
+    expect(pill?.textContent).toContain('PR #5970 · 测试环境');
+    expect(pill?.querySelector('.dbg-pill-pr-prefix')?.textContent).toBe('PR ');
+
+    pill!.click();
+    await flushPromises();
+
+    const radioItems = Array.from(document.body.querySelectorAll<HTMLElement>('[role="menuitemradio"]'));
+    expect(menuTexts('[role="menuitemradio"]')).toEqual([
+      '正式环境',
+      expect.stringContaining('测试环境'),
+    ]);
+    expect(radioItems[1]?.getAttribute('aria-checked')).toBe('true');
+    expect(radioItems[1]?.textContent).toContain('api.example.com/coding/v1');
+
+    expect(menuTexts('[role="menuitem"]')).toEqual([
+      'PR 预览',
+      '退出预览',
+      '从正式版导入界面设置…',
+    ]);
+
+    document.body.querySelector<HTMLButtonElement>('[aria-label="配置测试环境"]')!.click();
+    await flushPromises();
+
+    expect(document.body.querySelector('.re-head')?.textContent).toContain('生效中');
+    const textarea = document.body.querySelector<HTMLTextAreaElement>('textarea');
+    expect(textarea?.disabled).toBe(false);
+    expect(textarea?.value).toContain('"KIMI_CODE_HOME": "~/.kimi-code-test"');
+
+    Array.from(document.body.querySelectorAll<HTMLButtonElement>('.re-foot button'))
+      .find((btn) => btn.textContent?.trim() === '切回正式环境')!
+      .click();
+    await flushPromises();
+    expect(saveRuntimeEnvironment).toHaveBeenCalledWith({
+      enabled: false,
+      rawJson: expect.stringContaining('"KIMI_CODE_HOME": "~/.kimi-code-test"'),
+    });
+    expect(host.querySelector('.dbg')?.classList.contains('dbg--test')).toBe(false);
+
+    pill!.click();
+    await flushPromises();
+    Array.from(document.body.querySelectorAll<HTMLElement>('[role="menuitemradio"]'))
+      .find((el) => el.textContent?.includes('测试环境'))!
+      .click();
+    await flushPromises();
+    expect(saveRuntimeEnvironment).toHaveBeenLastCalledWith({
+      enabled: true,
+      rawJson: expect.stringContaining('"KIMI_CODE_HOME": "~/.kimi-code-test"'),
+    });
+    expect(host.querySelector('.dbg')?.classList.contains('dbg--test')).toBe(true);
+
+    pill!.click();
+    await flushPromises();
+    Array.from(document.body.querySelectorAll<HTMLElement>('[role="menuitemradio"]'))
+      .find((el) => el.textContent?.trim() === '正式环境')!
+      .click();
+    await flushPromises();
+    expect(saveRuntimeEnvironment).toHaveBeenLastCalledWith({
+      enabled: false,
+      rawJson: expect.stringContaining('"KIMI_CODE_HOME": "~/.kimi-code-test"'),
+    });
+  }, 10_000);
+
+  it('keeps Test Environment editor immediately editable in Production and enables Test Env on submit', async () => {
+    const saveRuntimeEnvironment = vi.fn<(input: { enabled: boolean; rawJson: string }) => Promise<{ status: 'relaunching'; state: RuntimeEnvironmentState }>>(
+      ({ enabled, rawJson }) => {
+        const overrides = parseRuntimeOverrides(rawJson);
+        return Promise.resolve({
+          status: 'relaunching',
+          state: { available: true, enabled, overrides, appliedEnabled: enabled, appliedOverrides: overrides },
+        });
+      },
+    );
+
+    (globalThis as { kimiDesktop?: unknown }).kimiDesktop = {
+      getCanaryInfo: mockResolved({ enabled: true, isCanaryBuild: true, isRealCanaryBuild: false }),
+      getUpdateStatus: mockResolved({ state: 'idle' }),
+      checkForUpdates: mockResolved({ outcome: 'latest' }),
+      onUpdateStatus: mockSubscription(),
+      downloadUpdate: mockVoid(),
+      installUpdate: mockVoid(),
+      getPrPreviewState: mockResolved({
+        available: true,
+        hostVersion: '1.40.0-canary.2',
+        active: null,
+        lastRollback: null,
+      }),
+      startPrPreview: mockResolved({ status: 'cancelled' as const }),
+      cancelPrPreviewDownload: mockVoid(),
+      exitPrPreview: mockResolved({ status: 'relaunching' }),
+      dismissPrPreviewRollback: mockVoid(),
+      onPrPreviewProgress: mockSubscription(),
+      getRuntimeEnvironmentState: mockResolved({
+        available: true,
+        enabled: false,
+        overrides: {},
+        appliedEnabled: false,
+        appliedOverrides: {},
+      }),
+      saveRuntimeEnvironment,
+    };
+
+    const { default: DebugMenu } = await import('../../src/renderer/components/DebugMenu.vue');
+    host = document.createElement('div');
+    document.body.append(host);
+    app = createApp({ render: () => h(DebugMenu) });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.provide(IconResolverKey, (name: string) =>
+      defineComponent({ name: `StubIcon_${name}`, render: () => h('span', { 'data-icon': name }) }),
+    );
+    app.mount(host);
+    await flushPromises();
+
+    expect(host.querySelector('.dbg')?.classList.contains('dbg--test')).toBe(false);
+    host.querySelector<HTMLButtonElement>('.dbg-pill')!.click();
+    await flushPromises();
+
+    Array.from(document.body.querySelectorAll<HTMLElement>('[role="menuitemradio"]'))
+      .find((el) => el.textContent?.includes('测试环境'))!
+      .click();
+    await flushPromises();
+
+    expect(document.body.querySelector('.re-head')?.textContent).not.toContain('生效中');
+    const textarea = document.body.querySelector<HTMLTextAreaElement>('textarea')!;
+    expect(textarea.disabled).toBe(false);
+    expect(textarea.value).toBe('');
+
+    textarea.value = JSON.stringify({ KIMI_CODE_BASE_URL: 'https://api.example.com/coding/v1' });
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    await flushPromises();
+
+    const submitBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>('.ui-dialog__foot button'))
+      .find((btn) => btn.textContent?.trim() === '启用并重启')!;
+    expect(submitBtn.disabled).toBe(false);
+
+    submitBtn.click();
+    await flushPromises();
+    expect(saveRuntimeEnvironment).toHaveBeenCalledWith({
+      enabled: true,
+      rawJson: expect.stringContaining('"KIMI_CODE_BASE_URL":"https://api.example.com/coding/v1"'),
+    });
+  }, 10_000);
+
+  it('prefills PR number from deep-link openModal without auto-starting until user confirms', async () => {
+    const startPrPreview = vi.fn<(input: string) => Promise<{ status: 'cancelled' }>>(
+      () => Promise.resolve({ status: 'cancelled' }),
+    );
+    (globalThis as { kimiDesktop?: unknown }).kimiDesktop = {
+      getCanaryInfo: mockResolved({ enabled: true, isCanaryBuild: true, isRealCanaryBuild: true }),
+      getUpdateStatus: mockResolved({ state: 'idle' }),
+      checkForUpdates: mockResolved({ outcome: 'latest' }),
+      onUpdateStatus: mockSubscription(),
+      downloadUpdate: mockVoid(),
+      installUpdate: mockVoid(),
+      getPrPreviewState: mockResolved({
+        available: true,
+        hostVersion: '1.40.0-canary.2',
+        active: null,
+        lastRollback: null,
+      }),
+      startPrPreview,
+      cancelPrPreviewDownload: mockVoid(),
+      exitPrPreview: mockResolved({ status: 'relaunching' }),
+      dismissPrPreviewRollback: mockVoid(),
+      onPrPreviewProgress: mockSubscription(),
+      getRuntimeEnvironmentState: mockResolved({
+        available: true,
+        enabled: false,
+        overrides: {},
+        appliedEnabled: false,
+        appliedOverrides: {},
+      }),
+      saveRuntimeEnvironment: mockVoid(),
+    };
+
+    const { usePrPreview } = await import('../../src/renderer/composables/usePrPreview');
+    const { default: PrPreviewModal } = await import('../../src/renderer/components/PrPreviewModal.vue');
+    const prPreview = usePrPreview();
+
+    host = document.createElement('div');
+    document.body.append(host);
+    app = createApp({
+      setup() {
+        return () =>
+          h(PrPreviewModal, {
+            open: prPreview.modalOpen.value,
+            'onUpdate:open': (next: boolean) => {
+              prPreview.modalOpen.value = next;
+            },
+          });
+      },
+    });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.provide(IconResolverKey, (name: string) =>
+      defineComponent({ name: `StubIcon_${name}`, render: () => h('span', { 'data-icon': name }) }),
+    );
+    app.mount(host);
+    await flushPromises();
+
+    prPreview.openModal('6054');
+    await flushPromises();
+
+    const input = document.body.querySelector<HTMLInputElement>('form.prp input');
+    expect(input?.value).toBe('6054');
+    expect(startPrPreview).not.toHaveBeenCalled();
+
+    prPreview.openModal('6099');
+    await flushPromises();
+    expect(input?.value).toBe('6099');
+    expect(startPrPreview).not.toHaveBeenCalled();
+
+    document.body.querySelector<HTMLFormElement>('form.prp')!
+      .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await flushPromises();
+    expect(startPrPreview).toHaveBeenCalledExactlyOnceWith('6099');
+  }, 10_000);
+});

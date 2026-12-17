@@ -81,6 +81,10 @@ function openDeepLinkSession(sessionId: string): void {
   sendLaunchAction({ action: 'open-session', sessionId });
 }
 
+function openDeepLinkPrPreview(pr: number): void {
+  sendLaunchAction({ action: 'pr-preview', pr });
+}
+
 function openDeepLinkSettings(tab: string): void {
   sendLaunchAction({ action: 'open-settings', tab });
 }
@@ -92,6 +96,7 @@ function routeDeepLink(url: string): void {
     notifyDeepLinkAuth,
     openDeepLinkWorkspace,
     openDeepLinkSession,
+    openDeepLinkPrPreview,
     openDeepLinkSettings,
   );
 }

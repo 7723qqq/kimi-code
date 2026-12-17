@@ -6,8 +6,25 @@ import { e2eWindowMode } from './e2e-mode';
 import { registerAppSchemes } from './protocol';
 import { startShellEnvProbe } from '../system/shell-env';
 import { isCanaryVersion, isPreviewVersion } from '../release/release-channel';
+import { bootActivePrPreview } from '../release/pr-preview-boot';
 import { consumePendingStableImport } from '../release/stable-settings-import';
-import { applyRuntimeEnvironmentOverrides } from './runtime-environment';
+import {
+  applyRuntimeEnvironmentOverrides,
+  logRuntimeEnvironmentBootIssue,
+} from './runtime-environment';
+
+const DEV_RELAUNCH_EXIT_CODE = 75;
+
+if (!app.isPackaged && process.env['KIMI_DESKTOP_DEV_SUPERVISOR'] === '1') {
+  let devRelaunchRequested = false;
+  const originalExit = app.exit.bind(app);
+  app.relaunch = (): void => {
+    devRelaunchRequested = true;
+  };
+  app.exit = (exitCode?: number): void => {
+    originalExit(devRelaunchRequested && (exitCode === undefined || exitCode === 0) ? DEV_RELAUNCH_EXIT_CODE : exitCode);
+  };
+}
 
 if (isCanaryVersion(app.getVersion())) {
   app.setName('Kimi Code Canary');
@@ -21,11 +38,11 @@ if (process.platform === 'win32' && process.argv.includes('--restore-lid-sleep-o
   void import('../system/uninstall-power-settings')
     .then(({ restorePowerSettingsForUninstall }) => restorePowerSettingsForUninstall())
     .catch(() => app.exit(1));
-} else {
-  const runtimeEnvironmentWarning = applyRuntimeEnvironmentOverrides();
+} else if (!bootActivePrPreview()) {
+  applyRuntimeEnvironmentOverrides();
   initMainLogging();
+  logRuntimeEnvironmentBootIssue(log);
   logLaunchBanner();
-  if (runtimeEnvironmentWarning !== null) log.warn(`[kimi-desktop] ${runtimeEnvironmentWarning}`);
   startCrashReporter();
   if (isCanaryVersion(app.getVersion())) {
     try {
