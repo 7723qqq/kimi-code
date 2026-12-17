@@ -315,59 +315,6 @@ describe('server-v2 /api/v1/workspaces', () => {
     }
   });
 
-  it('sums session_count across legacy split buckets of one root', async () => {
-    const typedRoot = 'C:\\Users\\Foo\\Proj';
-    const lowerRoot = 'c:\\users\\foo\\proj';
-    const typedId = encodeWorkDirKey(typedRoot);
-    const lowerId = encodeWorkDirKey(lowerRoot);
-    await writeFile(
-      join(home as string, 'projects.json'),
-      JSON.stringify({
-        schema_version: 2,
-        projects: {
-          [typedId]: {
-            root: typedRoot,
-            name: 'proj',
-            kind: 'implicit',
-            created_at: '2024-01-01T00:00:00.000Z',
-            last_opened_at: '2024-01-01T00:00:00.000Z',
-          },
-          [lowerId]: {
-            root: lowerRoot,
-            name: 'proj',
-            kind: 'implicit',
-            created_at: '2024-01-01T00:00:00.000Z',
-            last_opened_at: '2024-01-01T00:00:00.000Z',
-          },
-        },
-      }),
-      'utf8',
-    );
-    const seedBucket = async (
-      wsId: string,
-      sid: string,
-      meta: Record<string, unknown>,
-    ): Promise<void> => {
-      const dir = join(home as string, 'sessions', wsId, sid);
-      await mkdir(dir, { recursive: true });
-      await writeFile(
-        join(dir, 'state.json'),
-        JSON.stringify({ version: 2, cwd: typedRoot, createdAt: 1, updatedAt: 1, ...meta }),
-        'utf8',
-      );
-    };
-    await seedBucket(typedId, 's-typed', {});
-    await seedBucket(lowerId, 's-lower', { archived: true, updatedAt: 2 });
-
-    await waitForAssertion(async () => {
-      const { body } = await getJson<ListWire>('/api/v1/workspaces');
-      expect(body.code).toBe(0);
-      const unions = body.data.items.filter((w) => [typedId, lowerId].includes(w.id));
-      expect(unions).toHaveLength(1);
-      expect(unions[0]?.session_count).toBe(2);
-    });
-  });
-
   it('adds an additional directory and persists it by default', async () => {
     const root = home as string;
     const extra = join(root, 'extra');
@@ -746,4 +693,72 @@ describe('server-v2 /api/v1/workspaces', () => {
   });
 });
 
-
+describe('server-v2 /api/v1/workspaces over legacy split buckets on disk', () => {
+  it('sums session_count across legacy split buckets of one root', async () => {
+    const typedRoot = 'C:\\Users\\Foo\\Proj';
+    const lowerRoot = 'c:\\users\\foo\\proj';
+    const typedId = encodeWorkDirKey(typedRoot);
+    const lowerId = encodeWorkDirKey(lowerRoot);
+    const home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-workspaces-legacy-'));
+    await writeFile(
+      join(home, 'projects.json'),
+      JSON.stringify({
+        schema_version: 2,
+        projects: {
+          [typedId]: {
+            root: typedRoot,
+            name: 'proj',
+            kind: 'implicit',
+            created_at: '2024-01-01T00:00:00.000Z',
+            last_opened_at: '2024-01-01T00:00:00.000Z',
+          },
+          [lowerId]: {
+            root: lowerRoot,
+            name: 'proj',
+            kind: 'implicit',
+            created_at: '2024-01-01T00:00:00.000Z',
+            last_opened_at: '2024-01-01T00:00:00.000Z',
+          },
+        },
+        deleted_project_ids: [],
+      }),
+      'utf8',
+    );
+    const seedBucket = async (
+      wsId: string,
+      sid: string,
+      meta: Record<string, unknown>,
+    ): Promise<void> => {
+      const dir = join(home, 'sessions', wsId, sid);
+      await mkdir(dir, { recursive: true });
+      await writeFile(
+        join(dir, 'state.json'),
+        JSON.stringify({ version: 2, cwd: typedRoot, createdAt: 1, updatedAt: 1, ...meta }),
+        'utf8',
+      );
+    };
+    await seedBucket(typedId, 's-typed', {});
+    await seedBucket(lowerId, 's-lower', { archived: true, updatedAt: 2 });
+    const server = await startServer({
+      hostIdentity: TEST_HOST_IDENTITY,
+      host: '127.0.0.1',
+      port: 0,
+      homeDir: home,
+      logLevel: 'silent',
+    });
+    try {
+      const res = await fetch(`http://127.0.0.1:${server.port}/api/v1/workspaces`, {
+        headers: authHeaders(server),
+      } as never);
+      const body = (await res.json()) as Envelope<ListWire>;
+      expect(body.code).toBe(0);
+      const unions = body.data.items.filter((w) => [typedId, lowerId].includes(w.id));
+      expect(unions).toHaveLength(1);
+      expect(unions[0]?.session_count).toBe(2);
+    } finally {
+      await settleSessionIndexReadModel(server);
+      await server.close();
+      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    }
+  });
+});

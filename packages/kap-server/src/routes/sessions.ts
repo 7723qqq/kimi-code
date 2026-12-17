@@ -2150,6 +2150,13 @@ export interface SessionFacts {
   readonly externalHolder?: ExternalLockFacts;
 }
 
+export const CLOSED_SESSION_FACTS: SessionFacts = {
+  busy: false,
+  mainTurnActive: false,
+  pendingInteraction: 'none',
+  live: false,
+};
+
 export function resolveSessionFacts(core: Scope, sessionId: string): SessionFacts {
   const handle = getLiveSessionById(core.accessor, sessionId);
   if (handle !== undefined) {
@@ -2189,12 +2196,7 @@ export function resolveSessionFacts(core: Scope, sessionId: string): SessionFact
       },
     };
   }
-  return {
-    busy: false,
-    mainTurnActive: false,
-    pendingInteraction: 'none',
-    live: false,
-  };
+  return CLOSED_SESSION_FACTS;
 }
 
 export async function resolveSessionFactsAsync(
