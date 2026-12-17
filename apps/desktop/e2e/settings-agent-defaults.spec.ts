@@ -37,6 +37,18 @@ test('agent defaults shape new sessions: thinking, title, subagent model and fol
   const rec = await startRecordingModel({ apiKey: 'sk-rec', models: [], reply: recReply, sideReply: 'unused' });
   const home = join(scratch, 'home');
   const transcript = (): Locator => app.window.getByRole('list').first();
+  const pickThinkingEffort = async (pillName: string, effort: 'Off' | 'High'): Promise<void> => {
+    await app.window.getByRole('button', { name: pillName, exact: true }).click();
+    const overlay = await app.overlay();
+    const menu = overlay.getByRole('menu').first();
+    await expect(menu).toBeVisible();
+    await menu.locator('[data-row-key="action:effort"]').click();
+    const effortMenu = overlay.locator('.mqm-flyout');
+    await expect(effortMenu).toBeVisible();
+    await effortMenu.getByRole('menuitemradio', { name: effort, exact: true }).click();
+    await overlay.locator('.browser-overlay-stage').dispatchEvent('mousedown');
+    await expect(menu).toBeHidden();
+  };
 
   try {
     await test.step('Agent & Sessions shows the configured defaults', async () => {
@@ -44,9 +56,7 @@ test('agent defaults shape new sessions: thinking, title, subagent model and fol
       await app.relaunch();
       const dialog = await openSettings(app.window, 'Agent & Sessions');
       await expect(dialog.getByRole('combobox', { name: 'Default model' })).toHaveText('Thinker');
-      const thinking = dialog.getByRole('tablist', { name: 'Thinking by default' });
-      await expect(thinking.getByRole('tab')).toHaveText(['Off', 'Low', 'High']);
-      await expect(thinking.getByRole('tab', { name: 'High' })).toHaveAttribute('aria-selected', 'true');
+      await expect(dialog.getByRole('tablist', { name: 'Thinking by default' })).toHaveCount(0);
       await expect(dialog.getByRole('combobox', { name: 'Subagent model' })).toHaveText('Follow default model');
       const runningSend = dialog.getByRole('tablist', { name: 'Send while running' });
       await expect(runningSend.getByRole('tab')).toHaveText(['Steer', 'Queue']);
@@ -55,14 +65,13 @@ test('agent defaults shape new sessions: thinking, title, subagent model and fol
       await expect(dialog.getByRole('switch', { name: 'Tool call summary' })).toHaveAttribute('aria-checked', 'true');
       await expect(dialog.getByRole('switch', { name: 'Auto-generate title' })).toHaveAttribute('aria-checked', 'true');
       await app.snapshot('agent-defaults');
+      await closeSettings(app.window);
     });
 
-    await test.step('thinking off by default reaches the next session request', async () => {
-      const dialog = await openSettings(app.window, 'Agent & Sessions');
-      const off = dialog.getByRole('tablist', { name: 'Thinking by default' }).getByRole('tab', { name: 'Off' });
-      await off.click();
-      await expect(off).toHaveAttribute('aria-selected', 'true');
-      await closeSettings(app.window);
+    await test.step('thinking Off picked in the model menu reaches the next session request', async () => {
+      await expect(app.window.getByRole('button', { name: 'Thinker · High', exact: true })).toBeVisible();
+      await pickThinkingEffort('Thinker · High', 'Off');
+      await expect(app.window.getByRole('button', { name: 'Thinker', exact: true })).toBeVisible();
       await app.submit(T1);
       const request = await rec.waitForTurn(0);
       expect(request.model).toBe('thinker-1');
@@ -71,13 +80,11 @@ test('agent defaults shape new sessions: thinking, title, subagent model and fol
       await app.snapshot('thinking-off-session');
     });
 
-    await test.step('thinking High by default sends the high effort', async () => {
-      const dialog = await openSettings(app.window, 'Agent & Sessions');
-      const high = dialog.getByRole('tablist', { name: 'Thinking by default' }).getByRole('tab', { name: 'High' });
-      await high.click();
-      await expect(high).toHaveAttribute('aria-selected', 'true');
-      await closeSettings(app.window);
+    await test.step('thinking High picked for a new session is saved and sends the high effort', async () => {
       await newSession(app);
+      await expect(app.window.getByRole('button', { name: 'Thinker', exact: true })).toBeVisible();
+      await pickThinkingEffort('Thinker', 'High');
+      await expect(app.window.getByRole('button', { name: 'Thinker · High', exact: true })).toBeVisible();
       await app.submit(T2);
       const request = await rec.waitForTurn(1);
       expect(request.body['reasoning_effort']).toBe('high');
@@ -181,7 +188,9 @@ test('agent defaults shape new sessions: thinking, title, subagent model and fol
       await expect(dialog.getByRole('switch', { name: 'Auto-generate title' })).toHaveAttribute('aria-checked', 'true');
       await app.snapshot('relaunched-agent-defaults');
       await chooseOption(app.window, dialog.getByRole('combobox', { name: 'Default model' }), 'Thinker');
-      await expect(dialog.getByRole('tablist', { name: 'Thinking by default' }).getByRole('tab', { name: 'High' })).toHaveAttribute('aria-selected', 'true');
+      await closeSettings(app.window);
+      await newSession(app);
+      await expect(app.window.getByRole('button', { name: 'Thinker · High', exact: true })).toBeVisible();
     });
   } finally {
     await rec.close();
