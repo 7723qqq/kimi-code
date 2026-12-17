@@ -26,6 +26,7 @@ import {
   type SessionWorktreeRetryInput,
 } from '@moonshot-ai/app-core/api';
 import { useExternalSessionSync } from '../composables/useExternalSessionSync';
+import { useWorkspaceTrustActions } from '../composables/useWorkspaceTrustActions';
 import {
   type DropPosition,
   type PinnedInsertTarget,
@@ -2952,8 +2953,13 @@ function togglePinSession(id: string): void {
   sessionsStore().togglePinSession(id);
 }
 
+const {
+  ensureWorkspaceTrust: requestWorkspaceTrust,
+  trustWorkspace: grantWorkspaceTrust,
+} = useWorkspaceTrustActions(t);
+
 async function ensureWorkspaceTrust(id: string, options?: ReadRequestOptions) {
-  const result = await workspacesStore().ensureWorkspaceTrust(id, options);
+  const result = await requestWorkspaceTrust(id, options);
   if (
     result.status === 'success' &&
     result.trusted &&
@@ -3962,7 +3968,7 @@ export function useKimiWebClient() {
     selectWorkspace: (id: string) => workspacesStore().selectWorkspace(id),
     ensureWorkspaceTrust,
     trustWorkspace: async (id: string) => {
-      const result = await workspacesStore().trustWorkspace(id);
+      const result = await grantWorkspaceTrust(id);
       if (result.status === 'success' && result.trusted) {
         void modelProvider.loadSkillsForWorkspace(id);
         const sid = rawState.activeSessionId;

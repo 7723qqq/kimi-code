@@ -32,6 +32,7 @@ export * from './useRunningSendMode';
 export * from './useExternalSessionSync';
 export * from './useActivityRunFolding';
 export * from './useWorkspaceTrust';
+export * from './useWorkspaceTrustActions';
 export * from './useWorkspaceFolderPicker';
 export * from './usePlugins';
 export * from './useMcpAuthorization';

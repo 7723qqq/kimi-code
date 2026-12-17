@@ -1218,7 +1218,8 @@ describe('workspaces store session orchestration', () => {
     expect(sessionsStore().activeSessionId).toBeUndefined();
     expect(store.storedActiveWorkspaceId).toBe('wd_local');
     expect(store.workspaces.map((w) => w.id)).toEqual(['wd_remote', 'wd_local']);
-    await expect(store.ensureWorkspaceTrust('wd_remote')).resolves.toEqual({ status: 'aborted' });
+    const { useWorkspaceTrustActions } = await import('../src/composables/useWorkspaceTrustActions');
+    await expect(useWorkspaceTrustActions((key) => key).ensureWorkspaceTrust('wd_remote')).resolves.toEqual({ status: 'aborted' });
     expect(hooks.setSessionLoading).toHaveBeenCalledWith(false);
     expect(hooks.writeSessionUrl).toHaveBeenCalledWith(undefined, 'replace');
 
