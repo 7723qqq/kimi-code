@@ -1,5 +1,6 @@
 import { afterEach, beforeAll, expect, it, vi } from 'vitest';
 import type { AppSession, AppSkill, KimiWebApi, ReadRequestOptions, SessionGroupsPage } from '@moonshot-ai/app-core/api';
+import type * as WorkspaceLoaderModule from '../src/composables/useWorkspaceLoader';
 
 beforeAll(async () => {
   vi.resetModules();
@@ -11,6 +12,17 @@ function deferred<T>() {
   const promise = new Promise<T>((res) => { resolve = res; });
   return { promise, resolve };
 }
+
+vi.mock('../src/composables/useWorkspaceLoader', async (importOriginal) => {
+  const actual = await importOriginal<typeof WorkspaceLoaderModule>();
+  return {
+    ...actual,
+    useWorkspaceLoader: () => {
+      const { listUnseenWorkspaces, observeUnseenWorkspaces } = actual.useWorkspaceLoader();
+      return { loadWorkspaces: async () => {}, listUnseenWorkspaces, observeUnseenWorkspaces };
+    },
+  };
+});
 
 const cleanups: (() => void)[] = [];
 
@@ -70,7 +82,6 @@ it('restarts same-session and same-workspace observations after boot', async () 
   vi.spyOn(authStore(), 'checkAuth').mockResolvedValue('proceed');
   vi.spyOn(configStore(), 'refreshServerMeta').mockResolvedValue(undefined);
   vi.spyOn(configStore(), 'loadConfig').mockResolvedValue('committed');
-  vi.spyOn(workspacesStore(), 'loadWorkspaces').mockResolvedValue(undefined);
   vi.spyOn(warningsStore(), 'pushOperationFailure').mockImplementation(() => {});
   const git = vi.spyOn(filesStore(), 'loadGitStatus').mockResolvedValue(undefined);
   const warnings = vi.spyOn(warningsStore(), 'refreshSessionWarnings').mockImplementation(() => {});

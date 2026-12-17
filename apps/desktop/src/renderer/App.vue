@@ -129,6 +129,7 @@ import { OpenShortcutSettingsKey } from './lib/shortcutSettings';
 import type { ShortcutActionId } from '../shared/action-ids';
 import { useAppDialogs, useWorkspaceFolderPicker } from '@moonshot-ai/app-client/composables';
 import { useWorkspaceTrust } from '@moonshot-ai/app-client/composables';
+import { useDeviceFs, useWorkspaceLoader } from '@moonshot-ai/app-client/composables';
 import { shortcutActionById } from './lib/keymap';
 import {
   canOpenInNative,
@@ -342,6 +343,8 @@ const startPermissionNotice = computed(() => {
 });
 
 const workspaces = workspacesStore();
+const { browseFs, searchFs, getFsHome, mkdirFs, fetchWorkspaceProjectConfigDirs } = useDeviceFs();
+const { loadWorkspaces: loadWorkspaceList } = useWorkspaceLoader();
 const { visibleWorkspace, activeWorkspaceId } = storeToRefs(workspaces);
 const showWorktreeDialog = ref(false);
 const worktreeWorkspace = ref<WorkspaceView | null>(null);
@@ -396,9 +399,6 @@ const {
   loadMoreSessions,
   ensureFlatSessions,
   loadMoreFlatSessions,
-  browseFs,
-  getFsHome,
-  mkdirFs,
   getUsage,
 } = client;
 watchStartupMilestones(initialized, bootStage);
@@ -2863,7 +2863,7 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
     }
     try {
       const res = await getKimiWebApi().addWorkspaceDir(wsId, { path: dirPath, persist: true });
-      await workspaces.loadWorkspaces();
+      await loadWorkspaceList();
       client.notify({ severity: 'info', title: t('commands.addDir.done', { path: res.additionalDirs.at(-1) ?? dirPath }) });
     } catch (error) {
       client.notify({ severity: 'warning', title: t('commands.addDir.failed', { message: errorMessageOf(error) }) });
@@ -3443,7 +3443,7 @@ function openWorkspaceEditor(ws: WorkspaceView): void {
 }
 
 async function importProjectConfigDirs(primary: string, hostId?: string): Promise<string[] | undefined> {
-  return workspaces.fetchWorkspaceProjectConfigDirs(primary, hostId);
+  return fetchWorkspaceProjectConfigDirs(primary, hostId);
 }
 
 async function pickMoreWorkspaceDirs(): Promise<string[]> {
@@ -3891,11 +3891,11 @@ function openPr(url: string): void {
       v-if="folderPickerRequest !== null"
       :multiple="folderPickerRequest.multiple"
       :browse-fs="(path, signal) => browseFs(path, signal, folderPickerRequest?.hostId)"
-      :search-fs="(root, query, signal) => workspaces.searchFs(root, query, signal, folderPickerRequest?.hostId)"
+      :search-fs="(root, query, signal) => searchFs(root, query, signal, folderPickerRequest?.hostId)"
       :get-fs-home="() => getFsHome(folderPickerRequest?.hostId)"
       :default-path="folderPickerRequest.defaultPath"
       :host-id="folderPickerRequest.hostId"
-      :mkdir-fs="(path) => workspaces.mkdirFs(path, folderPickerRequest?.hostId)"
+      :mkdir-fs="(path) => mkdirFs(path, folderPickerRequest?.hostId)"
       @add="completeWorkspaceFolderPicker([$event])"
       @add-many="completeWorkspaceFolderPicker"
       @close="cancelWorkspaceFolderPicker"
@@ -3904,7 +3904,7 @@ function openPr(url: string): void {
     <AddWorkspaceDialog
       v-if="showAddWorkspace"
       :browse-fs="(path, signal) => browseFs(path, signal)"
-      :search-fs="(root, query, signal) => workspaces.searchFs(root, query, signal)"
+      :search-fs="(root, query, signal) => searchFs(root, query, signal)"
       :get-fs-home="getFsHome"
       :mkdir-fs="mkdirFs"
       :default-path="visibleWorkspace?.root ?? status.cwd"
@@ -4068,7 +4068,7 @@ function openPr(url: string): void {
     <ImportSessionsDialog
       :open="showImportSessionsDialog"
       @close="showImportSessionsDialog = false"
-      @imported="() => { void workspaces.loadWorkspaces(); void client.ensureFlatSessions(); }"
+      @imported="() => { void loadWorkspaceList(); void client.ensureFlatSessions(); }"
     />
     <TasksBrowserDialog
       :open="showTasksDialog"
