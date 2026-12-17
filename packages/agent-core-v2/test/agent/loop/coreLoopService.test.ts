@@ -8,6 +8,7 @@ import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import type { LoopRecordedEvent } from '#/agent/contextMemory/loopEventFold';
 import { IAgentLoopService, isMaxStepsExceededError } from '#/agent/loop/loop';
 import { ErrorCodes, isError2 } from '#/errors';
+import { abortError } from '#/_base/utils/abort';
 import { LOOP_CONTROL_SECTION } from '#/agent/loop/configSection';
 import { CoreLoopEvent, onCoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { LoopJournal, restoreLoopJournal } from '#/agent/loop/journal';
@@ -718,7 +719,7 @@ describe('core LoopService integration', () => {
 
   it('holds admissions during quiescence and drains them on release', async () => {
     const loop = ctx.get(IAgentLoopService);
-    const lease = loop.tryAcquireQuiescence();
+    const lease = loop.loop.tryAcquireHold('quiescence');
     expect(lease).toBeDefined();
     const held = submitPromptTurn(loop, {
       message: { role: 'user', content: [{ type: 'text', text: 'held' }] },
@@ -847,7 +848,7 @@ describe('core LoopService integration', () => {
     await subject.restorePersisted();
     try {
       const loop = subject.get(IAgentLoopService);
-      const lease = loop.tryAcquireQuiescence();
+      const lease = loop.loop.tryAcquireHold('quiescence');
       const parked = loop.submit(loopUserEntry({
         message: { role: 'user', content: [{ type: 'text', text: 'parked' }] },
         meta: { tracked: true, promptId: 'parked' },
@@ -1222,7 +1223,7 @@ describe('core LoopService integration', () => {
     const aborted: string[] = [];
     const subscription = ctx.get(IEventBus).subscribe(PromptAborted, (event) => aborted.push(event.promptId));
     const loop = ctx.get(IAgentLoopService);
-    const lease = loop.tryAcquireQuiescence();
+    const lease = loop.loop.tryAcquireHold('quiescence');
     expect(lease).toBeDefined();
     try {
       loop.submit(loopUserEntry({
@@ -2127,12 +2128,14 @@ describe('stop and quiescence semantics', () => {
     expect(core.state.inbox.notify).toHaveLength(1);
     expect(loop.snapshot().hasPendingRequests).toBe(true);
 
-    const hold = loop.tryAcquireQuiescence();
+    const hold = loop.loop.tryAcquireHold('quiescence');
     expect(hold).toBeDefined();
     hold!.dispose();
 
     expect(await undo.undo(1)).toBe(1);
-    expect(core.state.inbox.notify).toHaveLength(1);
+    await loop.settled();
+    expect(core.state.inbox.notify).toHaveLength(0);
+    expect(JSON.stringify(loop.history())).toContain('task completed notice');
 
     ctx.mockNextResponse({ type: 'text', text: 'compaction summary' });
     const completed = ctx.once('compaction.completed');
@@ -2162,7 +2165,7 @@ describe('stop and quiescence semantics', () => {
     loop.remind({ role: 'user', content: [{ type: 'text', text: '<system-reminder>after-first-undo</system-reminder>' }] });
     expect(core.state.inbox.remind).toHaveLength(1);
     expect(loop.snapshot().hasPendingRequests).toBe(false);
-    const hold = loop.tryAcquireQuiescence();
+    const hold = loop.loop.tryAcquireHold('quiescence');
     expect(hold).toBeDefined();
     hold!.dispose();
 
@@ -2190,7 +2193,7 @@ describe('stop and quiescence semantics', () => {
       loop.remind({ role: 'user', content: [{ type: 'text', text: '<system-reminder>unstarted-note</system-reminder>' }] });
       expect(loop.snapshot().state).toBe('idle');
       expect(loop.snapshot().hasPendingRequests).toBe(false);
-      const hold = loop.tryAcquireQuiescence();
+      const hold = loop.loop.tryAcquireHold('quiescence');
       expect(hold).toBeDefined();
       hold!.dispose();
 
@@ -2224,7 +2227,7 @@ describe('stop and quiescence semantics', () => {
       loop.remind({ role: 'user', content: [{ type: 'text', text: '<system-reminder>after-cancel-note</system-reminder>' }] });
       expect(core.state.inbox.remind).toHaveLength(1);
       expect(loop.snapshot().hasPendingRequests).toBe(false);
-      const hold = loop.tryAcquireQuiescence();
+      const hold = loop.loop.tryAcquireHold('quiescence');
       expect(hold).toBeDefined();
       hold!.dispose();
 
@@ -2273,7 +2276,7 @@ describe('stop and quiescence semantics', () => {
 
   it('cancels the first queued prompt when cancelled without a target', async () => {
     const loop = ctx.get(IAgentLoopService);
-    const hold = loop.tryAcquireQuiescence();
+    const hold = loop.loop.tryAcquireHold('quiescence');
     expect(hold).toBeDefined();
     ctx.mockNextResponse({ type: 'text', text: 'Here is the reply.' });
     try {
@@ -2369,4 +2372,280 @@ describe('stop and quiescence semantics', () => {
     expect(await turn.result).toMatchObject({ type: 'completed' });
     expect(ctx.llmCalls.map(lastUserText)).toEqual(['Keep this prompt.']);
   });
+
+  it('grants quiescence after a gate-blocked prompt with a parked reminder and delivers it on the next prompt', async () => {
+    const loop = ctx.get(IAgentLoopService);
+    const gate = blockPromptGate(loop, 'BLOCK_ME');
+    try {
+      const blocked = loop.submit(loopUserEntry({
+        message: { role: 'user', content: [{ type: 'text', text: 'BLOCK_ME' }] },
+        meta: { promptId: 'p_blocked', origin: { kind: 'user' } },
+      }));
+      expect(await loop.promptHandle(blocked.id)!.completion).toMatchObject({ state: 'blocked' });
+      await loop.settled();
+      expect(ctx.llmCalls).toHaveLength(0);
+
+      loop.remind({ role: 'user', content: [{ type: 'text', text: '<system-reminder>after-block-note</system-reminder>' }] });
+      expect(loop.snapshot().hasPendingRequests).toBe(false);
+      const hold = loop.loop.tryAcquireHold('quiescence');
+      expect(hold).toBeDefined();
+      hold!.dispose();
+
+      ctx.mockNextResponse({ type: 'text', text: 'after gate' });
+      const after = loop.submit(loopUserEntry({
+        message: { role: 'user', content: [{ type: 'text', text: 'normal question' }] },
+        meta: { promptId: 'p_after', origin: { kind: 'user' } },
+      }));
+      expect(await loop.promptHandle(after.id)!.completion).toMatchObject({ state: 'completed' });
+      expect(ctx.llmCalls).toHaveLength(1);
+      expect(JSON.stringify(ctx.llmCalls[0])).toContain('after-block-note');
+    } finally {
+      gate.dispose();
+    }
+  });
+
+  it('rejects quiescence for queued normal and unheld notify triggers while granting it for parked prompt-only notifications', async () => {
+    const loop = ctx.get(IAgentLoopService);
+    loop.loop.start();
+    ctx.mockNextResponse({ type: 'text', text: 'queued reply' });
+    ctx.mockNextResponse({ type: 'text', text: 'after gated notify' });
+    ctx.mockNextResponse({ type: 'text', text: 'after parked notify' });
+
+    const hold = loop.loop.tryAcquireHold('quiescence');
+    expect(hold).toBeDefined();
+    const submitted = loop.submit(loopUserEntry({
+      message: { role: 'user', content: [{ type: 'text', text: 'queued while held' }] },
+      meta: { promptId: 'p_held', origin: { kind: 'user' } },
+    }));
+    expect(loop.snapshot().state).toBe('idle');
+    expect(loop.snapshot().hasPendingRequests).toBe(true);
+    expect(loop.loop.tryAcquireHold('quiescence')).toBeUndefined();
+    hold!.dispose();
+    expect(await loop.promptHandle(submitted.id)!.completion).toMatchObject({ state: 'completed' });
+    expect(ctx.llmCalls).toHaveLength(1);
+
+    const gate = loop.loop.acquireGate()!;
+    loop.notify({
+      role: 'user',
+      content: [{ type: 'text', text: 'gated active notify' }],
+      attributes: { promptId: 'n_gated' },
+    });
+    await loop.loop.waitForIdle();
+    expect(loop.loop.state.held).toBe(false);
+    expect(loop.loop.tryAcquireHold('quiescence')).toBeUndefined();
+    gate.dispose();
+    expect(await loop.promptHandle('n_gated')!.completion).toMatchObject({ state: 'completed' });
+    expect(ctx.llmCalls).toHaveLength(2);
+
+    loop.loop.recordNotification({
+      role: 'user',
+      content: [{ type: 'text', text: 'parked notify trigger' }],
+      attributes: { promptId: 'n_parked' },
+    });
+    await loop.loop.waitForIdle();
+    expect(loop.loop.state.held).toBe(true);
+    expect(loop.snapshot().hasPendingRequests).toBe(true);
+    const parkedHold = loop.loop.tryAcquireHold('quiescence');
+    expect(parkedHold).toBeDefined();
+    parkedHold!.dispose();
+    expect(loop.loop.state.held).toBe(true);
+    expect(loop.loop.state.inbox.notify).toHaveLength(1);
+
+    loop.notify({
+      role: 'user',
+      content: [{ type: 'text', text: 'wake after parked notify' }],
+      attributes: { promptId: 'n_wake' },
+    });
+    expect(await loop.promptHandle('n_wake')!.completion).toMatchObject({ state: 'completed' });
+    await loop.settled();
+    expect(ctx.llmCalls).toHaveLength(3);
+  });
+
+  it('persists non-held reminders to wire before settled resolves', async () => {
+    const loop = ctx.get(IAgentLoopService);
+    ctx.mockNextResponse({ type: 'text', text: 'turn one' });
+    ctx.mockNextResponse({ type: 'text', text: 'turn two' });
+    const first = loop.submit(loopUserEntry({
+      message: { role: 'user', content: [{ type: 'text', text: 'first turn' }] },
+      meta: { promptId: 'p_one', origin: { kind: 'user' } },
+    }));
+    expect(await loop.promptHandle(first.id)!.completion).toMatchObject({ state: 'completed' });
+
+    loop.remind({ role: 'user', content: [{ type: 'text', text: '<system-reminder>unheld-flush-note</system-reminder>' }] });
+    await loop.settled();
+    expect(JSON.stringify(loop.rawHistory())).toContain('unheld-flush-note');
+    const wireBeforeNext = await ctx.persistedWireRecords();
+    expect(hasUnheldFlushRecord(wireBeforeNext, 'unheld-flush-note')).toBe(true);
+
+    const second = loop.submit(loopUserEntry({
+      message: { role: 'user', content: [{ type: 'text', text: 'second turn' }] },
+      meta: { promptId: 'p_two', origin: { kind: 'user' } },
+    }));
+    expect(await loop.promptHandle(second.id)!.completion).toMatchObject({ state: 'completed' });
+    expect(JSON.stringify(ctx.llmCalls[1])).toContain('unheld-flush-note');
+  });
+
+  it('publishes streaming and committed turn.ended events while wire appends are held, then persists in order on release', async () => {
+    const loop = ctx.get(IAgentLoopService);
+    const wire = ctx.get(IWireService);
+    const bus = ctx.get(IEventBus);
+
+    const published: string[] = [];
+    let notifyTurnEnded: () => void = () => {};
+    const committedTurnEnded = new Promise<void>((resolve) => {
+      notifyTurnEnded = resolve;
+    });
+    trackTurnEvents(bus, published, notifyTurnEnded);
+
+    const heldWrites: Array<() => void> = [];
+    const gate = { gating: true };
+    const originalAppendRecord = gateWireAppends(wire, heldWrites, gate);
+
+    try {
+      ctx.mockNextProviderResponse({
+        parts: [{ type: 'text', text: 'immediate passthrough reply' }],
+        usage: { inputOther: 48, output: 10 },
+      });
+      loop.submit(loopUserEntry({
+        message: { role: 'user', content: [{ type: 'text', text: 'check passthrough under held wire' }] },
+        meta: { promptId: 'p_delay', origin: { kind: 'user' } },
+      }));
+      await committedTurnEnded;
+
+      expect(published).toContain('llm.delta.part');
+      expect(published.filter((type) => type === 'turn.ended')).toHaveLength(1);
+      expect(published.indexOf('llm.delta.part')).toBeLessThan(published.indexOf('turn.ended'));
+      expect(heldWrites.length).toBeGreaterThan(0);
+      const persistedDuringHold = await ctx.persistedWireRecords();
+      expect(persistedDuringHold.some((record) => record.type === 'turn.ended')).toBe(false);
+    } finally {
+      gate.gating = false;
+      wire.appendRecord = originalAppendRecord;
+      for (const write of heldWrites.splice(0)) write();
+    }
+
+    expect(await loop.promptHandle('p_delay')!.completion).toMatchObject({ state: 'completed' });
+    await loop.settled();
+    await ctx.wire.flush();
+    const persisted = await ctx.persistedWireRecords();
+    const types = persisted.map((record) => record.type);
+    expect(types).toContain('turn.ended');
+    expect(types.indexOf('turn.ended')).toBeLessThan(types.indexOf('prompt.completed'));
+    expect(published.filter((type) => type === 'turn.ended')).toHaveLength(1);
+  });
+
+  it('quiesceAndClose cancels queued and active turns and converges hung turns without negative timeouts', async () => {
+    const loop = ctx.get(IAgentLoopService);
+    const bus = ctx.get(IEventBus);
+    const aborted: string[] = [];
+    bus.subscribe(PromptAborted, (event) => aborted.push(event.promptId));
+    const delays: number[] = [];
+    const timerSpy = recordTimeoutDelays(delays);
+    const entered = createControlledPromise<void>();
+    const release = createControlledPromise<void>();
+    const hook = loop.hooks.onWillBeginStep.register('hold-close-active', async (_hookCtx, next) => {
+      entered.resolve();
+      await release;
+      await next();
+    });
+    try {
+      const active = loop.submit(loopUserEntry({
+        message: { role: 'user', content: [{ type: 'text', text: 'active' }] },
+        meta: { promptId: 'p_active', origin: { kind: 'user' } },
+      }));
+      await entered;
+      const queued = loop.submit(loopUserEntry({
+        message: { role: 'user', content: [{ type: 'text', text: 'queued' }] },
+        meta: { promptId: 'p_queued', origin: { kind: 'user' } },
+      }));
+      await loop.quiesceAndClose({ reason: abortError('Agent removed'), timeoutMs: 1_000 });
+      expect(await loop.promptHandle(active.id)!.completion).toMatchObject({ state: 'cancelled' });
+      expect(await loop.promptHandle(queued.id)!.completion).toMatchObject({ state: 'cancelled' });
+      expect(aborted).toEqual(['p_queued', 'p_active']);
+      expect(await ctx.persistedWireRecords()).toContainEqual(
+        expect.objectContaining({ type: 'turn.cancel', target: 'active', turnId: 0 }),
+      );
+      expect(() => loop.submit({ role: 'user', content: [{ type: 'text', text: 'late' }] })).toThrow();
+      expect(delays.every((delay) => delay >= 0)).toBe(true);
+
+      const hung = createTestAgent();
+      try {
+        await hung.open();
+        await hung.restorePersisted();
+        const hungLoop = hung.get(IAgentLoopService);
+        hungLoop.hooks.onWillBeginStep.register('hang-forever', () => new Promise(() => {}));
+        hungLoop.submit(loopUserEntry({
+          message: { role: 'user', content: [{ type: 'text', text: 'hung' }] },
+          meta: { promptId: 'p_hung', origin: { kind: 'user' } },
+        }));
+        await waitForAssertion(() => {
+          expect(hungLoop.snapshot().state).toBe('running');
+        });
+        const started = Date.now();
+        await hungLoop.quiesceAndClose({ reason: abortError('Agent removed'), timeoutMs: 20 });
+        expect(Date.now() - started).toBeLessThan(1_500);
+        expect(delays.every((delay) => delay >= 0)).toBe(true);
+      } finally {
+        await hung.dispose();
+      }
+    } finally {
+      release.resolve();
+      hook.dispose();
+      timerSpy.mockRestore();
+    }
+  });
 });
+
+
+function blockPromptGate(loop: IAgentLoopService, text: string) {
+  return loop.hooks.onBeforeSubmitPrompt.register('block-gate', async (hookCtx, next) => {
+    if (hookCtx.promptMessage.content.some((part) => part.type === 'text' && part.text.includes(text))) {
+      hookCtx.block = true;
+      return;
+    }
+    await next();
+  });
+}
+
+function hasUnheldFlushRecord(records: readonly Record<string, unknown>[], needle: string): boolean {
+  return records.some((record) =>
+    record['type'] === 'context.append_message' && JSON.stringify(record).includes(needle)
+  );
+}
+
+function trackTurnEvents(
+  bus: { subscribe(token: typeof CoreLoopEvent, handler: (envelope: CoreLoopEvent) => void): unknown },
+  published: string[],
+  onTurnEnded: () => void,
+): void {
+  bus.subscribe(CoreLoopEvent, (envelope) => {
+    published.push(envelope.event.type);
+    if (envelope.event.type === 'turn.ended') onTurnEnded();
+  });
+}
+
+function gateWireAppends(
+  wire: IWireService,
+  heldWrites: Array<() => void>,
+  gate: { gating: boolean },
+): IWireService['appendRecord'] {
+  const original = wire.appendRecord.bind(wire);
+  wire.appendRecord = (record, dehydrate) => {
+    if (!gate.gating) {
+      original(record, dehydrate);
+      return;
+    }
+    heldWrites.push(() => {
+      original(record, dehydrate);
+    });
+  };
+  return original;
+}
+
+function recordTimeoutDelays(delays: number[]) {
+  const originalSetTimeout = globalThis.setTimeout;
+  return spyOn(globalThis, 'setTimeout').mockImplementation(((handler: (...args: never[]) => void, timeout?: number, ...args: never[]) => {
+    if (typeof timeout === 'number') delays.push(timeout);
+    return originalSetTimeout(handler, timeout, ...args);
+  }) as unknown as typeof setTimeout);
+}

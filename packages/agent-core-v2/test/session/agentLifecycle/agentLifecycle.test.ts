@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
 
-import { waitForAssertion } from '#test/helpers/waitFor';
 import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { IKosongConfigService } from '#/features/providerCatalog/config/kosongConfig';
 import { stubManagedPolicyService } from '../../app/managedPolicy/stubs';
@@ -465,6 +464,13 @@ describe('AgentLifecycleService', () => {
       }),
       cancel: loopCancel,
       settled: loopSettled,
+      loop: { tryAcquireHold: jest.fn(() => ({ dispose: jest.fn() })) },
+      tryAcquireHold: jest.fn(() => ({ dispose: jest.fn() })),
+      quiesceAndClose: jest.fn(async (options?: { reason?: unknown }) => {
+        for (const promptId of [...loopPendingPromptIds]) loopCancel({ promptId }, options?.reason);
+        loopCancel(undefined, options?.reason);
+        await loopSettled();
+      }),
       data: () => ({ profileName: 'default', modelAlias: 'mock-model', thinkingLevel: 'off' }),
       baselineTools: () => [],
       history: () => [],
@@ -472,7 +478,6 @@ describe('AgentLifecycleService', () => {
       setProfile: async () => {},
       setModel: async () => {},
       setThinking: () => {},
-      tryAcquireQuiescence: jest.fn(() => ({ dispose: jest.fn() })),
       ready: loopReady,
       beforeStart: () => toDisposable(() => {}),
       get hasPersistedState() { return loopHasPersistedState; },
@@ -922,26 +927,59 @@ describe('AgentLifecycleService', () => {
     expect(disposed).toEqual(['main']);
   });
 
-  it('remove finishes once the quiesce deadline passes even if the agent loop never settles', async () => {
+  it('remove delegates the quiesce deadline to quiesceAndClose even if the agent loop never settles', async () => {
     const svc = ix.get(IAgentLifecycleService);
     const main = await svc.create({ agentId: 'main' });
     const disposed: string[] = [];
     disposables.add(svc.onDidClose((agent) => disposed.push(agent.agentId)));
+    const loop = svc.handleOf('main')!.accessor.get(IAgentLoopService);
+    let releaseClose!: () => void;
+    const closing = new Promise<void>((resolve) => {
+      releaseClose = resolve;
+    });
+    const quiesceAndClose = loop.quiesceAndClose as unknown as ReturnType<typeof jest.fn>;
+    quiesceAndClose.mockImplementation(() => Promise.resolve(closing));
     loopSettled.mockImplementation(() => new Promise<LoopRunResult | undefined>(() => {}));
+
+    const removal = svc.remove(main);
+    await viWaitFor(() => {
+      expect(loop.quiesceAndClose).toHaveBeenCalledWith(expect.objectContaining({ timeoutMs: 3_000 }));
+    });
+    expect(disposed).toEqual([]);
+
+    releaseClose();
+    await removal;
+    expect(disposed).toEqual(['main']);
+  });
+
+  it('remove waits for forced loop cleanup after the quiesce deadline before disposing the agent scope', async () => {
+    const svc = ix.get(IAgentLifecycleService);
+    const main = await svc.create({ agentId: 'main' });
+    const order: string[] = [];
+    disposables.add(svc.onDidClose(() => order.push('scope disposed')));
+    const loop = svc.handleOf('main')!.accessor.get(IAgentLoopService);
+    let finishForcedCleanup!: () => void;
+    const forcedCleanup = new Promise<void>((resolve) => {
+      finishForcedCleanup = resolve;
+    });
+    const quiesceAndClose = loop.quiesceAndClose as unknown as ReturnType<typeof jest.fn>;
+    quiesceAndClose.mockImplementation(async () => {
+      await forcedCleanup;
+      order.push('quiesceAndClose finished');
+    });
     const previousTimeout = agentLifecycleTiming.removePromptQuiesceTimeoutMs;
-    const previousPoll = agentLifecycleTiming.removePromptQuiescePollMs;
     agentLifecycleTiming.removePromptQuiesceTimeoutMs = 20;
-    agentLifecycleTiming.removePromptQuiescePollMs = 1;
     try {
       const removal = svc.remove(main);
+      await new Promise((resolve) => setTimeout(resolve, 80));
 
-      await waitForAssertion(() => {
-        expect(disposed).toEqual(['main']);
-      }, { timeout: 10_000 });
+      expect(order).toEqual([]);
+
+      finishForcedCleanup();
       await removal;
+      expect(order).toEqual(['quiesceAndClose finished', 'scope disposed']);
     } finally {
       agentLifecycleTiming.removePromptQuiesceTimeoutMs = previousTimeout;
-      agentLifecycleTiming.removePromptQuiescePollMs = previousPoll;
     }
   });
 

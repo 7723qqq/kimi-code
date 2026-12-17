@@ -24,6 +24,7 @@ describe('activateSkill', () => {
     return openTestAgent(skillServices(catalog));
   }
 
+
   it('launches a turn with the rendered skill prompt and returns its id', async () => {
     ctx = await agentWithCommitSkill();
     ctx.mockNextResponse({ type: 'text', text: 'committed' });
@@ -61,6 +62,55 @@ describe('promptWithSkills', () => {
     catalog.register(stubSkill('review', { content: '# Review body' }));
     catalog.register(stubSkill('security', { content: '# Security body' }));
     return openTestAgent(skillServices(catalog));
+  }
+
+  async function exerciseSkillPromptAdmissionCancel(directed: boolean): Promise<void> {
+    ctx = await agentWithSkills();
+    const loop = ctx.get(IAgentLoopService);
+    const metadata = ctx.get(ISessionMetadata);
+    let entered!: () => void;
+    let release!: () => void;
+    const enteredPromise = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const releasePromise = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const update = spyOn(metadata, 'applyPromptMetadata').mockImplementation(async () => {
+      entered();
+      await releasePromise;
+      return false;
+    });
+    try {
+      const launching = ctx.rpc.promptWithSkills({
+        input: [{ type: 'text', text: 'Review this.' }],
+        skills: [{ name: 'review' }],
+        promptId: 'skill-admitting',
+      });
+      await enteredPromise;
+      expect(directed ? loop.cancel({ promptId: 'skill-admitting' }) : loop.cancel()).toBe(true);
+      release();
+      const admitted = await launching;
+      expect(admitted).toMatchObject({ prompt_id: 'skill-admitting', state: 'queued' });
+      expect(admitted.turn_id).toBeUndefined();
+      expect(await loop.promptHandle('skill-admitting')!.completion).toMatchObject({
+        state: 'cancelled',
+      });
+
+      ctx.mockNextResponse({ type: 'text', text: 'kept' });
+      const next = await ctx.rpc.promptWithSkills({
+        input: [{ type: 'text', text: 'Keep this.' }],
+        skills: [{ name: 'review' }],
+        promptId: 'next-prompt',
+      });
+      expect(next.turn_id).toEqual(expect.any(Number));
+      await ctx.untilTurnEnd();
+      expect(ctx.llmCalls).toHaveLength(1);
+      expect(JSON.stringify(ctx.llmInputs())).toContain('Keep this.');
+    } finally {
+      release();
+      update.mockRestore();
+    }
   }
 
   function holdFirstStep(): { readonly started: Promise<void>; readonly release: () => void } {
@@ -429,51 +479,10 @@ describe('promptWithSkills', () => {
   });
 
   it('cancels a skill prompt admitted after a targetless cancel during metadata update', async () => {
-    ctx = await agentWithSkills();
-    const loop = ctx.get(IAgentLoopService);
-    const metadata = ctx.get(ISessionMetadata);
-    let entered!: () => void;
-    let release!: () => void;
-    const enteredPromise = new Promise<void>((resolve) => {
-      entered = resolve;
-    });
-    const releasePromise = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const update = spyOn(metadata, 'applyPromptMetadata').mockImplementation(async () => {
-      entered();
-      await releasePromise;
-      return false;
-    });
-    try {
-      const launching = ctx.rpc.promptWithSkills({
-        input: [{ type: 'text', text: 'Review this.' }],
-        skills: [{ name: 'review' }],
-        promptId: 'skill-admitting',
-      });
-      await enteredPromise;
-      expect(loop.cancel()).toBe(true);
-      release();
-      const admitted = await launching;
-      expect(admitted).toMatchObject({ prompt_id: 'skill-admitting', state: 'queued' });
-      expect(admitted.turn_id).toBeUndefined();
-      expect(await loop.promptHandle('skill-admitting')!.completion).toMatchObject({
-        state: 'cancelled',
-      });
+    await exerciseSkillPromptAdmissionCancel(false);
+  });
 
-      ctx.mockNextResponse({ type: 'text', text: 'kept' });
-      const next = await ctx.rpc.promptWithSkills({
-        input: [{ type: 'text', text: 'Keep this.' }],
-        skills: [{ name: 'review' }],
-        promptId: 'next-prompt',
-      });
-      expect(next.turn_id).toEqual(expect.any(Number));
-      await ctx.untilTurnEnd();
-      expect(ctx.llmCalls).toHaveLength(1);
-      expect(JSON.stringify(ctx.llmInputs())).toContain('Keep this.');
-    } finally {
-      release();
-      update.mockRestore();
-    }
+  it('cancels a skill prompt admitted after a directed cancel during metadata update', async () => {
+    await exerciseSkillPromptAdmissionCancel(true);
   });
 });

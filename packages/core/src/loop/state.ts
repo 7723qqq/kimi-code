@@ -3,6 +3,7 @@ import type { AssistantMessage, ContentPart, Message, ToolCall, ToolMessage, Use
 import type { LlmOutcome } from '@moonshot-ai/core/llm/response';
 import type { ToolExecutionHandler, ToolResult } from '#/tool/types';
 import { withAbort, type AbortScope } from '#/utils/abort';
+import type { LoopHoldKind } from './contract/hold';
 import type { Inbox, MessageSource, QueuedItem, TurnTrigger } from './contract/inbox';
 import type { AsyncToolOutcome, Cause, StepOutcome, ToolCallOutcome, TurnOutcome } from './contract/outcome';
 import type { LoopProfile } from './contract/profile';
@@ -28,6 +29,10 @@ export interface LoopState {
   readonly status: 'idle' | 'running' | 'interrupted';
   readonly held: boolean;
   readonly resetting: boolean;
+  readonly hold: LoopHoldKind | undefined;
+  readonly gated: boolean;
+  readonly quiescing: boolean;
+  readonly hasPendingWork: boolean;
   readonly inbox: Readonly<Inbox>;
   readonly profile: LoopProfile;
   readonly messages: readonly Message[];

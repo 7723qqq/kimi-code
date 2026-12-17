@@ -340,7 +340,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
 
     const tokenCount = this.validateCompactionStart(data.source);
     const quiescence =
-      data.source === 'manual' ? this.loopService.tryAcquireQuiescence() : undefined;
+      data.source === 'manual' ? this.loopService.tryAcquireHold('quiescence') : undefined;
     if (data.source === 'manual' && quiescence === undefined) {
       throw new Error2(
         ErrorCodes.COMPACTION_UNABLE,

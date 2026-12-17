@@ -441,7 +441,7 @@ export class SessionManager implements ISessionManager {
             const pause = lifecycle
               .handleOf(entry.agentId)
               ?.accessor.get(IAgentLoopService)
-              .tryAcquireQuiescence();
+              .tryAcquireHold('quiescence');
             if (pause === undefined)
               throw new Error2(
                 ErrorCodes.SESSION_BUSY,
