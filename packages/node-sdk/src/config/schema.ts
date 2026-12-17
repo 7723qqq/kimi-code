@@ -1,4 +1,7 @@
+import { LoopControlSchema } from '@moonshot-ai/agent-core-v2/agent/loop/loopControlConfig';
 import { PermissionConfigSchema } from '@moonshot-ai/agent-core-v2/agent/permissionRules/permissionConfig';
+import { HookDefSchema } from '@moonshot-ai/agent-core-v2/features/externalHooks/hookConfig';
+import { ProtocolSchema } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/protocol/protocol';
 import {
   EnvironmentsSectionSchema,
   ExperimentalBucketSchema as CoreExperimentalBucketSchema,
@@ -22,29 +25,6 @@ import {
   PermissionRuleScopeSchema,
 } from '@moonshot-ai/agent-core-v2/agent/permissionRules/permissionRuleSchema';
 import { z } from 'zod';
-
-const HOOK_EVENT_TYPES = [
-  'PreToolUse',
-  'PostToolUse',
-  'PostToolUseFailure',
-  'PermissionRequest',
-  'PermissionResult',
-  'UserPromptSubmit',
-  'UserPromptQueued',
-  'TurnStarted',
-  'Stop',
-  'StopFailure',
-  'Interrupt',
-  'SessionStart',
-  'SessionEnd',
-  'SessionHeartbeat',
-  'SubagentStart',
-  'SubagentStop',
-  'TaskStarted',
-  'PreCompact',
-  'PostCompact',
-  'Notification',
-] as const;
 
 import { ErrorCodes, KimiError } from '#/errors';
 
@@ -105,7 +85,7 @@ const ModelAliasBaseSchema = z.object({
   capabilities: z.array(z.string()).optional(),
   displayName: z.string().optional(),
   reasoningKey: z.string().optional(),
-  protocol: z.enum(['anthropic', 'openai', 'openai_responses']).optional(),
+  protocol: ProtocolSchema.optional(),
   // Explicitly declare adaptive-thinking support, overriding the kosong
   // model-name version inference. Needed for custom-named Anthropic endpoints
   // whose model name does not encode a parseable Claude version.
@@ -181,14 +161,7 @@ export {
 
 export type PermissionConfig = z.infer<typeof PermissionConfigSchema>;
 
-export const LoopControlSchema = z.object({
-  maxStepsPerTurn: z.number().int().min(0).optional(),
-  maxRetriesPerStep: z.number().int().min(0).optional(),
-  maxRalphIterations: z.number().int().min(-1).optional(), // -1 means unlimited
-  reservedContextSize: z.number().int().min(0).optional(),
-  compactionTriggerRatio: z.number().min(0.5).max(0.99).optional(),
-  compactionMaxAttempts: z.number().int().min(1).optional(),
-});
+export { LoopControlSchema };
 
 export type LoopControl = z.infer<typeof LoopControlSchema>;
 
@@ -312,14 +285,7 @@ export const EnvironmentsConfigSchema = EnvironmentsSectionSchema;
 
 export type EnvironmentsConfig = z.infer<typeof EnvironmentsConfigSchema>;
 
-export const HookDefSchema = z
-  .object({
-    event: z.enum(HOOK_EVENT_TYPES),
-    matcher: z.string().optional(),
-    command: z.string().min(1),
-    timeout: z.number().int().min(1).max(600).optional(),
-  })
-  .strict();
+export { HookDefSchema };
 
 export type HookDefConfig = z.infer<typeof HookDefSchema>;
 

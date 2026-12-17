@@ -776,6 +776,17 @@ oauth = { storage = "file", key = "oauth/kimi-code" }
     expect(text).not.toContain('moonshot_search');
   });
 
+  it('logs out with a config.toml hook on an event the engine accepts', async () => {
+    const text = '[[hooks]]\nevent = "TurnStarted"\ncommand = "echo hi"\n';
+    await writeFile(join(homeDir, 'config.toml'), text);
+    const harness = createHarness({ homeDir, identity: TEST_IDENTITY });
+
+    const result = await harness.auth.logout();
+    expect(result).toMatchObject({ ok: true });
+
+    expect(await readFile(join(homeDir, 'config.toml'), 'utf-8')).toBe(text);
+  });
+
   it('removes the configured scoped OAuth token on logout without touching the production token', async () => {
     const oauthKey = resolveKimiCodeOAuthKey({
       oauthHost: 'https://auth.dev.example.test',

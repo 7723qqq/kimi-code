@@ -10,9 +10,10 @@ import {
   modelsFromToml,
   providersFromToml,
 } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/configSection';
-import { HookDefSchema } from '@moonshot-ai/agent-core-v2/features/externalHooks/configSection';
+import { HookDefSchema } from '@moonshot-ai/agent-core-v2/features/externalHooks/hookConfig';
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
 import '@moonshot-ai/agent-core-v2/agent/loop/configSection';
+import '@moonshot-ai/agent-core-v2/features/externalHooks/configSection';
 import '@moonshot-ai/agent-core-v2/agent/task/configSection';
 import '@moonshot-ai/agent-core-v2/agent/permissionMode/configSection';
 import '@moonshot-ai/agent-core-v2/app/mcpConfig/configSection';

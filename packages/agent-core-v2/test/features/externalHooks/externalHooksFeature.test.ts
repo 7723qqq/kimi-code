@@ -21,7 +21,7 @@ import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemet
 import { IAgentExternalHooksService } from '#/features/externalHooks/agent/agentExternalHooks';
 import { IExternalHooksRunnerService } from '#/features/externalHooks/app/externalHooksRunner';
 import { ExternalHooksRunnerService } from '#/features/externalHooks/app/externalHooksRunnerService';
-import { HookDefSchema } from '#/features/externalHooks/configSection';
+import { HookDefSchema } from '#/features/externalHooks/hookConfig';
 import { ISessionExternalHooksService } from '#/features/externalHooks/session/sessionExternalHooks';
 import { IFeatureAssemblyService } from '#/features/featureAssembly';
 import '#/features/externalHooks/externalHooksFeature';

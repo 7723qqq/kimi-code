@@ -8,7 +8,7 @@ import { Emitter, type Event } from "#/_base/event";
 import { ILogService, type ILogger } from "#/_base/log/log";
 import { IAgentAgentsMdReminderService } from "#/agent/agentsMdReminder/agentsMdReminder";
 import { IAgentChangeNotifierService } from "#/agent/changeNotifier/changeNotifier";
-import type { LoopControl } from "#/agent/loop/configSection";
+import type { LoopControl } from "#/agent/loop/loopControlConfig";
 import { IAgentPermissionModeService } from "#/agent/permissionMode/permissionMode";
 import type { ResolvedAgentProfile, SystemPromptContext } from "#/agent/profile/profile";
 import { IAgentEnvironmentService } from "#/agent/environmentBinding/agentEnvironment";

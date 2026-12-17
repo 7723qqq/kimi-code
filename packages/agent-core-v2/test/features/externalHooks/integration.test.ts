@@ -56,12 +56,8 @@ import { AgentExternalHooksService } from '#/features/externalHooks/agent/agentE
 import { IExternalHooksRunnerService } from '#/features/externalHooks/app/externalHooksRunner';
 import type { HookExecutionError } from '#/features/externalHooks/app/externalHooksRunner';
 import { ExternalHooksRunnerService } from '#/features/externalHooks/app/externalHooksRunnerService';
-import {
-  HookDefSchema,
-  HOOKS_SECTION,
-  hooksFromToml,
-  hooksToToml,
-} from '#/features/externalHooks/configSection';
+import { HOOKS_SECTION } from '#/features/externalHooks/configSection';
+import { HookDefSchema, hooksFromToml, hooksToToml } from '#/features/externalHooks/hookConfig';
 import type { HookDef } from '#/features/externalHooks/internal/types';
 import { ISessionExternalHooksService } from '#/features/externalHooks/session/sessionExternalHooks';
 import { SessionExternalHooksService } from '#/features/externalHooks/session/sessionExternalHooksService';

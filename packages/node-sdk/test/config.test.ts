@@ -3,7 +3,12 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { configToTomlData, parseConfigString, writeConfigFile } from '#/config/index';
+import {
+  configToTomlData,
+  parseConfigString,
+  readConfigFileForUpdate,
+  writeConfigFile,
+} from '#/config/index';
 import { KimiConfigSchema } from '#/config/schema';
 import { createKimiConfigRpc, loadRuntimeConfigSafe } from '#/index';
 import { KIMI_CONFIG_DOMAINS, resolvedConfigToKimiConfig } from '#/v2/config-mapper';
@@ -99,6 +104,56 @@ max_context_size = "large"
     expect(config.permission).toBeUndefined();
     expect(fileWarnings).toEqual([
       `Ignored invalid config in ${file}: permission. Run \`kimi doctor\` for details.`,
+    ]);
+  });
+
+  it.each([
+    ['a hook on an event added after the SDK schema', '[[hooks]]\nevent = "TurnStarted"\ncommand = "echo hi"\n'],
+    [
+      'a model on the google-genai protocol',
+      '[providers.g]\ntype = "openai"\n\n[models.g]\nprovider = "g"\nmodel = "gm"\nmax_context_size = 1000\nprotocol = "google-genai"\n',
+    ],
+  ])('accepts %s the way the engine does and writes it back unchanged', async (_name, text) => {
+    const dir = await makeTempDir();
+    const file = join(dir, 'config.toml');
+    await writeFile(file, text);
+
+    expect(loadRuntimeConfigSafe(file, {}).fileWarnings).toEqual([]);
+    await writeConfigFile(file, readConfigFileForUpdate(file));
+    expect(await readFile(file, 'utf-8')).toBe(text);
+  });
+
+  it('reads [loop_control] with the engine field names and leaves deprecated keys alone on write', async () => {
+    const dir = await makeTempDir();
+    const file = join(dir, 'config.toml');
+    const text =
+      '[loop_control]\nmax_attempts_per_step = 5\nmax_retries_per_step = 2\nmax_steps_per_run = 42\n';
+    await writeFile(file, text);
+
+    expect(loadRuntimeConfigSafe(file, {}).config.loopControl).toEqual({ maxAttemptsPerStep: 5 });
+    await writeConfigFile(file, readConfigFileForUpdate(file));
+    expect(await readFile(file, 'utf-8')).toBe(text);
+  });
+
+  it('rejects an invalid [loop_control] max_attempts_per_step the way the engine does', async () => {
+    const dir = await makeTempDir();
+    const file = join(dir, 'config.toml');
+    const text = '[loop_control]\nmax_attempts_per_step = -1\n';
+    await writeFile(file, text);
+
+    const validation = await createKimiConfigRpc()
+      .validateConfigToml({ text })
+      .then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+    expect(validation).toMatchObject({
+      details: { validationIssues: [{ path: ['loopControl', 'maxAttemptsPerStep'] }] },
+    });
+    const { config, fileWarnings } = loadRuntimeConfigSafe(file, {});
+    expect(config.loopControl).toBeUndefined();
+    expect(fileWarnings).toEqual([
+      `Ignored invalid config in ${file}: loop_control. Run \`kimi doctor\` for details.`,
     ]);
   });
 

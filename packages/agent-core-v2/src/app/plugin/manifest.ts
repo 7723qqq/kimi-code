@@ -1,7 +1,7 @@
 import { readdir, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
-import { HookDefSchema, type HookDefConfig } from "#/features/externalHooks/configSection";
+import { HookDefSchema, type HookDefConfig } from "#/features/externalHooks/hookConfig";
 import { McpServerConfigSchema, type McpServerConfig } from "#/mcpCore/config-schema";
 import { PLUGIN_NAME_REGEX, type PluginCommandEntry, type PluginDiagnostic, type PluginInterface, type PluginInterfaceOverride, type PluginManifest, type PluginManifestKind } from "./types";
 
