@@ -69,6 +69,7 @@ apps/kimi-code/src/cli/v2/validate-config.ts app/config/configService
 apps/kimi-code/src/cli/v2/validate-config.ts app/config/toml
 apps/kimi-code/src/constant/app.ts app/plugin/marketplace
 apps/kimi-code/src/utils/plugin-marketplace.ts app/plugin/marketplace
+apps/kimi-code/src/utils/process/fd-detect.ts os/backends/host/tools/fdLocator
 apps/kimi-code/test/cli/doctor.test.ts features/featureRegistry
 apps/kimi-code/test/cli/v2-run-print.test.ts app/mcpConfig/configLoader
 apps/kimi-inspect/src/App.tsx app/sessionIndex/sessionIndex
