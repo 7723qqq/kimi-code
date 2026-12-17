@@ -1,12 +1,29 @@
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import {
+  CANARY_DEEP_LINK_SCHEME,
+  DEEP_LINK_SCHEME,
+  deepLinkSchemeAvailable,
+  extractDeepLink,
+  handleDeepLink,
+  isKnownDeepLink,
+  registerDeepLinkScheme,
+} from '../../../src/main/app/deep-link';
+import { scheduleDesktopRelaunch } from '../../../src/main/app/relaunch';
+
+const TEST_ARGV_PATH = process.argv[1] ?? '.';
+
 const mocks = vi.hoisted(() => ({
   app: {
     isPackaged: true,
     getVersion: vi.fn(() => '1.1.0'),
+    getPath: vi.fn<(name: string) => string>(() => '/tmp/userData'),
     setAsDefaultProtocolClient: vi.fn(),
+    relaunch: vi.fn<() => void>(),
+    exit: vi.fn<() => void>(),
   },
+  markCleanExit: vi.fn<() => void>(),
   log: {
     info: vi.fn(),
     warn: vi.fn(),
@@ -15,19 +32,11 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('electron', () => ({ app: mocks.app }));
+vi.mock('../../../src/main/app/launch-state', () => ({ markCleanExit: mocks.markCleanExit }));
 vi.mock('../../../src/main/diagnostics/log', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../src/main/diagnostics/log')>();
   return { ...actual, log: mocks.log };
 });
-
-import {
-  DEEP_LINK_SCHEME,
-  deepLinkSchemeAvailable,
-  extractDeepLink,
-  handleDeepLink,
-  isKnownDeepLink,
-  registerDeepLinkScheme,
-} from '../../../src/main/app/deep-link';
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -71,6 +80,15 @@ describe('extractDeepLink', () => {
   it('finds a deep link with an uppercased scheme (same protocol)', () => {
     expect(extractDeepLink(['Kimi Code.exe', 'KIMI-CODE://unknown/path'])).toBe(
       'KIMI-CODE://unknown/path',
+    );
+  });
+
+  it('finds a canary deep link among process arguments', () => {
+    expect(extractDeepLink(['Kimi Code Canary.exe', 'kimi-code-canary://pr-preview/6054'])).toBe(
+      'kimi-code-canary://pr-preview/6054',
+    );
+    expect(extractDeepLink(['Kimi Code Canary.exe', 'KIMI-CODE-CANARY://unknown'])).toBe(
+      'KIMI-CODE-CANARY://unknown',
     );
   });
 
@@ -156,9 +174,29 @@ describe('registerDeepLinkScheme', () => {
     expect(deepLinkSchemeAvailable()).toBe(false);
   });
 
-  it.each(['1.1.1-canary.1', '1.1.1-preview.123.1.g12345678'])('does not replace stable registration for %s', (version) => {
+  it('repairs isolated canary protocol registration on Windows without touching stable scheme', () => {
     asWindows();
-    mocks.app.getVersion.mockReturnValue(version);
+    mocks.app.isPackaged = true;
+    mocks.app.getVersion.mockReturnValue('1.1.1-canary.1');
+    registerDeepLinkScheme();
+    expect(mocks.app.setAsDefaultProtocolClient).toHaveBeenCalledExactlyOnceWith(CANARY_DEEP_LINK_SCHEME);
+  });
+
+  it('registers canary scheme for unpackaged dev canary launches on Windows', () => {
+    asWindows();
+    mocks.app.isPackaged = false;
+    vi.stubEnv('KIMI_DESKTOP_CANARY', 'true');
+    registerDeepLinkScheme();
+    expect(mocks.app.setAsDefaultProtocolClient).toHaveBeenCalledExactlyOnceWith(
+      CANARY_DEEP_LINK_SCHEME,
+      process.execPath,
+      [TEST_ARGV_PATH],
+    );
+  });
+
+  it('does not register any protocol scheme for preview builds', () => {
+    asWindows();
+    mocks.app.getVersion.mockReturnValue('1.1.1-preview.123.1.g12345678');
     registerDeepLinkScheme();
     expect(mocks.app.setAsDefaultProtocolClient).not.toHaveBeenCalled();
   });
@@ -319,10 +357,128 @@ describe('session deep links', () => {
     expect(isKnownDeepLink('kimi-code://settings/bogus')).toBe(false);
     expect(isKnownDeepLink('kimi-code://settings/plugins?foo=1')).toBe(false);
 
-    handleDeepLink('kimi-code://plugins', show, vi.fn(), vi.fn(), vi.fn(), openSettings);
+    handleDeepLink(
+      'kimi-code://plugins',
+      show,
+      vi.fn<() => void>(),
+      vi.fn<(root: string) => void>(),
+      vi.fn<(sessionId: string) => void>(),
+      vi.fn<(pr: number) => void>(),
+      openSettings,
+    );
     expect(openSettings).toHaveBeenLastCalledWith('plugins');
 
-    handleDeepLink('kimi-code://settings/mcp', show, vi.fn(), vi.fn(), vi.fn(), openSettings);
+    handleDeepLink(
+      'kimi-code://settings/mcp',
+      show,
+      vi.fn<() => void>(),
+      vi.fn<(root: string) => void>(),
+      vi.fn<(sessionId: string) => void>(),
+      vi.fn<(pr: number) => void>(),
+      openSettings,
+    );
     expect(openSettings).toHaveBeenLastCalledWith('mcp');
+  });
+});
+
+describe('canary PR preview deep links', () => {
+  it.each([
+    ['kimi-code-canary://pr-preview/6054', 6054],
+    ['KIMI-CODE-CANARY://PR-PREVIEW/42', 42],
+    ['kimi-code-canary://pr-preview?pr=6054', 6054],
+    ['kimi-code-canary://pr-preview/?pr=999999999', 999999999],
+  ])('opens PR preview modal prefill for %s in canary builds after showing the window', (url, pr) => {
+    mocks.app.getVersion.mockReturnValue('1.41.0-canary.1');
+    const show = vi.fn<() => void>();
+    const auth = vi.fn<() => void>();
+    const openWorkspace = vi.fn<(root: string) => void>();
+    const openSession = vi.fn<(sessionId: string) => void>();
+    const openPrPreview = vi.fn<(pr: number) => void>();
+    expect(isKnownDeepLink(url)).toBe(true);
+    handleDeepLink(url, show, auth, openWorkspace, openSession, openPrPreview);
+    expect(show).toHaveBeenCalledOnce();
+    expect(openPrPreview).toHaveBeenCalledExactlyOnceWith(pr);
+    expect(show.mock.invocationCallOrder[0]).toBeLessThan(openPrPreview.mock.invocationCallOrder[0]!);
+    expect(auth).not.toHaveBeenCalled();
+    expect(openWorkspace).not.toHaveBeenCalled();
+    expect(openSession).not.toHaveBeenCalled();
+  });
+
+  it('accepts canary PR preview links in unpackaged local dev builds', () => {
+    mocks.app.isPackaged = false;
+    mocks.app.getVersion.mockReturnValue('1.41.0');
+    expect(isKnownDeepLink('kimi-code-canary://pr-preview/6054')).toBe(true);
+  });
+
+  it('isolates schemes across packaged channels', () => {
+    mocks.app.isPackaged = true;
+    mocks.app.getVersion.mockReturnValue('1.41.0');
+    expect(isKnownDeepLink('kimi-code-canary://pr-preview/6054')).toBe(false);
+
+    mocks.app.getVersion.mockReturnValue('1.41.0-canary.1');
+    expect(isKnownDeepLink('kimi-code://sessions/session_1')).toBe(false);
+    expect(isKnownDeepLink('kimi-code://open?root=/tmp')).toBe(false);
+    expect(isKnownDeepLink('kimi-code://auth/success')).toBe(false);
+    expect(isKnownDeepLink('kimi-code-canary://sessions/session_1')).toBe(false);
+    expect(isKnownDeepLink('kimi-code-canary://open?root=/tmp')).toBe(false);
+    expect(isKnownDeepLink('kimi-code-canary://auth/success')).toBe(false);
+
+    mocks.app.getVersion.mockReturnValue('1.41.0-preview.123.1.g12345678');
+    expect(isKnownDeepLink('kimi-code-canary://pr-preview/6054')).toBe(false);
+  });
+
+  it.each([
+    'kimi-code-canary://pr-preview',
+    'kimi-code-canary://pr-preview/',
+    'kimi-code-canary://pr-preview/0',
+    'kimi-code-canary://pr-preview/0123',
+    'kimi-code-canary://pr-preview/-5',
+    'kimi-code-canary://pr-preview/6054/',
+    'kimi-code-canary://pr-preview/6054/extra',
+    'kimi-code-canary://pr-preview/1000000000',
+    'kimi-code-canary://pr-preview/abc',
+    'kimi-code-canary://pr-preview/6054?pr=6054',
+    'kimi-code-canary://pr-preview?pr=0',
+    'kimi-code-canary://pr-preview?pr=6054&pr=6055',
+    'kimi-code-canary://pr-preview?pr=6054&auto=1',
+    'kimi-code-canary://pr-preview/6054#now',
+    'kimi-code-canary://user@pr-preview/6054',
+    'kimi-code://pr-preview/6054',
+  ])('ignores malformed PR preview link: %s', (url) => {
+    mocks.app.getVersion.mockReturnValue('1.41.0-canary.1');
+    const show = vi.fn<() => void>();
+    const openPrPreview = vi.fn<(pr: number) => void>();
+    expect(isKnownDeepLink(url)).toBe(false);
+    handleDeepLink(
+      url,
+      show,
+      vi.fn<() => void>(),
+      vi.fn<(root: string) => void>(),
+      vi.fn<(sessionId: string) => void>(),
+      openPrPreview,
+    );
+    expect(show).not.toHaveBeenCalled();
+    expect(openPrPreview).not.toHaveBeenCalled();
+  });
+
+  it('strips cold-launch deep-link URLs and --no-pr-preview when scheduling desktop relaunch', async () => {
+    const originalArgv = process.argv;
+    process.argv = [
+      'Kimi Code Canary.exe',
+      '--workspace=/work/kimi',
+      '--no-pr-preview',
+      'kimi-code-canary://pr-preview/6054',
+    ];
+    try {
+      scheduleDesktopRelaunch();
+      await vi.waitFor(() => {
+        expect(mocks.app.exit).toHaveBeenCalledExactlyOnceWith(0);
+      });
+      expect(mocks.app.relaunch).toHaveBeenCalledExactlyOnceWith({
+        args: ['--workspace=/work/kimi'],
+      });
+    } finally {
+      process.argv = originalArgv;
+    }
   });
 });

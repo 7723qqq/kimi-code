@@ -95,13 +95,21 @@ export type LaunchActionPayload =
   | { action: 'new-chat' }
   | { action: 'open-workspace'; root: string; newChat?: boolean }
   | { action: 'open-session'; sessionId: string }
+  | { action: 'pr-preview'; pr: number }
   | { action: 'open-settings'; tab: string };
 
 function asLaunchActionPayload(value: unknown): LaunchActionPayload | null {
   if (typeof value !== 'object' || value === null) {
     return null;
   }
-  const candidate = value as { action?: unknown; root?: unknown; newChat?: unknown; sessionId?: unknown; tab?: unknown };
+  const candidate = value as {
+    action?: unknown;
+    root?: unknown;
+    newChat?: unknown;
+    sessionId?: unknown;
+    pr?: unknown;
+    tab?: unknown;
+  };
   if (candidate.action === 'new-chat') {
     return { action: 'new-chat' };
   }
@@ -114,6 +122,14 @@ function asLaunchActionPayload(value: unknown): LaunchActionPayload | null {
   if (candidate.action === 'open-workspace' && typeof candidate.root === 'string' && candidate.root !== '') {
     if (candidate.newChat !== undefined && typeof candidate.newChat !== 'boolean') return null;
     return { action: 'open-workspace', root: candidate.root, newChat: candidate.newChat };
+  }
+  if (
+    candidate.action === 'pr-preview' &&
+    typeof candidate.pr === 'number' &&
+    Number.isSafeInteger(candidate.pr) &&
+    candidate.pr > 0
+  ) {
+    return { action: 'pr-preview', pr: candidate.pr };
   }
   return null;
 }

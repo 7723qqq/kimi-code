@@ -9,6 +9,7 @@ import { startPluginMarketplaceServer } from '../../kimi-code/scripts/dev-plugin
 import { closeDevServer } from './dev-shutdown.mjs';
 
 const desktopDir = fileURLToPath(new URL('..', import.meta.url));
+const DEV_RELAUNCH_EXIT_CODE = 75;
 const MARKETPLACE_ENV = 'KIMI_CODE_PLUGIN_MARKETPLACE_URL';
 const EXTERNAL_MARKETPLACE_ENV = 'KIMI_CODE_DEV_MARKETPLACE_URL';
 
@@ -50,7 +51,13 @@ const port =
 const devUrl = `http://127.0.0.1:${port}/`;
 process.stdout.write(`[dev] renderer dev server: ${devUrl}\n`);
 
+let stopping = false;
+let shuttingDown = false;
+let activeElectronChild = null;
+
 async function shutdown(code) {
+  if (shuttingDown) return;
+  shuttingDown = true;
   await Promise.allSettled([closeDevServer(server), marketplaceServer?.close()]);
   process.exit(code);
 }
@@ -65,13 +72,37 @@ try {
 const extraArgs = process.argv.slice(2);
 if (extraArgs[0] === '--') extraArgs.shift();
 const electronArgs = [...extraArgs, '.'];
-const electronChild = spawn(electron, electronArgs, {
-  cwd: desktopDir,
-  stdio: 'inherit',
-  env: { ...childEnv, KIMI_RENDERER_DEV_URL: devUrl },
-});
-electronChild.on('exit', (code) => void shutdown(code ?? 0));
+
+function launchElectron() {
+  const child = spawn(electron, electronArgs, {
+    cwd: desktopDir,
+    stdio: 'inherit',
+    env: {
+      ...childEnv,
+      KIMI_RENDERER_DEV_URL: devUrl,
+      KIMI_DESKTOP_DEV_SUPERVISOR: '1',
+    },
+  });
+  activeElectronChild = child;
+  child.on('exit', (code) => {
+    if (!stopping && code === DEV_RELAUNCH_EXIT_CODE) {
+      process.stdout.write('[dev] relaunching Electron...\n');
+      launchElectron();
+      return;
+    }
+    void shutdown(code ?? 0);
+  });
+}
+
+launchElectron();
 
 for (const signal of ['SIGINT', 'SIGTERM']) {
-  process.on(signal, () => electronChild.kill(signal));
+  process.on(signal, () => {
+    stopping = true;
+    if (activeElectronChild === null || activeElectronChild.exitCode !== null) {
+      void shutdown(0);
+      return;
+    }
+    activeElectronChild.kill(signal);
+  });
 }

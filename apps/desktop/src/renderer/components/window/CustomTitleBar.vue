@@ -7,6 +7,7 @@ import { useSessionMentions } from '@moonshot-ai/app-core/composables';
 import { shortcutTooltip } from '../../composables/useShortcuts';
 import { focusLeavesMenu, StandaloneAltTracker } from '../../lib/menuAccess';
 import BrandLogo from '../onboarding/BrandLogo.vue';
+import DebugMenu from '../DebugMenu.vue';
 import UpdateIndicator from '../UpdateIndicator.vue';
 import HistoryNavButtons from './HistoryNavButtons.vue';
 
@@ -192,6 +193,7 @@ onBeforeUnmount(() => {
           {{ labels[id] }}
         </button>
       </nav>
+      <DebugMenu class="custom-update" />
       <UpdateIndicator class="custom-update" />
     </div>
   </header>

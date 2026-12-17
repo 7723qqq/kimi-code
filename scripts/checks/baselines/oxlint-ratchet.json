@@ -1503,7 +1503,6 @@
     "apps/desktop/src/main/diagnostics/track.ts": 1,
     "apps/desktop/src/shared/browser-annotation.ts": 1,
     "apps/desktop/tests/backend/diagnostics/telemetry.test.ts": 2,
-    "apps/desktop/tests/main/app/deep-link.test.ts": 1,
     "apps/desktop/tests/main/app/launch-state.test.ts": 1,
     "apps/desktop/tests/main/app/lifecycle.test.ts": 2,
     "apps/desktop/tests/main/app/quit-confirm.test.ts": 2,
@@ -1907,7 +1906,6 @@
     "packages/agent-core-v2/src/features/skill/project/environmentSkillDiscovery.ts": 9
   },
   "jest/no-conditional-expect": {
-    "apps/desktop/tests/main/app/protocol-registration.test.ts": 4,
     "apps/desktop/tests/main/browser/browser-annotations.test.ts": 4,
     "apps/desktop/tests/main/browser/browser-automation.test.ts": 2,
     "apps/desktop/tests/main/browser/browser-page.test.ts": 7,
@@ -1985,7 +1983,6 @@
     "apps/desktop/tests/backend/browser/browser-dialog-reminder.test.ts": 1,
     "apps/desktop/tests/main/app/deep-link.test.ts": 1,
     "apps/desktop/tests/main/app/lifecycle.test.ts": 1,
-    "apps/desktop/tests/main/app/protocol-registration.test.ts": 1,
     "apps/desktop/tests/main/app/quit-confirm.test.ts": 5,
     "apps/desktop/tests/main/browser/browser-agent-downloads.test.ts": 1,
     "apps/desktop/tests/main/browser/browser-annotations.test.ts": 10,
@@ -3458,7 +3455,6 @@
     "apps/desktop/src/renderer/components/panel/PanelTabBar.vue": 1,
     "apps/desktop/src/renderer/components/panel/PanelTabs.vue": 1,
     "apps/desktop/src/renderer/components/remote-control/RemoteControlDeviceList.vue": 1,
-    "apps/desktop/src/renderer/components/settings/RuntimeEnvironmentDialog.vue": 1,
     "apps/desktop/src/renderer/components/settings/SettingsDialog.vue": 1,
     "apps/desktop/tests/main/app/deep-link.test.ts": 1,
     "apps/desktop/tests/main/app/lifecycle.test.ts": 1,
