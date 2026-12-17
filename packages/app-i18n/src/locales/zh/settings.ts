@@ -404,8 +404,6 @@ export default {
   noDefaultModel: '未设置默认模型',
   defaultPermission: '默认权限',
   defaultPermissionHint: '只影响之后新建的会话',
-  defaultThinking: '默认开启思考',
-  defaultThinkingHint: '新会话默认是否开启思考',
   defaultPlanMode: '默认计划模式',
   defaultPlanModeHint: '新会话默认进入计划模式',
   defaultTools: '内置工具',
