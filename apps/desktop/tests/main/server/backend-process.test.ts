@@ -254,4 +254,21 @@ describe('startDesktopBackendProcess', () => {
       }
     });
   });
+
+  it('falls back to killing the backend directly when the POSIX process tree kill fails', async () => {
+    await withPlatform('linux', async () => {
+      const child = spawnFakeChild();
+      const pending = startDesktopBackendProcess({});
+      emitReady(child);
+      const handle = await pending;
+      mocks.spawnSync.mockImplementation(() => ({ status: 0, stdout: '' }));
+      vi.spyOn(process, 'kill').mockImplementation(() => {
+        throw new Error('EPERM');
+      });
+
+      handle.killChildProcessesSync();
+
+      expect(child.kill).toHaveBeenCalledWith('SIGKILL');
+    });
+  });
 });

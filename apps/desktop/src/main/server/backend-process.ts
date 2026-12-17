@@ -127,12 +127,17 @@ function killProcessTreeSync(pid: number): boolean {
   for (const descendant of descendantPidsOf(pid).toReversed()) {
     try {
       process.kill(descendant, 'SIGKILL');
-    } catch {}
+    } catch (error) {
+      log.warn(`[kimi-desktop-backend] SIGKILL of descendant ${descendant} failed: ${String(error)}`);
+    }
   }
   try {
     process.kill(pid, 'SIGKILL');
-  } catch {}
-  return true;
+    return true;
+  } catch (error) {
+    log.warn(`[kimi-desktop-backend] SIGKILL failed: ${String(error)}`);
+    return false;
+  }
 }
 
 export async function startDesktopBackendProcess(
