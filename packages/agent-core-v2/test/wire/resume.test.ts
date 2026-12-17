@@ -4,6 +4,9 @@ import { tmpdir } from 'node:os';
 
 import { join } from 'pathe';
 
+import { deferred, ONE_PIXEL_PNG_BASE64 } from '@moonshot-ai/testkit/fixtures';
+import { batch, call, say } from '@moonshot-ai/testkit/model';
+
 import {
   resetUnexpectedErrorHandler,
   setUnexpectedErrorHandler,
@@ -11,6 +14,7 @@ import {
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { turnKey } from '#/agent/loop/turnOps';
 import { IAgentTaskService } from '#/agent/task/task';
+import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentPlanService } from '#/features/plan/plan';
 import {
   WIRE_PROTOCOL_VERSION,
@@ -18,6 +22,7 @@ import {
   type WireRecord,
   type PromptOrigin,
 } from '#/index';
+import type { ExecutableTool, ExecutableToolResult } from '#/tool/toolContract';
 import { waitForAssertion, waitUntil } from '#test/helpers/waitFor';
 
 import { createAgentTaskPersistence, type TaskServiceTestManager } from '../agent/task/stubs';
@@ -28,9 +33,13 @@ import {
   execEnvServices,
   homeDirServices,
   openTestAgent,
+  permissionModeServices,
+  permissionRulesServices,
   renderSnapshot,
   testAgent,
 } from '../harness';
+import { testkitAgentFixtures, testkitAgentTest } from '../harness/testkit';
+import { shapeTool, toolResultCombinations } from '../harness/toolResultShapes';
 import { recordingTelemetry, type TelemetryRecord } from '../app/telemetry/stubs';
 import { createFakeHostFs, createFakeProcessRunner } from '../tools/fixtures/fake-exec';
 
@@ -1254,6 +1263,195 @@ describe('prompt cache probe after resume', () => {
       await model.close();
     }
   });
+});
+
+const NOTE = '<system>The change is applied; there is no need to Read the file back to check it.</system>';
+const TRUNCATED_NOTE = '<system>Output truncated.</system>';
+const SHAPE_TOOL = 'Shape';
+const TIMED_TOOL = 'mcp__probe__timed';
+const DENIED_TOOL = 'mcp__probe__denied';
+
+const SHAPES: Readonly<Record<string, ExecutableToolResult>> = {
+  text: { output: 'plain output' },
+  withNote: { output: 'Wrote 8 bytes to out.txt', note: NOTE },
+  failedWithNote: { output: 'Permission denied: out.txt', isError: true, note: NOTE },
+  emptyWithNote: { output: '', note: NOTE },
+  empty: { output: '' },
+  partsWithNote: { output: [{ type: 'text', text: 'first part' }, { type: 'text', text: 'second part' }], note: NOTE },
+  failed: { output: 'the tool failed', isError: true },
+  truncated: { output: 'the start of a long output', truncated: true, note: TRUNCATED_NOTE },
+  imageWithNote: {
+    output: [
+      { type: 'text', text: 'here is the picture' },
+      { type: 'image_url', imageUrl: { url: `data:image/png;base64,${ONE_PIXEL_PNG_BASE64}` } },
+    ],
+    note: '<system>Image compressed.</system>',
+  },
+};
+
+const testWithShapes = testkitAgentTest(
+  testkitAgentFixtures(
+    permissionModeServices('yolo'),
+    permissionRulesServices([
+      { decision: 'deny', scope: 'user', pattern: DENIED_TOOL, reason: 'This test denies it.' },
+    ]),
+  ),
+);
+
+const testWithApprovals = testkitAgentTest(
+  testkitAgentFixtures(
+    permissionRulesServices([
+      { decision: 'deny', scope: 'user', pattern: DENIED_TOOL, reason: 'This test denies it.' },
+    ]),
+  ),
+);
+
+function shapeCall(id: string, name: string, shape: string) {
+  return call(name, { shape }, { id });
+}
+
+function stoppableTool(name: string, started: () => void): ExecutableTool<Record<string, never>> {
+  return {
+    name,
+    description: 'Run until the turn is stopped, then throw.',
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
+    resolveExecution: () => ({
+      approvalRule: name,
+      execute: async ({ signal }) => {
+        started();
+        await new Promise<void>((resolve) => {
+          signal.addEventListener('abort', () => {
+            resolve();
+          }, { once: true });
+        });
+        throw new Error(`the ${name} tool saw the stop and threw`);
+      },
+    }),
+  };
+}
+
+describe('the first request after a resume', () => {
+  testWithShapes(
+    'carries every combination of output, note, error and wall time exactly as the live session sent it',
+    async ({ agent, model }) => {
+      const combinations = toolResultCombinations();
+      const registry = agent.get(IAgentToolRegistryService);
+      registry.register(shapeTool(SHAPE_TOOL, combinations));
+      registry.register(shapeTool(TIMED_TOOL, combinations));
+      await agent.restorePersisted();
+      const shapes = Object.keys(combinations);
+      model.script(
+        ...shapes.map((shape, index) => shapeCall(`call_${String(index)}`, SHAPE_TOOL, shape)),
+        ...shapes.map((shape, index) => shapeCall(`call_timed_${String(index)}`, TIMED_TOOL, shape)),
+        say('Every combination came back.'),
+      );
+      await agent.rpc.prompt({ input: [{ type: 'text', text: 'Return every combination.' }] });
+      await agent.untilTurnEnd();
+
+      expect(
+        model.requests('main').at(-1)?.view.messages.filter((message) => message.role === 'tool'),
+      ).toHaveLength(shapes.length * 2);
+      await agent.expectResumeSendsTheSameHistory();
+    },
+  );
+
+  testWithShapes(
+    'keeps every combination of tool result on the prefix when the resumed session compacts',
+    async ({ agent, model }) => {
+      const combinations = toolResultCombinations();
+      agent.get(IAgentToolRegistryService).register(shapeTool(SHAPE_TOOL, combinations));
+      await agent.restorePersisted();
+      const shapes = Object.keys(combinations);
+      model.script(
+        ...shapes.map((shape, index) => shapeCall(`call_${String(index)}`, SHAPE_TOOL, shape)),
+        say('Every combination came back.'),
+      );
+      await agent.rpc.prompt({ input: [{ type: 'text', text: 'Return every combination.' }] });
+      await agent.untilTurnEnd();
+
+      const resumed = await agent.resumeFromWire();
+      try {
+        model.lane('compaction').script(say('Summary of every combination.'));
+        const compacted = resumed.once('compaction.completed');
+        await resumed.rpc.beginCompaction({});
+        await compacted;
+      } finally {
+        await resumed.dispose();
+      }
+
+      expect(model.requests('compaction')).toHaveLength(1);
+    },
+  );
+
+  testWithShapes(
+    'carries the error of a timed tool that threw exactly as the live session sent it',
+    async ({ agent, model }) => {
+      agent.get(IAgentToolRegistryService).register(shapeTool(TIMED_TOOL, {}));
+      await agent.restorePersisted();
+      model.script(shapeCall('call_crash', TIMED_TOOL, 'crash'), say('The timed tool crashed.'));
+      await agent.rpc.prompt({ input: [{ type: 'text', text: 'Run the timed tool.' }] });
+      await agent.untilTurnEnd();
+
+      expect(model.requests('main').at(-1)?.texts('tool').join('\n')).toContain('the crash tool crashed');
+      await agent.expectResumeMatches();
+    },
+  );
+
+  testWithShapes(
+    'carries the result of a timed tool that a stop cut off exactly as the live session sent it',
+    async ({ agent, model }) => {
+      const started = deferred();
+      agent.get(IAgentToolRegistryService).register(stoppableTool(TIMED_TOOL, () => {
+        started.resolve();
+      }));
+      await agent.restorePersisted();
+      model.script(call(TIMED_TOOL, {}, { id: 'call_stopped' }));
+      await agent.rpc.prompt({ input: [{ type: 'text', text: 'Run the timed tool.' }] });
+      await started.promise;
+      const stopped = agent.untilTurnEnd();
+      await agent.rpc.cancel({});
+      await stopped;
+      model.script(say('The timed tool was stopped.'));
+      await agent.rpc.prompt({ input: [{ type: 'text', text: 'What happened to the timed tool?' }] });
+      await agent.untilTurnEnd();
+
+      expect(
+        model.requests('main').at(-1)?.view.messages.filter((message) => message.role === 'tool'),
+      ).toHaveLength(1);
+      await agent.expectResumeMatches();
+    },
+  );
+
+  testWithApprovals(
+    'carries the result of a denied call exactly as the live session sent it when two stops end the turn during an approval',
+    async ({ agent, model }) => {
+      const registry = agent.get(IAgentToolRegistryService);
+      registry.register(shapeTool(SHAPE_TOOL, SHAPES));
+      registry.register(shapeTool(DENIED_TOOL, {}));
+      await agent.restorePersisted();
+      model.script(
+        batch(
+          shapeCall('call_denied', DENIED_TOOL, 'text'),
+          shapeCall('call_asked', SHAPE_TOOL, 'text'),
+          shapeCall('call_asked_too', SHAPE_TOOL, 'withNote'),
+        ),
+      );
+      await agent.rpc.prompt({ input: [{ type: 'text', text: 'Run the batch.' }] });
+      await agent.untilApprovalRequest();
+      const stopped = agent.untilTurnEnd();
+      void agent.rpc.cancel({});
+      void agent.rpc.cancel({});
+      await stopped;
+      model.script(say('The batch was stopped.'));
+      await agent.rpc.prompt({ input: [{ type: 'text', text: 'What happened to the batch?' }] });
+      await agent.untilTurnEnd();
+
+      expect(
+        model.requests('main').at(-1)?.view.messages.filter((message) => message.role === 'tool'),
+      ).toHaveLength(3);
+      await agent.expectResumeMatches();
+    },
+  );
 });
 
 class RecordingAgentPersistence extends InMemoryWireRecordPersistence {

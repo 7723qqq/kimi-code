@@ -247,7 +247,12 @@ function createLoopEventFoldWithState(
           return;
         }
         case 'step.end': {
-          if (event.finishReason === 'interrupted' || event.finishReason === 'error') return;
+          if (
+            (event.finishReason === 'interrupted' || event.finishReason === 'error') &&
+            !openHasToolCalls
+          ) {
+            return;
+          }
           settleOpen(time, stepEndSealMeta(event));
           flushDeferred();
           return;

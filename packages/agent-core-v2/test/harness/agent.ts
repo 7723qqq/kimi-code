@@ -520,7 +520,7 @@ export type TestAgentServiceOverride =
   | TestAgentScopedServiceOverride
   | readonly TestAgentServiceOverride[];
 
-type TestAgentInput = TestAgentServiceOverride | TestAgentOptions;
+export type TestAgentInput = TestAgentServiceOverride | TestAgentOptions;
 
 export function appServices(group: TestAgentServiceGroup): TestAgentServiceOverride {
   return scopedServices('app', group);
@@ -2299,11 +2299,58 @@ export class AgentTestContext {
     }));
   }
 
-  async expectResumeMatches(): Promise<void> {
+  expectResumeMatches(): Promise<void> {
+    return this.checkResume((resumed) => {
+      expect(resumeStateSnapshot(resumed)).toEqual(resumeStateSnapshot(this));
+    });
+  }
+
+  resumeCheckSkipReason: string | undefined;
+
+  skipResumeCheck(reason: string): void {
+    this.resumeCheckSkipReason = reason;
+  }
+
+  async resumeFromWire(): Promise<AgentTestContext> {
     await this.waitForSessionMetadata();
     await this.drainWirePersistence();
     const configSnapshot = structuredClone(this.get(IConfigService).getAll() as KimiConfig);
-    let wireHistory = await this.wireHistory();
+    const records = (await this.wireHistory()).filter((record) => record['agentId'] === undefined || record['agentId'] === 'main');
+    const resumed = createTestAgent(
+      { autoConfigure: false, cwd: this.cwd, model: this.options.model },
+      ...this.serviceOverrides,
+      configServices(() => configSnapshot),
+      wireRecordPersistenceServices(new InMemoryWireRecordPersistence(withMetadata(records))),
+    );
+    try {
+      await resumed.restorePersisted();
+      const liveTools = this.get(IAgentToolRegistryService);
+      const resumedTools = resumed.get(IAgentToolRegistryService);
+      for (const reference of liveTools.listReferences()) {
+        const tool = liveTools.resolve(reference.name);
+        if (tool !== undefined && resumedTools.resolve(reference.name) === undefined) {
+          resumedTools.register(tool, { source: reference.source });
+        }
+      }
+      return resumed;
+    } catch (error) {
+      await resumed.dispose();
+      throw error;
+    }
+  }
+
+  expectResumeSendsTheSameHistory(): Promise<void> {
+    return this.checkResume((resumed) => {
+      expect(resumeStateSnapshot(resumed)).toEqual(resumeStateSnapshot(this));
+      expect(nextRequestMessages(resumed)).toEqual(nextRequestMessages(this));
+    });
+  }
+
+  private async checkResume(check: (resumed: AgentTestContext) => void): Promise<void> {
+    await this.waitForSessionMetadata();
+    await this.drainWirePersistence();
+    const configSnapshot = structuredClone(this.get(IConfigService).getAll() as KimiConfig);
+    let wireHistory = (await this.wireHistory()).filter((record) => record['agentId'] === undefined || record['agentId'] === 'main');
     let resumedThroughRecord = wireHistory.length;
     const resumed = createTestAgent(
       { autoConfigure: false, cwd: this.cwd },
@@ -2314,18 +2361,18 @@ export class AgentTestContext {
     );
 
     try {
-      await resumed.restorePersisted(false);
+      await resumed.restorePersisted();
       await resumed.waitForSessionMetadata();
       for (let i = 0; i < 5; i += 1) {
         await this.drainWirePersistence();
-        wireHistory = await this.wireHistory();
+        wireHistory = (await this.wireHistory()).filter((record) => record['agentId'] === undefined || record['agentId'] === 'main');
         if (wireHistory.length === resumedThroughRecord) break;
         const nextRecords = wireHistory.slice(resumedThroughRecord);
         resumedThroughRecord = wireHistory.length;
         await resumed.dispatchRecordsOnly(nextRecords);
       }
 
-      expect(resumeStateSnapshot(resumed)).toEqual(resumeStateSnapshot(this));
+      check(resumed);
     } finally {
       await resumed.waitForSessionMetadata();
       await resumed.dispose();
@@ -2693,6 +2740,10 @@ function createPermissionRulesStub(
 const failOnResumeRequester: LlmRequester = {
   generate: () => Promise.reject(new Error('Resume replay unexpectedly called the LLM')),
 };
+
+function nextRequestMessages(ctx: AgentTestContext): readonly unknown[] {
+  return ctx.project().map(({ attributes: _attributes, ...message }) => message);
+}
 
 function resumeStateSnapshot(ctx: AgentTestContext): ResumeStateSnapshot {
   const usage = ctx.usage;
