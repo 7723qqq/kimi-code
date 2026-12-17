@@ -14,13 +14,3 @@ function isDetachableForegroundTask(t: BackgroundTaskInfo): boolean {
 export function pickForegroundTasks(tasks: readonly BackgroundTaskInfo[]): BackgroundTaskInfo[] {
   return tasks.filter(isDetachableForegroundTask).toSorted((a, b) => b.startedAt - a.startedAt);
 }
-
-/**
- * Pick the single most recently started foreground task. Kept for callers that
- * only need one; `Ctrl+B` uses {@link pickForegroundTasks} to detach them all.
- */
-export function pickForegroundTask(
-  tasks: readonly BackgroundTaskInfo[],
-): BackgroundTaskInfo | undefined {
-  return pickForegroundTasks(tasks)[0];
-}

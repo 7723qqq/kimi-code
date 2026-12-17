@@ -3,7 +3,6 @@
  */
 
 import { readdirSync } from 'node:fs';
-import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { z } from 'zod';
@@ -82,15 +81,6 @@ function toThemeNames(files: readonly string[]): string[] {
     .filter((f) => f.endsWith('.json'))
     .map((f) => f.replace(/\.json$/, ''))
     .filter((name) => !RESERVED_THEME_NAMES.has(name));
-}
-
-export async function listCustomThemes(): Promise<string[]> {
-  try {
-    const entries = await readdir(getCustomThemesDir(), { withFileTypes: true });
-    return toThemeNames(entries.filter((e) => e.isFile()).map((e) => e.name));
-  } catch {
-    return [];
-  }
 }
 
 /** Synchronous variant for UI paths (e.g. the `/theme` picker) that cannot await. */

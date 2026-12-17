@@ -2,7 +2,6 @@ import { describe, expect, it, mock } from 'bun:test';
 
 import {
   computeDiffLines,
-  renderDiffLines,
   renderDiffLinesClustered,
 } from '#/tui/components/media/diff-preview';
 
@@ -57,29 +56,6 @@ describe('computeDiffLines', () => {
     const lines = computeDiffLines('A\nB\nC\nD', 'A\nC', 1, 1, true);
     const kinds = lines.map((l) => l.kind);
     expect(kinds).toEqual(['context', 'delete', 'context']);
-  });
-});
-
-describe('renderDiffLines', () => {
-  it('does not show removed count for suppressed trailing deletes', () => {
-    const output = renderDiffLines('A\nB\nC\nD', 'A\nB', 'test.ts', true, 1, 1);
-    const text = stripAnsi(output.join('\n'));
-    expect(text).toContain('test.ts');
-    expect(text).not.toContain('-2');
-    expect(text).not.toContain('C');
-    expect(text).not.toContain('D');
-    // When trailing deletes are suppressed, only context lines remain;
-    // renderDiffLines only emits changed lines, so the body is empty.
-    expect(text).not.toContain('A');
-    expect(text).not.toContain('B');
-  });
-
-  it('shows removed count for complete diffs', () => {
-    const output = renderDiffLines('A\nB\nC\nD', 'A\nB', 'test.ts', false, 1, 1);
-    const text = stripAnsi(output.join('\n'));
-    expect(text).toContain('-2');
-    expect(text).toContain('C');
-    expect(text).toContain('D');
   });
 });
 

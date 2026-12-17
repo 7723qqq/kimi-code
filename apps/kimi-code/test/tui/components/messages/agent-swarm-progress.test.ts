@@ -9,7 +9,6 @@ import {
   agentSwarmDescriptionFromArgs,
   agentSwarmGridHeightForTerminalRows,
   agentSwarmItemsFromArgs,
-  agentSwarmPartialItemsCountFromArguments,
   agentSwarmPartialItemsFromArguments,
   calculateAgentSwarmGridLayout,
 } from '#/tui/components/messages/agent-swarm-progress';
@@ -838,11 +837,7 @@ describe('AgentSwarmProgressComponent', () => {
     expect(output).not.toContain('001 [');
   });
 
-  it('counts partial items before each string is complete', () => {
-    expect(agentSwarmPartialItemsCountFromArguments('{"items":["src/a.ts","src/b')).toBe(2);
-    expect(
-      agentSwarmPartialItemsCountFromArguments('{"items":["src/a.ts","src/\\"b.ts","src/c'),
-    ).toBe(3);
+  it('parses partial items before each string is complete', () => {
     expect(
       agentSwarmPartialItemsFromArguments('{"items":["src/a.ts","src/\\"b.ts","src/c'),
     ).toEqual(['src/a.ts', 'src/"b.ts', 'src/c']);

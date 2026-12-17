@@ -13,7 +13,6 @@ import {
   TERMINAL_THEME_DARK,
   TERMINAL_THEME_LIGHT,
   createTerminalThemeInputState,
-  hasTerminalThemeReport,
   handleTerminalThemeInput,
   installTerminalThemeTracking,
 } from '#/tui/utils/terminal-theme';
@@ -23,13 +22,6 @@ const DARK_OSC11_REPORT = '\u001B]11;rgb:2828/2c2c/3434\u0007';
 const LIGHT_OSC11_REPORT = '\u001B]11;rgb:fafa/fbfb/fcfc\u0007';
 
 describe('terminal theme tracking', () => {
-  it('recognizes terminal theme reports as change notifications', () => {
-    expect(hasTerminalThemeReport(TERMINAL_THEME_DARK)).toBe(true);
-    expect(hasTerminalThemeReport(TERMINAL_THEME_LIGHT)).toBe(true);
-    expect(hasTerminalThemeReport(`x${TERMINAL_THEME_LIGHT}y`)).toBe(true);
-    expect(hasTerminalThemeReport('x')).toBe(false);
-  });
-
   it('consumes theme reports by querying the terminal background', () => {
     const terminal = { write: mock() };
     const onTheme = mock();

@@ -5,7 +5,6 @@ import { join } from 'node:path';
 
 import {
   getRecommendedEffortConfig,
-  peekRecommendedEffortConfig,
   resetRecommendedEffortConfigCache,
 } from '#/utils/recommended-effort-config';
 
@@ -213,25 +212,5 @@ describe('getRecommendedEffortConfig', () => {
       cacheFile,
     });
     expect(result).toBeUndefined();
-  });
-});
-
-describe('peekRecommendedEffortConfig', () => {
-  it('returns undefined while the cache is cold', () => {
-    expect(peekRecommendedEffortConfig()).toBeUndefined();
-  });
-
-  it('sees the fetched config once the cache is warm', async () => {
-    const fetchImpl = mock(async () => jsonResponse(ENVELOPE));
-    const now = Date.now();
-
-    await getRecommendedEffortConfig({
-      fetchImpl: fetchImpl as unknown as typeof fetch,
-      now,
-      cacheFile: null,
-    });
-
-    expect(peekRecommendedEffortConfig(now + 60_000)).toEqual(CLOUD_CONFIG);
-    expect(peekRecommendedEffortConfig(now + 25 * 60 * 60 * 1000)).toBeUndefined();
   });
 });
