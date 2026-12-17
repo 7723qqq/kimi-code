@@ -746,6 +746,31 @@ function restoreEnvValue(name: string, value: string | undefined): void {
   }
 }
 
+function resolverFailingOnAcquire(
+  environment: FakeEnvironment,
+  failOnCall: number,
+): { readonly resolver: EnvironmentResolver; readonly calls: () => number } {
+  let acquires = 0;
+  const lease = () => ({
+    environment,
+    track: <T>(resource: T): T => resource,
+    dispose: () => {},
+  });
+  const resolver: EnvironmentResolver = {
+    _serviceBrand: undefined,
+    inspect: () => environment,
+    acquire: () => {
+      acquires += 1;
+      if (acquires === failOnCall) {
+        throw new EnvironmentError('environment.unavailable', 'environment unavailable');
+      }
+      return lease();
+    },
+    acquireWhenReady: () => Promise.resolve(lease()),
+  };
+  return { resolver, calls: () => acquires };
+}
+
 describe('WorkspaceGitService', () => {
   it('uses the latest primary for status and diff', async () => {
     const cwds: string[] = [];
@@ -2105,6 +2130,43 @@ describe('WorkspaceFsService.suggest', () => {
       Object.defineProperty(process, 'arch', { value: savedArch });
       rmSync(fixtureDir, { recursive: true, force: true });
     }
+  });
+
+  it('handles the background fd bootstrap environment acquire failing without an unhandled rejection', async () => {
+    const environment = new FakeEnvironment(
+      { environmentId: 'ssh-ohos-acquire-fail', generation: 'test' },
+      {
+        capabilities: ['process'],
+        host: { osKind: 'openharmony', osArch: 'arm64', homeDir: '/home/target' },
+      },
+    );
+    const handler = (): { stdout: string; exitCode: number } => ({ stdout: '', exitCode: 1 });
+    Object.defineProperty(environment, 'process', { value: fakeRunner(handler) });
+    const acquireFailure = resolverFailingOnAcquire(environment, 2);
+    const fs = new WorkspaceFsService(
+      IWorkspaceContext(),
+      IWorkspaceDirs(),
+      fakeFs({ 'src/ohos-app.ts': '' }),
+      acquireFailure.resolver,
+      telemetryStub([]),
+      workspaceGitStub(defaultGitStub()),
+      'ssh-ohos-acquire-fail',
+    );
+    Object.defineProperty(fs, 'fdResolution', {
+      value: undefined,
+      configurable: true,
+      writable: true,
+    });
+    const request = { query: 'ohos', limit: 20, follow_gitignore: false, show_hidden: false };
+
+    const result = await fs.suggest(request);
+
+    expect(result.items.map((item) => item.path)).toEqual(['src/ohos-app.ts']);
+    await waitForAssertion(() => {
+      expect(Reflect.get(fs, 'fdResolution')).toBeNull();
+      expect(Reflect.get(fs, 'fdDownload')).toBeUndefined();
+    });
+    expect(acquireFailure.calls()).toBeGreaterThanOrEqual(2);
   });
 
   it('keeps an in-flight OpenHarmony fd bootstrap alive across keystroke cancellations', async () => {

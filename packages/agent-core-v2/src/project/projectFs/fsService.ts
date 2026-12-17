@@ -1758,23 +1758,25 @@ export class WorkspaceFsService implements IProjectFsService {
 
   private downloadFd(): void {
     this.fdDownload ??= (async (): Promise<void> => {
-      const lease = this.resolver.acquire({ environmentId: this.environmentId }, ['process']);
       try {
-        const processService = lease.environment.process;
-        if (processService === undefined) {
-          throw new Error2(ErrorCodes.OS_FS_UNAVAILABLE, 'environment does not provide process');
+        const lease = this.resolver.acquire({ environmentId: this.environmentId }, ['process']);
+        try {
+          const processService = lease.environment.process;
+          if (processService === undefined) {
+            throw new Error2(ErrorCodes.OS_FS_UNAVAILABLE, 'environment does not provide process');
+          }
+          const resolution = await ensureFdPath(
+            {
+              exec: (args) => runCommand(processService, args, { cwd: this.workDir }),
+            },
+            { environment: lease.environment, allowDownload: true },
+          );
+          this.fdResolution = resolution;
+        } finally {
+          lease.dispose();
         }
-        const resolution = await ensureFdPath(
-          {
-            exec: (args) => runCommand(processService, args, { cwd: this.workDir }),
-          },
-          { environment: lease.environment, allowDownload: true },
-        );
-        this.fdResolution = resolution;
       } catch {
         this.fdResolution = null;
-      } finally {
-        lease.dispose();
       }
     })().finally(() => {
       this.fdDownload = undefined;
