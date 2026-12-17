@@ -7433,7 +7433,7 @@
     "packages/app-client/src/stores/notifications.ts": 1,
     "packages/app-client/src/stores/sessionList.ts": 13,
     "packages/app-client/src/stores/tasks.ts": 1,
-    "packages/app-client/src/stores/workspaces.ts": 5,
+    "packages/app-client/src/stores/workspaces.ts": 1,
     "packages/app-components/src/dialogs/AddWorkspaceDialog.vue": 1,
     "packages/app-components/src/settings/HostsPanel.vue": 1,
     "packages/app-core/src/api/daemon/http.ts": 6,

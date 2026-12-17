@@ -3,6 +3,7 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { nextTick } from 'vue';
 import { useWorkspaceLoader } from '../src/composables/useWorkspaceLoader';
 import { useDeviceFs } from '../src/composables/useDeviceFs';
+import { useWorkspaceActions } from '../src/composables/useWorkspaceActions';
 
 const memStorage = new Map<string, string>();
 vi.stubGlobal('localStorage', {
@@ -25,7 +26,7 @@ import {
   STORAGE_KEYS,
 } from '@moonshot-ai/app-core/lib';
 import { setServerHostProfile } from '@moonshot-ai/app-core';
-import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
+import { resetKimiClientDeps, setKimiClientDeps, t as clientT } from '../src/client/deps';
 import { noopProductTracker, setProductTracker } from '../src/contracts';
 import { hostsStore } from '../src/stores/hosts';
 import { sessionsStore } from '../src/stores/sessions';
@@ -35,6 +36,10 @@ import type { SessionGroupsMapping } from '../src/stores/workspaces';
 
 const { loadWorkspaces, observeUnseenWorkspaces } = useWorkspaceLoader();
 const { searchFs, browseFs, mkdirFs, getFsHome, fetchWorkspaceProjectConfigDirs } = useDeviceFs();
+const { createWorkspace, saveWorkspace } = useWorkspaceActions({
+  t: clientT,
+  refreshWorkspaceSkills: vi.fn<() => void>(),
+});
 
 function makeWorkspace(id: string, root: string, extra?: Partial<AppWorkspace>): AppWorkspace {
   return {
@@ -1349,7 +1354,7 @@ describe('createWorkspace', () => {
     apiMock.addWorkspace = addWorkspace;
     const store = workspacesStore();
 
-    const ws = await store.createWorkspace({ paths: ['/a', '/b', '/c'], name: 'Team' });
+    const ws = await createWorkspace({ paths: ['/a', '/b', '/c'], name: 'Team' });
 
     expect(ws).toEqual(created);
     expect(addWorkspace).toHaveBeenCalledTimes(1);
@@ -1372,11 +1377,11 @@ describe('createWorkspace', () => {
     apiMock.addWorkspace = addWorkspace;
     const store = workspacesStore();
 
-    expect(await store.createWorkspace({ paths: ['/a'], name: 'Team' })).toBeUndefined();
-    expect(await store.createWorkspace({ paths: ['/a'], name: 'Team' })).toEqual(created);
-    await store.createWorkspace({ paths: ['/b'], name: 'Team' });
+    expect(await createWorkspace({ paths: ['/a'], name: 'Team' })).toBeUndefined();
+    expect(await createWorkspace({ paths: ['/a'], name: 'Team' })).toEqual(created);
+    await createWorkspace({ paths: ['/b'], name: 'Team' });
     store.resetCreateWorkspaceAttempt();
-    await store.createWorkspace({ paths: ['/a'], name: 'Team' });
+    await createWorkspace({ paths: ['/a'], name: 'Team' });
 
     const keys = addWorkspace.mock.calls.map((call) => call[0].idempotencyKey);
     expect(keys).toHaveLength(4);
@@ -1390,9 +1395,8 @@ describe('createWorkspace', () => {
     const created = makeWorkspace('wm_2', '/a');
     const addWorkspace = vi.fn().mockResolvedValue(created);
     apiMock.addWorkspace = addWorkspace;
-    const store = workspacesStore();
 
-    await store.createWorkspace({ paths: ['/a'] });
+    await createWorkspace({ paths: ['/a'] });
 
     expect(addWorkspace.mock.calls[0]![0]).toEqual({
       root: '/a',
@@ -1400,7 +1404,7 @@ describe('createWorkspace', () => {
     });
 
     addWorkspace.mockClear();
-    const ws = await store.createWorkspace({ paths: [] });
+    const ws = await createWorkspace({ paths: [] });
     expect(ws).toBeUndefined();
     expect(addWorkspace).not.toHaveBeenCalled();
   });
@@ -1408,9 +1412,8 @@ describe('createWorkspace', () => {
   it('reports daemon failures and returns undefined', async () => {
     warningsStore().resetWarnings();
     apiMock.addWorkspace = vi.fn().mockRejectedValue(new Error('boom'));
-    const store = workspacesStore();
 
-    const ws = await store.createWorkspace({ paths: ['/a'] });
+    const ws = await createWorkspace({ paths: ['/a'] });
 
     expect(ws).toBeUndefined();
     expect(lastOperationNotice('createWorkspace')?.message).toBe('warnings.operationFailedMessage');
@@ -1428,7 +1431,7 @@ describe('createWorkspace', () => {
     });
     apiMock.addWorkspace = vi.fn().mockRejectedValue(error);
 
-    const ws = await workspacesStore().createWorkspace({ paths: ['/a', '/b', '/b/'] });
+    const ws = await createWorkspace({ paths: ['/a', '/b', '/b/'] });
 
     expect(ws).toBeUndefined();
     expect(lastOperationNotice('createWorkspace')?.message).toBe('workspace.dialog.duplicateDir');
@@ -1456,7 +1459,7 @@ describe('saveWorkspace', () => {
     const store = workspacesStore();
     store.workspaces = [makeWorkspace('wm_1', '/a', { name: 'Old' })];
 
-    const ok = await store.saveWorkspace({ id: 'wm_1', name: 'Team', additionalDirs: ['/b'] });
+    const ok = await saveWorkspace({ id: 'wm_1', name: 'Team', additionalDirs: ['/b'] });
 
     expect(ok).toBe(true);
     expect(updateWorkspace).toHaveBeenCalledWith('wm_1', {
@@ -1480,7 +1483,7 @@ describe('saveWorkspace', () => {
     const store = workspacesStore();
     store.workspaces = [makeWorkspace('wm_1', '/a', { name: 'Old', additionalDirs: [] })];
 
-    const ok = await store.saveWorkspace({
+    const ok = await saveWorkspace({
       id: 'wm_1',
       name: 'New',
       additionalDirs: ['/a'],
@@ -1509,7 +1512,7 @@ describe('saveWorkspace', () => {
     const store = workspacesStore();
     store.workspaces = [makeWorkspace('wm_1', '/a', { name: 'Old', additionalDirs: ['/b'] })];
 
-    const ok = await store.saveWorkspace({
+    const ok = await saveWorkspace({
       id: 'wm_1',
       name: 'New',
       additionalDirs: ['/a'],
@@ -1536,7 +1539,7 @@ describe('saveWorkspace', () => {
     const store = workspacesStore();
     store.workspaces = [makeWorkspace('wm_1', 'C:/repo/a', { name: 'Old', additionalDirs: ['C:/repo/b'] })];
 
-    const ok = await store.saveWorkspace({
+    const ok = await saveWorkspace({
       id: 'wm_1',
       name: 'New',
       additionalDirs: ['C:/repo/a'],
@@ -1558,7 +1561,7 @@ describe('saveWorkspace', () => {
     const store = workspacesStore();
     store.workspaces = [makeWorkspace('wm_1', 'C:/repo/a', { name: 'Old', additionalDirs: [] })];
 
-    const ok = await store.saveWorkspace({ id: 'wm_1', name: 'New', primary: 'C:\\repo\\a' });
+    const ok = await saveWorkspace({ id: 'wm_1', name: 'New', primary: 'C:\\repo\\a' });
 
     expect(ok).toBe(true);
     expect(setWorkspacePrimary).not.toHaveBeenCalled();
@@ -1573,7 +1576,7 @@ describe('saveWorkspace', () => {
     const store = workspacesStore();
     store.workspaces = [makeWorkspace('wm_1', '/a', { name: 'Old' })];
 
-    const ok = await store.saveWorkspace({ id: 'wm_1', name: 'New' });
+    const ok = await saveWorkspace({ id: 'wm_1', name: 'New' });
 
     expect(ok).toBe(true);
     expect(updateWorkspace).toHaveBeenCalledWith('wm_1', { name: 'New' });
@@ -1589,7 +1592,7 @@ describe('saveWorkspace', () => {
     const store = workspacesStore();
     store.workspaces = [makeWorkspace('wm_1', '/a', { name: 'Old' })];
 
-    const ok = await store.saveWorkspace({ id: 'wm_1', name: 'New', additionalDirs: ['/b'] });
+    const ok = await saveWorkspace({ id: 'wm_1', name: 'New', additionalDirs: ['/b'] });
 
     expect(ok).toBe(false);
     expect(lastOperationNotice('saveWorkspace')?.message).toBe('workspace not found');
@@ -1611,7 +1614,7 @@ describe('saveWorkspace', () => {
     const store = workspacesStore();
     store.workspaces = [makeWorkspace('wm_1', '/a')];
 
-    const ok = await store.saveWorkspace({ id: 'wm_1', additionalDirs: ['/b', '/b/'] });
+    const ok = await saveWorkspace({ id: 'wm_1', additionalDirs: ['/b', '/b/'] });
 
     expect(ok).toBe(false);
     expect(lastOperationNotice('saveWorkspace')?.message).toBe('workspace.dialog.duplicateDir');
@@ -1626,7 +1629,7 @@ describe('saveWorkspace', () => {
     const store = workspacesStore();
     store.workspaces = [makeWorkspace('wm_1', '/a')];
 
-    expect(await store.saveWorkspace({
+    expect(await saveWorkspace({
       id: 'wm_1',
       additionalDirs: ['/b', '/c', '/d'],
       projectConfigDirs: ['/b', '/c'],

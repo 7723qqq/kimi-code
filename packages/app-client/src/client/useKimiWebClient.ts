@@ -29,6 +29,7 @@ import { useExternalSessionSync } from '../composables/useExternalSessionSync';
 import { useWorkspaceTrustActions } from '../composables/useWorkspaceTrustActions';
 import { useWorkspaceLoader } from '../composables/useWorkspaceLoader';
 import { useDeviceFs } from '../composables/useDeviceFs';
+import { useWorkspaceActions } from '../composables/useWorkspaceActions';
 import {
   type DropPosition,
   type PinnedInsertTarget,
@@ -2961,6 +2962,10 @@ const {
 } = useWorkspaceTrustActions(t);
 const { loadWorkspaces, observeUnseenWorkspaces } = useWorkspaceLoader();
 const { browseFs, getFsHome, mkdirFs } = useDeviceFs();
+const { addWorkspaceByPath, createWorkspace, saveWorkspace, setWorkspacePrimary, renameWorkspace } = useWorkspaceActions({
+  t,
+  refreshWorkspaceSkills: refreshSkillsForRoots,
+});
 observeUnseenWorkspaces();
 
 async function ensureWorkspaceTrust(id: string, options?: ReadRequestOptions) {
@@ -3368,7 +3373,6 @@ setWorkspacesHooks({
     rawState.sessionLoading = loading;
   },
   setActiveSessionId,
-  refreshWorkspaceSkills: refreshSkillsForRoots,
 });
 
 setSessionListHooks({
@@ -3996,7 +4000,8 @@ export function useKimiWebClient() {
     startSessionAndActivateSkill: promptPipeline.startSessionAndActivateSkill,
     startSessionAndOpenSideChat: promptPipeline.startSessionAndOpenSideChat,
     getDraftPromotion,
-    addWorkspaceByPath: workspacesStore().addWorkspaceByPath,
+    addWorkspaceByPath,
+    createWorkspace,
     browseFs,
     getFsHome,
     mkdirFs,
@@ -4146,7 +4151,9 @@ export function useKimiWebClient() {
     enqueue: promptPipeline.enqueue,
     renameSession: sessionListStore().renameSession,
     regenerateSessionTitle: sessionListStore().regenerateSessionTitle,
-    renameWorkspace: workspacesStore().renameWorkspace,
+    renameWorkspace,
+    saveWorkspace,
+    setWorkspacePrimary,
     deleteWorkspace: workspacesStore().deleteWorkspace,
     reorderWorkspaces,
     setWorkspaceSortMode,
