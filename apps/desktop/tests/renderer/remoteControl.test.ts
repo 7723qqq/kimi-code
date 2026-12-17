@@ -288,7 +288,9 @@ describe('useRemoteControl', () => {
     vi.useFakeTimers();
     try {
       const api = apiStub({
-        getRemoteControlStatus: vi.fn(async () => status(false, { state: 'starting' })),
+        getRemoteControlStatus: vi.fn<() => Promise<RemoteControlStatus>>(() =>
+          Promise.resolve(status(false, { state: 'starting' })),
+        ),
       });
       const scope = effectScope();
       const { loadStatus } = scope.run(() => useRemoteControl(api))!;

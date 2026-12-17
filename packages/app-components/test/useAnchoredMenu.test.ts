@@ -36,6 +36,12 @@ function mouseEvent(target: unknown, over: Record<string, unknown> = {}): MouseE
   return { target, ...over } as unknown as MouseEvent;
 }
 
+function listenerCount(map: Map<string, Set<Listener>>, type: string): number {
+  const listeners = map.get(type);
+  if (listeners === undefined) return 0;
+  return listeners.size;
+}
+
 beforeEach(() => {
   docListeners.clear();
   winListeners.clear();
@@ -240,8 +246,8 @@ describe('useAnchoredMenu open/close lifecycle', () => {
     await show(mouseEvent(null, { currentTarget: stubElement({}) }));
     expect(open.value).toBe(true);
     scope.stop();
-    expect(docListeners.get('mousedown')?.size ?? 0).toBe(0);
-    expect(winListeners.get('resize')?.size ?? 0).toBe(0);
-    expect(winListeners.get('blur')?.size ?? 0).toBe(0);
+    expect(listenerCount(docListeners, 'mousedown')).toBe(0);
+    expect(listenerCount(winListeners, 'resize')).toBe(0);
+    expect(listenerCount(winListeners, 'blur')).toBe(0);
   });
 });
