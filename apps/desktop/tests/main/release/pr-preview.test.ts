@@ -24,6 +24,7 @@ import {
   checkBundleCompatibility,
   prPreviewBundleDir,
   pruneCachedBundlesSync,
+  readBundleManifestSync,
   readPersistedPrPreviewState,
   writePersistedPrPreviewState,
 } from '../../../src/main/release/pr-preview-state';
@@ -67,7 +68,7 @@ const SHA_C = '1111111111111111111111111111111111111111';
 const SHA_D = '2222222222222222222222222222222222222222';
 
 const HOST_BACKEND_TARGET = `${process.platform}-${process.arch}`;
-const BACKEND_TARGETS = [...new Set([HOST_BACKEND_TARGET, 'darwin-arm64', 'win32-x64'])];
+const BACKEND_TARGETS = [...new Set([HOST_BACKEND_TARGET, 'darwin-arm64', 'darwin-x64', 'linux-x64', 'win32-x64'])];
 
 function backendExecutableName(target: string): string {
   if (target.startsWith('win32-')) return 'kimi-desktop-backend.exe';
@@ -343,8 +344,12 @@ describe('stagePrPreviewPackage and computeNativeSourceHash', () => {
 
     const backendArtifacts = join(tempRoot, 'backend-artifacts');
     mkdirSync(join(backendArtifacts, 'darwin-arm64'), { recursive: true });
+    mkdirSync(join(backendArtifacts, 'darwin-x64'), { recursive: true });
+    mkdirSync(join(backendArtifacts, 'linux-x64'), { recursive: true });
     mkdirSync(join(backendArtifacts, 'win32-x64'), { recursive: true });
     writeFileSync(join(backendArtifacts, 'darwin-arm64/kimi-desktop-backend'), '#!/bin/sh\n', { mode: 0o755 });
+    writeFileSync(join(backendArtifacts, 'darwin-x64/kimi-desktop-backend'), 'MachO-x64\n', { mode: 0o644 });
+    writeFileSync(join(backendArtifacts, 'linux-x64/kimi-desktop-backend'), 'ELF-x64\n', { mode: 0o644 });
     writeFileSync(join(backendArtifacts, 'win32-x64/kimi-desktop-backend.exe'), 'MZ');
 
     const stagedOut = join(tempRoot, 'staged-pkg');
@@ -359,13 +364,17 @@ describe('stagePrPreviewPackage and computeNativeSourceHash', () => {
       headRepo: 'MoonshotAI/kimi-code',
     });
     expect(staged.manifest.nativePlatforms).toEqual(['darwin-arm64']);
-    expect(staged.manifest.backendPlatforms).toEqual(['darwin-arm64', 'win32-x64']);
+    expect(staged.manifest.backendPlatforms).toEqual(['darwin-arm64', 'darwin-x64', 'linux-x64', 'win32-x64']);
     expect(staged.manifest.backendSourceHash).toBe(computeBackendSourceHash(fakeDesktop));
     expect(staged.packageJson.files).toContain('native');
     expect(staged.packageJson.files).toContain('backend');
     expect(readFileSync(join(stagedOut, 'backend/darwin-arm64/kimi-desktop-backend'), 'utf8')).toBe('#!/bin/sh\n');
+    expect(readFileSync(join(stagedOut, 'backend/darwin-x64/kimi-desktop-backend'), 'utf8')).toBe('MachO-x64\n');
+    expect(readFileSync(join(stagedOut, 'backend/linux-x64/kimi-desktop-backend'), 'utf8')).toBe('ELF-x64\n');
     expect(readFileSync(join(stagedOut, 'backend/win32-x64/kimi-desktop-backend.exe'), 'utf8')).toBe('MZ');
     expect(treeMode(join(stagedOut, 'backend/darwin-arm64/kimi-desktop-backend'))).not.toBe(0);
+    expect(treeMode(join(stagedOut, 'backend/darwin-x64/kimi-desktop-backend'))).not.toBe(0);
+    expect(treeMode(join(stagedOut, 'backend/linux-x64/kimi-desktop-backend'))).not.toBe(0);
 
     await expect(
       stagePrPreviewPackage({ desktopRoot: fakeDesktop, outDir: stagedOut, pr: 5970, commitSha: SHA_A, branch: 'feat/pr-preview', headRepo: 'attacker/kimi-code' }),
@@ -521,6 +530,35 @@ describe('checkBundleCompatibility backend resolution', () => {
     expect(
       checkBundleCompatibility(bundleDir, makeManifest({ backendPlatforms: [] }), BASE_COMPAT, process.platform, process.arch),
     ).toMatchObject({ ok: false, code: 'incompatible-abi' });
+  });
+
+  it.each([
+    ['linux', 'x64', 'kimi-desktop-backend'],
+    ['darwin', 'x64', 'kimi-desktop-backend'],
+    ['darwin', 'arm64', 'kimi-desktop-backend'],
+    ['win32', 'x64', 'kimi-desktop-backend.exe'],
+  ] as const)('accepts %s-%s bundles with a shipped-host backend executable', (platform, arch, executableName) => {
+    const target = `${platform}-${arch}`;
+    const bundleDir = writeBundleOnDisk(tempRoot, { backendPlatforms: [target] });
+    expect(readBundleManifestSync(bundleDir)?.backendPlatforms).toEqual([target]);
+    const manifest = makeManifest({ backendPlatforms: [target] });
+    expect(checkBundleCompatibility(bundleDir, manifest, BASE_COMPAT, platform, arch)).toMatchObject({
+      ok: true,
+      backendExecutable: join(bundleDir, 'backend', target, executableName),
+    });
+  });
+
+  it('rejects Linux and darwin-x64 hosts whose target backend is absent despite backendPlatforms', () => {
+    const bundleDir = writeBundleOnDisk(tempRoot, { backendPlatforms: ['darwin-arm64'] });
+    const manifest = makeManifest({ backendPlatforms: ['darwin-arm64'] });
+    expect(checkBundleCompatibility(bundleDir, manifest, BASE_COMPAT, 'linux', 'x64')).toMatchObject({
+      ok: false,
+      code: 'incompatible-abi',
+    });
+    expect(checkBundleCompatibility(bundleDir, manifest, BASE_COMPAT, 'darwin', 'x64')).toMatchObject({
+      ok: false,
+      code: 'incompatible-abi',
+    });
   });
 });
 

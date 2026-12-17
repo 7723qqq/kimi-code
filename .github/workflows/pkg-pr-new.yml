@@ -107,8 +107,12 @@ jobs:
         include:
           - runner: macos-15
             target: darwin-arm64
+          - runner: macos-15-intel
+            target: darwin-x64
           - runner: windows-latest
             target: win32-x64
+          - runner: ubuntu-24.04
+            target: linux-x64
     runs-on: ${{ matrix.runner }}
     steps:
       - name: Checkout
@@ -142,11 +146,10 @@ jobs:
           bun --filter kimi-code-app backend:build
           STAGE_ROOT="$RUNNER_TEMP/backend-stage/$TARGET"
           mkdir -p "$STAGE_ROOT"
-          if [ "$RUNNER_OS" = "macOS" ]; then
-            cp apps/desktop/build/backend/kimi-desktop-backend "$STAGE_ROOT/"
-          else
-            cp apps/desktop/build/backend/kimi-desktop-backend.exe "$STAGE_ROOT/"
-          fi
+          case "$TARGET" in
+            win32-*) cp apps/desktop/build/backend/kimi-desktop-backend.exe "$STAGE_ROOT/" ;;
+            *) cp apps/desktop/build/backend/kimi-desktop-backend "$STAGE_ROOT/" ;;
+          esac
 
       - name: Upload backend artifact
         uses: actions/upload-artifact@v4

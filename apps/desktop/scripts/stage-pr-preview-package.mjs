@@ -51,8 +51,12 @@ async function copyNativeTargets(nativeArtifactsDir, targetNativeRoot) {
   return platforms;
 }
 
+function isWindowsTarget(target) {
+  return target.startsWith('win32-');
+}
+
 function backendExecutableName(target) {
-  return target.startsWith('win32-') ? 'kimi-desktop-backend.exe' : 'kimi-desktop-backend';
+  return isWindowsTarget(target) ? 'kimi-desktop-backend.exe' : 'kimi-desktop-backend';
 }
 
 async function copyBackendTargets(backendArtifactsDir, targetBackendRoot) {
@@ -74,7 +78,7 @@ async function copyBackendTargets(backendArtifactsDir, targetBackendRoot) {
     const destPath = join(destDir, executableName);
     await mkdir(destDir, { recursive: true });
     await cp(sourcePath, destPath);
-    if (!target.startsWith('win32-')) {
+    if (!isWindowsTarget(target)) {
       await chmod(destPath, 0o755);
     }
     platforms.push(target);
