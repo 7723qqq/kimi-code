@@ -39,6 +39,7 @@ test('writes manual permissions to the test config', async ({ testHome }) => {
 - **被测代码直接读取 `process.env` 时**，用 `const restore = isolateProcessEnv(...)` 设置临时环境，并在 `finally` 调用 `restore()`。它修改整个进程，同一 worker 内使用这项夹具的测试应顺序运行。[环境恢复用例](../test/fixtures.test.ts)
 - **要发现意外的联网请求**，可以在 Bun 的 `bunfig.toml` preload 文件中注册 `useNetworkGuard()`。testkit 和 KAP 场景项目已经启用它。其他包若需要相同行为，在自己的 setup 文件中从 `@moonshot-ai/testkit/bun` 导入并调用它。守卫检查当前 Node 进程的 TCP 连接目标，默认允许本机回环连接。端口可以是数字或 Node 接受的端口字符串，Unix socket 路径和 Windows 命名管道交给 Node 处理。IPv4 目标须是 `127.0.0.0/8` 内的合法地址字面量。即使用例捕获了连接错误，结束时仍会报告违规的主机和端口。它的作用域不包括独立子进程。[场景 setup](../../../tests/scenarios/support/setup.ts) · [守卫验收](../test-fixtures/test/network-guard.test.ts)
 - **临时放行指定主机**时，从 `@moonshot-ai/testkit/fixtures` 调用 `installNetworkGuard({ allowHosts })`，并在 `finally` 里调用返回对象的 `uninstall()`。多个守卫允许同一主机时，卸载最后一个允许该主机的守卫才会撤销这项许可。
+- **交给系统 shell 执行的 Node 命令**（hook 的 `command`、状态栏命令等）在 Windows 上由 cmd.exe 执行，它不认 `\` 转义，`node -e ${JSON.stringify(source)}` 拼出的命令会把源码里的 `\n`、引号和 `&`、`%`、`>` 改掉。这类命令用 `nodeShellCommand(source)` 生成：它把源码按 base64 嵌进 `node -e`，sh 和 cmd.exe 下跑的是同一段代码。要传给脚本的路径直接用 `JSON.stringify(path)` 写进源码。[进程夹具](../src/fixtures/process.ts)
 
 ## 起一个假的 MCP 服务
 

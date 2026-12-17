@@ -366,6 +366,22 @@ describe('fs/readFile handler', () => {
     }
   });
 
+  it('rejects a directory read without metadata as is_directory', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'remote-exec-readfile-dir-'));
+    try {
+      const handler = new FsHandler(new HostFileSystem());
+      const outcome = await handler.readFile({ path: dir }).then(
+        () => 'resolved',
+        (error: unknown) => error,
+      );
+      expect(outcome).toMatchObject({
+        data: { domainCode: 'os.fs.is_directory' },
+      });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it('still honours an explicit maxBytes window', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'remote-exec-readfile-window-'));
     try {
