@@ -57,7 +57,7 @@ const GENERATION = 1;
 function summary(id: string, overrides: Record<string, unknown> = {}) {
   return {
     id,
-    workspaceId: WORKSPACE,
+    projectId: WORKSPACE,
     createdAt: 1,
     updatedAt: 2,
     archived: false,

@@ -45,7 +45,7 @@ class FakeSessionIndex implements ISessionIndex {
     this.lastListQuery = query;
     this.listQueries.push(query);
     const scoped = this.items.filter((item) =>
-      (query.workspaceIds === undefined || query.workspaceIds.includes(item.workspaceId)) &&
+      (query.projectIds === undefined || query.projectIds.includes(item.projectId)) &&
       (query.includeArchived === true || !item.archived),
     );
     const start = query.before === undefined ? 0 : scoped.findIndex((item) => item.id === query.before) + 1;
@@ -142,8 +142,8 @@ describe('WorkspaceSessionsService', () => {
     return { sessions: host.app.accessor.get(IProjectSessions), index, aliases, workspaces, hostFs };
   }
 
-  function summary(id: string, workspaceId: string, updatedAt: number, cwd?: string): SessionSummary {
-    return { id, workspaceId, cwd, createdAt: updatedAt - 1, updatedAt, archived: false };
+  function summary(id: string, projectId: string, updatedAt: number, cwd?: string): SessionSummary {
+    return { id, projectId, cwd, createdAt: updatedAt - 1, updatedAt, archived: false };
   }
 
   it('listRecent delegates with the folded alias set and the recent limit', async () => {
@@ -153,7 +153,7 @@ describe('WorkspaceSessionsService', () => {
     await sessions.listRecent('wd_abc');
 
     expect(index.lastListQuery).toEqual({
-      workspaceIds: ['wd_abc', 'wd_abc_legacy'],
+      projectIds: ['wd_abc', 'wd_abc_legacy'],
       limit: RECENT_SESSIONS_LIMIT,
     });
     expect(RECENT_SESSIONS_LIMIT).toBe(20);
@@ -180,7 +180,7 @@ describe('WorkspaceSessionsService', () => {
 
     await expect(sessions.count('wd_abc')).resolves.toBe(3);
     expect(index.lastCountQuery).toEqual({
-      workspaceIds: ['wd_abc', 'wd_abc_legacy'],
+      projectIds: ['wd_abc', 'wd_abc_legacy'],
       includeArchived: true,
     });
   });
@@ -207,7 +207,7 @@ describe('WorkspaceSessionsService', () => {
     const page = await sessions.listForWorkdir('/repo');
 
     expect(workspaces.peeked).toEqual(['/repo']);
-    expect(index.lastListQuery?.workspaceIds).toEqual(['wd_repo', 'wd_repo_alias']);
+    expect(index.lastListQuery?.projectIds).toEqual(['wd_repo', 'wd_repo_alias']);
     expect(page).toEqual({ items: [index.items[1]!, index.items[2]!, index.items[4]!] });
   });
 
@@ -269,7 +269,7 @@ describe('WorkspaceSessionsService', () => {
 
     expect((await sessions.listForWorkdir('/new')).items).toEqual([]);
     expect((await sessions.listForWorkdir('/new', { includeArchived: true })).items.map((item) => item.id)).toEqual(['archived']);
-    expect(index.lastListQuery).toMatchObject({ workspaceIds: ['wd_new'], includeArchived: true });
+    expect(index.lastListQuery).toMatchObject({ projectIds: ['wd_new'], includeArchived: true });
   });
 
   it.each(['os.fs.not_found', 'os.fs.not_directory'] as const)(

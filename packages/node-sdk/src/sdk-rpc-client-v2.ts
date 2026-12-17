@@ -1512,7 +1512,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    * the freshly minted bucket key for index-only sessions (mirrors how v1's
    * store lists a bucket that never touched the workspace registry).
    */
-  private async workspaceIdsFor(workDir: string): Promise<readonly string[]> {
+  private async projectIdsFor(workDir: string): Promise<readonly string[]> {
     const workspaces = await this.klient.global.workspaces.list();
     const ids: string[] = [];
     for (const workspace of workspaces) {
@@ -1556,7 +1556,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     const includeArchived = input.archivedOnly === true ? true : input.includeArchived;
     const workDir =
       input.workDir === undefined ? undefined : normalizeRequiredWorkDir('listSessions', input.workDir);
-    const workspaceIds = workDir === undefined ? undefined : await this.workspaceIdsFor(workDir);
+    const projectIds = workDir === undefined ? undefined : await this.projectIdsFor(workDir);
     const workspaces = await this.klient.global.workspaces.list();
     const aliases = this.engineAccessor.get(IProjectAliases);
     const workspacesById = new Map<string, { readonly root: string }>();
@@ -1624,7 +1624,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       const remaining = input.limit === undefined ? undefined : input.limit - collected.length;
       if (remaining !== undefined && remaining <= 0) break;
       const page = await this.klient.global.sessions.list({
-        workspaceIds,
+        projectIds,
         sessionId: input.sessionId,
         includeArchived,
         limit: remaining,
@@ -1637,7 +1637,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
         if (summary === undefined) continue;
         if (!visible(summary)) continue;
         if (input.archivedOnly === true && summary.archived !== true) continue;
-        if (workDir !== undefined && !memberIds.has(item.workspaceId) && !isAncestorOrSelf(workDir, normalizeWorkDir(summary.workDir))) continue;
+        if (workDir !== undefined && !memberIds.has(item.projectId) && !isAncestorOrSelf(workDir, normalizeWorkDir(summary.workDir))) continue;
         collected.push(summary);
       }
       if (page.nextCursor === undefined) return { items: collected, nextCursor: undefined };
@@ -1658,7 +1658,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     item: CoreSessionSummary,
     workspacesById: ReadonlyMap<string, { readonly root: string }>,
   ): SessionSummary | undefined {
-    const projectRoot = workspacesById.get(item.workspaceId)?.root;
+    const projectRoot = workspacesById.get(item.projectId)?.root;
     const workDir = item.cwd ?? projectRoot;
     if (workDir === undefined) return undefined;
     // A live session reports its own outcome; the index may still carry a
@@ -1678,7 +1678,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       projectWorkDir: projectRoot === undefined ? undefined : normalizeWorkDir(projectRoot),
       sessionDir: sessionDirOf(
         bootstrapService.homeDir,
-        workspacePersistenceScope(bootstrapService.scope('sessions'), item.workspaceId),
+        workspacePersistenceScope(bootstrapService.scope('sessions'), item.projectId),
         item.id,
       ),
     });
@@ -1962,7 +1962,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
         if (summary === undefined) return undefined;
         const sessionDir = sessionDirOf(
           bootstrap.homeDir,
-          workspacePersistenceScope(bootstrap.scope('sessions'), summary.workspaceId),
+          workspacePersistenceScope(bootstrap.scope('sessions'), summary.projectId),
           sessionId,
         );
         return foldAgentWireReplay(
@@ -2022,7 +2022,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
         await this.klient.global.config.reload();
         await this.klient.global.plugins.reload();
         await this.reloadWorkspaceCatalogs(
-          live?.accessor.get(ISessionContext).workspaceId ?? indexEntry?.workspaceId,
+          live?.accessor.get(ISessionContext).workspaceId ?? indexEntry?.projectId,
         );
         await this.refreshPluginSessionStarts(sessionId);
       } catch (error) {

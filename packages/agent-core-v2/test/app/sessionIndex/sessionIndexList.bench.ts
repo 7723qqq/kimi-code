@@ -82,11 +82,11 @@ const host = createScopedTestHost([
 ]);
 const index = host.app.accessor.get(ISessionIndex);
 
-await index.listRecent({ workspaceIds: [workspaceId], limit: 50 });
+await index.listRecent({ projectIds: [workspaceId], limit: 50 });
 const samples: number[] = [];
 for (let run = 0; run < iterations; run += 1) {
   const started = performance.now();
-  const page = await index.listRecent({ workspaceIds: [workspaceId], limit: 50 });
+  const page = await index.listRecent({ projectIds: [workspaceId], limit: 50 });
   samples.push(performance.now() - started);
   if (page.items.length === 0) throw new Error("listRecent returned no sessions");
 }

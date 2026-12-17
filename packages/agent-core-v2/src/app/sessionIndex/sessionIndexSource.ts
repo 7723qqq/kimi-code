@@ -13,10 +13,10 @@ const META_KEY = 'state.json';
 export const SESSION_INDEX_SCAN_CACHE_DIR = '.index-cache';
 
 const SCAN_CACHE_KEY = 'scan.json';
-const SCAN_CACHE_VERSION = 2;
+const SCAN_CACHE_VERSION = 4;
 
 export interface SessionScanCacheEntry {
-  readonly ws: string;
+  readonly projectId: string;
   readonly meta: string;
   readonly mtimeMs: number;
   readonly size: number;
@@ -44,7 +44,7 @@ function isScanCacheEntryShape(value: unknown): value is SessionScanCacheEntry {
   const entry = value as Record<string, unknown>;
   const summary = entry['summary'];
   return (
-    typeof entry['ws'] === 'string' &&
+    typeof entry['projectId'] === 'string' &&
     typeof entry['meta'] === 'string' &&
     typeof entry['mtimeMs'] === 'number' &&
     Number.isFinite(entry['mtimeMs']) &&
@@ -54,7 +54,7 @@ function isScanCacheEntryShape(value: unknown): value is SessionScanCacheEntry {
     summary !== null &&
     typeof summary === 'object' &&
     typeof (summary as Record<string, unknown>)['id'] === 'string' &&
-    typeof (summary as Record<string, unknown>)['workspaceId'] === 'string' &&
+    typeof (summary as Record<string, unknown>)['projectId'] === 'string' &&
     typeof (summary as Record<string, unknown>)['createdAt'] === 'number' &&
     typeof (summary as Record<string, unknown>)['updatedAt'] === 'number' &&
     typeof (summary as Record<string, unknown>)['archived'] === 'boolean'
@@ -107,14 +107,14 @@ export async function writeSessionScanCache(
 export async function statSessionStateFile(
   storage: IFileSystemStorageService,
   sessionsScope: string,
-  workspaceId: string,
+  projectId: string,
   sessionId: string,
 ): Promise<SessionStateFileStat | undefined> {
   for (const meta of [META_KEY, `${META_SCOPE}/${META_KEY}`]) {
     const scope =
       meta === META_KEY
-        ? `${sessionsScope}/${workspaceId}/${sessionId}`
-        : `${sessionsScope}/${workspaceId}/${sessionId}/${META_SCOPE}`;
+        ? `${sessionsScope}/${projectId}/${sessionId}`
+        : `${sessionsScope}/${projectId}/${sessionId}/${META_SCOPE}`;
     try {
       const [mtimeMs, size] = await Promise.all([
         storage.mtime(scope, META_KEY),
@@ -157,7 +157,7 @@ export function recoverCwd(meta: Record<string, unknown>): string | undefined {
 
 export function buildSessionSummary(fields: {
   id: string;
-  workspaceId: string;
+  projectId: string;
   cwd?: string;
   environmentId?: string;
   environmentCwd?: string;
@@ -174,7 +174,7 @@ export function buildSessionSummary(fields: {
 }): SessionSummary {
   return {
     id: fields.id,
-    workspaceId: fields.workspaceId,
+    projectId: fields.projectId,
     cwd: fields.cwd,
     environmentId: fields.environmentId,
     environmentCwd: fields.environmentCwd,
@@ -206,7 +206,7 @@ export function summaryMatchesChildOf(
 export function summaryEquals(a: SessionSummary, b: SessionSummary): boolean {
   return (
     a.id === b.id &&
-    a.workspaceId === b.workspaceId &&
+    a.projectId === b.projectId &&
     a.cwd === b.cwd &&
     a.environmentId === b.environmentId &&
     a.environmentCwd === b.environmentCwd &&
@@ -246,10 +246,10 @@ export async function listProjectIds(
 export async function listSessionIds(
   storage: IFileSystemStorageService,
   sessionsScope: string,
-  workspaceId: string,
+  projectId: string,
 ): Promise<readonly string[]> {
   try {
-    return await storage.list(`${sessionsScope}/${workspaceId}`);
+    return await storage.list(`${sessionsScope}/${projectId}`);
   } catch {
     return [];
   }
@@ -258,11 +258,11 @@ export async function listSessionIds(
 export async function readSessionSummary(
   docs: IAtomicDocumentStore,
   sessionsScope: string,
-  workspaceId: string,
+  projectId: string,
   sessionId: string,
   primaryDir?: string,
 ): Promise<SessionSummary | undefined> {
-  const base = `${sessionsScope}/${workspaceId}/${sessionId}`;
+  const base = `${sessionsScope}/${projectId}/${sessionId}`;
   const meta = (await readMeta(docs, base)) ?? (await readMeta(docs, `${base}/${META_SCOPE}`));
   if (meta === undefined) return undefined;
   const rawCustom = meta['custom'];
@@ -285,7 +285,7 @@ export async function readSessionSummary(
       : (placement.environmentCwd ?? primaryDir ?? placement.cwd);
   return buildSessionSummary({
     id: sessionId,
-    workspaceId,
+    projectId,
     cwd,
     environmentId: typeof meta['environmentId'] === 'string' ? meta['environmentId'] : undefined,
     environmentCwd: placement.environmentCwd,

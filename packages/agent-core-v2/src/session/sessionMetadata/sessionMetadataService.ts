@@ -333,7 +333,7 @@ export class SessionMetadata extends Service implements ISessionMetadata {
       this.mirror.record(
         buildSessionSummary({
           id: this.data.id,
-          workspaceId: this.ctx.workspaceId,
+          projectId: this.ctx.workspaceId,
           cwd: this.effectiveCwd,
           environmentId: this.data.environmentId,
           environmentCwd: this.data.environmentCwd,

@@ -501,7 +501,7 @@ export class SessionManager implements ISessionManager {
                 updatedAt: Date.now(),
               };
               await this.docs.set(targetScope, 'state.json', encodeSessionMeta(updated));
-              this.mirror.record({ ...updated, workspaceId: normalizedDestination.workspaceId });
+              this.mirror.record({ ...updated, projectId: normalizedDestination.workspaceId });
               await this.mirror.drain();
               const result = await targetController.resume(sessionId);
               if (result === undefined) throw new Error('Moved session could not be restored');
@@ -544,7 +544,7 @@ export class SessionManager implements ISessionManager {
                 await this.docs.set(context.metaScope, 'state.json', encodeSessionMeta(metadata));
                 this.mirror.record({
                   ...metadata,
-                  workspaceId: context.workspaceId,
+                  projectId: context.workspaceId,
                   cwd: context.cwd,
                 });
                 await this.mirror.drain();
@@ -834,7 +834,7 @@ export class SessionManager implements ISessionManager {
     const summary = await this.index.get(sessionId);
     if (summary === undefined) return undefined;
     await this.environments.ready;
-    return this.controllerForWorkspace({ workspaceId: summary.workspaceId, root: summary.cwd });
+    return this.controllerForWorkspace({ workspaceId: summary.projectId, root: summary.cwd });
   }
 }
 

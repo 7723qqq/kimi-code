@@ -381,7 +381,7 @@ async function listSessionsHere(
       }
       const index = core.accessor.get(ISessionIndex);
       const page = await index.listRecent({
-        workspaceIds:
+        projectIds:
           workspaceIds === undefined
             ? [...visibleWorkspaceIds]
             : workspaceIds.filter((id) => visibleWorkspaceIds.has(id)),
@@ -392,7 +392,7 @@ async function listSessionsHere(
       const factsById = new Map<string, SessionFacts>();
 
       const cwdOf = (summary: SessionSummary): string | undefined => {
-        const candidate = summary.cwd ?? roots.get(summary.workspaceId);
+        const candidate = summary.cwd ?? roots.get(summary.projectId);
         return candidate !== undefined && candidate.length > 0 ? candidate : undefined;
       };
 
@@ -459,7 +459,7 @@ async function listSessionsHere(
             const facts = factsById.get(summary.id) ?? (await resolveSessionFactsAsync(core, summary.id));
             factsById.set(summary.id, facts);
             return toWireSession(
-              { ...summary, workspaceRoot: roots.get(summary.workspaceId) },
+              { ...summary, workspaceRoot: roots.get(summary.projectId) },
               requiredCwdOf(summary),
               facts,
               gitBySession === undefined
@@ -475,7 +475,7 @@ async function listSessionsHere(
 
       if (query.view === 'by_workspace') {
         interface SessionGroup {
-          readonly workspaceId: string;
+          readonly projectId: string;
           readonly rep: SessionSummary;
           readonly items: SessionSummary[];
         }
@@ -497,11 +497,11 @@ async function listSessionsHere(
         };
         const byWorkspace = new Map<string, SessionGroup>();
         for (const summary of sorted) {
-          const groupId = await canonicalIdOf(summary.workspaceId);
+          const groupId = await canonicalIdOf(summary.projectId);
           const group = byWorkspace.get(groupId);
           if (group === undefined) {
             byWorkspace.set(groupId, {
-              workspaceId: groupId,
+              projectId: groupId,
               rep: summary,
               items: [summary],
             });
@@ -514,7 +514,7 @@ async function listSessionsHere(
           const ka = keyOf(a.rep);
           const kb = keyOf(b.rep);
           if (ka !== kb) return ascending ? ka - kb : kb - ka;
-          return a.workspaceId < b.workspaceId ? -1 : a.workspaceId > b.workspaceId ? 1 : 0;
+          return a.projectId < b.projectId ? -1 : a.projectId > b.projectId ? 1 : 0;
         };
         groupList.sort(groupComparator);
 
@@ -524,7 +524,7 @@ async function listSessionsHere(
         } else if (cursor !== undefined) {
           const [cursorKey, cursorId] = cursor;
           const cursorGroup: SessionGroup = {
-            workspaceId: cursorId,
+            projectId: cursorId,
             rep: { id: cursorId, updatedAt: cursorKey, createdAt: cursorKey } as SessionSummary,
             items: [],
           };
@@ -537,14 +537,14 @@ async function listSessionsHere(
         const lastGroup = windowGroups.at(-1);
         const nextPageToken =
           raw.page === undefined && hasMore && lastGroup !== undefined
-            ? encodePageToken(fingerprint, keyOf(lastGroup.rep), lastGroup.workspaceId)
+            ? encodePageToken(fingerprint, keyOf(lastGroup.rep), lastGroup.projectId)
             : undefined;
 
         const groups = await Promise.all(
           windowGroups.map(async (group) => {
             const served = group.items.slice(0, query.groupPageSize);
             return {
-              workspace_id: group.workspaceId,
+              workspace_id: group.projectId,
               sessions: query.projection ? projectIds(served) : await buildItems(served),
               total: group.items.length,
             };
@@ -705,13 +705,13 @@ export function registerSessionListAndBatchRoutes(
         const groups = page.groups.map((group) => ({
           key: group.key,
           cwd: group.cwd,
-          workspace_id: group.workspaceId,
+          workspace_id: group.projectId,
           total: group.total,
           items: group.items.map((summary) => ({
             id: summary.id,
             title: summary.title,
             client_kind: summary.clientKind,
-            workspace_id: summary.workspaceId,
+            workspace_id: summary.projectId,
             cwd: group.cwd,
             updated_at: new Date(summary.updatedAt).toISOString(),
             archived: summary.archived,

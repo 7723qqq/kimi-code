@@ -10,7 +10,7 @@ import type { Klient, SessionSummary } from '@moonshot-ai/klient';
 function summary(id: string, cwd: string | undefined): SessionSummary {
   return {
     id,
-    workspaceId: 'ws',
+    projectId: 'ws',
     cwd,
     title: id,
     createdAt: 1,

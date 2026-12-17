@@ -122,10 +122,10 @@ export class SessionExportService implements ISessionExportService {
   }
 
   private async flushLiveSession(summary: SessionSummary): Promise<ExportSessionDirectorySummary> {
-    const workspace = await this.workspaces.get(summary.workspaceId);
+    const workspace = await this.workspaces.get(summary.projectId);
     const sessionDir = sessionDirOf(
       this.bootstrap.homeDir,
-      workspacePersistenceScope(this.bootstrap.scope('sessions'), summary.workspaceId),
+      workspacePersistenceScope(this.bootstrap.scope('sessions'), summary.projectId),
       summary.id,
     );
     let exportSummary: ExportSessionDirectorySummary = {

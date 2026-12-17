@@ -8,7 +8,11 @@ import { IntervalTimer } from '#/_base/utils/timer';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
 import { LifecycleScope } from '#/app/scopes';
-import type { SessionIndexDegradedEvent } from '#/app/telemetry/events';
+import type {
+  SessionIndexDegradedEvent,
+  SessionIndexReadFallbackEvent,
+  SessionIndexReconciledEvent,
+} from '#/app/telemetry/events';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IProjectService } from '#/app/project/project';
 import { IProjectPersistence } from '#/app/project/projectPersistence';
@@ -20,6 +24,7 @@ import {
 import { isVisibleToClient } from '#/app/clientKind/clientKind';
 import { isError2 } from '#/errors';
 import { databaseBaseEnabled } from '#/persistence/configSection';
+import { sqliteErrorType } from '#/persistence/sqliteError';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { ISessionLockService } from '#/persistence/interface/sessionLock';
 import { SessionErrors } from '#/session/errors';
@@ -87,8 +92,13 @@ const DEGRADED_RETRY_MS = 5_000;
 const SCHEMA_MISMATCH_REASON = 'schema mismatch';
 const PROJECTION_LOCK_MAX_WAIT_MS = 300_000;
 const PROJECTION_LOCK_BACKOFF_MS = [50, 100, 200, 400, 500] as const;
+const PREPARING_MANIFEST_WAIT_MS = 50;
+const FALLBACK_REPORT_INTERVAL_MS = 60_000;
 const UNBOUNDED = Number.MAX_SAFE_INTEGER;
 const LEGACY_GROUP_CHUNK_SIZE = 500;
+
+type ReadOperation = SessionIndexReadFallbackEvent['operation'];
+type FallbackReason = SessionIndexReadFallbackEvent['fallback_reason'];
 
 interface CursorPosition {
   readonly u: number;
@@ -119,7 +129,7 @@ function isSessionSummaryShape(value: unknown): value is SessionSummary {
   const summary = value as Record<string, unknown>;
   return (
     typeof summary['id'] === 'string' &&
-    typeof summary['workspaceId'] === 'string' &&
+    typeof summary['projectId'] === 'string' &&
     typeof summary['createdAt'] === 'number' &&
     typeof summary['updatedAt'] === 'number' &&
     typeof summary['archived'] === 'boolean'
@@ -135,7 +145,11 @@ export class FileSessionIndex implements ISessionIndex {
   private degradedCount = 0;
   private nextPrepareRetryAt = 0;
   private lastDegradedKey: string | undefined;
+  private lastFallbackReason: FallbackReason | undefined;
+  private lastFallbackReportedAt = 0;
+  private prepareWork: 'fresh' | 'reconciled' | 'projected' = 'fresh';
   private prepareFlight: Promise<SessionIndexStatus> | undefined;
+  private readinessFlight: Promise<SessionIndexStatus> | undefined;
   private projectFlight: Promise<void> | undefined;
   private reconcileFlight: Promise<void> | undefined;
   private readonly shutdown = new AbortController();
@@ -146,7 +160,7 @@ export class FileSessionIndex implements ISessionIndex {
   private readonly projector: SessionIndexProjector;
   private primarySnapshot?: Readonly<Record<string, string>>;
   private primaryRefreshTail: Promise<void> = Promise.resolve();
-  private readonly workspacePersistenceSubscription = this.disposables.add(
+  private readonly projectPersistenceSubscription = this.disposables.add(
     new MutableDisposable<IDisposable>(),
   );
 
@@ -160,8 +174,8 @@ export class FileSessionIndex implements ISessionIndex {
     @ISessionLockService private readonly sessionLocks: ISessionLockService,
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @ILogService private readonly log: ILogService,
-    @ref(IProjectService) private readonly workspaces: LiveRef<IProjectService>,
-    @ref(IProjectPersistence) private readonly workspaceStore: LiveRef<IProjectPersistence>,
+    @ref(IProjectService) private readonly projects: LiveRef<IProjectService>,
+    @ref(IProjectPersistence) private readonly projectStore: LiveRef<IProjectPersistence>,
   ) {
 
     this.projector = new SessionIndexProjector({
@@ -169,12 +183,13 @@ export class FileSessionIndex implements ISessionIndex {
       docs,
       queryStore,
       log,
+      telemetry,
       sessionsScope: bootstrap.scope('sessions'),
       shutdownSignal: this.shutdown.signal,
-      ISessionProjectInfo: () => this.ISessionProjectInfo(),
+      primaryByProject: () => this.primaryByProject(),
     });
     const subscribe = (): void => {
-      this.workspacePersistenceSubscription.value = this.workspaceStore.current?.onDidChange(() => {
+      this.projectPersistenceSubscription.value = this.projectStore.current?.onDidChange(() => {
         this.primaryRefreshTail = this.primaryRefreshTail.then(
           () => this.refreshPrimaries(),
           () => this.refreshPrimaries(),
@@ -184,7 +199,7 @@ export class FileSessionIndex implements ISessionIndex {
         });
       });
     };
-    this.disposables.add(this.workspaceStore.onDidChange(subscribe));
+    this.disposables.add(this.projectStore.onDidChange(subscribe));
     subscribe();
   }
 
@@ -225,17 +240,48 @@ export class FileSessionIndex implements ISessionIndex {
 
   async prepare(options?: { deadlineMs?: number }): Promise<SessionIndexStatus> {
     if (this.shutdown.signal.aborted || !this.readModelEnabled()) return this.status();
-    const deadlineMs = options?.deadlineMs;
-    const inflight = this.prepareFlight;
-    if (inflight !== undefined) {
-      await this.withPrepareDeadline(inflight, deadlineMs);
-      return this.status();
+    if (this.statusReason === SCHEMA_MISMATCH_REASON) return this.status();
+    if (this.prepareFlight === undefined) {
+      const startedAt = Date.now();
+      let signalReady!: () => void;
+      const readiness = new Promise<SessionIndexStatus>((resolve) => {
+        signalReady = () => {
+          resolve(this.status());
+        };
+      });
+      this.readinessFlight = readiness;
+      this.prepareFlight = this.doPrepare(signalReady)
+        .then((status) => {
+          signalReady();
+          this.telemetry.track2('session_index_prepare_finished', {
+            outcome: status.state === 'ready' ? `ready_${this.prepareWork}` : 'degraded',
+            duration_ms: Date.now() - startedAt,
+            ...(options?.deadlineMs !== undefined ? { deadline_ms: options.deadlineMs } : {}),
+          });
+          return status;
+        })
+        .finally(() => {
+          this.prepareFlight = undefined;
+          this.readinessFlight = undefined;
+        });
     }
-    const flight = this.doPrepare(deadlineMs).finally(() => {
-      this.prepareFlight = undefined;
+    if (options?.deadlineMs === undefined) return this.prepareFlight;
+    const readinessFlight = this.readinessFlight;
+    if (readinessFlight === undefined) return this.prepareFlight;
+    const startedAt = Date.now();
+    const settled = await this.withDeadline(readinessFlight, options.deadlineMs);
+    if (settled !== undefined) return settled;
+    const status = this.status();
+    this.log.warn(
+      'session index prepare deadline expired; serving authoritative reads until the read model is ready',
+      { deadlineMs: options.deadlineMs },
+    );
+    this.telemetry.track2('session_index_prepare_finished', {
+      outcome: 'timeout',
+      duration_ms: Date.now() - startedAt,
+      deadline_ms: options.deadlineMs,
     });
-    this.prepareFlight = flight;
-    return flight;
+    return status;
   }
 
   status(): SessionIndexStatus {
@@ -247,25 +293,34 @@ export class FileSessionIndex implements ISessionIndex {
     };
   }
 
-  private async doPrepare(deadlineMs?: number): Promise<SessionIndexStatus> {
+  private async doPrepare(signalReady: () => void): Promise<SessionIndexStatus> {
     if (this.state === 'ready') return this.status();
     this.state = 'preparing';
+    this.prepareWork = 'fresh';
     try {
-      this.primarySnapshot ??= await this.ISessionProjectInfo();
+      this.primarySnapshot ??= await this.primaryByProject();
       const manifest = await this.queryStore.getCheckpoint(SESSION_INDEX_MANIFEST);
-      if (manifest !== undefined && manifest.schemaVersion !== SESSION_INDEX_SCHEMA_VERSION) {
-        this.markSchemaMismatch();
-        await this.pruneDirty(0);
-      } else if (manifest === undefined) {
-        await this.withPrepareDeadline(this.ensureProjection(), deadlineMs);
+      if (manifest !== undefined && (manifest.schemaVersion ?? 0) > SESSION_INDEX_SCHEMA_VERSION) {
+        this.markSchemaMismatch('session index schema is newer than this version');
+        return this.status();
+      }
+      if (manifest === undefined || manifest.schemaVersion !== SESSION_INDEX_SCHEMA_VERSION) {
+        this.prepareWork = 'projected';
+        await this.ensureProjection(false);
+        signalReady();
       } else {
         this.generation = manifest.seq;
+        this.markReady();
+        signalReady();
         if (!(await this.manifestPrimariesFresh(manifest))) {
-          await this.withPrepareDeadline(this.ensureProjection(), deadlineMs);
+          this.prepareWork = 'reconciled';
+          await this.ensureProjection(false);
         } else if (!(await this.manifestFresh(manifest))) {
+          this.prepareWork = 'reconciled';
           try {
-            await this.withPrepareDeadline(this.reconcile(manifest.seq), deadlineMs);
+            await this.reconcile(manifest.seq, 'startup');
           } catch (error) {
+            if (error instanceof QueryStoreVersionMismatchError) throw error;
             const published = await this.queryStore
               .getCheckpoint(SESSION_INDEX_MANIFEST)
               .catch(() => undefined);
@@ -286,7 +341,7 @@ export class FileSessionIndex implements ISessionIndex {
       }
     } catch (error) {
       if (error instanceof QueryStoreVersionMismatchError) {
-        this.markSchemaMismatch(error);
+        this.markSchemaMismatch('session index schema is newer than this version', error);
       } else {
         this.markDegraded('prepare failed', error);
       }
@@ -294,27 +349,23 @@ export class FileSessionIndex implements ISessionIndex {
     return this.status();
   }
 
-  private async withPrepareDeadline<T>(
-    work: Promise<T>,
+  private async withDeadline<T>(
+    promise: Promise<T>,
     deadlineMs: number | undefined,
   ): Promise<T | undefined> {
-    if (deadlineMs === undefined) return work;
+    if (deadlineMs === undefined) return promise;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const expired = Symbol('expired');
-    const elapsed = new Promise<typeof expired>((resolve) => {
-      timer = setTimeout(() => {
-        resolve(expired);
-      }, deadlineMs);
-    });
     try {
-      const result = await Promise.race([work, elapsed]);
-      if (result === expired) {
-        this.log.warn(
-          'session index prepare deadline expired; serving authoritative reads until the read model is ready',
-          { deadlineMs },
-        );
-        return undefined;
-      }
+      const result = await Promise.race([
+        promise,
+        new Promise<typeof expired>((resolve) => {
+          timer = setTimeout(() => {
+            resolve(expired);
+          }, deadlineMs);
+        }),
+      ]);
+      if (result === expired) return undefined;
       return result;
     } finally {
       if (timer !== undefined) clearTimeout(timer);
@@ -322,36 +373,36 @@ export class FileSessionIndex implements ISessionIndex {
   }
 
   private async manifestPrimariesFresh(manifest: Checkpoint): Promise<boolean> {
-    return samePrimaryByProject(manifest.workspacePrimaries, await this.ISessionProjectInfo());
+    return samePrimaryByProject(manifest.projectPrimaries, await this.primaryByProject());
   }
 
   private manifestFresh(manifest: Checkpoint): Promise<boolean> {
-    return this.workspaceSignalsFresh(manifest.workspaceSignals, manifest.workspacePrimaries);
+    return this.projectSignalsFresh(manifest.projectSignals, manifest.projectPrimaries);
   }
 
   private authoritativeScanFresh(scan: AuthoritativeScan): Promise<boolean> {
-    return this.workspaceSignalsFresh(scan.workspaceSignals, scan.ISessionProjectInfo);
+    return this.projectSignalsFresh(scan.projectSignals, scan.primaryByProject);
   }
 
-  private async workspaceSignalsFresh(
+  private async projectSignalsFresh(
     signals: Record<string, number> | undefined,
     primaries: Readonly<Record<string, string>> | undefined,
   ): Promise<boolean> {
     if (signals === undefined) return false;
     try {
-      const [marks, workspaceIds, currentPrimaries] = await Promise.all([
+      const [marks, projectIds, currentPrimaries] = await Promise.all([
         listDirtyMarks(this.storage, this.sessionsScope),
         listProjectIds(this.storage, this.sessionsScope),
-        this.ISessionProjectInfo(),
+        this.primaryByProject(),
       ]);
       if (!samePrimaryByProject(primaries, currentPrimaries)) return false;
       if (marks.length > 0) return false;
-      if (workspaceIds.length !== Object.keys(signals).length) return false;
+      if (projectIds.length !== Object.keys(signals).length) return false;
       const mtimes = await Promise.all(
-        workspaceIds.map(async (workspaceId) => {
-          const recorded = signals[workspaceId];
+        projectIds.map(async (projectId) => {
+          const recorded = signals[projectId];
           if (recorded === undefined) return false;
-          const current = await this.storage.mtime(this.sessionsScope, workspaceId);
+          const current = await this.storage.mtime(this.sessionsScope, projectId);
           return current === recorded;
         }),
       );
@@ -435,7 +486,7 @@ export class FileSessionIndex implements ISessionIndex {
     } catch (error) {
       if (this.shutdown.signal.aborted && error === this.shutdown.signal.reason) return;
       if (error instanceof QueryStoreVersionMismatchError) {
-        this.markSchemaMismatch(error);
+        this.markSchemaMismatch('session index schema is newer than this version', error);
         return;
       }
       const published = await this.queryStore
@@ -460,13 +511,16 @@ export class FileSessionIndex implements ISessionIndex {
       const manifest = await this.queryStore.getCheckpoint(SESSION_INDEX_MANIFEST);
       if (manifest === undefined) return;
       this.generation = manifest.seq;
-      await this.reconcile(manifest.seq);
+      await this.reconcile(manifest.seq, 'manual');
     });
   }
 
-  private async reconcile(generation: number): Promise<void> {
+  private async reconcile(
+    generation: number,
+    trigger: SessionIndexReconciledEvent['trigger'],
+  ): Promise<void> {
     const run = async (): Promise<void> => {
-      if (!this.shutdown.signal.aborted) await this.projector.reconcile(generation);
+      if (!this.shutdown.signal.aborted) await this.projector.reconcile(generation, trigger);
     };
     const flight = this.reconcileFlight?.then(run, run) ?? run();
     this.reconcileFlight = flight;
@@ -513,12 +567,12 @@ export class FileSessionIndex implements ISessionIndex {
       if (!(await this.manifestPrimariesFresh(manifest))) {
         await this.ensureProjection();
       } else {
-        await this.reconcile(manifest.seq);
+        await this.reconcile(manifest.seq, 'interval');
       }
     } catch (error) {
       this.log.warn('session index reconciliation failed', { error: String(error) });
       if (error instanceof QueryStoreVersionMismatchError) {
-        this.markSchemaMismatch(error);
+        this.markSchemaMismatch('session index schema is newer than this version', error);
       }
     }
   }
@@ -530,12 +584,14 @@ export class FileSessionIndex implements ISessionIndex {
     this.state = 'ready';
     this.statusReason = undefined;
     this.lastDegradedKey = undefined;
+    this.lastFallbackReason = undefined;
     this.ensureReconcileTimer();
     this.mirror.generationPublished();
   }
 
-  private markSchemaMismatch(error?: unknown): void {
-    this.markDegraded(SCHEMA_MISMATCH_REASON, error);
+  private markSchemaMismatch(reason: string, error?: unknown): void {
+    this.markDegraded(SCHEMA_MISMATCH_REASON, error ?? reason);
+    this.statusReason = SCHEMA_MISMATCH_REASON;
     this.nextPrepareRetryAt = Number.POSITIVE_INFINITY;
     this.reconcileTimer.cancel();
   }
@@ -577,9 +633,7 @@ export class FileSessionIndex implements ISessionIndex {
     if (error !== undefined) {
       properties.error_type = isError2(error)
         ? error.code
-        : error instanceof Error
-          ? error.name
-          : 'Unknown';
+        : (sqliteErrorType(error) ?? (error instanceof Error ? error.name : 'Unknown'));
     }
     this.telemetry.track2('session_index_degraded', properties);
   }
@@ -587,6 +641,7 @@ export class FileSessionIndex implements ISessionIndex {
   async get(id: string): Promise<SessionSummary | undefined> {
     return this.runWhileOpen(() =>
       this.withReadModel(
+        'get',
         () => this.getFromReadModel(id),
         () => this.getLegacy(id),
       ),
@@ -596,6 +651,7 @@ export class FileSessionIndex implements ISessionIndex {
   async listRecent(query: SessionListQuery): Promise<Page<SessionSummary>> {
     return this.runWhileOpen(() =>
       this.withReadModel(
+        'list',
         () => this.listRecentFromReadModel(query),
         () => this.listLegacy(query),
       ),
@@ -605,6 +661,7 @@ export class FileSessionIndex implements ISessionIndex {
   listByDirectory(query: SessionDirectoryQuery): Promise<SessionDirectoryPage> {
     return this.runWhileOpen(() =>
       this.withReadModel(
+        'list_directory',
         () => this.listByDirectoryFromReadModel(query),
         () => this.listByDirectoryLegacy(query),
       ),
@@ -614,6 +671,7 @@ export class FileSessionIndex implements ISessionIndex {
   count(query: SessionCountQuery): Promise<number> {
     return this.runWhileOpen(() =>
       this.withReadModel(
+        'count',
         () => this.countFromReadModel(query),
         () => this.countLegacy(query),
       ),
@@ -627,9 +685,10 @@ export class FileSessionIndex implements ISessionIndex {
       await this.mirror.evict(id);
       await Promise.allSettled([this.prepareFlight, this.projectFlight, this.reconcileFlight]);
       await this.withReadModel(
+        'remove',
         (generation) =>
           indexWriteInProgress
-            ? this.reconcile(generation)
+            ? this.reconcile(generation, 'remove')
             : this.queryStore.delete(SESSION_COLLECTION, id),
         () => Promise.resolve(),
       );
@@ -644,34 +703,59 @@ export class FileSessionIndex implements ISessionIndex {
   }
 
   private async withReadModel<T>(
+    operation: ReadOperation | 'remove',
     op: (generation: number) => Promise<T>,
     legacy: () => Promise<T>,
   ): Promise<T> {
     if (!this.readModelEnabled()) return legacy();
+    const fallback = (reason: FallbackReason): Promise<T> =>
+      operation === 'remove' ? legacy() : this.readLegacyWithTelemetry(operation, reason, legacy);
     if (this.state === 'uninitialized') {
       void this.prepare();
-      return legacy();
+      return fallback('uninitialized');
     }
-    if (this.state === 'preparing') return legacy();
     if (this.state === 'degraded') {
-      if (Date.now() >= this.nextPrepareRetryAt) void this.prepare();
-      return legacy();
+      if (this.statusReason === SCHEMA_MISMATCH_REASON) return fallback('schema_mismatch');
+      if (Date.now() >= this.nextPrepareRetryAt) {
+        void this.prepare();
+      } else if (this.generation === undefined) {
+        return fallback('degraded');
+      }
     }
+    if (this.state === 'preparing' && this.projectFlight !== undefined && this.generation === undefined) {
+      return fallback('preparing');
+    }
+    const pendingManifest = this.queryStore.getCheckpoint(SESSION_INDEX_MANIFEST);
     let manifest: Checkpoint | undefined;
     try {
-      manifest = await this.queryStore.getCheckpoint(SESSION_INDEX_MANIFEST);
+      manifest =
+        this.state === 'preparing'
+          ? await this.withDeadline(pendingManifest, PREPARING_MANIFEST_WAIT_MS)
+          : await pendingManifest;
     } catch (error) {
       if (error instanceof QueryStoreVersionMismatchError) {
-        this.markSchemaMismatch(error);
-      } else {
-        this.markDegraded('read model read failed', error);
+        this.markSchemaMismatch('session index schema is newer than this version', error);
+        return fallback('schema_mismatch');
       }
-      return legacy();
+      this.markDegraded('read model read failed', error);
+      return fallback('read_error');
     }
     if (manifest === undefined) {
-      this.markDegraded('published generation lost');
-      void this.prepare();
-      return legacy();
+      if (this.state === 'ready') {
+        this.markDegraded('published generation lost');
+        void this.prepare();
+        return fallback('checkpoint_missing');
+      }
+      return fallback(this.state === 'preparing' ? 'checkpoint_timeout' : 'checkpoint_missing');
+    }
+    if (manifest.schemaVersion !== SESSION_INDEX_SCHEMA_VERSION) {
+      if ((manifest.schemaVersion ?? 0) > SESSION_INDEX_SCHEMA_VERSION) {
+        this.markSchemaMismatch('session index schema is newer than this version');
+      } else if (this.state === 'ready') {
+        this.markDegraded('session index schema mismatch');
+        void this.prepare();
+      }
+      return fallback('schema_mismatch');
     }
     this.generation = manifest.seq;
     try {
@@ -679,11 +763,42 @@ export class FileSessionIndex implements ISessionIndex {
     } catch (error) {
       if (error instanceof InvalidGroupCursorError) throw error;
       if (error instanceof QueryStoreVersionMismatchError) {
-        this.markSchemaMismatch(error);
-      } else {
-        this.markDegraded('read model read failed', error);
+        this.markSchemaMismatch('session index schema is newer than this version', error);
+        return fallback('schema_mismatch');
       }
-      return legacy();
+      this.markDegraded('read model read failed', error);
+      return fallback('read_error');
+    }
+  }
+
+  private async readLegacyWithTelemetry<T>(
+    operation: ReadOperation,
+    fallbackReason: FallbackReason,
+    legacy: () => Promise<T>,
+  ): Promise<T> {
+    const startedAt = Date.now();
+    try {
+      return await legacy();
+    } finally {
+      const now = Date.now();
+      if (
+        fallbackReason !== this.lastFallbackReason ||
+        now - this.lastFallbackReportedAt >= FALLBACK_REPORT_INTERVAL_MS
+      ) {
+        this.lastFallbackReason = fallbackReason;
+        this.lastFallbackReportedAt = now;
+        const durationMs = now - startedAt;
+        this.log.info('session index read served from authoritative files', {
+          operation,
+          fallbackReason,
+          durationMs,
+        });
+        this.telemetry.track2('session_index_read_fallback', {
+          operation,
+          fallback_reason: fallbackReason,
+          duration_ms: durationMs,
+        });
+      }
     }
   }
 
@@ -745,11 +860,11 @@ export class FileSessionIndex implements ISessionIndex {
 
   private async countFromReadModel(query: SessionCountQuery): Promise<number> {
     const filter: Record<string, unknown> = {};
-    if (query.workspaceIds !== undefined) {
-      filter['workspaceId'] =
-        query.workspaceIds.length === 1
-          ? query.workspaceIds[0]
-          : { $in: [...query.workspaceIds] };
+    if (query.projectIds !== undefined) {
+      filter['projectId'] =
+        query.projectIds.length === 1
+          ? query.projectIds[0]
+          : { $in: [...query.projectIds] };
     }
     if (query.includeArchived !== true) filter['archived'] = false;
     if (query.visibility !== undefined) filter['visibility'] = { $visibleTo: query.visibility };
@@ -758,7 +873,7 @@ export class FileSessionIndex implements ISessionIndex {
       .pending()
       .filter(
         (summary) =>
-          (query.workspaceIds === undefined || query.workspaceIds.includes(summary.workspaceId)) &&
+          (query.projectIds === undefined || query.projectIds.includes(summary.projectId)) &&
           isVisibleToClient(summary.visibility, query.visibility),
       );
     if (pending.length === 0) return total;
@@ -786,7 +901,7 @@ export class FileSessionIndex implements ISessionIndex {
     if (pending.length === 0) {
       const page = await this.queryStore.pageByGroup<SessionSummary>(SESSION_COLLECTION, {
         groupBy: 'cwd',
-        groupFallback: 'workspaceId',
+        groupFallback: 'projectId',
         filter: directoryQueryFilter(query),
         limit,
         ...(query.cursor === undefined ? {} : { cursor: query.cursor }),
@@ -801,7 +916,7 @@ export class FileSessionIndex implements ISessionIndex {
     const cursor = query.cursor === undefined ? undefined : decodeGroupCursor(query.cursor);
     const page = await this.queryStore.pageByGroup<SessionSummary>(SESSION_COLLECTION, {
       groupBy: 'cwd',
-      groupFallback: 'workspaceId',
+      groupFallback: 'projectId',
       filter: directoryQueryFilter(query, pending.map((summary) => summary.id)),
       limit,
       ...(query.cursor === undefined ? {} : { cursor: query.cursor }),
@@ -937,7 +1052,7 @@ export class FileSessionIndex implements ISessionIndex {
   ): Page<SessionSummary> {
     const pending = queued.filter(
       (summary) =>
-        (query.workspaceIds === undefined || query.workspaceIds.includes(summary.workspaceId)) &&
+        (query.projectIds === undefined || query.projectIds.includes(summary.projectId)) &&
         (query.includeArchived === true || !summary.archived) &&
         isVisibleToClient(summary.visibility, query.visibility) &&
         summaryMatchesChildOf(summary, query.childOf) &&
@@ -970,11 +1085,11 @@ export class FileSessionIndex implements ISessionIndex {
 
   private listFilter(query: SessionListQuery, position?: CursorPosition): QueryFilter {
     const filter: Record<string, unknown> = {};
-    if (query.workspaceIds !== undefined) {
-      filter['workspaceId'] =
-        query.workspaceIds.length === 1
-          ? query.workspaceIds[0]
-          : { $in: [...query.workspaceIds] };
+    if (query.projectIds !== undefined) {
+      filter['projectId'] =
+        query.projectIds.length === 1
+          ? query.projectIds[0]
+          : { $in: [...query.projectIds] };
     }
     if (query.childOf !== undefined) {
       filter[`custom.${PARENT_SESSION_ID_KEY}`] = query.childOf;
@@ -1005,7 +1120,7 @@ export class FileSessionIndex implements ISessionIndex {
       return { items: query.limit !== undefined ? items.slice(0, query.limit) : items };
     }
 
-    const collected = (await this.collectAuthoritative(query.workspaceIds)).filter(
+    const collected = (await this.collectAuthoritative(query.projectIds)).filter(
       (summary) =>
         (query.includeArchived === true || !summary.archived) &&
         isVisibleToClient(summary.visibility, query.visibility) &&
@@ -1033,7 +1148,7 @@ export class FileSessionIndex implements ISessionIndex {
 
   private async refreshPrimaries(): Promise<void> {
     if (this.shutdown.signal.aborted) return;
-    const next = await this.ISessionProjectInfo();
+    const next = await this.primaryByProject();
     const previous = this.primarySnapshot;
     this.primarySnapshot = next;
     if (previous !== undefined && samePrimaryByProject(previous, next)) return;
@@ -1043,35 +1158,35 @@ export class FileSessionIndex implements ISessionIndex {
     await this.ensureProjection();
   }
 
-  private async ISessionProjectInfo(): Promise<Readonly<Record<string, string>>> {
-    const workspaces = this.workspaces.current;
-    if (workspaces === undefined) return {};
+  private async primaryByProject(): Promise<Readonly<Record<string, string>>> {
+    const projects = this.projects.current;
+    if (projects === undefined) return {};
     return Object.fromEntries(
-      (await workspaces.list()).map((workspace) => [workspace.id, workspace.root]),
+      (await projects.list()).map((project) => [project.id, project.root]),
     );
   }
 
   private async getLegacy(id: string): Promise<SessionSummary | undefined> {
-    const ISessionProjectInfo = await this.ISessionProjectInfo();
-    const hinted = await this.workspaceHintFor(id);
+    const primaryByProject = await this.primaryByProject();
+    const hinted = await this.projectHintFor(id);
     if (hinted !== undefined) {
       const summary = await readSessionSummary(
         this.docs,
         this.sessionsScope,
         hinted,
         id,
-        ISessionProjectInfo[hinted],
+        primaryByProject[hinted],
       );
       if (summary !== undefined) return summary;
     }
-    for (const workspaceId of await listProjectIds(this.storage, this.sessionsScope)) {
-      if (workspaceId === hinted) continue;
+    for (const projectId of await listProjectIds(this.storage, this.sessionsScope)) {
+      if (projectId === hinted) continue;
       const summary = await readSessionSummary(
         this.docs,
         this.sessionsScope,
-        workspaceId,
+        projectId,
         id,
-        ISessionProjectInfo[workspaceId],
+        primaryByProject[projectId],
       );
       if (summary !== undefined) return summary;
     }
@@ -1082,7 +1197,7 @@ export class FileSessionIndex implements ISessionIndex {
     | { readonly mtimeMs: number | undefined; readonly byId: ReadonlyMap<string, string> }
     | undefined;
 
-  private async workspaceHintFor(id: string): Promise<string | undefined> {
+  private async projectHintFor(id: string): Promise<string | undefined> {
     let mtimeMs: number | undefined;
     try {
       mtimeMs = await this.storage.mtime(SESSION_INDEX_SCOPE, SESSION_INDEX_KEY);
@@ -1100,15 +1215,15 @@ export class FileSessionIndex implements ISessionIndex {
         return undefined;
       }
       for (const entry of entries) {
-        const workspaceId = this.workspaceIdFromSessionDir(entry.sessionDir);
-        if (workspaceId !== undefined) byId.set(entry.sessionId, workspaceId);
+        const projectId = this.projectIdFromSessionDir(entry.sessionDir);
+        if (projectId !== undefined) byId.set(entry.sessionId, projectId);
       }
     }
     this.sessionIndexHint = { mtimeMs, byId };
     return byId.get(id);
   }
 
-  private workspaceIdFromSessionDir(sessionDir: string): string | undefined {
+  private projectIdFromSessionDir(sessionDir: string): string | undefined {
     const root = this.storage.pathFor(this.sessionsScope, '');
     if (root === undefined) return undefined;
     const rootSlash = root.replaceAll('\\', '/');
@@ -1123,7 +1238,7 @@ export class FileSessionIndex implements ISessionIndex {
 
   private async countLegacy(query: SessionCountQuery): Promise<number> {
     let count = 0;
-    for (const summary of await this.collectAuthoritative(query.workspaceIds)) {
+    for (const summary of await this.collectAuthoritative(query.projectIds)) {
       if (!isVisibleToClient(summary.visibility, query.visibility)) continue;
       if (query.includeArchived === true || !summary.archived) count += 1;
     }
@@ -1131,35 +1246,35 @@ export class FileSessionIndex implements ISessionIndex {
   }
 
   private async collectAuthoritative(
-    workspaceIds?: readonly string[],
+    projectIds?: readonly string[],
   ): Promise<SessionSummary[]> {
-    const ISessionProjectInfo = await this.ISessionProjectInfo();
+    const primaryByProject = await this.primaryByProject();
     let collected: SessionSummary[];
     if (this.readModelEnabled()) {
       const { summaries } = await this.projector.sharedScanForRead();
       collected =
-        workspaceIds === undefined
+        projectIds === undefined
           ? summaries
-          : summaries.filter((summary) => workspaceIds.includes(summary.workspaceId));
+          : summaries.filter((summary) => projectIds.includes(summary.projectId));
     } else {
-      const ids = workspaceIds ?? (await listProjectIds(this.storage, this.sessionsScope));
-      const entries: Array<{ readonly workspaceId: string; readonly sessionId: string }> = [];
-      for (const workspaceId of ids) {
+      const ids = projectIds ?? (await listProjectIds(this.storage, this.sessionsScope));
+      const entries: Array<{ readonly projectId: string; readonly sessionId: string }> = [];
+      for (const projectId of ids) {
         for (const sessionId of await listSessionIds(
           this.storage,
           this.sessionsScope,
-          workspaceId,
+          projectId,
         )) {
-          entries.push({ workspaceId, sessionId });
+          entries.push({ projectId, sessionId });
         }
       }
       collected = await mapBounded(entries, AUTHORITATIVE_READ_CONCURRENCY, (entry) =>
         readSessionSummary(
           this.docs,
           this.sessionsScope,
-          entry.workspaceId,
+          entry.projectId,
           entry.sessionId,
-          ISessionProjectInfo[entry.workspaceId],
+          primaryByProject[entry.projectId],
         ),
       );
     }
@@ -1167,7 +1282,7 @@ export class FileSessionIndex implements ISessionIndex {
     if (pending.length === 0) return collected;
     const byId = new Map(collected.map((summary) => [summary.id, summary]));
     for (const summary of pending) {
-      if (workspaceIds !== undefined && !workspaceIds.includes(summary.workspaceId)) continue;
+      if (projectIds !== undefined && !projectIds.includes(summary.projectId)) continue;
       byId.set(summary.id, summary);
     }
     return [...byId.values()];
