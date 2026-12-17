@@ -15,6 +15,7 @@ export {
   InMemoryWireRecordPersistence,
   llmGenerateServices,
   logServices,
+  MOCK_PROVIDER,
   mcpServices,
   modelProviderOptionServices,
   modelProviderServices,
@@ -28,13 +29,18 @@ export {
   telemetryServices,
   testAgent,
   wireRecordPersistenceServices,
+  type ForkFromWireOptions,
+  type ResumeFromWireOptions,
   type TestAgentContext,
+  type TestAgentInput,
   type TestAgentOptions,
+  type TestModelEndpoint,
   type TestAgentServiceGroup,
   type TestAgentServiceOverride,
   type TestAgentServiceRegistration,
   type WireRecordPersistence,
 } from './agent';
+export { takeRequestsWithoutModel } from './model-endpoint';
 export {
   createScriptedGenerate,
   providerHttpError,

@@ -13,6 +13,8 @@ export interface FakeProviderOptions {
   readonly apiKey?: string;
 }
 
+export type FakeModelEndpoint = Pick<FakeModel, 'origin' | 'baseUrl'>;
+
 export const FAKE_PROVIDER_DEFAULTS = {
   type: 'kimi',
   alias: 'testkit',
@@ -21,7 +23,7 @@ export const FAKE_PROVIDER_DEFAULTS = {
   apiKey: 'sk-testkit',
 } as const;
 
-export function fakeModelConfig(model: FakeModel, options: FakeProviderOptions = {}): KimiConfig {
+export function fakeModelConfig(model: FakeModelEndpoint, options: FakeProviderOptions = {}): KimiConfig {
   const type = options.type ?? FAKE_PROVIDER_DEFAULTS.type;
   const alias = options.alias ?? FAKE_PROVIDER_DEFAULTS.alias;
   const providerAlias = options.providerAlias ?? alias;
