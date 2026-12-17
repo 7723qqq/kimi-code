@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -6,10 +6,12 @@ import { app } from 'electron';
 
 import { log } from '../diagnostics/log';
 import { setDesktopTrackImpl } from '../diagnostics/track';
+import { descendantsOf, parseUnixProcessMemory } from '../terminal/processes';
 import { desktopServerSecret } from './server-auth';
 
 const READY_TIMEOUT_MS = 60_000;
 const EXIT_TIMEOUT_MS = 5_000;
+const TASKKILL_TIMEOUT_MS = 5_000;
 
 export interface DesktopBackendProcessOptions {
   readonly webAssetsDir?: string;
@@ -30,6 +32,7 @@ export interface DesktopBackendProcessHandle {
   readonly origin: string;
   readonly port: number;
   readonly shutdownTelemetry: () => Promise<void>;
+  readonly killChildProcessesSync: () => void;
   readonly close: () => Promise<void>;
 }
 
@@ -93,6 +96,50 @@ function backendExecutable(): { command: string; args: string[]; cwd: string } {
   };
 }
 
+function descendantPidsOf(rootPid: number): number[] {
+  try {
+    const result = spawnSync('/bin/ps', ['-axo', 'pid=,ppid=,stat=,rss=,ucomm='], {
+      encoding: 'utf8',
+      timeout: TASKKILL_TIMEOUT_MS,
+      windowsHide: true,
+    });
+    const output = typeof result.stdout === 'string' ? result.stdout : '';
+    return descendantsOf(parseUnixProcessMemory(output), rootPid).map((entry) => entry.pid);
+  } catch {
+    return [];
+  }
+}
+
+function killProcessTreeSync(pid: number): boolean {
+  if (pid <= 0) return false;
+  if (process.platform === 'win32') {
+    try {
+      const result = spawnSync('taskkill', ['/T', '/F', '/PID', String(pid)], {
+        stdio: 'ignore',
+        windowsHide: true,
+        timeout: TASKKILL_TIMEOUT_MS,
+      });
+      return result.status === 0;
+    } catch {
+      return false;
+    }
+  }
+  for (const descendant of descendantPidsOf(pid).toReversed()) {
+    try {
+      process.kill(descendant, 'SIGKILL');
+    } catch (error) {
+      log.warn(`[kimi-desktop-backend] SIGKILL of descendant ${descendant} failed: ${String(error)}`);
+    }
+  }
+  try {
+    process.kill(pid, 'SIGKILL');
+    return true;
+  } catch (error) {
+    log.warn(`[kimi-desktop-backend] SIGKILL failed: ${String(error)}`);
+    return false;
+  }
+}
+
 export async function startDesktopBackendProcess(
   options: DesktopBackendProcessOptions = {},
 ): Promise<DesktopBackendProcessHandle> {
@@ -130,7 +177,6 @@ export async function startDesktopBackendProcess(
     windowsHide: true,
   });
 
-  let closed = false;
   let exited = false;
   const exitPromise = new Promise<void>((resolve) => {
     child.once('exit', () => {
@@ -149,8 +195,23 @@ export async function startDesktopBackendProcess(
       });
     });
 
+  const killChildProcessesSync = (): void => {
+    if (exited || child.pid === undefined) return;
+    if (killProcessTreeSync(child.pid)) return;
+    try {
+      child.kill('SIGKILL');
+    } catch (error) {
+      log.warn(`[kimi-desktop-backend] SIGKILL failed: ${String(error)}`);
+    }
+  };
+
   const stopChild = async (): Promise<void> => {
     if (exited || child.pid === undefined) return;
+    if (process.platform === 'win32') {
+      killChildProcessesSync();
+      await waitOrTimeout(EXIT_TIMEOUT_MS);
+      return;
+    }
     try {
       child.kill('SIGTERM');
     } catch (error) {
@@ -158,11 +219,7 @@ export async function startDesktopBackendProcess(
     }
     await waitOrTimeout(EXIT_TIMEOUT_MS);
     if (exited) return;
-    try {
-      child.kill('SIGKILL');
-    } catch (error) {
-      log.warn(`[kimi-desktop-backend] SIGKILL failed: ${String(error)}`);
-    }
+    killChildProcessesSync();
     await waitOrTimeout(EXIT_TIMEOUT_MS);
   };
 
@@ -226,19 +283,12 @@ export async function startDesktopBackendProcess(
     child.once('error', onError);
   });
 
-  const close = async (): Promise<void> => {
-    if (closed) return;
-    closed = true;
-    if (!exited) {
-      child.kill('SIGTERM');
-      await waitOrTimeout(EXIT_TIMEOUT_MS);
-      if (!exited) {
-        child.kill('SIGKILL');
-        await exitPromise;
-      }
-    }
+  let closePromise: Promise<void> | undefined;
+  const closeImpl = async (): Promise<void> => {
+    await stopChild();
     setDesktopTrackImpl(null);
   };
+  const close = (): Promise<void> => (closePromise ??= closeImpl());
 
   if (ready.telemetry !== undefined) {
     const target = `${ready.telemetry.url}/track`;
@@ -258,6 +308,7 @@ export async function startDesktopBackendProcess(
     origin: ready.origin,
     port: ready.port,
     shutdownTelemetry: close,
+    killChildProcessesSync,
     close,
   };
 }

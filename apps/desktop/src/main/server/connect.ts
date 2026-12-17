@@ -22,6 +22,7 @@ import { IPC } from '../ipc/ipc-channels';
 import type { StartupConnectResultEvent } from '../diagnostics/telemetry-events';
 
 let serverHandle: DesktopServerHandle | null = null;
+let closingServerHandle: DesktopServerHandle | null = null;
 let serverInitialization: Promise<DesktopServerHandle | null> | null = null;
 let serverCloseRequested = false;
 let serverClosePromise: Promise<void> | null = null;
@@ -99,8 +100,13 @@ export function closeServerHandle(): Promise<void> {
     } catch {}
     const handle = serverHandle;
     serverHandle = null;
+    closingServerHandle = handle;
     await handle?.close();
   })());
+}
+
+export function killServerChildProcessesSync(): void {
+  (serverHandle ?? closingServerHandle)?.killChildProcessesSync();
 }
 
 export function shutdownServerTelemetry(): Promise<void> | null {

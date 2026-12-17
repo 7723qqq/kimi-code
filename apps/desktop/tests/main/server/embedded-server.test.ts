@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   startBrowserHostBridge: vi.fn(),
@@ -37,7 +37,18 @@ vi.mock('../../../src/main/server/feedback-proxy', () => ({
 
 import { startDesktopServer } from '../../../src/main/server/embedded-server';
 
+let exitListenersBefore: NodeJS.ExitListener[] = [];
+
+function addedExitListeners(): NodeJS.ExitListener[] {
+  return process.listeners('exit').filter((listener) => !exitListenersBefore.includes(listener));
+}
+
+afterEach(() => {
+  for (const listener of addedExitListeners()) process.off('exit', listener);
+});
+
 beforeEach(() => {
+  exitListenersBefore = process.listeners('exit');
   vi.clearAllMocks();
   mocks.createDesktopFeedbackProxyResolver.mockReturnValue(undefined);
   mocks.startBrowserHostBridge.mockResolvedValue({
@@ -53,6 +64,7 @@ describe('startDesktopServer', () => {
       origin: 'http://127.0.0.1:54321',
       port: 54321,
       shutdownTelemetry: vi.fn(async () => undefined),
+      killChildProcessesSync: vi.fn<() => void>(),
       close,
     });
     mocks.startDesktopSystemMetrics.mockImplementationOnce(() => {
@@ -77,6 +89,7 @@ describe('startDesktopServer', () => {
       origin: 'http://127.0.0.1:54321',
       port: 54321,
       shutdownTelemetry: vi.fn<() => Promise<void>>(() => Promise.resolve()),
+      killChildProcessesSync: vi.fn<() => void>(),
       close,
     });
 
@@ -97,6 +110,7 @@ describe('startDesktopServer', () => {
       origin: 'http://127.0.0.1:54321',
       port: 54321,
       shutdownTelemetry: vi.fn<() => Promise<void>>(() => Promise.resolve()),
+      killChildProcessesSync: vi.fn<() => void>(),
       close,
     });
 
@@ -107,5 +121,66 @@ describe('startDesktopServer', () => {
     } finally {
       await handle.close();
     }
+  });
+
+  it('kills the tracked child processes on process exit while the server is open', async () => {
+    const killChildProcessesSync = vi.fn<() => void>();
+    mocks.startDesktopBackendProcess.mockResolvedValue({
+      origin: 'http://127.0.0.1:54321',
+      port: 54321,
+      shutdownTelemetry: vi.fn<() => Promise<void>>(() => Promise.resolve()),
+      killChildProcessesSync,
+      close: vi.fn<() => Promise<void>>(() => Promise.resolve()),
+    });
+
+    const handle = await startDesktopServer({});
+    const [onExit] = addedExitListeners();
+    expect(addedExitListeners()).toHaveLength(1);
+    expect(killChildProcessesSync).not.toHaveBeenCalled();
+
+    onExit?.(0);
+    expect(killChildProcessesSync).toHaveBeenCalledOnce();
+    handle.killChildProcessesSync();
+    expect(killChildProcessesSync).toHaveBeenCalledTimes(2);
+  });
+
+  it('sweeps the tracked child processes and drops the exit hook once close settles, even when the server close fails', async () => {
+    const killChildProcessesSync = vi.fn<() => void>();
+    const close = vi.fn<() => Promise<void>>().mockRejectedValue(new Error('close failure'));
+    mocks.startDesktopBackendProcess.mockResolvedValue({
+      origin: 'http://127.0.0.1:54321',
+      port: 54321,
+      shutdownTelemetry: vi.fn<() => Promise<void>>(() => Promise.resolve()),
+      killChildProcessesSync,
+      close,
+    });
+
+    const handle = await startDesktopServer({});
+    await expect(handle.close()).rejects.toThrow('close failure');
+
+    expect(killChildProcessesSync).toHaveBeenCalledOnce();
+    expect(killChildProcessesSync.mock.invocationCallOrder[0]).toBeGreaterThan(close.mock.invocationCallOrder[0]!);
+    expect(addedExitListeners()).toHaveLength(0);
+  });
+
+  it('keeps the exit hook while the server close is still running', async () => {
+    const killChildProcessesSync = vi.fn<() => void>();
+    const close = vi.fn<() => Promise<void>>(() => new Promise<void>(() => {}));
+    mocks.startDesktopBackendProcess.mockResolvedValue({
+      origin: 'http://127.0.0.1:54321',
+      port: 54321,
+      shutdownTelemetry: vi.fn<() => Promise<void>>(() => Promise.resolve()),
+      killChildProcessesSync,
+      close,
+    });
+
+    const handle = await startDesktopServer({});
+    void handle.close();
+    await vi.waitFor(() => {
+      expect(close).toHaveBeenCalledOnce();
+    });
+
+    expect(killChildProcessesSync).not.toHaveBeenCalled();
+    expect(addedExitListeners()).toHaveLength(1);
   });
 });

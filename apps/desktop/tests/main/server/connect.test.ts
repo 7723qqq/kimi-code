@@ -119,6 +119,7 @@ function fakeHandle(origin = 'http://127.0.0.1:54321'): DesktopServerHandle {
     origin,
     port: Number(origin.split(':').at(-1)),
     shutdownTelemetry: vi.fn().mockResolvedValue(undefined),
+    killChildProcessesSync: vi.fn<() => void>(),
     close: vi.fn().mockResolvedValue(undefined),
   };
 }
@@ -370,6 +371,24 @@ describe('connect', () => {
 
     expect(handle.close).toHaveBeenCalledOnce();
     expect(win.loadURL).not.toHaveBeenCalled();
+  });
+
+  it('kills the child processes of a server whose close is still running', async () => {
+    const { closeServerHandle, connect, killServerChildProcessesSync } = await importConnect();
+    const handle = fakeHandle();
+    vi.mocked(handle.close).mockReturnValue(new Promise<void>(() => {}));
+    mocks.startDesktopServer.mockResolvedValue(handle);
+    await connect(fakeWindow() as unknown as MainWindow);
+
+    killServerChildProcessesSync();
+    expect(handle.killChildProcessesSync).toHaveBeenCalledOnce();
+
+    void closeServerHandle();
+    await vi.waitFor(() => {
+      expect(handle.close).toHaveBeenCalledOnce();
+    });
+    killServerChildProcessesSync();
+    expect(handle.killChildProcessesSync).toHaveBeenCalledTimes(2);
   });
 
   it('does not start an embedded server when quit begins during the shell probe', async () => {
