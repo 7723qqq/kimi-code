@@ -8,7 +8,7 @@ import { markQuitStarted, startLaunchTracking } from './launch-state';
 import { installUncaughtErrorNotice } from './uncaught-error-notice';
 import { IPC } from '../ipc/ipc-channels';
 import { registerRendererProtocol } from './protocol';
-import { connect, rendererDistRoot, closeServerHandle, killServerChildProcessesSync, shutdownServerTelemetry } from '../server/connect';
+import { connect, rendererDistRoot, closeServerHandle, stopServerChildProcesses, shutdownServerTelemetry } from '../server/connect';
 import { prepareSessionContinue } from '../server/session-continue';
 import { screenLocale, type ScreenAction } from './screens';
 import { getColorScheme } from './ui-state';
@@ -56,7 +56,7 @@ async function closeServerBeforeQuit(): Promise<void> {
   clearTimeout(timer);
   if (closed) return;
   log.warn(`[kimi-desktop] embedded server still closing after ${SERVER_CLOSE_WAIT_MS} ms; killing its child processes`);
-  killServerChildProcessesSync();
+  await stopServerChildProcesses();
 }
 
 function forwardLaunchArgs(argv: readonly string[]): void {

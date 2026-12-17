@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { basename } from 'node:path';
 
-import { IImageLimitsService } from '@moonshot-ai/agent-core-v2';
+import { IEnvironmentService, IImageLimitsService, ISessionManager } from '@moonshot-ai/agent-core-v2';
 import { startServer, type RunningServer, type ServerHostIdentity } from '@moonshot-ai/kap-server';
 import { createDesktopAuthTokenService } from './auth';
 import { installGlobalProxyDispatcher, resolveKimiHome, type PluginNodeRunner } from '@moonshot-ai/kimi-code-sdk';
@@ -46,6 +46,8 @@ export interface DesktopBackend {
   readonly telemetry?: { readonly url: string; readonly token: string };
   readonly browserTestEndpoint?: { readonly url: string };
   close(): Promise<void>;
+  killChildProcessesSync(): void;
+  stopEngine(): Promise<void>;
 }
 
 function tokenService(token: string): DesktopBackendAuth {
@@ -166,12 +168,40 @@ export async function startDesktopBackend(options: DesktopBackendOptions = {}): 
     await close().catch(() => {});
     throw error;
   }
+  const handle = server;
+  const environments = handle.core.accessor.get(IEnvironmentService);
+  const killChildProcessesSync = (): void => {
+    handle.core.dispose();
+    environments.killTrackedProcessesSync();
+  };
+  const stopEngine = async (): Promise<void> => {
+    const failures: unknown[] = [];
+    try {
+      const sessionManager = handle.core.accessor.get(ISessionManager);
+      const results = await Promise.allSettled(
+        sessionManager.list().map((session) => sessionManager.close(session.id)),
+      );
+      for (const result of results) {
+        if (result.status === 'rejected') failures.push(result.reason);
+      }
+    } finally {
+      killChildProcessesSync();
+    }
+    if (failures.length > 0) {
+      throw new AggregateError(
+        failures,
+        'Desktop engine stop failed to close sessions',
+      );
+    }
+  };
   return {
-    origin: `http://${server.host}:${server.port}`,
-    port: server.port,
+    origin: `http://${handle.host}:${handle.port}`,
+    port: handle.port,
     token: auth.getToken(),
     ...(inbox === undefined ? {} : { telemetry: { url: inbox.url, token: inbox.token } }),
     ...(browserTestEndpoint === undefined ? {} : { browserTestEndpoint: { url: browserTestEndpoint.url } }),
     close,
+    killChildProcessesSync,
+    stopEngine,
   };
 }

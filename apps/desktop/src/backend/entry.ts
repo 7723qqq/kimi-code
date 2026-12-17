@@ -80,16 +80,56 @@ if (process.argv[2] === KIMI_NODE_FALLBACK_SUBCOMMAND) {
   process.stdout.write(`${JSON.stringify({ type: 'ready', origin: backend.origin, port: backend.port, ...(backend.telemetry === undefined ? {} : { telemetry: backend.telemetry }), ...(backend.browserTestEndpoint === undefined ? {} : { browserTestEndpoint: backend.browserTestEndpoint }) })}\n`);
 
   let closing = false;
-  async function shutdown(code: number): Promise<void> {
-    if (closing) return;
+  let stopEnginePromise: Promise<void> | undefined;
+  const stopEngineSafely = async (): Promise<void> => {
+    stopEnginePromise ??= backend.stopEngine();
+    try {
+      await stopEnginePromise;
+    } catch (error) {
+      process.stderr.write(`[kimi-desktop-backend] engine stop failed: ${String(error)}\n`);
+    }
+  };
+  async function shutdown(code: number, disposeEngine = false): Promise<void> {
+    if (closing) {
+      if (disposeEngine) await stopEngineSafely();
+      return;
+    }
     closing = true;
     try {
+      if (disposeEngine) await stopEngineSafely();
       await backend.close();
       browserHost?.close();
     } finally {
       process.exit(code);
     }
   }
+
+  const handleControlLine = (line: string): void => {
+    let message: unknown;
+    try {
+      message = JSON.parse(line);
+    } catch {
+      return;
+    }
+    if (
+      typeof message === 'object' && message !== null
+      && (message as Record<string, unknown>)['type'] === 'engine.stop'
+    ) {
+      void shutdown(0, true);
+    }
+  };
+  process.stdin.setEncoding('utf8');
+  let controlBuffer = '';
+  process.stdin.on('data', (chunk: string | Buffer) => {
+    controlBuffer += String(chunk);
+    let newline = controlBuffer.indexOf('\n');
+    while (newline !== -1) {
+      const line = controlBuffer.slice(0, newline).trim();
+      controlBuffer = controlBuffer.slice(newline + 1);
+      if (line !== '') handleControlLine(line);
+      newline = controlBuffer.indexOf('\n');
+    }
+  });
 
   for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     process.on(signal, () => void shutdown(0));

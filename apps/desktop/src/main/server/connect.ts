@@ -112,6 +112,16 @@ export function killServerChildProcessesSync(): void {
   (serverHandle ?? closingServerHandle)?.killChildProcessesSync();
 }
 
+export function stopServerChildProcesses(): Promise<void> {
+  const handle = serverHandle ?? closingServerHandle;
+  if (handle === null) return Promise.resolve();
+  if (handle.stopChildProcesses === undefined) {
+    handle.killChildProcessesSync();
+    return Promise.resolve();
+  }
+  return handle.stopChildProcesses();
+}
+
 export function shutdownServerTelemetry(): Promise<void> | null {
   if (serverHandle !== null) return serverHandle.shutdownTelemetry();
   const initialization = serverInitialization;
