@@ -435,7 +435,6 @@ packages/node-sdk/src/lite.ts agent/media/image-format-policy
 packages/node-sdk/src/lite.ts agent/media/image-originals
 packages/node-sdk/src/lite.ts agent/media/mediaRef
 packages/node-sdk/src/lite.ts agent/tools/os/powershell/powershell
-packages/node-sdk/src/lite.ts app/bootstrap/bootstrap
 packages/node-sdk/src/lite.ts app/plugin/availability
 packages/node-sdk/src/lite.ts app/plugin/marketplace
 packages/node-sdk/src/lite.ts app/plugin/nodeFallback
