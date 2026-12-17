@@ -64,6 +64,7 @@ export {
   PLUGIN_MARKETPLACE_CLIENTS,
   PLUGIN_MARKETPLACE_TIERS,
   readPluginMarketplace,
+  withBuiltInEntries,
   withLatestVersions,
 } from '@moonshot-ai/agent-core-v2/app/plugin/marketplace';
 export { PluginAvailabilityStore } from '@moonshot-ai/agent-core-v2/app/plugin/availability';

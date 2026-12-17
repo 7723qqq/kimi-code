@@ -1,5 +1,4 @@
-import type { ClientKind, HostUiCapability } from '@moonshot-ai/kimi-code-sdk';
-import { ErrorCodes } from '@moonshot-ai/kimi-code-sdk/errors-codes';
+import { ErrorCodes, type ClientKind, type HostUiCapability } from '@moonshot-ai/kimi-code-sdk/lite';
 
 export const PRODUCT_NAME = 'Kimi Code';
 export const CLI_COMMAND_NAME = 'kimi';
@@ -88,10 +87,14 @@ export const FEEDBACK_VERSION_PREFIX = 'kimi-code-';
 // Telemetry event name; keep stable for dashboard queries.
 export const FEEDBACK_TELEMETRY_EVENT = 'feedback_submitted';
 
-// The marketplace env override name lives in the shared agent-core-v2 plugin
-// domain (kap-server consumes it from there). Deep-path import: this module is
-// evaluated on every CLI invocation, so it must not pull in the engine root.
-export { KIMI_CODE_PLUGIN_MARKETPLACE_URL_ENV } from '@moonshot-ai/agent-core-v2/app/plugin/marketplace';
+// The marketplace env override name lives in the shared plugin domain
+// (kap-server consumes it from there). Imported through the SDK lite entry:
+// this module is evaluated on every CLI invocation, so it must not pull in the
+// engine root.
+export {
+  isTrustedPluginMarketplaceUrl as isTrustedKimiCodePluginMarketplace,
+  KIMI_CODE_PLUGIN_MARKETPLACE_URL_ENV,
+} from '@moonshot-ai/kimi-code-sdk/lite';
 // Bound on each background "latest release" lookup when the TUI fills in
 // marketplace versions. Without it a stalled connection to github.com hangs
 // the version phase for undici's default header timeout (300s).

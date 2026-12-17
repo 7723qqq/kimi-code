@@ -14,11 +14,9 @@
 #     are reported, not baselined, because redirecting them is mechanical.
 #
 # Two baseline shapes are deliberate, not rot. Re-check both before removing:
-#   * a module evaluated on every CLI invocation (apps/kimi-code/src/constant/,
-#     startup utils) imports the narrow module so the root entry's module
-#     graph stays out of CLI startup — constant/app.ts and
-#     utils/plugin-marketplace.ts are there for this reason (see efa3556);
-#     node-sdk/src/runtime.ts is the same shape: it is the SDK's published
+#   * a module evaluated on every CLI invocation imports the narrow module so
+#     the root entry's module graph stays out of CLI startup;
+#     node-sdk/src/runtime.ts is that shape: it is the SDK's published
 #     entry-light surface (@moonshot-ai/kimi-code-sdk/runtime) consumed by the
 #     CLI's statically-evaluated entry layer, and routing it through the
 #     engine root would pull the whole engine into `--version`;
@@ -67,8 +65,6 @@ apps/kimi-code/src/cli/v2/validate-config.ts app/config/allSections
 apps/kimi-code/src/cli/v2/validate-config.ts app/config/deprecations
 apps/kimi-code/src/cli/v2/validate-config.ts app/config/configService
 apps/kimi-code/src/cli/v2/validate-config.ts app/config/toml
-apps/kimi-code/src/constant/app.ts app/plugin/marketplace
-apps/kimi-code/src/utils/plugin-marketplace.ts app/plugin/marketplace
 apps/kimi-code/src/utils/process/fd-detect.ts os/backends/host/tools/fdLocator
 apps/kimi-code/test/cli/doctor.test.ts features/featureRegistry
 apps/kimi-code/test/cli/v2-run-print.test.ts app/mcpConfig/configLoader

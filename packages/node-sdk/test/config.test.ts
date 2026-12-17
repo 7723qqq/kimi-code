@@ -187,21 +187,21 @@ max_context_size = 1000000
     expect(config.models?.['bedrock/kimi']?.protocol).toBe('openai');
   });
 
-  it('migrates a flat [experimental] section into both profile buckets', () => {
-    const config = parseConfigString('[experimental]\nnotify_user = true\n');
+  it('normalizes flat [experimental] keys into profile buckets, keeping CLI-only keys out of desktop', () => {
+    const config = parseConfigString('[experimental]\nnotify_user = true\nwait_for = true\n');
     expect(config.experimental).toEqual({
-      cli: { notify_user: true },
-      desktop: { notify_user: true },
+      cli: { notify_user: true, wait_for: true },
+      desktop: { wait_for: true },
     });
   });
 
   it('lets an explicit [experimental.desktop] bucket win over the flat key', () => {
     const config = parseConfigString(
-      '[experimental]\nnotify_user = true\n\n[experimental.desktop]\nnotify_user = false\n',
+      '[experimental]\nwait_for = true\n\n[experimental.desktop]\nwait_for = false\n',
     );
     expect(config.experimental).toEqual({
-      cli: { notify_user: true },
-      desktop: { notify_user: false },
+      cli: { wait_for: true },
+      desktop: { wait_for: false },
     });
   });
 
