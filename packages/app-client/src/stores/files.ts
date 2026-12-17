@@ -1,9 +1,9 @@
 
 import { ref, watch } from 'vue';
 import { defineStore } from 'pinia';
-import { isDaemonApiError } from '@moonshot-ai/app-core/api';
+import { isDaemonApiError, isFileTooLargeError } from '@moonshot-ai/app-core/api';
 import type { AppSession, FsEntry, KimiWebApi, ReadRequestOptions } from '@moonshot-ai/app-core/api';
-import { isAbsoluteLocalPath, logWarn, pathRelativeTo, resolveLocalPath, workspaceRootKey } from '@moonshot-ai/app-core/lib';
+import { expandWorkspacePathTilde, fileUrlPath, isAbsoluteLocalPath, logWarn, pathRelativeTo, resolveLocalPath, workspaceRootKey } from '@moonshot-ai/app-core/lib';
 import { parseDiff, type DiffViewLine } from '@moonshot-ai/app-core/client';
 import { buildFullDiffTexts, type DiffFullTexts } from '@moonshot-ai/app-core/client';
 import type { FilePreviewRequest } from '@moonshot-ai/app-core/client';
@@ -18,7 +18,51 @@ import { clientPinia } from './pinia';
 const FS_PATH_NOT_FOUND_CODE = 40409;
 const FS_TOO_LARGE_CODE = 41302;
 const IMAGE_READ_MAX_BYTES = 10_485_760;
+const IMAGE_STREAM_MAX_BYTES = 50 * 1024 * 1024;
+const IMAGE_BLOB_CACHE_MAX_ENTRIES = 8;
+const IMAGE_BLOB_CACHE_MAX_BYTES = 64 * 1024 * 1024;
 const WORKSPACE_READ_MAX_BYTES = 10_485_760;
+
+const imageBlobCache = new Map<string, { url: string; bytes: number }>();
+let imageBlobCacheBytes = 0;
+
+function sessionHostId(session: AppSession | undefined): string | undefined {
+  const wsStore = workspacesStore();
+  if (session?.hostId !== undefined) return session.hostId;
+  const wsId = session === undefined ? wsStore.activeWorkspaceId : wsStore.workspaceIdForSession(session);
+  return wsId ? wsStore.mergedWorkspaces.find((w) => w.id === wsId)?.hostId : undefined;
+}
+
+function isImageTooLargeError(err: unknown): boolean {
+  return isFileTooLargeError(err) || (isDaemonApiError(err) && err.code === FS_TOO_LARGE_CODE);
+}
+
+async function streamImageBlob(key: string, load: () => Promise<Blob>): Promise<string | null> {
+  const cached = imageBlobCache.get(key);
+  if (cached !== undefined) {
+    imageBlobCache.delete(key);
+    imageBlobCache.set(key, cached);
+    return cached.url;
+  }
+  if (typeof URL.createObjectURL !== 'function') return null;
+  try {
+    const blob = await load();
+    if (blob.size > IMAGE_STREAM_MAX_BYTES) return null;
+    const url = URL.createObjectURL(blob);
+    imageBlobCache.set(key, { url, bytes: blob.size });
+    imageBlobCacheBytes += blob.size;
+    while (imageBlobCache.size > IMAGE_BLOB_CACHE_MAX_ENTRIES || (imageBlobCacheBytes > IMAGE_BLOB_CACHE_MAX_BYTES && imageBlobCache.size > 1)) {
+      const oldest = imageBlobCache.entries().next().value;
+      if (oldest === undefined) break;
+      imageBlobCache.delete(oldest[0]);
+      imageBlobCacheBytes -= oldest[1].bytes;
+      URL.revokeObjectURL(oldest[1].url);
+    }
+    return url;
+  } catch {
+    return null;
+  }
+}
 
 export interface FilesHooks {
   pushOperationFailure: (
@@ -477,37 +521,54 @@ export const useFilesStore = defineStore('kimi.files', () => {
     }
   }
 
-  async function resolveImageUrl(src: string): Promise<string> {
-    if (/^(https?:|data:|blob:)/i.test(src)) return src;
+  async function resolveLocalImage(candidate: string): Promise<string | null> {
     const sid = sessionsStore().activeSessionId;
-    if (!sid) return src;
-
-    let path = src;
-    if (isAbsoluteLocalPath(path)) {
-      const cwd = sessionsStore().sessions.find((s) => s.id === sid)?.cwd;
-      const relative = cwd ? pathRelativeTo(path, cwd) : null;
-      if (relative) {
-        path = relative;
-      } else {
-        try {
-          const result = await readHostFileContent(path);
-          if (!result.isBinary || result.encoding !== 'base64') return src;
-          return `data:${result.mime};base64,${result.content}`;
-        } catch {
-          return src;
-        }
-      }
+    if (!sid) return null;
+    const session = sessionsStore().sessions.find((s) => s.id === sid);
+    const hostId = sessionHostId(session);
+    const deviceApi = getDeviceApi(hostId);
+    let path = /^file:/i.test(candidate) ? fileUrlPath(candidate) : candidate;
+    if (path === null) return null;
+    if (path === '~' || path.startsWith('~/')) {
+      const { home } = await deviceApi.getFsHome();
+      if (!home) return null;
+      path = expandWorkspacePathTilde(path, home);
     }
 
+    const relative = isAbsoluteLocalPath(path) && session?.cwd ? pathRelativeTo(path, session.cwd) : null;
+    if (isAbsoluteLocalPath(path) && relative === null) {
+      try {
+        const result = await deviceApi.readHostFileContent(path);
+        if (!result.isBinary || result.encoding !== 'base64') return null;
+        return `data:${result.mime};base64,${result.content}`;
+      } catch (error) {
+        if (!isImageTooLargeError(error)) return null;
+      }
+      return streamImageBlob(`${hostId ?? ''}\0${path}`, () => deviceApi.downloadHostFile(path, { maxBytes: IMAGE_STREAM_MAX_BYTES }));
+    }
+
+    const sessionPath = relative ?? path;
+    const api = getKimiWebApi();
     try {
-      const api = getKimiWebApi();
       const result = await api.readFile(sid, {
-        path,
+        path: sessionPath,
         length: IMAGE_READ_MAX_BYTES,
         allowExternalSymlinks: true,
       });
-      if (!result.isBinary || result.encoding !== 'base64' || result.truncated) return src;
-      return `data:${result.mime};base64,${result.content}`;
+      if (!result.isBinary || result.encoding !== 'base64') return null;
+      if (!result.truncated) return `data:${result.mime};base64,${result.content}`;
+    } catch (error) {
+      if (!isImageTooLargeError(error)) return null;
+    }
+    return streamImageBlob(`${sid}\0${sessionPath}`, () =>
+      api.downloadSessionFile(sid, sessionPath, { allowExternalSymlinks: true, maxBytes: IMAGE_STREAM_MAX_BYTES }),
+    );
+  }
+
+  async function resolveImageUrl(src: string): Promise<string> {
+    if (/^(https?:|data:|blob:)/i.test(src)) return src;
+    try {
+      return (await resolveLocalImage(src)) ?? src;
     } catch {
       return src;
     }

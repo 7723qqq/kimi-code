@@ -5389,7 +5389,7 @@
     "packages/app-markdown/src/lib/codeScrollbars.ts": 3,
     "packages/app-markdown/src/lib/filePathLinks.ts": 1,
     "packages/app-markdown/src/lib/historyImages.ts": 1,
-    "packages/app-markdown/src/lib/imageSources.ts": 4,
+    "packages/app-markdown/src/lib/imageSources.ts": 3,
     "packages/app-markdown/src/lib/inlineMath.ts": 9,
     "packages/app-markdown/src/lib/linkTooltip.ts": 3,
     "packages/app-markdown/src/lib/linkUrl.ts": 2,
