@@ -6,16 +6,8 @@
     "pedantic": "warn",
     "perf": "warn"
   },
-  "plugins": [
-    "typescript",
-    "import",
-    "unicorn",
-    "promise",
-    "node"
-  ],
-  "jsPlugins": [
-    "./scripts/no-crypto-random-uuid-lint-plugin.mjs"
-  ],
+  "plugins": ["typescript", "import", "unicorn", "promise", "node"],
+  "jsPlugins": ["./scripts/no-crypto-random-uuid-lint-plugin.mjs"],
   "rules": {
     "kimi/no-crypto-random-uuid": "error",
     "eslint/no-useless-return": "off",
@@ -101,10 +93,10 @@
     "typescript/no-duplicate-type-constituents": "off",
     "import/max-dependencies": "off",
     // Rules that already have findings are frozen: they are off here and turned
-    // back on as warnings in .oxlintrc.ratchet.json, where
+    // back on as errors in .oxlintrc.ratchet.json, where
     // scripts/checks/ratchet.mjs holds every file to its recorded count. Lint
-    // runs oxlint once with the ratchet config, so every other rule — the ones
-    // with no finding today — fails the build on its first occurrence.
+    // runs `oxlint --type-aware --deny-warnings`, so every other rule — the
+    // ones with no finding today — fails the build on its first occurrence.
     "eslint/no-extend-native": "off",
     "eslint/no-fallthrough": "off",
     "eslint/no-inner-declarations": "off",
@@ -174,15 +166,18 @@
   },
   "overrides": [
     {
-      "files": [
-        "**/examples/**/*.ts",
-        "**/examples/**/*.tsx"
-      ],
+      "files": ["**/examples/**/*.ts", "**/examples/**/*.tsx"],
       "rules": {
         "eslint/no-console": "off"
       }
     },
     {
+      // The worker closures: these modules (and everything
+      // packages/kap-server/src/search/worker/ pulls in) are loaded by a bare
+      // node:worker_threads Worker under Node's native type stripping with
+      // `execArgv: ['--experimental-transform-types']`, which requires
+      // explicit `.ts` import specifiers (the strip loader does not remap
+      // `.js` -> `.ts`). Keep the exception scoped to exactly those closures.
       "files": [
         "packages/kap-server/src/search/worker/**/*.ts",
         "packages/kap-server/src/search/indexCore.ts",
@@ -193,9 +188,7 @@
       }
     },
     {
-      "files": [
-        "packages/agent-core-v2/src/app/workflow/**/*.ts"
-      ],
+      "files": ["packages/agent-core-v2/src/app/workflow/**/*.ts"],
       "rules": {
         // `?raw` imports of the builtin .js workflow scripts: oxlint resolves
         // the specifier as a module and reports `default`/`extensions` errors
@@ -219,23 +212,6 @@
     },
     {
       "files": [
-        "packages/kosong/src/providers/**/*.ts"
-      ],
-
-      "rules": {
-        "typescript/no-unsafe-argument": "off",
-        "typescript/no-unsafe-assignment": "off",
-        "typescript/no-unsafe-call": "off",
-        "typescript/no-unsafe-member-access": "off",
-        "typescript/no-unsafe-return": "off",
-        // Provider-layer degradation diagnostics (media placeholders, native
-        // fast-path fallbacks) intentionally warn via console: the package is
-        // the lowest wire layer and has no logger dependency to route through.
-        "eslint/no-console": "off"
-      }
-    },
-    {
-      "files": [
         "**/*.test.ts",
         "**/*.test.tsx",
         "**/*.test.mjs",
@@ -244,9 +220,7 @@
         "**/test/**/*.ts",
         "**/test/**/*.tsx"
       ],
-      "plugins": [
-        "jest"
-      ],
+      "plugins": ["jest"],
       "rules": {
         "typescript/no-explicit-any": "off",
         "typescript/no-unsafe-assignment": "off",
@@ -319,9 +293,7 @@
         "scripts/desktop-artifact-prefix.test.mjs",
         "scripts/canary-linux.test.mjs"
       ],
-      "plugins": [
-        "jest"
-      ],
+      "plugins": ["jest"],
       "rules": {
         "eslint/accessor-pairs": "off",
         "eslint/eqeqeq": "off",

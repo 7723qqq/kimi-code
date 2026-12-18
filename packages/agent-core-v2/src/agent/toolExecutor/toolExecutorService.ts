@@ -16,9 +16,10 @@ import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentToolRegistryService, type ToolRegistryChange } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
 import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
-import { isConcurrencySafe, type ExecutableTool, type ToolSource, type ToolResult } from '#/tool/toolContract';
+import { isConcurrencySafe, type ExecutableTool, type ToolSource } from '#/tool/toolContract';
 import type { ToolCall, ContentPart } from '@moonshot-ai/core/llm/message';
 import type { ToolResult as CoreToolResult, ToolReturn } from '@moonshot-ai/core/tool/types';
+import type { ToolResult } from '#/tool/toolContract';
 import { BeforeToolExecuteEmitter } from './beforeToolExecuteEvent';
 import {
   legacyDidExecuteContext,
@@ -33,7 +34,6 @@ import type {
   WillExecuteToolEvent,
 } from './toolHooks';
 import { createToolExecutorHookRegistry } from '@moonshot-ai/core/hook/tool-executor/registry';
-import { createControlledPromise } from '@antfu/utils';
 import {
   LegacyExecutableToolAdapter,
   legacyToolDurationMs,
@@ -57,7 +57,7 @@ import {
   type UnavailableToolDescriber,
 } from './toolExecutor';
 import { ToolCallStarted, ToolProgress, ToolUpdated, ToolResultEvent } from './toolExecutorEvents';
-import { ToolScheduler } from './toolScheduler';
+import { createControlledPromise, ToolScheduler, type ControlledPromise } from './toolScheduler';
 
 export const toolExecutorToolCallDupTypesKey = defineState<Map<string, ToolCallDupType>>(
   'toolExecutor.toolCallDupTypes',
@@ -76,7 +76,7 @@ interface AdapterEntry {
 interface LeaseTicket {
   readonly taskId: string;
   readonly batch: SchedulerBatch;
-  readonly leased: ReturnType<typeof createControlledPromise<() => void>>;
+  readonly leased: ControlledPromise<() => void>;
   concurrencySafe: boolean;
   signal?: AbortSignal;
   abortListener?: () => void;
@@ -206,9 +206,7 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
         if (context.signal.aborted) {
           this.settleTicket(context.taskId, context.signal.reason);
         } else {
-          ticket.abortListener = () => {
-            this.settleTicket(context.taskId, context.signal.reason);
-          };
+          ticket.abortListener = () => this.settleTicket(context.taskId, context.signal.reason);
           context.signal.addEventListener('abort', ticket.abortListener, { once: true });
           this.drainBatch(ticket.batch);
         }
@@ -527,22 +525,18 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
   private drainBatch(batch: SchedulerBatch): void {
     while (batch.tickets.length > 0) {
       const ticket = batch.tickets[0];
-      if (ticket === undefined) break;
-      if (!ticket.done && !ticket.ready) return;
+      if (ticket === undefined || (!ticket.done && !ticket.ready)) return;
       batch.tickets.shift();
       if (ticket.done) continue;
       if (ticket.signal !== undefined && ticket.abortListener !== undefined) {
         ticket.signal.removeEventListener('abort', ticket.abortListener);
         ticket.abortListener = undefined;
       }
-      void (async () => {
-        try {
-          const release = await batch.scheduler.lease(ticket.concurrencySafe, ticket.signal);
-          ticket.leased.resolve(release);
-        } catch (error: unknown) {
-          ticket.leased.reject(error instanceof Error ? error : new Error(toErrorMessage(error)));
-        }
-      })();
+      void batch.scheduler.lease(ticket.concurrencySafe, ticket.signal).then(
+        (release) => ticket.leased.resolve(release),
+        (error: unknown) =>
+          ticket.leased.reject(error instanceof Error ? error : new Error(toErrorMessage(error))),
+      );
     }
   }
 
@@ -556,9 +550,10 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
     }
     if (ticket.done) return;
     ticket.done = true;
-    const error = reason instanceof Error
-      ? reason
-      : new Error(reason === undefined ? `Tool "${taskId}" ended before execution` : toErrorMessage(reason));
+    const error =
+      reason instanceof Error
+        ? reason
+        : new Error(reason === undefined ? `Tool "${taskId}" ended before execution` : toErrorMessage(reason));
     ticket.leased.reject(error);
     this.drainBatch(ticket.batch);
   }
@@ -598,8 +593,17 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
       batch.handlers += 1;
       this.batchByTask.set(handler.taskId, key);
       const leased = createControlledPromise<() => void>();
-      void leased.catch(() => null);
-      const ticket: LeaseTicket = { taskId: handler.taskId, batch, leased, concurrencySafe: false, ready: false, done: false };
+      void leased.catch((error: unknown) => {
+        void error;
+      });
+      const ticket: LeaseTicket = {
+        taskId: handler.taskId,
+        batch,
+        leased,
+        concurrencySafe: false,
+        ready: false,
+        done: false,
+      };
       batch.tickets.push(ticket);
       this.tickets.set(handler.taskId, ticket);
       void handler.wait().catch(() => this.release(handler.taskId));
@@ -802,12 +806,9 @@ function coreResultFromLegacy(
   stopTurnReason: string | undefined,
 ): CoreToolResult {
   const output = result.output;
-  const parts: ContentPart[] = typeof output === 'string'
+  const content: ContentPart[] = typeof output === 'string'
     ? [{ type: 'text', text: output }]
     : [...output];
-  const content: ContentPart[] = typeof result.note === 'string'
-    ? [...parts, { type: 'text', text: result.note }]
-    : parts;
   const text = typeof output === 'string'
     ? output
     : output

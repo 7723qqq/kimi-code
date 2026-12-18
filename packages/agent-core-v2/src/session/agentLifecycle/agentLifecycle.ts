@@ -62,6 +62,7 @@ export interface IAgentLifecycleService {
   removeById?(agentId: string): Promise<void>;
 
   handleOf(agentId: string): IAgentScopeHandle | undefined;
+  whenCreateSettled?(agentId?: string): Promise<void>;
 
   adopt(handle: IAgentScopeHandle): AgentContext;
 }

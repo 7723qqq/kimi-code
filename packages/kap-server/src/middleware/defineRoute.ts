@@ -159,6 +159,7 @@ export interface DefineRouteOptions<
   tags?: string[];
   operationId?: string;
   consumes?: string[];
+  hide?: boolean;
 }
 
 export interface RouteDefinition<
@@ -278,6 +279,9 @@ export function defineRoute<
   }
   if (options.consumes) {
     schema['consumes'] = options.consumes;
+  }
+  if (options.hide === true) {
+    schema['hide'] = true;
   }
 
   return {

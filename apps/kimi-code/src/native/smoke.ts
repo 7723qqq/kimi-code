@@ -1,12 +1,12 @@
+import { mkdtempSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
 import { t } from '#/i18n';
 
-import {
-  getEmbeddedNativeAssetManifest,
-  getNativePackageRoot,
-} from './native-assets';
+import { getEmbeddedNativeAssetManifest, getNativePackageRoot } from './native-assets';
 import { nativeAssetSmokeRequested } from './smoke-gate';
 
 const smokePackages = ['@mariozechner/clipboard', '@moonshot-ai/pi-tui'];
@@ -34,7 +34,28 @@ function smokePiTuiNativeLoad(): void {
   }
 }
 
-async function runSmoke(): Promise<void> {
+function smokeSqlite(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'kimi-sqlite-smoke-'));
+  let db: DatabaseSync | null = null;
+  try {
+    db = new DatabaseSync(join(dir, 'smoke.sqlite'));
+    db.exec('PRAGMA journal_mode = WAL; CREATE TABLE t (id TEXT PRIMARY KEY, body TEXT);');
+    db.prepare('INSERT INTO t (id, body) VALUES (?, ?)').run('row-1', 'sqlite ok');
+    const row = db.prepare('SELECT body FROM t WHERE id = ?').get('row-1') as
+      | { body?: string }
+      | undefined;
+    if (row?.body !== 'sqlite ok') {
+      throw new Error(`Unexpected SQLite smoke result: ${JSON.stringify(row)}`);
+    }
+    const versionRow = db.prepare('SELECT sqlite_version() AS v').get() as { v?: string };
+    return versionRow.v ?? 'unknown';
+  } finally {
+    db?.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function runSmoke(): void {
   const manifest = getEmbeddedNativeAssetManifest();
   if (manifest === null) throw new Error(t('tui.statusMessages.nativeManifestNotAvailable'));
   for (const packageName of smokePackages) {
@@ -43,19 +64,20 @@ async function runSmoke(): Promise<void> {
     }
   }
   smokePiTuiNativeLoad();
-  await Promise.resolve();
-  process.stdout.write(`Native asset smoke passed: ${manifest.target}\n`);
+  const sqliteVersion = smokeSqlite();
+  process.stdout.write(
+    `Native asset smoke passed: ${manifest.target}; SQLite native smoke passed: ${sqliteVersion}\n`,
+  );
 }
 
 export function runNativeAssetSmokeIfRequested(): boolean {
   if (!nativeAssetSmokeRequested()) return false;
-  void runSmoke().then(
-    () => process.exit(0),
-    (error: unknown) => {
-      const message = error instanceof Error ? error.message : String(error);
-      process.stderr.write(`Native asset smoke failed: ${message}\n`);
-      process.exit(1);
-    },
-  );
-  return true;
+  try {
+    runSmoke();
+    process.exit(0);
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : String(error);
+    process.stderr.write(`Native asset smoke failed: ${message}\n`);
+    process.exit(1);
+  }
 }

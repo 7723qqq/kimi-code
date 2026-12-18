@@ -1,18 +1,22 @@
 import { createWriteStream } from 'node:fs';
 import { copyFile, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { delimiter as pathDelimiter } from 'node:path';
+import { delimiter } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
+import {
+  kimiRegionProfile,
+  resolveKimiRegion,
+  type KimiRegion,
+} from '@moonshot-ai/kimi-code-oauth';
 import { dirname, isAbsolute, join } from 'pathe';
-import { kimiRegionProfile, resolveKimiRegion, type KimiRegion } from '@moonshot-ai/kimi-code-oauth';
 
-import { abortable, abortError } from '#/_base/utils/abort';
-import { Error2 } from '#/_base/errors/errors';
+import { abortable } from '#/_base/utils/abort';
+import { ErrorCodes, Error2 } from '#/errors';
 import { type Environment, LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
 import { isRemoteEnvironment } from '#/environment/shareBinRg';
-import { OsFsErrors } from '#/os/interface/hostFsErrors';
+
 import {
   extractBinaryFromTarGz,
   extractBinaryFromZip,
@@ -100,7 +104,10 @@ function cachedFdPath(shareDir: string, environment?: Environment): string {
     const homeDir = environment.host?.homeDir;
     if (homeDir !== undefined) {
       const binary = fdBinaryName(environment.host?.pathClass === 'win32');
-      return environment.path?.join(homeDir, '.kimi-code', 'bin', binary) ?? `${homeDir}/.kimi-code/bin/${binary}`;
+      return (
+        environment.path?.join(homeDir, '.kimi-code', 'bin', binary) ??
+        `${homeDir}/.kimi-code/bin/${binary}`
+      );
     }
   }
   return join(shareDir, 'bin', localFdBinaryName());
@@ -139,9 +146,12 @@ export function getFdAssetName(
 
 export function getRemoteFdAssetName(osKind: string, osArch: string): string | null {
   const plat: string =
-    osKind === 'macOS' ? 'darwin'
-      : osKind === 'Linux' ? 'linux'
-        : osKind === 'Windows' ? 'win32'
+    osKind === 'macOS'
+      ? 'darwin'
+      : osKind === 'Linux'
+        ? 'linux'
+        : osKind === 'Windows'
+          ? 'win32'
           : osKind;
   return getFdAssetName(plat, osArch);
 }
@@ -161,7 +171,7 @@ function fdArchiveForAsset(
   const expectedSha256 = FD_ARCHIVE_SHA256[assetName];
   if (expectedSha256 === undefined) {
     throw new Error2(
-      OsFsErrors.codes.OS_FS_UNAVAILABLE,
+      ErrorCodes.OS_FS_UNAVAILABLE,
       `No pinned SHA-256 is configured for fd archive ${assetName}`,
       { details: { assetName } },
     );
@@ -211,7 +221,9 @@ async function readUnsignedOhosElf(path: string): Promise<Buffer | undefined> {
   try {
     const bytes = await readFile(path);
     if (isElfBinary(bytes) && !hasOhosElfCodeSign(bytes)) return bytes;
-  } catch {}
+  } catch (error) {
+    void error;
+  }
   return undefined;
 }
 
@@ -225,7 +237,7 @@ async function findUnsignedOhosFdOnPath(
     }
     return undefined;
   }
-  for (const dir of (process.env['PATH'] ?? '').split(pathDelimiter)) {
+  for (const dir of (process.env['PATH'] ?? '').split(delimiter)) {
     if (!isAbsolute(dir)) continue;
     for (const name of FD_CANDIDATES) {
       const candidate = join(dir, name);
@@ -241,7 +253,7 @@ async function fetchFdArchive(archive: FdArchive, archivePath: string): Promise<
   const resp = await fetch(archive.url, { signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
   if (!resp.ok || resp.body === null) {
     throw new Error2(
-      OsFsErrors.codes.OS_FS_UNAVAILABLE,
+      ErrorCodes.OS_FS_UNAVAILABLE,
       `Failed to download fd: HTTP ${String(resp.status)} ${resp.statusText}`,
       { details: { url: archive.url, status: resp.status, statusText: resp.statusText } },
     );
@@ -257,7 +269,12 @@ async function extractFdArchive(archive: FdArchive, archivePath: string, tmp: st
     await extractBinaryFromZip(archivePath, binName, destination, 'fd');
     return destination;
   }
-  return extractBinaryFromTarGz(archivePath, archive.extractedBinaryPath, join(tmp, 'extract'), 'fd');
+  return extractBinaryFromTarGz(
+    archivePath,
+    archive.extractedBinaryPath,
+    join(tmp, 'extract'),
+    'fd',
+  );
 }
 
 async function fetchAndExtractFdArchive(archive: FdArchive, tmp: string): Promise<string> {
@@ -294,7 +311,7 @@ function downloadLocalFdWithLock(
       const assetName = getFdAssetName();
       if (assetName === null) {
         throw new Error2(
-          OsFsErrors.codes.OS_FS_UNAVAILABLE,
+          ErrorCodes.OS_FS_UNAVAILABLE,
           `Unsupported platform/arch for fd download: ${process.platform}/${process.arch}`,
           { details: { platform: process.platform, arch: process.arch } },
         );
@@ -315,7 +332,7 @@ function downloadLocalFdWithLock(
       }
       if (!(await probeVersion(probe, destination))) {
         throw new Error2(
-          OsFsErrors.codes.OS_FS_UNAVAILABLE,
+          ErrorCodes.OS_FS_UNAVAILABLE,
           `fd was installed to ${destination} but failed to run`,
         );
       }
@@ -357,14 +374,14 @@ async function installRemoteFd(
   const fs = environment.fs;
   if (host === undefined || fs === undefined) {
     throw new Error2(
-      OsFsErrors.codes.OS_FS_UNAVAILABLE,
+      ErrorCodes.OS_FS_UNAVAILABLE,
       'environment does not provide host information and fs for the fd install',
     );
   }
   const assetName = getRemoteFdAssetName(host.osKind, host.osArch);
   if (assetName === null) {
     throw new Error2(
-      OsFsErrors.codes.OS_FS_UNAVAILABLE,
+      ErrorCodes.OS_FS_UNAVAILABLE,
       `Unsupported platform/arch for fd download: ${host.osKind}/${host.osArch}`,
       { details: { osKind: host.osKind, osArch: host.osArch } },
     );
@@ -378,7 +395,7 @@ async function installRemoteFd(
   }
   if (!(await probeVersion(probe, binPath))) {
     throw new Error2(
-      OsFsErrors.codes.OS_FS_UNAVAILABLE,
+      ErrorCodes.OS_FS_UNAVAILABLE,
       `fd was installed to ${binPath} but failed to run`,
     );
   }
@@ -392,15 +409,16 @@ async function resolveLocalFdPath(
 ): Promise<FdResolution> {
   const cached = join(shareDir, 'bin', localFdBinaryName());
   const system = systemCandidates(options.resolveSystemCandidate);
-  const ordered = options.preferCached === true
-    ? [
-        { path: cached, source: 'share-bin-cached' as const },
-        ...system.map((path) => ({ path, source: 'system-path' as const })),
-      ]
-    : [
-        ...system.map((path) => ({ path, source: 'system-path' as const })),
-        { path: cached, source: 'share-bin-cached' as const },
-      ];
+  const ordered =
+    options.preferCached === true
+      ? [
+          { path: cached, source: 'share-bin-cached' as const },
+          ...system.map((path) => ({ path, source: 'system-path' as const })),
+        ]
+      : [
+          ...system.map((path) => ({ path, source: 'system-path' as const })),
+          { path: cached, source: 'share-bin-cached' as const },
+        ];
   for (const candidate of ordered) {
     throwIfAborted(options.signal);
     if (await probeVersion(probe, candidate.path)) {
@@ -426,7 +444,7 @@ async function resolveLocalFdPath(
   if (options.allowDownload === true) {
     return downloadLocalFdWithLock(probe, shareDir, options.resolveRegion);
   }
-  throw new Error2(OsFsErrors.codes.OS_FS_UNAVAILABLE, 'fd is not available');
+  throw new Error2(ErrorCodes.OS_FS_UNAVAILABLE, 'fd is not available');
 }
 
 async function resolveRemoteFdPath(
@@ -446,17 +464,18 @@ async function resolveRemoteFdPath(
   if (options.allowDownload === true) {
     return downloadRemoteFdWithLock(probe, environment, shareDir, options.resolveRegion);
   }
-  throw new Error2(OsFsErrors.codes.OS_FS_UNAVAILABLE, 'fd is not available');
+  throw new Error2(ErrorCodes.OS_FS_UNAVAILABLE, 'fd is not available');
 }
 
-export function ensureFdPath(
+export async function ensureFdPath(
   probe: FdProbe,
   options: EnsureFdPathOptions = {},
 ): Promise<FdResolution> {
-  if (options.signal?.aborted === true) return Promise.reject(abortError());
+  throwIfAborted(options.signal);
   const environment = options.environment;
-  const resolution = environment !== undefined && environment.identity.environmentId !== LOCAL_ENVIRONMENT_ID
-    ? resolveRemoteFdPath(probe, environment, options)
-    : resolveLocalFdPath(probe, options.shareDir ?? getShareDir(), options);
+  const resolution =
+    environment !== undefined && environment.identity.environmentId !== LOCAL_ENVIRONMENT_ID
+      ? resolveRemoteFdPath(probe, environment, options)
+      : resolveLocalFdPath(probe, options.shareDir ?? getShareDir(), options);
   return options.signal === undefined ? resolution : abortable(resolution, options.signal);
 }

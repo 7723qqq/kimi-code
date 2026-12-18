@@ -1,28 +1,39 @@
-import { createHash } from 'node:crypto';
-
-import { LockFile } from '#/_base/utils/fileLock';
-import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
-
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
-
-import { waitForAssertion as waitFor } from '#test/helpers/waitFor';
-import { setWatchEnabled } from '#human/utils/watch';
-
+import { createHash } from 'node:crypto';
 import { mkdirSync, promises as fsp, realpathSync } from 'node:fs';
 import os from 'node:os';
 import { join } from 'node:path';
+
+import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { normalize } from 'pathe';
-import { LifecycleScope } from '#/app/scopes';
+
 import {
   ScopeActivation,
   _clearScopedRegistryForTests,
   registerScopedService,
 } from '#/_base/di/scope';
 import { createScopedTestHost, stubPair } from '#/_base/di/test';
+import { LockFile } from '#/_base/lockfile/lockfile';
 import { ILogService } from '#/_base/log/log';
 import { encodeWorkDirKey, normalizeDir, workspaceRootKey } from '#/_base/utils/workdir-slug';
-import { ErrorCodes } from '#/errors';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import type { ClientKind, VisibilityClientKind } from '#/app/clientKind/clientKind';
+import { IEventService } from '#/app/event/event';
+import type { Event2 } from '#/app/event/event2';
+import { FileProjectPersistence } from '#/app/project/fileProjectPersistence';
+import { IProjectService, type Project } from '#/app/project/project';
+import {
+  IProjectPersistence,
+  type PersistedProjectsFile,
+  type PersistedProjectEntry,
+} from '#/app/project/projectPersistence';
+import { WorkspaceService } from '#/app/project/projectService';
+import { IProjectLocalConfigService } from '#/app/projectLocalConfig/projectLocalConfig';
+import { LifecycleScope } from '#/app/scopes';
+import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
+import { ErrorCodes, Error2 } from '#/errors';
 import { HostFileSystem } from '#/os/backends/host/hostFsService';
+import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { AppendLogStore } from '#/persistence/backends/node-fs/appendLogStore';
 import { JsonAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';
@@ -31,25 +42,13 @@ import { FileProjectLocalConfigService } from '#/persistence/backends/node-fs/pr
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
-import { IEventService } from '#/app/event/event';
-import type { Event2 } from '#/app/event/event2';
-import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import type { ClientKind, VisibilityClientKind } from '#/app/clientKind/clientKind';
-import { IProjectLocalConfigService } from '#/app/projectLocalConfig/projectLocalConfig';
-import { IProjectService } from '#/app/project/project';
-import { WorkspaceService } from '#/app/project/projectService';
-import { FileProjectPersistence } from '#/app/project/fileProjectPersistence';
-import {
-  IProjectPersistence,
-  type PersistedProjectsFile,
-  type PersistedProjectEntry,
-} from '#/app/project/projectPersistence';
-import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
-import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import { IProjectTrustStore, WorkspaceTrustStore } from '#/project/projectTrust/projectTrustStore';
+import { setWatchEnabled } from '#human/utils/watch';
+import { waitForAssertion as waitFor } from '#test/helpers/waitFor';
+
+import { stubHostEnvironment } from '../../stubs';
 import { stubBootstrap } from '../bootstrap/stubs';
 import { stubConfigService } from '../config/stubs';
-import { stubHostEnvironment } from '../../stubs';
 import {
   createLayoutLab,
   forgedPointer,
@@ -82,6 +81,8 @@ class WriteFailingStorage extends FileStorageService {
 }
 
 if (process.platform === 'win32') setWatchEnabled(false);
+
+const posix = (value: string): string => value.replaceAll('\\', '/');
 
 describe('WorkspaceService (file-backed)', () => {
   let homeDir: string;
@@ -263,7 +264,9 @@ describe('WorkspaceService (file-backed)', () => {
       'event.workspace.updated',
       'event.workspace.deleted',
     ]);
-    expect(published[0]?.payload).toMatchObject({ workspace: { id: created.id, name: created.name } });
+    expect(published[0]?.payload).toMatchObject({
+      workspace: { id: created.id, name: created.name },
+    });
     expect(published[2]?.payload).toMatchObject({ workspace: { id: created.id, name: 'renamed' } });
     expect(published[3]?.payload).toEqual({
       workspaceId: created.id,
@@ -515,15 +518,18 @@ describe('WorkspaceService (file-backed)', () => {
     expect(await build().list()).toEqual([]);
   });
 
-  it.skipIf(process.platform === 'win32')('keeps the symlinked spelling of a plain directory on resolveImplicit', async () => {
-    const real = join(homeDir, 'real-root');
-    await fsp.mkdir(real, { recursive: true });
-    const link = join(homeDir, 'link-root');
-    await fsp.symlink(real, link, 'dir');
-    const ws = await build().resolveImplicit(link);
-    expect(ws.root).toBe(slashPathOf(link));
-    expect(ws.id).toBe(encodeWorkDirKey(link));
-  });
+  it.skipIf(process.platform === 'win32')(
+    'keeps the symlinked spelling of a plain directory on resolveImplicit',
+    async () => {
+      const real = join(homeDir, 'real-root');
+      await fsp.mkdir(real, { recursive: true });
+      const link = join(homeDir, 'link-root');
+      await fsp.symlink(real, link, 'dir');
+      const ws = await build().resolveImplicit(link);
+      expect(ws.root).toBe(slashPathOf(link));
+      expect(ws.id).toBe(encodeWorkDirKey(link));
+    },
+  );
 
   it('registers resolveImplicit best-effort when a parent of the directory is not a directory', async () => {
     const file = join(homeDir, 'a-file.txt');
@@ -628,13 +634,13 @@ describe('WorkspaceService (file-backed)', () => {
     const created = await registry.create({ root: homeDir, additionalDirs: [extra], name: 'proj' });
 
     expect(created.id).toMatch(/^wm_[0-9a-f-]{36}$/);
-    expect(created.additionalDirs).toEqual([slashPathOf(extra)]);
+    expect(created.additionalDirs).toEqual([posix(extra)]);
     const list = await registry.list();
     expect(list.map((w) => w.id).toSorted()).toEqual([implicit.id, created.id].toSorted());
 
     const saved = await readRegistry();
     const record = saved.workspaces[created.id] as unknown as Record<string, unknown>;
-    expect(record['additional_dirs']).toEqual([slashPathOf(extra)]);
+    expect(record['additional_dirs']).toEqual([posix(extra)]);
     expect((await restart().list()).map((w) => w.id).toSorted()).toEqual(
       [implicit.id, created.id].toSorted(),
     );
@@ -646,7 +652,9 @@ describe('WorkspaceService (file-backed)', () => {
     const created = await registry.create({ root: `${homeDir}/`, name: 'proj' });
 
     expect(created.root).toBe(slashPathOf(homeDir));
-    expect((await restart().list()).find((w) => w.id === created.id)?.root).toBe(slashPathOf(homeDir));
+    expect((await restart().list()).find((w) => w.id === created.id)?.root).toBe(
+      slashPathOf(homeDir),
+    );
   });
 
   it('create dedupes retries by idempotency key across restarts', async () => {
@@ -697,14 +705,18 @@ describe('WorkspaceService (file-backed)', () => {
     const created = await registry.create({ root: homeDir, additionalDirs: [extraA] });
 
     const replaced = await registry.update(created.id, { additionalDirs: [extraB] });
-    expect(replaced?.additionalDirs).toEqual([slashPathOf(extraB)]);
+    expect(replaced?.additionalDirs).toEqual([posix(extraB)]);
     let saved = await readRegistry();
-    expect((saved.workspaces[created.id] as unknown as Record<string, unknown>)['additional_dirs']).toEqual([slashPathOf(extraB)]);
+    expect(
+      (saved.workspaces[created.id] as unknown as Record<string, unknown>)['additional_dirs'],
+    ).toEqual([posix(extraB)]);
 
     const cleared = await registry.update(created.id, { additionalDirs: [] });
     expect(cleared?.additionalDirs).toEqual([]);
     saved = await readRegistry();
-    expect((saved.workspaces[created.id] as unknown as Record<string, unknown>)['additional_dirs']).toBeUndefined();
+    expect(
+      (saved.workspaces[created.id] as unknown as Record<string, unknown>)['additional_dirs'],
+    ).toBeUndefined();
 
     const renamed = await registry.update(created.id, { name: 'renamed' });
     expect(renamed?.name).toBe('renamed');
@@ -751,7 +763,7 @@ describe('WorkspaceService (file-backed)', () => {
 
     const registry = build();
     const created = await registry.create({ root: homeDir, additionalDirs: [extraA] });
-    expect(created.additionalDirs).toEqual([slashPathOf(extraA)]);
+    expect(created.additionalDirs).toEqual([posix(extraA)]);
 
     const text = await fsp.readFile(join(homeDir, '.kimi-code', 'local.toml'), 'utf8');
     expect(text).toContain('other_key');
@@ -782,7 +794,7 @@ describe('WorkspaceService (file-backed)', () => {
     );
 
     const registry = build();
-    expect(await registry.readProjectConfigDirs(homeDir)).toEqual([slashPathOf(extra)]);
+    expect(await registry.readProjectConfigDirs(homeDir)).toEqual([posix(extra)]);
 
     const text = await fsp.readFile(join(homeDir, '.kimi-code', 'local.toml'), 'utf8');
     expect(text).toContain('extra');
@@ -799,7 +811,7 @@ describe('WorkspaceService (file-backed)', () => {
     );
 
     const registry = build();
-    expect(await registry.readProjectConfigDirs(homeDir)).toEqual([slashPathOf(extra)]);
+    expect(await registry.readProjectConfigDirs(homeDir)).toEqual([posix(extra)]);
   });
 
   it('readProjectConfigDirs returns empty when local.toml is missing and rejects invalid config', async () => {
@@ -837,16 +849,19 @@ describe('WorkspaceService (file-backed)', () => {
 
     const promoted = await registry.setPrimary(created.id, extraA);
     expect(promoted?.id).toBe(created.id);
-    expect(promoted?.root).toBe(slashPathOf(extraA));
-    expect(promoted?.additionalDirs).toEqual([slashPathOf(homeDir), slashPathOf(extraB)]);
+    expect(promoted?.root).toBe(posix(extraA));
+    expect(promoted?.additionalDirs).toEqual([slashPathOf(homeDir), posix(extraB)]);
 
     const saved = await readRegistry();
-    expect(saved.workspaces[created.id]?.root).toBe(slashPathOf(extraA));
-    expect((await restart().get(created.id))?.additionalDirs).toEqual([slashPathOf(homeDir), slashPathOf(extraB)]);
+    expect(saved.workspaces[created.id]?.root).toBe(posix(extraA));
+    expect((await restart().get(created.id))?.additionalDirs).toEqual([
+      slashPathOf(homeDir),
+      posix(extraB),
+    ]);
 
     const noop = await registry.setPrimary(created.id, extraA);
-    expect(noop?.root).toBe(slashPathOf(extraA));
-    expect(noop?.additionalDirs).toEqual([slashPathOf(homeDir), slashPathOf(extraB)]);
+    expect(noop?.root).toBe(posix(extraA));
+    expect(noop?.additionalDirs).toEqual([slashPathOf(homeDir), posix(extraB)]);
   });
 
   it('setPrimary carries the trust record of a managed project to its new primary', async () => {
@@ -861,12 +876,20 @@ describe('WorkspaceService (file-backed)', () => {
     await store.forRoot(homeDir).trust();
 
     await registry.setPrimary(trusted.id, extra);
-    expect(await trustStoreFor(new FileStorageService(homeDir)).forProject({ root: extra, additionalDirs: [] }).get()).toBe(true);
+    expect(
+      await trustStoreFor(new FileStorageService(homeDir))
+        .forProject({ root: extra, additionalDirs: [] })
+        .get(),
+    ).toBe(true);
     expect(await trustStoreFor(new FileStorageService(homeDir)).forRoot(homeDir).get()).toBe(true);
 
     await trustStoreFor(new FileStorageService(homeDir)).forRoot(extra).untrust();
     await registry.setPrimary(untrusted.id, extra);
-    expect(await trustStoreFor(new FileStorageService(homeDir)).forProject({ root: extra, additionalDirs: [] }).get()).toBe(false);
+    expect(
+      await trustStoreFor(new FileStorageService(homeDir))
+        .forProject({ root: extra, additionalDirs: [] })
+        .get(),
+    ).toBe(false);
   });
 
   it('untrusting a project after a primary swap keeps it untrusted when the primary swaps back', async () => {
@@ -882,11 +905,15 @@ describe('WorkspaceService (file-backed)', () => {
     await trustStoreFor(new FileStorageService(homeDir)).forProject(swapped!).untrust();
     const restored = await registry.setPrimary(project.id, original);
 
-    expect(restored?.root).toBe(slashPathOf(original));
-    expect(await trustStoreFor(new FileStorageService(homeDir)).forProject(restored!).get()).toBe(false);
+    expect(workspaceRootKey(restored!.root)).toBe(workspaceRootKey(original));
+    expect(await trustStoreFor(new FileStorageService(homeDir)).forProject(restored!).get()).toBe(
+      false,
+    );
     const implicit = await registry.resolveImplicit(original);
-    expect(implicit.root).toBe(slashPathOf(original));
-    expect(await trustStoreFor(new FileStorageService(homeDir)).forProject(implicit).get()).toBe(false);
+    expect(workspaceRootKey(implicit.root)).toBe(workspaceRootKey(original));
+    expect(await trustStoreFor(new FileStorageService(homeDir)).forProject(implicit).get()).toBe(
+      false,
+    );
   });
 
   it('setPrimary carries no trust record to the new primary when the catalog write fails', async () => {
@@ -900,10 +927,14 @@ describe('WorkspaceService (file-backed)', () => {
     await trustStoreFor(new FileStorageService(homeDir)).forRoot(original).trust();
 
     storage.failingKey = 'projects.json';
-    await expect(registry.setPrimary(project.id, promoted)).rejects.toThrow('injected write failure');
+    await expect(registry.setPrimary(project.id, promoted)).rejects.toThrow(
+      'injected write failure',
+    );
 
     expect((await readRegistry()).workspaces[project.id]?.root).toBe(slashPathOf(original));
-    expect(await trustStoreFor(new FileStorageService(homeDir)).forRoot(promoted).get()).toBe(false);
+    expect(await trustStoreFor(new FileStorageService(homeDir)).forRoot(promoted).get()).toBe(
+      false,
+    );
   });
 
   it('setPrimary reports a trust carry that fails after the swap and leaves the moved project untrusted', async () => {
@@ -918,15 +949,26 @@ describe('WorkspaceService (file-backed)', () => {
       new Error('injected carry failure'),
     );
 
-    await expect(registry.setPrimary(project.id, promoted)).rejects.toThrow('injected carry failure');
+    await expect(registry.setPrimary(project.id, promoted)).rejects.toThrow(
+      'injected carry failure',
+    );
 
-    const moved = { root: slashPathOf(promoted), additionalDirs: [slashPathOf(original)] };
-    expect((await readRegistry()).workspaces[project.id]).toMatchObject({
-      root: slashPathOf(promoted),
-      additional_dirs: [slashPathOf(original)],
-    });
-    expect(await trustStoreFor(new FileStorageService(homeDir)).forProject(moved).get()).toBe(false);
-    expect(published.at(-1)).toMatchObject({ type: 'event.workspace.updated', payload: { workspace: moved } });
+    const moved = { root: promoted, additionalDirs: [original] };
+    const stored = (await readRegistry()).workspaces[project.id]!;
+    expect(workspaceRootKey(stored.root ?? '')).toBe(workspaceRootKey(promoted));
+    expect((stored.additional_dirs ?? []).map(workspaceRootKey)).toEqual(
+      [original].map(workspaceRootKey),
+    );
+    expect(await trustStoreFor(new FileStorageService(homeDir)).forProject(moved).get()).toBe(
+      false,
+    );
+    const last = published.at(-1) as { type?: string; payload?: { workspace?: Project } };
+    expect(last?.type).toBe('event.workspace.updated');
+    expect(last?.payload?.workspace).toBeDefined();
+    expect(workspaceRootKey(last!.payload!.workspace!.root)).toBe(workspaceRootKey(promoted));
+    expect(last!.payload!.workspace!.additionalDirs.map(workspaceRootKey)).toEqual(
+      [original].map(workspaceRootKey),
+    );
   });
 
   it('setPrimary refuses to move the primary directory of an implicit project', async () => {
@@ -941,7 +983,10 @@ describe('WorkspaceService (file-backed)', () => {
       code: ErrorCodes.WORKSPACE_PRIMARY_IMMUTABLE,
     });
     expect(await fsp.readFile(join(homeDir, 'projects.json'), 'utf8')).toBe(before);
-    expect(await registry.update(implicit.id, { name: 'renamed' })).toMatchObject({ name: 'renamed', root: slashPathOf(homeDir) });
+    expect(await registry.update(implicit.id, { name: 'renamed' })).toMatchObject({
+      name: 'renamed',
+      root: slashPathOf(homeDir),
+    });
   });
 
   it('setPrimary rejects a path outside the dir set, a missing path, or an unknown id', async () => {
@@ -981,21 +1026,19 @@ describe('WorkspaceService (file-backed)', () => {
 
   it('migration and patch preserve unknown entry and top-level fields', async () => {
     const id = encodeWorkDirKey(homeDir);
-    await writeWorkspacesJson(
-      {
-        [id]: {
-          root: homeDir,
-          name: 'proj',
-          created_at: '2026-01-01T00:00:00.000Z',
-          last_opened_at: '2026-01-01T00:00:00.000Z',
-          icon: 'rocket-2',
-        } as PersistedProjectEntry,
-      } as Record<string, PersistedProjectEntry>,
-    );
+    await writeWorkspacesJson({
+      [id]: {
+        root: homeDir,
+        name: 'proj',
+        created_at: '2026-01-01T00:00:00.000Z',
+        last_opened_at: '2026-01-01T00:00:00.000Z',
+        icon: 'rocket-2',
+      } as PersistedProjectEntry,
+    } as Record<string, PersistedProjectEntry>);
     await fsp.writeFile(
       join(homeDir, 'workspaces.json'),
       JSON.stringify({
-        ...JSON.parse(await fsp.readFile(join(homeDir, 'workspaces.json'), 'utf8')) as object,
+        ...(JSON.parse(await fsp.readFile(join(homeDir, 'workspaces.json'), 'utf8')) as object),
         future_top_level: { nested: true },
       }),
       'utf8',
@@ -1024,9 +1067,6 @@ describe('WorkspaceService (file-backed)', () => {
     expect(revived.id).toBe(implicit.id);
     expect((await registry.list()).map((w) => w.id)).toEqual([implicit.id]);
   });
-
-
-
 
   it('delete tombstones every folded alias so a legacy split cannot resurface', async () => {
     const typedRoot = 'C:\\Users\\Foo\\Proj';
@@ -1081,7 +1121,12 @@ describe('WorkspaceService (file-backed)', () => {
   function staleEntry(i: number): SessionIndexLine {
     return {
       sessionId: `s_stale_${i}`,
-      sessionDir: join(homeDir, 'sessions', encodeWorkDirKey(join(homeDir, `stale-${i}`)), `s_stale_${i}`),
+      sessionDir: join(
+        homeDir,
+        'sessions',
+        encodeWorkDirKey(join(homeDir, `stale-${i}`)),
+        `s_stale_${i}`,
+      ),
       workDir: join(homeDir, `stale-${i}`),
     };
   }
@@ -1116,7 +1161,12 @@ describe('WorkspaceService (file-backed)', () => {
     const lines: unknown[] = [];
     for (let i = 0; i < 20; i++) lines.push(staleEntry(i));
     for (let i = 0; i < 8; i++) {
-      const sessionDir = join(homeDir, 'sessions', encodeWorkDirKey(join(homeDir, `fresh-${i}`)), `s_fresh_${i}`);
+      const sessionDir = join(
+        homeDir,
+        'sessions',
+        encodeWorkDirKey(join(homeDir, `fresh-${i}`)),
+        `s_fresh_${i}`,
+      );
       await fsp.mkdir(sessionDir, { recursive: true });
       const entry: SessionIndexLine = {
         sessionId: `s_fresh_${i}`,
@@ -1223,1202 +1273,1325 @@ describe('WorkspaceService (file-backed)', () => {
     expect(compacted).toHaveLength(1);
   });
 
-describe('implicit project resolution', () => {
-  let lab: LayoutLab;
-  const isolated: Array<ReturnType<typeof createScopedTestHost>> = [];
+  describe('implicit project resolution', () => {
+    let lab: LayoutLab;
+    const isolated: Array<ReturnType<typeof createScopedTestHost>> = [];
 
-  beforeEach(() => {
-    lab = createLayoutLab('ws-resolve-');
-  });
-
-  afterEach(() => {
-    for (const host of isolated.splice(0)) host.dispose();
-    lab.dispose();
-  });
-
-  function real(path: string): string {
-    return normalize(realpathSync(path));
-  }
-
-  function repository(): { readonly main: string; readonly worktree: string } {
-    const main = mainCheckout(lab.dir('app'));
-    const worktree = linkedWorktree(`${main}/.git`, lab.dir('app-fix'));
-    return { main, worktree };
-  }
-
-  async function seedSession(bucket: string, sessionId: string, meta: Record<string, unknown> = {}): Promise<void> {
-    const dir = join(homeDir, 'sessions', bucket, sessionId);
-    await fsp.mkdir(dir, { recursive: true });
-    await fsp.writeFile(
-      join(dir, 'state.json'),
-      JSON.stringify({ version: 2, createdAt: 1, updatedAt: 1, ...meta }),
-      'utf8',
-    );
-  }
-
-  function implicitEntry(root: string): PersistedProjectEntry {
-    return {
-      root,
-      name: root.split(/[\\/]/).pop() ?? root,
-      kind: 'implicit',
-      created_at: '2026-01-01T00:00:00.000Z',
-      last_opened_at: '2026-01-01T00:00:00.000Z',
-    };
-  }
-
-  function buildIsolated(): IProjectService {
-    const fileStorage = new FileStorageService(homeDir);
-    const hostFs = new HostFileSystem();
-    const host = createScopedTestHost([
-      stubPair(IFileSystemStorageService, fileStorage),
-      stubPair(IAtomicDocumentStore, new JsonAtomicDocumentStore(fileStorage)),
-      stubPair(IAppendLogStore, new AppendLogStore(fileStorage, noopLog)),
-      stubPair(ILogService, noopLog),
-      stubPair(IBootstrapService, stubBootstrap(homeDir)),
-      stubPair(IHostFileSystem, hostFs),
-      stubPair(IProjectLocalConfigService, new FileProjectLocalConfigService(stubBootstrap(homeDir), hostFs)),
-      stubPair(IEventService, { publish: () => {}, subscribe: () => ({ dispose: () => {} }) } as unknown as IEventService),
-      stubPair(IHostEnvironment, stubHostEnvironment(osHome)),
-      stubPair(ITelemetryService, recordingTelemetry),
-      stubPair(IProjectTrustStore, trustStoreFor(fileStorage)),
-    ]);
-    isolated.push(host);
-    return host.app.accessor.get(IProjectService);
-  }
-
-  it('registers the main checkout, not the worktree, when a fresh worktree resolves first', async () => {
-    const { main, worktree } = repository();
-
-    const resolved = await build().resolveImplicit(worktree);
-
-    expect(resolved).toMatchObject({ id: encodeWorkDirKey(real(main)), root: real(main), kind: 'implicit' });
-    expect(Object.keys((await readRegistry()).workspaces)).toEqual([encodeWorkDirKey(real(main))]);
-    expect(published.map((event) => event.type)).toEqual(['event.workspace.created']);
-  });
-
-  it('groups a subdirectory of the main checkout into the project registered at the checkout', async () => {
-    const { main } = repository();
-    const registry = build();
-    const project = await registry.resolveImplicit(main);
-
-    const nested = await registry.resolveImplicit(lab.dir('app', 'src'));
-
-    expect(nested).toEqual({ ...project, lastOpenedAt: nested.lastOpenedAt });
-    expect(project.id).toBe(encodeWorkDirKey(main));
-  });
-
-  it.skipIf(process.platform === 'win32')('groups a worktree reached through a symlinked path into the existing main checkout project', async () => {
-    const { main, worktree } = repository();
-    const registry = build();
-    const project = await registry.resolveImplicit(main);
-    const link = `${lab.base}/app-fix-link`;
-    await fsp.symlink(worktree, link, 'dir');
-
-    expect((await registry.resolveImplicit(link)).id).toBe(project.id);
-    expect((await registry.resolveImplicit(worktree)).id).toBe(project.id);
-    expect(await registry.list()).toHaveLength(1);
-  });
-
-  it('never looks at the directories of other implicit projects while it resolves a repository', async () => {
-    const { main, worktree } = repository();
-    const share = '/unreachable-share/project';
-    await writeProjectsJson({ [encodeWorkDirKey(share)]: implicitEntry(share) });
-    const hostFs = new HostFileSystem();
-    const calls = [spyOn(hostFs, 'realpath'), spyOn(hostFs, 'stat'), spyOn(hostFs, 'lstat')];
-    const registry = build(hostFs);
-
-    expect(await registry.peekImplicit(worktree)).toMatchObject({ root: real(main) });
-    expect((await registry.resolveImplicit(worktree)).root).toBe(real(main));
-
-    expect(calls.flatMap((call) => call.mock.calls.map(([path]) => path))).not.toContain(share);
-  });
-
-  it('moves a worktree whose own project holds no sessions over to the main checkout project', async () => {
-    const { main, worktree } = repository();
-    await writeProjectsJson({
-      [encodeWorkDirKey(main)]: implicitEntry(main),
-      [encodeWorkDirKey(worktree)]: implicitEntry(worktree),
+    beforeEach(() => {
+      lab = createLayoutLab('ws-resolve-');
     });
 
-    const resolved = await build().resolveImplicit(worktree);
-
-    expect(resolved.id).toBe(encodeWorkDirKey(main));
-  });
-
-  it('keeps an existing worktree project that holds sessions, archived ones included', async () => {
-    const { main, worktree } = repository();
-    await writeProjectsJson({
-      [encodeWorkDirKey(main)]: implicitEntry(main),
-      [encodeWorkDirKey(worktree)]: implicitEntry(worktree),
+    afterEach(() => {
+      for (const host of isolated.splice(0)) host.dispose();
+      lab.dispose();
     });
-    await seedSession(encodeWorkDirKey(worktree), 's-archived', { cwd: worktree, archived: true });
-    const before = await fsp.readFile(join(homeDir, 'projects.json'), 'utf8');
 
-    const registry = build();
-    expect((await registry.list()).map((ws) => ws.id).toSorted()).toEqual(
-      [encodeWorkDirKey(main), encodeWorkDirKey(worktree)].toSorted(),
-    );
-    expect(await fsp.readFile(join(homeDir, 'projects.json'), 'utf8')).toBe(before);
-
-    const resolved = await registry.resolveImplicit(worktree);
-    expect(resolved).toMatchObject({ id: encodeWorkDirKey(worktree), root: slashPathOf(worktree) });
-  });
-
-  it('counts a session in a Windows casing alias bucket as the own project holding sessions', async () => {
-    const typedRoot = 'C:\\Users\\Me\\app-fix';
-    const aliasRoot = 'c:\\users\\me\\app-fix';
-    await writeProjectsJson({
-      [encodeWorkDirKey(typedRoot)]: implicitEntry(typedRoot),
-      [encodeWorkDirKey(aliasRoot)]: implicitEntry(aliasRoot),
-    });
-    await seedSession(encodeWorkDirKey(aliasRoot), 's-alias', { cwd: aliasRoot });
-
-    const resolved = await build(allDirsHostFs()).resolveImplicit('C:/Users/Me/app-fix');
-
-    expect(resolved.id).toBe(encodeWorkDirKey(typedRoot));
-  });
-
-  it('resolves the original directory of an implicit project whose primary moved to that project', async () => {
-    const original = lab.dir('app');
-    const moved = lab.dir('app-moved');
-    const id = encodeWorkDirKey(original);
-    await writeProjectsJson({ [id]: implicitEntry(moved) });
-    await seedSession(id, 's-old', { cwd: original });
-
-    const resolved = await build().resolveImplicit(original);
-
-    expect(resolved).toMatchObject({ id, root: slashPathOf(moved) });
-  });
-
-  it('keeps worktrees and subdirectories out of a project whose primary an older version moved out of their repository', async () => {
-    const { main, worktree } = repository();
-    const subdir = lab.dir('app', 'src');
-    const id = encodeWorkDirKey(main);
-    const moved = { id, root: mainCheckout(lab.dir('other')) };
-    await writeProjectsJson({ [id]: { ...implicitEntry(main), root: moved.root } });
-    const registry = build();
-
-    for (const dir of [worktree, subdir]) {
-      expect(await registry.resolveImplicit(dir)).toMatchObject({ id: encodeWorkDirKey(dir), root: slashPathOf(dir) });
+    function real(path: string): string {
+      return normalize(realpathSync(path));
     }
-    expect(await registry.resolveImplicit(main)).toMatchObject({ ...moved, root: slashPathOf(moved.root) });
-    expect(await registry.resolveImplicit(lab.dir('other', 'src'))).toMatchObject({ ...moved, root: slashPathOf(moved.root) });
-  });
 
-  it('sends a deleted worktree project to the main checkout and revives it for its old sessions', async () => {
-    const { main, worktree } = repository();
-    const worktreeId = encodeWorkDirKey(worktree);
-    await writeProjectsJson({
-      [encodeWorkDirKey(main)]: implicitEntry(main),
-      [worktreeId]: implicitEntry(worktree),
-    });
-    await seedSession(worktreeId, 's-old', { cwd: worktree });
-    const registry = build();
-    await registry.delete(worktreeId);
-
-    expect((await registry.resolveImplicit(worktree)).id).toBe(encodeWorkDirKey(main));
-
-    const revived = await registry.reviveImplicit(worktreeId, worktree);
-    expect(revived).toMatchObject({ id: worktreeId, root: slashPathOf(worktree), kind: 'implicit' });
-    expect((await readRegistry()).deleted_workspace_ids).toEqual([]);
-  });
-
-  it('revives a grouped bucket from the project root its worktree session recorded and refuses a bucket no recorded directory hashes to', async () => {
-    const { main, worktree } = repository();
-    const mainId = encodeWorkDirKey(real(main));
-    const movedId = encodeWorkDirKey('/moved');
-    await seedSessionIndex([
-      { sessionId: 's-wt', sessionDir: join(homeDir, 'sessions', mainId, 's-wt'), workDir: `${worktree}/src`, projectRoot: real(main) },
-      { sessionId: 's-moved', sessionDir: join(homeDir, 'sessions', movedId, 's-moved'), workDir: `${worktree}/src`, projectRoot: '/elsewhere' },
-    ]);
-    const registry = build();
-
-    expect(await registry.reviveImplicit(mainId, `${worktree}/src`)).toMatchObject({ id: mainId, root: real(main) });
-    await expect(registry.reviveImplicit(movedId, worktree)).rejects.toMatchObject({
-      code: ErrorCodes.WORKSPACE_NOT_FOUND,
-    });
-    await expect(registry.reviveImplicit(encodeWorkDirKey('/nowhere'), worktree)).rejects.toMatchObject({
-      code: ErrorCodes.WORKSPACE_NOT_FOUND,
-    });
-    await expect(registry.reviveImplicit('wm_00000000-0000-0000-0000-000000000000', worktree)).rejects.toMatchObject({
-      code: ErrorCodes.WORKSPACE_NOT_FOUND,
-    });
-  });
-
-  it('revives a removed repository project from the root a subdirectory session recorded after all of it is gone', async () => {
-    const { main } = repository();
-    const subdir = lab.dir('app', 'src', 'lib');
-    const registry = build();
-    const { id } = await registry.resolveImplicit(subdir);
-    const windowsId = encodeWorkDirKey('C:/code/app');
-    await seedSessionIndex([
-      { sessionId: 's-sub', sessionDir: join(homeDir, 'sessions', id, 's-sub'), workDir: subdir, projectRoot: main },
-      { sessionId: 's-win', sessionDir: join(homeDir, 'sessions', windowsId, 's-win'), workDir: 'C:\\code\\app\\src', projectRoot: 'C:\\code\\app' },
-    ]);
-    await registry.delete(id);
-    await fsp.rm(main, { recursive: true });
-
-    expect(await registry.reviveImplicit(id, subdir)).toMatchObject({ id, root: slashPathOf(main), kind: 'implicit' });
-    expect((await readRegistry()).deleted_workspace_ids).toEqual([]);
-    expect(await registry.reviveImplicit(windowsId, 'C:\\code\\app\\src')).toMatchObject({ id: windowsId, root: 'C:/code/app' });
-  });
-
-  it('never registers a worktree project from grouped session-index lines on restart', async () => {
-    const { main, worktree } = repository();
-    const mainId = encodeWorkDirKey(main);
-    await writeProjectsJson({ [mainId]: implicitEntry(main) });
-    await seedSessionIndex([
-      { sessionId: 's-grouped', sessionDir: join(homeDir, 'sessions', mainId, 's-grouped'), workDir: worktree },
-    ]);
-
-    expect((await build().list()).map((ws) => ws.id)).toEqual([mainId]);
-    expect(Object.keys((await readRegistry()).workspaces)).toEqual([mainId]);
-  });
-
-  it('rebuilds the main checkout project, and no worktree project, from a cleared catalog', async () => {
-    const { main, worktree } = repository();
-    const other = repository2();
-    const mainId = encodeWorkDirKey(real(main));
-    const literalId = encodeWorkDirKey(other.main);
-    const legacyWorktreeId = encodeWorkDirKey(other.worktree);
-    await seedSessionIndex([
-      { sessionId: 's-1', sessionDir: join(homeDir, 'sessions', mainId, 's-1'), workDir: worktree, projectRoot: real(main) },
-      { sessionId: 's-2', sessionDir: join(homeDir, 'sessions', literalId, 's-2'), workDir: `${other.main}/src`, projectRoot: other.main },
-      { sessionId: 's-3', sessionDir: join(homeDir, 'sessions', legacyWorktreeId, 's-3'), workDir: other.worktree },
-      { sessionId: 's-4', sessionDir: join(homeDir, 'sessions', encodeWorkDirKey('/gone'), 's-4'), workDir: `${worktree}/missing`, projectRoot: '/elsewhere' },
-      { sessionId: 's-5', sessionDir: join(homeDir, 'sessions', encodeWorkDirKey('/gone/app'), 's-5'), workDir: '/gone/app/src', projectRoot: '/gone/app' },
-    ]);
-
-    const rebuilt = await build().list();
-
-    expect(rebuilt.map((ws) => [ws.id, ws.root]).toSorted()).toEqual(
-      [
-        [mainId, real(main)],
-        [literalId, slashPathOf(other.main)],
-        [legacyWorktreeId, slashPathOf(other.worktree)],
-        [encodeWorkDirKey('/gone/app'), '/gone/app'],
-      ].toSorted(),
-    );
-  });
-
-  function repository2(): { readonly main: string; readonly worktree: string } {
-    const main = mainCheckout(lab.dir('lib'));
-    mkdirSync(`${main}/src`, { recursive: true });
-    const worktree = linkedWorktree(`${main}/.git`, lab.dir('lib-fix'));
-    return { main, worktree };
-  }
-
-  it('converges two processes resolving two fresh worktrees on one main checkout project', async () => {
-    const main = mainCheckout(lab.dir('app'));
-    const first = linkedWorktree(`${main}/.git`, lab.dir('app-one'));
-    const second = linkedWorktree(`${main}/.git`, lab.dir('app-two'));
-
-    const [a, b] = await Promise.all([
-      buildIsolated().resolveImplicit(first),
-      buildIsolated().resolveImplicit(second),
-    ]);
-
-    expect(a.id).toBe(b.id);
-    expect(Object.keys((await readRegistry()).workspaces)).toEqual([a.id]);
-  });
-
-  it('keeps a directory below a home repository on its own project', async () => {
-    const home = mainCheckout(lab.dir('home'));
-    const notes = lab.dir('home', 'notes');
-
-    const resolved = await build(new HostFileSystem(), undefined, home).resolveImplicit(notes);
-
-    expect(resolved).toMatchObject({ id: encodeWorkDirKey(notes), root: slashPathOf(notes) });
-  });
-
-  it('keeps a directory under an empty .git directory on its own project', async () => {
-    lab.dir('emptygit', '.git');
-    const subdir = lab.dir('emptygit', 'sub');
-
-    const resolved = await build().resolveImplicit(subdir);
-
-    expect(resolved).toMatchObject({ id: encodeWorkDirKey(subdir), root: slashPathOf(subdir) });
-    expect(tracked).toEqual([{ event: 'project_locate_degraded', properties: { reason: 'unreadable-dotgit' } }]);
-  });
-
-  it('keeps a forged worktree pointer on its own project and reports it once however often it is asked', async () => {
-    const { main } = repository();
-    const evil = forgedPointer(lab.dir('evil'), `${main}/.git/worktrees/app-fix`);
-    const registry = build();
-
-    expect((await registry.resolveImplicit(evil)).root).toBe(slashPathOf(evil));
-    expect((await registry.peekImplicit(evil)).root).toBe(slashPathOf(evil));
-    expect((await registry.resolveImplicit(evil)).root).toBe(slashPathOf(evil));
-
-    expect(tracked).toEqual([{ event: 'project_locate_degraded', properties: { reason: 'backpointer-mismatch' } }]);
-    expect(warnings).toEqual([
-      expect.objectContaining({ fields: expect.objectContaining({ reason: 'backpointer-mismatch', dir: slashPathOf(evil) }) }),
-    ]);
-  });
-
-  it('peeks the same decision without writing the catalog', async () => {
-    const { main, worktree } = repository();
-    const registry = build();
-    await registry.list();
-    const before = await fsp.readFile(join(homeDir, 'projects.json'), 'utf8');
-
-    const decision = await registry.peekImplicit(worktree);
-
-    expect(decision).toEqual({ id: encodeWorkDirKey(real(main)), root: real(main) });
-    expect(await fsp.readFile(join(homeDir, 'projects.json'), 'utf8')).toBe(before);
-    expect(published).toEqual([]);
-  });
-
-  it('accepts the checkouts of the project repository as working directories and nothing a project only registers', async () => {
-    const { main, worktree } = repository();
-    const registered = lab.dir('lib');
-    const registry = build();
-    const project = await registry.create({ root: main, additionalDirs: [registered] });
-
-    expect(await registry.acceptsWorkDir(project, main)).toBe(true);
-    expect(await registry.acceptsWorkDir(project, lab.dir('app', 'src'))).toBe(true);
-    expect(await registry.acceptsWorkDir(project, lab.dir('app-fix', 'src'))).toBe(true);
-    expect(await registry.acceptsWorkDir({ root: worktree }, main)).toBe(true);
-    const actualDir = await registry.projectDirAt(project, lab.dir('app-fix', 'src'));
-    expect(await fsp.realpath(actualDir!)).toBe(await fsp.realpath(worktree));
-    expect(await registry.acceptsWorkDir(project, registered)).toBe(false);
-    expect(await registry.acceptsWorkDir(project, mainCheckout(lab.dir('other')))).toBe(false);
-  });
-
-  it('accepts a working directory where the resolver would group it and nowhere a home repository would', async () => {
-    const home = mainCheckout(lab.dir('home'));
-    const notes = lab.dir('home', 'notes');
-    const { main, worktree } = repository();
-    const registry = build(new HostFileSystem(), undefined, home);
-
-    expect((await registry.resolveImplicit(notes)).root).toBe(slashPathOf(notes));
-    expect(await registry.acceptsWorkDir({ root: home }, notes)).toBe(false);
-    expect((await registry.resolveImplicit(worktree)).root).toBe(real(main));
-    expect(await registry.acceptsWorkDir({ root: real(main) }, worktree)).toBe(true);
-  });
-
-  it('writes and persists clientKind and visibility for newly created projects by client kind', async () => {
-    const cliDir = join(homeDir, 'cli-proj');
-    const cliImplicitDir = join(homeDir, 'cli-implicit');
-    const desktopDir = join(homeDir, 'desktop-proj');
-    const unknownDir = join(homeDir, 'unknown-proj');
-    for (const dir of [cliDir, cliImplicitDir, desktopDir, unknownDir]) mkdirSync(dir);
-
-    const cli = build(new HostFileSystem(), undefined, osHome, 'cli');
-    const managed = await cli.create({ root: cliDir });
-    const implicit = await cli.resolveImplicit(cliImplicitDir);
-    expect(managed).toMatchObject({ kind: 'managed', clientKind: 'cli', visibility: ['cli'] });
-    expect(implicit).toMatchObject({ kind: 'implicit', clientKind: 'cli', visibility: ['cli'] });
-
-    currentHost?.dispose();
-    const desktopService = build(new HostFileSystem(), undefined, osHome, 'desktop');
-    const desktopProject = await desktopService.create({ root: desktopDir });
-    expect(desktopProject.clientKind).toBe('desktop');
-    expect(desktopProject.visibility).toEqual(['desktop', 'cli']);
-
-    currentHost?.dispose();
-    const unknownService = build();
-    const unknownProject = await unknownService.create({ root: unknownDir });
-    expect(unknownProject.clientKind).toBeUndefined();
-    expect(unknownProject.visibility).toBeUndefined();
-
-    const onDisk = JSON.parse(await fsp.readFile(join(homeDir, 'projects.json'), 'utf8')) as PersistedProjectsFile;
-    expect(onDisk.schema_version).toBe(2);
-    expect(onDisk.projects[managed.id]).toMatchObject({ client_kind: 'cli', visibility: ['cli'] });
-    expect(onDisk.projects[implicit.id]).toMatchObject({ client_kind: 'cli', visibility: ['cli'] });
-    expect(onDisk.projects[desktopProject.id]).toMatchObject({
-      client_kind: 'desktop',
-      visibility: ['desktop', 'cli'],
-    });
-    expect(onDisk.projects[unknownProject.id]).not.toHaveProperty('client_kind');
-    expect(onDisk.projects[unknownProject.id]).not.toHaveProperty('visibility');
-  });
-
-  it('does not overwrite or narrow clientKind and visibility when resolveImplicit reuses an existing project', async () => {
-    const legacyDir = join(homeDir, 'legacy');
-    const cliDir = join(homeDir, 'cli-reuse');
-    mkdirSync(legacyDir);
-    mkdirSync(cliDir);
-
-    const legacyService = build();
-    const legacy = await legacyService.resolveImplicit(legacyDir);
-
-    currentHost?.dispose();
-    const cliService = build(new HostFileSystem(), undefined, osHome, 'cli');
-    const reusedLegacy = await cliService.resolveImplicit(legacyDir);
-    expect(reusedLegacy.clientKind).toBeUndefined();
-    expect(reusedLegacy.visibility).toBeUndefined();
-    const cliProject = await cliService.resolveImplicit(cliDir);
-
-    currentHost?.dispose();
-    const desktopService = build(new HostFileSystem(), undefined, osHome, 'desktop');
-    const reusedCli = await desktopService.resolveImplicit(cliDir);
-    expect(reusedCli).toMatchObject({ clientKind: 'cli', visibility: ['cli'] });
-    expect(legacy.id).toBe(reusedLegacy.id);
-    expect(cliProject.id).toBe(reusedCli.id);
-  });
-
-  it('preserves clientKind and visibility from session_index.jsonl when rebuilding, merging, and reviving implicit projects', async () => {
-    const taggedDir = join(homeDir, 'tagged');
-    const legacyDir = join(homeDir, 'legacy-index');
-    const taggedId = encodeWorkDirKey(taggedDir);
-    const legacyId = encodeWorkDirKey(legacyDir);
-    await seedSessionIndex([
-      {
-        sessionId: 's1',
-        sessionDir: join(homeDir, 'sessions', taggedId, 's1'),
-        workDir: taggedDir,
-        clientKind: 'vscode',
-        visibility: ['cli', 'vscode', 'acp'],
-      },
-      {
-        sessionId: 's2',
-        sessionDir: join(homeDir, 'sessions', legacyId, 's2'),
-        workDir: legacyDir,
-      },
-    ]);
-
-    const service = build();
-    const list = await service.list();
-    expect(list.find((ws) => ws.id === taggedId)).toMatchObject({
-      clientKind: 'vscode',
-      visibility: ['cli', 'vscode', 'acp'],
-    });
-    const legacy = list.find((ws) => ws.id === legacyId);
-    expect(legacy?.clientKind).toBeUndefined();
-    expect(legacy?.visibility).toBeUndefined();
-
-    await service.delete(taggedId);
-    const revived = await service.reviveImplicit(taggedId, taggedDir);
-    expect(revived).toMatchObject({ clientKind: 'vscode', visibility: ['cli', 'vscode', 'acp'] });
-  });
-
-  it('unions visibility across session index entries of the same implicit bucket when rebuilding', async () => {
-    const widenedDir = join(homeDir, 'widened-bucket');
-    const desktopDir = join(homeDir, 'desktop-bucket');
-    const widenedId = encodeWorkDirKey(widenedDir);
-    const desktopId = encodeWorkDirKey(desktopDir);
-    await seedSessionIndex([
-      {
-        sessionId: 's1',
-        sessionDir: join(homeDir, 'sessions', widenedId, 's1'),
-        workDir: widenedDir,
-        clientKind: 'cli',
-        visibility: ['cli', 'vscode', 'acp'],
-      },
-      {
-        sessionId: 's2',
-        sessionDir: join(homeDir, 'sessions', widenedId, 's2'),
-        workDir: widenedDir,
-        clientKind: 'cli',
-        visibility: ['cli', 'vscode', 'acp', 'desktop'],
-      },
-      {
-        sessionId: 's3',
-        sessionDir: join(homeDir, 'sessions', desktopId, 's3'),
-        workDir: desktopDir,
-        clientKind: 'cli',
-        visibility: ['cli', 'vscode', 'acp'],
-      },
-      {
-        sessionId: 's4',
-        sessionDir: join(homeDir, 'sessions', desktopId, 's4'),
-        workDir: desktopDir,
-        clientKind: 'desktop',
-      },
-    ]);
-
-    const service = build();
-    const list = await service.list();
-    expect(list.find((ws) => ws.id === widenedId)).toMatchObject({
-      clientKind: 'cli',
-      visibility: ['cli', 'vscode', 'acp', 'desktop'],
-    });
-    const desktopBucket = list.find((ws) => ws.id === desktopId);
-    expect(desktopBucket?.clientKind).toBe('cli');
-    expect(desktopBucket?.visibility).toBeUndefined();
-
-    await service.delete(widenedId);
-    const revived = await service.reviveImplicit(widenedId, widenedDir);
-    expect(revived).toMatchObject({ clientKind: 'cli', visibility: ['cli', 'vscode', 'acp', 'desktop'] });
-  });
-
-  it('addVisibleClients only adds client kinds and leaves unrestricted projects untouched', async () => {
-    const cliDir = join(homeDir, 'cli-widen');
-    const openDir = join(homeDir, 'open-widen');
-    mkdirSync(cliDir);
-    mkdirSync(openDir);
-
-    const initial = build();
-    const openProject = await initial.resolveImplicit(openDir);
-    currentHost?.dispose();
-
-    const cli = build(new HostFileSystem(), undefined, osHome, 'cli');
-    const cliProject = await cli.resolveImplicit(cliDir);
-
-    const updated = await cli.addVisibleClients(cliProject.id, ['desktop']);
-    expect(updated?.visibility).toEqual(['cli', 'desktop']);
-
-    published = [];
-    await cli.addVisibleClients(cliProject.id, ['desktop', 'cli']);
-    expect(published).toEqual([]);
-
-    currentHost?.dispose();
-    const unrestricted = build();
-    await unrestricted.addVisibleClients(openProject.id, ['desktop']);
-    expect((await unrestricted.get(openProject.id))?.visibility).toBeUndefined();
-    expect(published).toEqual([]);
-
-    const persisted = await restart().get(cliProject.id);
-    expect(persisted?.visibility).toEqual(['cli', 'desktop']);
-  });
-
-  it('unions visibility across all session_index.jsonl entries in a bucket and keeps unrestricted entries dominant', async () => {
-    const unionDir = join(homeDir, 'union-bucket');
-    const mixedDir = join(homeDir, 'mixed-bucket');
-    const unionId = encodeWorkDirKey(unionDir);
-    const mixedId = encodeWorkDirKey(mixedDir);
-    const unionLines = [
-      {
-        sessionId: 's-cli',
-        sessionDir: join(homeDir, 'sessions', unionId, 's-cli'),
-        workDir: unionDir,
-        clientKind: 'cli' as const,
-        visibility: ['cli' as const],
-      },
-      {
-        sessionId: 's-desk',
-        sessionDir: join(homeDir, 'sessions', unionId, 's-desk'),
-        workDir: unionDir,
-        clientKind: 'desktop' as const,
-        visibility: ['desktop' as const, 'cli' as const],
-      },
-    ];
-    await seedSessionIndex([
-      ...unionLines,
-      {
-        sessionId: 's-legacy',
-        sessionDir: join(homeDir, 'sessions', mixedId, 's-legacy'),
-        workDir: mixedDir,
-      },
-      {
-        sessionId: 's-cli-mixed',
-        sessionDir: join(homeDir, 'sessions', mixedId, 's-cli-mixed'),
-        workDir: mixedDir,
-        clientKind: 'cli',
-        visibility: ['cli'],
-      },
-    ]);
-
-    const service = build();
-    const list = await service.list();
-    expect(list.find((ws) => ws.id === unionId)).toMatchObject({
-      clientKind: 'cli',
-      visibility: ['cli', 'desktop'],
-    });
-    expect(list.find((ws) => ws.id === mixedId)?.visibility).toBeUndefined();
-
-    await service.delete(unionId);
-    expect((await service.reviveImplicit(unionId, unionDir)).visibility).toEqual(['cli', 'desktop']);
-    await service.delete(mixedId);
-    expect((await service.reviveImplicit(mixedId, mixedDir)).visibility).toBeUndefined();
-
-    currentHost?.dispose();
-    await seedSessionIndex(unionLines.toReversed());
-    await fsp.rm(join(homeDir, 'projects.json'), { force: true });
-    const reversed = (await restart().list()).find((ws) => ws.id === unionId);
-    expect(new Set(reversed?.visibility)).toEqual(new Set(['cli', 'desktop']));
-  });
-
-  it('widens a restricted project to unrestricted when an unrestricted session joins it', async () => {
-    const dir = join(homeDir, 'sdk-unrestricted');
-    mkdirSync(dir);
-    const cli = build(new HostFileSystem(), undefined, osHome, 'cli');
-    const project = await cli.resolveImplicit(dir);
-    expect(project.visibility).toEqual(['cli']);
-
-    published = [];
-    const updated = await cli.addVisibleClients(project.id, undefined);
-    expect(updated?.clientKind).toBe('cli');
-    expect(updated?.visibility).toBeUndefined();
-    expect(published).toHaveLength(1);
-
-    const onDisk = JSON.parse(await fsp.readFile(join(homeDir, 'projects.json'), 'utf8')) as PersistedProjectsFile;
-    expect(onDisk.projects[project.id]).toMatchObject({ client_kind: 'cli' });
-    expect(onDisk.projects[project.id]).not.toHaveProperty('visibility');
-  });
-
-  it('uses an explicit request clientKind over the host clientKind when creating projects', async () => {
-    const webDir = join(homeDir, 'cli-web-implicit');
-    const rcDir = join(homeDir, 'desktop-rc-managed');
-    mkdirSync(webDir);
-    mkdirSync(rcDir);
-
-    const cliHost = build(new HostFileSystem(), undefined, osHome, 'cli');
-    const implicit = await cliHost.resolveImplicit(webDir, 'cli/web');
-    expect(implicit).toMatchObject({ clientKind: 'cli/web', visibility: ['desktop', 'cli'] });
-
-    currentHost?.dispose();
-    const desktopHost = build(new HostFileSystem(), undefined, osHome, 'desktop');
-    const managed = await desktopHost.create({ root: rcDir, clientKind: 'desktop/rc' });
-    expect(managed).toMatchObject({ clientKind: 'desktop/rc', visibility: ['desktop', 'cli'] });
-  });
-
-  it('widens an existing implicit project from session_index.jsonl during startup merge', async () => {
-    const dir = join(homeDir, 'heal-existing');
-    mkdirSync(dir);
-    const cli = build(new HostFileSystem(), undefined, osHome, 'cli');
-    const project = await cli.resolveImplicit(dir);
-    expect(project.visibility).toEqual(['cli']);
-    currentHost?.dispose();
-
-    await seedSessionIndex([
-      {
-        sessionId: 's-widened',
-        sessionDir: join(homeDir, 'sessions', project.id, 's-widened'),
-        workDir: dir,
-        clientKind: 'cli',
-        visibility: ['cli', 'desktop'],
-      },
-    ]);
-    const healed = await restart().get(project.id);
-    expect(healed?.visibility).toEqual(['cli', 'desktop']);
-  });
-});
-
-describe('projects.json migration and patch', () => {
-  function createPersistence(storage = new FileStorageService(homeDir)): FileProjectPersistence {
-    return new FileProjectPersistence(
-      new JsonAtomicDocumentStore(storage),
-      storage,
-      stubBootstrap(homeDir),
-    );
-  }
-
-  async function readProjects(): Promise<PersistedProjectsFile & Record<string, unknown>> {
-    return JSON.parse(await fsp.readFile(join(homeDir, 'projects.json'), 'utf8')) as PersistedProjectsFile & Record<string, unknown>;
-  }
-
-  async function writeProjects(value: unknown): Promise<void> {
-    await fsp.writeFile(join(homeDir, 'projects.json'), JSON.stringify(value), 'utf8');
-  }
-
-  async function backupFiles(): Promise<string[]> {
-    return (await fsp.readdir(homeDir)).filter((name) =>
-      name.startsWith('workspaces.json.pre-projects-migration-'),
-    );
-  }
-
-  it('shares a parsed catalog across repeated reads until the file changes', async () => {
-    await writeProjects({ schema_version: 2, projects: {}, deleted_project_ids: [] });
-    const storage = new FileStorageService(homeDir);
-    const docs = new JsonAtomicDocumentStore(storage);
-    const get = spyOn(docs, 'get');
-    const persistence = new FileProjectPersistence(docs, storage, stubBootstrap(homeDir));
-    try {
-      const first = await persistence.load();
-      for (let index = 0; index < 64; index += 1) {
-        expect(await persistence.load()).toEqual(first);
-      }
-      expect(get.mock.calls.filter(([, key]) => key === 'projects.json')).toHaveLength(1);
-      await persistence.update((catalog) => ({ ...catalog, deletedIds: ['wd_removed'] }));
-      expect((await persistence.load())?.deletedIds).toEqual(['wd_removed']);
-    } finally {
-      persistence.dispose();
+    function repository(): { readonly main: string; readonly worktree: string } {
+      const main = mainCheckout(lab.dir('app'));
+      const worktree = linkedWorktree(`${main}/.git`, lab.dir('app-fix'));
+      return { main, worktree };
     }
-  });
 
-  it('refuses to write the catalog without the cross-process lock', async () => {
-    await writeProjects({ schema_version: 2, projects: {}, deleted_project_ids: [] });
-    const persistence = createPersistence();
-    await fsp.mkdir(join(homeDir, 'locks'), { recursive: true });
-    const holder = new LockFile(join(homeDir, 'locks', 'workspace-catalog.lock'));
-    expect(await holder.acquire()).toBe(true);
-    try {
-      await expect(
-        persistence.update((catalog) => ({ ...catalog, deletedIds: ['wd_removed'] })),
-      ).rejects.toThrow(/workspace-catalog\.lock/);
-      expect((await readProjects()).deleted_project_ids).toEqual([]);
-    } finally {
-      await holder.release();
-      persistence.dispose();
-    }
-  }, 20_000);
-
-  it('observes same-sized atomic replacement even when the modification time is preserved', async () => {
-    const original = { schema_version: 2, projects: {}, deleted_project_ids: ['old'] };
-    await writeProjects(original);
-    const persistence = createPersistence();
-    try {
-      expect((await persistence.load())?.deletedIds).toEqual(['old']);
-      const target = join(homeDir, 'projects.json');
-      const metadata = await fsp.stat(target);
-      const replacement = join(homeDir, 'replacement.json');
-      await fsp.writeFile(replacement, JSON.stringify({ ...original, deleted_project_ids: ['new'] }));
-      await fsp.utimes(replacement, metadata.atime, metadata.mtime);
-      await fsp.rename(replacement, target);
-      expect((await persistence.load())?.deletedIds).toEqual(['new']);
-      await fsp.writeFile(target, '{invalid');
-      await expect(persistence.load()).rejects.toThrow();
-      await writeProjects(original);
-      expect((await persistence.load())?.deletedIds).toEqual(['old']);
-    } finally {
-      persistence.dispose();
-    }
-  });
-
-  it('does not cache a snapshot when the file is atomically replaced during its read', async () => {
-    const original = { schema_version: 2, projects: {}, deleted_project_ids: ['old'] };
-    await writeProjects(original);
-    const storage = new FileStorageService(homeDir);
-    const docs = new JsonAtomicDocumentStore(storage);
-    const get = docs.get.bind(docs);
-    spyOn(docs, 'get').mockImplementationOnce((async (scope, key) => {
-      const value = await get(scope, key);
-      await docs.set(scope, key, { ...original, deleted_project_ids: ['new'] });
-      return value;
-    }) as typeof docs.get);
-    const persistence = new FileProjectPersistence(docs, storage, stubBootstrap(homeDir));
-    try {
-      expect((await persistence.load())?.deletedIds).toEqual(['old']);
-      expect((await persistence.load())?.deletedIds).toEqual(['new']);
-    } finally {
-      persistence.dispose();
-    }
-  });
-
-  it('migrates once, preserves source bytes, and ignores later legacy writes', async () => {
-    const id = 'wm_legacy';
-    const legacy = {
-      version: 1,
-      workspaces: {
-        [id]: {
-          root: homeDir,
-          name: 'legacy',
-          kind: 'managed',
-          additional_dirs: ['/tmp/extra'],
-          created_at: '2026-01-01T00:00:00.000Z',
-          last_opened_at: '2026-01-02T00:00:00.000Z',
-        },
-      },
-      deleted_workspace_ids: ['wd_deleted'],
-      idempotency_keys: { retry: id },
-      future_top_level: { nested: true },
-    };
-    await fsp.writeFile(join(homeDir, 'workspaces.json'), JSON.stringify(legacy), 'utf8');
-    const before = await fsp.readFile(join(homeDir, 'workspaces.json'), 'utf8');
-
-    const registry = build();
-    expect((await registry.list()).map((workspace) => workspace.id)).toEqual([id]);
-    const migrated = await readProjects();
-    expect(migrated.schema_version).toBe(2);
-    expect(migrated.projects[id]?.additional_dirs).toEqual(['/tmp/extra']);
-    expect(migrated.migration).toMatchObject({
-      source_file: 'workspaces.json',
-      source_version: 1,
-      source_sha256: createHash('sha256').update(before).digest('hex'),
-    });
-    expect(migrated['future_top_level']).toEqual({ nested: true });
-    expect(await fsp.readFile(join(homeDir, 'workspaces.json'), 'utf8')).toBe(before);
-    const backups = await backupFiles();
-    expect(backups).toHaveLength(1);
-    expect(await fsp.readFile(join(homeDir, backups[0]!), 'utf8')).toBe(before);
-
-    await fsp.writeFile(
-      join(homeDir, 'workspaces.json'),
-      JSON.stringify({ version: 1, workspaces: {}, deleted_workspace_ids: [] }),
-      'utf8',
-    );
-    expect((await restart().list()).map((workspace) => workspace.id)).toEqual([id]);
-    expect((await restart().get(id))?.additionalDirs).toEqual(['/tmp/extra']);
-    expect(await backupFiles()).toHaveLength(1);
-    expect((await readProjects())['future_top_level']).toEqual({ nested: true });
-  });
-
-  it.each([
-    { scenario: 'missing workspaces', legacy: {} },
-    { scenario: 'non-object workspaces', legacy: { version: 1, workspaces: null } },
-    {
-      scenario: 'non-array deletion tombstones',
-      legacy: { version: 1, workspaces: {}, deleted_workspace_ids: 'invalid' },
-    },
-  ])('rebuilds from the session index with $scenario', async ({ legacy }) => {
-    const workDir = join(homeDir, 'recovered');
-    const id = encodeWorkDirKey(workDir);
-    await fsp.writeFile(join(homeDir, 'workspaces.json'), JSON.stringify(legacy), 'utf8');
-    await seedSessionIndex([
-      {
-        sessionId: 's_recovered',
-        sessionDir: join(homeDir, 'sessions', id, 's_recovered'),
-        workDir,
-      },
-    ]);
-
-    expect((await build().list()).map((workspace) => workspace.id)).toEqual([id]);
-    const migrated = await readProjects();
-    expect(migrated.projects[id]?.root).toBe(slashPathOf(workDir));
-    expect(migrated.deleted_project_ids).toEqual([]);
-  });
-
-  it('initializes a fresh projects file without migration metadata', async () => {
-    expect(await build().list()).toEqual([]);
-    const file = await readProjects();
-    expect(file).toMatchObject({
-      schema_version: 2,
-      projects: {},
-      deleted_project_ids: [],
-      idempotency_keys: {},
-    });
-    expect(file.migration).toBeUndefined();
-  });
-
-  it('rejects a newer schema without rebuilding from legacy data', async () => {
-    await writeWorkspacesJson({});
-    const invalid = { schema_version: 3, projects: {}, deleted_project_ids: [] };
-    await writeProjects(invalid);
-    await expect(build().list()).rejects.toThrow(/newer than supported/);
-    expect(await fsp.readFile(join(homeDir, 'projects.json'), 'utf8')).toBe(JSON.stringify(invalid));
-  });
-
-  it('rejects malformed projects without rebuilding from legacy data', async () => {
-    await writeWorkspacesJson({});
-    await writeProjects({ schema_version: 2, projects: null, deleted_project_ids: [] });
-    await expect(build().list()).rejects.toThrow(/invalid projects.json projects/);
-  });
-
-  it.each([
-    { scenario: 'a single string', dirs: '/tmp/extra' },
-    { scenario: 'a non-string array item', dirs: ['/tmp/extra', 42] },
-  ])('rejects additional_dirs as $scenario in the new projects format', async ({ dirs }) => {
-    await writeProjects({
-      schema_version: 2,
-      projects: {
-        wm_bad: {
-          root: homeDir,
-          name: 'bad',
-          kind: 'managed',
-          additional_dirs: dirs,
-          created_at: '2026-01-01T00:00:00.000Z',
-          last_opened_at: '2026-01-01T00:00:00.000Z',
-        },
-      },
-      deleted_project_ids: [],
-    });
-
-    await expect(build().list()).rejects.toThrow(/invalid additional_dirs/);
-  });
-
-  it.each([
-    { scenario: 'unknown', kind: 'manged' },
-    { scenario: 'missing', kind: undefined },
-  ])('rejects $scenario kind in schema-v2 projects', async ({ kind }) => {
-    await writeProjects({
-      schema_version: 2,
-      projects: {
-        wm_bad: {
-          root: homeDir,
-          name: 'bad',
-          kind,
-          additional_dirs: [],
-          created_at: '2026-01-01T00:00:00.000Z',
-          last_opened_at: '2026-01-01T00:00:00.000Z',
-        },
-      },
-      deleted_project_ids: [],
-    });
-
-    await expect(build().list()).rejects.toThrow(/invalid kind/);
-  });
-
-  it.each([undefined, 'manged'])('defaults kind %s to implicit during legacy migration', async (kind) => {
-    await fsp.writeFile(join(homeDir, 'workspaces.json'), JSON.stringify({
-      version: 1,
-      workspaces: {
-        wd_legacy: {
-          root: homeDir,
-          name: 'legacy',
-          kind,
-          additional_dirs: [],
-          created_at: '2026-01-01T00:00:00.000Z',
-          last_opened_at: '2026-01-01T00:00:00.000Z',
-        },
-      },
-    }), 'utf8');
-
-    const list = await build().list();
-    expect(list).toHaveLength(1);
-    expect(list[0]?.kind).toBe('implicit');
-  });
-
-  it('keeps tolerant additional_dirs sanitation during legacy migration', async () => {
-    await fsp.writeFile(join(homeDir, 'workspaces.json'), JSON.stringify({
-      version: 1,
-      workspaces: {
-        wd_legacy: {
-          root: homeDir,
-          name: 'legacy',
-          additional_dirs: '/tmp/legacy',
-          created_at: '2026-01-01T00:00:00.000Z',
-          last_opened_at: '2026-01-01T00:00:00.000Z',
-        },
-      },
-    }), 'utf8');
-
-    const list = await build().list();
-    expect(list).toHaveLength(1);
-    expect(list[0]?.additionalDirs).toEqual([]);
-  });
-
-  it('coalesces concurrent first-load migration', async () => {
-    const id = encodeWorkDirKey(homeDir);
-    await writeWorkspacesJson({
-      [id]: {
-        root: homeDir,
-        name: 'legacy',
-        created_at: '2026-01-01T00:00:00.000Z',
-        last_opened_at: '2026-01-02T00:00:00.000Z',
-      },
-    });
-    const first = createPersistence();
-    const second = createPersistence();
-    try {
-      const [a, b] = await Promise.all([first.load(), second.load()]);
-      expect(a?.workspaces.map((workspace) => workspace.id)).toEqual([id]);
-      expect(b?.workspaces.map((workspace) => workspace.id)).toEqual([id]);
-      expect(await backupFiles()).toHaveLength(1);
-      expect((await readProjects()).projects[id]?.name).toBe('legacy');
-    } finally {
-      first.dispose();
-      second.dispose();
-    }
-  });
-
-  it('retries migration after transient snapshot conflicts', async () => {
-    const storage = new FileStorageService(homeDir);
-    const read = storage.read.bind(storage);
-    let attempts = 0;
-    spyOn(storage, 'read').mockImplementation(async (scope, key) => {
-      if (key === 'workspaces.json' && attempts < 6) {
-        attempts += 1;
-        return new TextEncoder().encode(JSON.stringify({ version: 1, workspaces: {}, attempt: attempts }));
-      }
-      return read(scope, key);
-    });
-    const persistence = createPersistence(storage);
-
-    try {
-      await expect(persistence.load()).rejects.toThrow(/changed repeatedly/);
-      expect((await persistence.load())?.workspaces).toEqual([]);
-    } finally {
-      persistence.dispose();
-    }
-  });
-
-  it.skipIf(process.platform === 'win32')('watches consecutive atomic projects replacements', async () => {
-    const persistence = createPersistence();
-    const id = 'wm_watch';
-    const entry: PersistedProjectEntry = {
-      root: homeDir,
-      name: 'initial',
-      kind: 'managed',
-      additional_dirs: [],
-      created_at: '2026-01-01T00:00:00.000Z',
-      last_opened_at: '2026-01-01T00:00:00.000Z',
-    };
-    const replace = async (name: string): Promise<void> => {
-      const temporary = join(homeDir, `projects-${name}.tmp`);
+    async function seedSession(
+      bucket: string,
+      sessionId: string,
+      meta: Record<string, unknown> = {},
+    ): Promise<void> {
+      const dir = join(homeDir, 'sessions', bucket, sessionId);
+      await fsp.mkdir(dir, { recursive: true });
       await fsp.writeFile(
-        temporary,
-        JSON.stringify({
-          schema_version: 2,
-          projects: { [id]: { ...entry, name } },
-          deleted_project_ids: [],
-          idempotency_keys: {},
-        }),
+        join(dir, 'state.json'),
+        JSON.stringify({ version: 2, createdAt: 1, updatedAt: 1, ...meta }),
         'utf8',
       );
-      await fsp.rename(temporary, join(homeDir, 'projects.json'));
-    };
-
-    try {
-      await persistence.load();
-      let events = 0;
-      persistence.onDidChange(() => {
-        events += 1;
-      });
-      await replace('first');
-      await waitFor(() => {
-        expect(events).toBeGreaterThan(0);
-      });
-      await new Promise((resolve) => setTimeout(resolve, 400));
-      const firstEvents = events;
-
-      await replace('second');
-      await waitFor(() => {
-        expect(events).toBeGreaterThan(firstEvents);
-      });
-    } finally {
-      persistence.dispose();
     }
-  });
 
-  it('merges concurrent patches and preserves unrelated records and extensions', async () => {
-    const idA = 'wd_a';
-    const idB = 'wd_b';
-    const entry = (root: string, name: string): PersistedProjectEntry => ({
-      root,
-      name,
-      kind: 'implicit',
-      additional_dirs: [],
-      created_at: '2026-01-01T00:00:00.000Z',
-      last_opened_at: '2026-01-01T00:00:00.000Z',
-    });
-    await writeProjects({
-      schema_version: 2,
-      projects: {
-        [idA]: entry('/a', 'a'),
-        [idB]: { ...entry('/b', 'b'), icon: 'rocket-2' },
-      },
-      deleted_project_ids: [],
-      idempotency_keys: { keep: idA },
-      future_top_level: { nested: true },
-    });
-    const first = createPersistence();
-    const second = createPersistence();
-    try {
-      await Promise.all([first.load(), second.load()]);
-      await Promise.all([
-        first.update((catalog) => ({
-          ...catalog,
-          workspaces: catalog.workspaces.map((workspace) =>
-            workspace.id === idA ? { ...workspace, name: 'renamed-a' } : workspace,
-          ),
-        })),
-        second.update((catalog) => ({
-          ...catalog,
-          workspaces: catalog.workspaces.map((workspace) =>
-            workspace.id === idB ? { ...workspace, name: 'renamed-b' } : workspace,
-          ),
-        })),
+    function implicitEntry(root: string): PersistedProjectEntry {
+      return {
+        root,
+        name: root.split(/[\\/]/).pop() ?? root,
+        kind: 'implicit',
+        created_at: '2026-01-01T00:00:00.000Z',
+        last_opened_at: '2026-01-01T00:00:00.000Z',
+      };
+    }
+
+    function buildIsolated(): IProjectService {
+      const fileStorage = new FileStorageService(homeDir);
+      const hostFs = new HostFileSystem();
+      const host = createScopedTestHost([
+        stubPair(IFileSystemStorageService, fileStorage),
+        stubPair(IAtomicDocumentStore, new JsonAtomicDocumentStore(fileStorage)),
+        stubPair(IAppendLogStore, new AppendLogStore(fileStorage, noopLog)),
+        stubPair(ILogService, noopLog),
+        stubPair(IBootstrapService, stubBootstrap(homeDir)),
+        stubPair(IHostFileSystem, hostFs),
+        stubPair(
+          IProjectLocalConfigService,
+          new FileProjectLocalConfigService(stubBootstrap(homeDir), hostFs),
+        ),
+        stubPair(IEventService, {
+          publish: () => {},
+          subscribe: () => ({ dispose: () => {} }),
+        } as unknown as IEventService),
+        stubPair(IHostEnvironment, stubHostEnvironment(osHome)),
+        stubPair(ITelemetryService, recordingTelemetry),
+        stubPair(IProjectTrustStore, trustStoreFor(fileStorage)),
       ]);
-      const saved = await readProjects();
-      expect(saved.projects[idA]?.name).toBe('renamed-a');
-      expect(saved.projects[idB]?.name).toBe('renamed-b');
-      expect((saved.projects[idB] as unknown as Record<string, unknown>)['icon']).toBe('rocket-2');
-      expect(saved.idempotency_keys).toEqual({ keep: idA });
-      expect(saved['future_top_level']).toEqual({ nested: true });
-
-      const before = await fsp.readFile(join(homeDir, 'projects.json'), 'utf8');
-      await first.update((catalog) => catalog);
-      expect(await fsp.readFile(join(homeDir, 'projects.json'), 'utf8')).toBe(before);
-    } finally {
-      first.dispose();
-      second.dispose();
+      isolated.push(host);
+      return host.app.accessor.get(IProjectService);
     }
+
+    it('registers the main checkout, not the worktree, when a fresh worktree resolves first', async () => {
+      const { main, worktree } = repository();
+
+      const resolved = await build().resolveImplicit(worktree);
+
+      expect(resolved).toMatchObject({
+        id: encodeWorkDirKey(real(main)),
+        root: real(main),
+        kind: 'implicit',
+      });
+      expect(Object.keys((await readRegistry()).workspaces)).toEqual([
+        encodeWorkDirKey(real(main)),
+      ]);
+      expect(published.map((event) => event.type)).toEqual(['event.workspace.created']);
+    });
+
+    it('groups a subdirectory of the main checkout into the project registered at the checkout', async () => {
+      const { main } = repository();
+      const registry = build();
+      const project = await registry.resolveImplicit(main);
+
+      const nested = await registry.resolveImplicit(lab.dir('app', 'src'));
+
+      expect(nested).toEqual({ ...project, lastOpenedAt: nested.lastOpenedAt });
+      expect(project.id).toBe(encodeWorkDirKey(main));
+    });
+
+    it.skipIf(process.platform === 'win32')(
+      'groups a worktree reached through a symlinked path into the existing main checkout project',
+      async () => {
+        const { main, worktree } = repository();
+        const registry = build();
+        const project = await registry.resolveImplicit(main);
+        const link = `${lab.base}/app-fix-link`;
+        await fsp.symlink(worktree, link, 'dir');
+
+        expect((await registry.resolveImplicit(link)).id).toBe(project.id);
+        expect((await registry.resolveImplicit(worktree)).id).toBe(project.id);
+        expect(await registry.list()).toHaveLength(1);
+      },
+    );
+
+    it('never looks at the directories of other implicit projects while it resolves a repository', async () => {
+      const { main, worktree } = repository();
+      const share = '/unreachable-share/project';
+      await writeProjectsJson({ [encodeWorkDirKey(share)]: implicitEntry(share) });
+      const hostFs = new HostFileSystem();
+      const calls = [spyOn(hostFs, 'realpath'), spyOn(hostFs, 'stat'), spyOn(hostFs, 'lstat')];
+      const registry = build(hostFs);
+
+      expect(await registry.peekImplicit(worktree)).toMatchObject({ root: real(main) });
+      expect((await registry.resolveImplicit(worktree)).root).toBe(real(main));
+
+      expect(calls.flatMap((call) => call.mock.calls.map(([path]) => path))).not.toContain(share);
+    });
+
+    it('moves a worktree whose own project holds no sessions over to the main checkout project', async () => {
+      const { main, worktree } = repository();
+      await writeProjectsJson({
+        [encodeWorkDirKey(main)]: implicitEntry(main),
+        [encodeWorkDirKey(worktree)]: implicitEntry(worktree),
+      });
+
+      const resolved = await build().resolveImplicit(worktree);
+
+      expect(resolved.id).toBe(encodeWorkDirKey(main));
+    });
+
+    it('keeps an existing worktree project that holds sessions, archived ones included', async () => {
+      const { main, worktree } = repository();
+      await writeProjectsJson({
+        [encodeWorkDirKey(main)]: implicitEntry(main),
+        [encodeWorkDirKey(worktree)]: implicitEntry(worktree),
+      });
+      await seedSession(encodeWorkDirKey(worktree), 's-archived', {
+        cwd: worktree,
+        archived: true,
+      });
+      const before = await fsp.readFile(join(homeDir, 'projects.json'), 'utf8');
+
+      const registry = build();
+      expect((await registry.list()).map((ws) => ws.id).toSorted()).toEqual(
+        [encodeWorkDirKey(main), encodeWorkDirKey(worktree)].toSorted(),
+      );
+      expect(await fsp.readFile(join(homeDir, 'projects.json'), 'utf8')).toBe(before);
+
+      const resolved = await registry.resolveImplicit(worktree);
+      expect(resolved).toMatchObject({
+        id: encodeWorkDirKey(worktree),
+        root: slashPathOf(worktree),
+      });
+    });
+
+    it('counts a session in a Windows casing alias bucket as the own project holding sessions', async () => {
+      const typedRoot = 'C:\\Users\\Me\\app-fix';
+      const aliasRoot = 'c:\\users\\me\\app-fix';
+      await writeProjectsJson({
+        [encodeWorkDirKey(typedRoot)]: implicitEntry(typedRoot),
+        [encodeWorkDirKey(aliasRoot)]: implicitEntry(aliasRoot),
+      });
+      await seedSession(encodeWorkDirKey(aliasRoot), 's-alias', { cwd: aliasRoot });
+
+      const resolved = await build(allDirsHostFs()).resolveImplicit('C:/Users/Me/app-fix');
+
+      expect(resolved.id).toBe(encodeWorkDirKey(typedRoot));
+    });
+
+    it('resolves the original directory of an implicit project whose primary moved to that project', async () => {
+      const original = lab.dir('app');
+      const moved = lab.dir('app-moved');
+      const id = encodeWorkDirKey(original);
+      await writeProjectsJson({ [id]: implicitEntry(moved) });
+      await seedSession(id, 's-old', { cwd: original });
+
+      const resolved = await build().resolveImplicit(original);
+
+      expect(resolved).toMatchObject({ id, root: slashPathOf(moved) });
+    });
+
+    it('keeps worktrees and subdirectories out of a project whose primary an older version moved out of their repository', async () => {
+      const { main, worktree } = repository();
+      const subdir = lab.dir('app', 'src');
+      const id = encodeWorkDirKey(main);
+      const moved = { id, root: mainCheckout(lab.dir('other')) };
+      await writeProjectsJson({ [id]: { ...implicitEntry(main), root: moved.root } });
+      const registry = build();
+
+      for (const dir of [worktree, subdir]) {
+        expect(await registry.resolveImplicit(dir)).toMatchObject({
+          id: encodeWorkDirKey(dir),
+          root: slashPathOf(dir),
+        });
+      }
+      expect(await registry.resolveImplicit(main)).toMatchObject({
+        ...moved,
+        root: slashPathOf(moved.root),
+      });
+      expect(await registry.resolveImplicit(lab.dir('other', 'src'))).toMatchObject({
+        ...moved,
+        root: slashPathOf(moved.root),
+      });
+    });
+
+    it('sends a deleted worktree project to the main checkout and revives it for its old sessions', async () => {
+      const { main, worktree } = repository();
+      const worktreeId = encodeWorkDirKey(worktree);
+      await writeProjectsJson({
+        [encodeWorkDirKey(main)]: implicitEntry(main),
+        [worktreeId]: implicitEntry(worktree),
+      });
+      await seedSession(worktreeId, 's-old', { cwd: worktree });
+      const registry = build();
+      await registry.delete(worktreeId);
+
+      expect((await registry.resolveImplicit(worktree)).id).toBe(encodeWorkDirKey(main));
+
+      const revived = await registry.reviveImplicit(worktreeId, worktree);
+      expect(revived).toMatchObject({
+        id: worktreeId,
+        root: slashPathOf(worktree),
+        kind: 'implicit',
+      });
+      expect((await readRegistry()).deleted_workspace_ids).toEqual([]);
+    });
+
+    it('revives a grouped bucket from the project root its worktree session recorded and refuses a bucket no recorded directory hashes to', async () => {
+      const { main, worktree } = repository();
+      const mainId = encodeWorkDirKey(real(main));
+      const movedId = encodeWorkDirKey('/moved');
+      await seedSessionIndex([
+        {
+          sessionId: 's-wt',
+          sessionDir: join(homeDir, 'sessions', mainId, 's-wt'),
+          workDir: `${worktree}/src`,
+          projectRoot: real(main),
+        },
+        {
+          sessionId: 's-moved',
+          sessionDir: join(homeDir, 'sessions', movedId, 's-moved'),
+          workDir: `${worktree}/src`,
+          projectRoot: '/elsewhere',
+        },
+      ]);
+      const registry = build();
+
+      expect(await registry.reviveImplicit(mainId, `${worktree}/src`)).toMatchObject({
+        id: mainId,
+        root: real(main),
+      });
+      await expect(registry.reviveImplicit(movedId, worktree)).rejects.toMatchObject({
+        code: ErrorCodes.WORKSPACE_NOT_FOUND,
+      });
+      await expect(
+        registry.reviveImplicit(encodeWorkDirKey('/nowhere'), worktree),
+      ).rejects.toMatchObject({
+        code: ErrorCodes.WORKSPACE_NOT_FOUND,
+      });
+      await expect(
+        registry.reviveImplicit('wm_00000000-0000-0000-0000-000000000000', worktree),
+      ).rejects.toMatchObject({
+        code: ErrorCodes.WORKSPACE_NOT_FOUND,
+      });
+    });
+
+    it('revives a removed repository project from the root a subdirectory session recorded after all of it is gone', async () => {
+      const { main } = repository();
+      const subdir = lab.dir('app', 'src', 'lib');
+      const registry = build();
+      const { id } = await registry.resolveImplicit(subdir);
+      const windowsId = encodeWorkDirKey('C:/code/app');
+      await seedSessionIndex([
+        {
+          sessionId: 's-sub',
+          sessionDir: join(homeDir, 'sessions', id, 's-sub'),
+          workDir: subdir,
+          projectRoot: main,
+        },
+        {
+          sessionId: 's-win',
+          sessionDir: join(homeDir, 'sessions', windowsId, 's-win'),
+          workDir: 'C:\\code\\app\\src',
+          projectRoot: 'C:\\code\\app',
+        },
+      ]);
+      await registry.delete(id);
+      await fsp.rm(main, { recursive: true });
+
+      expect(await registry.reviveImplicit(id, subdir)).toMatchObject({
+        id,
+        root: slashPathOf(main),
+        kind: 'implicit',
+      });
+      expect((await readRegistry()).deleted_workspace_ids).toEqual([]);
+      expect(await registry.reviveImplicit(windowsId, 'C:\\code\\app\\src')).toMatchObject({
+        id: windowsId,
+        root: 'C:/code/app',
+      });
+    });
+
+    it('never registers a worktree project from grouped session-index lines on restart', async () => {
+      const { main, worktree } = repository();
+      const mainId = encodeWorkDirKey(main);
+      await writeProjectsJson({ [mainId]: implicitEntry(main) });
+      await seedSessionIndex([
+        {
+          sessionId: 's-grouped',
+          sessionDir: join(homeDir, 'sessions', mainId, 's-grouped'),
+          workDir: worktree,
+        },
+      ]);
+
+      expect((await build().list()).map((ws) => ws.id)).toEqual([mainId]);
+      expect(Object.keys((await readRegistry()).workspaces)).toEqual([mainId]);
+    });
+
+    it('rebuilds the main checkout project, and no worktree project, from a cleared catalog', async () => {
+      const { main, worktree } = repository();
+      const other = repository2();
+      const mainId = encodeWorkDirKey(real(main));
+      const literalId = encodeWorkDirKey(other.main);
+      const legacyWorktreeId = encodeWorkDirKey(other.worktree);
+      await seedSessionIndex([
+        {
+          sessionId: 's-1',
+          sessionDir: join(homeDir, 'sessions', mainId, 's-1'),
+          workDir: worktree,
+          projectRoot: real(main),
+        },
+        {
+          sessionId: 's-2',
+          sessionDir: join(homeDir, 'sessions', literalId, 's-2'),
+          workDir: `${other.main}/src`,
+          projectRoot: other.main,
+        },
+        {
+          sessionId: 's-3',
+          sessionDir: join(homeDir, 'sessions', legacyWorktreeId, 's-3'),
+          workDir: other.worktree,
+        },
+        {
+          sessionId: 's-4',
+          sessionDir: join(homeDir, 'sessions', encodeWorkDirKey('/gone'), 's-4'),
+          workDir: `${worktree}/missing`,
+          projectRoot: '/elsewhere',
+        },
+        {
+          sessionId: 's-5',
+          sessionDir: join(homeDir, 'sessions', encodeWorkDirKey('/gone/app'), 's-5'),
+          workDir: '/gone/app/src',
+          projectRoot: '/gone/app',
+        },
+      ]);
+
+      const rebuilt = await build().list();
+
+      expect(rebuilt.map((ws) => [ws.id, ws.root]).toSorted()).toEqual(
+        [
+          [mainId, real(main)],
+          [literalId, slashPathOf(other.main)],
+          [legacyWorktreeId, slashPathOf(other.worktree)],
+          [encodeWorkDirKey('/gone/app'), '/gone/app'],
+        ].toSorted(),
+      );
+    });
+
+    function repository2(): { readonly main: string; readonly worktree: string } {
+      const main = mainCheckout(lab.dir('lib'));
+      mkdirSync(`${main}/src`, { recursive: true });
+      const worktree = linkedWorktree(`${main}/.git`, lab.dir('lib-fix'));
+      return { main, worktree };
+    }
+
+    it('converges two processes resolving two fresh worktrees on one main checkout project', async () => {
+      const main = mainCheckout(lab.dir('app'));
+      const first = linkedWorktree(`${main}/.git`, lab.dir('app-one'));
+      const second = linkedWorktree(`${main}/.git`, lab.dir('app-two'));
+
+      const [a, b] = await Promise.all([
+        buildIsolated().resolveImplicit(first),
+        buildIsolated().resolveImplicit(second),
+      ]);
+
+      expect(a.id).toBe(b.id);
+      expect(Object.keys((await readRegistry()).workspaces)).toEqual([a.id]);
+    });
+
+    it('keeps a directory below a home repository on its own project', async () => {
+      const home = mainCheckout(lab.dir('home'));
+      const notes = lab.dir('home', 'notes');
+
+      const resolved = await build(new HostFileSystem(), undefined, home).resolveImplicit(notes);
+
+      expect(resolved).toMatchObject({ id: encodeWorkDirKey(notes), root: slashPathOf(notes) });
+    });
+
+    it('keeps a directory under an empty .git directory on its own project', async () => {
+      lab.dir('emptygit', '.git');
+      const subdir = lab.dir('emptygit', 'sub');
+
+      const resolved = await build().resolveImplicit(subdir);
+
+      expect(resolved).toMatchObject({ id: encodeWorkDirKey(subdir), root: slashPathOf(subdir) });
+      expect(tracked).toEqual([
+        { event: 'project_locate_degraded', properties: { reason: 'unreadable-dotgit' } },
+      ]);
+    });
+
+    it('keeps a forged worktree pointer on its own project and reports it once however often it is asked', async () => {
+      const { main } = repository();
+      const evil = forgedPointer(lab.dir('evil'), `${main}/.git/worktrees/app-fix`);
+      const registry = build();
+
+      expect(workspaceRootKey((await registry.resolveImplicit(evil)).root)).toBe(
+        workspaceRootKey(evil),
+      );
+      expect(workspaceRootKey((await registry.peekImplicit(evil)).root)).toBe(
+        workspaceRootKey(evil),
+      );
+      expect(workspaceRootKey((await registry.resolveImplicit(evil)).root)).toBe(
+        workspaceRootKey(evil),
+      );
+
+      expect(tracked).toEqual([
+        { event: 'project_locate_degraded', properties: { reason: 'backpointer-mismatch' } },
+      ]);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]?.fields).toMatchObject({ reason: 'backpointer-mismatch' });
+      const warningFields = warnings[0]!.fields as { readonly dir?: string };
+      expect(workspaceRootKey(warningFields.dir ?? '')).toBe(workspaceRootKey(evil));
+    });
+
+    it('peeks the same decision without writing the catalog', async () => {
+      const { main, worktree } = repository();
+      const registry = build();
+      await registry.list();
+      const before = await fsp.readFile(join(homeDir, 'projects.json'), 'utf8');
+
+      const decision = await registry.peekImplicit(worktree);
+
+      expect(decision).toEqual({ id: encodeWorkDirKey(real(main)), root: real(main) });
+      expect(await fsp.readFile(join(homeDir, 'projects.json'), 'utf8')).toBe(before);
+      expect(published).toEqual([]);
+    });
+
+    it('accepts the checkouts of the project repository as working directories and nothing a project only registers', async () => {
+      const { main, worktree } = repository();
+      const registered = lab.dir('lib');
+      const registry = build();
+      const project = await registry.create({ root: main, additionalDirs: [registered] });
+
+      expect(await registry.acceptsWorkDir(project, main)).toBe(true);
+      expect(await registry.acceptsWorkDir(project, lab.dir('app', 'src'))).toBe(true);
+      expect(await registry.acceptsWorkDir(project, lab.dir('app-fix', 'src'))).toBe(true);
+      expect(await registry.acceptsWorkDir({ root: worktree }, main)).toBe(true);
+      const actualDir = await registry.projectDirAt(project, lab.dir('app-fix', 'src'));
+      expect(await fsp.realpath(actualDir!)).toBe(await fsp.realpath(worktree));
+      expect(await registry.acceptsWorkDir(project, registered)).toBe(false);
+      expect(await registry.acceptsWorkDir(project, mainCheckout(lab.dir('other')))).toBe(false);
+    });
+
+    it('accepts a working directory where the resolver would group it and nowhere a home repository would', async () => {
+      const home = mainCheckout(lab.dir('home'));
+      const notes = lab.dir('home', 'notes');
+      const { main, worktree } = repository();
+      const registry = build(new HostFileSystem(), undefined, home);
+
+      expect((await registry.resolveImplicit(notes)).root).toBe(slashPathOf(notes));
+      expect(await registry.acceptsWorkDir({ root: home }, notes)).toBe(false);
+      expect((await registry.resolveImplicit(worktree)).root).toBe(real(main));
+      expect(await registry.acceptsWorkDir({ root: real(main) }, worktree)).toBe(true);
+    });
+
+    it('writes and persists clientKind and visibility for newly created projects by client kind', async () => {
+      const cliDir = join(homeDir, 'cli-proj');
+      const cliImplicitDir = join(homeDir, 'cli-implicit');
+      const desktopDir = join(homeDir, 'desktop-proj');
+      const unknownDir = join(homeDir, 'unknown-proj');
+      for (const dir of [cliDir, cliImplicitDir, desktopDir, unknownDir]) mkdirSync(dir);
+
+      const cli = build(new HostFileSystem(), undefined, osHome, 'cli');
+      const managed = await cli.create({ root: cliDir });
+      const implicit = await cli.resolveImplicit(cliImplicitDir);
+      expect(managed).toMatchObject({ kind: 'managed', clientKind: 'cli', visibility: ['cli'] });
+      expect(implicit).toMatchObject({ kind: 'implicit', clientKind: 'cli', visibility: ['cli'] });
+
+      currentHost?.dispose();
+      const desktopService = build(new HostFileSystem(), undefined, osHome, 'desktop');
+      const desktopProject = await desktopService.create({ root: desktopDir });
+      expect(desktopProject.clientKind).toBe('desktop');
+      expect(desktopProject.visibility).toEqual(['desktop', 'cli']);
+
+      currentHost?.dispose();
+      const unknownService = build();
+      const unknownProject = await unknownService.create({ root: unknownDir });
+      expect(unknownProject.clientKind).toBeUndefined();
+      expect(unknownProject.visibility).toBeUndefined();
+
+      const onDisk = JSON.parse(
+        await fsp.readFile(join(homeDir, 'projects.json'), 'utf8'),
+      ) as PersistedProjectsFile;
+      expect(onDisk.schema_version).toBe(2);
+      expect(onDisk.projects[managed.id]).toMatchObject({
+        client_kind: 'cli',
+        visibility: ['cli'],
+      });
+      expect(onDisk.projects[implicit.id]).toMatchObject({
+        client_kind: 'cli',
+        visibility: ['cli'],
+      });
+      expect(onDisk.projects[desktopProject.id]).toMatchObject({
+        client_kind: 'desktop',
+        visibility: ['desktop', 'cli'],
+      });
+      expect(onDisk.projects[unknownProject.id]).not.toHaveProperty('client_kind');
+      expect(onDisk.projects[unknownProject.id]).not.toHaveProperty('visibility');
+    });
+
+    it('does not overwrite or narrow clientKind and visibility when resolveImplicit reuses an existing project', async () => {
+      const legacyDir = join(homeDir, 'legacy');
+      const cliDir = join(homeDir, 'cli-reuse');
+      mkdirSync(legacyDir);
+      mkdirSync(cliDir);
+
+      const legacyService = build();
+      const legacy = await legacyService.resolveImplicit(legacyDir);
+
+      currentHost?.dispose();
+      const cliService = build(new HostFileSystem(), undefined, osHome, 'cli');
+      const reusedLegacy = await cliService.resolveImplicit(legacyDir);
+      expect(reusedLegacy.clientKind).toBeUndefined();
+      expect(reusedLegacy.visibility).toBeUndefined();
+      const cliProject = await cliService.resolveImplicit(cliDir);
+
+      currentHost?.dispose();
+      const desktopService = build(new HostFileSystem(), undefined, osHome, 'desktop');
+      const reusedCli = await desktopService.resolveImplicit(cliDir);
+      expect(reusedCli).toMatchObject({ clientKind: 'cli', visibility: ['cli'] });
+      expect(legacy.id).toBe(reusedLegacy.id);
+      expect(cliProject.id).toBe(reusedCli.id);
+    });
+
+    it('preserves clientKind and visibility from session_index.jsonl when rebuilding, merging, and reviving implicit projects', async () => {
+      const taggedDir = join(homeDir, 'tagged');
+      const legacyDir = join(homeDir, 'legacy-index');
+      const taggedId = encodeWorkDirKey(taggedDir);
+      const legacyId = encodeWorkDirKey(legacyDir);
+      await seedSessionIndex([
+        {
+          sessionId: 's1',
+          sessionDir: join(homeDir, 'sessions', taggedId, 's1'),
+          workDir: taggedDir,
+          clientKind: 'vscode',
+          visibility: ['cli', 'vscode', 'acp'],
+        },
+        {
+          sessionId: 's2',
+          sessionDir: join(homeDir, 'sessions', legacyId, 's2'),
+          workDir: legacyDir,
+        },
+      ]);
+
+      const service = build();
+      const list = await service.list();
+      expect(list.find((ws) => ws.id === taggedId)).toMatchObject({
+        clientKind: 'vscode',
+        visibility: ['cli', 'vscode', 'acp'],
+      });
+      const legacy = list.find((ws) => ws.id === legacyId);
+      expect(legacy?.clientKind).toBeUndefined();
+      expect(legacy?.visibility).toBeUndefined();
+
+      await service.delete(taggedId);
+      const revived = await service.reviveImplicit(taggedId, taggedDir);
+      expect(revived).toMatchObject({ clientKind: 'vscode', visibility: ['cli', 'vscode', 'acp'] });
+    });
+
+    it('unions visibility across session index entries of the same implicit bucket when rebuilding', async () => {
+      const widenedDir = join(homeDir, 'widened-bucket');
+      const desktopDir = join(homeDir, 'desktop-bucket');
+      const widenedId = encodeWorkDirKey(widenedDir);
+      const desktopId = encodeWorkDirKey(desktopDir);
+      await seedSessionIndex([
+        {
+          sessionId: 's1',
+          sessionDir: join(homeDir, 'sessions', widenedId, 's1'),
+          workDir: widenedDir,
+          clientKind: 'cli',
+          visibility: ['cli', 'vscode', 'acp'],
+        },
+        {
+          sessionId: 's2',
+          sessionDir: join(homeDir, 'sessions', widenedId, 's2'),
+          workDir: widenedDir,
+          clientKind: 'cli',
+          visibility: ['cli', 'vscode', 'acp', 'desktop'],
+        },
+        {
+          sessionId: 's3',
+          sessionDir: join(homeDir, 'sessions', desktopId, 's3'),
+          workDir: desktopDir,
+          clientKind: 'cli',
+          visibility: ['cli', 'vscode', 'acp'],
+        },
+        {
+          sessionId: 's4',
+          sessionDir: join(homeDir, 'sessions', desktopId, 's4'),
+          workDir: desktopDir,
+          clientKind: 'desktop',
+        },
+      ]);
+
+      const service = build();
+      const list = await service.list();
+      expect(list.find((ws) => ws.id === widenedId)).toMatchObject({
+        clientKind: 'cli',
+        visibility: ['cli', 'vscode', 'acp', 'desktop'],
+      });
+      const desktopBucket = list.find((ws) => ws.id === desktopId);
+      expect(desktopBucket?.clientKind).toBe('cli');
+      expect(desktopBucket?.visibility).toBeUndefined();
+
+      await service.delete(widenedId);
+      const revived = await service.reviveImplicit(widenedId, widenedDir);
+      expect(revived).toMatchObject({
+        clientKind: 'cli',
+        visibility: ['cli', 'vscode', 'acp', 'desktop'],
+      });
+    });
+
+    it('addVisibleClients only adds client kinds and leaves unrestricted projects untouched', async () => {
+      const cliDir = join(homeDir, 'cli-widen');
+      const openDir = join(homeDir, 'open-widen');
+      mkdirSync(cliDir);
+      mkdirSync(openDir);
+
+      const initial = build();
+      const openProject = await initial.resolveImplicit(openDir);
+      currentHost?.dispose();
+
+      const cli = build(new HostFileSystem(), undefined, osHome, 'cli');
+      const cliProject = await cli.resolveImplicit(cliDir);
+
+      const updated = await cli.addVisibleClients(cliProject.id, ['desktop']);
+      expect(updated?.visibility).toEqual(['cli', 'desktop']);
+
+      published = [];
+      await cli.addVisibleClients(cliProject.id, ['desktop', 'cli']);
+      expect(published).toEqual([]);
+
+      currentHost?.dispose();
+      const unrestricted = build();
+      await unrestricted.addVisibleClients(openProject.id, ['desktop']);
+      expect((await unrestricted.get(openProject.id))?.visibility).toBeUndefined();
+      expect(published).toEqual([]);
+
+      const persisted = await restart().get(cliProject.id);
+      expect(persisted?.visibility).toEqual(['cli', 'desktop']);
+    });
+
+    it('unions visibility across all session_index.jsonl entries in a bucket and keeps unrestricted entries dominant', async () => {
+      const unionDir = join(homeDir, 'union-bucket');
+      const mixedDir = join(homeDir, 'mixed-bucket');
+      const unionId = encodeWorkDirKey(unionDir);
+      const mixedId = encodeWorkDirKey(mixedDir);
+      const unionLines = [
+        {
+          sessionId: 's-cli',
+          sessionDir: join(homeDir, 'sessions', unionId, 's-cli'),
+          workDir: unionDir,
+          clientKind: 'cli' as const,
+          visibility: ['cli' as const],
+        },
+        {
+          sessionId: 's-desk',
+          sessionDir: join(homeDir, 'sessions', unionId, 's-desk'),
+          workDir: unionDir,
+          clientKind: 'desktop' as const,
+          visibility: ['desktop' as const, 'cli' as const],
+        },
+      ];
+      await seedSessionIndex([
+        ...unionLines,
+        {
+          sessionId: 's-legacy',
+          sessionDir: join(homeDir, 'sessions', mixedId, 's-legacy'),
+          workDir: mixedDir,
+        },
+        {
+          sessionId: 's-cli-mixed',
+          sessionDir: join(homeDir, 'sessions', mixedId, 's-cli-mixed'),
+          workDir: mixedDir,
+          clientKind: 'cli',
+          visibility: ['cli'],
+        },
+      ]);
+
+      const service = build();
+      const list = await service.list();
+      expect(list.find((ws) => ws.id === unionId)).toMatchObject({
+        clientKind: 'cli',
+        visibility: ['cli', 'desktop'],
+      });
+      expect(list.find((ws) => ws.id === mixedId)?.visibility).toBeUndefined();
+
+      await service.delete(unionId);
+      expect((await service.reviveImplicit(unionId, unionDir)).visibility).toEqual([
+        'cli',
+        'desktop',
+      ]);
+      await service.delete(mixedId);
+      expect((await service.reviveImplicit(mixedId, mixedDir)).visibility).toBeUndefined();
+
+      currentHost?.dispose();
+      await seedSessionIndex(unionLines.toReversed());
+      await fsp.rm(join(homeDir, 'projects.json'), { force: true });
+      const reversed = (await restart().list()).find((ws) => ws.id === unionId);
+      expect(new Set(reversed?.visibility)).toEqual(new Set(['cli', 'desktop']));
+    });
+
+    it('widens a restricted project to unrestricted when an unrestricted session joins it', async () => {
+      const dir = join(homeDir, 'sdk-unrestricted');
+      mkdirSync(dir);
+      const cli = build(new HostFileSystem(), undefined, osHome, 'cli');
+      const project = await cli.resolveImplicit(dir);
+      expect(project.visibility).toEqual(['cli']);
+
+      published = [];
+      const updated = await cli.addVisibleClients(project.id, undefined);
+      expect(updated?.clientKind).toBe('cli');
+      expect(updated?.visibility).toBeUndefined();
+      expect(published).toHaveLength(1);
+
+      const onDisk = JSON.parse(
+        await fsp.readFile(join(homeDir, 'projects.json'), 'utf8'),
+      ) as PersistedProjectsFile;
+      expect(onDisk.projects[project.id]).toMatchObject({ client_kind: 'cli' });
+      expect(onDisk.projects[project.id]).not.toHaveProperty('visibility');
+    });
+
+    it('uses an explicit request clientKind over the host clientKind when creating projects', async () => {
+      const webDir = join(homeDir, 'cli-web-implicit');
+      const rcDir = join(homeDir, 'desktop-rc-managed');
+      mkdirSync(webDir);
+      mkdirSync(rcDir);
+
+      const cliHost = build(new HostFileSystem(), undefined, osHome, 'cli');
+      const implicit = await cliHost.resolveImplicit(webDir, 'cli/web');
+      expect(implicit).toMatchObject({ clientKind: 'cli/web', visibility: ['desktop', 'cli'] });
+
+      currentHost?.dispose();
+      const desktopHost = build(new HostFileSystem(), undefined, osHome, 'desktop');
+      const managed = await desktopHost.create({ root: rcDir, clientKind: 'desktop/rc' });
+      expect(managed).toMatchObject({ clientKind: 'desktop/rc', visibility: ['desktop', 'cli'] });
+    });
+
+    it('widens an existing implicit project from session_index.jsonl during startup merge', async () => {
+      const dir = join(homeDir, 'heal-existing');
+      mkdirSync(dir);
+      const cli = build(new HostFileSystem(), undefined, osHome, 'cli');
+      const project = await cli.resolveImplicit(dir);
+      expect(project.visibility).toEqual(['cli']);
+      currentHost?.dispose();
+
+      await seedSessionIndex([
+        {
+          sessionId: 's-widened',
+          sessionDir: join(homeDir, 'sessions', project.id, 's-widened'),
+          workDir: dir,
+          clientKind: 'cli',
+          visibility: ['cli', 'desktop'],
+        },
+      ]);
+      const healed = await restart().get(project.id);
+      expect(healed?.visibility).toEqual(['cli', 'desktop']);
+    });
   });
 
-  it('applies every update when several clients update the catalog at once', async () => {
-    const ids = Array.from({ length: 12 }, (_, index) => `wd_${String(index)}`);
-    await writeProjects({
-      schema_version: 2,
-      projects: Object.fromEntries(
-        ids.map((id) => [
-          id,
-          {
-            root: `/${id}`,
-            name: id,
-            kind: 'implicit',
+  describe('projects.json migration and patch', () => {
+    function createPersistence(storage = new FileStorageService(homeDir)): FileProjectPersistence {
+      return new FileProjectPersistence(
+        new JsonAtomicDocumentStore(storage),
+        storage,
+        stubBootstrap(homeDir),
+      );
+    }
+
+    async function readProjects(): Promise<PersistedProjectsFile & Record<string, unknown>> {
+      return JSON.parse(
+        await fsp.readFile(join(homeDir, 'projects.json'), 'utf8'),
+      ) as PersistedProjectsFile & Record<string, unknown>;
+    }
+
+    async function writeProjects(value: unknown): Promise<void> {
+      await fsp.writeFile(join(homeDir, 'projects.json'), JSON.stringify(value), 'utf8');
+    }
+
+    async function backupFiles(): Promise<string[]> {
+      return (await fsp.readdir(homeDir)).filter((name) =>
+        name.startsWith('workspaces.json.pre-projects-migration-'),
+      );
+    }
+
+    it('shares a parsed catalog across repeated reads until the file changes', async () => {
+      await writeProjects({ schema_version: 2, projects: {}, deleted_project_ids: [] });
+      const storage = new FileStorageService(homeDir);
+      const docs = new JsonAtomicDocumentStore(storage);
+      const get = spyOn(docs, 'get');
+      const persistence = new FileProjectPersistence(docs, storage, stubBootstrap(homeDir));
+      try {
+        const first = await persistence.load();
+        for (let index = 0; index < 64; index += 1) {
+          expect(await persistence.load()).toEqual(first);
+        }
+        expect(get.mock.calls.filter(([, key]) => key === 'projects.json')).toHaveLength(1);
+        await persistence.update((catalog) => ({ ...catalog, deletedIds: ['wd_removed'] }));
+        expect((await persistence.load())?.deletedIds).toEqual(['wd_removed']);
+      } finally {
+        persistence.dispose();
+      }
+    });
+
+    it('refuses to write the catalog without the cross-process lock', async () => {
+      await writeProjects({ schema_version: 2, projects: {}, deleted_project_ids: [] });
+      const persistence = createPersistence();
+      await fsp.mkdir(join(homeDir, 'locks'), { recursive: true });
+      const holder = new LockFile(join(homeDir, 'locks', 'workspace-catalog.lock'));
+      expect(await holder.acquire()).toBe(true);
+      try {
+        await expect(
+          persistence.update((catalog) => ({ ...catalog, deletedIds: ['wd_removed'] })),
+        ).rejects.toThrow(/workspace-catalog\.lock/);
+        expect((await readProjects()).deleted_project_ids).toEqual([]);
+      } finally {
+        await holder.release();
+        persistence.dispose();
+      }
+    }, 20_000);
+
+    it('observes same-sized atomic replacement even when the modification time is preserved', async () => {
+      const original = { schema_version: 2, projects: {}, deleted_project_ids: ['old'] };
+      await writeProjects(original);
+      const persistence = createPersistence();
+      try {
+        expect((await persistence.load())?.deletedIds).toEqual(['old']);
+        const target = join(homeDir, 'projects.json');
+        const metadata = await fsp.stat(target);
+        const replacement = join(homeDir, 'replacement.json');
+        await fsp.writeFile(
+          replacement,
+          JSON.stringify({ ...original, deleted_project_ids: ['new'] }),
+        );
+        await fsp.utimes(replacement, metadata.atime, metadata.mtime);
+        await fsp.rename(replacement, target);
+        expect((await persistence.load())?.deletedIds).toEqual(['new']);
+        await fsp.writeFile(target, '{invalid');
+        await expect(persistence.load()).rejects.toThrow();
+        await writeProjects(original);
+        expect((await persistence.load())?.deletedIds).toEqual(['old']);
+      } finally {
+        persistence.dispose();
+      }
+    });
+
+    it('does not cache a snapshot when the file is atomically replaced during its read', async () => {
+      const original = { schema_version: 2, projects: {}, deleted_project_ids: ['old'] };
+      await writeProjects(original);
+      const storage = new FileStorageService(homeDir);
+      const docs = new JsonAtomicDocumentStore(storage);
+      const get = docs.get.bind(docs);
+      spyOn(docs, 'get').mockImplementationOnce((async (scope, key) => {
+        const value = await get(scope, key);
+        await docs.set(scope, key, { ...original, deleted_project_ids: ['new'] });
+        return value;
+      }) as typeof docs.get);
+      const persistence = new FileProjectPersistence(docs, storage, stubBootstrap(homeDir));
+      try {
+        expect((await persistence.load())?.deletedIds).toEqual(['old']);
+        expect((await persistence.load())?.deletedIds).toEqual(['new']);
+      } finally {
+        persistence.dispose();
+      }
+    });
+
+    it('migrates once, preserves source bytes, and ignores later legacy writes', async () => {
+      const id = 'wm_legacy';
+      const legacy = {
+        version: 1,
+        workspaces: {
+          [id]: {
+            root: homeDir,
+            name: 'legacy',
+            kind: 'managed',
+            additional_dirs: ['/tmp/extra'],
+            created_at: '2026-01-01T00:00:00.000Z',
+            last_opened_at: '2026-01-02T00:00:00.000Z',
+          },
+        },
+        deleted_workspace_ids: ['wd_deleted'],
+        idempotency_keys: { retry: id },
+        future_top_level: { nested: true },
+      };
+      await fsp.writeFile(join(homeDir, 'workspaces.json'), JSON.stringify(legacy), 'utf8');
+      const before = await fsp.readFile(join(homeDir, 'workspaces.json'), 'utf8');
+
+      const registry = build();
+      expect((await registry.list()).map((workspace) => workspace.id)).toEqual([id]);
+      const migrated = await readProjects();
+      expect(migrated.schema_version).toBe(2);
+      expect(migrated.projects[id]?.additional_dirs).toEqual(['/tmp/extra']);
+      expect(migrated.migration).toMatchObject({
+        source_file: 'workspaces.json',
+        source_version: 1,
+        source_sha256: createHash('sha256').update(before).digest('hex'),
+      });
+      expect(migrated['future_top_level']).toEqual({ nested: true });
+      expect(await fsp.readFile(join(homeDir, 'workspaces.json'), 'utf8')).toBe(before);
+      const backups = await backupFiles();
+      expect(backups).toHaveLength(1);
+      expect(await fsp.readFile(join(homeDir, backups[0]!), 'utf8')).toBe(before);
+
+      await fsp.writeFile(
+        join(homeDir, 'workspaces.json'),
+        JSON.stringify({ version: 1, workspaces: {}, deleted_workspace_ids: [] }),
+        'utf8',
+      );
+      expect((await restart().list()).map((workspace) => workspace.id)).toEqual([id]);
+      expect((await restart().get(id))?.additionalDirs).toEqual(['/tmp/extra']);
+      expect(await backupFiles()).toHaveLength(1);
+      expect((await readProjects())['future_top_level']).toEqual({ nested: true });
+    });
+
+    it.each([
+      { scenario: 'missing workspaces', legacy: {} },
+      { scenario: 'non-object workspaces', legacy: { version: 1, workspaces: null } },
+      {
+        scenario: 'non-array deletion tombstones',
+        legacy: { version: 1, workspaces: {}, deleted_workspace_ids: 'invalid' },
+      },
+    ])('rebuilds from the session index with $scenario', async ({ legacy }) => {
+      const workDir = join(homeDir, 'recovered');
+      const id = encodeWorkDirKey(workDir);
+      await fsp.writeFile(join(homeDir, 'workspaces.json'), JSON.stringify(legacy), 'utf8');
+      await seedSessionIndex([
+        {
+          sessionId: 's_recovered',
+          sessionDir: join(homeDir, 'sessions', id, 's_recovered'),
+          workDir,
+        },
+      ]);
+
+      expect((await build().list()).map((workspace) => workspace.id)).toEqual([id]);
+      const migrated = await readProjects();
+      expect(migrated.projects[id]?.root).toBe(slashPathOf(workDir));
+      expect(migrated.deleted_project_ids).toEqual([]);
+    });
+
+    it('initializes a fresh projects file without migration metadata', async () => {
+      expect(await build().list()).toEqual([]);
+      const file = await readProjects();
+      expect(file).toMatchObject({
+        schema_version: 2,
+        projects: {},
+        deleted_project_ids: [],
+        idempotency_keys: {},
+      });
+      expect(file.migration).toBeUndefined();
+    });
+
+    it('rejects a newer schema without rebuilding from legacy data', async () => {
+      await writeWorkspacesJson({});
+      const invalid = { schema_version: 3, projects: {}, deleted_project_ids: [] };
+      await writeProjects(invalid);
+      await expect(build().list()).rejects.toThrow(/newer than supported/);
+      expect(await fsp.readFile(join(homeDir, 'projects.json'), 'utf8')).toBe(
+        JSON.stringify(invalid),
+      );
+    });
+
+    it('rejects malformed projects without rebuilding from legacy data', async () => {
+      await writeWorkspacesJson({});
+      await writeProjects({ schema_version: 2, projects: null, deleted_project_ids: [] });
+      await expect(build().list()).rejects.toThrow(/invalid projects.json projects/);
+    });
+
+    it.each([
+      { scenario: 'a single string', dirs: '/tmp/extra' },
+      { scenario: 'a non-string array item', dirs: ['/tmp/extra', 42] },
+    ])('rejects additional_dirs as $scenario in the new projects format', async ({ dirs }) => {
+      await writeProjects({
+        schema_version: 2,
+        projects: {
+          wm_bad: {
+            root: homeDir,
+            name: 'bad',
+            kind: 'managed',
+            additional_dirs: dirs,
+            created_at: '2026-01-01T00:00:00.000Z',
+            last_opened_at: '2026-01-01T00:00:00.000Z',
+          },
+        },
+        deleted_project_ids: [],
+      });
+
+      await expect(build().list()).rejects.toThrow(/invalid additional_dirs/);
+    });
+
+    it.each([
+      { scenario: 'unknown', kind: 'manged' },
+      { scenario: 'missing', kind: undefined },
+    ])('rejects $scenario kind in schema-v2 projects', async ({ kind }) => {
+      await writeProjects({
+        schema_version: 2,
+        projects: {
+          wm_bad: {
+            root: homeDir,
+            name: 'bad',
+            kind,
             additional_dirs: [],
             created_at: '2026-01-01T00:00:00.000Z',
             last_opened_at: '2026-01-01T00:00:00.000Z',
           },
-        ]),
-      ),
-      deleted_project_ids: [],
-    });
-    const clients = [createPersistence(), createPersistence(), createPersistence()];
-    try {
-      await Promise.all(clients.map((client) => client.load()));
-      await Promise.all(
-        ids.map((id, index) =>
-          clients[index % clients.length]!.update((catalog) => ({
-            ...catalog,
-            workspaces: catalog.workspaces.map((workspace) =>
-              workspace.id === id ? { ...workspace, name: `renamed-${id}` } : workspace,
-            ),
-          })),
-        ),
-      );
-      const saved = await readProjects();
-      expect(Object.fromEntries(ids.map((id) => [id, saved.projects[id]?.name]))).toEqual(
-        Object.fromEntries(ids.map((id) => [id, `renamed-${id}`])),
-      );
-    } finally {
-      for (const client of clients) client.dispose();
-    }
-  });
+        },
+        deleted_project_ids: [],
+      });
 
-  it('reads schema_version 1 and upgrades on the next patch', async () => {
-    const id = encodeWorkDirKey(homeDir);
-    await writeProjects({
-      schema_version: 1,
-      projects: {
+      await expect(build().list()).rejects.toThrow(/invalid kind/);
+    });
+
+    it.each([undefined, 'manged'])(
+      'defaults kind %s to implicit during legacy migration',
+      async (kind) => {
+        await fsp.writeFile(
+          join(homeDir, 'workspaces.json'),
+          JSON.stringify({
+            version: 1,
+            workspaces: {
+              wd_legacy: {
+                root: homeDir,
+                name: 'legacy',
+                kind,
+                additional_dirs: [],
+                created_at: '2026-01-01T00:00:00.000Z',
+                last_opened_at: '2026-01-01T00:00:00.000Z',
+              },
+            },
+          }),
+          'utf8',
+        );
+
+        const list = await build().list();
+        expect(list).toHaveLength(1);
+        expect(list[0]?.kind).toBe('implicit');
+      },
+    );
+
+    it('keeps tolerant additional_dirs sanitation during legacy migration', async () => {
+      await fsp.writeFile(
+        join(homeDir, 'workspaces.json'),
+        JSON.stringify({
+          version: 1,
+          workspaces: {
+            wd_legacy: {
+              root: homeDir,
+              name: 'legacy',
+              additional_dirs: '/tmp/legacy',
+              created_at: '2026-01-01T00:00:00.000Z',
+              last_opened_at: '2026-01-01T00:00:00.000Z',
+            },
+          },
+        }),
+        'utf8',
+      );
+
+      const list = await build().list();
+      expect(list).toHaveLength(1);
+      expect(list[0]?.additionalDirs).toEqual([]);
+    });
+
+    it('coalesces concurrent first-load migration', async () => {
+      const id = encodeWorkDirKey(homeDir);
+      await writeWorkspacesJson({
         [id]: {
           root: homeDir,
           name: 'legacy',
           created_at: '2026-01-01T00:00:00.000Z',
-          last_opened_at: '2026-01-01T00:00:00.000Z',
+          last_opened_at: '2026-01-02T00:00:00.000Z',
         },
-      },
-      deleted_project_ids: [],
+      });
+      const first = createPersistence();
+      const second = createPersistence();
+      try {
+        const [a, b] = await Promise.all([first.load(), second.load()]);
+        expect(a?.workspaces.map((workspace) => workspace.id)).toEqual([id]);
+        expect(b?.workspaces.map((workspace) => workspace.id)).toEqual([id]);
+        expect(await backupFiles()).toHaveLength(1);
+        expect((await readProjects()).projects[id]?.name).toBe('legacy');
+      } finally {
+        first.dispose();
+        second.dispose();
+      }
     });
-    const persistence = createPersistence();
-    try {
-      expect((await persistence.load())?.workspaces.map((workspace) => workspace.id)).toEqual([id]);
-      await persistence.update((catalog) => ({
-        ...catalog,
-        workspaces: catalog.workspaces.map((workspace) => ({
-          ...workspace,
-          lastOpenedAt: workspace.lastOpenedAt + 1,
-        })),
-      }));
-      expect((await readProjects()).schema_version).toBe(2);
-    } finally {
-      persistence.dispose();
-    }
-  });
 
-  it('reads Windows roots and directories written with backslashes in forward-slash form and saves them that way', async () => {
-    const id = encodeWorkDirKey('C:\\Users\\me\\notes');
-    await writeProjects({
-      schema_version: 2,
-      projects: {
-        [id]: {
-          root: 'C:\\Users\\me\\notes',
-          name: 'notes',
-          kind: 'implicit',
-          additional_dirs: ['D:\\shared\\docs'],
+    it('retries migration after transient snapshot conflicts', async () => {
+      const storage = new FileStorageService(homeDir);
+      const read = storage.read.bind(storage);
+      let attempts = 0;
+      spyOn(storage, 'read').mockImplementation(async (scope, key) => {
+        if (key === 'workspaces.json' && attempts < 6) {
+          attempts += 1;
+          return new TextEncoder().encode(
+            JSON.stringify({ version: 1, workspaces: {}, attempt: attempts }),
+          );
+        }
+        return read(scope, key);
+      });
+      const persistence = createPersistence(storage);
+
+      try {
+        await expect(persistence.load()).rejects.toThrow(/changed repeatedly/);
+        expect((await persistence.load())?.workspaces).toEqual([]);
+      } finally {
+        persistence.dispose();
+      }
+    });
+
+    it.skipIf(process.platform === 'win32')(
+      'watches consecutive atomic projects replacements',
+      async () => {
+        const persistence = createPersistence();
+        const id = 'wm_watch';
+        const entry: PersistedProjectEntry = {
+          root: homeDir,
+          name: 'initial',
+          kind: 'managed',
+          additional_dirs: [],
           created_at: '2026-01-01T00:00:00.000Z',
           last_opened_at: '2026-01-01T00:00:00.000Z',
-        },
+        };
+        const replace = async (name: string): Promise<void> => {
+          const temporary = join(homeDir, `projects-${name}.tmp`);
+          await fsp.writeFile(
+            temporary,
+            JSON.stringify({
+              schema_version: 2,
+              projects: { [id]: { ...entry, name } },
+              deleted_project_ids: [],
+              idempotency_keys: {},
+            }),
+            'utf8',
+          );
+          await fsp.rename(temporary, join(homeDir, 'projects.json'));
+        };
+
+        try {
+          await persistence.load();
+          let events = 0;
+          persistence.onDidChange(() => {
+            events += 1;
+          });
+          await replace('first');
+          await waitFor(() => {
+            expect(events).toBeGreaterThan(0);
+          });
+          await new Promise((resolve) => setTimeout(resolve, 400));
+          const firstEvents = events;
+
+          await replace('second');
+          await waitFor(() => {
+            expect(events).toBeGreaterThan(firstEvents);
+          });
+        } finally {
+          persistence.dispose();
+        }
       },
-      deleted_project_ids: [],
+    );
+
+    it('merges concurrent patches and preserves unrelated records and extensions', async () => {
+      const idA = 'wd_a';
+      const idB = 'wd_b';
+      const entry = (root: string, name: string): PersistedProjectEntry => ({
+        root,
+        name,
+        kind: 'implicit',
+        additional_dirs: [],
+        created_at: '2026-01-01T00:00:00.000Z',
+        last_opened_at: '2026-01-01T00:00:00.000Z',
+      });
+      await writeProjects({
+        schema_version: 2,
+        projects: {
+          [idA]: entry('/a', 'a'),
+          [idB]: { ...entry('/b', 'b'), icon: 'rocket-2' },
+        },
+        deleted_project_ids: [],
+        idempotency_keys: { keep: idA },
+        future_top_level: { nested: true },
+      });
+      const first = createPersistence();
+      const second = createPersistence();
+      try {
+        await Promise.all([first.load(), second.load()]);
+        await Promise.all([
+          first.update((catalog) => ({
+            ...catalog,
+            workspaces: catalog.workspaces.map((workspace) =>
+              workspace.id === idA ? { ...workspace, name: 'renamed-a' } : workspace,
+            ),
+          })),
+          second.update((catalog) => ({
+            ...catalog,
+            workspaces: catalog.workspaces.map((workspace) =>
+              workspace.id === idB ? { ...workspace, name: 'renamed-b' } : workspace,
+            ),
+          })),
+        ]);
+        const saved = await readProjects();
+        expect(saved.projects[idA]?.name).toBe('renamed-a');
+        expect(saved.projects[idB]?.name).toBe('renamed-b');
+        expect((saved.projects[idB] as unknown as Record<string, unknown>)['icon']).toBe(
+          'rocket-2',
+        );
+        expect(saved.idempotency_keys).toEqual({ keep: idA });
+        expect(saved['future_top_level']).toEqual({ nested: true });
+
+        const before = await fsp.readFile(join(homeDir, 'projects.json'), 'utf8');
+        await first.update((catalog) => catalog);
+        expect(await fsp.readFile(join(homeDir, 'projects.json'), 'utf8')).toBe(before);
+      } finally {
+        first.dispose();
+        second.dispose();
+      }
     });
-    const persistence = createPersistence();
-    try {
-      expect((await persistence.load())?.workspaces.map(({ id: projectId, root, additionalDirs }) => ({ id: projectId, root, additionalDirs }))).toEqual([
-        { id, root: 'C:/Users/me/notes', additionalDirs: ['D:/shared/docs'] },
-      ]);
-      await persistence.update((catalog) => ({
-        ...catalog,
-        workspaces: catalog.workspaces.map((workspace) => ({ ...workspace, lastOpenedAt: workspace.lastOpenedAt + 1 })),
-      }));
-      expect((await readProjects()).projects[id]).toMatchObject({ root: 'C:/Users/me/notes', additional_dirs: ['D:/shared/docs'] });
-    } finally {
-      persistence.dispose();
-    }
+
+    it('reads schema_version 1 and upgrades on the next patch', async () => {
+      const id = encodeWorkDirKey(homeDir);
+      await writeProjects({
+        schema_version: 1,
+        projects: {
+          [id]: {
+            root: homeDir,
+            name: 'legacy',
+            created_at: '2026-01-01T00:00:00.000Z',
+            last_opened_at: '2026-01-01T00:00:00.000Z',
+          },
+        },
+        deleted_project_ids: [],
+      });
+      const persistence = createPersistence();
+      try {
+        expect((await persistence.load())?.workspaces.map((workspace) => workspace.id)).toEqual([
+          id,
+        ]);
+        await persistence.update((catalog) => ({
+          ...catalog,
+          workspaces: catalog.workspaces.map((workspace) => ({
+            ...workspace,
+            lastOpenedAt: workspace.lastOpenedAt + 1,
+          })),
+        }));
+        expect((await readProjects()).schema_version).toBe(2);
+      } finally {
+        persistence.dispose();
+      }
+    });
+
+    it('reads Windows roots and directories written with backslashes in forward-slash form and saves them that way', async () => {
+      const id = encodeWorkDirKey('C:\\Users\\me\\notes');
+      await writeProjects({
+        schema_version: 2,
+        projects: {
+          [id]: {
+            root: 'C:\\Users\\me\\notes',
+            name: 'notes',
+            kind: 'implicit',
+            additional_dirs: ['D:\\shared\\docs'],
+            created_at: '2026-01-01T00:00:00.000Z',
+            last_opened_at: '2026-01-01T00:00:00.000Z',
+          },
+        },
+        deleted_project_ids: [],
+      });
+      const persistence = createPersistence();
+      try {
+        expect(
+          (await persistence.load())?.workspaces.map(({ id: projectId, root, additionalDirs }) => ({
+            id: projectId,
+            root,
+            additionalDirs,
+          })),
+        ).toEqual([{ id, root: 'C:/Users/me/notes', additionalDirs: ['D:/shared/docs'] }]);
+        await persistence.update((catalog) => ({
+          ...catalog,
+          workspaces: catalog.workspaces.map((workspace) => ({
+            ...workspace,
+            lastOpenedAt: workspace.lastOpenedAt + 1,
+          })),
+        }));
+        expect((await readProjects()).projects[id]).toMatchObject({
+          root: 'C:/Users/me/notes',
+          additional_dirs: ['D:/shared/docs'],
+        });
+      } finally {
+        persistence.dispose();
+      }
+    });
   });
-});
 });
 
 describe('normalizeDir', () => {
@@ -2462,10 +2635,3 @@ describe('workspaceRootKey', () => {
     expect(workspaceRootKey('/tmp/Foo')).not.toBe(workspaceRootKey('/tmp/foo'));
   });
 });
-
-
-
-
-
-
-

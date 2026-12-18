@@ -10,7 +10,7 @@ const outDir = fileURLToPath(new URL('./desktop-dist', import.meta.url));
 
 const requireFromConfig = createRequire(import.meta.url);
 const iconsDir = resolve(
-  dirname(requireFromConfig.resolve('@moonshot-ai/app-client/package.json')),
+  dirname(requireFromConfig.resolve('@moonshot-ai/app-ui/package.json')),
   'src/icons/kimi',
 );
 

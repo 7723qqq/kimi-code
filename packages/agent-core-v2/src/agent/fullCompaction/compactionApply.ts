@@ -16,7 +16,10 @@ import {
   renderPersistentModeRecoverySection,
   renderRecentWorkingSetSection,
 } from './compactionUtils';
-import { buildCompactionSummaryText } from '#/agent/contextMemory/compactionHandoff';
+import {
+  buildCompactionSummaryText,
+  type CompactionRetentionStrategy,
+} from '#/agent/contextMemory/compactionHandoff';
 import { renderTodoList } from '#/features/todo/todoItem';
 import { renderContextRecoveryPointer } from './contextRecovery';
 import { fullCompactionWireRangesKey } from './compactionOps';
@@ -44,6 +47,9 @@ export interface CompactionApplyInput {
   readonly requestOverheadTokens: number;
   readonly inFlightTurn: readonly ContextMessage[];
   readonly maxSummaryTokens?: number;
+  readonly postCompactionBudget?: number;
+  readonly protectedTailStart?: number;
+  readonly retentionStrategy?: CompactionRetentionStrategy;
 }
 
 export interface CompactionApplyResult {
@@ -86,21 +92,27 @@ export async function applyCompactionRound(
   );
   const extraFooter = extraSections.join('\n\n');
   const summaryText = buildCompactionSummaryText(summary);
-  const result = deps.context.applyCompaction({
-    summary,
-    contextSummary: extraFooter.length === 0 ? summaryText : `${summaryText}\n\n${extraFooter}`,
-    compactedCount: input.originalHistory.length,
-    tokensBefore: input.tokensBefore,
-    inFlightTurn: input.inFlightTurn,
-    summaryOutputTokens:
-      input.attemptSummaryOutputTokens === undefined
-        ? undefined
-        : input.attemptSummaryOutputTokens +
-          (extraFooter.length === 0 ? 0 : deps.estimateText(extraFooter)),
-    requestOverheadTokens: input.requestOverheadTokens,
-    droppedCount: input.droppedCount === 0 ? undefined : input.droppedCount,
-    wireLines,
-  });
+  const result = deps.context.applyCompaction(
+    {
+      summary,
+      contextSummary: extraFooter.length === 0 ? summaryText : `${summaryText}\n\n${extraFooter}`,
+      compactedCount: input.originalHistory.length,
+      tokensBefore: input.tokensBefore,
+      inFlightTurn: input.inFlightTurn,
+      summaryOutputTokens:
+        input.attemptSummaryOutputTokens === undefined
+          ? undefined
+          : input.attemptSummaryOutputTokens +
+            (extraFooter.length === 0 ? 0 : deps.estimateText(extraFooter)),
+      requestOverheadTokens: input.requestOverheadTokens,
+      droppedCount: input.droppedCount === 0 ? undefined : input.droppedCount,
+      postCompactionBudget: input.postCompactionBudget,
+      protectedTailStart: input.protectedTailStart,
+      retentionStrategy: input.retentionStrategy?.id,
+      wireLines,
+    },
+    input.retentionStrategy,
+  );
   try {
     await deps.associativeMemory.writeNote(summary, 'project', 'external');
   } catch (error) {

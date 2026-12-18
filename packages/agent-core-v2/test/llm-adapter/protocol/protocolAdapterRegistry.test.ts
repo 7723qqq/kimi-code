@@ -10,7 +10,6 @@ import { openAIResponsesBase, openAIResponsesBetaBase } from '#human/llm/request
 import {
   getProviderDefinition,
   getProviderDefinitions,
-  hasProviderDefinition,
   registerProviderDefinition,
   resolveProviderEndpoint,
 } from '#/llm-adapter/provider/provider-definition';
@@ -303,8 +302,6 @@ describe('kimi provider definitions', () => {
   it('answers id-level queries and reports unregistered pairs', () => {
     expect(getProviderDefinition('kimi')?.baseProtocol).toBe('openai');
     expect(getProviderDefinitions('kimi')).toHaveLength(3);
-    expect(hasProviderDefinition('kimi')).toBe(true);
-    expect(hasProviderDefinition('no-such-vendor')).toBe(false);
     expect(getProviderDefinition('kimi', 'google-genai')).toBeUndefined();
   });
 

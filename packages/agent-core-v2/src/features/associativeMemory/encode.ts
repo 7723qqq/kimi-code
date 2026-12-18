@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { tokenize } from '#/_base/utils/tokenize';
+
+import { tokenize } from '#/_base/textIndex/tokenize';
 
 import type { Atom, AssociativeMemoryParams } from './types';
 import { tfidf } from './vector';
@@ -52,7 +53,11 @@ function pushSplitSegments(
     if (sentenceEnd - sentenceStart > maxChars) {
       flush();
       for (let cursor = sentenceStart; cursor < sentenceEnd; cursor += maxChars) {
-        const segment = trimSpan(source, start + cursor, start + Math.min(sentenceEnd, cursor + maxChars));
+        const segment = trimSpan(
+          source,
+          start + cursor,
+          start + Math.min(sentenceEnd, cursor + maxChars),
+        );
         if (segment.text.length > 0) out.push(segment);
       }
       continue;

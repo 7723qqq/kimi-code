@@ -10,7 +10,7 @@ interface ScheduledToolCallTask<Result> extends ToolCallTask<Result> {
   abortListener?: () => void;
 }
 
-type ControlledPromise<Result> = Promise<Result> & {
+export type ControlledPromise<Result> = Promise<Result> & {
   readonly resolve: (value: Result | PromiseLike<Result>) => void;
   readonly reject: (reason?: unknown) => void;
 };
@@ -22,7 +22,9 @@ export class ToolScheduler<Result = unknown> {
   add(task: ToolCallTask<Result>): Promise<Result> {
     if (task.signal?.aborted === true) return Promise.reject(task.signal.reason);
     const result = createControlledPromise<Result>();
-    void result.catch(() => undefined);
+    void result.catch((error: unknown) => {
+      void error;
+    });
     const scheduledTask: ScheduledToolCallTask<Result> = { ...task, result, queued: true };
     const signal = task.signal;
     if (signal !== undefined) {
@@ -58,7 +60,11 @@ export class ToolScheduler<Result = unknown> {
       signal,
       start: async () => {
         notifyStarted();
-        return { result: new Promise<void>((resolve) => { release = resolve; }) };
+        return {
+          result: new Promise<void>((resolve) => {
+            release = resolve;
+          }),
+        };
       },
     } as unknown as ToolCallTask<Result>);
     void completed.catch(failStarted);
@@ -131,7 +137,7 @@ export class ToolScheduler<Result = unknown> {
   }
 }
 
-function createControlledPromise<Result>(): ControlledPromise<Result> {
+export function createControlledPromise<Result>(): ControlledPromise<Result> {
   let resolve!: (value: Result | PromiseLike<Result>) => void;
   let reject!: (reason?: unknown) => void;
   const promise = new Promise<Result>((resolvePromise, rejectPromise) => {

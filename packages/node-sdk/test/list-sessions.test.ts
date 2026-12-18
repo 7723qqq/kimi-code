@@ -408,7 +408,7 @@ describe('SDKRpcClientV2.listSessionsPage', () => {
       await index.prepare();
       client.engineAccessor.get(ISessionIndexMirror).record({
         id: 'ses_ghost',
-        projectId: 'ws_missing',
+        workspaceId: 'ws_missing',
         createdAt: 1,
         updatedAt: Date.now() + 60_000,
         archived: false,
@@ -518,8 +518,6 @@ describe('SDKRpcClientV2 search-index separation', () => {
       expect(status.state).toBe('ready');
       expect(existsSync(join(homeDir, 'database', SESSION_INDEX_STORE_FILE))).toBe(true);
       expect(existsSync(join(homeDir, 'cache', 'session-index-v1.sqlite'))).toBe(false);
-      expect(existsSync(join(homeDir, 'cache', 'query-store'))).toBe(false);
-      expect(existsSync(join(homeDir, 'cache', 'query-store.sqlite'))).toBe(false);
       expect(existsSync(join(homeDir, 'search-index'))).toBe(false);
     } finally {
       await client.close();

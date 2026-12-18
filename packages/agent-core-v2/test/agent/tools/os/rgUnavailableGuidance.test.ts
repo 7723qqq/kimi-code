@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, mock, spyOn, type Mock } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
 import { join } from 'node:path';
 
 
@@ -14,7 +14,7 @@ import { IProjectContext } from '../../../session/workspaceContext/stub-workspac
 import { stubAgentEnvironment } from '../../../environment/stubs';
 
 
-let ensureRgPathMock: Mock<typeof rgLocator.ensureRgPath> | undefined;
+const ensureRgPathMock = spyOn(rgLocator, 'ensureRgPath');
 
 const LOCAL_SHARE_BIN_RG = join(
   '/kimi-home-test',
@@ -63,7 +63,10 @@ function createBackend(options: {
       { environmentId: options.environmentId, generation: 'test' },
       {
         capabilities: ['fs', 'process'],
-        host: { homeDir: options.homeDir, ...(options.osKind === undefined ? {} : { osKind: options.osKind }) },
+        host: {
+          homeDir: options.homeDir,
+          ...(options.osKind === undefined ? {} : { osKind: options.osKind }),
+        },
       },
     ),
     { process: processService, fs },
@@ -117,6 +120,7 @@ function outputOf(result: ExecutableToolResult): string {
 describe('rg-unavailable guidance', () => {
   let savedHome: string | undefined;
   beforeEach(() => {
+    ensureRgPathMock.mockReset();
     savedHome = process.env['KIMI_CODE_HOME'];
     process.env['KIMI_CODE_HOME'] = '/kimi-home-test';
   });
@@ -128,22 +132,10 @@ describe('rg-unavailable guidance', () => {
     }
   });
 
-  function defineToolGuidanceTests(
-    name: string,
-    execute: (backend: FakeEnvironment) => Promise<ExecutableToolResult>,
-  ): void {
+  for (const { name, execute } of TOOLS) {
     describe(name, () => {
-      let currentSpy: Mock<typeof rgLocator.ensureRgPath> | undefined;
-      beforeEach(() => {
-        currentSpy = spyOn(rgLocator, 'ensureRgPath');
-        ensureRgPathMock = currentSpy;
-      });
-      afterEach(() => {
-        currentSpy?.mockRestore();
-        ensureRgPathMock = undefined;
-      });
       it('keeps the local-binding guidance byte-identical', async () => {
-        ensureRgPathMock!.mockRejectedValue(new Error('boom'));
+        ensureRgPathMock.mockRejectedValue(new Error('boom'));
         const result = await execute(createBackend({ environmentId: 'local', homeDir: '/home/test' }));
 
         expect(result.isError).toBe(true);
@@ -162,7 +154,7 @@ describe('rg-unavailable guidance', () => {
       });
 
       it('keeps the remote non-OpenHarmony guidance byte-identical', async () => {
-        ensureRgPathMock!.mockRejectedValue(new Error('boom'));
+        ensureRgPathMock.mockRejectedValue(new Error('boom'));
         const result = await execute(
           createBackend({ environmentId: 'remote-linux', homeDir: '/home/remote', osKind: 'Linux' }),
         );
@@ -183,7 +175,7 @@ describe('rg-unavailable guidance', () => {
       });
 
       it('shows OpenHarmony install and self-sign guidance for a local OpenHarmony host', async () => {
-        ensureRgPathMock!.mockRejectedValue(new Error('offline'));
+        ensureRgPathMock.mockRejectedValue(new Error('offline'));
         const result = await execute(
           createBackend({ environmentId: 'local', homeDir: '/home/test', osKind: 'openharmony' }),
         );
@@ -202,9 +194,13 @@ describe('rg-unavailable guidance', () => {
       });
 
       it('requires a signed binary in the fallback guidance for a remote OpenHarmony host', async () => {
-        ensureRgPathMock!.mockRejectedValue(new Error('offline'));
+        ensureRgPathMock.mockRejectedValue(new Error('offline'));
         const result = await execute(
-          createBackend({ environmentId: 'remote-ohos', homeDir: '/home/remote', osKind: 'openharmony' }),
+          createBackend({
+            environmentId: 'remote-ohos',
+            homeDir: '/home/remote',
+            osKind: 'openharmony',
+          }),
         );
 
         expect(result.isError).toBe(true);
@@ -220,9 +216,5 @@ describe('rg-unavailable guidance', () => {
         );
       });
     });
-  }
-
-  for (const { name, execute } of TOOLS) {
-    defineToolGuidanceTests(name, execute);
   }
 });

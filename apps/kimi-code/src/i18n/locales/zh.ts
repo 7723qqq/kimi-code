@@ -219,12 +219,6 @@ export default {
     mcpToolNameCollisionAction: '请重命名冲突的工具或禁用其中一个 server。',
     mcpOauthFailed: 'MCP OAuth 失败',
     mcpOauthFailedAction: '请重新向 MCP server 进行认证。',
-    mcpServerConflict: 'MCP server 已存在',
-    mcpServerConflictAction: '请使用其他 server 名称，或编辑现有的 MCP 配置。',
-    mcpServerReadOnly: 'MCP server 为只读状态',
-    mcpServerReadOnlyAction: '由插件或企业策略提供的 MCP server 无法编辑。',
-    mcpProjectUntrusted: '项目尚未受信任',
-    mcpProjectUntrustedAction: '请先信任该项目，再编辑其 MCP server 配置。',
     // message.*
     messageNotFound: '未找到消息',
     messageNotFoundAction: '请检查消息 ID。',
@@ -272,7 +266,8 @@ export default {
     workspaceNotFound: '未找到工作区',
     workspaceNotFoundAction: '请检查工作区路径或打开已有的工作区。',
     workspacePrimaryImmutable: '主目录无法更改',
-    workspacePrimaryImmutableAction: '只有托管项目可以更换主目录；请为该文件夹新建或打开另一个项目。',
+    workspacePrimaryImmutableAction:
+      '只有托管项目可以更换主目录；请为该文件夹新建或打开另一个项目。',
     // worktree.*
     worktreeNotGitRepo: '不是 Git 仓库',
     worktreeNotGitRepoAction: '请在 Git 仓库内运行。',
@@ -446,8 +441,7 @@ export default {
       commandDescription: '内部命令：复用或启动后台服务器，并把 stdio 桥接到它的 socket。',
       probeDescription: '只报告宿主协议和版本。',
       lockTimeout: '等待 {{path}} 超时',
-      versionMismatchBusy:
-        '版本 {{version}} 的 kimi 服务器仍在本机执行任务；请等它结束后重试',
+      versionMismatchBusy: '版本 {{version}} 的 kimi 服务器仍在本机执行任务；请等它结束后重试',
       previousServerStuck: '上一个 kimi 服务器未及时退出',
       startTimeout: 'kimi 服务器未能启动；请查看 {{path}}',
       spawnFailed: '无法启动 kimi 服务器；请查看 {{path}}',
@@ -659,7 +653,8 @@ export default {
       updateDownloadManual: '该阶段用于响应用户主动发起的升级',
       acpRegion: '与 --login 搭配使用的登录区域："mainland-cn"（kimi.com）或 "global"（kimi.ai）。',
       loginRegion: '登录区域："mainland-cn"（kimi.com）或 "global"（kimi.ai）。',
-      loginProvider: '登录方式："kimi"（默认）、"google" / "gemini"、"google-ai-plan" 或 "antigravity"。',
+      loginProvider:
+        '登录方式："kimi"（默认）、"google" / "gemini"、"google-ai-plan" 或 "antigravity"。',
       sessionListCwd: '列出该工作目录下的会话。默认为当前目录。',
       sessionListAll: '列出所有工作区中的会话。',
       sessionListArchived: '包含已归档的会话。',
@@ -687,7 +682,7 @@ export default {
     updates: {
       switchStageMustBeManual: 'switch-channel 阶段必须标记为手动',
       switchStageRequiresManual: '切换通道的暂存需要用户手动确认',
-      channelIgnored: '警告：忽略 {{name}}={{raw}}；应为 "latest" 或 "canary"。改用 {{channel}}。',
+      channelIgnored: '警告：忽略 {{name}}={{raw}}；应为 "stable" 或 "canary"。改用 {{channel}}。',
     },
     errors: {
       unknownCommand: "未知命令 '{{command}}'。参见 '{{cliName}} --help'。",
@@ -1114,13 +1109,10 @@ export default {
       runningInProcess: 'SuperAgent 正在当前会话内运行。',
       inProcessNoEngine: '当前宿主没有进程内引擎；可以改用 `kimi web` 作为可选宿主。',
       inProcessDisabled: '当前会话未启用 superagent 实验特性。',
-      inProcessRestart:
-        'superagent 实验特性是在本次会话启动之后才打开的；重启 Kimi Code 后生效。',
+      inProcessRestart: 'superagent 实验特性是在本次会话启动之后才打开的；重启 Kimi Code 后生效。',
       inProcessStartFailed: '进程内运行时启动失败：{{error}}',
-      inProcessWorkspaceMismatch:
-        '进程内运行时会挂到 {{root}}，它不是当前会话所在的项目。',
-      inProcessLocked:
-        '另一个宿主持有该项目的 SuperAgent 存储锁，运行时由正在运行的服务接管。',
+      inProcessWorkspaceMismatch: '进程内运行时会挂到 {{root}}，它不是当前会话所在的项目。',
+      inProcessLocked: '另一个宿主持有该项目的 SuperAgent 存储锁，运行时由正在运行的服务接管。',
       inProcessUnavailable: '进程内 SuperAgent：{{reason}}',
       regionAttention: 'SuperAgent：{{count}} 项需要你',
       regionWorking: 'SuperAgent：{{count}} 项进行中',
@@ -1252,7 +1244,8 @@ export default {
         policyOnly: '请先打开策略页签。',
         healthOk: '正常',
         healthErrors: '{{count}} 个错误',
-        ticketCounts: '{{open}} 进行中 · {{review}} 待复核 · {{attention}} 待回答 · {{working}} 执行中',
+        ticketCounts:
+          '{{open}} 进行中 · {{review}} 待复核 · {{attention}} 待回答 · {{working}} 执行中',
         sourceFailures: '{{count}} 次失败',
         attentionMark: '等待回答',
         noStatus: '暂无状态信息。',
@@ -1285,7 +1278,8 @@ export default {
         title: '切换工作区',
         noMatches: '无匹配项',
         fallbackWorkspaceName: '你的业务工作区',
-        revokedMessage: '你已被移出 {{workspace}}。运行 /login 登录其他工作区，或联系工作区管理员。',
+        revokedMessage:
+          '你已被移出 {{workspace}}。运行 /login 登录其他工作区，或联系工作区管理员。',
       },
       plugins: {
         installUsage: '用法：/plugins install <local-path-or-zip-url>',
@@ -1906,14 +1900,6 @@ export default {
             description:
               '把提炼后的 git 历史注入系统提示与文件工具结果：工作区最近的提交、共同改动的文件，以及按目录组织的历史记忆。',
           },
-          goal_subagent_verifier: {
-            title: '独立目标验证器',
-            description: '通过专门的 goal-verifier 子代理验证目标完成情况，而不是使用当前代理。',
-          },
-          openai_responses_beta: {
-            title: 'OpenAI Responses beta',
-            description: '当所选提供商和模型支持时使用 OpenAI Responses beta 端点。',
-          },
           lsp: {
             title: 'LSP 工具',
             description:
@@ -1960,6 +1946,11 @@ export default {
             title: 'WaitFor 工具',
             description:
               '向模型提供 WaitFor 工具，使其能在当前轮内等待后台任务，而不必结束本轮后被重新调用。',
+          },
+          worktree: {
+            title: 'Git worktree 工作树',
+            description:
+              '使用 kimi -w 在新的 git worktree 中启动会话，并在 /worktree 面板中列出、进入和移除工作树。',
           },
         },
       },
@@ -2407,8 +2398,10 @@ export default {
       objectiveTooLong: '目标描述过长（最多 {{max}} 个字符）。请通过文件路径引用详细内容。',
       objectiveTooLongLive:
         '目标描述过长（{{length}}/{{max}} 个字符）；请将长内容写入文件并引用文件路径。',
-      completionCriterionEmpty: '请在 `--done` 后提供完成标准，例如：`/goal 实现功能 X --done 测试套件全部通过`。',
-      completionCriterionTooLong: '完成标准过长（最多 {{max}} 个字符）。请通过文件路径引用详细内容。',
+      completionCriterionEmpty:
+        '请在 `--done` 后提供完成标准，例如：`/goal 实现功能 X --done 测试套件全部通过`。',
+      completionCriterionTooLong:
+        '完成标准过长（最多 {{max}} 个字符）。请通过文件路径引用详细内容。',
       goalQueueCriterionLabel: '完成标准（可选）',
       provideNextObjective:
         '请提供下一个目标描述，例如：`/goal next 实现功能 X`，或使用 `/goal next manage`。',
@@ -2851,7 +2844,8 @@ export default {
       feedbackLogsOnly: '当前会话日志',
       feedbackLogsOnlyDesc: '随反馈上传下方列出的文件',
       feedbackLogsAndCodebase: '会话日志 + 项目代码',
-      feedbackLogsAndCodebaseDesc: '额外上传此工作区的源文件以帮助复现问题；密钥、依赖与构建产物会被排除。',
+      feedbackLogsAndCodebaseDesc:
+        '额外上传此工作区的源文件以帮助复现问题；密钥、依赖与构建产物会被排除。',
       shareDiagnosticInfo: '选择随反馈提交的内容',
       feedbackAlwaysIncluded:
         '反馈中始终包含你的备注、会话 ID、模型、CLI 版本、操作系统与 shell。请在下方选择是否附加诊断信息。',
@@ -3085,8 +3079,7 @@ export default {
       mainError: '错误：{{message}}',
       // feedback/codebase/packager.ts
       emptyFeedbackArchive: '无法打包空的反馈归档。',
-      // native/minidb-worker.ts
-      minidbWorkerRuntimeNotConfigured: 'MiniDb worker 运行时未配置',
+      // native/smoke.ts
       nativeManifestNotAvailable: '原生资源清单不可用。',
       // utils/clipboard/clipboard-text.ts
       clipboardUnavailable: '剪贴板不可用',
@@ -3098,8 +3091,6 @@ export default {
       // utils/clipboard/clipboard-image.ts
       videoExceedsMaxSize: '视频为 {{size}} MB，超出支持的最大大小 {{max}} MB。',
       clipboardImageReadFailed: '无法从剪切板读取图片：{{error}}',
-      // utils/process/fd-detect.ts
-      fdDownloadEmptyResponse: '下载 fd 失败：响应体为空',
       // main.ts
       bunRuntimeRequired: '@moonshot-ai/kimi-code 需要 Bun >= 1.4.5。请前往 https://bun.sh 安装',
     },
@@ -3757,7 +3748,8 @@ export default {
       configSecondaryModelSaveFailed: '保存辅助模型失败：{{error}}',
       configSecondaryModelSet: '辅助模型已设置为 {{model}}。新生成的子代理将默认使用它。',
       configAdvisorSaveFailed: '保存顾问设置失败：{{error}}',
-      configAdvisorSet: '顾问模式已开启：{{model}}（{{effort}}）。主模型可通过 advisor 工具向其咨询。',
+      configAdvisorSet:
+        '顾问模式已开启：{{model}}（{{effort}}）。主模型可通过 advisor 工具向其咨询。',
       configAdvisorDisabled: '顾问模式已关闭。',
       configAdvisorStatusOn: '顾问模式已开启：{{model}}（{{effort}}）。',
       configAdvisorStatusOff: '顾问模式已关闭。',
@@ -4247,4 +4239,3 @@ export default {
     },
   },
 } as const satisfies LocaleMessages;
-

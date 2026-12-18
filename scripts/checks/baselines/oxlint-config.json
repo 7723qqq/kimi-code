@@ -80,22 +80,6 @@
     {
       "env": null,
       "files": [
-        "packages/kosong/src/providers/**/*.ts"
-      ],
-      "globals": null,
-      "plugins": null,
-      "rules": {
-        "no-console": "allow",
-        "typescript/no-unsafe-argument": "allow",
-        "typescript/no-unsafe-assignment": "allow",
-        "typescript/no-unsafe-call": "allow",
-        "typescript/no-unsafe-member-access": "allow",
-        "typescript/no-unsafe-return": "allow"
-      }
-    },
-    {
-      "env": null,
-      "files": [
         "**/*.test.ts",
         "**/*.test.tsx",
         "**/*.test.mjs",

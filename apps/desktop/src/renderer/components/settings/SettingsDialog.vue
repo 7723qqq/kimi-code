@@ -7,7 +7,7 @@ import { serverEndpointLabel } from '../../api/config';
 import { useDialogFocus } from '@moonshot-ai/app-components';
 import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
 import LanguageSwitcher from './LanguageSwitcher.vue';
-import { BrowserTabTitleSetting, DefaultToolsSetting, FontSettingsPage, FontSettingsRow, GlobalAgentsMdSetting, useSettingsSubpage } from '@moonshot-ai/app-components';
+import { BrowserTabTitleSetting, FontSettingsPage, FontSettingsRow, GlobalAgentsMdSetting, useSettingsSubpage } from '@moonshot-ai/app-components';
 import type { FontTarget } from '@moonshot-ai/app-core';
 import ShortcutsPanel from './ShortcutsPanel.vue';
 import type { ShortcutActionId } from '../../../shared/action-ids';
@@ -19,10 +19,15 @@ import { saveDefaultOpenInTarget, useDefaultOpenInTarget } from '@moonshot-ai/ap
 import { canSetDockIconChoice, useDockIconChoice, type DockIconChoice } from '../../lib/dockIconChoice';
 import {
   buildSecondaryModelPatch,
+  commitLevel,
+  defaultThinkingLevelFor,
   effortLabel,
   logWarn,
+  modelThinkingAvailability,
   nativePath,
   segmentsFor,
+  thinkingLevelFromConfig,
+  thinkingLevelToConfig,
   workspaceRootKey,
 } from '@moonshot-ai/app-core/lib';
 import { track } from '../../lib/track';
@@ -40,11 +45,11 @@ import { isSleepPreventionMode } from '../../../shared/prevent-sleep';
 import { downloadTraceLog, isTraceEnabled, setTraceEnabled } from '@moonshot-ai/app-client/trace';
 import { useUpdateStatus, type UpdateCheckResult } from '@moonshot-ai/app-client/composables';
 import type { ColorScheme, FontScale } from '@moonshot-ai/app-client/client';
-import type { AppConfig, AppModel, ManagedQuotaResult, ManagedUserInfo } from '../../api/types';
+import type { AppConfig, AppModel, ManagedQuotaResult, ManagedUserInfo, ThinkingLevel } from '../../api/types';
 import PlanUsageCard from './PlanUsageCard.vue';
 import { SecondaryModelPicker } from '@moonshot-ai/app-components';
 import { PlanUpgradeCard } from '@moonshot-ai/app-components';
-import { Badge, Button, Dialog, Field, Icon, IconButton, Input, NumberInput, SegmentedControl, Select, Switch, Tooltip } from '@moonshot-ai/app-ui';
+import { Avatar, Badge, Button, Dialog, Field, Icon, IconButton, Input, NumberInput, SegmentedControl, Select, Switch, Tooltip } from '@moonshot-ai/app-ui';
 import type { BrowserSettingsSection } from '../../../shared/browser-data';
 import {
   visibleSettingsTabs,
@@ -53,8 +58,8 @@ import {
 import RemoteControlPanel from '../remote-control/RemoteControlPanel.vue';
 import { useRemoteControl } from '../../composables/useRemoteControl';
 import RuntimeEnvironmentDialog from './RuntimeEnvironmentDialog.vue';
-import { createRuntimeEnvironmentVersionTrigger } from '../../lib/runtimeEnvironment';
-import { useRuntimeEnvironment } from '../../composables/useRuntimeEnvironment';
+import { createRuntimeEnvironmentVersionTrigger, runtimeEnvironmentBridge } from '../../lib/runtimeEnvironment';
+import type { RuntimeEnvironmentOverrides } from '../../../shared/runtime-environment';
 
 const { t } = useI18n();
 const providerCatalog = modelsStore();
@@ -410,15 +415,6 @@ const accountName = computed(() => {
 
 const accountLevel = computed(() => props.managedUserInfo?.userLevelName?.trim() ?? '');
 
-const avatarLoadFailed = ref(false);
-watch(
-  () => props.managedUserInfo?.avatar,
-  () => {
-    avatarLoadFailed.value = false;
-  },
-);
-const showAvatar = computed(() => Boolean(props.managedUserInfo?.avatar) && !avatarLoadFailed.value);
-
 const accountSubtitle = computed(() =>
   signedIn.value ? t('settings.signedIn') : t('settings.signedOutHint'),
 );
@@ -508,13 +504,6 @@ const PRIVACY_POLICY_URL = 'https://www.kimi.com/user/agreement/userPrivacy?vers
 function openAgreement(url: string): void {
   window.open(url, '_blank', 'noopener');
 }
-const permissionModes = ['manual', 'yolo', 'auto', 'unrestricted'] as const;
-const permissionLabelKey: Record<(typeof permissionModes)[number], string> = {
-  manual: 'status.permissionManual',
-  auto: 'status.permissionAuto',
-  yolo: 'status.permissionYolo',
-  unrestricted: 'status.permissionUnrestricted',
-};
 
 const dialogRef = ref<HTMLElement | null>(null);
 useDialogFocus(dialogRef);
@@ -581,13 +570,33 @@ const appVersionText =
     ? __KIMI_CLIENT_VERSION__
     : '-';
 
-const runtimeEnv = useRuntimeEnvironment();
 const runtimeEnvironmentOpen = ref(false);
+const runtimeEnvironmentOverrides = ref<RuntimeEnvironmentOverrides>({});
 
 async function openRuntimeEnvironment(): Promise<void> {
-  await runtimeEnv.refreshState();
-  if (!runtimeEnv.available.value) return;
-  runtimeEnvironmentOpen.value = true;
+  const bridge = runtimeEnvironmentBridge();
+  if (bridge?.getRuntimeEnvironmentOverrides === undefined) return;
+  try {
+    const result = await bridge.getRuntimeEnvironmentOverrides();
+    if (result.status === 'ok') {
+      runtimeEnvironmentOverrides.value = result.overrides;
+      runtimeEnvironmentOpen.value = true;
+    } else if (result.status === 'error') {
+      await confirm({
+        title: t('settings.runtimeEnvironmentTitle'),
+        message: t('settings.runtimeEnvironmentLoadFailed'),
+        confirmLabel: t('common.close'),
+        variant: 'primary',
+      });
+    }
+  } catch {
+    await confirm({
+      title: t('settings.runtimeEnvironmentTitle'),
+      message: t('settings.runtimeEnvironmentLoadFailed'),
+      confirmLabel: t('common.close'),
+      variant: 'primary',
+    });
+  }
 }
 
 const onAppVersionClick = createRuntimeEnvironmentVersionTrigger(openRuntimeEnvironment);
@@ -691,23 +700,6 @@ const modelGroups = computed<Array<{ provider: string; options: ModelOption[] }>
     .map(([provider, options]) => ({ provider, options }));
 });
 
-const defaultModelSelectOptions = computed(() => {
-  const options: Array<{ value: string; label: string; group?: string; disabled?: boolean }> = modelGroups.value.flatMap((group) =>
-    group.options.map((model) => ({ value: model.id, label: model.label, group: providerDisplayName(group.provider, t) })),
-  );
-  if (!props.config?.defaultModel) {
-    options.unshift({ value: '', label: t('settings.noDefaultModel'), group: '', disabled: true });
-  }
-  return options;
-});
-
-const defaultPermissionMode = computed(() => {
-  const mode = props.config?.defaultPermissionMode;
-  return mode === 'auto' || mode === 'yolo' || mode === 'manual' || mode === 'unrestricted'
-    ? mode
-    : 'manual';
-});
-
 function extractConfigModelProvider(raw: unknown): string | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const source = raw as Record<string, unknown>;
@@ -727,16 +719,6 @@ function formatConfigModelLabel(id: string, raw: unknown, provider?: string): st
 
 function configBool(value: boolean | undefined): boolean {
   return value === true;
-}
-
-function setDefaultModel(value: string): void {
-  if (!value || value === props.config?.defaultModel) return;
-  emit('updateConfig', { defaultModel: value });
-}
-
-function setDefaultPermissionMode(mode: 'manual' | 'auto' | 'yolo' | 'unrestricted'): void {
-  if (mode === defaultPermissionMode.value) return;
-  emit('updateConfig', { defaultPermissionMode: mode });
 }
 
 const secondaryModel = computed(
@@ -823,9 +805,34 @@ function setAdvisorEffort(effort: string): void {
   });
 }
 
-function toggleConfigBoolean(key: 'defaultPlanMode'): void {
-  const current = props.config?.[key];
-  emit('updateConfig', { [key]: !configBool(current) } as Partial<AppConfig>);
+const defaultModelInfo = computed(() =>
+  props.config?.defaultModel ? modelInfoById.value[props.config.defaultModel] : undefined,
+);
+const defaultThinkingAvailability = computed(() => modelThinkingAvailability(defaultModelInfo.value));
+const defaultThinkingSegments = computed(() => segmentsFor(defaultModelInfo.value));
+
+function defaultThinkingLevel(): ThinkingLevel {
+  return (
+    thinkingLevelFromConfig(props.config?.thinking, defaultModelInfo.value) ??
+    defaultThinkingLevelFor(defaultModelInfo.value)
+  );
+}
+
+const activeDefaultThinkingSegment = computed(() => {
+  const segs = defaultThinkingSegments.value;
+  const level = defaultThinkingLevel();
+  return segs.includes(level) ? level : '';
+});
+
+const defaultThinkingOptions = computed(() =>
+  defaultThinkingSegments.value.map((seg) => ({ value: seg, label: effortLabel(seg) })),
+);
+
+function setDefaultThinkingSegment(draft: string): void {
+  const level = commitLevel(defaultModelInfo.value, draft);
+  emit('updateConfig', {
+    thinking: thinkingLevelToConfig(level),
+  } as Partial<AppConfig>);
 }
 
 function toggleTelemetry(): void {
@@ -845,13 +852,10 @@ function toggleAutoSessionTitle(): void {
 
 const globalAgentsMdSettingRef = ref<InstanceType<typeof GlobalAgentsMdSetting> | null>(null);
 const globalAgentsMdOpen = ref(false);
-const defaultToolsSettingRef = ref<InstanceType<typeof DefaultToolsSetting> | null>(null);
-const defaultToolsOpen = ref(false);
 
 async function setTab(tab: SettingsTab): Promise<void> {
   if (tab !== activeTab.value) {
     if (globalAgentsMdOpen.value && !(await globalAgentsMdSettingRef.value?.confirmDiscard())) return;
-    if (defaultToolsOpen.value && !(await defaultToolsSettingRef.value?.confirmDiscard())) return;
     clearHighlightTimer();
     highlightedSetting.value = null;
   }
@@ -860,7 +864,6 @@ async function setTab(tab: SettingsTab): Promise<void> {
 
 async function confirmDiscard(): Promise<boolean> {
   if (globalAgentsMdOpen.value && !(await globalAgentsMdSettingRef.value?.confirmDiscard())) return false;
-  if (defaultToolsOpen.value && !(await defaultToolsSettingRef.value?.confirmDiscard())) return false;
   return true;
 }
 
@@ -875,7 +878,6 @@ const fontPageTarget = fontPage.page;
 watch(activeTab, () => {
   fontPage.reset();
   globalAgentsMdSettingRef.value?.reset();
-  defaultToolsSettingRef.value?.reset();
 });
 
 const client = useKimiWebClient();
@@ -1316,10 +1318,7 @@ defineExpose({ confirmDiscard });
             <h3 class="sec-title">{{ t('settings.account') }}</h3>
             <div class="settings-group">
             <div class="account-row">
-              <span class="account-avatar" aria-hidden="true">
-                <img v-if="showAvatar" :src="props.managedUserInfo?.avatar" alt="" @error="avatarLoadFailed = true" />
-                <Icon v-else name="user" size="md" />
-              </span>
+              <Avatar :src="props.managedUserInfo?.avatar" size="lg" shape="circle" aria-hidden="true" />
               <span class="account-meta">
                 <span class="account-name-row">
                   <span class="account-name">{{ accountName }}</span>
@@ -1341,7 +1340,7 @@ defineExpose({ confirmDiscard });
         </section>
 
         <section v-show="activeTab === 'agent'" class="panel">
-          <div v-show="!defaultToolsOpen && !globalAgentsMdOpen" class="panel-sections">
+          <div v-show="!globalAgentsMdOpen" class="panel-sections">
           <section class="sec">
             <div class="sec-head">
               <h3 class="sec-title">{{ t('settings.agentDefaults') }}</h3>
@@ -1351,96 +1350,21 @@ defineExpose({ confirmDiscard });
             <template v-if="config">
               <div class="row">
                 <span class="rlabel">
-                  {{ t('settings.defaultModel') }}
-                  <span class="hint">{{ t('settings.defaultModelHint') }}</span>
+                  {{ t('settings.defaultThinking') }}
+                  <span class="hint">{{ t('settings.defaultThinkingHint') }}</span>
                 </span>
-                <div v-if="modelGroups.length > 0" class="select-wrap">
-                  <Select
-                    :model-value="config.defaultModel ?? ''"
-                    :options="defaultModelSelectOptions"
-                    :aria-label="t('settings.defaultModel')"
-                    @update:model-value="setDefaultModel"
-                  />
-                </div>
-                <span v-else class="rvalue mono">{{ config.defaultModel ?? t('settings.noDefaultModel') }}</span>
-              </div>
-
-              <div class="row">
-                <span class="rlabel">
-                  {{ t('settings.defaultPermission') }}
-                  <span class="hint">{{ t('settings.defaultPermissionHint') }}</span>
-                </span>
+                <span
+                  v-if="defaultThinkingAvailability === 'unsupported'"
+                  class="rvalue mono"
+                >{{ t('status.modeNotSupported') }}</span>
                 <SegmentedControl
-                  :model-value="defaultPermissionMode"
-                  :options="permissionModes.map((m) => ({ value: m, label: t(permissionLabelKey[m]) }))"
-                  @update:model-value="setDefaultPermissionMode($event as 'manual' | 'auto' | 'yolo' | 'unrestricted')"
+                  v-else-if="defaultThinkingSegments.length > 1"
+                  :model-value="activeDefaultThinkingSegment"
+                  :options="defaultThinkingOptions"
+                  :aria-label="t('settings.defaultThinking')"
+                  @update:model-value="setDefaultThinkingSegment"
                 />
-              </div>
-
-              <div class="row">
-                <span class="rlabel">
-                  {{ t('settings.defaultPlanMode') }}
-                  <span class="hint">{{ t('settings.defaultPlanModeHint') }}</span>
-                </span>
-                <Switch
-                  :model-value="configBool(config.defaultPlanMode)"
-                  :label="t('settings.defaultPlanMode')"
-                  @update:model-value="toggleConfigBoolean('defaultPlanMode')"
-                />
-              </div>
-            </template>
-
-            <div v-else class="empty-config">
-              {{ t('settings.configUnavailable') }}
-            </div>
-            </div>
-          </section>
-          </div>
-
-          <GlobalAgentsMdSetting v-show="!defaultToolsOpen" ref="globalAgentsMdSettingRef" @open-change="globalAgentsMdOpen = $event" />
-
-          <div v-show="!defaultToolsOpen && !globalAgentsMdOpen" class="panel-sections">
-          <section v-if="config" class="sec">
-            <div class="sec-head">
-              <h3 class="sec-title">{{ t('settings.secondaryModelSection') }}</h3>
-            </div>
-
-            <div class="settings-group">
-              <div class="row">
-                <span class="rlabel">
-                  {{ t('settings.secondaryModel') }}
-                  <span class="hint">{{ t(hostsStore().hosts.length > 0 ? 'settings.secondaryModelHintLocalOnly' : 'settings.secondaryModelHint') }}</span>
-                </span>
-                <div v-if="modelGroups.length > 0" class="select-wrap">
-                  <SecondaryModelPicker
-                    :model-value="secondaryModel"
-                    :effort="secondaryModelEffort"
-                    :groups="modelGroups"
-                    :model-info-by-id="modelInfoById"
-                    @select="setSecondaryModel"
-                  />
-                </div>
-                <span v-else class="rvalue mono">{{ secondaryModel || t('settings.noSecondaryModel') }}</span>
-              </div>
-            </div>
-          </section>
-
-          <section v-if="config" class="sec">
-            <div class="sec-head">
-              <h3 class="sec-title">{{ t('settings.advisorSection') }}</h3>
-            </div>
-
-            <div class="settings-group">
-              <div class="row">
-                <span class="rlabel">
-                  {{ t('settings.advisorEnabled') }}
-                  <span class="hint">{{ t('settings.advisorEnabledHint') }}</span>
-                </span>
-                <Switch
-                  :model-value="advisorEnabled"
-                  :label="t('settings.advisorEnabled')"
-                  @update:model-value="setAdvisorEnabled"
-                />
+                <span v-else class="rvalue mono">{{ effortLabel(defaultThinkingSegments[0] ?? 'on') }}</span>
               </div>
 
               <div class="row">
@@ -1595,7 +1519,6 @@ defineExpose({ confirmDiscard });
           </section>
           </div>
 
-          <DefaultToolsSetting v-show="!globalAgentsMdOpen" ref="defaultToolsSettingRef" @open-change="defaultToolsOpen = $event" />
         </section>
 
         <section v-show="activeTab === 'advanced'" class="panel">
@@ -2064,11 +1987,15 @@ defineExpose({ confirmDiscard });
         </div>
       </section>
     </div>
-    <RuntimeEnvironmentDialog v-model:open="runtimeEnvironmentOpen" />
+    <RuntimeEnvironmentDialog
+      v-if="runtimeEnvironmentOpen"
+      :overrides="runtimeEnvironmentOverrides"
+      @close="runtimeEnvironmentOpen = false"
+    />
   </Dialog>
 </template>
 
-<style scoped src="./settings-common.css"></style>
+<style scoped src="@moonshot-ai/app-components/settings-common.css"></style>
 
 <style scoped>
 .sd {
@@ -2213,23 +2140,6 @@ defineExpose({ confirmDiscard });
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-4);
-}
-.account-avatar {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 40px;
-  height: 40px;
-  flex: none;
-  border-radius: 50%;
-  background: var(--color-surface-sunken);
-  color: var(--color-text-muted);
-}
-.account-avatar img {
-  width: 100%;
-  height: 100%;
-  border-radius: 50%;
-  object-fit: cover;
 }
 .account-name-row {
   display: flex;

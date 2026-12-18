@@ -15,7 +15,10 @@ import type {
   ToolCall,
 } from '@moonshot-ai/kimi-code-sdk';
 
-import { replaySessionToWebviewEvents } from '../src/runtime/replay-adapter';
+import {
+  replaySessionToWebviewEvents,
+  replayToWebviewEvents,
+} from '../src/runtime/replay-adapter';
 import { t } from '../src/i18n';
 
 type ReplayMessage = Extract<AgentReplayRecord, { type: 'message' }>['message'];
@@ -116,30 +119,15 @@ function resumedAgent(
   };
 }
 
-function replayAgent(agent: ResumedAgentState) {
-  const state: ResumedSessionState = {
-    sessionMetadata: {
-      createdAt: '',
-      updatedAt: '',
-      title: '',
-      isCustomTitle: false,
-      agents: { main: { type: 'main', parentAgentId: null } },
-      custom: {},
-    },
-    agents: { main: agent },
-  };
-  return replaySessionToWebviewEvents(state, 'session-1');
-}
-
 function replay(records: readonly AgentReplayRecord[]) {
-  return replayAgent(resumedAgent(records));
+  return replayToWebviewEvents(resumedAgent(records), 'session-1');
 }
 
 describe('replay adapter (renders the public SDK resume state for the Webview)', () => {
   it('restores the selected model before transcript events', () => {
     const agent = resumedAgent([]);
 
-    expect(replayAgent(agent)[0]).toMatchObject({
+    expect(replayToWebviewEvents(agent, 'session-1')[0]).toMatchObject({
       type: 'StatusUpdate',
       payload: { model: 'kimi-test' },
     });
@@ -148,7 +136,7 @@ describe('replay adapter (renders the public SDK resume state for the Webview)',
   it('restores thinking effort before transcript events', () => {
     const agent = resumedAgent([], { thinkingEffort: 'high' });
 
-    expect(replayAgent(agent)[0]).toMatchObject({
+    expect(replayToWebviewEvents(agent, 'session-1')[0]).toMatchObject({
       type: 'StatusUpdate',
       payload: { thinking_effort: 'high' },
     });
@@ -159,7 +147,7 @@ describe('replay adapter (renders the public SDK resume state for the Webview)',
       plan: { id: 'plan-1', content: 'Plan', path: '/workspace/plan.md' },
     });
 
-    expect(replayAgent(agent)[0]).toMatchObject({
+    expect(replayToWebviewEvents(agent, 'session-1')[0]).toMatchObject({
       type: 'StatusUpdate',
       payload: { plan_mode: true },
     });
@@ -168,7 +156,7 @@ describe('replay adapter (renders the public SDK resume state for the Webview)',
   it('restores context usage after all transcript turns', () => {
     const agent = resumedAgent([], { contextTokenCount: 32_000 });
 
-    expect(replayAgent(agent).at(-1)).toMatchObject({
+    expect(replayToWebviewEvents(agent, 'session-1').at(-1)).toMatchObject({
       type: 'StatusUpdate',
       payload: { context_usage: 0.25 },
     });
@@ -186,7 +174,7 @@ describe('replay adapter (renders the public SDK resume state for the Webview)',
       },
     });
 
-    const statusEvents = replayAgent(agent).filter(
+    const statusEvents = replayToWebviewEvents(agent, 'session-1').filter(
       (event) =>
         event.type === 'StatusUpdate' &&
         typeof event.payload === 'object' &&

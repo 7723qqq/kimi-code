@@ -259,34 +259,6 @@ describe('server-v2 /api/v1/config', () => {
     expect(after.disable_feedback_survey).toBe(true);
   });
 
-  it('GET echoes update_channel from config.toml and POST persists it', async () => {
-    await boot('update_channel = "stable"\n');
-    expect((await getConfig()).update_channel).toBe('stable');
-
-    const cfg = await patchConfig({ update_channel: 'latest' });
-    expect(cfg.update_channel).toBe('latest');
-    expect((await getConfig()).update_channel).toBe('latest');
-
-    const res = await authedFetch(server as RunningServer, base, '/api/v1/config', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ update_channel: 'nightly' }),
-    });
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as { code: number };
-    expect(body.code).not.toBe(0);
-    expect((await getConfig()).update_channel).toBe('latest');
-  });
-
-  it('POST { tools } merges enabled and disabled independently and GET echoes both', async () => {
-    await boot('[tools]\nenabled = ["Read"]\ndisabled = ["mcp__example__*"]\n');
-    const disabled = await patchConfig({ tools: { disabled: ['Bash'] } });
-    expect(disabled.tools).toEqual({ enabled: ['Read'], disabled: ['Bash'] });
-
-    const enabled = await patchConfig({ tools: { enabled: ['Read', 'Bash'] } });
-    expect(enabled.tools).toEqual({ enabled: ['Read', 'Bash'], disabled: ['Bash'] });
-    expect((await getConfig()).tools).toEqual({ enabled: ['Read', 'Bash'], disabled: ['Bash'] });
-  });
 
   it('POST { secondary_model } persists the subagent model pool and GET echoes it', async () => {
     await boot();

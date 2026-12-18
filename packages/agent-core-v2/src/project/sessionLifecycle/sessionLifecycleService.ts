@@ -30,7 +30,6 @@ import { readUserPermissionRules } from "#/agent/permissionRules/configSection";
 import { IProjectPermissionRulesService } from "#/agent/permissionRules/projectPermissionRules";
 import { IAgentPlanService } from "#/features/plan/plan";
 import { IAgentSwarmService, SWARM_MODE_ENV } from "#/features/swarm/agent/swarm";
-import { IAgentToolPolicyService } from "#/agent/toolPolicy/toolPolicy";
 import { LifecycleScope } from "#/app/scopes";
 import { IBootstrapService } from "#/app/bootstrap/bootstrap";
 import { IBusinessSystemPromptService } from "#/app/businessSystemPrompt/businessSystemPrompt";
@@ -177,7 +176,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     private readonly userAgentProfileLoader: IUserAgentProfileLoader,
     @IPluginAgentProfileLoader
     private readonly pluginAgentProfileLoader: IPluginAgentProfileLoader,
-    private readonly acquireMcp: () => Promise<ProgramMcpLease>,
+    private readonly acquireMcp: (workDir?: string) => Promise<ProgramMcpLease>,
     @IModelService private readonly models: IModelService,
     @IProviderService private readonly providers: IProviderService,
     private readonly environments: IEnvironmentService,
@@ -257,7 +256,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         if (mainHandle === undefined) {
           throw new Error2(ErrorCodes.AGENT_NOT_FOUND, 'Main agent was not found');
         }
-        if (defaultPlanMode && mainHandle.accessor.get(IAgentToolPolicyService).isToolActive('ExitPlanMode')) {
+        if (defaultPlanMode) {
           const modeMutex = tryOptionalService(mainHandle.accessor, IAgentModeMutexService);
           if (modeMutex !== undefined) {
             await modeMutex.switchTo('plan');
@@ -854,7 +853,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     workDir: string,
     requiresCwd: boolean,
   ): Promise<WorkdirWithMcp> {
-    const mcp = await this.acquireMcp();
+    const mcp = await this.acquireMcp(environment === undefined ? undefined : workDir);
     try {
       const workdir = await this.connectWorkdir(environment, workDir, requiresCwd);
       return {

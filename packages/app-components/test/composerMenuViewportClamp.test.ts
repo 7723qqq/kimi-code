@@ -77,10 +77,6 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
       planArmed: vue.ref(false),
       swarmMode: vue.ref(false),
       towerMode: vue.ref(false),
-      planModeAvailable: vue.ref(true),
-      swarmModeAvailable: vue.ref(true),
-      towerModeAvailable: vue.ref(true),
-      goalModeAvailable: vue.ref(true),
       goalMode: vue.ref(false),
       goal: vue.ref(null),
       activationBadges: vue.ref([]),
@@ -707,7 +703,7 @@ describe('Composer toolbar popup viewport clamping', () => {
     window.dispatchEvent(new Event('resize'));
     await nextTick();
     expect(permPill.classList.contains('open')).toBe(false);
-    expect(menu.classList.contains('composer-menu-pop-leave-active')).toBe(true);
+    expect(menu.classList.contains('ui-menu-pop-leave-active')).toBe(true);
   });
 
   it('keeps the mobile model sheet open when the software keyboard resizes visualViewport and commits on scrim tap', async () => {

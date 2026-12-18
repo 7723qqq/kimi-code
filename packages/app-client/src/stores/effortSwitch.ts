@@ -3,29 +3,66 @@ import { defineStore } from 'pinia';
 import {
   EFFORT_SWITCH_CONFIG_NAME,
   parseEffortSwitchConfig,
+  type EffortSwitchAction,
   type EffortSwitchConfig,
 } from '@moonshot-ai/app-core/lib';
-import type { ReadRequestOptions } from '@moonshot-ai/app-core/api';
-import { getKimiWebApi } from '../client/deps';
 import { clientPinia } from './pinia';
+import { createClientConfigLoader } from './clientConfigLoader';
+
+export interface EffortSwitchConfirmRequest {
+  fromEffort: string;
+  toEffort: string;
+  sessionType: 'old' | 'new';
+  hint?: string;
+  warning?: string;
+  resolve: (action: EffortSwitchAction) => void;
+}
 
 export const useEffortSwitchStore = defineStore('kimi.effortSwitch', () => {
-  const config = ref<EffortSwitchConfig | undefined>(undefined);
+  const {
+    value: config,
+    refresh,
+    needsLoad,
+    reset: resetConfig,
+  } = createClientConfigLoader<EffortSwitchConfig>(
+    EFFORT_SWITCH_CONFIG_NAME,
+    parseEffortSwitchConfig,
+  );
+  const pending = ref<EffortSwitchConfirmRequest | null>(null);
 
-  async function refresh(options?: ReadRequestOptions): Promise<void> {
-    try {
-      const raw = await getKimiWebApi().getClientConfig(EFFORT_SWITCH_CONFIG_NAME, options);
-      config.value = raw === null ? undefined : parseEffortSwitchConfig(raw);
-    } catch {
-      config.value = undefined;
-    }
+  function peek(): EffortSwitchConfig | undefined {
+    return config.value;
+  }
+
+  function requestConfirm(request: Omit<EffortSwitchConfirmRequest, 'resolve'>): Promise<EffortSwitchAction> {
+    return new Promise((resolve) => {
+      pending.value?.resolve('cancel');
+      pending.value = { ...request, resolve };
+    });
+  }
+
+  function settle(action: EffortSwitchAction): void {
+    const current = pending.value;
+    if (current === null) return;
+    pending.value = null;
+    current.resolve(action);
   }
 
   function resetForTest(): void {
-    config.value = undefined;
+    resetConfig();
+    pending.value = null;
   }
 
-  return { config, refresh, resetForTest };
+  return {
+    config,
+    pending,
+    refresh,
+    needsLoad,
+    peek,
+    requestConfirm,
+    settle,
+    resetForTest,
+  };
 });
 
 export function effortSwitchStore() {

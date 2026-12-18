@@ -7,7 +7,7 @@ import { HOST_COMPAT } from './scripts/pr-preview-compat.mjs';
 const preset = kimiRendererViteConfig({
   root: fileURLToPath(new URL('./src/renderer', import.meta.url)),
   iconsDir: fileURLToPath(
-    new URL('./src/icons/kimi', import.meta.resolve('@moonshot-ai/app-client/package.json')),
+    new URL('./src/icons/kimi', import.meta.resolve('@moonshot-ai/app-ui/package.json')),
   ),
 });
 

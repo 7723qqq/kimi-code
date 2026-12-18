@@ -3,13 +3,13 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { getDataDir } from '#/utils/paths';
 import {
   detectFdPath,
   ensureFdPath,
   fdArchiveUrl,
   getFdAssetName,
-  type FdDetectDeps,
-  type FdExecFile,
+  type FdEnsureDeps,
   type FdSpawnSync,
 } from '#/utils/process/fd-detect';
 
@@ -36,26 +36,6 @@ function recordingSpawn(
     calls.push({ command, args, stdio: options.stdio });
     return { status };
   };
-}
-
-function resolveFdCommand(name: string): string | undefined {
-  return name === 'fd' ? '/usr/bin/fd' : undefined;
-}
-
-function createExecFileMock() {
-  return mock(
-    (
-      command: string,
-      _args: readonly string[],
-      _options: { readonly timeout: number },
-      callback: (error: (Error & { readonly code?: string | number }) | null) => void,
-    ) => {
-      if (command === '/usr/bin/fd') callback(null);
-      else if (command === '/missing/fd') {
-        callback(Object.assign(new Error('EACCES'), { code: 'EACCES' }));
-      } else callback(Object.assign(new Error('exit 2'), { code: 2 }));
-    },
-  );
 }
 
 describe('getFdAssetName', () => {
@@ -192,89 +172,80 @@ describe('detectFdPath', () => {
 });
 
 describe('ensureFdPath', () => {
-  it('delegates bootstrap to the shared locator with CLI region, cache preference and trusted PATH resolution', async () => {
-    const binDir = makeTempDir('kimi-fd-home-');
-    const dataDir = makeTempDir('kimi-fd-data-');
-    const spawnSync = mock(() => ({ status: 1 }));
-    const resolveCommandPath = resolveFdCommand;
-    const resolveRegion = (): 'global' => 'global';
-    const locateFdPath = mock(
-      async (
-        _probe: Parameters<FdDetectDeps['locateFdPath']>[0],
-        _options?: Parameters<FdDetectDeps['locateFdPath']>[1],
-      ) => ({ path: join(binDir, 'fd'), source: 'share-bin-downloaded' as const }),
-    );
+  it('delegates bootstrap to the shared locator with CLI defaults and cache preference', async () => {
+    const shareDir = makeTempDir('kimi-fd-home-');
+    const resolveRegion = mock(() => 'global' as const);
+    const resolveSystemCandidate = mock(() => undefined);
+    const locateFdPath = mock(async () => ({
+      path: join(shareDir, 'bin', 'fd'),
+      source: 'share-bin-downloaded' as const,
+    }));
 
-    expect(
-      await ensureFdPath({
-        binDir: () => binDir,
-        dataDir: () => dataDir,
-        spawnSync,
-        resolveCommandPath,
-        resolveRegion,
-        locateFdPath: locateFdPath as unknown as FdDetectDeps['locateFdPath'],
-      }),
-    ).toBe(join(binDir, 'fd'));
+    const resolved = await ensureFdPath({
+      locateFdPath,
+      shareDir: () => shareDir,
+      resolveRegion,
+      resolveSystemCandidate,
+    });
+
+    expect(resolved).toBe(join(shareDir, 'bin', 'fd'));
     expect(locateFdPath).toHaveBeenCalledTimes(1);
-    expect(spawnSync).not.toHaveBeenCalled();
-    const [, options] = locateFdPath.mock.calls[0]!;
-    expect(options).toMatchObject({
-      shareDir: dataDir,
+    const call = locateFdPath.mock.calls[0] as unknown as [unknown, Record<string, unknown>];
+    expect(call[1]).toMatchObject({
+      shareDir,
       preferCached: true,
       allowDownload: true,
       resolveRegion,
-      resolveSystemCandidate: resolveCommandPath,
+      resolveSystemCandidate,
+    });
+    expect(getDataDir()).toBeTruthy();
+  });
+
+  it('probes binaries asynchronously with a 10s timeout', async () => {
+    const execCalls: { command: string; args: readonly string[]; timeout?: number }[] = [];
+    const execFileStub = ((
+      command: string,
+      args: readonly string[],
+      options: { timeout?: number },
+      callback: (error: Error | null) => void,
+    ) => {
+      execCalls.push({ command, args, timeout: options.timeout });
+      if (command === '/usr/bin/fd') {
+        callback(null);
+      } else if (command === '/old/fd') {
+        callback(Object.assign(new Error('bad arg'), { code: 2 }));
+      } else {
+        callback(Object.assign(new Error('not found'), { code: 'ENOENT' }));
+      }
+    }) as unknown as FdEnsureDeps['execFile'];
+
+    const locateFdPath = (async (probe: {
+      exec(args: readonly string[]): Promise<{ exitCode: number }>;
+    }) => {
+      expect(await probe.exec(['/usr/bin/fd', '--version'])).toEqual({ exitCode: 0 });
+      expect(await probe.exec(['/missing/fd', '--version'])).toEqual({ exitCode: -1 });
+      expect(await probe.exec(['/old/fd', '--version'])).toEqual({ exitCode: 2 });
+      expect(await probe.exec([])).toEqual({ exitCode: -1 });
+      return { path: '/usr/bin/fd', source: 'system-path' as const };
+    }) as unknown as FdEnsureDeps['locateFdPath'];
+
+    await expect(
+      ensureFdPath({ locateFdPath, execFile: execFileStub, shareDir: () => '/tmp/kimi' }),
+    ).resolves.toBe('/usr/bin/fd');
+    expect(execCalls[0]).toEqual({
+      command: '/usr/bin/fd',
+      args: ['--version'],
+      timeout: 10_000,
     });
   });
 
-  it('probes binaries asynchronously with a timeout instead of blocking the event loop', async () => {
-    const binDir = makeTempDir('kimi-fd-home-');
-    const dataDir = makeTempDir('kimi-fd-data-');
-    const execFileMock = createExecFileMock();
-    const locateFdPath = mock(
-      async (
-        probe: Parameters<FdDetectDeps['locateFdPath']>[0],
-      ): Promise<Awaited<ReturnType<FdDetectDeps['locateFdPath']>>> => {
-        expect(await probe.exec(['/usr/bin/fd', '--version'])).toEqual({ exitCode: 0 });
-        expect(execFileMock).toHaveBeenLastCalledWith(
-          '/usr/bin/fd',
-          ['--version'],
-          { timeout: 10_000 },
-          expect.any(Function),
-        );
-        expect(await probe.exec(['/missing/fd', '--version'])).toEqual({ exitCode: -1 });
-        expect(await probe.exec(['/old/fd', '--version'])).toEqual({ exitCode: 2 });
-        expect(await probe.exec([])).toEqual({ exitCode: -1 });
-        return { path: '/usr/bin/fd', source: 'system-path' };
-      },
-    );
-    const spawnSync = mock(() => ({ status: 1 }));
-
-    expect(
-      await ensureFdPath({
-        binDir: () => binDir,
-        dataDir: () => dataDir,
-        spawnSync,
-        execFile: execFileMock as unknown as FdExecFile,
-        locateFdPath: locateFdPath as unknown as FdDetectDeps['locateFdPath'],
-      }),
-    ).toBe('/usr/bin/fd');
-    expect(spawnSync).not.toHaveBeenCalled();
-  });
-
   it('returns null when the shared locator fails', async () => {
-    const binDir = makeTempDir('kimi-fd-home-');
-    const dataDir = makeTempDir('kimi-fd-data-');
     const locateFdPath = mock(async () => {
       throw new Error('offline');
     });
 
-    expect(
-      await ensureFdPath({
-        binDir: () => binDir,
-        dataDir: () => dataDir,
-        locateFdPath: locateFdPath as unknown as FdDetectDeps['locateFdPath'],
-      }),
-    ).toBeNull();
+    await expect(
+      ensureFdPath({ locateFdPath, shareDir: () => '/tmp/kimi' }),
+    ).resolves.toBeNull();
   });
 });

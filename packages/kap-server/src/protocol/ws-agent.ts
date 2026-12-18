@@ -1,7 +1,7 @@
 import { isoDateTimeSchema } from '@moonshot-ai/agent-core-v2/_base/utils/isoDateTime';
 import { z } from 'zod';
 
-import { goalBudgetReportSchema } from './goal';
+import { goalBudgetReportSchema } from './events-zod';
 
 const agentFrameFields = {
   session_id: z.string().min(1),
@@ -29,10 +29,6 @@ export const agentStateSchema = z.object({
   hello_world_mode: z.boolean().optional(),
   tower_mode: z.boolean(),
   profile_revision: z.number().int().nonnegative().optional(),
-  plan_mode_available: z.boolean(),
-  swarm_mode_available: z.boolean(),
-  tower_mode_available: z.boolean(),
-  goal_mode_available: z.boolean(),
 });
 export type AgentState = z.infer<typeof agentStateSchema>;
 

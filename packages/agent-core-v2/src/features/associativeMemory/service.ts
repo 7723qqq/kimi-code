@@ -1,47 +1,41 @@
+import { writeFile } from 'node:fs/promises';
+
 import { join } from 'pathe';
 import { ulid } from 'ulid';
-import { writeFile } from 'node:fs/promises';
 
 import { createDecorator } from '#/_base/di/instantiation';
 import { Disposable, toDisposable } from '#/_base/di/lifecycle';
-import { classifyGating } from './gating';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
+import { ILogService } from '#/_base/log/log';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import { latestUserPromptText } from '#/agent/contextMemory/conversationTime';
-import { ILogService } from '#/_base/log/log';
+import { alreadyRendered, markRendered } from '#/agent/injection/renderedLines';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IFlagService } from '#/app/flag/flag';
 import { legacyProjectIdFromCwd, projectIdFromCwd } from '#/app/memory/memoryPaths';
 import { IMemoryStore } from '#/app/memory/memoryStore';
 import { LifecycleScope } from '#/app/scopes';
-import { alreadyRendered, markRendered } from '#/agent/injection/renderedLines';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 
+import { accessibility } from './accessibility';
 import { activate } from './activate';
+import { recentActivity } from './activity';
 import type { AuditEntry } from './audit';
-import {
-  appendAudit,
-  auditPath,
-  readAudit,
-  type AuditKind,
-} from './audit';
+import { appendAudit, auditPath, readAudit, type AuditKind } from './audit';
+import { clusterIncremental, coocClusterThreshold } from './cluster';
 import {
   applyWriteRules,
   codeAllowsEmbeddings,
   filterRecallItems,
   orderConflictGroups,
 } from './code';
-import {
-  createHttpEmbeddingsClient,
-  resolveEmbeddingsOptions,
-  type EmbeddingsClient,
-} from './embeddings';
 import { DEFAULT_CODE } from './code/defaults';
 import { loadCodeFile } from './code/load';
-import { clusterIncremental, coocClusterThreshold } from './cluster';
-import { compareByText } from './terms';
-import { accessibility } from './accessibility';
+import {
+  approveProposal as approveProposalInStore,
+  proposeRule as proposeRuleInStore,
+} from './code/proposals';
 import {
   applyDecay,
   applyMotivatedForgetting,
@@ -50,19 +44,24 @@ import {
   pruneEdges,
   restoreCaptured,
 } from './decay';
-import { collectSchemaLinks } from './schema';
-import { interleave, rankByNeedGain } from './scheduler';
 import { noteFingerprint, noteTerms } from './dedupe';
-import { encodeAtoms } from './encode';
-import { distillProcedures } from './procedure';
 import {
-  approveProposal as approveProposalInStore,
-  proposeRule as proposeRuleInStore,
-} from './code/proposals';
+  createHttpEmbeddingsClient,
+  resolveEmbeddingsOptions,
+  type EmbeddingsClient,
+} from './embeddings';
+import { encodeAtoms } from './encode';
 import { ASSOCIATIVE_MEMORY_FLAG_ID } from './flag';
+import { classifyGating } from './gating';
+import { updateConfidence } from './metacognition';
 import { ASSOCIATIVE_MEMORY_PARAMS } from './params';
+import { distillProcedures } from './procedure';
 import { MEMORY_DATA_BOUNDARY, renderRecall } from './render';
+import { interleave, rankByNeedGain } from './scheduler';
+import { collectSchemaLinks } from './schema';
 import { AssociativeMemoryStore } from './store';
+import { compareByText } from './terms';
+import { hebbianConnect, sharesContentTerm } from './train';
 import type {
   AssociativeMemoryExport,
   AssociativeMemoryList,
@@ -86,18 +85,11 @@ import type {
   MemorySource,
 } from './types';
 import { computeDf, cosine } from './vector';
-import { recentActivity } from './activity';
-import { updateConfidence } from './metacognition';
 import { WorkingBuffer } from './workingBuffer';
-import { hebbianConnect, sharesContentTerm } from './train';
 
 export interface IAssociativeMemoryService {
   readonly _serviceBrand: undefined;
-  writeNote(
-    text: string,
-    scope?: MemoryScopeSelector,
-    source?: MemorySource,
-  ): Promise<WriteResult>;
+  writeNote(text: string, scope?: MemoryScopeSelector, source?: MemorySource): Promise<WriteResult>;
   recall(query: RecallQuery): Promise<RecallResult>;
   pin(id: string): Promise<void>;
   forget(id: string): Promise<void>;
@@ -119,8 +111,9 @@ export interface IAssociativeMemoryService {
   codeBlock(): Promise<string>;
 }
 
-export const IAssociativeMemoryService =
-  createDecorator<IAssociativeMemoryService>('associativeMemoryService');
+export const IAssociativeMemoryService = createDecorator<IAssociativeMemoryService>(
+  'associativeMemoryService',
+);
 
 const storeRootName = 'associative-memory';
 const codeFileName = 'code.md';
@@ -158,52 +151,69 @@ function mostRecent(atoms: readonly Atom[], limit: number): readonly Atom[] {
 }
 const MAX_NOTES = 8000;
 const stores = new Map<string, StoreHandle>();
-const MAX_OPEN_STORES = 8;
 
 interface StoreHandle {
+  readonly key: string;
   readonly pending: Promise<AssociativeMemoryStore>;
+  resolved?: AssociativeMemoryStore;
   refs: number;
-  idleSince: number;
 }
 
 function acquireStore(
   key: string,
   open: () => Promise<AssociativeMemoryStore>,
-): Promise<AssociativeMemoryStore> {
+): StoreHandle {
   let handle = stores.get(key);
   if (handle === undefined) {
-    handle = { pending: open(), refs: 0, idleSince: 0 };
-    stores.set(key, handle);
-    handle.pending.catch(() => {
-      if (stores.get(key) === handle) stores.delete(key);
+    const created: StoreHandle = {
+      key,
+      pending: open().then((store) => {
+        created.resolved = store;
+        return store;
+      }),
+      refs: 0,
+    };
+    handle = created;
+    stores.set(key, created);
+    created.pending.catch(() => {
+      if (stores.get(key) === created) stores.delete(key);
     });
   }
   handle.refs += 1;
-  handle.idleSince = 0;
-  return handle.pending;
+  return handle;
 }
 
-function releaseStore(key: string): void {
-  const handle = stores.get(key);
-  if (handle === undefined) return;
-  handle.refs = Math.max(0, handle.refs - 1);
-  if (handle.refs === 0) handle.idleSince = Date.now();
-}
-
-function trimStores(): void {
-  if (stores.size <= MAX_OPEN_STORES) return;
-  const idle = [...stores.entries()]
-    .filter(([, handle]) => handle.refs === 0 && handle.idleSince > 0)
-    .sort((a, b) => a[1].idleSince - b[1].idleSince);
-  for (const [key, handle] of idle) {
-    if (stores.size <= MAX_OPEN_STORES) return;
-    stores.delete(key);
-    void handle.pending
-      .then((store) => store.close())
-      .catch(() => {
-        return undefined;
-      });
+function closeStoreHandle(handle: StoreHandle): void {
+  if (handle.resolved !== undefined) {
+    handle.resolved.closeSync();
+    return;
   }
+  void handle.pending.then(
+    (store) => store.closeSync(),
+    () => undefined,
+  );
+}
+
+function releaseStore(handle: StoreHandle): void {
+  handle.refs = Math.max(0, handle.refs - 1);
+  if (handle.refs > 0) return;
+  if (stores.get(handle.key) === handle) stores.delete(handle.key);
+  closeStoreHandle(handle);
+}
+
+function closeStoreForRename(key: string): Promise<void> {
+  const handle = stores.get(key);
+  if (handle === undefined) return Promise.resolve();
+  stores.delete(key);
+  handle.refs = 0;
+  if (handle.resolved !== undefined) {
+    handle.resolved.closeSync();
+    return Promise.resolve();
+  }
+  return handle.pending.then(
+    (store) => store.closeSync(),
+    () => undefined,
+  );
 }
 
 const noteShapes = new WeakMap<NoteRecord, { fingerprint: string; terms: readonly string[] }>();
@@ -216,10 +226,7 @@ function noteShape(note: NoteRecord): { fingerprint: string; terms: readonly str
   return shape;
 }
 
-export class AssociativeMemoryService
-  extends Disposable
-  implements IAssociativeMemoryService
-{
+export class AssociativeMemoryService extends Disposable implements IAssociativeMemoryService {
   declare readonly _serviceBrand: undefined;
 
   private code: MemoryCode = DEFAULT_CODE;
@@ -237,7 +244,7 @@ export class AssociativeMemoryService
   private lastRecallCue: string | undefined;
   private lastGatingMode = 'retrieve';
   private writesSinceMaintain = 0;
-  private readonly storeKeys = new Set<string>();
+  private readonly storeHandles = new Map<string, StoreHandle>();
   private readonly storePending = new Map<string, Promise<AssociativeMemoryStore>>();
   private lastRecallIds: readonly string[] = [];
   private previousRecallIds: readonly string[] = [];
@@ -263,8 +270,9 @@ export class AssociativeMemoryService
     });
     this._register(
       toDisposable(() => {
-        for (const key of this.storeKeys) releaseStore(key);
-        this.storeKeys.clear();
+        for (const handle of this.storeHandles.values()) releaseStore(handle);
+        this.storeHandles.clear();
+        this.storePending.clear();
       }),
     );
   }
@@ -288,11 +296,7 @@ export class AssociativeMemoryService
       try {
         const entry = await this.memoryStore.get(path);
         if (entry === undefined) continue;
-        await this.writeNote(
-          entry.body,
-          entry.scope === 'global' ? 'global' : 'project',
-          'legacy',
-        );
+        await this.writeNote(entry.body, entry.scope === 'global' ? 'global' : 'project', 'legacy');
       } catch (error) {
         this.log.warn('associativeMemory.importLegacy.entryFailed', { path, error });
       }
@@ -325,11 +329,15 @@ export class AssociativeMemoryService
       });
       return { noteId: '', atomIds: [], blockedByCode: true, scope, decision: 'blocked' };
     }
-    const store = await this.ensureStore(scope === 'global' ? globalScopeKey : await this.projectScopeKey());
+    const store = await this.ensureStore(
+      scope === 'global' ? globalScopeKey : await this.projectScopeKey(),
+    );
     const now = this.now();
     const scopeKey = store.scopeKey;
     const gating = classifyGating({
-      sameCueRepeated: this.lastWriteText !== undefined && noteFingerprint(this.lastWriteText) === noteFingerprint(text),
+      sameCueRepeated:
+        this.lastWriteText !== undefined &&
+        noteFingerprint(this.lastWriteText) === noteFingerprint(text),
       unstableRecall: this.lastRecallIds.length === 0 && store.listNotes().length > 0,
       newScopeOrTopic: store.listNotes().length === 0,
       positiveFeedback: false,
@@ -363,7 +371,12 @@ export class AssociativeMemoryService
     };
     await store.putNote(note);
     const atomIds = await this.enqueue(() => this.trainNote(store, note));
-    await this.recordAudit('write_allowed', { scope, noteId: note.id, atoms: atomIds.length, gating: gating.mode });
+    await this.recordAudit('write_allowed', {
+      scope,
+      noteId: note.id,
+      atoms: atomIds.length,
+      gating: gating.mode,
+    });
     return {
       noteId: note.id,
       atomIds: [...atomIds],
@@ -424,7 +437,8 @@ export class AssociativeMemoryService
     for (const link of collectSchemaLinks(trace, ASSOCIATIVE_MEMORY_PARAMS)) {
       const id = `${link.from}?${link.to}`;
       for (const store of stores) {
-        if (store.getAtom(link.from) === undefined || store.getAtom(link.to) === undefined) continue;
+        if (store.getAtom(link.from) === undefined || store.getAtom(link.to) === undefined)
+          continue;
         const existing = store.getEdge(id);
         await store.putEdge({
           id,
@@ -560,7 +574,8 @@ export class AssociativeMemoryService
     await this.maybeMaintain(scoped);
     const gating = classifyGating({
       sameCueRepeated: this.lastRecallCue === query.cue,
-      unstableRecall: this.previousRecallIds.length > 0 &&
+      unstableRecall:
+        this.previousRecallIds.length > 0 &&
         (this.previousRecallIds.length !== this.lastRecallIds.length ||
           this.previousRecallIds.some((id, index) => id !== this.lastRecallIds[index])),
       newScopeOrTopic: false,
@@ -636,7 +651,10 @@ export class AssociativeMemoryService
           .map((item) => `- ${item.text}`)
           .join('\n')}`;
       }
-      markRendered(sessionKey, fresh.map((item) => item.text));
+      markRendered(
+        sessionKey,
+        fresh.map((item) => item.text),
+      );
       const injectedStores = await this.storesFor('all');
       await this.touchInjected(injectedStores, fresh, injectedAt);
       await this.recordActivationCooccurrence(injectedStores, fresh, injectedAt);
@@ -717,17 +735,22 @@ export class AssociativeMemoryService
   async stats(scope: MemoryScopeSelector = 'all'): Promise<AssociativeMemoryStats> {
     if (!this.enabled()) {
       return {
-        atoms: 0, concepts: 0, procedures: 0, edges: 0, notes: 0, suppressed: 0, pinned: 0,
-        meanConfidence: 0, workingItems: 0,
+        atoms: 0,
+        concepts: 0,
+        procedures: 0,
+        edges: 0,
+        notes: 0,
+        suppressed: 0,
+        pinned: 0,
+        meanConfidence: 0,
+        workingItems: 0,
         sourceCounts: { user: 0, tool: 0, external: 0, legacy: 0 },
         gatingMode: this.lastGatingMode,
       };
     }
     try {
       const scoped = await this.storesFor(scope);
-      const atoms = scoped
-        .flatMap((store) => store.listAtoms())
-        .filter((atom) => !atom.isDeleted);
+      const atoms = scoped.flatMap((store) => store.listAtoms()).filter((atom) => !atom.isDeleted);
       const concepts = scoped.flatMap((store) => store.listConcepts());
       const sourceCounts: Record<MemorySource, number> = {
         user: 0,
@@ -761,8 +784,15 @@ export class AssociativeMemoryService
     } catch (error) {
       this.log.warn('associative memory stats failed', { error });
       return {
-        atoms: 0, concepts: 0, procedures: 0, edges: 0, notes: 0, suppressed: 0, pinned: 0,
-        meanConfidence: 0, workingItems: 0,
+        atoms: 0,
+        concepts: 0,
+        procedures: 0,
+        edges: 0,
+        notes: 0,
+        suppressed: 0,
+        pinned: 0,
+        meanConfidence: 0,
+        workingItems: 0,
         sourceCounts: { user: 0, tool: 0, external: 0, legacy: 0 },
         gatingMode: this.lastGatingMode,
       };
@@ -907,10 +937,7 @@ export class AssociativeMemoryService
     return readAudit(auditPath(this.bootstrap.storeDir, storeRootName), limit);
   }
 
-  async reconsolidate(
-    targetId: string | undefined,
-    text: string,
-  ): Promise<ReconsolidateResult> {
+  async reconsolidate(targetId: string | undefined, text: string): Promise<ReconsolidateResult> {
     if (!this.enabled() || text.trim().length === 0) {
       return { noteId: '', atomIds: [], superseded: false };
     }
@@ -947,8 +974,7 @@ export class AssociativeMemoryService
       this.log.warn('associative memory embeddings failed during reconsolidation', { error });
     }
     const neighbors = this.neighborsOf(store, target.id);
-    const mismatch =
-      newAtoms[0] === undefined ? 0 : cosine(newAtoms[0].vector, target.vector);
+    const mismatch = newAtoms[0] === undefined ? 0 : cosine(newAtoms[0].vector, target.vector);
     const updatable =
       mismatch > ASSOCIATIVE_MEMORY_PARAMS.reconsolidateNovelThreshold &&
       mismatch < ASSOCIATIVE_MEMORY_PARAMS.reconsolidateMergeThreshold;
@@ -989,8 +1015,15 @@ export class AssociativeMemoryService
       source: store.getNote(target.noteId)?.source ?? 'tool',
     });
     await this.maintain(store, now);
-    await this.recordAudit('reconsolidate', { targetId: target.id, newAtomIds: newAtoms.map((atom) => atom.id) });
-    return { noteId: newAtoms[0]?.noteId ?? '', atomIds: newAtoms.map((atom) => atom.id), superseded };
+    await this.recordAudit('reconsolidate', {
+      targetId: target.id,
+      newAtomIds: newAtoms.map((atom) => atom.id),
+    });
+    return {
+      noteId: newAtoms[0]?.noteId ?? '',
+      atomIds: newAtoms.map((atom) => atom.id),
+      superseded,
+    };
   }
 
   private async findAtomStore(
@@ -1240,10 +1273,7 @@ export class AssociativeMemoryService
       kept.set(edge.id, edge);
     }
     for (const edge of edges) {
-      if (
-        edge.kind === 'schema' &&
-        now - edge.lastUsedAt > ASSOCIATIVE_MEMORY_PARAMS.schemaTtlMs
-      ) {
+      if (edge.kind === 'schema' && now - edge.lastUsedAt > ASSOCIATIVE_MEMORY_PARAMS.schemaTtlMs) {
         await store.deleteEdge(edge.id);
         continue;
       }
@@ -1280,9 +1310,7 @@ export class AssociativeMemoryService
           atom,
           score: accessibility(atom, incident, now, ASSOCIATIVE_MEMORY_PARAMS),
         }))
-        .toSorted(
-          (left, right) => left.score - right.score || compareByText(left.atom, right.atom),
-        )
+        .toSorted((left, right) => left.score - right.score || compareByText(left.atom, right.atom))
         .slice(0, live.length - maxAtoms)
         .map((entry) => entry.atom);
       if (retired.length > 0) {
@@ -1361,12 +1389,20 @@ export class AssociativeMemoryService
     const key = join(this.bootstrap.storeDir, storeRootName, scopeKey);
     let pending = this.storePending.get(key);
     if (pending === undefined) {
-      this.storeKeys.add(key);
-      pending = acquireStore(key, () =>
+      const handle = acquireStore(key, () =>
         AssociativeMemoryStore.open(scopeKey, join(this.bootstrap.storeDir, storeRootName)),
       );
+      pending = handle.pending;
       this.storePending.set(key, pending);
-      trimStores();
+      this.storeHandles.set(key, handle);
+      void pending.catch(() => {
+        if (this.storePending.get(key) !== pending) return;
+        this.storePending.delete(key);
+        const acquired = this.storeHandles.get(key);
+        if (acquired === undefined) return;
+        this.storeHandles.delete(key);
+        releaseStore(acquired);
+      });
     }
     return pending;
   }
@@ -1376,7 +1412,10 @@ export class AssociativeMemoryService
   ): Promise<readonly AssociativeMemoryStore[]> {
     if (scope === 'global') return [await this.ensureStore(globalScopeKey)];
     if (scope === 'project') return [await this.ensureStore(await this.projectScopeKey())];
-    return [await this.ensureStore(await this.projectScopeKey()), await this.ensureStore(globalScopeKey)];
+    return [
+      await this.ensureStore(await this.projectScopeKey()),
+      await this.ensureStore(globalScopeKey),
+    ];
   }
 
   protected atomBudget(): number {
@@ -1441,11 +1480,13 @@ export class AssociativeMemoryService
     try {
       const { existsSync } = await import('node:fs');
       if (!existsSync(fromKey) || existsSync(toKey)) return;
-      const handle = stores.get(fromKey);
-      if (handle !== undefined) {
-        stores.delete(fromKey);
-        await handle.pending.then((store) => store.close()).catch(() => undefined);
+      this.storePending.delete(fromKey);
+      const owned = this.storeHandles.get(fromKey);
+      if (owned !== undefined) {
+        this.storeHandles.delete(fromKey);
+        releaseStore(owned);
       }
+      await closeStoreForRename(fromKey);
       const { rename } = await import('node:fs/promises');
       await rename(fromKey, toKey);
       this.log.debug('associative memory project scope migrated', { from, to });

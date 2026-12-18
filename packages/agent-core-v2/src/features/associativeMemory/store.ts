@@ -1,6 +1,9 @@
-import { SqliteKv } from '#/_base/utils/sqliteKv';
+import { mkdir } from 'node:fs/promises';
+import type { DatabaseSync } from 'node:sqlite';
+
 import { join } from 'pathe';
 
+import { migrateLegacyMinidbStore } from './minidbMigration';
 import type { Atom, Concept, Cooccurrence, Edge, NoteRecord, Procedure } from './types';
 
 const NOTE_PREFIX = 'note:';
@@ -9,6 +12,7 @@ const CONCEPT_PREFIX = 'concept:';
 const EDGE_PREFIX = 'edge:';
 const COOC_PREFIX = 'cooc:';
 const PROCEDURE_PREFIX = 'procedure:';
+const STORE_FILE = 'associative-memory.sqlite';
 
 export interface ProjectMemory {
   readonly atoms: readonly Atom[];
@@ -19,7 +23,7 @@ export interface ProjectMemory {
 }
 
 export class AssociativeMemoryStore {
-  private db: SqliteKv | undefined;
+  private db: DatabaseSync | undefined;
   private readonly atoms = new Map<string, Atom>();
   private readonly concepts = new Map<string, Concept>();
   private readonly edges = new Map<string, Edge>();
@@ -35,21 +39,65 @@ export class AssociativeMemoryStore {
 
   static async open(scopeKey: string, storeRoot: string): Promise<AssociativeMemoryStore> {
     const store = new AssociativeMemoryStore(scopeKey, join(storeRoot, scopeKey));
-    store.db = await SqliteKv.open(store.dir);
-    store.load();
-    return store;
+    await mkdir(store.dir, { recursive: true });
+    const { DatabaseSync } = await import('node:sqlite');
+    const db = new DatabaseSync(join(store.dir, STORE_FILE), { timeout: 5_000 });
+    try {
+      db.exec(`
+        PRAGMA journal_mode = WAL;
+        PRAGMA synchronous = NORMAL;
+        PRAGMA busy_timeout = 5000;
+        CREATE TABLE IF NOT EXISTS kv (
+          key TEXT PRIMARY KEY,
+          value TEXT NOT NULL
+        );
+      `);
+      await migrateLegacyMinidbStore(db, store.dir);
+      store.db = db;
+      store.load();
+      return store;
+    } catch (error) {
+      try {
+        db.close();
+      } catch (closeError) {
+        void closeError;
+      }
+      throw error;
+    }
   }
 
   private load(): void {
     const db = this.requireDb();
-    for (const entry of db.query({ key: { prefix: NOTE_PREFIX } })) {
-      const stored = entry.value as Partial<NoteRecord>;
-      if (stored.id === undefined) continue;
-      const note: NoteRecord = { ...stored, source: stored.source ?? 'legacy' } as NoteRecord;
-      this.notes.set(note.id, note);
+    const rows = db.prepare('SELECT key, value FROM kv').all() as Array<{
+      key: string;
+      value: string;
+    }>;
+    const rawAtoms: Array<Partial<Atom>> = [];
+    for (const row of rows) {
+      if (row.key.startsWith(NOTE_PREFIX)) {
+        const stored = JSON.parse(row.value) as Partial<NoteRecord>;
+        if (stored.id === undefined) continue;
+        const note: NoteRecord = { ...stored, source: stored.source ?? 'legacy' } as NoteRecord;
+        this.notes.set(note.id, note);
+      } else if (row.key.startsWith(ATOM_PREFIX)) {
+        const stored = JSON.parse(row.value) as Partial<Atom>;
+        if (stored.id !== undefined) rawAtoms.push(stored);
+      } else if (row.key.startsWith(CONCEPT_PREFIX)) {
+        const concept = JSON.parse(row.value) as Concept;
+        this.concepts.set(concept.id, concept);
+      } else if (row.key.startsWith(EDGE_PREFIX)) {
+        const edge = JSON.parse(row.value) as Edge;
+        this.edges.set(edge.id, edge);
+        this.indexEdge(edge);
+      } else if (row.key.startsWith(COOC_PREFIX)) {
+        const cooc = JSON.parse(row.value) as Cooccurrence;
+        this.coocs.set(cooc.key, cooc);
+      } else if (row.key.startsWith(PROCEDURE_PREFIX)) {
+        const procedure = JSON.parse(row.value) as Procedure;
+        this.procedures.set(procedure.id, procedure);
+      }
     }
-    for (const entry of db.query({ key: { prefix: ATOM_PREFIX } })) {
-      const stored = entry.value as Partial<Atom>;
+    for (const stored of rawAtoms) {
       if (stored.id === undefined) continue;
       const note = stored.noteId === undefined ? undefined : this.notes.get(stored.noteId);
       const text =
@@ -58,23 +106,19 @@ export class AssociativeMemoryStore {
           : (stored.text ?? '');
       this.atoms.set(stored.id, { ...stored, text } as Atom);
     }
-    for (const entry of db.query({ key: { prefix: CONCEPT_PREFIX } })) {
-      const concept = entry.value as Concept;
-      this.concepts.set(concept.id, concept);
-    }
-    for (const entry of db.query({ key: { prefix: EDGE_PREFIX } })) {
-      const edge = entry.value as Edge;
-      this.edges.set(edge.id, edge);
-      this.indexEdge(edge);
-    }
-    for (const entry of db.query({ key: { prefix: COOC_PREFIX } })) {
-      const cooc = entry.value as Cooccurrence;
-      this.coocs.set(cooc.key, cooc);
-    }
-    for (const entry of db.query({ key: { prefix: PROCEDURE_PREFIX } })) {
-      const procedure = entry.value as Procedure;
-      this.procedures.set(procedure.id, procedure);
-    }
+  }
+
+  private putKv(key: string, value: unknown): void {
+    this.requireDb()
+      .prepare(
+        `INSERT INTO kv (key, value) VALUES (?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+      )
+      .run(key, JSON.stringify(value));
+  }
+
+  private delKv(key: string): void {
+    this.requireDb().prepare('DELETE FROM kv WHERE key = ?').run(key);
   }
 
   listAtoms(): readonly Atom[] {
@@ -151,95 +195,121 @@ export class AssociativeMemoryStore {
     };
   }
 
-  async putNote(note: NoteRecord): Promise<void> {
+  putNote(note: NoteRecord): Promise<void> {
     this.notes.set(note.id, note);
-    await this.requireDb().set(`${NOTE_PREFIX}${note.id}`, note);
+    this.putKv(`${NOTE_PREFIX}${note.id}`, note);
+    return Promise.resolve();
   }
 
   getCooccurrence(key: string): Cooccurrence | undefined {
     return this.coocs.get(key);
   }
 
-  async putAtom(atom: Atom): Promise<void> {
+  putAtom(atom: Atom): Promise<void> {
     this.atoms.set(atom.id, atom);
     const persisted: Record<string, unknown> = { ...atom };
     delete persisted['text'];
-    await this.requireDb().set(`${ATOM_PREFIX}${atom.id}`, persisted);
+    this.putKv(`${ATOM_PREFIX}${atom.id}`, persisted);
+    return Promise.resolve();
   }
 
-  async putConcept(concept: Concept): Promise<void> {
+  putConcept(concept: Concept): Promise<void> {
     this.concepts.set(concept.id, concept);
-    await this.requireDb().set(`${CONCEPT_PREFIX}${concept.id}`, concept);
+    this.putKv(`${CONCEPT_PREFIX}${concept.id}`, concept);
+    return Promise.resolve();
   }
 
-  async putEdge(edge: Edge): Promise<void> {
+  putEdge(edge: Edge): Promise<void> {
     this.edges.set(edge.id, edge);
     this.indexEdge(edge);
-    await this.requireDb().set(`${EDGE_PREFIX}${edge.id}`, edge);
+    this.putKv(`${EDGE_PREFIX}${edge.id}`, edge);
+    return Promise.resolve();
   }
 
-  async putCooccurrence(cooc: Cooccurrence): Promise<void> {
+  putCooccurrence(cooc: Cooccurrence): Promise<void> {
     this.coocs.set(cooc.key, cooc);
-    await this.requireDb().set(`${COOC_PREFIX}${cooc.key}`, cooc);
+    this.putKv(`${COOC_PREFIX}${cooc.key}`, cooc);
+    return Promise.resolve();
   }
 
-  async putProcedure(procedure: Procedure): Promise<void> {
+  putProcedure(procedure: Procedure): Promise<void> {
     this.procedures.set(procedure.id, procedure);
-    await this.requireDb().set(`${PROCEDURE_PREFIX}${procedure.id}`, procedure);
+    this.putKv(`${PROCEDURE_PREFIX}${procedure.id}`, procedure);
+    return Promise.resolve();
   }
 
-  async deleteAtom(id: string): Promise<void> {
+  deleteAtom(id: string): Promise<void> {
     this.atoms.delete(id);
-    await this.requireDb().del(`${ATOM_PREFIX}${id}`);
+    this.delKv(`${ATOM_PREFIX}${id}`);
+    return Promise.resolve();
   }
 
-  async deleteEdge(id: string): Promise<void> {
+  deleteEdge(id: string): Promise<void> {
     const existing = this.edges.get(id);
     if (existing !== undefined) this.bySource.get(existing.from)?.delete(id);
     this.edges.delete(id);
-    await this.requireDb().del(`${EDGE_PREFIX}${id}`);
+    this.delKv(`${EDGE_PREFIX}${id}`);
+    return Promise.resolve();
   }
 
-  async deleteNote(id: string): Promise<void> {
+  deleteNote(id: string): Promise<void> {
     this.notes.delete(id);
-    await this.requireDb().del(`${NOTE_PREFIX}${id}`);
+    this.delKv(`${NOTE_PREFIX}${id}`);
+    return Promise.resolve();
   }
 
-  async deleteConcept(id: string): Promise<void> {
+  deleteConcept(id: string): Promise<void> {
     this.concepts.delete(id);
-    await this.requireDb().del(`${CONCEPT_PREFIX}${id}`);
+    this.delKv(`${CONCEPT_PREFIX}${id}`);
+    return Promise.resolve();
   }
 
-  async deleteCooccurrence(key: string): Promise<void> {
+  deleteCooccurrence(key: string): Promise<void> {
     this.coocs.delete(key);
-    await this.requireDb().del(`${COOC_PREFIX}${key}`);
+    this.delKv(`${COOC_PREFIX}${key}`);
+    return Promise.resolve();
   }
 
-  async deleteProcedure(id: string): Promise<void> {
+  deleteProcedure(id: string): Promise<void> {
     this.procedures.delete(id);
-    await this.requireDb().del(`${PROCEDURE_PREFIX}${id}`);
+    this.delKv(`${PROCEDURE_PREFIX}${id}`);
+    return Promise.resolve();
   }
 
-  async clearGraph(): Promise<void> {
+  clearGraph(): Promise<void> {
     const db = this.requireDb();
-    for (const key of this.atoms.keys()) await db.del(`${ATOM_PREFIX}${key}`);
-    for (const key of this.concepts.keys()) await db.del(`${CONCEPT_PREFIX}${key}`);
-    for (const key of this.edges.keys()) await db.del(`${EDGE_PREFIX}${key}`);
-    for (const key of this.coocs.keys()) await db.del(`${COOC_PREFIX}${key}`);
-    for (const key of this.procedures.keys()) await db.del(`${PROCEDURE_PREFIX}${key}`);
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const del = db.prepare('DELETE FROM kv WHERE key = ?');
+      for (const key of this.atoms.keys()) del.run(`${ATOM_PREFIX}${key}`);
+      for (const key of this.concepts.keys()) del.run(`${CONCEPT_PREFIX}${key}`);
+      for (const key of this.edges.keys()) del.run(`${EDGE_PREFIX}${key}`);
+      for (const key of this.coocs.keys()) del.run(`${COOC_PREFIX}${key}`);
+      for (const key of this.procedures.keys()) del.run(`${PROCEDURE_PREFIX}${key}`);
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
     this.atoms.clear();
     this.concepts.clear();
     this.edges.clear();
     this.coocs.clear();
     this.procedures.clear();
+    return Promise.resolve();
   }
 
-  async close(): Promise<void> {
-    await this.db?.close();
+  close(): Promise<void> {
+    this.closeSync();
+    return Promise.resolve();
+  }
+
+  closeSync(): void {
+    this.db?.close();
     this.db = undefined;
   }
 
-  private requireDb(): SqliteKv {
+  private requireDb(): DatabaseSync {
     if (this.db === undefined) throw new Error('associative memory store is closed');
     return this.db;
   }

@@ -39,10 +39,10 @@ import {
 import { asGlobalFetch } from '#test/helpers/stubs';
 import { waitForAssertion } from '#test/helpers/waitFor';
 
-const actualTarExtract = tarModule.extract;
-const actualTarCreate = tarModule.create;
-const tarExtractMock = mock();
-void mock.module('tar', () => ({ extract: tarExtractMock, create: actualTarCreate }));
+const realTarCreate = tarModule.create;
+const realTarExtract = tarModule.extract;
+const extractTar = mock();
+void mock.module('tar', () => ({ extract: extractTar, create: realTarCreate }));
 
 function probeWith(
   resolveExitCode: (args: readonly string[]) => number,
@@ -54,34 +54,6 @@ function probeWith(
 
 function noRgProbe(): RgProbe & { exec: ReturnType<typeof mock> } {
   return probeWith(() => -1);
-}
-
-function probeWithChmodSpawnFailure(): RgProbe & { exec: ReturnType<typeof mock> } {
-  return {
-    exec: mock((args: readonly string[]) => {
-      if (args[0] === 'chmod') {
-        return Promise.reject(Object.assign(new Error('spawn chmod EACCES'), { code: 'EACCES' }));
-      }
-      return Promise.resolve({ exitCode: 0 });
-    }),
-  };
-}
-
-function probeAcceptingCacheOnly(): RgProbe & { exec: ReturnType<typeof mock> } {
-  return probeWith((args) => (args[0] === 'rg' ? -1 : 0));
-}
-
-function probeAcceptingOhosChmod(): RgProbe & { exec: ReturnType<typeof mock> } {
-  return probeWith((args) => (args[0] === '/system/bin/chmod' ? 0 : 127));
-}
-
-async function rejectionOf(promise: Promise<unknown>): Promise<unknown> {
-  try {
-    await promise;
-  } catch (error) {
-    return error;
-  }
-  throw new Error('expected promise to reject');
 }
 
 function deferred<T>(): {
@@ -370,29 +342,38 @@ describe('markRemoteRgExecutable', () => {
   });
 
   it('falls back to /system/bin/chmod on OpenHarmony when bare chmod exits non-zero', async () => {
-    const probe = probeAcceptingOhosChmod();
+    const probe = probeWith((args) => (args[0] === '/system/bin/chmod' ? 0 : 127));
     await markRemoteRgExecutable(probe, binPath, 'openharmony');
     expect(probe.exec).toHaveBeenNthCalledWith(1, ['chmod', '755', binPath]);
     expect(probe.exec).toHaveBeenNthCalledWith(2, ['/system/bin/chmod', '755', binPath]);
   });
 
   it('falls back to /system/bin/chmod on OpenHarmony when bare chmod fails to spawn', async () => {
-    const probe = probeWithChmodSpawnFailure();
+    const probe = {
+      exec: mock(async (args: readonly string[]) => {
+        if (args[0] === 'chmod') {
+          throw Object.assign(new Error('spawn chmod EACCES'), { code: 'EACCES' });
+        }
+        return { exitCode: 0 };
+      }),
+    };
     await markRemoteRgExecutable(probe, binPath, 'openharmony');
     expect(probe.exec).toHaveBeenNthCalledWith(2, ['/system/bin/chmod', '755', binPath]);
   });
 
   it('throws when both chmod paths fail on OpenHarmony', async () => {
     const probe = probeWith(() => -1);
-    const error = await rejectionOf(markRemoteRgExecutable(probe, binPath, 'openharmony'));
-    expect((error as Error).message).toMatch(/failed to mark .* executable on the target/);
+    await expect(markRemoteRgExecutable(probe, binPath, 'openharmony')).rejects.toThrow(
+      /failed to mark .* executable on the target/,
+    );
     expect(probe.exec).toHaveBeenCalledTimes(2);
   });
 
   it('does not try /system/bin/chmod on non-OpenHarmony targets', async () => {
     const probe = probeWith(() => 1);
-    const error = await rejectionOf(markRemoteRgExecutable(probe, binPath, 'Linux'));
-    expect((error as Error).message).toMatch(/failed to mark .* executable on the target/);
+    await expect(markRemoteRgExecutable(probe, binPath, 'Linux')).rejects.toThrow(
+      /failed to mark .* executable on the target/,
+    );
     expect(probe.exec).toHaveBeenCalledTimes(1);
   });
 });
@@ -448,7 +429,9 @@ describe('rgUnavailableMessage', () => {
 
       const remoteWithoutHost = new FakeEnvironment({ environmentId: 'ssh-remote', generation: 'g1' });
       Object.defineProperty(remoteWithoutHost, 'host', { value: undefined });
-      expect(rgUnavailableMessage(new Error('offline'), remoteWithoutHost)).toContain('brew install ripgrep');
+      expect(rgUnavailableMessage(new Error('offline'), remoteWithoutHost)).toContain(
+        'brew install ripgrep',
+      );
     } finally {
       Object.defineProperty(process, 'platform', { value: savedPlatform });
     }
@@ -594,44 +577,6 @@ describe('ensureRgPath download branch', () => {
     ).rejects.toThrow(/HTTP 499 Client Closed/);
   });
 
-  it('does not share an in-flight download across different share directories', async () => {
-    const shareA = join(fakeShare, 'home-a');
-    const shareB = join(fakeShare, 'home-b');
-    mkdirSync(join(shareA, 'bin'), { recursive: true });
-    mkdirSync(join(shareB, 'bin'), { recursive: true });
-    const releaseA = deferred<{ ok: false; status: number; statusText: string; body: null }>();
-    const fetchMock = mock()
-      .mockImplementationOnce(() => releaseA.promise)
-      .mockImplementationOnce(() =>
-        Promise.resolve({ ok: false, status: 503, statusText: 'Unavailable B', body: null }),
-      );
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
-
-    const first = ensureRgPath(noRgProbe(), { shareDir: shareA, allowCachedFallback: true });
-    let second: Promise<void> | undefined;
-    try {
-      await waitForAssertion(() => {
-        expect(fetchMock).toHaveBeenCalledTimes(1);
-      });
-      second = ensureRgPath(noRgProbe(), { shareDir: shareB, allowCachedFallback: true }).then(
-        () => {
-          throw new Error('expected the second download to fail');
-        },
-        (error: unknown) => {
-          expect((error as Error).message).toMatch(/HTTP 503 Unavailable B/);
-        },
-      );
-
-      await waitForAssertion(() => {
-        expect(fetchMock).toHaveBeenCalledTimes(2);
-      });
-      await second;
-    } finally {
-      releaseA.resolve({ ok: false, status: 502, statusText: 'Unavailable A', body: null });
-      await Promise.all([first.catch(() => {}), second?.catch(() => {})]);
-    }
-  });
-
   it('surfaces HTTP failure (non-2xx response) with status + statusText', async () => {
     globalThis.fetch = asGlobalFetch(
       mock().mockResolvedValue({
@@ -724,7 +669,8 @@ describe('ensureRgPath download branch', () => {
   });
 
   it('rejects archives that do not match the pinned SHA-256 before extraction', async () => {
-    tarExtractMock.mockClear();
+    const tarMock = extractTar as unknown as Mock<typeof extractTar>;
+    tarMock.mockClear();
     const body = bodyFromBuffer(Buffer.from('tampered archive', 'utf8'));
     globalThis.fetch = asGlobalFetch(
       mock().mockResolvedValue({
@@ -739,7 +685,7 @@ describe('ensureRgPath download branch', () => {
       ensureRgPath(noRgProbe(), { shareDir: fakeShare, allowCachedFallback: true }),
     ).rejects.toThrow(/checksum/i);
 
-    expect(tarExtractMock).not.toHaveBeenCalled();
+    expect(tarMock).not.toHaveBeenCalled();
     expect(existsSync(join(fakeShare, 'bin', process.platform === 'win32' ? 'rg.exe' : 'rg'))).toBe(
       false,
     );
@@ -958,7 +904,7 @@ async function buildOhosRgTarGz(dir: string, rgBytes: Buffer): Promise<Buffer> {
   mkdirSync(join(dir, packageDir), { recursive: true });
   writeFileSync(join(dir, packageDir, 'rg'), rgBytes, { mode: 0o755 });
   const chunks: Buffer[] = [];
-  const stream = actualTarCreate({ gzip: true, cwd: dir, portable: true }, [packageDir]);
+  const stream = realTarCreate({ gzip: true, cwd: dir, portable: true }, [packageDir]);
   for await (const chunk of stream) {
     chunks.push(Buffer.from(chunk));
   }
@@ -969,6 +915,78 @@ function expectedInstalledRgMode(hostPlatform: string): number {
   if (hostPlatform === 'win32') return 0o666;
   return hostPlatform === 'openharmony' ? 0o770 : 0o755;
 }
+
+describe('ensureRgPath download share lock isolation', () => {
+  let fakeShare: string;
+  let savedFetch: typeof globalThis.fetch | undefined;
+  let savedPath: string | undefined;
+  let savedArch: string;
+  let savedPlatform: string;
+
+  beforeEach(() => {
+    fakeShare = join(
+      tmpdir(),
+      `kimi-rg-iso-${String(Date.now())}-${String(Math.random()).slice(2)}`,
+    );
+    mkdirSync(join(fakeShare, 'bin'), { recursive: true });
+    savedFetch = globalThis.fetch;
+    savedPath = process.env['PATH'];
+    process.env['PATH'] = '';
+    savedArch = process.arch;
+    savedPlatform = process.platform;
+    Object.defineProperty(process, 'arch', { value: 'x64' });
+    Object.defineProperty(process, 'platform', { value: 'linux' });
+  });
+
+  afterEach(() => {
+    rmSync(fakeShare, { recursive: true, force: true });
+    if (savedFetch === undefined) {
+      delete (globalThis as unknown as { fetch?: FetchLike }).fetch;
+    } else {
+      globalThis.fetch = savedFetch;
+    }
+    if (savedPath === undefined) {
+      delete process.env['PATH'];
+    } else {
+      process.env['PATH'] = savedPath;
+    }
+    Object.defineProperty(process, 'arch', { value: savedArch });
+    Object.defineProperty(process, 'platform', { value: savedPlatform });
+    mock.restore();
+  });
+
+  it('does not share an in-flight download across different share directories', async () => {
+    const shareA = join(fakeShare, 'home-a');
+    const shareB = join(fakeShare, 'home-b');
+    mkdirSync(join(shareA, 'bin'), { recursive: true });
+    mkdirSync(join(shareB, 'bin'), { recursive: true });
+    const releaseA = deferred<{ ok: false; status: number; statusText: string; body: null }>();
+    const fetchMock = mock(async () => {
+      if (fetchMock.mock.calls.length === 1) return releaseA.promise;
+      return { ok: false, status: 503, statusText: 'Unavailable B', body: null };
+    });
+    globalThis.fetch = asGlobalFetch(fetchMock);
+
+    const first = ensureRgPath(noRgProbe(), { shareDir: shareA, allowCachedFallback: true });
+    let second: Promise<unknown> | undefined;
+    try {
+      await waitForAssertion(() => {
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+      });
+      const secondReq = ensureRgPath(noRgProbe(), { shareDir: shareB, allowCachedFallback: true });
+      second = secondReq.catch(() => {});
+      const secondAssert = expect(secondReq).rejects.toThrow(/HTTP 503 Unavailable B/);
+
+      await waitForAssertion(() => {
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+      });
+      await secondAssert;
+    } finally {
+      releaseA.resolve({ ok: false, status: 502, statusText: 'Unavailable A', body: null });
+      await Promise.all([first.catch(() => {}), second?.catch(() => {})]);
+    }
+  });
+});
 
 describe('ensureRgPath OpenHarmony branch', () => {
   let fakeShare: string;
@@ -995,7 +1013,7 @@ describe('ensureRgPath OpenHarmony branch', () => {
   afterEach(() => {
     rmSync(fakeShare, { recursive: true, force: true });
     if (savedFetch === undefined) {
-      delete (globalThis as unknown as { fetch?: typeof fetch }).fetch;
+      delete (globalThis as unknown as { fetch?: FetchLike }).fetch;
     } else {
       globalThis.fetch = savedFetch;
     }
@@ -1006,11 +1024,16 @@ describe('ensureRgPath OpenHarmony branch', () => {
     }
     Object.defineProperty(process, 'arch', { value: savedArch });
     Object.defineProperty(process, 'platform', { value: savedPlatform });
+    extractTar.mockReset();
     mock.restore();
   });
 
-  function defineOhosRgRegionTest(region: 'mainland-cn' | 'global', cdnBase: string): void {
-    it(`requests the pinned ohos-ripgrep archive from the ${region} CDN and enforces its SHA-256`, async () => {
+  it.each([
+    { region: 'mainland-cn' as const, cdnBase: 'https://code.kimi.com/kimi-code' },
+    { region: 'global' as const, cdnBase: 'https://code.kimi.ai/kimi-code' },
+  ])(
+    'requests the pinned ohos-ripgrep archive from the $region CDN and enforces its SHA-256',
+    async ({ region, cdnBase }) => {
       const tarBuf = await buildOhosRgTarGz(
         join(fakeShare, 'fixture'),
         buildUnsignedElf64(Buffer.from('fixture rg')),
@@ -1023,28 +1046,22 @@ describe('ensureRgPath OpenHarmony branch', () => {
       });
       globalThis.fetch = asGlobalFetch(fetchMock);
 
-      const checksumError = await rejectionOf(
+      await expect(
         ensureRgPath(noRgProbe(), {
           shareDir: fakeShare,
           allowCachedFallback: true,
           resolveRegion: () => region,
         }),
-      );
-      expect((checksumError as Error).message).toMatch(
-        /checksum mismatch for ripgrep-15\.1\.0-aarch64-unknown-linux-ohos\.tar\.gz/,
-      );
+      ).rejects.toThrow(/checksum mismatch for ripgrep-15\.1\.0-aarch64-unknown-linux-ohos\.tar\.gz/);
 
       const [url] = fetchMock.mock.calls[0] as [string];
       expect(url).toBe(`${cdnBase}/rg/ripgrep-15.1.0-aarch64-unknown-linux-ohos.tar.gz`);
       expect(existsSync(join(fakeShare, 'bin', 'rg'))).toBe(false);
-    });
-  }
-
-  defineOhosRgRegionTest('mainland-cn', 'https://code.kimi.com/kimi-code');
-  defineOhosRgRegionTest('global', 'https://code.kimi.ai/kimi-code');
+    },
+  );
 
   it('extracts <archive>/rg from an OpenHarmony tar.gz archive and rejects archives missing it', async () => {
-    tarExtractMock.mockImplementation(actualTarExtract);
+    extractTar.mockImplementation(realTarExtract as unknown as (...args: unknown[]) => unknown);
     const payload = Buffer.from('ohos rg payload from archive');
     const archivePath = join(fakeShare, 'ripgrep-15.1.0-aarch64-unknown-linux-ohos.tar.gz');
     const relativeBinaryPath = join('ripgrep-15.1.0-aarch64-unknown-linux-ohos', 'rg');
@@ -1053,7 +1070,11 @@ describe('ensureRgPath OpenHarmony branch', () => {
       await buildOhosRgTarGz(join(fakeShare, 'fixture'), buildUnsignedElf64(payload)),
     );
 
-    const extracted = await extractRgFromTarGz(archivePath, relativeBinaryPath, join(fakeShare, 'out'));
+    const extracted = await extractRgFromTarGz(
+      archivePath,
+      relativeBinaryPath,
+      join(fakeShare, 'out'),
+    );
     const extractedBytes = readFileSync(extracted);
     expect(extractedBytes.subarray(64, 64 + payload.length)).toEqual(payload);
 
@@ -1066,16 +1087,15 @@ describe('ensureRgPath OpenHarmony branch', () => {
     expect(readFileSync(fromWinClient).subarray(64, 64 + payload.length)).toEqual(payload);
     Object.defineProperty(process, 'platform', { value: 'openharmony' });
 
-    const missingError = await rejectionOf(
+    await expect(
       extractRgFromTarGz(archivePath, join('bin', 'rg'), join(fakeShare, 'out-missing')),
-    );
-    expect((missingError as Error).message).toMatch(/CDN content may have changed/);
+    ).rejects.toThrow(/CDN content may have changed/);
   });
 
   it('self-signs an unsigned rg dropped into the share bin without network access', async () => {
     const cached = join(fakeShare, 'bin', 'rg');
     const payload = Buffer.from('manually dropped unsigned ohos rg');
-    writeFileSync(cached, buildUnsignedElf64(payload), { mode: 0o755 });
+    writeFileSync(cached, buildUnsignedElf64(payload));
     const fetchMock = mock();
     globalThis.fetch = asGlobalFetch(fetchMock);
 
@@ -1088,7 +1108,7 @@ describe('ensureRgPath OpenHarmony branch', () => {
     expect(fetchMock).not.toHaveBeenCalled();
     const signed = readFileSync(cached);
     expect(hasOhosElfCodeSign(signed)).toBe(true);
-    expect(signed.subarray(64, 64 + payload.length)).toEqual(payload);
+    expect(Buffer.from(signed.subarray(64, 64 + payload.length))).toEqual(Buffer.from(payload));
     expect(statSync(cached).mode & 0o777).toBe(expectedInstalledRgMode(savedPlatform));
   });
 
@@ -1119,7 +1139,7 @@ describe('ensureRgPath OpenHarmony branch', () => {
   it('leaves an already-signed cached rg byte-identical', async () => {
     const cached = join(fakeShare, 'bin', 'rg');
     const alreadySigned = selfSignOhosElf(buildUnsignedElf64(Buffer.from('pre-signed rg')));
-    writeFileSync(cached, alreadySigned, { mode: 0o755 });
+    writeFileSync(cached, alreadySigned);
     const fetchMock = mock();
     globalThis.fetch = asGlobalFetch(fetchMock);
 
@@ -1130,100 +1150,128 @@ describe('ensureRgPath OpenHarmony branch', () => {
 
     expect(resolution).toEqual({ path: cached, source: 'share-bin-cached' });
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(readFileSync(cached)).toEqual(Buffer.from(alreadySigned));
+    expect(new Uint8Array(readFileSync(cached))).toEqual(new Uint8Array(alreadySigned));
   });
 
   it('uses the OpenHarmony archive and cache path for a remote OpenHarmony environment', async () => {
-    const environment = new FakeEnvironment(
-      { environmentId: 'remote-ohos', generation: 'g1' },
-      {
-        capabilities: ['fs', 'process'],
-        host: { osKind: 'openharmony', osArch: 'arm64', homeDir: '/home/remote' },
-      },
-    );
-    const writeBytes = mock(async () => {});
-    Object.assign(environment, {
-      fs: {
-        mkdir: mock(async () => {}),
-        writeBytes,
-        rename: mock(async () => {}),
-        remove: mock(async () => {}),
-      },
-      process: {},
-    });
+    extractTar.mockImplementation(realTarExtract as unknown as (...args: unknown[]) => unknown);
+    const payload = Buffer.from('remote ohos rg payload');
+    const tarBuf = await buildOhosRgTarGz(join(fakeShare, 'fixture-remote'), buildUnsignedElf64(payload));
     const fetchMock = mock().mockResolvedValue({
       ok: true,
       status: 200,
       statusText: 'OK',
-      body: bodyFromBuffer(Buffer.from('tampered remote archive')),
+      body: bodyFromBuffer(tarBuf),
     });
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
-    const probe = noRgProbe();
+    globalThis.fetch = asGlobalFetch(fetchMock);
+    const checksumSpy = spyOn(
+      await import('#/os/backends/host/tools/binaryArchive'),
+      'verifyBinaryArchiveChecksum',
+    ).mockResolvedValue();
+    try {
+      const writeBytes = mock(async () => {});
+      const rename = mock(async () => {});
+      const environment = new FakeEnvironment(
+        { environmentId: 'remote-ohos', generation: 'g1' },
+        {
+          capabilities: ['fs', 'process'],
+          host: { osKind: 'openharmony', osArch: 'arm64', homeDir: '/home/remote' },
+        },
+      );
+      Object.assign(environment, {
+        fs: {
+          mkdir: mock(async () => {}),
+          writeBytes,
+          rename,
+          remove: mock(async () => {}),
+        },
+        process: {},
+      });
+      let probeCalls = 0;
+      const probe = probeWith((args) => {
+        if (args[0] === 'rg') return 127;
+        if (args[0] === 'chmod') return 1;
+        if (args[0] === '/system/bin/chmod') return 0;
+        if (args[0] === '/home/remote/.kimi-code/bin/rg') {
+          probeCalls += 1;
+          return probeCalls === 1 ? 127 : 0;
+        }
+        return -1;
+      });
 
-    const remoteError = await rejectionOf(
-      ensureRgPath(probe, { environment, allowCachedFallback: true }),
-    );
-    expect((remoteError as Error).message).toMatch(
-      /checksum mismatch for ripgrep-15\.1\.0-aarch64-unknown-linux-ohos\.tar\.gz/,
-    );
+      const resolution = await ensureRgPath(probe, {
+        environment,
+        allowCachedFallback: true,
+        resolveRegion: () => 'global',
+      });
 
-    const [url] = fetchMock.mock.calls[0] as [string];
-    expect(url).toMatch(
-      /^https:\/\/code\.kimi\.(?:com|ai)\/kimi-code\/rg\/ripgrep-15\.1\.0-aarch64-unknown-linux-ohos\.tar\.gz$/,
-    );
-    expect(probe.exec).toHaveBeenCalledWith(['/home/remote/.kimi-code/bin/rg', '--version']);
-    expect(writeBytes).not.toHaveBeenCalled();
-
-    const cachedProbe = probeAcceptingCacheOnly();
-    const cached = await ensureRgPath(cachedProbe, { environment, allowCachedFallback: true });
-    expect(cached).toEqual({
-      path: '/home/remote/.kimi-code/bin/rg',
-      source: 'share-bin-cached',
-    });
+      expect(resolution).toEqual({
+        path: '/home/remote/.kimi-code/bin/rg',
+        source: 'share-bin-downloaded',
+      });
+      expect(fetchMock).toHaveBeenCalledWith(
+        'https://code.kimi.ai/kimi-code/rg/ripgrep-15.1.0-aarch64-unknown-linux-ohos.tar.gz',
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      );
+      const written = (writeBytes.mock.calls[0] as unknown as [string, Uint8Array])[1];
+      expect(hasOhosElfCodeSign(written)).toBe(true);
+    } finally {
+      checksumSpy.mockRestore();
+    }
   });
 
   it('reuses the signed share-bin cache on subsequent calls when PATH rg stays unsigned', async () => {
     const pathDir = join(fakeShare, 'system-bin');
     mkdirSync(pathDir, { recursive: true });
-    const systemRg = join(pathDir, 'rg');
-    writeFileSync(systemRg, buildUnsignedElf64(Buffer.from('unsigned rg on PATH')), { mode: 0o755 });
+    writeFileSync(join(pathDir, 'rg'), buildUnsignedElf64(Buffer.from('unsigned system rg')), {
+      mode: 0o755,
+    });
     process.env['PATH'] = pathDir;
     const cached = join(fakeShare, 'bin', 'rg');
-
-    const first = await ensureRgPath(noRgProbe(), { shareDir: fakeShare, allowCachedFallback: true });
-    expect(first).toEqual({ path: cached, source: 'share-bin-cached' });
-    const signedOnce = readFileSync(cached);
-    expect(hasOhosElfCodeSign(signedOnce)).toBe(true);
-
     const installSpy = spyOn(binaryInstall, 'stageAndInstallBinary');
-    const second = await ensureRgPath(noRgProbe(), { shareDir: fakeShare, allowCachedFallback: true });
+    try {
+      const first = await ensureRgPath(noRgProbe(), {
+        shareDir: fakeShare,
+        allowCachedFallback: true,
+      });
+      const second = await ensureRgPath(noRgProbe(), {
+        shareDir: fakeShare,
+        allowCachedFallback: true,
+      });
 
-    expect(second).toEqual({ path: cached, source: 'share-bin-cached' });
-    expect(installSpy).not.toHaveBeenCalled();
-    expect(readFileSync(cached)).toEqual(signedOnce);
+      expect(first).toEqual({ path: cached, source: 'share-bin-cached' });
+      expect(second).toEqual({ path: cached, source: 'share-bin-cached' });
+      expect(installSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      installSpy.mockRestore();
+    }
   });
 
   it('shares a single self-signing install across concurrent calls for an unsigned PATH rg', async () => {
     const pathDir = join(fakeShare, 'system-bin');
     mkdirSync(pathDir, { recursive: true });
-    const systemRg = join(pathDir, 'rg');
-    writeFileSync(systemRg, buildUnsignedElf64(Buffer.from('unsigned rg on PATH')), { mode: 0o755 });
+    writeFileSync(join(pathDir, 'rg'), buildUnsignedElf64(Buffer.from('concurrent unsigned rg')), {
+      mode: 0o755,
+    });
     process.env['PATH'] = pathDir;
     const cached = join(fakeShare, 'bin', 'rg');
     const installSpy = spyOn(binaryInstall, 'stageAndInstallBinary');
+    try {
+      const results = await Promise.all([
+        ensureRgPath(noRgProbe(), { shareDir: fakeShare, allowCachedFallback: true }),
+        ensureRgPath(noRgProbe(), { shareDir: fakeShare, allowCachedFallback: true }),
+        ensureRgPath(noRgProbe(), { shareDir: fakeShare, allowCachedFallback: true }),
+      ]);
 
-    const results = await Promise.all([
-      ensureRgPath(noRgProbe(), { shareDir: fakeShare, allowCachedFallback: true }),
-      ensureRgPath(noRgProbe(), { shareDir: fakeShare, allowCachedFallback: true }),
-      ensureRgPath(noRgProbe(), { shareDir: fakeShare, allowCachedFallback: true }),
-    ]);
-
-    expect(results).toEqual([
-      { path: cached, source: 'share-bin-cached' },
-      { path: cached, source: 'share-bin-cached' },
-      { path: cached, source: 'share-bin-cached' },
-    ]);
-    expect(installSpy).toHaveBeenCalledTimes(1);
+      expect(results).toEqual([
+        { path: cached, source: 'share-bin-cached' },
+        { path: cached, source: 'share-bin-cached' },
+        { path: cached, source: 'share-bin-cached' },
+      ]);
+      expect(installSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      installSpy.mockRestore();
+    }
   });
 
   it('prefers an already-signed PATH rg over the signed share-bin cache', async () => {
@@ -1236,14 +1284,19 @@ describe('ensureRgPath OpenHarmony branch', () => {
     writeFileSync(
       join(fakeShare, 'bin', 'rg'),
       selfSignOhosElf(buildUnsignedElf64(Buffer.from('signed cached rg'))),
-      { mode: 0o755 },
     );
     process.env['PATH'] = pathDir;
     const installSpy = spyOn(binaryInstall, 'stageAndInstallBinary');
+    try {
+      const resolution = await ensureRgPath(noRgProbe(), {
+        shareDir: fakeShare,
+        allowCachedFallback: true,
+      });
 
-    const resolution = await ensureRgPath(noRgProbe(), { shareDir: fakeShare, allowCachedFallback: true });
-
-    expect(resolution).toEqual({ path: systemRg, source: 'system-path' });
-    expect(installSpy).not.toHaveBeenCalled();
+      expect(resolution).toEqual({ path: systemRg, source: 'system-path' });
+      expect(installSpy).not.toHaveBeenCalled();
+    } finally {
+      installSpy.mockRestore();
+    }
   });
 });

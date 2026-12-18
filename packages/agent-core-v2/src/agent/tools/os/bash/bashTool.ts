@@ -8,7 +8,9 @@ import {
 import { resolveAgentTaskConfig } from '#/agent/task/configSection';
 import { IAgentTaskService } from '#/agent/task/task';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
+import { analyzeBashReadOnly } from '#/agent/permissionPolicy/policies/bash-read-only';
 import { registerAgentToolService } from '#/agent/toolRegistry/toolContribution';
+import { IBashParserService } from '#/app/bashParser/bashParser';
 import { IConfigService } from '#/app/config/config';
 import { IFlagService } from '#/app/flag/flag';
 import { EnvironmentWorkspaceView } from '#/environment/environmentWorkspaceView';
@@ -19,8 +21,6 @@ import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceCo
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { ToolOutputAccumulator } from '#/tool/output-accumulator';
 import { literalRulePattern, matchesGlobRuleSubject } from '#/tool/rule-match';
-import { IBashParserService } from '#/app/bashParser/bashParser';
-import { analyzeBashReadOnly } from '#/agent/permissionPolicy/policies/bash-read-only';
 import {
   DEFAULT_TOOL_RESULT_MAX_CHARS,
   ToolSideEffects,
@@ -147,7 +147,8 @@ export class BashTool implements IBashTool {
     if (readOnly.hasRiskyWindowsArg !== true) return true;
     try {
       return this.environment.inspect().host?.pathClass !== 'win32';
-    } catch {
+    } catch (error) {
+      void error;
       return false;
     }
   }

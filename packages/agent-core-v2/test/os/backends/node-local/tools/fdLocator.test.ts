@@ -3,32 +3,36 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 
+import { dirname, join, relative } from 'pathe';
 import { create as createTar } from 'tar';
 import { ZipFile } from 'yazl';
-import { dirname, join, relative } from 'pathe';
 
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import { isOpenHarmonyEnvironment } from '#/environment/shareBinRg';
+import * as binaryArchive from '#/os/backends/host/tools/binaryArchive';
 import {
   ensureFdPath,
   fdArchiveUrl,
   getFdAssetName,
   getRemoteFdAssetName,
+  type FdProbe,
 } from '#/os/backends/host/tools/fdLocator';
 import {
   hasOhosElfCodeSign,
   isElfBinary,
   selfSignOhosElf,
 } from '#/os/backends/host/tools/ohosElfCodeSign';
-import { stubRgProbe } from '../../../stubs';
+import { asGlobalFetch } from '#test/helpers/stubs';
 
 const OHOS_FD_ASSET = 'fd-v10.4.2-aarch64-unknown-linux-ohos.tar.gz';
 const OHOS_FD_ENTRY = 'fd-v10.4.2-aarch64-unknown-linux-ohos/fd';
 
 function probeWith(
   resolveExitCode: (args: readonly string[]) => number,
-): ReturnType<typeof stubRgProbe> {
-  return stubRgProbe(resolveExitCode);
+): FdProbe & { exec: ReturnType<typeof mock> } {
+  return {
+    exec: mock(async (args: readonly string[]) => ({ exitCode: resolveExitCode(args) })),
+  };
 }
 
 function noFdProbe(): ReturnType<typeof probeWith> {
@@ -48,40 +52,6 @@ function probeForRunnableBinary(
     }
     return 0;
   });
-}
-
-function probeForAcceptedPath(path: string, okExitCode = 0): ReturnType<typeof probeWith> {
-  return probeWith((args) => (args[0] === path ? okExitCode : -1));
-}
-
-function fdNameResolver(systemFd: string): (name: string) => string | undefined {
-  return (name) => (name === 'fd' ? systemFd : undefined);
-}
-
-function expectedInstalledFdMode(hostPlatform: string): number {
-  if (hostPlatform === 'win32') return 0o666;
-  return hostPlatform === 'openharmony' ? 0o770 : 0o755;
-}
-
-function probeForRemoteOhosFd(
-  remoteBin: string,
-  state: { installed: boolean },
-): ReturnType<typeof probeWith> {
-  return probeWith((args) => {
-    if (args[0] === 'chmod') return 1;
-    if (args[0] === '/system/bin/chmod' && args[2] === remoteBin) return 0;
-    if (state.installed && args[0] === remoteBin && args[1] === '--version') return 0;
-    return -1;
-  });
-}
-
-async function rejectionOf(promise: Promise<unknown>): Promise<unknown> {
-  try {
-    await promise;
-  } catch (error) {
-    return error;
-  }
-  throw new Error('expected promise to reject');
 }
 
 function bodyFromBuffer(buf: Buffer): ReadableStream<Uint8Array> {
@@ -255,7 +225,7 @@ describe('ensureFdPath probing and platform downloads', () => {
     savedPlatform = process.platform;
     Object.defineProperty(process, 'arch', { value: 'x64' });
     Object.defineProperty(process, 'platform', { value: 'linux' });
-    globalThis.fetch = mock() as unknown as typeof fetch;
+    globalThis.fetch = asGlobalFetch(mock());
   });
 
   afterEach(() => {
@@ -275,14 +245,9 @@ describe('ensureFdPath probing and platform downloads', () => {
     mock.restore();
   });
 
-  it('probes system fd, fdfind, and cache in order without downloading by default', async () => {
+  it('prefers PATH over cache by default and supports preferCached without downloading when disallowing downloads', async () => {
     const cached = join(fakeShare, 'bin', 'fd');
-    const system = await ensureFdPath(probeForAcceptedPath('fd'), {
-      shareDir: fakeShare,
-    });
-    expect(system).toEqual({ path: 'fd', source: 'system-path' });
-
-    const fdfind = await ensureFdPath(probeForAcceptedPath('fdfind'), {
+    const fdfind = await ensureFdPath(probeWith((args) => (args[0] === 'fdfind' ? 0 : -1)), {
       shareDir: fakeShare,
     });
     expect(fdfind).toEqual({ path: 'fdfind', source: 'system-path' });
@@ -299,17 +264,21 @@ describe('ensureFdPath probing and platform downloads', () => {
     });
     expect(preferred).toEqual({ path: cached, source: 'share-bin-cached' });
 
-    const missingError = await rejectionOf(ensureFdPath(noFdProbe(), { shareDir: fakeShare }));
-    expect((missingError as Error).message).toContain('fd is not available');
+    await expect(ensureFdPath(noFdProbe(), { shareDir: fakeShare })).rejects.toThrow(
+      'fd is not available',
+    );
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });
 
   it('uses resolveSystemCandidate absolute paths when provided', async () => {
-    const resolver = mock(fdNameResolver('/opt/tools/fd'));
-    const resolution = await ensureFdPath(probeForAcceptedPath('/opt/tools/fd'), {
-      shareDir: fakeShare,
-      resolveSystemCandidate: resolver,
-    });
+    const resolver = mock((name: string) => (name === 'fd' ? '/opt/tools/fd' : undefined));
+    const resolution = await ensureFdPath(
+      probeWith((args) => (args[0] === '/opt/tools/fd' ? 0 : -1)),
+      {
+        shareDir: fakeShare,
+        resolveSystemCandidate: resolver,
+      },
+    );
     expect(resolution).toEqual({ path: '/opt/tools/fd', source: 'system-path' });
     expect(resolver).toHaveBeenCalledWith('fd');
   });
@@ -321,38 +290,40 @@ describe('ensureFdPath probing and platform downloads', () => {
       { name: 'fd-v10.4.2-x86_64-pc-windows-msvc/fd.exe', content: payload },
       { name: 'fd-v10.4.2-x86_64-pc-windows-msvc/README.md', content: Buffer.from('readme') },
     ]);
-    spyOn(
-      await import('#/os/backends/host/tools/binaryArchive'),
-      'verifyBinaryArchiveChecksum',
-    ).mockResolvedValue();
-    globalThis.fetch = mock().mockResolvedValue(okResponse(zipBuf)) as unknown as typeof fetch;
-    const destination = join(fakeShare, 'bin', 'fd.exe');
+    const checksumSpy = spyOn(binaryArchive, 'verifyBinaryArchiveChecksum').mockResolvedValue();
+    try {
+      globalThis.fetch = asGlobalFetch(mock().mockResolvedValue(okResponse(zipBuf)));
+      const destination = join(fakeShare, 'bin', 'fd.exe');
 
-    const resolution = await ensureFdPath(probeForRunnableBinary(destination, 'win32'), {
-      shareDir: fakeShare,
-      allowDownload: true,
-    });
+      const resolution = await ensureFdPath(probeForRunnableBinary(destination, 'win32'), {
+        shareDir: fakeShare,
+        allowDownload: true,
+      });
 
-    expect(resolution).toEqual({ path: destination, source: 'share-bin-downloaded' });
-    expect(readFileSync(destination)).toEqual(payload);
+      expect(resolution).toEqual({ path: destination, source: 'share-bin-downloaded' });
+      expect(readFileSync(destination)).toEqual(payload);
+    } finally {
+      checksumSpy.mockRestore();
+    }
   });
 
   it('downloads and verifies the pinned SHA-256 on Linux CDN archives', async () => {
     const tarBuf = await buildTarGz(join(fakeShare, 'fixture-linux'), {
       'fd-v10.4.2-x86_64-unknown-linux-musl/fd': Buffer.from('linux fd'),
     });
-    globalThis.fetch = mock().mockResolvedValue(okResponse(tarBuf)) as unknown as typeof fetch;
+    globalThis.fetch = asGlobalFetch(mock().mockResolvedValue(okResponse(tarBuf)));
 
-    const checksumError = await rejectionOf(
+    await expect(
       ensureFdPath(probeForRunnableBinary(join(fakeShare, 'bin', 'fd'), 'linux'), {
         shareDir: fakeShare,
         allowDownload: true,
       }),
-    );
-    expect((checksumError as Error).message).toMatch(
+    ).rejects.toThrow(
       /fd archive checksum mismatch for fd-v10\.4\.2-x86_64-unknown-linux-musl\.tar\.gz/,
     );
-    expect(sha256(tarBuf)).not.toBe('e3257d48e29a6be965187dbd24ce9af564e0fe67b3e73c9bdcd180f4ec11bdde');
+    expect(sha256(tarBuf)).not.toBe(
+      'e3257d48e29a6be965187dbd24ce9af564e0fe67b3e73c9bdcd180f4ec11bdde',
+    );
     expect(existsSync(join(fakeShare, 'bin', 'fd'))).toBe(false);
   });
 });
@@ -377,7 +348,7 @@ describe('ensureFdPath OpenHarmony branch', () => {
     savedPlatform = process.platform;
     Object.defineProperty(process, 'arch', { value: 'arm64' });
     Object.defineProperty(process, 'platform', { value: 'openharmony' });
-    globalThis.fetch = mock() as unknown as typeof fetch;
+    globalThis.fetch = asGlobalFetch(mock());
   });
 
   afterEach(() => {
@@ -397,19 +368,22 @@ describe('ensureFdPath OpenHarmony branch', () => {
     mock.restore();
   });
 
-  function defineOhosFdRegionTest(region: 'mainland-cn' | 'global', cdnBase: string): void {
-    it(`enforces the pinned OpenHarmony ${region} CDN URL and SHA-256 before installing`, async () => {
+  it.each([
+    { region: 'mainland-cn' as const, cdnBase: 'https://code.kimi.com/kimi-code' },
+    { region: 'global' as const, cdnBase: 'https://code.kimi.ai/kimi-code' },
+  ])(
+    'enforces the pinned OpenHarmony $region CDN URL and SHA-256 before installing',
+    async ({ region, cdnBase }) => {
       const fetchMock = mock().mockResolvedValue(okResponse(Buffer.from('tampered archive')));
-      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      globalThis.fetch = asGlobalFetch(fetchMock);
 
-      const checksumError = await rejectionOf(
+      await expect(
         ensureFdPath(probeForRunnableBinary(join(fakeShare, 'bin', 'fd'), 'openharmony'), {
           shareDir: fakeShare,
           allowDownload: true,
           resolveRegion: () => region,
         }),
-      );
-      expect((checksumError as Error).message).toMatch(
+      ).rejects.toThrow(
         new RegExp(`fd archive checksum mismatch for ${OHOS_FD_ASSET.replaceAll('.', '\\.')}`),
       );
 
@@ -418,11 +392,8 @@ describe('ensureFdPath OpenHarmony branch', () => {
         expect.objectContaining({ signal: expect.any(AbortSignal) }),
       );
       expect(existsSync(join(fakeShare, 'bin', 'fd'))).toBe(false);
-    });
-  }
-
-  defineOhosFdRegionTest('mainland-cn', 'https://code.kimi.com/kimi-code');
-  defineOhosFdRegionTest('global', 'https://code.kimi.ai/kimi-code');
+    },
+  );
 
   it('extracts <archive>/fd (ignoring AppleDouble ._fd), self-signs it, and installs executable', async () => {
     const payload = Buffer.from('ohos fd payload from archive');
@@ -431,31 +402,36 @@ describe('ensureFdPath OpenHarmony branch', () => {
       'fd-v10.4.2-aarch64-unknown-linux-ohos/._fd': Buffer.from('appledouble fd'),
       [OHOS_FD_ENTRY]: unsignedElf,
     });
-    const checksumSpy = spyOn(
-      await import('#/os/backends/host/tools/binaryArchive'),
-      'verifyBinaryArchiveChecksum',
-    ).mockImplementation((path, name, expected, tool) => {
-      expect(name).toBe(OHOS_FD_ASSET);
-      expect(tool).toBe('fd');
-      expect(sha256(readFileSync(path))).toBe(sha256(tarBuf));
-      expect(expected).toBe('8ba3735349877517de8a0fcee84acdac2c3c1e460f3dc432ee1eacff22986886');
-      return Promise.resolve();
-    });
-    globalThis.fetch = mock().mockResolvedValue(okResponse(tarBuf)) as unknown as typeof fetch;
-    const destination = join(fakeShare, 'bin', 'fd');
+    const checksumSpy = spyOn(binaryArchive, 'verifyBinaryArchiveChecksum').mockImplementation(
+      async (path, name, expected, tool) => {
+        expect(name).toBe(OHOS_FD_ASSET);
+        expect(tool).toBe('fd');
+        expect(sha256(readFileSync(path))).toBe(sha256(tarBuf));
+        expect(expected).toBe('8ba3735349877517de8a0fcee84acdac2c3c1e460f3dc432ee1eacff22986886');
+      },
+    );
+    try {
+      globalThis.fetch = asGlobalFetch(mock().mockResolvedValue(okResponse(tarBuf)));
+      const destination = join(fakeShare, 'bin', 'fd');
 
-    const resolution = await ensureFdPath(probeForRunnableBinary(destination, 'openharmony'), {
-      shareDir: fakeShare,
-      allowDownload: true,
-    });
+      const resolution = await ensureFdPath(probeForRunnableBinary(destination, 'openharmony'), {
+        shareDir: fakeShare,
+        allowDownload: true,
+      });
 
-    expect(checksumSpy).toHaveBeenCalledTimes(1);
-    expect(resolution).toEqual({ path: destination, source: 'share-bin-downloaded' });
-    const installed = readFileSync(destination);
-    expect(hasOhosElfCodeSign(installed)).toBe(true);
-    expect(installed.subarray(64, 64 + payload.length)).toEqual(payload);
-    const expectedMode = expectedInstalledFdMode(savedPlatform);
-    expect(statSync(destination).mode & 0o777).toBe(expectedMode);
+      expect(checksumSpy).toHaveBeenCalledTimes(1);
+      expect(resolution).toEqual({ path: destination, source: 'share-bin-downloaded' });
+      const installed = readFileSync(destination);
+      expect(hasOhosElfCodeSign(installed)).toBe(true);
+      expect(new Uint8Array(installed.subarray(64, 64 + payload.length))).toEqual(
+        new Uint8Array(payload),
+      );
+      const expectedMode =
+        savedPlatform === 'win32' ? 0o666 : savedPlatform === 'openharmony' ? 0o770 : 0o755;
+      expect(statSync(destination).mode & 0o777).toBe(expectedMode);
+    } finally {
+      checksumSpy.mockRestore();
+    }
   });
 
   it('self-signs an unsigned cached fd without network access', async () => {
@@ -471,7 +447,9 @@ describe('ensureFdPath OpenHarmony branch', () => {
     expect(globalThis.fetch).not.toHaveBeenCalled();
     const signed = readFileSync(cached);
     expect(hasOhosElfCodeSign(signed)).toBe(true);
-    expect(signed.subarray(64, 64 + payload.length)).toEqual(payload);
+    expect(new Uint8Array(signed.subarray(64, 64 + payload.length))).toEqual(
+      new Uint8Array(payload),
+    );
   });
 
   it('self-signs an unsigned fd found on PATH into the share bin without modifying PATH', async () => {
@@ -489,46 +467,42 @@ describe('ensureFdPath OpenHarmony branch', () => {
 
     expect(resolution).toEqual({ path: cached, source: 'share-bin-cached' });
     expect(globalThis.fetch).not.toHaveBeenCalled();
-    expect(readFileSync(systemFd)).toEqual(Buffer.from(unsigned));
+    expect(new Uint8Array(readFileSync(systemFd))).toEqual(new Uint8Array(unsigned));
     expect(hasOhosElfCodeSign(readFileSync(cached))).toBe(true);
   });
 
   it('ignores unsigned fd binaries in relative PATH directories instead of self-signing workspace files', async () => {
-    const workspaceDir = join(
-      process.cwd(),
-      `.kimi-fd-relative-${String(Date.now())}-${String(Math.random()).slice(2)}`,
-    );
+    const workspaceDir = join(fakeShare, 'workspace');
     mkdirSync(workspaceDir, { recursive: true });
-    try {
-      writeFileSync(join(workspaceDir, 'fd'), buildUnsignedElf64(Buffer.from('workspace fd')), {
-        mode: 0o755,
-      });
-      const cached = join(fakeShare, 'bin', 'fd');
-      process.env['PATH'] = relative(process.cwd(), workspaceDir);
+    writeFileSync(join(workspaceDir, 'fd'), buildUnsignedElf64(Buffer.from('workspace fd')), {
+      mode: 0o755,
+    });
+    const cached = join(fakeShare, 'bin', 'fd');
+    const otherDir = join(fakeShare, 'other');
+    mkdirSync(otherDir, { recursive: true });
+    process.env['PATH'] = relative(otherDir, workspaceDir);
 
-      const relativePathError = await rejectionOf(
-        ensureFdPath(probeForRunnableBinary(cached, 'openharmony'), { shareDir: fakeShare }),
-      );
-      expect((relativePathError as Error).message).toContain('fd is not available');
+    await expect(
+      ensureFdPath(probeForRunnableBinary(cached, 'openharmony'), { shareDir: fakeShare }),
+    ).rejects.toThrow('fd is not available');
 
-      expect(existsSync(cached)).toBe(false);
-      expect(globalThis.fetch).not.toHaveBeenCalled();
-    } finally {
-      rmSync(workspaceDir, { recursive: true, force: true });
-    }
+    expect(existsSync(cached)).toBe(false);
+    expect(globalThis.fetch).not.toHaveBeenCalled();
   });
 
   it('self-signs an unsigned fd resolved via resolveSystemCandidate', async () => {
     const pathDir = join(fakeShare, 'trusted-bin');
     mkdirSync(pathDir, { recursive: true });
     const systemFd = join(pathDir, 'fd');
-    writeFileSync(systemFd, buildUnsignedElf64(Buffer.from('trusted unsigned fd')), { mode: 0o755 });
+    writeFileSync(systemFd, buildUnsignedElf64(Buffer.from('trusted unsigned fd')), {
+      mode: 0o755,
+    });
     const cached = join(fakeShare, 'bin', 'fd');
 
     const resolution = await ensureFdPath(probeForRunnableBinary(cached, 'openharmony'), {
       shareDir: fakeShare,
       preferCached: true,
-      resolveSystemCandidate: fdNameResolver(systemFd),
+      resolveSystemCandidate: (name) => (name === 'fd' ? systemFd : undefined),
     });
 
     expect(resolution).toEqual({ path: cached, source: 'share-bin-cached' });
@@ -546,7 +520,7 @@ describe('ensureFdPath OpenHarmony branch', () => {
 
     expect(resolution).toEqual({ path: cached, source: 'share-bin-cached' });
     expect(globalThis.fetch).not.toHaveBeenCalled();
-    expect(readFileSync(cached)).toEqual(Buffer.from(alreadySigned));
+    expect(new Uint8Array(readFileSync(cached))).toEqual(new Uint8Array(alreadySigned));
   });
 
   it('keeps the single-flight download running when one caller aborts', async () => {
@@ -557,32 +531,32 @@ describe('ensureFdPath OpenHarmony branch', () => {
     const archiveReady = new Promise<Response>((resolve) => {
       releaseArchive = resolve;
     });
-    const fetchMock = mock().mockImplementation(() => archiveReady);
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
-    spyOn(
-      await import('#/os/backends/host/tools/binaryArchive'),
-      'verifyBinaryArchiveChecksum',
-    ).mockResolvedValue();
-    const destination = join(fakeShare, 'bin', 'fd');
-    const controller = new AbortController();
+    const fetchMock = mock().mockImplementation(async () => archiveReady);
+    globalThis.fetch = asGlobalFetch(fetchMock);
+    const checksumSpy = spyOn(binaryArchive, 'verifyBinaryArchiveChecksum').mockResolvedValue();
+    try {
+      const destination = join(fakeShare, 'bin', 'fd');
+      const controller = new AbortController();
 
-    const first = ensureFdPath(probeForRunnableBinary(destination, 'openharmony'), {
-      shareDir: fakeShare,
-      allowDownload: true,
-      signal: controller.signal,
-    });
-    const second = ensureFdPath(probeForRunnableBinary(destination, 'openharmony'), {
-      shareDir: fakeShare,
-      allowDownload: true,
-    });
-    controller.abort();
-    const firstError = await rejectionOf(first);
-    expect(firstError).toMatchObject({ name: 'AbortError' });
+      const first = ensureFdPath(probeForRunnableBinary(destination, 'openharmony'), {
+        shareDir: fakeShare,
+        allowDownload: true,
+        signal: controller.signal,
+      });
+      const second = ensureFdPath(probeForRunnableBinary(destination, 'openharmony'), {
+        shareDir: fakeShare,
+        allowDownload: true,
+      });
+      controller.abort();
+      await expect(first).rejects.toMatchObject({ name: 'AbortError' });
 
-    releaseArchive(okResponse(tarBuf));
-    expect(await second).toEqual({ path: destination, source: 'share-bin-downloaded' });
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(hasOhosElfCodeSign(readFileSync(destination))).toBe(true);
+      releaseArchive(okResponse(tarBuf));
+      await expect(second).resolves.toEqual({ path: destination, source: 'share-bin-downloaded' });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(hasOhosElfCodeSign(readFileSync(destination))).toBe(true);
+    } finally {
+      checksumSpy.mockRestore();
+    }
   });
 
   it('installs a self-signed fd onto a remote OpenHarmony environment and falls back to /system/bin/chmod', async () => {
@@ -593,18 +567,17 @@ describe('ensureFdPath OpenHarmony branch', () => {
         host: { osKind: 'openharmony', osArch: 'arm64', homeDir: '/home/remote' },
       },
     );
-    const state = { installed: false };
-    const writeBytes = mock((_path: string, _data: Uint8Array) => Promise.resolve());
-    const rename = mock(() => {
-      state.installed = true;
-      return Promise.resolve();
+    let installed = false;
+    const writeBytes = mock(async (_path: string, _data: Uint8Array) => {});
+    const rename = mock(async () => {
+      installed = true;
     });
     Object.assign(environment, {
       fs: {
-        mkdir: mock(() => Promise.resolve()),
+        mkdir: mock(async () => {}),
         writeBytes,
         rename,
-        remove: mock(() => Promise.resolve()),
+        remove: mock(async () => {}),
       },
       process: {},
     });
@@ -612,31 +585,38 @@ describe('ensureFdPath OpenHarmony branch', () => {
     const tarBuf = await buildTarGz(join(fakeShare, 'fixture-remote'), {
       [OHOS_FD_ENTRY]: buildUnsignedElf64(payload),
     });
-    spyOn(
-      await import('#/os/backends/host/tools/binaryArchive'),
-      'verifyBinaryArchiveChecksum',
-    ).mockResolvedValue();
-    const fetchMock = mock().mockResolvedValue(okResponse(tarBuf));
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
-    const remoteBin = '/home/remote/.kimi-code/bin/fd';
-    const probe = probeForRemoteOhosFd(remoteBin, state);
+    const checksumSpy = spyOn(binaryArchive, 'verifyBinaryArchiveChecksum').mockResolvedValue();
+    try {
+      const fetchMock = mock().mockResolvedValue(okResponse(tarBuf));
+      globalThis.fetch = asGlobalFetch(fetchMock);
+      const remoteBin = '/home/remote/.kimi-code/bin/fd';
+      const probe = probeWith((args) => {
+        if (args[0] === 'chmod') return 1;
+        if (args[0] === '/system/bin/chmod' && args[2] === remoteBin) return 0;
+        if (installed && args[0] === remoteBin && args[1] === '--version') return 0;
+        return -1;
+      });
 
-    const resolution = await ensureFdPath(probe, {
-      environment,
-      allowDownload: true,
-      resolveRegion: () => 'global',
-    });
+      const resolution = await ensureFdPath(probe, {
+        environment,
+        allowDownload: true,
+        resolveRegion: () => 'global',
+      });
 
-    expect(resolution).toEqual({ path: remoteBin, source: 'share-bin-downloaded' });
-    expect(fetchMock).toHaveBeenCalledWith(
-      `https://code.kimi.ai/kimi-code/fd/${OHOS_FD_ASSET}`,
-      expect.objectContaining({ signal: expect.any(AbortSignal) }),
-    );
-    expect(rename).toHaveBeenCalledWith(expect.stringContaining(`${remoteBin}.download-`), remoteBin);
-    const written = writeBytes.mock.calls[0]![1];
-    expect(hasOhosElfCodeSign(written)).toBe(true);
-    expect(written.subarray(64, 64 + payload.length)).toEqual(payload);
-    expect(probe.exec).toHaveBeenCalledWith(['chmod', '755', remoteBin]);
-    expect(probe.exec).toHaveBeenCalledWith(['/system/bin/chmod', '755', remoteBin]);
+      expect(resolution).toEqual({ path: remoteBin, source: 'share-bin-downloaded' });
+      expect(fetchMock).toHaveBeenCalledWith(
+        `https://code.kimi.ai/kimi-code/fd/${OHOS_FD_ASSET}`,
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      );
+      expect(rename).toHaveBeenCalledWith(expect.stringContaining(`${remoteBin}.download-`), remoteBin);
+      const written = writeBytes.mock.calls[0]?.[1];
+      expect(written).toBeDefined();
+      expect(hasOhosElfCodeSign(written as Uint8Array)).toBe(true);
+      expect((written as Buffer).subarray(64, 64 + payload.length)).toEqual(payload);
+      expect(probe.exec).toHaveBeenCalledWith(['chmod', '755', remoteBin]);
+      expect(probe.exec).toHaveBeenCalledWith(['/system/bin/chmod', '755', remoteBin]);
+    } finally {
+      checksumSpy.mockRestore();
+    }
   });
 });

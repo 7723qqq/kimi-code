@@ -1,5 +1,7 @@
-import { tokenize } from '#/_base/utils/tokenize';
+import { tokenize } from '#/_base/textIndex/tokenize';
 
+import { procedureModelFreeStrength } from './procedure';
+import { matchesAny, STOP_TERMS } from './terms';
 import type {
   Atom,
   AssociativeMemoryParams,
@@ -11,8 +13,6 @@ import type {
   RecallResult,
   RecallTraceNode,
 } from './types';
-import { matchesAny, STOP_TERMS } from './terms';
-import { procedureModelFreeStrength } from './procedure';
 import { averageVector, cosine, cosineDense, termFrequency } from './vector';
 
 interface Node {
@@ -68,7 +68,8 @@ export function activate(
     });
   }
   for (const concept of concepts) {
-    const noteId = concept.atomIds.length > 0 ? (atomById.get(concept.atomIds[0]!)?.noteId ?? '') : '';
+    const noteId =
+      concept.atomIds.length > 0 ? (atomById.get(concept.atomIds[0]!)?.noteId ?? '') : '';
     nodes.set(concept.id, {
       id: concept.id,
       kind: 'concept',
@@ -170,10 +171,7 @@ export function activate(
       const termWeight = weight;
       const coverage = conceptCoverage(node);
       const base = (cueSet.size === 0 ? overlap : (overlap + termWeight) / 2) * coverage;
-      const salience = Math.min(
-        SALIENCE_CAP,
-        1 + (Math.max(1, node.salience) - 1) * SALIENCE_GAIN,
-      );
+      const salience = Math.min(SALIENCE_CAP, 1 + (Math.max(1, node.salience) - 1) * SALIENCE_GAIN);
       termSeeds.set(node.id, base * salience);
     }
     if (vectorScore >= params.vectorThreshold) vectorSeeds.set(node.id, vectorScore);
@@ -227,7 +225,9 @@ export function activate(
 
   const scores = new Map<string, number>(seeded);
   const trace: RecallTraceNode[] = [];
-  for (const [id, score] of [...seeded].toSorted((a, b) => b[1] - a[1] || compareLabel(labels, a[0], b[0]))) {
+  for (const [id, score] of [...seeded].toSorted(
+    (a, b) => b[1] - a[1] || compareLabel(labels, a[0], b[0]),
+  )) {
     trace.push({
       id,
       kind: 'seed',
@@ -307,7 +307,11 @@ export function activate(
         id: link.to,
         kind: 'inhibit',
         score: reduced,
-        viaEdge: { from: id, weight: link.weight, decayed: link.weight * params.inhibitionFactor * score },
+        viaEdge: {
+          from: id,
+          weight: link.weight,
+          decayed: link.weight * params.inhibitionFactor * score,
+        },
         truncated: false,
       });
     }

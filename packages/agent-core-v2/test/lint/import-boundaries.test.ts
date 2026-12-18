@@ -190,7 +190,7 @@ describe('check-import-boundaries', () => {
 
   it('allows sibling-package imports outside kosong', () => {
     const violations = checkSource(
-      `import { something } from '@moonshot-ai/testkit';`,
+      `import { something } from '@moonshot-ai/core';`,
       at('log', 'log.ts'),
     );
     expect(violations).toHaveLength(0);

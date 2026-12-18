@@ -9,6 +9,7 @@ import {
   getEmbeddedNativeAssetManifest,
   getNativeCacheBase,
   getNativePackageRoot,
+  getNativeRuntimeFile,
   NATIVE_ASSET_MANIFEST_VERSION,
   validateNativeAssetManifest,
   type NativeAssetManifest,
@@ -36,7 +37,7 @@ function fakeManifest(
     };
   });
   const manifestKey = 'native/test-target/manifest.json';
-  const workerAssetKey = 'native/test-target/runtime/runtime-helper';
+  const runtimeAssetKey = 'native/test-target/runtime/superagent-host';
   const manifest: NativeAssetManifest = {
     version: NATIVE_ASSET_MANIFEST_VERSION,
     target: 'test-target',
@@ -52,11 +53,11 @@ function fakeManifest(
         ? []
         : [
             {
-              key: 'runtime-helper',
-              assetKey: workerAssetKey,
-              relativePath: 'runtime/helper.mjs',
+              key: 'superagent-host',
+              assetKey: runtimeAssetKey,
+              relativePath: 'runtime/superagent-host/kimi-superagent-host',
               sha256: sha256(workerContent),
-              mode: 0o644,
+              mode: 0o755,
             },
           ],
   };
@@ -66,7 +67,9 @@ function fakeManifest(
       ([relativePath, content]) =>
         [`native/test-target/${relativePath}`, Buffer.from(content)] as const,
     ),
-    ...(workerContent === undefined ? [] : [[workerAssetKey, Buffer.from(workerContent)] as const]),
+    ...(workerContent === undefined
+      ? []
+      : [[runtimeAssetKey, Buffer.from(workerContent)] as const]),
   ]);
   return {
     manifest,
@@ -161,6 +164,119 @@ describe('native assets', () => {
       });
 
       expect(pkg).toEqual({ value: 'ok' });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('extracts, reuses, and repairs a runtime file in the unified cache tree', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kimi-native-runtime-'));
+    try {
+      const runtimeBytes = '#!/bin/sh\necho ok\n';
+      const { manifest, source } = fakeManifest(
+        { 'node_modules/fake-native/package.json': '{"main":"index.js"}' },
+        runtimeBytes,
+      );
+      const options = { cacheBase: dir, manifest, source, version: 'test' };
+      const first = getNativeRuntimeFile('superagent-host', options);
+      const packageRoot = getNativePackageRoot('fake-native', options);
+      expect(first).toBe(
+        join(
+          dir,
+          'native',
+          'test',
+          'test-target',
+          sha256(JSON.stringify(validateNativeAssetManifest(manifest))),
+          'runtime',
+          'superagent-host',
+          'kimi-superagent-host',
+        ),
+      );
+      expect(packageRoot?.startsWith(join(dir, 'native', 'test', 'test-target'))).toBe(true);
+      expect(getNativeRuntimeFile('superagent-host', options)).toBe(first);
+
+      writeFileSync(first!, 'corrupt');
+      expect(getNativeRuntimeFile('superagent-host', options)).toBe(first);
+      expect(readFileSync(first!, 'utf-8')).toBe(runtimeBytes);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('throws on corrupt runtime file assets without returning stale paths', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kimi-native-runtime-fail-'));
+    try {
+      const missing = fakeManifest({});
+      expect(
+        getNativeRuntimeFile('superagent-host', {
+          cacheBase: dir,
+          manifest: missing.manifest,
+          source: missing.source,
+          version: 'test',
+        }),
+      ).toBeNull();
+
+      const corrupt = fakeManifest({}, 'runtime');
+      const corruptSource: NativeAssetSource = {
+        getAssetKeys: () => corrupt.source.getAssetKeys(),
+        getRawAsset: (key) =>
+          key.endsWith('/runtime/superagent-host')
+            ? Buffer.from('wrong')
+            : corrupt.source.getRawAsset(key),
+      };
+      expect(() =>
+        getNativeRuntimeFile('superagent-host', {
+          cacheBase: dir,
+          manifest: corrupt.manifest,
+          source: corruptSource,
+          version: 'test',
+        }),
+      ).toThrow();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('only verifies the requested runtime file instead of the whole asset tree', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kimi-native-targeted-'));
+    try {
+      const { manifest, source } = fakeManifest(
+        {
+          'node_modules/fake-native/package.json': '{"main":"index.js"}',
+          'node_modules/fake-native/index.js': "module.exports = { value: 'ok' };\n",
+        },
+        'export const worker = true;\n',
+      );
+      const reads: string[] = [];
+      const counting: NativeAssetSource = {
+        getAssetKeys: () => source.getAssetKeys(),
+        getRawAsset: (assetKey) => {
+          reads.push(assetKey);
+          return source.getRawAsset(assetKey);
+        },
+      };
+
+      const workerPath = getNativeRuntimeFile('superagent-host', {
+        cacheBase: dir,
+        manifest,
+        source: counting,
+        version: 'test',
+      });
+      expect(workerPath).not.toBeNull();
+      expect(reads).toEqual(['native/test-target/runtime/superagent-host']);
+
+      reads.length = 0;
+      const packageRoot = getNativePackageRoot('fake-native', {
+        cacheBase: dir,
+        manifest,
+        source: counting,
+        version: 'test',
+      });
+      expect(packageRoot).not.toBeNull();
+      expect(reads).toEqual([
+        'native/test-target/node_modules/fake-native/package.json',
+        'native/test-target/node_modules/fake-native/index.js',
+      ]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -57,7 +57,6 @@ packages/acp-server/src/start.ts  1
 # Best-effort upload-error logging: the text feedback already exists server-side,
 # so failing to append to the log file must not fail the submission.
 packages/agent-core-v2/src/features/feedback/feedbackService.ts  1
-packages/agent-core-v2/src/_base/lifecycle/keyedResource.ts  1
 packages/agent-core-v2/src/_base/log/fileLog.ts  2
 packages/agent-core-v2/src/_base/log/formatter.ts  1
 packages/agent-core-v2/src/_base/utils/fs.ts  3
@@ -149,10 +148,6 @@ packages/kap-server/src/transport/ws/v1/wsConnectionV1.ts  3
 packages/klient/src/core/events/hub.ts  1
 packages/klient/src/transports/ipc/channel.ts  1
 packages/klient/src/transports/ipc/codec.ts  1
-packages/kosong/src/generate.ts  2
-packages/kosong/src/http/undici-agent.ts  1
-packages/kosong/src/providers/google-genai.ts  1
-packages/kosong/src/providers/kimi-schema.ts  2
 packages/migration-legacy/src/detect.ts  3
 packages/migration-legacy/src/migration-errors-log.ts  2
 packages/migration-legacy/src/run-migration.ts  1

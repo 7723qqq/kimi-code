@@ -2,7 +2,7 @@
 import { computed, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, Tooltip } from '@moonshot-ai/app-ui';
-import type { IconName } from '@moonshot-ai/app-client/icons';
+import type { IconName } from '@moonshot-ai/app-ui/icons';
 import { useCanaryChannel, useUpdateStatus } from '@moonshot-ai/app-client/composables';
 import { configStore } from '@moonshot-ai/app-client/stores';
 import { track } from '../lib/track';

@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'bun:test';
 import { createHash } from 'node:crypto';
+
+import { describe, expect, it } from 'bun:test';
 
 import {
   hasOhosElfCodeSign,
@@ -116,10 +117,10 @@ describe('ohosElfCodeSign', () => {
     const topBlock = Buffer.alloc(PAGE_SIZE);
     leaf0.copy(topBlock, 0);
     leaf2.copy(topBlock, 64);
-    expect(descriptor.subarray(16, 48)).toEqual(Buffer.from(sha256(topBlock)));
+    expect(new Uint8Array(descriptor.subarray(16, 48))).toEqual(new Uint8Array(sha256(topBlock)));
 
     descriptor.writeUInt32LE(0, 4);
-    expect(signature).toEqual(sha256(descriptor));
+    expect(new Uint8Array(signature)).toEqual(new Uint8Array(sha256(descriptor)));
     expect(block.subarray(8 + 288).every((b) => b === 0)).toBe(true);
   });
 
@@ -147,7 +148,9 @@ describe('ohosElfCodeSign', () => {
 
   it('rejects non-ELF, truncated, non-64-bit, and big-endian inputs', () => {
     expect(() => selfSignOhosElf(Buffer.from('#!/bin/sh\n'))).toThrow(/not a valid ELF binary/);
-    expect(() => selfSignOhosElf(Buffer.from([0x7f, 0x45, 0x4c, 0x46]))).toThrow(/not a valid ELF binary/);
+    expect(() => selfSignOhosElf(Buffer.from([0x7f, 0x45, 0x4c, 0x46]))).toThrow(
+      /not a valid ELF binary/,
+    );
 
     const elf32 = buildElf64(Buffer.from('x'));
     elf32[4] = 1;

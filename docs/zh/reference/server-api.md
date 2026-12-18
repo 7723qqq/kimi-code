@@ -10,7 +10,7 @@ onMounted(() => redirectLegacyServerApiAnchor('zh'))
 `kimi web` 启动的本地服务暴露两组程序化接口：REST API（`/api/v1`，另有 `/api/v1/sessions` 和 `/api/v1/mcp`）和 WebSocket 事件流（`/api/v1/ws`）。本页说明所有接口共用的约定，并用一个最小例子走通完整流程。如何启动服务及其命令行选项见 [kimi 命令](./kimi-command.md#kimi-web) 参考；端到端的上手流程见下文「[用 API 驱动一个会话](#用-api-驱动一个会话)」。各类接口的细节分在以下几页：
 
 - [会话与对话](./server-api-conversation.md)：WebSocket 协议，以及客户端如何建立连接、订阅会话、接收对话事件、断线后恢复。
-- [会话接口](./server-api-sessions.md)：创建、列出、修改会话，会话动作（分叉、压缩、撤销等），消息与转录，提示词与交互。
+- [会话接口](./server-api-sessions.md)：创建、列出、修改会话，会话动作（分叉、压缩、撤销等），转录，提示词与交互。
 - [服务与配置接口](./server-api-service.md)：服务信息、登录与用量、远程控制、配置、模型与供应商、技能与 MCP、能力与插件、工作区、文件上传、GUI 存储、全局搜索与 MCP 管理。
 - [文件接口](./server-api-files.md)：读写会话目录、工作区和本机文件，以及下载与流式端点的 HTTP 行为。
 
@@ -147,11 +147,11 @@ curl -s -X POST http://127.0.0.1:58627/api/v1/sessions/<session_id>/prompts \
 
 订阅端会依次看到 `turn.started`（轮次开始）→ `assistant.delta`（流式文本增量）→ 发生工具调用时的 `tool.call.started` / `tool.result` → `turn.ended`（轮次结束）。
 
-5. 随时可以用 REST 回读历史消息：
+5. 随时可以用 REST 回读轮次：
 
 ```sh
 curl -s -H "Authorization: Bearer $TOKEN" \
-  "http://127.0.0.1:58627/api/v1/sessions/<session_id>/messages?page_size=20"
+  "http://127.0.0.1:58627/api/v1/sessions/<session_id>/agents/main/turns?page_size=20"
 ```
 
 ## 事件流

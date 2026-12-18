@@ -18,11 +18,14 @@ import { isProxyConfigured, resolveKimiHome } from '@moonshot-ai/kimi-code-sdk/r
 import { installCrashHandlers, shutdownTelemetry, track } from '@moonshot-ai/kimi-telemetry';
 import { takeProgramResumeToken } from '@moonshot-ai/pi-tui/program-resume';
 
-import { createProgram } from './commands';
 import { t } from '#/i18n';
 import type { MigrateCommandOptions } from '#/migration/command';
 
-
+import { CLI_SHUTDOWN_TIMEOUT_MS, CLI_UI_MODE, PROCESS_NAME } from '../constant/app';
+import { cleanupStaleNativeCacheForCurrent } from '../native/native-assets';
+import { nativeAssetSmokeRequested } from '../native/smoke-gate';
+import { startupTrace } from '../utils/startup-trace';
+import { createProgram } from './commands';
 import { runExecServerCommand } from './exec-server';
 import { finalizeHeadlessRun } from './headless-exit';
 import type { CLIOptions } from './options';
@@ -30,10 +33,6 @@ import { OptionConflictError, validateOptions } from './options';
 import { maybeRelaunchWithStagedNativeUpdate } from './update/native-swap';
 import { detectNativeInstall } from './update/source';
 import { getVersion } from './version';
-import { CLI_SHUTDOWN_TIMEOUT_MS, CLI_UI_MODE, PROCESS_NAME } from '../constant/app';
-import { cleanupStaleNativeCacheForCurrent } from '../native/native-assets';
-import { nativeAssetSmokeRequested } from '../native/smoke-gate';
-import { startupTrace } from '../utils/startup-trace';
 
 // Entry-layer modules stay free of the engine, the TUI, the SDK root index,
 // and the zod schema stack: command implementations load on dispatch via
@@ -73,20 +72,9 @@ export async function handleMainCommand(
   }
 
   startupTrace('preflight:begin');
-  const configuredChannel =
-    validated.uiMode === 'print'
-      ? undefined
-      : await import('./update/config-channel')
-          .then(({ loadConfiguredUpdateChannel }) => loadConfiguredUpdateChannel(version))
-          .catch(() => null);
-  const updateOptions = validated.uiMode === 'print'
-    ? { track, isTTY: false }
-    : { track, configuredChannel: configuredChannel ?? undefined };
-  const shouldCheckUpdates = validated.uiMode !== 'print' && configuredChannel !== null;
+  const updateOptions = validated.uiMode === 'print' ? { track, isTTY: false } : { track };
   const { runForcedUpgradePreflight } = await import('./update/forced');
-  const forcedResult = shouldCheckUpdates
-    ? await runForcedUpgradePreflight(version, updateOptions)
-    : 'continue';
+  const forcedResult = await runForcedUpgradePreflight(version, updateOptions);
   if (forcedResult === 'interrupt') {
     process.exit(130);
   }
@@ -95,15 +83,14 @@ export async function handleMainCommand(
   }
   const { runUpdatePreflight } = await import('./update/preflight');
   const preflightResult =
-    forcedResult === 'skip-passive' || !shouldCheckUpdates
-      ? 'continue'
-      : await runUpdatePreflight(version, updateOptions);
+    forcedResult === 'skip-passive' ? 'continue' : await runUpdatePreflight(version, updateOptions);
   startupTrace('preflight:end');
   if (preflightResult === 'exit') {
     process.exit(0);
   }
 
   if (validated.uiMode === 'print') {
+    scheduleNativeCacheCleanup();
     const { runPrompt } = await import('./run-prompt');
     await runPrompt(validated.options, version);
     return { headlessCompleted: true };
@@ -111,6 +98,7 @@ export async function handleMainCommand(
 
   startupTrace('runShell:begin');
   const { runShell } = await import('./run-shell');
+  scheduleNativeCacheCleanup();
   await runShell(validated.options, version, {
     startupWarnings,
     ...(programResumeToken === undefined ? {} : { programResumeToken }),
@@ -142,11 +130,7 @@ async function handleMigrateCommand(
 
 export async function handleUpgradeCommand(version: string, yes: boolean): Promise<void> {
   const [{ createTelemetryHarness }, { initializeCliTelemetry }, { handleUpgrade }] =
-    await Promise.all([
-      import('./harness'),
-      import('./telemetry'),
-      import('./sub/upgrade'),
-    ]);
+    await Promise.all([import('./harness'), import('./telemetry'), import('./sub/upgrade')]);
   const { harness, telemetryBootstrap } = createTelemetryHarness({ version });
   let exitCode = 1;
   try {
@@ -159,7 +143,7 @@ export async function handleUpgradeCommand(version: string, yes: boolean): Promi
       version,
       uiMode: CLI_UI_MODE,
     });
-    exitCode = await handleUpgrade(version, { track, logger: log, yes, configuredChannel: config.updateChannel });
+    exitCode = await handleUpgrade(version, { track, logger: log, yes });
   } finally {
     await shutdownTelemetry({ timeoutMs: CLI_SHUTDOWN_TIMEOUT_MS }).catch(() => {});
     await harness.close().catch(() => {});
@@ -180,7 +164,7 @@ const MIGRATE_CLI_OPTIONS: CLIOptions = {
   skillsDirs: [],
   agent: undefined,
   agentFiles: [],
-    environment: undefined,
+  environment: undefined,
 };
 
 export function main(): void {
@@ -216,7 +200,13 @@ export function main(): void {
     });
 }
 
+let nativeCacheCleanupScheduled = false;
+
 function scheduleNativeCacheCleanup(): void {
+  if (nativeCacheCleanupScheduled) return;
+  nativeCacheCleanupScheduled = true;
+
+  // Start the background cleanup of stale native cache. Fire-and-forget; must not block startup or throw.
   queueMicrotask(() => {
     try {
       cleanupStaleNativeCacheForCurrent();
@@ -227,7 +217,6 @@ function scheduleNativeCacheCleanup(): void {
 }
 
 async function bootstrap(): Promise<void> {
-  scheduleNativeCacheCleanup();
   const programResumeToken = takeProgramResumeToken(process.env);
   // Configure the host-side diagnostic logger first: every symbol below this
   // point (proxy install, worker setup, CLI dispatch) logs through `log`, and
@@ -248,6 +237,7 @@ async function bootstrap(): Promise<void> {
   // The smoke module pulls the native search/index stack; only pay for it
   // when the smoke gate (the single owner of the trigger) says it will run.
   if (nativeAssetSmokeRequested()) {
+    scheduleNativeCacheCleanup();
     const { runNativeAssetSmokeIfRequested } = await import('../native/smoke');
     if (runNativeAssetSmokeIfRequested()) return;
   }

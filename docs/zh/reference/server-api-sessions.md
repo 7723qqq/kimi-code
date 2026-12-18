@@ -1,6 +1,6 @@
 # 会话接口
 
-本页列出创建、读取和修改会话的 REST 接口，以及会话动作、消息与转录、提示词和交互接口。WebSocket 一侧见[会话与对话](./server-api-conversation.md)；鉴权、响应信封、错误码和分页等通用约定见[服务 API](./server-api.md)。
+本页列出创建、读取和修改会话的 REST 接口，以及会话动作、转录、提示词和交互接口。WebSocket 一侧见[会话与对话](./server-api-conversation.md)；鉴权、响应信封、错误码和分页等通用约定见[服务 API](./server-api.md)。
 
 ## 会话
 
@@ -11,14 +11,9 @@
 | `POST /api/v1/sessions` | 创建会话（需 `workspace_id` 或 `metadata.cwd`） |
 | `GET /api/v1/sessions` | 列出会话，游标分页，支持 `busy` / `archived_only` 等过滤 |
 | `GET /api/v1/sessions/{session_id}` | 读取单个会话 |
-| `GET /api/v1/sessions/{session_id}/profile` | 读取会话档案 |
 | `POST /api/v1/sessions/{session_id}/profile` | 更新标题、元数据、Agent 配置 |
 | `POST /api/v1/sessions/{session_id}/title/generate` | 通过托管的 `chat_title` 工具生成标题 |
-| `POST /api/v1/sessions/{session_id}:{action}` | 会话动作：`fork` / `compact` / `undo` / `abort` / `btw` / `move` / `archive` / `restore` |
-| `GET /api/v1/sessions/{session_id}/children` | 列出子会话 |
-| `POST /api/v1/sessions/{session_id}/children` | 创建子会话（fork 并打标） |
-| `GET /api/v1/sessions/{session_id}/goal` | 当前目标快照（无则 `null`） |
-| `PATCH /api/v1/sessions/{session_id}/goal` | 就地修改当前目标的 objective |
+| `POST /api/v1/sessions/{session_id}:{action}` | 会话动作：`fork` / `compact` / `undo` / `cancel` / `btw` / `move` / `archive` / `restore` |
 | `GET /api/v1/sessions/{session_id}/warnings` | 会话级告警 |
 | `GET /api/v1/sessions/{session_id}/tower` | Tower 状态摘要（需要开启 Tower 实验功能） |
 | `GET /api/v1/sessions/{session_id}/runtime` | 读取 main agent 的运行时绑定 |
@@ -101,18 +96,6 @@
 成功时，`data` 为 [session 对象](#session-对象)。
 
 - `40401`：会话不存在，或其工作区已无法解析
-
-### `GET /api/v1/sessions/{session_id}/profile`
-
-读取会话档案——与 `GET /api/v1/sessions/{session_id}` 相同的线上载荷。
-
-| 参数 | 位置 | 类型 | 说明 |
-| --- | --- | --- | --- |
-| `session_id` | path | string | **必填。** 会话 id |
-
-成功时，`data` 为 [session 对象](#session-对象)。
-
-- `40401`：会话不存在
 
 ### `POST /api/v1/sessions/{session_id}/profile`
 
@@ -207,11 +190,22 @@ schema 还接受顶层 `permission_rules` 数组，但更新路由当前不会�
 - `40901`：有轮次正在进行或压缩正在运行——等其结束后重试
 - `40911`：指定轮次不可撤销，例如没有用户输入锚点
 
-### `POST /api/v1/sessions/{session_id}:abort`
+### `POST /api/v1/sessions/{session_id}:cancel`
 
-取消 main agent 正在运行的轮次——等同于用户在 TUI 中中止轮次的程序化版本。
+取消正在运行的轮次——等同于用户在 TUI 中中止轮次的程序化版本。传入 `include_background: true` 时，还会停止所选 Agent（省略 `agent_id` 时为所有 Agent）的分离后台任务。
 
-成功时，`data` 为 `{ aborted: true }`。
+请求体可省略或为空。冷会话不会被恢复：服务端会用持久化的元数据校验指定的 `agent_id`，对未知 Agent 或空闲会话返回 `{ cancelled: false }`。
+
+| 参数 | 位置 | 类型 | 说明 |
+| --- | --- | --- | --- |
+| `session_id` | path | string | **必填。** 会话 id |
+| `agent_id` | body | string | 要取消的 Agent；默认 main agent |
+| `include_background` | body | boolean | 同时停止分离的后台任务 |
+
+成功时，`data` 为 `{ cancelled }`：停止运行中的轮次或分离后台任务时为 `true`，会话已空闲时为 `false`。重复调用是幂等的。
+
+- `40401`：会话不存在
+- `40421`：指定的 `agent_id` 不存在
 
 ### `POST /api/v1/sessions/{session_id}:btw`
 
@@ -260,65 +254,6 @@ schema 还接受顶层 `permission_rules` 数组，但更新路由当前不会�
 成功时，`data` 为 `{ taken_over: true }`。
 
 - `40401`：会话不存在
-
-### `GET /api/v1/sessions/{session_id}/children`
-
-列出会话的子会话——即通过 `POST /api/v1/sessions/{session_id}/children` 创建的会话。游标分页遵循 [分页](./server-api.md#分页)。
-
-| 参数 | 位置 | 类型 | 说明 |
-| --- | --- | --- | --- |
-| `session_id` | path | string | **必填。** 会话 id |
-| `before_id` | query | string | 只保留早于该 id 的子会话；与 `after_id` 互斥 |
-| `after_id` | query | string | 只保留晚于该 id 的子会话；与 `before_id` 互斥 |
-| `page_size` | query | integer | 1–100。默认 `100` |
-| `busy` | query | boolean | 只保留忙碌（或只保留空闲）的子会话 |
-
-成功时，`data` 为 `{ items, has_more }`，其中每个元素为 [session 对象](#session-对象)。
-
-- `40401`：会话不存在
-
-### `POST /api/v1/sessions/{session_id}/children`
-
-创建子会话：fork 当前会话并记录为其子会话，因此会出现在 `GET /api/v1/sessions/{session_id}/children` 下。运行中的源会话采用与 `:fork` 相同的已完成轮次边界，以及仅含 prompt 的 `cancelled` 当前轮次；创建子会话不接受历史 `turn_index` 参数。
-
-| 参数 | 位置 | 类型 | 说明 |
-| --- | --- | --- | --- |
-| `session_id` | path | string | **必填。** 会话 id |
-| `title` | body | string | 子会话的标题（至少 1 个字符）。默认 `Child: <source title>` |
-| `metadata` | body | object | 子会话的自定义元数据 |
-
-成功时，`data` 为新会话的 [session 对象](#session-对象)，并且服务端广播 `event.session.created`。
-
-- `40901`：另一项会话历史操作正在进行
-
-### `GET /api/v1/sessions/{session_id}/goal`
-
-读取会话当前的目标快照；没有活跃目标时为 `null`。注意，与本 API 的大多数载荷不同，该载荷使用 camelCase 键。
-
-| 参数 | 位置 | 类型 | 说明 |
-| --- | --- | --- | --- |
-| `session_id` | path | string | **必填。** 会话 id |
-
-成功时，`data` 为 `null` 或 `{ goalId, objective, completionCriterion?, status, turnsUsed, tokensUsed, wallClockMs, budget, terminalReason? }`，其中 `status` 为 `active` / `paused` / `blocked` / `complete`，`budget` 报告 token、轮次与 wall-clock 三项预算，以及各自的剩余量与每项预算的 reached 标志（未设置对应预算时各项为 null）。
-
-- `40401`：会话不存在
-
-### `PATCH /api/v1/sessions/{session_id}/goal`
-
-替换当前目标的 objective，`goalId`、状态、进度和预算均保持不变。适用于 active、paused、blocked 状态的目标。正在运行的 turn 不会被打断，agent 在下一个 turn 收到新的 objective。已连接的客户端通过 `goal.updated` 事件获知变化。
-
-| 参数 | 位置 | 类型 | 说明 |
-| --- | --- | --- | --- |
-| `session_id` | path | string | **必填。** 会话 id |
-| `objective` | body | string | **必填。** 新的 objective，首尾空白会被去除 |
-
-成功时 `data` 是更新后的目标快照，形状与 `GET /api/v1/sessions/{session_id}/goal` 相同（camelCase）。
-
-- `40401`: 会话不存在
-- `40914`: 当前没有目标
-- `40915`: 目标已完成
-- `40917`: objective 为空
-- `40918`: objective 超过 4000 字符
 
 ### `GET /api/v1/sessions/{session_id}/warnings`
 
@@ -394,51 +329,18 @@ schema 还接受顶层 `permission_rules` 数组，但更新路由当前不会�
 | `GET /api/v1/sessions/{session_id}/file-history/content` | 某文件在轮次文件历史检查点处捕获的内容 |
 | `POST /api/v1/sessions/{session_id}/rating` | 对最近完成的转录轮次评分，或返回已展示的评分及其最终答案 |
 
-`POST /api/v1/client_configs` 不属于会话级：它按名称获取云端控制的客户端配置（例如 `model_switch_confirm`），未注册的名称返回 `{ name, config: null }`。
+`GET /api/v1/client-configs/{name}` 不属于会话级：它按名称获取云端控制的客户端配置（例如 `model_switch_confirm`），未注册的名称返回 `{ name, config: null }`。
 
-## 消息与转录
+## 转录
 
-`messages` 端点分页返回 main agent 的扁平化消息历史，`transcript` 端点则提供按 Agent 组织的结构化转录——轮次、交互、附件——即 WebSocket [转录协议](./server-api-conversation.md#转录协议) 实时流式推送的内容。历史分页与补漏用这些端点，实时尾部用 WebSocket 订阅。
+`transcript` 端点提供按 Agent 组织的结构化转录——轮次、交互、附件——即 WebSocket [转录协议](./server-api-conversation.md#转录协议) 实时流式推送的内容。历史分页与补漏用这些端点，实时尾部用 WebSocket 订阅。
 
 | 方法与路径 | 说明 |
 | --- | --- |
-| `GET /api/v1/sessions/{session_id}/messages` | 消息分页（`before_id` / `after_id` / `role`） |
-| `GET /api/v1/sessions/{session_id}/messages/{message_id}` | 读取单条消息 |
 | `GET /api/v1/sessions/{session_id}/transcript` | 按轮次分页的转录（需 `agent_id`）；全局状态不分页随响应返回 |
 | `GET /api/v1/sessions/{session_id}/transcript/ops` | op 批次补漏（`since_seq`）；`complete: false` 表示需要全量刷新 |
 | `GET /api/v1/sessions/{session_id}/transcript/user-messages` | 各轮次起始的用户输入，不分页 |
 | `GET /api/v1/sessions/{session_id}/transcript/plan` | ExitPlanMode 计划内容、路径与审阅结果 |
-
-### `GET /api/v1/sessions/{session_id}/messages`
-
-分页返回 main agent 的消息历史——扁平化的上下文转录——最新在前。游标分页遵循 [分页](./server-api.md#分页)；读取历史会在会话为冷态时将其恢复。
-
-| 参数 | 位置 | 类型 | 说明 |
-| --- | --- | --- | --- |
-| `session_id` | path | string | **必填。** 会话 id |
-| `before_id` | query | string | 只保留早于该消息 id 的消息；与 `after_id` 互斥 |
-| `after_id` | query | string | 只保留晚于该消息 id 的消息；与 `before_id` 互斥 |
-| `page_size` | query | integer | 1–100。默认 `50` |
-| `role` | query | string | 只保留单一角色：`user` / `assistant` / `tool` / `system`。过滤在分页切片之后应用，因此过滤后的一页可能少于 `page_size` 条而 `has_more` 仍为 `true`——持续翻页直到 `has_more` 为 `false` |
-
-成功时，`data` 为 `{ items, has_more }`，其中每个元素是消息对象 `{ id, session_id, role, content, created_at, prompt_id?, parent_message_id?, metadata? }`；`content` 是按 [提示词](#提示词) 中说明的线上格式组成的内容块数组（`text`、`tool_use`、`tool_result`、`image`、`video`、`file`、`thinking`）。
-
-- `40001`：校验失败——例如 `before_id` 与 `after_id` 同用
-- `40401`：会话不存在
-
-### `GET /api/v1/sessions/{session_id}/messages/{message_id}`
-
-按 id 从同一历史中读取单条消息。
-
-| 参数 | 位置 | 类型 | 说明 |
-| --- | --- | --- | --- |
-| `session_id` | path | string | **必填。** 会话 id |
-| `message_id` | path | string | **必填。** 消息 id |
-
-成功时，`data` 为上文 `GET /api/v1/sessions/{session_id}/messages` 中说明的元素形态的消息对象。
-
-- `40401`：会话不存在
-- `40403`：该会话中不存在此 id 的消息
 
 ### `GET /api/v1/sessions/{session_id}/transcript`
 
@@ -513,7 +415,6 @@ schema 还接受顶层 `permission_rules` 数组，但更新路由当前不会�
 | `POST /api/v1/sessions/{session_id}/steer` | 直接把消息内容插入进行中的轮次 |
 | `POST /api/v1/sessions/{session_id}/prompts:steer` | 把排队的提示词插入进行中的轮次 |
 | `POST /api/v1/sessions/{session_id}/prompts/{prompt_id}:abort` | 中止运行中的提示词 |
-| `POST /api/v1/sessions/{session_id}/prompts/{prompt_id}:steer` | 插入单条排队的提示词 |
 
 ### `GET /api/v1/sessions/{session_id}/prompts`
 
@@ -589,7 +490,7 @@ schema 还接受共享消息格式中的 `tool_use`、`tool_result` 和 `thinkin
 
 ### `POST /api/v1/sessions/{session_id}/prompts/{prompt_id}:abort`
 
-中止运行中的提示词。本端点与下面的 `:steer` 通过同一条路由 `POST /api/v1/sessions/{session_id}/prompts/{tail}` 分发：尾部解析为 `{prompt_id}:{action}`，动作缺失或未知时返回 `40001`（`unsupported action: ...`）。
+中止运行中的提示词。本端点通过路由 `POST /api/v1/sessions/{session_id}/prompts/{tail}` 分发：尾部解析为 `{prompt_id}:{action}`，动作缺失或未知时返回 `40001`（`unsupported action: ...`）。
 
 | 参数 | 位置 | 类型 | 说明 |
 | --- | --- | --- | --- |
@@ -601,20 +502,6 @@ schema 还接受共享消息格式中的 `tool_use`、`tool_result` 和 `thinkin
 - `40401`：会话不存在
 - `40402`：不存在该 id 的提示词
 - `40903`：提示词已完成；`data` 携带 `{ aborted: false }`
-
-### `POST /api/v1/sessions/{session_id}/prompts/{prompt_id}:steer`
-
-把单条排队的提示词插入进行中的轮次——是 `POST /api/v1/sessions/{session_id}/prompts:steer` 的单提示词形式。
-
-| 参数 | 位置 | 类型 | 说明 |
-| --- | --- | --- | --- |
-| `session_id` | path | string | **必填。** 会话 id |
-| `prompt_id` | path | string | **必填。** 排队中的提示词 id |
-
-成功时，`data` 为 `{ steered: true, prompt_ids: [prompt_id] }`。
-
-- `40401`：会话不存在
-- `40402`：没有该 id 的排队提示词
 
 ## 审批与提问
 

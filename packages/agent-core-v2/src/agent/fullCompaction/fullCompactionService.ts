@@ -6,7 +6,7 @@ import { ILogService } from '#/_base/log/log';
 import { isAbortError } from '#/_base/utils/abort';
 import type { KimiErrorPayload } from '#/_base/errors/serialize';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
-import { isRealUserInput } from '#/agent/contextMemory/compactionHandoff';
+import { compactionProtectedTailStart, isRealUserInput } from '#/agent/contextMemory/compactionHandoff';
 import { closeTrailingOpenToolExchange } from '#/agent/contextMemory/openToolExchange';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { IAgentLoopService, type LoopErrorContext } from '#/agent/loop/loop';
@@ -291,6 +291,16 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
       tools: this.defaultTools().filter((tool) => tool.deferred !== true),
       messages: messages.map(toLlmMessage),
     });
+  }
+
+  private postCompactionOverheadTokens(): number {
+    const preview = this.loopService.previewRequestContent();
+    const previewOverhead = this.tokenCounting.requestSize({
+      systemPrompt: preview.systemPrompt,
+      tools: preview.tools.filter((tool) => tool.deferred !== true),
+      messages: [],
+    });
+    return Math.max(this.requestTokens([]), previewOverhead);
   }
 
   private defaultTools(): readonly Tool[] {
@@ -714,6 +724,12 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
       const attempt = generation.attempt;
       droppedCount = generation.droppedCount;
 
+      const protectedTailStart = compactionProtectedTailStart(
+        this.context.get(),
+        originalHistory.length,
+      );
+      const budget = this.strategy.postCompactionMessageBudget(this.postCompactionOverheadTokens());
+      const postCompactionBudget = Number.isFinite(budget) ? budget : undefined;
       const apply = await applyCompactionRound(
         applyDeps,
         {
@@ -728,6 +744,9 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
           requestOverheadTokens: this.requestTokens([]),
           inFlightTurn: this.inFlightTurnOf(this.context.get()),
           maxSummaryTokens: resolveCompactionSummaryBudget(this.getEffectiveMaxContextTokens()),
+          postCompactionBudget,
+          protectedTailStart,
+          retentionStrategy: this.strategy.retentionStrategy,
         },
         signal,
         () => {

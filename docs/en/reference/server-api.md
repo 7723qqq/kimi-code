@@ -10,7 +10,7 @@ onMounted(() => redirectLegacyServerApiAnchor('en'))
 The local server started by `kimi web` exposes two programmatic surfaces: a REST API (`/api/v1`, plus `/api/v1/sessions` and `/api/v1/mcp`) and a WebSocket event stream (`/api/v1/ws`). This page covers the conventions shared by all endpoints and walks through the minimal flow. For how to start the server and its command-line options, see the [kimi command](./kimi-command.md#kimi-web) reference; for an end-to-end walkthrough, see [Drive a session over the API](#drive-a-session-over-the-api) below. The endpoint groups are documented on separate pages:
 
 - [Sessions and conversations](./server-api-conversation.md): the WebSocket protocol, and how a client connects, subscribes, receives conversation events, and recovers after a disconnect.
-- [Session endpoints](./server-api-sessions.md): creating, listing, and modifying sessions, session actions (fork, compaction, undo, and more), messages and transcripts, prompts, and interactions.
+- [Session endpoints](./server-api-sessions.md): creating, listing, and modifying sessions, session actions (fork, compaction, undo, and more), transcripts, prompts, and interactions.
 - [Service and configuration endpoints](./server-api-service.md): server information, login and usage, Remote Control, configuration, models and providers, skills and MCP, capabilities and plugins, workspaces, file uploads, GUI storage, global search, and MCP management.
 - [File endpoints](./server-api-files.md): reading and writing files in the session directory, the workspace, and the local machine, and the HTTP behavior of download and streaming endpoints.
 
@@ -147,11 +147,11 @@ curl -s -X POST http://127.0.0.1:58627/api/v1/sessions/<session_id>/prompts \
 
 The subscriber sees, in order: `turn.started` (turn begins) → `assistant.delta` (streaming text increments) → `tool.call.started` / `tool.result` when tool calls happen → `turn.ended` (turn finishes).
 
-5. Read history back over REST at any time:
+5. Read turns back over REST at any time:
 
 ```sh
 curl -s -H "Authorization: Bearer $TOKEN" \
-  "http://127.0.0.1:58627/api/v1/sessions/<session_id>/messages?page_size=20"
+  "http://127.0.0.1:58627/api/v1/sessions/<session_id>/agents/main/turns?page_size=20"
 ```
 
 ## Event streams

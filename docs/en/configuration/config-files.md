@@ -105,7 +105,6 @@ Fields in the config file fall into two categories: **top-level scalars** that d
 | `telemetry` | `boolean` | `true` | Whether anonymous telemetry is enabled; disabled only when explicitly set to `false` |
 | `auto_session_title` | `boolean` | `true` | Whether clients may automatically generate session titles; disabled only when explicitly set to `false` |
 | `disable_feedback_survey` | `boolean` | `false` | Turn off the occasional session rating prompt in the CLI and the desktop app |
-| `update_channel` | `"latest" \| "canary" \| "stable"` | — | Update channel; `stable` receives verified releases on a slower cadence and never downgrades automatically when the installed version is newer |
 | [`providers`](#providers) | `table` | `{}` | API provider table |
 | [`models`](#models) | `table` | — | Model alias table |
 | [`secondary_model`](#secondary-model) | `table` | — | Subagent model pool and default binding |
@@ -560,7 +559,7 @@ Both values must be positive integers. A call's `max_chars` overrides the defaul
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `max_edge_px` | `integer` | `2000` | Longest-edge ceiling in pixels; larger images scale down proportionally. Raising it preserves more detail at the cost of larger request bodies |
-| `read_byte_budget` | `integer` | `512000` (500 KB) | Per-image byte budget for images the model reads for itself (`Read` default media reads) when they are sent to the model inline; larger images are compressed before sending. Images uploaded to the model as files (for example with Kimi models) do not count toward the request body, so they are exempt and bounded only by `max_edge_px`; `region` and `full_resolution` read-backs are exempt too |
+| `read_byte_budget` | `integer` | `262144` (256 KB) | Per-image byte budget for images the model reads for itself (`Read` default media reads); `region` and `full_resolution` read-backs are exempt |
 
 `max_edge_px` can be overridden by the `KIMI_IMAGE_MAX_EDGE_PX` environment variable and `read_byte_budget` by `KIMI_IMAGE_READ_BYTE_BUDGET`; both take higher priority than `config.toml`.
 
@@ -595,7 +594,7 @@ extensionToLanguage = { ts = "typescript", tsx = "typescriptreact" }
 
 ## `database`
 
-`database` controls the embedded storage engine behind session indexing. Session indexing uses a single SQLite backend built on Node.js `node:sqlite` (stored at `database/session-index-v5.sqlite`) and is on by default. If the index is unavailable, Kimi Code automatically falls back to reading session files directly.
+`database` controls the embedded storage engine behind session indexing. Session indexing uses a single SQLite backend built on Node.js `node:sqlite` (stored at `database/session-index-v4.sqlite`) and is on by default. If the index is unavailable, Kimi Code automatically falls back to reading session files directly.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |

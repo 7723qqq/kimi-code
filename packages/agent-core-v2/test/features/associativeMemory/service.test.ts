@@ -1,13 +1,13 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { promises as fsp } from 'node:fs';
 import os from 'node:os';
 import { join } from 'node:path';
 
+import { resetRendered } from '#/agent/injection/renderedLines';
 import { ASSOCIATIVE_MEMORY_PARAMS } from '#/features/associativeMemory/params';
 import { collectSchemaLinks } from '#/features/associativeMemory/schema';
 import { AssociativeMemoryService } from '#/features/associativeMemory/service';
-import type { AssociativeMemoryStore } from '#/features/associativeMemory/store';
-import { resetRendered } from '#/agent/injection/renderedLines';
+import { AssociativeMemoryStore } from '#/features/associativeMemory/store';
 
 import { stubBootstrap } from '../../app/bootstrap/stubs';
 
@@ -20,12 +20,14 @@ interface Harness {
 
 describe('AssociativeMemoryService', () => {
   let homeDir: string;
+  const createdServices: AssociativeMemoryService[] = [];
 
   beforeEach(async () => {
     homeDir = await fsp.mkdtemp(join(os.tmpdir(), 'associative-memory-service-'));
   });
 
   afterEach(async () => {
+    for (const service of createdServices.splice(0)) service.dispose();
     await fsp.rm(homeDir, { recursive: true, force: true });
   });
 
@@ -63,12 +65,13 @@ describe('AssociativeMemoryService', () => {
             get: async () => undefined,
             setReadOnly() {},
           }) as never,
-          );
+        );
       }
       protected override now(): number {
         return now;
       }
     })();
+    createdServices.push(service);
     return {
       service,
       registered,
@@ -323,9 +326,9 @@ describe('AssociativeMemoryService', () => {
     await h.service.forget(id);
 
     const after = await h.service.stats();
-    const touched = (
-      await h.service.list({ kind: 'atom', limit: 20, scope: 'all' })
-    ).atoms.filter((atom) => atom.id === id);
+    const touched = (await h.service.list({ kind: 'atom', limit: 20, scope: 'all' })).atoms.filter(
+      (atom) => atom.id === id,
+    );
     expect(touched).toEqual([]);
     expect(after.atoms).toBe(before.atoms - 1);
     expect(after.edges).toBe(0);
@@ -387,9 +390,29 @@ describe('AssociativeMemoryService', () => {
     expect(await h.service.replay(5)).toEqual({ replayed: 0 });
   });
 
+  it('closes the shared store when the last service holding it is disposed', async () => {
+    const closeSync = spyOn(AssociativeMemoryStore.prototype, 'closeSync');
+    try {
+      const first = build();
+      const second = build();
+      await first.service.writeNote('shared store lifecycle');
+      await second.service.writeNote('another shared note');
+      expect((await second.service.stats('project')).notes).toBeGreaterThan(0);
+      first.service.dispose();
+      expect(closeSync).not.toHaveBeenCalled();
+      expect((await second.service.stats('project')).notes).toBeGreaterThan(0);
+      second.service.dispose();
+      expect(closeSync).toHaveBeenCalledTimes(1);
+    } finally {
+      closeSync.mockRestore();
+    }
+  });
+
   it('refreshes a flagged memory without un-suppressing it', async () => {
     const h = build();
-    const written = await h.service.writeNote('the cache layer sets a thirty second ttl on entries');
+    const written = await h.service.writeNote(
+      'the cache layer sets a thirty second ttl on entries',
+    );
     const id = written.atomIds[0]!;
     const scopeKey = await (
       h.service as unknown as { projectScopeKey(): Promise<string> }
@@ -507,7 +530,9 @@ describe('AssociativeMemoryService', () => {
 
   it('does not supersede on identical or unrelated reconsolidation', async () => {
     const h = build();
-    const written = await h.service.writeNote('the cache layer sets a thirty second ttl on entries');
+    const written = await h.service.writeNote(
+      'the cache layer sets a thirty second ttl on entries',
+    );
     const id = written.atomIds[0]!;
     const identical = await h.service.reconsolidate(
       id,
@@ -529,7 +554,10 @@ describe('AssociativeMemoryService', () => {
       h.service as unknown as { ensureStore(key: string): Promise<AssociativeMemoryStore> }
     ).ensureStore(scopeKey);
     const before = new Map(
-      store.listEdges().filter((e) => e.kind === 'hebbian').map((e) => [e.id, e.weight]),
+      store
+        .listEdges()
+        .filter((e) => e.kind === 'hebbian')
+        .map((e) => [e.id, e.weight]),
     );
     expect(before.size).toBeGreaterThan(0);
 
@@ -554,7 +582,9 @@ describe('AssociativeMemoryService', () => {
 
   it('weakens neglected atoms more than recently retrieved ones during maintenance', async () => {
     const h = build();
-    const written = await h.service.writeNote('the cache layer sets a thirty second ttl on entries');
+    const written = await h.service.writeNote(
+      'the cache layer sets a thirty second ttl on entries',
+    );
     const id = written.atomIds[0]!;
     const scopeKey = await (
       h.service as unknown as { projectScopeKey(): Promise<string> }
@@ -613,7 +643,10 @@ describe('AssociativeMemoryService', () => {
     });
     const links = collectSchemaLinks(result.trace, ASSOCIATIVE_MEMORY_PARAMS);
     const schemaIds = new Set(
-      store.listEdges().filter((edge) => edge.kind === 'schema').map((edge) => edge.id),
+      store
+        .listEdges()
+        .filter((edge) => edge.kind === 'schema')
+        .map((edge) => edge.id),
     );
     expect(result.trace.length).toBeGreaterThan(0);
     expect(links.length).toBeGreaterThan(0);
@@ -673,7 +706,10 @@ describe('AssociativeMemoryService', () => {
       });
     }
     const before = new Map(
-      store.listEdges().filter((edge) => edge.id.startsWith('competitor')).map((edge) => [edge.id, edge.weight]),
+      store
+        .listEdges()
+        .filter((edge) => edge.id.startsWith('competitor'))
+        .map((edge) => [edge.id, edge.weight]),
     );
     expect(before.size).toBe(30);
 

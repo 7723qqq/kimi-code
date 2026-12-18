@@ -19,11 +19,6 @@ export const TOWER_TOOL_CONTRIBUTIONS = [
   { id: ITowerExecTool, ctor: TowerExecTool, name: 'TowerExec' },
 ] as const;
 
-export const USER_CONFIGURABLE_TOWER_MODE_TOOLS = TOWER_TOOL_CONTRIBUTIONS.map((tool) => ({
-  name: tool.name,
-  source: 'builtin' as const,
-}));
-
 function isTowerHostAgent(accessor: ServicesAccessor): boolean {
   return (
     accessor.get(IAgentScopeContext).agentId === 'main' ||

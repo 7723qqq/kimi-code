@@ -745,12 +745,12 @@ describe('server-v2 session worktrees', () => {
       const refused = await post<Session>(`/sessions/${ready.id}/worktree:${action}`);
       expect(refused.code, action).toBe(ErrorCode.WORKTREE_STATE_INVALID);
     }
-    const profile = await post<Session>(`/sessions/${ready.id}/profile`, {
+    const profile = await post<{ session: Session }>(`/sessions/${ready.id}/profile`, {
       metadata: { worktree: { setup: { status: 'local' } }, note: 'kept' },
     });
-    expect(profile.data.metadata).toMatchObject({ note: 'kept' });
-    expect(profile.data.metadata).not.toHaveProperty('worktree');
-    expect(profile.data.worktree).toEqual(ready.worktree);
+    expect(profile.data.session.metadata).toMatchObject({ note: 'kept' });
+    expect(profile.data.session.metadata).not.toHaveProperty('worktree');
+    expect(profile.data.session.worktree).toEqual(ready.worktree);
   });
 
   it('lists the local branches of a workspace root and nothing for other folders', async () => {

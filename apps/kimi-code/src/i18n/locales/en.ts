@@ -229,12 +229,6 @@ export default {
     mcpToolNameCollisionAction: 'Rename the conflicting tool or disable one of the servers.',
     mcpOauthFailed: 'MCP OAuth failed',
     mcpOauthFailedAction: 'Re-authenticate with the MCP server.',
-    mcpServerConflict: 'MCP server already exists',
-    mcpServerConflictAction: 'Use a different server name or update the existing MCP configuration.',
-    mcpServerReadOnly: 'MCP server is read-only',
-    mcpServerReadOnlyAction: 'Plugin-provided or organization-managed MCP servers cannot be edited.',
-    mcpProjectUntrusted: 'Project is not trusted',
-    mcpProjectUntrustedAction: 'Trust this project before editing its MCP servers.',
     // message.*
     messageNotFound: 'Message not found',
     messageNotFoundAction: 'Check the message id.',
@@ -298,8 +292,7 @@ export default {
     worktreeAlreadyExists: 'Worktree already exists',
     worktreeAlreadyExistsAction: 'Pick another name, or open the existing worktree.',
     worktreeGitFailed: 'Git command failed',
-    worktreeGitFailedAction:
-      'Read the Git output in the error details, fix the cause, then retry.',
+    worktreeGitFailedAction: 'Read the Git output in the error details, fix the cause, then retry.',
     worktreeIncludeFailed: 'Copying .worktreeinclude files failed',
     worktreeIncludeFailedAction: 'Check .worktreeinclude and the error details, then retry.',
     worktreeCancelled: 'Worktree creation cancelled',
@@ -309,8 +302,7 @@ export default {
     worktreeHasUncommitted: 'Worktree has uncommitted changes',
     worktreeHasUncommittedAction: 'Commit the changes, or confirm discarding them.',
     worktreeHasUniqueCommits: 'Worktree has commits found nowhere else',
-    worktreeHasUniqueCommitsAction:
-      'Push or merge the commits, or confirm discarding them.',
+    worktreeHasUniqueCommitsAction: 'Push or merge the commits, or confirm discarding them.',
     worktreeInUse: 'Worktree is open in another session',
     worktreeInUseAction:
       'Close the other Kimi Code sessions working in this worktree, then try again.',
@@ -322,7 +314,8 @@ export default {
     turnNotFoundAction: 'Check the turn id or reload the session.',
     // turn.not_continuable
     turnNotContinuable: 'Turn cannot be continued',
-    turnNotContinuableAction: 'Continue only after an interrupted or failed turn that is not blocked.',
+    turnNotContinuableAction:
+      'Continue only after an interrupted or failed turn that is not blocked.',
     // fs.*
     fsPathNotFound: 'Path not found',
     fsPathNotFoundAction: 'Check the path and retry.',
@@ -475,7 +468,8 @@ export default {
     },
     superagent: {
       daemonOption: 'Run the server detached in the background and return once SuperAgent is up.',
-      portOption: 'Preferred server port (default {{port}}); a busy port is retried with the next one.',
+      portOption:
+        'Preferred server port (default {{port}}); a busy port is retried with the next one.',
       serverOption: 'Also stop the detached server if `kimi superagent start --daemon` started it.',
       linesOption: 'Number of trailing log lines to print (default {{lines}}).',
       linesInvalid: '--lines must be a positive integer, got "{{value}}"',
@@ -690,7 +684,8 @@ export default {
       acpRegion:
         'Login region used together with --login: "mainland-cn" (kimi.com) or "global" (kimi.ai).',
       loginRegion: 'Login region: "mainland-cn" (kimi.com) or "global" (kimi.ai).',
-      loginProvider: 'Login provider: "kimi" (default), "google" / "gemini", "google-ai-plan", or "antigravity".',
+      loginProvider:
+        'Login provider: "kimi" (default), "google" / "gemini", "google-ai-plan", or "antigravity".',
       sessionListCwd: 'List sessions of this working directory. Defaults to the current directory.',
       sessionListAll: 'List sessions across every workspace.',
       sessionListArchived: 'Include archived sessions.',
@@ -719,7 +714,7 @@ export default {
       switchStageMustBeManual: 'switch-channel stages must be manual',
       switchStageRequiresManual: 'channel switch staging requires manual confirmation',
       channelIgnored:
-        'warning: ignoring {{name}}={{raw}}; expected "latest" or "canary". Using {{channel}}.',
+        'warning: ignoring {{name}}={{raw}}; expected "stable" or "canary". Using {{channel}}.',
     },
     errors: {
       unknownCommand: "unknown command '{{command}}'. See '{{cliName}} --help'.",
@@ -1115,8 +1110,7 @@ export default {
       web: 'Open the current session in the Web UI and exit the terminal',
       remoteControl: 'Open the current session through Kimi Remote Control (experimental)',
       tower: 'Report tower status, toggle tower mode, or set the tower objective',
-      superagent:
-        'SuperAgent status, tickets, and runtime controls (experimental)',
+      superagent: 'SuperAgent status, tickets, and runtime controls (experimental)',
       exit: 'Exit the application',
       version: 'Show version information',
     },
@@ -1193,7 +1187,8 @@ export default {
       usage:
         'Usage: /superagent [status|start|stop <ticket-id>|pause|resume|panel|policy [reset]|sources|spaces|tickets|ticket <ticket-id>|poll <source-id>|mode on|off|status]',
       modeUsage: 'Usage: /superagent mode on|off|status',
-      modeOn: 'SuperAgent coordination mode: on. The main agent only coordinates; workers run the tickets.',
+      modeOn:
+        'SuperAgent coordination mode: on. The main agent only coordinates; workers run the tickets.',
       modeOff: 'SuperAgent coordination mode: off. The main agent has its normal tools back.',
       modeFailed: 'SuperAgent coordination mode did not take effect: {{reason}}',
       ticketsTitle: 'SuperAgent tickets',
@@ -1227,7 +1222,8 @@ export default {
       sourceDisabled: 'disabled',
       sourceLine: '{{id}} ({{kind}}) — {{state}} · failures {{failures}}{{error}}',
       sourcePolled: 'Source {{id}} polled.',
-      sourcePollSummary: 'Source {{id}}: {{outcome}} · {{triggers}} trigger(s) · {{issues}} issue(s)',
+      sourcePollSummary:
+        'Source {{id}}: {{outcome}} · {{triggers}} trigger(s) · {{issues}} issue(s)',
       policyTitle: 'SuperAgent policy',
       policyBody:
         'Version: {{version}}\nAccept mode: {{mode}}\nRules: {{enabled}} enabled / {{total}}\nSources: {{sources}}',
@@ -1790,7 +1786,8 @@ export default {
         mermaid: 'Mermaid diagrams',
         mermaidDesc: 'Draw mermaid code blocks as diagrams, or keep them as source.',
         toolResults: 'Tool result Markdown',
-        toolResultsDesc: 'Render compaction summaries and Markdown file bodies as Markdown, or plain text.',
+        toolResultsDesc:
+          'Render compaction summaries and Markdown file bodies as Markdown, or plain text.',
         language: 'Language',
         languageDesc: 'Change the interface language (restart required).',
         editor: 'Editor',
@@ -1970,16 +1967,6 @@ export default {
             description:
               'Inject distilled git history into the system prompt and file tool results: recent commits, co-change partners, and per-directory memory for the workspace.',
           },
-          goal_subagent_verifier: {
-            title: 'Independent goal verifier',
-            description:
-              'Verify goal completion through a dedicated goal-verifier subagent instead of the active agent.',
-          },
-          openai_responses_beta: {
-            title: 'OpenAI Responses beta',
-            description:
-              'Use the OpenAI Responses beta endpoint when the selected provider and model support it.',
-          },
           lsp: {
             title: 'LSP tool',
             description:
@@ -2029,6 +2016,11 @@ export default {
             title: 'WaitFor tool',
             description:
               'Give the model the WaitFor tool so it can wait for background tasks inside the current turn instead of ending the turn and being re-invoked.',
+          },
+          worktree: {
+            title: 'Git worktrees',
+            description:
+              'Start sessions in new git worktrees with kimi -w, and list, enter and remove them from the /worktree panel.',
           },
         },
       },
@@ -2673,7 +2665,7 @@ export default {
       failedToLoadSessions: 'Failed to load sessions.',
       failedToLoadScopeSessions: 'Failed to load {{scope}} sessions.',
       worktreeResumeMissingWorkdirText:
-        'Working directory {{path}} no longer exists. You can still send messages, though local file and shell tools won\'t find it.',
+        "Working directory {{path}} no longer exists. You can still send messages, though local file and shell tools won't find it.",
       failedToFetchMoreSessions: 'failed to fetch more sessions for picker',
       sessionChangeReasonShuttingDown: 'shutting down',
       sessionChangeReasonSwitching: 'switching session',
@@ -3229,8 +3221,7 @@ export default {
       mainError: 'error: {{message}}',
       // feedback/codebase/packager.ts
       emptyFeedbackArchive: 'Cannot package an empty feedback archive.',
-      // native/minidb-worker.ts
-      minidbWorkerRuntimeNotConfigured: 'MiniDb worker runtime was not configured',
+      // native/smoke.ts
       nativeManifestNotAvailable: 'Native asset manifest is not available.',
       // utils/clipboard/clipboard-text.ts
       clipboardUnavailable: 'Clipboard unavailable',
@@ -3244,8 +3235,6 @@ export default {
       // utils/clipboard/clipboard-image.ts
       videoExceedsMaxSize: 'Video is {{size}} MB; maximum supported size is {{max}} MB.',
       clipboardImageReadFailed: 'Could not read the image from the clipboard: {{error}}',
-      // utils/process/fd-detect.ts
-      fdDownloadEmptyResponse: 'Failed to download fd: empty response body',
       // main.ts
       bunRuntimeRequired:
         '@moonshot-ai/kimi-code requires Bun >= 1.4.5. Install Bun: https://bun.sh',
@@ -3611,7 +3600,8 @@ export default {
         specVerifyPassed: 'Spec verification passed',
         specApprovedTitle: 'Spec approved',
         specApprovedAutoTitle: 'Spec approved without user review',
-        specApprovedHint: 'The spec-goal run continues automatically until independent verification passes.',
+        specApprovedHint:
+          'The spec-goal run continues automatically until independent verification passes.',
         preflightBlockingCount_one: '{{count}} blocking finding',
         preflightBlockingCount_other: '{{count}} blocking findings',
         preflightRequiredFix: 'Required fix: {{fix}}',
@@ -4164,7 +4154,8 @@ export default {
       registryAdvisorOn: 'Enable advisor mode with the saved model',
       registryAdvisorOff: 'Turn advisor mode off',
       registryAdvisorStatus: 'Show current advisor status',
-      registryDesktop: 'Open the current session in Kimi Code desktop (use `install` to open download page)',
+      registryDesktop:
+        'Open the current session in Kimi Code desktop (use `install` to open download page)',
       desktopOpenedInBrowser: '{{url}} — opened in your browser',
       desktopLaunchFailed:
         'Could not open Kimi Code desktop (session {{sessionId}}). Download or install it from {{installUrl}}.',
@@ -4415,4 +4406,3 @@ export default {
     },
   },
 } as const;
-

@@ -1,7 +1,7 @@
 import { createWriteStream } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
-import { homedir, platform as osPlatform, tmpdir } from 'node:os';
-import { delimiter as pathDelimiter } from 'node:path';
+import { homedir, platform as hostPlatform, tmpdir } from 'node:os';
+import { delimiter } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
@@ -13,7 +13,7 @@ import {
 import { dirname, join } from 'pathe';
 
 import { abortable } from '#/_base/utils/abort';
-import { Error2 } from '#/_base/errors/errors';
+import { ErrorCodes, Error2 } from '#/errors';
 import { LOCAL_ENVIRONMENT_ID, type Environment } from '#/environment/environment';
 import {
   getShareBinRgPath,
@@ -21,7 +21,7 @@ import {
   isRemoteEnvironment,
   shareBinRgPath,
 } from '#/environment/shareBinRg';
-import { OsFsErrors } from '#/os/interface/hostFsErrors';
+
 import {
   extractBinaryFromTarGz,
   extractBinaryFromZip,
@@ -129,7 +129,7 @@ async function resolveRgPath(
   if (options.allowCachedFallback === true) {
     return downloadRgWithLock(probe, shareDir, options.resolveRegion);
   }
-  throw new Error2(OsFsErrors.codes.OS_FS_UNAVAILABLE, 'ripgrep (rg) is not available on PATH');
+  throw new Error2(ErrorCodes.OS_FS_UNAVAILABLE, 'ripgrep (rg) is not available on PATH');
 }
 
 async function resolveExistingRg(existing: RgResolution, shareDir: string): Promise<RgResolution> {
@@ -149,10 +149,8 @@ async function resolveExistingRg(existing: RgResolution, shareDir: string): Prom
       if (existing.source === 'system-path' && (await isSignedOhosElfFile(binPath))) {
         return { path: binPath, source: 'share-bin-cached' };
       }
-      await stageAndInstallBinary(
-        join(shareDir, 'bin'),
-        rgBinaryName(),
-        (staged) => writeFile(staged, selfSignOhosElf(bytes)),
+      await stageAndInstallBinary(join(shareDir, 'bin'), rgBinaryName(), (staged) =>
+        writeFile(staged, selfSignOhosElf(bytes)),
       );
       return { path: binPath, source: 'share-bin-cached' };
     })().finally(() => {
@@ -213,7 +211,7 @@ async function resolveRemoteRgPath(
   const system = await probe.exec(['rg', '--version']).catch(() => ({ exitCode: -1 }));
   if (system.exitCode === 0) return { path: 'rg', source: 'system-path' };
   if (options.allowCachedFallback !== true) {
-    throw new Error2(OsFsErrors.codes.OS_FS_UNAVAILABLE, 'ripgrep (rg) is not available on PATH');
+    throw new Error2(ErrorCodes.OS_FS_UNAVAILABLE, 'ripgrep (rg) is not available on PATH');
   }
   throwIfAborted(options.signal);
   const binPath = shareBinRgPath(environment);
@@ -225,7 +223,7 @@ async function resolveRemoteRgPath(
   const installed = await probe.exec([binPath, '--version']).catch(() => ({ exitCode: -1 }));
   if (installed.exitCode !== 0) {
     throw new Error2(
-      OsFsErrors.codes.OS_FS_UNAVAILABLE,
+      ErrorCodes.OS_FS_UNAVAILABLE,
       `ripgrep was installed to ${binPath} but failed to run`,
     );
   }
@@ -242,14 +240,14 @@ async function installRemoteRg(
   const host = environment.host;
   if (host === undefined) {
     throw new Error2(
-      OsFsErrors.codes.OS_FS_UNAVAILABLE,
+      ErrorCodes.OS_FS_UNAVAILABLE,
       'environment does not provide host information for the ripgrep install',
     );
   }
   const target = detectRemoteTarget(host.osKind, host.osArch);
   if (target === undefined) {
     throw new Error2(
-      OsFsErrors.codes.OS_FS_UNAVAILABLE,
+      ErrorCodes.OS_FS_UNAVAILABLE,
       `Unsupported platform/arch for ripgrep download: ${host.osKind}/${host.osArch}`,
       { details: { osKind: host.osKind, osArch: host.osArch } },
     );
@@ -257,7 +255,7 @@ async function installRemoteRg(
   const fs = environment.fs;
   if (fs === undefined) {
     throw new Error2(
-      OsFsErrors.codes.OS_FS_UNAVAILABLE,
+      ErrorCodes.OS_FS_UNAVAILABLE,
       'environment does not provide fs for the ripgrep install',
     );
   }
@@ -267,7 +265,7 @@ async function installRemoteRg(
   await markRemoteRgExecutable(probe, binPath, host.osKind);
 }
 
-export function markRemoteRgExecutable(
+export async function markRemoteRgExecutable(
   probe: RgProbe,
   binPath: string,
   osKind: string,
@@ -324,7 +322,7 @@ function getVendorRgPath(_binName: string): string | undefined {
 async function findRgOnPath(): Promise<string | undefined> {
   const pathEnv = process.env['PATH'] ?? '';
   const binName = rgBinaryName();
-  for (const dir of pathEnv.split(pathDelimiter)) {
+  for (const dir of pathEnv.split(delimiter)) {
     if (dir === '') continue;
     const candidate = join(dir, binName);
     if (await isExecutableFile(candidate)) return candidate;
@@ -336,7 +334,7 @@ async function isExecutableFile(path: string): Promise<boolean> {
   try {
     const info = await stat(path);
     if (!info.isFile()) return false;
-    return osPlatform() === 'win32' || (info.mode & 0o111) !== 0;
+    return process.platform === 'win32' || hostPlatform() === 'win32' || (info.mode & 0o111) !== 0;
   } catch {
     return false;
   }
@@ -387,7 +385,7 @@ function rgArchiveForTarget(
   const expectedSha256 = RG_ARCHIVE_SHA256[archiveName];
   if (expectedSha256 === undefined) {
     throw new Error2(
-      OsFsErrors.codes.OS_FS_UNAVAILABLE,
+      ErrorCodes.OS_FS_UNAVAILABLE,
       `No pinned SHA-256 is configured for ripgrep archive ${archiveName}`,
       { details: { archiveName } },
     );
@@ -411,7 +409,7 @@ async function fetchRgArchive(archive: RgArchive, archivePath: string): Promise<
   }
   if (!resp.ok || resp.body === null) {
     throw new Error2(
-      OsFsErrors.codes.OS_FS_UNAVAILABLE,
+      ErrorCodes.OS_FS_UNAVAILABLE,
       `Failed to download ripgrep: HTTP ${String(resp.status)} ${resp.statusText}`,
       { details: { url: archive.url, status: resp.status, statusText: resp.statusText } },
     );
@@ -431,7 +429,7 @@ async function extractRgArchive(archive: RgArchive, archivePath: string, tmp: st
   return extractRgFromTarGz(archivePath, archive.extractedBinaryPath, join(tmp, 'extract'));
 }
 
-export function extractRgFromTarGz(
+export async function extractRgFromTarGz(
   archivePath: string,
   relativeBinaryPath: string,
   extractDir: string,
@@ -446,7 +444,7 @@ async function downloadAndInstallRg(
   const target = detectTarget();
   if (target === undefined) {
     throw new Error2(
-      OsFsErrors.codes.OS_FS_UNAVAILABLE,
+      ErrorCodes.OS_FS_UNAVAILABLE,
       `Unsupported platform/arch for ripgrep download: ${process.platform}/${process.arch}`,
       { details: { platform: process.platform, arch: process.arch } },
     );
@@ -496,7 +494,7 @@ async function downloadRgBinary(
   }
 }
 
-export function verifyArchiveChecksum(
+export async function verifyArchiveChecksum(
   archivePath: string,
   archiveName: string,
   expectedSha256: string,
@@ -504,7 +502,7 @@ export function verifyArchiveChecksum(
   return verifyBinaryArchiveChecksum(archivePath, archiveName, expectedSha256, 'Ripgrep');
 }
 
-export function extractRgFromZip(archivePath: string, destination: string): Promise<void> {
+export async function extractRgFromZip(archivePath: string, destination: string): Promise<void> {
   return extractBinaryFromZip(archivePath, 'rg.exe', destination, 'Ripgrep');
 }
 

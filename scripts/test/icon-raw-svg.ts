@@ -66,7 +66,7 @@ export function createRawIconLoader(options: RawIconLoaderOptions): (specifier: 
   };
 }
 
-/** The icons directory the renderer builds against (`@moonshot-ai/app-client/icons/kimi`). */
+/** The icons directory the renderer builds against (`@moonshot-ai/app-ui/icons/kimi`). */
 export function kimiIconsDir(repoRoot: string): string {
-  return join(repoRoot, 'packages/app-client/src/icons/kimi');
+  return join(repoRoot, 'packages/app-ui/src/icons/kimi');
 }

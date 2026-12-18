@@ -7,7 +7,7 @@ import {
   buildCompactionElisionText,
   COMPACT_USER_MESSAGE_HEAD_TOKENS,
   COMPACT_USER_MESSAGE_MAX_TOKENS,
-  selectCompactionUserMessages,
+  selectLegacyCompactionUserMessages,
 } from '../../agent/compactionSelection';
 import { extractText } from '../../agent/compactionText';
 
@@ -225,7 +225,7 @@ function buildCompactionMessages(
     ];
   }
   const compactable = history.filter(isCompactableUserMessage);
-  const selection = selectCompactionUserMessages(
+  const selection = selectLegacyCompactionUserMessages(
     compactable,
     COMPACT_USER_MESSAGE_MAX_TOKENS,
     COMPACT_USER_MESSAGE_HEAD_TOKENS,

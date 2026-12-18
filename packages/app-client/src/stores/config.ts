@@ -12,10 +12,8 @@ import type {
   ServerExperimentalBeta,
   ServerExperimentalFeature,
 } from '@moonshot-ai/app-core/api';
-import { isDaemonApiError } from '@moonshot-ai/app-core/api';
 import {
   hasDesktopBridge,
-  permissionModeFromConfig,
   safeGetJson,
   safeGetString,
   safeRemove,
@@ -27,7 +25,6 @@ import { getKimiWebApi } from '../client/deps';
 import type { OperationFailureReporter } from '../contracts';
 import { clientPinia } from './pinia';
 import { modelsStore } from './models';
-import { permissionsStore } from './permissions';
 
 export interface ConfigHooks {
   pushOperationFailure: OperationFailureReporter;
@@ -203,13 +200,7 @@ export const useConfigStore = defineStore('kimi.config', () => {
   }
 
   async function updateConfig(patch: Partial<AppConfig>): Promise<boolean> {
-    const defaultWriteStamp =
-      patch.defaultPermissionMode !== undefined
-        ? permissionsStore().noteDaemonDefaultWriteInitiated(
-            patch.defaultPermissionMode as PermissionMode,
-          )
-        : 0;
-    const run = configWriteQueue.then(() => updateConfigNow(patch, defaultWriteStamp));
+    const run = configWriteQueue.then(() => updateConfigNow(patch));
     configWriteQueue = run.then(
       () => undefined,
       () => undefined,
@@ -217,10 +208,7 @@ export const useConfigStore = defineStore('kimi.config', () => {
     return run;
   }
 
-  async function updateConfigNow(
-    patch: Partial<AppConfig>,
-    defaultWriteStamp: number,
-  ): Promise<boolean> {
+  async function updateConfigNow(patch: Partial<AppConfig>): Promise<boolean> {
     const generation = ++configWriteGeneration;
     try {
       const api = getKimiWebApi();
@@ -233,28 +221,8 @@ export const useConfigStore = defineStore('kimi.config', () => {
         configHooks?.pushConfigWarnings(next.warnings ?? []);
       }
       await nextTick();
-      if (defaultWriteStamp !== 0) {
-        permissionsStore().consumeDaemonDefaultWriteStamp(defaultWriteStamp);
-      }
       return true;
     } catch (err) {
-      if (defaultWriteStamp !== 0) {
-        if (isDaemonApiError(err)) {
-          permissionsStore().clearDaemonDefaultWriteInitiated(defaultWriteStamp);
-        } else {
-          void configWriteQueue.then(async () => {
-            let delivered = (await loadConfig()) !== 'failed';
-            if (!delivered) {
-              await new Promise((resolve) => setTimeout(resolve, 2_000));
-              delivered = (await loadConfig()) !== 'failed';
-            }
-            if (!delivered) return;
-            permissionsStore().reconcileDaemonDefaultWriteStamps(
-              permissionModeFromConfig(config.value?.defaultPermissionMode),
-            );
-          });
-        }
-      }
       configHooks?.pushOperationFailure('setConfig', err);
       return false;
     }

@@ -197,7 +197,7 @@ On success, `data` is `{ ok: true }`.
 | --- | --- |
 | `GET /api/v1/config` | Read the global config (secret fields redacted) |
 | `POST /api/v1/config` | Merge-patch the config; broadcasts `event.config.changed` |
-| `POST /api/v1/client_configs` | Fetch a named client configuration controlled by the Kimi Code service |
+| `GET /api/v1/client-configs/{name}` | Fetch a named client configuration controlled by the Kimi Code service |
 
 ### `GET /api/v1/config`
 
@@ -304,13 +304,13 @@ Every key above is enumerated: an unknown top-level key is rejected with `40001`
 
 On success, `data` is the full updated config in the same shape as `GET /api/v1/config`.
 
-### `POST /api/v1/client_configs`
+### `GET /api/v1/client-configs/{name}`
 
 Fetches a named client configuration that the Kimi Code service controls remotely — for example whether changing the model asks the user to confirm. The server fetches it from the Kimi Code service of the account's region, or from `KIMI_CODE_BASE_URL` when that is set, and normalizes it to the shape that name expects.
 
 | Parameter | In | Type | Description |
 | --- | --- | --- | --- |
-| `name` | body | string | **Required.** `model_switch_confirm` is currently the only registered name |
+| `name` | path | string | **Required.** `model_switch_confirm` is currently the only registered name |
 
 On success, `data` is `{ name, config }`. `config` is `null` for any other name or when the fetch fails, so the client falls back to its built-in behavior. A fetched value never turns into `null`: fields that are missing or malformed take their off defaults, so a malformed `model_switch_confirm`, for example, comes back as `{ enable: false, rules: [] }` instead of failing.
 
@@ -919,67 +919,11 @@ On success, `data` is `{ deleted: true }`.
 
 - `40407` (HTTP 404): no file with that id
 
-## GUI store
-
-A server-backed key/value store that mirrors the browser `localStorage` interface, persisted under the server's home directory; the web UI keeps cross-client UI state here. Values are opaque strings — serialization is the caller's job.
-
-| Method and path | Description |
-| --- | --- |
-| `GET /api/v1/gui/store/length` | Number of stored keys |
-| `GET /api/v1/gui/store/getItem` | Read a value by key |
-| `POST /api/v1/gui/store/setItem` | Write a value by key |
-| `POST /api/v1/gui/store/removeItem` | Delete a value by key |
-| `POST /api/v1/gui/store/clear` | Delete all values |
-
-### `GET /api/v1/gui/store/length`
-
-Returns the number of stored keys (mirrors `localStorage.length`). No parameters.
-
-On success, `data` is `{ length }`.
-
-### `GET /api/v1/gui/store/getItem`
-
-Reads one value (mirrors `localStorage.getItem`).
-
-| Parameter | In | Type | Description |
-| --- | --- | --- | --- |
-| `key` | query | string | **Required.** Key to read, 1–256 characters |
-
-On success, `data` is `{ value }`, the stored string or `null` when the key does not exist.
-
-### `POST /api/v1/gui/store/setItem`
-
-Writes one value (mirrors `localStorage.setItem`).
-
-| Parameter | In | Type | Description |
-| --- | --- | --- | --- |
-| `key` | body | string | **Required.** Key to write, 1–256 characters |
-| `value` | body | string | **Required.** Value to store |
-
-On success, `data` is `null`.
-
-### `POST /api/v1/gui/store/removeItem`
-
-Deletes one value (mirrors `localStorage.removeItem`).
-
-| Parameter | In | Type | Description |
-| --- | --- | --- | --- |
-| `key` | body | string | **Required.** Key to delete, 1–256 characters |
-
-On success, `data` is `null`.
-
-### `POST /api/v1/gui/store/clear`
-
-Deletes every stored value (mirrors `localStorage.clear`). No parameters.
-
-On success, `data` is `null`.
-
 ## Global search and misc
 
 | Method and path | Description |
 | --- | --- |
 | `POST /api/v1/search` | Cross-session full-text search; `mode` is `terms` (default) or `literal` (exact substring); `page_token` pagination |
-| `GET /api/v1/connections` | List live WebSocket connections |
 | `GET /api/v1/sessions` | Domain-grouped session list, see below |
 | `POST /api/v1/sessions:archive` | Batch-archive sessions, see below |
 | `POST /api/v1/sessions:restore` | Batch-restore archived sessions, see below |
@@ -1006,12 +950,6 @@ Cross-session full-text search over user messages, assistant replies, and sessio
 In `terms` mode the query is tokenized (ASCII words plus CJK n-grams), deduplicated, and matched against the inverted index with at most 32 terms; `literal` mode is an exact substring search with zero false positives. On success, `data` is `{ items, has_more, page_token?, index_state, source }` where each item is `{ session_id, workspace_id, session_title, agent_id, role, snippet, time, turn?, step_id?, score }`. `index_state` is `{ state, indexed_sessions, total_sessions, documents, stale?, degraded? }` with `state` one of `building` / `ready` / `readonly`; `stale` marks a behind view still catching up, and `degraded` carries the last refresh failure. An over-budget page additionally carries `incomplete`, one of `candidate_cap` / `postings_budget` / `deadline`. Page tokens pin the index generation and the query conditions — a rebuild or a changed query invalidates them.
 
 - `40001`: body validation failure, an unusable query (empty, or more than 32 terms), or an invalid page token
-
-### `GET /api/v1/connections`
-
-Lists the WebSocket clients currently connected to this server, oldest connection first. No parameters.
-
-On success, `data` is `{ connections }` where each item is `{ id, connected_at, remote_address, user_agent, has_client_hello, subscriptions }`: `connected_at` is an ISO 8601 timestamp, `remote_address` and `user_agent` are `null` when unknown, `has_client_hello` reports whether the client sent its handshake frame, and `subscriptions` lists the session ids the connection is subscribed to.
 
 ## `GET /api/v1/sessions`
 

@@ -4,6 +4,7 @@ import type { KimiWebApi } from '@moonshot-ai/app-core/api';
 
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { modelSwitchConfirmStore } from '../src/stores/modelSwitchConfirm';
+import { effortSwitchStore } from '../src/stores/effortSwitch';
 
 const CLOUD_CONFIG = {
   enable: true,
@@ -21,12 +22,14 @@ function stubApi(impl: (name: string) => Promise<unknown>): ReturnType<typeof vi
 
 beforeEach(() => {
   modelSwitchConfirmStore().resetForTest();
+  effortSwitchStore().resetForTest();
 });
 
 afterEach(() => {
   resetKimiClientDeps();
   vi.useRealTimers();
   modelSwitchConfirmStore().resetForTest();
+  effortSwitchStore().resetForTest();
 });
 
 describe('refresh', () => {
@@ -170,4 +173,32 @@ describe('waitCompactionSettled', () => {
     await expect(promise).resolves.toBe('request-failed');
     expect(store.hasCompactionWait('ses-1')).toBe(false);
   });
+
+describe('effort switch store', () => {
+  it('loads effort_switch_confirm and settles the load state', async () => {
+    const config = {
+      descriptions: { enable: true, items: { low: { en: 'Light reasoning.', zh: '轻量思考。' } } },
+      confirm: { enable: true, rules: [{ from: 'low', to: 'high', session_type: 'all' }] },
+    };
+    const getClientConfig = stubApi(async () => config);
+    const store = effortSwitchStore();
+
+    await store.refresh();
+
+    expect(getClientConfig).toHaveBeenCalledWith('effort_switch_confirm', undefined);
+    expect(store.peek()).toEqual(config);
+    expect(store.needsLoad()).toBe(false);
+  });
+
+  it('resolves confirm and cancel actions', async () => {
+    const store = effortSwitchStore();
+    const first = store.requestConfirm({ fromEffort: 'low', toEffort: 'high', sessionType: 'old' });
+    store.settle('continue');
+    await expect(first).resolves.toBe('continue');
+
+    const second = store.requestConfirm({ fromEffort: 'high', toEffort: 'max', sessionType: 'new' });
+    store.settle('cancel');
+    await expect(second).resolves.toBe('cancel');
+  });
+});
 });

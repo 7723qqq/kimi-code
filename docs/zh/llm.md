@@ -13,7 +13,6 @@ llm-adapter          v2 兼容边界
 ```
 
 - **`human/llm` 是纯内核。** 它永不 import v2 域（`app/`、`features/`、`state/`、`workspace/`、`_base/`、`llm-adapter` 等）。这一点由 `packages/agent-core-v2/scripts/check-import-boundaries.mjs` 强制执行，违规直接让构建失败，而不是留给 review 兜。内核必须能在没有引擎 DI 容器、资源与配置的情况下被加载。同一条规则也解释了内核为什么在 `human/log/log.ts` 声明自己的日志端口，而不是去引 `#/_base/log/log`：需要内核上报时由调用方传入 logger，没有 logger 时内核保持沉默。
-- **`kosong` 是冻结的遗留内核。** `agent-core-v2` 里任何代码都不得 import 它；provider 与请求代码位于 `human/llm`，v2 兼容边界是 `llm-adapter`。边界检查会直接拒绝该 import 路径。
 - **`#human/*` 是内核的公开路径。** 包内 `human/` 之外的文件通过 `#human/...` 触达内核；`human/` 之内的文件用 `#/...`，该别名在内核根下解析。
 
 ## 请求器流水线
@@ -65,8 +64,6 @@ effort 词表是多对一收敛而不是集合不匹配（`minimal`→low、`low
 ## 用量核算
 
 用量解析每条 wire 只有一个归属，其规则说的是字段的**含义**，而不是谁发来的。`human/llm/requester/bases/openai/usage.ts` 先读 DeepSeek 的缓存拆分（`prompt_cache_hit_tokens` / `prompt_cache_miss_tokens`），再回退到 OpenAI 形态的缓存计数（`cached_tokens`、`prompt_tokens_details.cached_tokens`），并拒绝两侧不可能同时成立的拆分：hit+miss 之和**大于** `prompt_tokens` 属自相矛盾，改用 OpenAI 字段。之和仅仅**小于** `prompt_tokens` 不是错误——端点可能只上报了拆分的一部分。被拒绝的 `prompt_cache_miss_tokens` 会保留在解析结果上，好让上报在字段本身被清空后仍能展示它。
-
-同一条规则也存在于 `packages/kosong/src/providers/openai-common.ts`，因为 `kosong` 是独立冻结的内核，两个包不得互相 import。改这条规则时两处都要改。`packages/kosong/test/cache-field-parity.test.ts` 把同一批负载喂给两套实现，不一致就让测试失败——它是唯一让两份拷贝保持一致的东西，所以扩展规则时也要扩展它的用例表。
 
 ## Prompt 形态与被丢弃的变量
 

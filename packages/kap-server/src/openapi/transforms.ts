@@ -155,9 +155,6 @@ export function transformOpenApiDocument(
   const paths = asRecord(document['paths']);
   if (paths === undefined) return document;
 
-  for (const path of Object.keys(paths)) {
-    if (path === '/api/v1/client_configs') delete paths[path];
-  }
   const authComplete = paths['/api/v1/mcp/auth{complete}'];
   if (authComplete !== undefined) {
     paths['/api/v1/mcp/auth:complete'] = authComplete;

@@ -3,25 +3,23 @@ import { existsSync } from 'node:fs';
 import { platform } from 'node:os';
 import { join } from 'node:path';
 
-import { ensureFdPath as locateFdPath } from '@moonshot-ai/agent-core-v2/os/backends/host/tools/fdLocator';
-import type { KimiRegion } from '@moonshot-ai/kimi-code-oauth';
+import {
+  ensureFdPath as locateFdPath,
+  fdArchiveUrl,
+  getFdAssetName,
+} from '@moonshot-ai/agent-core-v2';
 
 import { getBinDir, getDataDir } from '#/utils/paths';
 import { resolveCommandPath } from '#/utils/process/resolve-command';
 import { currentKimiRegion } from '#/utils/region';
 
-export {
-  fdArchiveUrl,
-  getFdAssetName,
-} from '@moonshot-ai/agent-core-v2/os/backends/host/tools/fdLocator';
+export { fdArchiveUrl, getFdAssetName };
 
 const CANDIDATES = ['fd', 'fdfind'];
 const PROBE_TIMEOUT_MS = 10_000;
 
 export interface FdSpawnResult {
   readonly status: number | null;
-  readonly error?: { readonly message: string } | undefined;
-  readonly stderr?: { toString(): string } | undefined;
 }
 
 export type FdSpawnSync = (
@@ -30,24 +28,19 @@ export type FdSpawnSync = (
   options: { readonly stdio: 'ignore' | 'pipe' },
 ) => FdSpawnResult;
 
-export type FdExecFileCallbackError = Error & { readonly code?: string | number | null };
-
-export type FdExecFile = (
-  command: string,
-  args: readonly string[],
-  options: { readonly timeout: number },
-  callback: (error: FdExecFileCallbackError | null) => void,
-) => void;
-
 export interface FdDetectDeps {
   readonly spawnSync: FdSpawnSync;
-  readonly execFile: FdExecFile;
   readonly resolveCommandPath: (command: string) => string | undefined;
   readonly platform: NodeJS.Platform;
   readonly binDir: () => string;
-  readonly dataDir: () => string;
+}
+
+export interface FdEnsureDeps {
   readonly locateFdPath: typeof locateFdPath;
-  readonly resolveRegion: () => KimiRegion | undefined;
+  readonly execFile: typeof execFile;
+  readonly shareDir: () => string;
+  readonly resolveRegion: typeof currentKimiRegion;
+  readonly resolveSystemCandidate: typeof resolveCommandPath;
 }
 
 export function createFdDetectDeps(overrides: Partial<FdDetectDeps> = {}): FdDetectDeps {
@@ -60,34 +53,14 @@ export function createFdDetectDeps(overrides: Partial<FdDetectDeps> = {}): FdDet
           stderr: options.stdio === 'pipe' ? 'pipe' : 'ignore',
           windowsHide: true,
         });
-        const stderrBytes = result.stderr;
-        return {
-          status: result.exitCode,
-          error: undefined,
-          stderr:
-            stderrBytes === undefined || stderrBytes.length === 0
-              ? undefined
-              : { toString: () => new TextDecoder().decode(stderrBytes) },
-        };
-      } catch (error) {
-        return {
-          status: null,
-          error: { message: error instanceof Error ? error.message : String(error) },
-          stderr: undefined,
-        };
+        return { status: result.exitCode };
+      } catch {
+        return { status: null };
       }
-    },
-    execFile: (command, args, options, callback) => {
-      execFile(command, [...args], options, (error) => {
-        callback(error);
-      });
     },
     resolveCommandPath: (command) => resolveCommandPath(command),
     platform: platform(),
     binDir: () => getBinDir(),
-    dataDir: () => getDataDir(),
-    locateFdPath: (probe, options) => locateFdPath(probe, options),
-    resolveRegion: () => currentKimiRegion(),
     ...overrides,
   };
 }
@@ -99,10 +72,14 @@ export function detectFdPath(overrides: Partial<FdDetectDeps> = {}): string | nu
   return detectSystemFdPath(deps);
 }
 
-export async function ensureFdPath(overrides: Partial<FdDetectDeps> = {}): Promise<string | null> {
-  const deps = createFdDetectDeps(overrides);
+export async function ensureFdPath(overrides: Partial<FdEnsureDeps> = {}): Promise<string | null> {
+  const locate = overrides.locateFdPath ?? locateFdPath;
+  const runExecFile = overrides.execFile ?? execFile;
+  const shareDir = overrides.shareDir ?? getDataDir;
+  const resolveRegion = overrides.resolveRegion ?? currentKimiRegion;
+  const resolveSystemCandidate = overrides.resolveSystemCandidate ?? resolveCommandPath;
   try {
-    const resolution = await deps.locateFdPath(
+    const resolution = await locate(
       {
         exec: (args) =>
           new Promise((resolvePromise) => {
@@ -111,22 +88,22 @@ export async function ensureFdPath(overrides: Partial<FdDetectDeps> = {}): Promi
               resolvePromise({ exitCode: -1 });
               return;
             }
-            deps.execFile(command, rest, { timeout: PROBE_TIMEOUT_MS }, (error) => {
+            runExecFile(command, [...rest], { timeout: PROBE_TIMEOUT_MS }, (error) => {
               if (error === null) {
                 resolvePromise({ exitCode: 0 });
                 return;
               }
-              const { code } = error;
+              const { code } = error as NodeJS.ErrnoException & { code?: string | number };
               resolvePromise({ exitCode: typeof code === 'number' ? code : -1 });
             });
           }),
       },
       {
-        shareDir: deps.dataDir(),
+        shareDir: shareDir(),
         preferCached: true,
         allowDownload: true,
-        resolveRegion: deps.resolveRegion,
-        resolveSystemCandidate: deps.resolveCommandPath,
+        resolveRegion,
+        resolveSystemCandidate,
       },
     );
     return resolution.path;

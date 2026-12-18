@@ -57,7 +57,7 @@ export interface FetchCustomRegistryOptions {
 }
 
 /**
- * The kosong `ProviderConfig` union (`packages/kosong/src/providers/index.ts`)
+ * The provider `ProviderConfig` union
  * mirrors these literal values. `kimi` is included because the api.json schema
  * permits it even though kokub itself only emits the other three. `google-genai` is the Gemini
  * generateContent type registries emit for that protocol.

@@ -427,9 +427,13 @@ describe('server /api/v1/sessions list', () => {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ agent_config: { model: 'stub' } }),
     });
-    const boundBody = (await bound.json()) as { code: number; data: Session };
+    const boundBody = (await bound.json()) as {
+      code: number;
+      data: { session: Session; agent: { model?: string } };
+    };
     expect(boundBody.code).toBe(0);
-    expect(boundBody.data.agent_config.model).toBe('stub');
+    expect(boundBody.data.session.agent_config.model).toBe('stub');
+    expect(boundBody.data.agent.model).toBe('stub');
 
     const page = await getData();
     const item = page.items.find((entry) => entry.id === id) as Session | undefined;

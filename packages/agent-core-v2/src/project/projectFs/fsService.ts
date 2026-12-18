@@ -1,5 +1,4 @@
 import { EnvironmentError } from '#/environment/environmentRegistry';
-import { isOpenHarmonyEnvironment } from '#/environment/shareBinRg';
 
 import {
   type FsBatchError,
@@ -75,6 +74,7 @@ import {
   type HostFileStat,
 } from '#/os/interface/hostFileSystem';
 import { isHostFsNotDirectory, isHostFsNotFound } from '#/os/interface/hostFsErrors';
+import { isOpenHarmonyEnvironment } from '#/environment/shareBinRg';
 import { IProjectContext } from '#/project/projectContext/projectContext';
 import { IProjectDirs } from '#/project/projectDirs/projectDirs';
 import { IProjectGitService } from '#/project/projectGit/projectGit';
@@ -1757,30 +1757,30 @@ export class WorkspaceFsService implements IProjectFsService {
   }
 
   private downloadFd(): void {
-    this.fdDownload ??= (async (): Promise<void> => {
+    this.fdDownload ??= (async () => {
+      const lease = this.resolver.acquire({ environmentId: this.environmentId }, ['process']);
       try {
-        const lease = this.resolver.acquire({ environmentId: this.environmentId }, ['process']);
-        try {
-          const processService = lease.environment.process;
-          if (processService === undefined) {
-            throw new Error2(ErrorCodes.OS_FS_UNAVAILABLE, 'environment does not provide process');
-          }
-          const resolution = await ensureFdPath(
-            {
-              exec: (args) => runCommand(processService, args, { cwd: this.workDir }),
-            },
-            { environment: lease.environment, allowDownload: true },
-          );
-          this.fdResolution = resolution;
-        } finally {
-          lease.dispose();
-        }
-      } catch {
-        this.fdResolution = null;
+        return await ensureFdPath(
+          {
+            exec: (args) => runCommand(lease.environment.process!, args, { cwd: this.workDir }),
+          },
+          { environment: lease.environment, allowDownload: true },
+        );
+      } finally {
+        lease.dispose();
       }
-    })().finally(() => {
-      this.fdDownload = undefined;
-    });
+    })()
+      .then(
+        (resolution) => {
+          this.fdResolution = resolution;
+        },
+        () => {
+          this.fdResolution = null;
+        },
+      )
+      .finally(() => {
+        this.fdDownload = undefined;
+      });
   }
 
   private async resolveRg(): Promise<RgResolution | null> {

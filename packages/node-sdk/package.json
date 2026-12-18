@@ -101,6 +101,7 @@
   "dependencies": {
     "@antfu/utils": "^9.3.0",
     "@moonshot-ai/agent-core-v2": "workspace:^",
+    "@moonshot-ai/core": "workspace:^",
     "@moonshot-ai/runtime-shared": "workspace:^",
     "smol-toml": "catalog:",
     "yazl": "catalog:",
@@ -111,8 +112,10 @@
     "@moonshot-ai/kimi-code-oauth": "workspace:^",
     "@moonshot-ai/kimi-code-product": "workspace:^",
     "@moonshot-ai/kimi-i18n": "workspace:^",
+    "@anthropic-ai/sdk": "^0.95.2",
+    "@google/genai": "^1.49.0",
     "@moonshot-ai/klient": "workspace:^",
-    "@moonshot-ai/kosong": "workspace:^",
-    "@types/yazl": "^2.4.6"
+    "@types/yazl": "^2.4.6",
+    "openai": "^6.34.0"
   }
 }

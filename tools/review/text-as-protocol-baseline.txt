@@ -17,7 +17,6 @@ packages/transcript/src/history/groupTurns.ts  2
 
 # HTTP auth scheme, not copy.
 packages/kap-server/src/start.ts  1
-packages/kosong/src/providers/google-genai.ts  2
 
 # ripgrep / OS stderr text (`os error 11`, EAGAIN), not our copy.
 packages/agent-core-v2/src/os/backends/host/tools/runRg.ts  1

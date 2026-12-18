@@ -34,8 +34,8 @@ describe('buildManifestKey', () => {
 
 describe('buildRuntimeAssetKey', () => {
   it('namespaces runtime files under the target', () => {
-    expect(buildRuntimeAssetKey('darwin-arm64', 'runtime-helper')).toBe(
-      'native/darwin-arm64/runtime/runtime-helper',
+    expect(buildRuntimeAssetKey('darwin-arm64', 'superagent-host')).toBe(
+      'native/darwin-arm64/runtime/superagent-host',
     );
   });
 });

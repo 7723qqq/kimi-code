@@ -15,7 +15,7 @@ import {
   superAgentHostRelativePath,
 } from './manifest.mjs';
 import { PI_TUI_PACKAGE_NAME, resolveTargetDeps } from './native-deps.mjs';
-import { nativeBinDir, nativeIntermediatesDir } from './paths.mjs';
+import { nativeBinDir } from './paths.mjs';
 
 export { NATIVE_ASSET_MANIFEST_VERSION };
 

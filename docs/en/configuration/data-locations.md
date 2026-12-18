@@ -36,7 +36,7 @@ $KIMI_CODE_HOME  (default: ~/.kimi-code)
 │   ├── installed.json      # Installed plugin records and enabled state
 │   └── managed/            # Plugin copies installed from zip/local paths
 ├── session_index.jsonl     # Session index
-├── database/               # SQLite derived indexes (e.g. session-index-v5.sqlite)
+├── database/               # SQLite derived indexes (e.g. session-index-v4.sqlite)
 ├── feedback-survey-state.json      # Session rating prompt state
 ├── recommended-effort-state.json   # "Recommended effort" hint state
 ├── credentials/            # OAuth credentials (dir 0700, files 0600)
@@ -84,7 +84,7 @@ The remaining entries are internal state the CLI maintains on its own: `cache/` 
 
 Each session's data is stored under `sessions/<workspaceId>/<sessionId>/`, and a top-level `session_index.jsonl` index is maintained (one record per line, each containing `sessionId`, `sessionDir`, and `workDir`, plus `projectRoot`, the project root, when the session runs in another directory). For an implicit workspace, `workspaceId` is a bucket name derived from the project root path, in the format `wd_<slug>_<first-12-chars-of-sha256>`; the worktrees and subdirectories of a Git repository share the bucket of its main checkout. For a managed workspace (a project created explicitly), `workspaceId` is the generated `wm_<uuid>`.
 
-The derived index for session lists and pagination uses the built-in `node:sqlite` backend at `database/session-index-v5.sqlite` (see [Configuration files](./config-files.md#database)). It can be rebuilt from the authoritative session data under `sessions/`.
+The derived index for session lists and pagination uses the built-in `node:sqlite` backend at `database/session-index-v4.sqlite` (see [Configuration files](./config-files.md#database)). It can be rebuilt from the authoritative session data under `sessions/`.
 
 Inside each session directory:
 
@@ -128,7 +128,6 @@ Deleting the data root directory (`~/.kimi-code/` or the path set by `KIMI_CODE_
 | --- | --- |
 | Reset configuration | Delete `~/.kimi-code/config.toml` |
 | Reset terminal UI preferences | Delete `~/.kimi-code/tui.toml` |
-| Clear all sessions | Delete `~/.kimi-code/sessions/`, `session_index.jsonl`, and `database/` |
 | Clear all sessions | Delete `~/.kimi-code/sessions/`, `session_index.jsonl`, and `database/` |
 | Reset a repository's Operation Log | Delete `<repository>/.git/kimi-operation-log`; the working tree, `HEAD`, and refs are unchanged |
 | Clear diagnostic logs | Delete `~/.kimi-code/logs/` |

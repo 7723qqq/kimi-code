@@ -1,12 +1,13 @@
 
 import { computed, h, reactive, ref, watch, watchEffect, type Component } from 'vue';
 import { formatDuration as formatTaskDuration } from '@moonshot-ai/app-core/lib';
-import { getKimiWebApi, t } from './deps';
 import {
+  getKimiWebApi,
   notifySessionDeleted,
   notifySessionDestroyed,
   notifyWorkspaceDestroyed,
-} from './sessionLifecycle';
+  t,
+} from './deps';
 import { traceClientEvent, traceKeyEvent } from '../lib/trace';
 import { dismissToastByKey, onToast, toast, toastReplaceRevision } from './toast';
 import { planAdminBatchToast, undoBatchDirectionOf, type AdminBatchToastPlan } from './adminBatchToast';
@@ -25,18 +26,9 @@ import {
   type SessionWorktreeRetryInput,
 } from '@moonshot-ai/app-core/api';
 import { useExternalSessionSync } from '../composables/useExternalSessionSync';
-import { useFileDiffs } from '../composables/useFileDiffs';
-import { usePinnedOrdering } from '../composables/usePinnedOrdering';
-import { useWorkspaceFiles } from '../composables/useWorkspaceFiles';
-import { useWorkspaceTrustActions } from '../composables/useWorkspaceTrustActions';
-import { useWorkspaceLoader } from '../composables/useWorkspaceLoader';
-import { useDeviceFs } from '../composables/useDeviceFs';
-import { useWorkspaceActions } from '../composables/useWorkspaceActions';
-import { useWarningActions } from '../composables/useWarningActions';
-import { useApprovalActions } from '../composables/useApprovalActions';
-import { useGoalActions } from '../composables/useGoalActions';
-import { useTaskActions } from '../composables/useTaskActions';
 import {
+  type DropPosition,
+  type PinnedInsertTarget,
   type WorkspaceSortMode,
 } from '@moonshot-ai/app-core/lib';
 import type { ConnectIssue } from '@moonshot-ai/app-core/lib';
@@ -51,13 +43,14 @@ import {
   type SessionEnvironmentKind,
 } from '@moonshot-ai/app-core/lib';
 import { buildApprovalBlock } from '@moonshot-ai/app-core/client';
-import { ackThinkingPending, foldDaemonThinkingLevel, thinkingLevelToConfig, thinkingLevelToPersist } from '@moonshot-ai/app-core/lib';
+import { ackThinkingPending, foldDaemonThinkingLevel } from '@moonshot-ai/app-core/lib';
 import { permissionModeFromConfig } from '@moonshot-ai/app-core/lib';
 import { clearTurnFileHistorySession } from './turnFileHistory';
 import { ackSwarmPending, foldDaemonSwarmMode } from '@moonshot-ai/app-core/lib';
 import { ackTowerPending, foldDaemonTowerMode } from '@moonshot-ai/app-core/lib';
-import { isDefaultToolEnabled, TOWER_MODE_TOOL_NAMES } from '@moonshot-ai/app-core/lib';
 import {
+  effectiveThinkingLevel,
+  matchEffortSwitchRule,
   matchModelSwitchRule,
   resolveModelSwitchHint,
   resolveModelSwitchWarning,
@@ -67,6 +60,7 @@ import {
 } from '@moonshot-ai/app-core/lib';
 import { detect as detectKimiLocale } from '@moonshot-ai/app-i18n';
 import { modelSwitchConfirmStore } from '../stores/modelSwitchConfirm';
+import { effortSwitchStore } from '../stores/effortSwitch';
 import { ackPlanPending, foldDaemonPlanMode } from '@moonshot-ai/app-core/lib';
 import {
   draftAttachmentsStorageKey,
@@ -125,6 +119,8 @@ import { usePromptPipeline } from './usePromptPipeline';
 import { createChatMcpAutoOpen } from '../composables/chatMcpAuthorization';
 import { useConfirmDialog } from '../composables/useConfirmDialog';
 import { persistComposerDraftSnapshot } from '../lib/composerDraftLifecycle';
+import { configureWorkspaceHooks } from '../lib/workspaceHooks';
+import { workspaceModeActions } from '../lib/workspaceModeActions';
 import { closeSessionBusyWindow, openSessionBusyWindow } from '../lib/perfTracking';
 import { waitForSessionExecution, type SessionExecutionState } from '../lib/sessionExecutionReadiness';
 import { sessionMentionCandidates as buildSessionMentionCandidates, sessionMentionTitle, type SessionMentionCandidate } from '../lib/sessionReferences';
@@ -138,18 +134,19 @@ import { workspacesStore, setWorkspacesHooks } from '../stores/workspaces';
 import { approvalsStore, setApprovalsHooks } from '../stores/approvals';
 import { filesStore } from '../stores/files';
 import { modelsStore } from '../stores/models';
-import { modeStore, setModeHooks } from '../stores/mode';
+import { modeStore } from '../stores/mode';
 import { warningsStore, warningDetail } from '../stores/warnings';
-import { goalStore, setGoalHooks } from '../stores/goal';
+import { goalStore } from '../stores/goal';
 import { goalQueueStore } from '../stores/goalQueue';
 import { configStore, setConfigHooks } from '../stores/config';
 import { setUiPreferencesHooks, uiPreferencesStore } from '../stores/uiPreferences';
 import { hostsStore, setHostsHooks } from '../stores/hosts';
 import { tasksStore, setTasksHooks } from '../stores/tasks';
 import { agentStatesStore } from '../stores/agentStates';
+import { setFilesHooks } from '../stores/files';
 import { authStore, setAuthHooks } from '../stores/auth';
 import { computeGateVerdict, mapDaemonAuthError, AUTH_MODEL_NOT_RESOLVED_CODE, type ChatGateInput, type ChatGateVerdict } from '../lib/chatGate';
-import { permissionsStore, setPermissionsHooks } from '../stores/permissions';
+import { permissionsStore } from '../stores/permissions';
 import { promptStore } from '../stores/prompt';
 import {
   connectionStore,
@@ -160,6 +157,7 @@ import {
 import { sessionRuntimeStore } from '../stores/sessionRuntime';
 import { sessionRatingStore } from '../stores/sessionRating';
 import { sessionInfoStore } from '../stores/sessionInfo';
+import { pinnedOrderStore } from '../stores/pinnedOrder';
 import { worktreesStore } from '../stores/worktrees';
 import { composerAttachmentStore } from '../lib/composerAttachmentStore';
 import { formatTime, sessionViewsStore } from '../stores/sessionViews';
@@ -535,32 +533,6 @@ function setActiveSessionId(id: string | undefined): void {
   rawState.activeSessionId = id;
 }
 
-const {
-  loadGitStatus,
-  refreshFileTree,
-  observeSessionMoves,
-  searchFiles,
-  readHostFileContent,
-  readWorkspaceFileBlob,
-  probeWorkspacePath,
-  getFileDownloadUrl,
-  openWorkspaceFile,
-  revealWorkspaceFile,
-  resolveImageUrl,
-} = useWorkspaceFiles();
-const { readFileContent, loadFileDiff } = useFileDiffs();
-observeSessionMoves();
-const {
-  pinSession,
-  unpinSession,
-  unpinSessions,
-  togglePinSession,
-  pinWorkspace,
-  unpinWorkspace,
-  togglePinWorkspace,
-  reorderPinned,
-} = usePinnedOrdering();
-
 function forgetSession(sessionId: string): void {
   pausedExternalSyncSessions.delete(sessionId);
   externalOwnerEpochBySession.delete(sessionId);
@@ -573,12 +545,12 @@ function forgetSession(sessionId: string): void {
   sideChat.clearSideChatForSession(sessionId);
   removeSession(sessionId);
   sessionRuntimeStore().dispose(sessionId);
-  approvalsStore().$resetSession(sessionId);
-  tasksStore().$resetSession(sessionId);
+  approvalsStore().clearSessionApprovals(sessionId);
+  approvalsStore().clearSessionQuestions(sessionId);
+  tasksStore().forgetSessionTasks(sessionId);
   agentStatesStore().forgetSession(sessionId);
   delete rawState.goalBySession[sessionId];
   delete rawState.goalVersionBySession[sessionId];
-  goalStore().$resetSession(sessionId);
   goalQueueStore().forgetSession(sessionId);
   filesStore().clearSessionGitStatus(sessionId);
   filesStore().clearSessionFileTree(sessionId);
@@ -589,7 +561,6 @@ function forgetSession(sessionId: string): void {
   failedCompactionSettled.delete(sessionId);
   failedCompactionErrorDue.delete(sessionId);
   promptStore().forgetLocalTurnState(sessionId);
-  warningsStore().forgetSessionWarnings(sessionId);
   promptStore().clearQueued(sessionId);
   promptStore().clearInFlight(sessionId);
   delete rawState.planModeBySession[sessionId];
@@ -607,7 +578,7 @@ function forgetSession(sessionId: string): void {
   modeStore().saveSwarmModeToStorage();
   modeStore().saveTowerModeToStorage();
   modeStore().saveGoalModeToStorage();
-  unpinSession(sessionId);
+  sessionsStore().unpinSession(sessionId);
   sessionViewsStore().clearUnread(sessionId);
 }
 
@@ -732,8 +703,6 @@ function persistSessionProfile(
   });
 }
 
-const { pushOperationFailure, refreshSessionWarnings } = useWarningActions();
-
 async function writeSessionProfile(
   sid: string,
   patch: PersistSessionProfilePatch,
@@ -746,7 +715,7 @@ async function writeSessionProfile(
     if (updated.agent !== undefined) agentStatesStore().applySettings(sid, MAIN_AGENT_ID, updated.agent);
   } catch (err) {
     ok = false;
-    pushOperationFailure('persistSessionProfile', err, { sessionId: sid });
+    warningsStore().pushOperationFailure('persistSessionProfile', err, { sessionId: sid });
   }
   sessionRuntimeStore().ackModelPending(sid, tokens.model);
   ackThinkingPending(rawState, sid, tokens.thinking);
@@ -843,7 +812,7 @@ function conversationConnection(): ReturnType<typeof getEventConn> {
 }
 
 function reportConversationLoadFailure(entry: ConversationEntry, error: ConversationLoadError): void {
-  pushOperationFailure(
+  warningsStore().pushOperationFailure(
     'loadConversation',
     new DaemonApiError({ code: error.code, msg: error.msg, requestId: '' }),
     { sessionId: entry.sessionId },
@@ -1376,13 +1345,13 @@ function refreshActiveHostWorkspace(hostId: string): void {
   if (hasFailedSkillsRefresh(workspace)) refreshSkillsForRoots(workspace);
   const sid = rawState.activeSessionId;
   if (sid !== undefined) {
-    void loadGitStatus(sid, sessionReadScope.options(sid));
-    if (filesStore().fileTreeBySession[sid] !== undefined) void refreshFileTree(sid);
+    void filesStore().loadGitStatus(sid, sessionReadScope.options(sid));
+    if (filesStore().fileTreeBySession[sid] !== undefined) void filesStore().refreshFileTree(sid);
     return;
   }
   const treeKey = `workspace:${workspace.root}`;
   if (filesStore().fileTreeBySession[treeKey] !== undefined) {
-    void refreshFileTree(treeKey, { workspaceId: workspace.id, root: workspace.root });
+    void filesStore().refreshFileTree(treeKey, { workspaceId: workspace.id, root: workspace.root });
   }
 }
 
@@ -1414,7 +1383,7 @@ function createOnEventHandler(): KimiEventHandlers['onEvent'] {
     if (appEvent.type === 'hostsChanged') {
       const { becameReady: ready } = hostsStore().applySnapshot(appEvent.hosts);
       if (ready.length > 0) {
-        void loadWorkspaces().then(() => {
+        void workspacesStore().loadWorkspaces().then(() => {
           for (const hostId of ready) loadHostSessions(hostId);
         });
       }
@@ -1448,7 +1417,6 @@ function createOnEventHandler(): KimiEventHandlers['onEvent'] {
           .filter((session) => workspacesStore().sessionBelongsToWorkspace(session, appEvent.workspaceId))
           .map((session) => session.id);
         notifyWorkspaceDestroyed(appEvent.workspaceId, appEvent.root, sessionIds);
-        unpinWorkspace(appEvent.workspaceId);
       }
       const previous = appEvent.type === 'workspaceUpdated'
         ? workspacesStore().workspaces.find((workspace) => workspace.id === appEvent.workspace.id)
@@ -1541,7 +1509,7 @@ function createOnConnectionChangeHandler(): KimiEventHandlers['onConnectionChang
       void uiPreferencesStore().refresh();
       sideChat.flushPendingCloses();
       if (connectionStore().connectionGeneration > 1) {
-        void loadWorkspaces();
+        void workspacesStore().loadWorkspaces();
         void reconcileSessionWorkAfterReconnect();
       }
     } else {
@@ -1908,7 +1876,7 @@ async function takeoverExternalSession(sessionId?: string): Promise<boolean> {
   try {
     await getKimiWebApi().takeoverSessionLock(sid);
   } catch (error) {
-    pushOperationFailure('takeoverSession', error, {
+    warningsStore().pushOperationFailure('takeoverSession', error, {
       sessionId: sid,
       message: t('conversation.externalSync.takeoverFailed'),
     });
@@ -1945,7 +1913,7 @@ const isStartingFirstPrompt = computed<boolean>(() => promptStore().isStartingFi
 const sideChat = useSideChat(rawState, {
   api: getKimiWebApi(),
   conversations: auxiliaryConversations,
-  pushOperationFailure: pushOperationFailure,
+  pushOperationFailure: warningsStore().pushOperationFailure,
   nextOptimisticMsgId,
   resolveThinkingForPrompt: (sessionId, modelId) =>
     modelProvider.resolveThinkingForPrompt(sessionId, modelId),
@@ -2038,7 +2006,12 @@ const turns = computed<ChatTurn[]>(() => {
   if (!sid) return [];
   const conversation = activeMainConversation();
   if (conversation === null) return [];
-  const options = { sessionId: sid, getFileUrl: getFileUrlById, getSessionMediaUrl };
+  const options = {
+    sessionId: sid,
+    getFileUrl: getFileUrlById,
+    getSessionMediaUrl,
+    swarmMode: modeStore().swarmModeBySession[sid] ?? false,
+  };
   const base = mainConversationProjector(conversation.view.turns, options);
   const held = promptStore().heldFirstPromptBySession[sid];
   const unechoed = unechoedOptimisticMessages(sid);
@@ -2308,9 +2281,7 @@ const isMainCompactingOrStarting = (sessionId: string): boolean =>
 
 const compaction = computed<CompactionStatus | null>(() => {
   const sid = rawState.activeSessionId;
-  if (!sid || !isMainCompactingOrStarting(sid)) return null;
-  const startedAt = agentStatesStore().stateOf(sid, MAIN_AGENT_ID)?.compactingStartedAt;
-  return { status: 'running', ...(startedAt === undefined ? {} : { startedAt }) };
+  return sid && isMainCompactingOrStarting(sid) ? { status: 'running' } : null;
 });
 
 const connection = computed<ConnectionState>(() => connectionStore().connection);
@@ -2325,24 +2296,6 @@ const webTitle = computed<string>(() => rawState.webTitle);
 const experimentalFlags = computed<Record<string, boolean>>(() => rawState.experimentalFlags);
 const backend = computed<'v1' | 'v2'>(() => rawState.backend);
 const dangerousBypassAuth = computed<boolean>(() => rawState.dangerousBypassAuth);
-
-function modeAvailability(
-  toolName: string,
-  field: 'planModeAvailable' | 'swarmModeAvailable' | 'towerModeAvailable' | 'goalModeAvailable',
-): boolean {
-  const sid = sessionsStore().activeSessionId;
-  const reported = sid === undefined ? undefined : agentStatesStore().stateOf(sid, MAIN_AGENT_ID)?.[field];
-  if (reported !== undefined) return reported;
-  if (field === 'towerModeAvailable') {
-    return TOWER_MODE_TOOL_NAMES.every((name) => isDefaultToolEnabled(configStore().config?.tools, name));
-  }
-  return isDefaultToolEnabled(configStore().config?.tools, toolName);
-}
-
-const planModeAvailable = computed(() => modeAvailability('ExitPlanMode', 'planModeAvailable'));
-const swarmModeAvailable = computed(() => modeAvailability('AgentSwarm', 'swarmModeAvailable'));
-const towerModeAvailable = computed(() => modeAvailability('TowerExec', 'towerModeAvailable'));
-const goalModeAvailable = computed(() => modeAvailability('UpdateGoal', 'goalModeAvailable'));
 
 function clearDangerousBypassAuth(): void {
   rawState.dangerousBypassAuth = false;
@@ -2431,7 +2384,7 @@ const activity = computed<ActivityState>(() => {
 
 const modelProvider = useModelProviderState(rawState, {
   api: getKimiWebApi(),
-  pushOperationFailure: pushOperationFailure,
+  pushOperationFailure: warningsStore().pushOperationFailure,
   persistSessionProfile,
   whenSessionProfileSettled,
   savePlanModeToStorage: () => modeStore().savePlanModeToStorage(),
@@ -2513,6 +2466,7 @@ const sessionCost = computed<number>(() => {
 });
 
 const modelsReady = computed<boolean>(() => modelsStore().modelsReady);
+const defaultModel = computed<string | null>(() => modelsStore().defaultModel);
 const presetCatalogProviders = computed<AppCatalogProvider[]>(() => modelsStore().catalogProviders);
 const presetCatalogState = computed(() => modelsStore().catalogState);
 const managedProviderStatus = computed<string | null>(() => authStore().managedProviderStatus);
@@ -2593,23 +2547,12 @@ function beginModelSelect(sessionId: string | null | undefined): number {
   return modelSelectSequence;
 }
 
-function saveModelSelection(modelId: string): Promise<boolean> {
-  if (chatHostId() !== undefined) return Promise.resolve(false);
-  const model = modelsStore().activeModels.find((m) => m.id === modelId);
-  const level = rawState.thinking;
-  const thinking =
-    model === undefined || level === undefined
-      ? undefined
-      : thinkingLevelToConfig(thinkingLevelToPersist(model, level));
-  const current = configStore().config;
-  if (
-    current?.defaultModel === modelId &&
-    (thinking === undefined ||
-      (current.thinking?.enabled === thinking.enabled && current.thinking?.effort === thinking.effort))
-  ) {
-    return Promise.resolve(false);
+async function applySelectModel(modelId: string): Promise<void> {
+  const hostId = chatHostId();
+  const switched = await modelProvider.setModel(modelId);
+  if (switched && hostId === undefined && modelId !== defaultModel.value) {
+    void configStore().updateConfig({ defaultModel: modelId });
   }
-  return configStore().updateConfig(thinking === undefined ? { defaultModel: modelId } : { defaultModel: modelId, thinking });
 }
 
 function matchedModelSwitchRuleForActiveSession(
@@ -2661,27 +2604,30 @@ async function runModelSwitchAction(
   modelId: string,
   triggerSid: string | null | undefined,
   generation: number,
-): Promise<boolean> {
+): Promise<void> {
   const isSuperseded = () =>
     modelSelectGenerationBySession.get(triggerSid) !== generation || rawState.activeSessionId !== triggerSid;
   switch (action) {
     case 'cancel':
-      return false;
+      return;
     case 'continue':
-      if (isSuperseded()) return false;
-      return modelProvider.setModel(modelId);
+      if (isSuperseded()) return;
+      await applySelectModel(modelId);
+      return;
     case 'new':
-      if (isSuperseded()) return false;
+      if (isSuperseded()) return;
       migrateSessionDraftToNewSession(triggerSid);
-      sessionRoute.openDraft();
-      return modelProvider.setModel(modelId);
+      workspacesStore().clearActiveSession();
+      await applySelectModel(modelId);
+      return;
     case 'compact': {
       if (triggerSid === null || triggerSid === undefined) {
-        if (isSuperseded()) return false;
-        return modelProvider.setModel(modelId);
+        if (isSuperseded()) return;
+        await applySelectModel(modelId);
+        return;
       }
       const sid = triggerSid;
-      if (isSuperseded()) return false;
+      if (isSuperseded()) return;
       const fromModel = rawState.sessions.find((s) => s.id === sid)?.model;
       const request = sessionActions.compact(
         undefined,
@@ -2693,28 +2639,30 @@ async function runModelSwitchAction(
             },
       );
       if (request === undefined) {
-        pushOperationFailure('compact', new Error('compact request was not sent'), {
+        warningsStore().pushOperationFailure('compact', new Error('compact request was not sent'), {
           sessionId: sid,
         });
-        return false;
+        return;
       }
       const outcome = await modelSwitchConfirmStore().waitCompactionSettled(sid, MODEL_SWITCH_COMPACT_TIMEOUT_MS);
       try {
-        if (outcome === 'request-failed') return false;
-        if (modelSelectGenerationBySession.get(sid) !== generation) return false;
+        if (outcome === 'request-failed') return;
+        if (modelSelectGenerationBySession.get(sid) !== generation) return;
         if (outcome === 'completed') {
           const session = rawState.sessions.find((s) => s.id === sid);
-          if (session === undefined || session.model !== fromModel) return false;
-          if (rawState.activeSessionId === sid) return await modelProvider.setModel(modelId);
-          await modelProvider.setSessionModel(sid, modelId);
-          return false;
+          if (session === undefined || session.model !== fromModel) return;
+          if (rawState.activeSessionId === sid) {
+            await applySelectModel(modelId);
+          } else {
+            await modelProvider.setSessionModel(sid, modelId);
+          }
+          return;
         }
-        pushOperationFailure(
+        warningsStore().pushOperationFailure(
           'modelSwitch',
           new Error(`compaction ${outcome}`),
           { sessionId: sid, message: t('model.switchCompactAborted') },
         );
-        return false;
       } finally {
         promptPipeline.resumeAfterCompaction(sid);
       }
@@ -2722,11 +2670,14 @@ async function runModelSwitchAction(
   }
 }
 
-async function selectModel(modelId: string): Promise<boolean> {
+async function selectModel(modelId: string): Promise<void> {
   const triggerSid = rawState.activeSessionId;
   const generation = beginModelSelect(triggerSid);
   const matched = matchedModelSwitchRuleForActiveSession(modelId);
-  if (matched === undefined) return modelProvider.setModel(modelId);
+  if (matched === undefined) {
+    await applySelectModel(modelId);
+    return;
+  }
   const action = await modelSwitchConfirmStore().requestConfirm({
     fromModel: matched.fromDisplay,
     toModel: matched.toDisplay,
@@ -2734,7 +2685,75 @@ async function selectModel(modelId: string): Promise<boolean> {
     hint: resolveModelSwitchHint(matched.rule, detectKimiLocale()),
     warning: resolveModelSwitchWarning(matched.rule, detectKimiLocale()),
   });
-  return runModelSwitchAction(action, modelId, triggerSid, generation);
+  await runModelSwitchAction(action, modelId, triggerSid, generation);
+}
+
+function effortModelIdForSession(sessionId: string | null | undefined): string | undefined {
+  const store = modelsStore();
+  const activeSession = sessionId
+    ? rawState.sessions.find((session) => session.id === sessionId)
+    : undefined;
+  const rawModel =
+    activeSession === undefined
+      ? store.draftModel ?? store.activeDefaultModel
+      : activeSession.model || store.activeDefaultModel;
+  if (rawModel === null || rawModel === undefined || rawModel.length === 0) return undefined;
+  return (
+    store.activeModels.find((model) => model.id === rawModel)?.id ??
+    store.activeModels.find((model) => model.model === rawModel)?.id ??
+    rawModel
+  );
+}
+
+let effortSelectGeneration = 0;
+
+async function setThinking(level: ThinkingLevel): Promise<void> {
+  effortSelectGeneration += 1;
+  const generation = effortSelectGeneration;
+  const triggerSid = rawState.activeSessionId;
+  const triggerModelId = effortModelIdForSession(triggerSid);
+  const fromThinking = rawState.thinking;
+  const store = modelsStore();
+  const modelEntry = store.activeModels.find((model) => model.id === triggerModelId);
+  if (modelEntry?.provider !== MANAGED_KIMI_CODE_PROVIDER_ID) {
+    modelProvider.setThinking(level);
+    return;
+  }
+  const fromEffort = effectiveThinkingLevel(modelEntry, fromThinking);
+  if (fromEffort === level) {
+    modelProvider.setThinking(level);
+    return;
+  }
+  const isStale = () =>
+    generation !== effortSelectGeneration ||
+    rawState.activeSessionId !== triggerSid ||
+    effortModelIdForSession(triggerSid) !== triggerModelId ||
+    rawState.thinking !== fromThinking;
+  if (effortSwitchStore().needsLoad()) await effortSwitchStore().refresh();
+  if (isStale()) return;
+  const activeSession = rawState.sessions.find((session) => session.id === triggerSid);
+  const currentModel = store.activeModels.find((model) => model.id === triggerModelId);
+  if (currentModel?.provider !== MANAGED_KIMI_CODE_PROVIDER_ID) {
+    modelProvider.setThinking(level);
+    return;
+  }
+  const hasConversationHistory =
+    activeSession !== undefined &&
+    (activeSession.lastPrompt !== undefined || activeSession.messageCount > 0 || activeSession.usage.turnCount > 0);
+  const sessionType = hasConversationHistory ? 'old' : 'new';
+  const rule = matchEffortSwitchRule(effortSwitchStore().peek(), fromEffort, level, sessionType);
+  if (rule === undefined) {
+    modelProvider.setThinking(level);
+    return;
+  }
+  const action = await effortSwitchStore().requestConfirm({
+    fromEffort,
+    toEffort: level,
+    sessionType,
+    hint: resolveModelSwitchHint(rule, detectKimiLocale()),
+    warning: resolveModelSwitchWarning(rule, detectKimiLocale()),
+  });
+  if (action === 'continue' && !isStale()) modelProvider.setThinking(level);
 }
 
 let ensureChatReadyFlight: { sid: string | undefined; promise: Promise<EnsureChatReadyResult> } | null = null;
@@ -2939,13 +2958,16 @@ function reorderWorkspaces(ids: string[]): void {
   workspacesStore().reorderWorkspaces(ids);
 }
 
-async function deleteWorkspace(id: string): Promise<void> {
-  unpinWorkspace(id);
-  try {
-    await workspacesStore().deleteWorkspace(id);
-  } finally {
-    unpinWorkspace(id);
-  }
+function togglePinWorkspace(id: string): void {
+  workspacesStore().togglePinWorkspace(id);
+}
+
+function pinWorkspace(id: string, target?: PinnedInsertTarget): void {
+  workspacesStore().pinWorkspace(id, target);
+}
+
+function reorderPinned(fromKey: string, toKey: string, position: DropPosition): void {
+  pinnedOrderStore().reorder(fromKey, toKey, position);
 }
 
 watch(
@@ -2971,20 +2993,24 @@ watch(
   },
 );
 
-const {
-  ensureWorkspaceTrust: requestWorkspaceTrust,
-  trustWorkspace: grantWorkspaceTrust,
-} = useWorkspaceTrustActions(t);
-const { loadWorkspaces, observeUnseenWorkspaces } = useWorkspaceLoader();
-const { browseFs, getFsHome, mkdirFs } = useDeviceFs();
-const { addWorkspaceByPath, createWorkspace, saveWorkspace, setWorkspacePrimary, renameWorkspace } = useWorkspaceActions({
-  t,
-  refreshWorkspaceSkills: refreshSkillsForRoots,
-});
-observeUnseenWorkspaces();
+function pinSession(id: string, target?: PinnedInsertTarget): void {
+  sessionsStore().pinSession(id, target);
+}
+
+function unpinSession(id: string): void {
+  sessionsStore().unpinSession(id);
+}
+
+function unpinSessions(ids: string[]): void {
+  sessionsStore().unpinSessions(ids);
+}
+
+function togglePinSession(id: string): void {
+  sessionsStore().togglePinSession(id);
+}
 
 async function ensureWorkspaceTrust(id: string, options?: ReadRequestOptions) {
-  const result = await requestWorkspaceTrust(id, options);
+  const result = await workspacesStore().ensureWorkspaceTrust(id, options);
   if (
     result.status === 'success' &&
     result.trusted &&
@@ -3219,8 +3245,6 @@ const sessionRoute = createSessionRoute(rawState, {
   selectSession: sessionSelection.selectSession,
   fetchSessionIntoList: sessionSelection.fetchSessionIntoList,
   setActiveSessionId,
-  beginNavigation: sessionSelection.beginNavigation,
-  isCurrentNavigation: sessionSelection.isCurrentNavigation,
 });
 
 const promptPipeline = usePromptPipeline(rawState, {
@@ -3238,7 +3262,6 @@ const promptPipeline = usePromptPipeline(rawState, {
   promptIdToAbort: mainPromptIdToAbort,
   selectSession: sessionSelection.selectSession,
   upsertSessionSorted,
-  watchDraftEntry: sessionRoute.watchDraftEntry,
 });
 
 watch(
@@ -3276,7 +3299,7 @@ function reloadSessionDirectoryViews(id: string): void {
     ? sessionReadScope.options(id)
     : sessionReadScope.offscreenOptions(id);
   filesStore().clearSessionFileTree(id);
-  void loadGitStatus(id, readOptions);
+  void filesStore().loadGitStatus(id, readOptions);
   void sessionInfoStore().refresh(id, readOptions);
 }
 
@@ -3313,8 +3336,9 @@ const workspaceBoot = createWorkspaceBoot(rawState, {
   connectEventsIfNeeded,
   modelProvider,
   bindSessionRoute: sessionRoute.bindSessionRoute,
-  leaveToDraft: sessionRoute.leaveToDraft,
+  writeSessionUrl: sessionRoute.writeSessionUrl,
   unpinSessions,
+  setActiveSessionId,
   sessionSelection,
   resumeObservationReads: () => {
     const sid = rawState.activeSessionId;
@@ -3328,41 +3352,25 @@ const workspaceBoot = createWorkspaceBoot(rawState, {
 });
 
 const { confirm } = useConfirmDialog();
-const { respondApproval, respondQuestion, dismissQuestion } = useApprovalActions();
-const { cancelTask, detachTask } = useTaskActions();
-const { createGoalObjective, createGoal, controlGoal, editGoalObjective } = useGoalActions({ t, promptPipeline });
-setModeHooks({
+configureWorkspaceHooks({
   persistSessionProfile,
-  confirmSwarmEnable: () =>
-    confirm({
-      title: t('workspace.swarmEnableTitle'),
-      message: t('workspace.swarmEnableConfirm'),
-      variant: 'primary',
-    }),
-});
-setGoalHooks({
-  pushOperationFailure: pushOperationFailure,
   confirmGoalStart: (objective) =>
     confirm({
       title: t('workspace.goalStartTitle'),
       message: t('workspace.goalStartConfirm', { objective }),
       variant: 'primary',
     }),
-  createDraftSession: promptPipeline.createDraftSession,
-  sendPrompt: promptPipeline.sendPrompt,
-  steerPromptDirect: promptPipeline.steerPromptDirect,
-  submitPromptInternal: promptPipeline.submitPromptInternal,
-  flushQueueHead: promptPipeline.flushQueueHead,
+  promptPipeline,
 });
-setPermissionsHooks({ persistSessionProfile });
+setFilesHooks({ pushOperationFailure: warningsStore().pushOperationFailure });
 setConfigHooks({
-  pushOperationFailure: pushOperationFailure,
+  pushOperationFailure: warningsStore().pushOperationFailure,
   pushConfigWarnings: warningsStore().pushConfigWarnings,
 });
-setApprovalsHooks({ pushOperationFailure: pushOperationFailure });
-setTasksHooks({ pushOperationFailure: pushOperationFailure });
-setUiPreferencesHooks({ pushOperationFailure: pushOperationFailure });
-setAuthHooks({ reload: () => workspaceBoot.load(), pushOperationFailure });
+setApprovalsHooks({ pushOperationFailure: warningsStore().pushOperationFailure });
+setTasksHooks({ pushOperationFailure: warningsStore().pushOperationFailure });
+setUiPreferencesHooks({ pushOperationFailure: warningsStore().pushOperationFailure });
+setAuthHooks({ reload: () => workspaceBoot.load() });
 setHostsHooks({
   onHostsChanged: ({ removed, becameDisabled }) => {
     if (removed.length > 0) {
@@ -3384,17 +3392,30 @@ setHostsHooks({
 });
 setWorkspacesHooks({
   selectSession: (sid, opts) => sessionSelection.selectSession(sid, opts),
-  openDraft: sessionRoute.openDraft,
-  leaveToDraft: sessionRoute.leaveToDraft,
+  writeSessionUrl: (sid, mode) => sessionRoute.writeSessionUrl(sid, mode),
+  setMainView: (view) => {
+    rawState.mainView = view;
+  },
+  setSessionLoading: (loading) => {
+    rawState.sessionLoading = loading;
+  },
+  setActiveSessionId,
+  refreshWorkspaceSkills: refreshSkillsForRoots,
 });
 
 setSessionListHooks({
-  pushOperationFailure: pushOperationFailure,
+  pushOperationFailure: warningsStore().pushOperationFailure,
   onSessionsArchivedLocally: async (ids) => {
     const idSet = new Set(ids);
     for (const id of ids) forgetSession(id);
     if (rawState.activeSessionId !== undefined && idSet.has(rawState.activeSessionId)) {
-      await sessionRoute.leaveSession();
+      const next = rawState.sessions[0];
+      if (next) {
+        await sessionSelection.selectSession(next.id, { urlMode: 'replace', skipTrack: true });
+      } else {
+        setActiveSessionId(undefined);
+        sessionRoute.writeSessionUrl(undefined, 'replace');
+      }
     }
   },
   onSessionDeletedLocally: async (id) => {
@@ -3403,13 +3424,22 @@ setSessionListHooks({
     sessionAdmin.dropSession(id);
     notifySessionDestroyed(id);
     notifySessionDeleted(id);
-    if (rawState.activeSessionId === id) await sessionRoute.leaveSession();
+    const wasActive = rawState.activeSessionId === id;
+    if (!wasActive) return;
+    const next = rawState.sessions[0];
+    if (next) {
+      await sessionSelection.selectSession(next.id, { urlMode: 'replace', skipTrack: true });
+    } else {
+      setActiveSessionId(undefined);
+      sessionRoute.writeSessionUrl(undefined, 'replace');
+      rawState.sessionLoading = false;
+    }
   },
   notify: warningsStore().pushWarning,
 });
 
 const sessionAdmin = useSessionAdmin({
-  pushOperationFailure: pushOperationFailure,
+  pushOperationFailure: warningsStore().pushOperationFailure,
   applySessionsArchivedLocally: sessionListStore().applySessionsArchivedLocally,
 });
 watch(
@@ -3680,13 +3710,13 @@ function onMainTurnEnd(
   const readOptions = sid === rawState.activeSessionId
     ? sessionReadScope.options(sid)
     : sessionReadScope.offscreenOptions(sid);
-  void loadGitStatus(sid, readOptions);
+  void filesStore().loadGitStatus(sid, readOptions);
   void sessionInfoStore().refresh(sid, readOptions);
-  refreshSessionWarnings(sid, readOptions);
+  warningsStore().refreshSessionWarnings(sid, readOptions);
   void modelsStore().loadSkillsForSession(sid, readOptions);
   if (sid === rawState.activeSessionId) {
     const diffRoot = filesStore().selectedDiffRoot;
-    if (diffRoot !== undefined) void loadGitStatus(sid, { ...readOptions, root: diffRoot });
+    if (diffRoot !== undefined) void filesStore().loadGitStatus(sid, { ...readOptions, root: diffRoot });
     if (status === 'idle' && !goalActive && isWindowHidden()) {
       sessionViewsStore().markUnread(sid);
     }
@@ -3862,10 +3892,6 @@ export function useKimiWebClient() {
     swarmMode,
     helloWorldMode: computed(() => modeStore().helloWorldMode),
     towerMode,
-    planModeAvailable,
-    swarmModeAvailable,
-    towerModeAvailable,
-    goalModeAvailable,
     goalMode,
     queued,
     promptPrediction: computed(() => {
@@ -3917,6 +3943,7 @@ export function useKimiWebClient() {
     load: workspaceBoot.load,
     selectSession: sessionSelection.selectSession,
     openSessionLink: sessionSelection.openSessionLink,
+    clearActiveSession: workspacesStore().clearActiveSession,
     openSessionAdmin: (workspaceId?: string) => {
       if (workspaceId !== undefined) {
         sessionAdmin.applyFilters({
@@ -3962,7 +3989,7 @@ export function useKimiWebClient() {
       if (entry !== undefined) await mainConversations.loadOlder(entry);
     },
 
-    loadWorkspaces: () => loadWorkspaces(),
+    loadWorkspaces: () => workspacesStore().loadWorkspaces(),
     loadMoreSessions: sessionListStore().loadMoreSessions,
     loadAllSessions: sessionListStore().loadAllSessions,
     ensureFlatSessions: sessionListStore().ensureFlatSessions,
@@ -3974,7 +4001,7 @@ export function useKimiWebClient() {
     selectWorkspace: (id: string) => workspacesStore().selectWorkspace(id),
     ensureWorkspaceTrust,
     trustWorkspace: async (id: string) => {
-      const result = await grantWorkspaceTrust(id);
+      const result = await workspacesStore().trustWorkspace(id);
       if (result.status === 'success' && result.trusted) {
         void modelProvider.loadSkillsForWorkspace(id);
         const sid = rawState.activeSessionId;
@@ -3997,11 +4024,10 @@ export function useKimiWebClient() {
     startSessionAndActivateSkill: promptPipeline.startSessionAndActivateSkill,
     startSessionAndOpenSideChat: promptPipeline.startSessionAndOpenSideChat,
     getDraftPromotion,
-    addWorkspaceByPath,
-    createWorkspace,
-    browseFs,
-    getFsHome,
-    mkdirFs,
+    addWorkspaceByPath: workspacesStore().addWorkspaceByPath,
+    browseFs: workspacesStore().browseFs,
+    getFsHome: workspacesStore().getFsHome,
+    mkdirFs: workspacesStore().mkdirFs,
 
     sendPrompt: promptPipeline.sendPrompt,
     wouldEnqueuePrompt: promptPipeline.wouldEnqueuePrompt,
@@ -4041,30 +4067,24 @@ export function useKimiWebClient() {
     useLocalForSessionWorktree: (sessionId: string) => promptPipeline.runSessionWorktreeAction(sessionId, 'useLocal'),
     recreateSessionWorktree: (sessionId: string) => promptPipeline.runSessionWorktreeAction(sessionId, 'recreate'),
     deleteSession: sessionListStore().deleteSessionWithOptions,
-    respondApproval,
-    respondQuestion,
-    dismissQuestion,
+    respondApproval: approvalsStore().respondApproval,
+    respondQuestion: approvalsStore().respondQuestion,
+    dismissQuestion: approvalsStore().dismissQuestion,
     pendingQuestionActions: approvalsStore().pendingQuestionActions,
     pendingApprovalActions: approvalsStore().pendingApprovalActions,
-    cancelTask,
+    cancelTask: tasksStore().cancelTask,
     pendingTaskCancellations: tasksStore().pendingTaskCancellations,
-    detachTask,
+    detachTask: tasksStore().detachTask,
     agentRunningOf: (sessionId: string, agentId: string) => agentStatesStore().running(sessionId, agentId),
     watchTaskOutput: taskOutputStream.watch,
     unwatchTaskOutput: taskOutputStream.unwatch,
     taskOutputOf: taskOutputStream.outputOf,
 
     setPermission: permissionsStore().setPermission,
-    setThinking: (level: ThinkingLevel): boolean => {
-      modelProvider.setThinking(level);
-      return true;
-    },
-    setPlanMode: modeStore().setPlanMode,
-    togglePlanMode: modeStore().togglePlanMode,
+    setThinking,
+    ...workspaceModeActions(sendTowerPrompt),
     setSpecMode: modeStore().setSpecMode,
     toggleSpecMode: modeStore().toggleSpecMode,
-    setSwarmMode: modeStore().setSwarmMode,
-    toggleSwarmMode: modeStore().toggleSwarmMode,
     setHelloWorldMode: modeStore().setHelloWorldMode,
     toggleHelloWorldMode: modeStore().toggleHelloWorldMode,
     clearPlan: async (sessionId?: string): Promise<boolean> => {
@@ -4130,15 +4150,6 @@ export function useKimiWebClient() {
       await getKimiWebApi().activatePluginCommand(sid, { pluginId, commandName, args });
       return true;
     },
-    setTowerMode: modeStore().setTowerMode,
-    toggleTowerMode: modeStore().toggleTowerMode,
-    sendTowerPrompt,
-    setGoalMode: modeStore().setGoalMode,
-    toggleGoalMode: modeStore().toggleGoalMode,
-    createGoalObjective,
-    createGoal,
-    controlGoal,
-    editGoalObjective,
     goalQueue: computed<readonly AppUpcomingGoal[]>(() => {
       const sid = rawState.activeSessionId;
       return sid ? (goalQueueStore().queueBySession[sid] ?? []) : [];
@@ -4152,10 +4163,8 @@ export function useKimiWebClient() {
     enqueue: promptPipeline.enqueue,
     renameSession: sessionListStore().renameSession,
     regenerateSessionTitle: sessionListStore().regenerateSessionTitle,
-    renameWorkspace,
-    saveWorkspace,
-    setWorkspacePrimary,
-    deleteWorkspace,
+    renameWorkspace: workspacesStore().renameWorkspace,
+    deleteWorkspace: workspacesStore().deleteWorkspace,
     reorderWorkspaces,
     setWorkspaceSortMode,
     pinWorkspace,
@@ -4185,19 +4194,19 @@ export function useKimiWebClient() {
 
     unqueue: promptPipeline.unqueue,
     reorderQueue: promptPipeline.reorderQueue,
-    searchFiles,
-    loadGitStatus,
-    loadFileDiff,
+    searchFiles: filesStore().searchFiles,
+    loadGitStatus: filesStore().loadGitStatus,
+    loadFileDiff: filesStore().loadFileDiff,
     clearFileDiff: filesStore().clearFileDiff,
 
-    readFileContent,
-    readHostFileContent,
-    readWorkspaceFileBlob,
-    probeWorkspacePath,
-    getFileDownloadUrl,
-    openWorkspaceFile,
-    revealWorkspaceFile,
-    resolveImageUrl,
+    readFileContent: filesStore().readFileContent,
+    readHostFileContent: filesStore().readHostFileContent,
+    readWorkspaceFileBlob: filesStore().readWorkspaceFileBlob,
+    probeWorkspacePath: filesStore().probeWorkspacePath,
+    getFileDownloadUrl: filesStore().getFileDownloadUrl,
+    openWorkspaceFile: filesStore().openWorkspaceFile,
+    revealWorkspaceFile: filesStore().revealWorkspaceFile,
+    resolveImageUrl: filesStore().resolveImageUrl,
 
     loadModels: modelProvider.loadModels,
     loadProviders: modelProvider.loadProviders,
@@ -4205,7 +4214,6 @@ export function useKimiWebClient() {
     skillsLoaded,
     activateSkill: promptPipeline.activateSkill,
     selectModel,
-    saveModelSelection,
     setSessionModel: (sessionId: string, modelId: string, thinking?: ThinkingLevel) => {
       beginModelSelect(sessionId);
       return modelProvider.setSessionModel(sessionId, modelId, thinking);

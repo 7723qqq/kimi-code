@@ -396,7 +396,7 @@
         "uuid": "14.0.1",
       },
       "devDependencies": {
-        "@moonshot-ai/app-client": "workspace:*",
+        "@moonshot-ai/app-ui": "workspace:*",
         "@moonshot-ai/vite-preset": "workspace:*",
         "linkedom": "^0.18.12",
         "typescript": "6.0.2",
@@ -486,7 +486,10 @@
         "@moonshot-ai/app-i18n": "workspace:*",
       },
       "devDependencies": {
+        "@moonshot-ai/vite-preset": "workspace:*",
         "typescript": "6.0.2",
+        "unplugin-icons": "^23.0.0",
+        "vitest": "4.1.4",
         "vue": "^3.5.35",
         "vue-tsc": "~3.2.0",
       },
@@ -572,24 +575,6 @@
         "ws": "catalog:",
       },
     },
-    "packages/kosong": {
-      "name": "@moonshot-ai/kosong",
-      "version": "0.5.6",
-      "dependencies": {
-        "@anthropic-ai/sdk": "^0.95.2",
-        "@google/genai": "^1.49.0",
-        "@moonshot-ai/kimi-i18n": "workspace:^",
-        "@moonshot-ai/runtime-shared": "workspace:^",
-        "openai": "^6.34.0",
-        "undici": "^8.5.0",
-        "zod": "catalog:",
-        "zod-to-json-schema": "^3.25.2",
-      },
-      "devDependencies": {
-        "ajv": "^8.18.0",
-        "ajv-formats": "^3.0.1",
-      },
-    },
     "packages/migration-legacy": {
       "name": "@moonshot-ai/migration-legacy",
       "version": "0.1.20",
@@ -605,26 +590,28 @@
       "dependencies": {
         "@antfu/utils": "^9.3.0",
         "@moonshot-ai/agent-core-v2": "workspace:^",
+        "@moonshot-ai/core": "workspace:^",
         "@moonshot-ai/runtime-shared": "workspace:^",
         "smol-toml": "catalog:",
         "yazl": "catalog:",
         "zod": "catalog:",
       },
       "devDependencies": {
+        "@anthropic-ai/sdk": "^0.95.2",
+        "@google/genai": "^1.49.0",
         "@moonshot-ai/agent-core-v2": "workspace:^",
         "@moonshot-ai/kimi-code-oauth": "workspace:^",
         "@moonshot-ai/kimi-code-product": "workspace:^",
         "@moonshot-ai/kimi-i18n": "workspace:^",
         "@moonshot-ai/klient": "workspace:^",
-        "@moonshot-ai/kosong": "workspace:^",
         "@types/yazl": "^2.4.6",
+        "openai": "^6.34.0",
       },
     },
     "packages/oauth": {
       "name": "@moonshot-ai/kimi-code-oauth",
       "version": "0.6.0",
       "dependencies": {
-        "@moonshot-ai/kosong": "workspace:*",
         "@moonshot-ai/runtime-shared": "workspace:*",
         "proper-lockfile": "^4.1.2",
         "zod": "catalog:",
@@ -1400,8 +1387,6 @@
     "@moonshot-ai/kimi-telemetry": ["@moonshot-ai/kimi-telemetry@workspace:packages/telemetry"],
 
     "@moonshot-ai/klient": ["@moonshot-ai/klient@workspace:packages/klient"],
-
-    "@moonshot-ai/kosong": ["@moonshot-ai/kosong@workspace:packages/kosong"],
 
     "@moonshot-ai/migration-legacy": ["@moonshot-ai/migration-legacy@workspace:packages/migration-legacy"],
 

@@ -3,9 +3,16 @@ import { chmod, mkdir, mkdtemp, rename, rm } from 'node:fs/promises';
 
 import { join } from 'pathe';
 
-import { Error2 } from '#/_base/errors/errors';
+import { ErrorCodes, Error2 } from '#/errors';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
-import { OsFsErrors } from '#/os/interface/hostFsErrors';
+
+async function tryRemove(fs: Pick<IHostFileSystem, 'remove'>, targetPath: string): Promise<void> {
+  try {
+    await fs.remove(targetPath);
+  } catch (error) {
+    void error;
+  }
+}
 
 export async function markRemoteBinaryExecutable(
   probe: { exec(args: readonly string[]): Promise<{ readonly exitCode: number }> },
@@ -21,7 +28,7 @@ export async function markRemoteBinaryExecutable(
     if (ohosChmodRun.exitCode === 0) return;
   }
   throw new Error2(
-    OsFsErrors.codes.OS_FS_UNAVAILABLE,
+    ErrorCodes.OS_FS_UNAVAILABLE,
     `failed to mark ${binPath} executable on the target`,
   );
 }
@@ -59,9 +66,9 @@ export async function writeRemoteStagedBinary(
       await fs.rename(staged, binPath);
     } else {
       await fs.writeBytes(binPath, bytes);
-      await fs.remove(staged).catch(() => {});
+      await tryRemove(fs, staged);
     }
   } finally {
-    await fs.remove(staged).catch(() => {});
+    await tryRemove(fs, staged);
   }
 }

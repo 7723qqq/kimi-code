@@ -10,6 +10,7 @@ import { subscribeMcpOAuthEvents } from '#/mcpCore/oauth/connectionBinding';
 import type { McpOAuthService } from '#/mcpCore/oauth/service';
 import { RefCountedMcpServerPool } from '#/mcpCore/refCountedPool';
 import { IProjectDirs } from '#/project/projectDirs/projectDirs';
+import type { McpDirs } from '#/project/projectMcpConfig/projectMcpConfig';
 import { IEnvironmentService, type EnvironmentResolver } from '#/app/environment/environment';
 import {
   IProjectMcpConfigService,
@@ -45,7 +46,7 @@ export class WorkspaceMcpService extends Disposable implements IProjectMcpServic
   private shutdown?: Promise<void>;
 
   constructor(
-    @IProjectDirs private readonly dirs: IProjectDirs,
+    @IProjectDirs private readonly dirs: McpDirs,
     @IEnvironmentService private readonly environmentResolver: EnvironmentResolver,
     @IProjectMcpConfigService private readonly mcpConfig: IProjectMcpConfigService,
     @IMcpOAuthService oauthService: McpOAuthService,

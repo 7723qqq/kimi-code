@@ -7,7 +7,6 @@ import {
   IAgentStateService,
   IAgentSwarmService,
   IAgentTodoService,
-  IAgentToolPolicyService,
   IAgentTowerService,
   MAIN_AGENT_ID,
   planKey,
@@ -17,7 +16,6 @@ import {
   type ServiceIdentifier,
 } from '@moonshot-ai/agent-core-v2';
 
-import { projectGoalStatus } from '../../../protocol/goal';
 import type { AgentState, GoalState, TodoItemState, UsageState } from '../../../protocol/ws-agent';
 import {
   missingConfiguredModelAlias,
@@ -32,13 +30,21 @@ interface ProfileSnapshot {
 const profileSnapshots = new WeakMap<IAgentScopeHandle, ProfileSnapshot>();
 let lastProfileRevision = 0;
 
-export function readAgentState(handle: IAgentScopeHandle, running: boolean): AgentState {
+export function readAgentState(handle: IAgentScopeHandle | undefined, running: boolean): AgentState {
+  if (handle === undefined) {
+    return {
+      status: running ? 'running' : 'idle',
+      compacting: false,
+      plan_mode: false,
+      swarm_mode: false,
+      tower_mode: false,
+    };
+  }
   const profile = optionalService(handle, IAgentProfileService);
   let model = profile?.getModel() ?? '';
   const isMain = handle.id === MAIN_AGENT_ID;
   const missingModel = isMain && model !== '' ? missingConfiguredModelAlias(handle) : undefined;
   if (missingModel !== undefined) model = '';
-  const toolPolicy = optionalService(handle, IAgentToolPolicyService);
   const settings = {
     model: text(model),
     missing_model: missingModel,
@@ -58,10 +64,6 @@ export function readAgentState(handle: IAgentScopeHandle, running: boolean): Age
     ...(compacting === null ? {} : { compacting_started_at: new Date(compacting.startedAt).toISOString() }),
     ...settings,
     profile_revision: profileRevision(handle, JSON.stringify(settings)),
-    plan_mode_available: isMain && toolPolicy?.isToolActive('ExitPlanMode') === true,
-    swarm_mode_available: toolPolicy?.isToolActive('AgentSwarm') === true,
-    tower_mode_available: isMain && optionalService(handle, IAgentTowerService)?.toolsAvailable === true,
-    goal_mode_available: isMain && toolPolicy?.isToolActive('UpdateGoal') === true,
   };
 }
 
@@ -73,6 +75,10 @@ export function readUsageState(handle: IAgentScopeHandle): UsageState | undefine
     max_context_tokens:
       status.maxContextTokens === undefined ? undefined : Math.round(status.maxContextTokens),
   };
+}
+
+function projectGoalStatus(status: GoalState['status']): GoalState['status'] {
+  return status === 'budget_limited' || status === 'usage_limited' ? 'blocked' : status;
 }
 
 export function readGoalState(handle: IAgentScopeHandle): GoalState | undefined {

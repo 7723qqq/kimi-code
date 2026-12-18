@@ -173,7 +173,7 @@ interface ConversationAttachment {
 
 const GLOBAL_SESSION_ID = '__global__';
 const CONVERSATION_PAGE_TURNS = 10;
-const AGENT_STATE_CONFIG_DOMAINS = new Set(['tools', 'experimental', 'models', 'providers']);
+const AGENT_STATE_CONFIG_DOMAINS = new Set(['experimental', 'models', 'providers']);
 
 function releaseConversation(subscription: AgentSubscription): void {
   subscription.generation += 1;

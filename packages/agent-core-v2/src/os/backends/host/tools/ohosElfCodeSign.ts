@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 
-import { Error2 } from '#/_base/errors/errors';
-import { OsFsErrors } from '#/os/interface/hostFsErrors';
+import { ErrorCodes, Error2 } from '#/errors';
 
 const ELF_MAGIC = 0x464c457f;
 const ELF_MAGIC_SIZE = 4;
@@ -42,7 +41,10 @@ interface Elf64Section {
 }
 
 function invalidElf(reason: string): Error2 {
-  return new Error2(OsFsErrors.codes.OS_FS_UNAVAILABLE, `Cannot self-sign OpenHarmony ELF: ${reason}`);
+  return new Error2(
+    ErrorCodes.OS_FS_UNAVAILABLE,
+    `Cannot self-sign OpenHarmony ELF: ${reason}`,
+  );
 }
 
 function sha256(bytes: Uint8Array): Buffer {
@@ -62,7 +64,10 @@ function readU32(bytes: Uint8Array, offset: number): number {
 }
 
 function readU64(bytes: Uint8Array, offset: number): number {
-  const value = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getBigUint64(offset, true);
+  const value = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getBigUint64(
+    offset,
+    true,
+  );
   if (value > BigInt(Number.MAX_SAFE_INTEGER)) {
     throw invalidElf('64-bit field exceeds safe integer range');
   }
@@ -82,7 +87,13 @@ function readSectionTable(bytes: Uint8Array): Elf64SectionTable {
   if (shentsize !== SECTION_HEADER_SIZE) {
     throw invalidElf(`unexpected section header size ${String(shentsize)}`);
   }
-  if (shnum === 0 || shnum >= SHN_LORESERVE || shstrndx === 0 || shstrndx >= shnum || shstrndx === SHN_XINDEX) {
+  if (
+    shnum === 0 ||
+    shnum >= SHN_LORESERVE ||
+    shstrndx === 0 ||
+    shstrndx >= shnum ||
+    shstrndx === SHN_XINDEX
+  ) {
     throw invalidElf('missing or extended section header table is not supported');
   }
   const shoff = readU64(bytes, 40);
@@ -123,7 +134,11 @@ function findCodeSignSection(bytes: Uint8Array, table: Elf64SectionTable): Elf64
 }
 
 function assertValidCodeSignSection(bytes: Uint8Array, section: Elf64Section): void {
-  if (section.offset % PAGE_SIZE !== 0 || section.size < PAGE_SIZE || section.size % PAGE_SIZE !== 0) {
+  if (
+    section.offset % PAGE_SIZE !== 0 ||
+    section.size < PAGE_SIZE ||
+    section.size % PAGE_SIZE !== 0
+  ) {
     throw invalidElf('.codesign section offset or size is not 4K-aligned');
   }
   if (section.offset + section.size > bytes.length) {
@@ -155,9 +170,7 @@ export function hasOhosElfCodeSign(bytes: Uint8Array): boolean {
 function hashBlock(hashes: readonly Buffer[], startIndex: number): Buffer {
   const block = Buffer.alloc(PAGE_SIZE);
   for (let j = 0; j < HASHES_PER_BLOCK && startIndex + j < hashes.length; j++) {
-    const hash = hashes[startIndex + j];
-    if (hash === undefined) break;
-    hash.copy(block, j * HASH_SIZE);
+    hashes[startIndex + j]?.copy(block, j * HASH_SIZE);
   }
   return sha256(block);
 }
@@ -176,9 +189,9 @@ function computeFsVerityRootHash(bytes: Buffer, codeSignOffset: number): Buffer 
     level.push(sha256(page));
   }
   if (bytes.length <= PAGE_SIZE) {
-    const leaf = level[0];
-    if (leaf === undefined) throw invalidElf('not a valid ELF binary');
-    return leaf;
+    const first = level[0];
+    if (first === undefined) throw invalidElf('empty ELF binary');
+    return first;
   }
   while (level.length > HASHES_PER_BLOCK) {
     const next: Buffer[] = [];

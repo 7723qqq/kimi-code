@@ -62,12 +62,6 @@ describe('cron-store', () => {
     expect(await listCronTasks(sessionDir)).toEqual([]);
   });
 
-  it('returns [] when there is no cron directory', async () => {
-    const { sessionDir, cleanup: c } = await buildSessionFixture('sample-main');
-    cleanup = c;
-    expect(await listCronTasks(sessionDir)).toEqual([]);
-  });
-
   it('lists 8-hex ids in any case and ULID ids, and skips other file names', async () => {
     const { sessionDir, cleanup: c } = await buildSessionFixture('sample-main');
     cleanup = c;
@@ -81,6 +75,12 @@ describe('cron-store', () => {
       'DEADBEEF',
       '01ARZ3NDEKTSV4RRFFQ69G5FAV',
     ]);
+  });
+
+  it('returns [] when there is no cron directory', async () => {
+    const { sessionDir, cleanup: c } = await buildSessionFixture('sample-main');
+    cleanup = c;
+    expect(await listCronTasks(sessionDir)).toEqual([]);
   });
 
   it('folds cron records from wire.jsonl (v2 layout)', async () => {

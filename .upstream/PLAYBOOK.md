@@ -2,12 +2,7 @@
 
 上游 `MoonshotAI/kimi-code` 用 pnpm + Node 构建，本 fork 用 Bun。**这不是排除上游功能的理由，是翻译的理由。** 每搬一条上游提交，先在这里找到对应形态，再动手。
 
-规则：
-1. **功能与结果必须完全一致；禁止替代/近似实现，不能改名，不能变更文件位置，缺什么就完整补什么**（见 `CONVENTIONS.md` → `No substitute or approximate implementations`）：
-   - 上游引入新包、新模块、新测试夹具（如 `fakeKimiWebApi.ts`）或新校验逻辑而当前分支尚未具备时，**必须按原名、原路径完整补齐该依赖/模块/校验与接线**；严禁以“fork 当前未装该包 / 缺该文件 / 不在初始 scope”为由用原生 API 仿写、自研 shim、局部假对象或删减逻辑来绕过。
-   - **不能改名、不能变更文件位置**：禁止擅自更改上游的符号名、API/路由名、`operationId`、配置键或文件路径/存放位置；**上游规范命名无条件优先**，严禁为了迁就 fork 既有命名而给上游接口改名。若撞车方只是本 fork 独有的第一方/内部扩展，保留上游原名并直接将 fork 自研旧扩展顺延迁至不冲突的专用名（全量同步调用方、schema/OpenAPI、文档与测试并保持行为 100% 不变，再在本表记一行），无需反问用户“是否跟上游同名”；仅当冲突涉及对外第三方契约或需废弃用户可见功能时才停下来请用户拍板（且必须写明“谁是上游、谁是 fork 独有、建议让路方案”）。
-   - **提速前提**：允许优化性能以提升速度，但功能、边界行为与输出结果必须 100% 完全一致（严禁删校验或牺牲缓存一致性换速度）。
-2. 发现表中没有的工具链形态，先补一行再改代码。改完的门槛见 `specs/upstream-sync-ledger/design.md` 的 Gate 一节。
+规则：发现表中没有的形态，先补一行再改代码。改完的门槛见 `specs/upstream-sync-ledger/design.md` 的 Gate 一节。
 
 ## 工具链
 
@@ -15,7 +10,7 @@
 | --- | --- | --- |
 | `pnpm-workspace.yaml` 增删成员 | 根 `package.json` → `workspaces.packages` | `bun install` |
 | 同上，且影响 Nix 构建 | 同步 `flake.nix` 的 workspace 列表 | `bun run check:nix-workspace` |
-| `pnpm-lock.yaml` 依赖变更 / 新增依赖（如 `vue-router` 等） | 在对应 `package.json` 增改依赖后用 `bun install` 重生成 `bun.lock`（必要时同步 `flake.nix`） | `bun install --frozen-lockfile`（严禁不装依赖手写替代实现） |
+| `pnpm-lock.yaml` 依赖变更 | 根 `package.json` → 改依赖后用 `bun install` 重生成 `bun.lock` | `bun install --frozen-lockfile` |
 | `pnpm-lock.yaml` 里的 `catalog:` 引用 | 根 `package.json` → `workspaces.catalog` | `bun run check:catalog-versions` |
 | `pnpm -r <script>` | `bun run --filter './packages/*' <script>` | 根 `package.json` scripts |
 | `pnpm --filter <pkg> <script>` | `bun run --filter '<glob>' <script>` | 同上 |
@@ -79,14 +74,12 @@
 - `tools/review/silent-catch-baseline.txt` 里 `packages/kap-server/src/transport/ws/v1/sessionEventBroadcaster.ts` 的配额是 8（原 5）。`4306e8396b` 提高了配额但提交说明未写明：多出的 3 处 `catch {}` 来自 `e1f0d5c5c8` 的会话 feed 推送路径（`turns.failed`、`turns` 分页快照、单条 conversation 事件），语义是单个 WebSocket 目标发送失败只放弃该次推送、不中断广播器，可接受。这不是历史欠账；后续重构该文件时应重新评估并收窄配额。
 - `tools/review/silent-catch-baseline.txt` 里 `apps/kimi-code/src/utils/clipboard/clipboard-text.ts` 的配额是 2（原 1）。`Bun.spawn` 改写带入的第二处 `catch {}` 是 `spawnClipboardProcess` 的 `kill` 适配层：`Bun` 的 `Subprocess.kill` 在写入进程已经退出时会抛错，而超时路径要的正是"进程不再占用剪贴板选择区"，该错误既无补救动作也不影响随后 `claim()` 返回 `false`，与 `clipboard-common.ts` 已登记的同类适配层语义相同；另一处是原生剪贴板 `setText` 失败后继续走平台命令回退，错误本身就是控制流。两处都必须忽略，不是历史欠账；若以后给适配层接入诊断日志，应同步收窄配额。
 
-## 已知差异（历史冻结边界；新改动须先服从规则 1）
-
-> **边界说明**：下表中涉及“未搬、路径搬迁、目录保留或仅部分落地”的历史条目（包括 `node-local -> host`、`app-client` 图标、`browser-mcp`、`B12` 期间历史决定等）均属于**已经审批冻结的历史记录**。任何**新移植、返工或重构**必须严格遵守顶部规则 1（[CONVENTIONS.md](../CONVENTIONS.md#no-substitute-or-approximate-implementations)）：**缺依赖即补装、缺模块/夹具/守卫即按原名原路径完整补齐，严禁引用下表中的历史特例作为新建替代实现、擅自改名或挪动文件路径的依据**。
+## 已知差异（每次都要记住）
 
 | 差异 | 影响 | 处置 |
 | --- | --- | --- |
 | 本地独自 2276 条提交，远超上游 61 条未合入 | 上游改动落在本地改过的文件上时，不能照搬 | 先读本地实现，判断等价与否，再决定改哪里 |
-| `apps/kimi-inspect`（历史遗留目录已随上游 #4514 删除，B12） | 上游与本地均已移除该包（工作区偶发残留空构建目录不属于源码包） | 已完成删除（见 B12）；不要恢复或引用它 |
+| 本地多 `apps/kimi-inspect` | 上游 #4514 删除了它 | 已决定跟着删除（B12） |
 | 本地多 `.github/workflows/codeql.yml`、`release-native.yml`；少 `canary-release.yml` | 上游 CI 改动不能整文件搬 | 只提取"检查什么"，落到本地 workflow 结构里 |
 | 本 fork 有完整 i18n（中英双语），上游没有 | 任何新增用户可见字符串都要走 `t()` | 触发 i18n 三项检查 |
 | `packages/agent-core-v2`、`kap-server`、`transcript` 是零注释区 | 照搬上游代码会带进注释，直接卡 gate | 搬完删注释，`bun run check:no-comments` |
@@ -108,7 +101,7 @@
 | 2.7.0 loop 运行时已切换到上游 `loop/core`，machine loop 退役 | fork 的 in-turn steer、turnScoped notify、bypassMaxSteps、afterExecute、context memory 请求历史等契约必须继续由适配层提供 | 以 backup tag `wip-2.7-loop-runtime-adoption-6e7adb5932` 为准合入；`coreLoopService.test.ts` 与全量 agent-core-v2 套件全绿后才算完成；`test/lint/unreachable-modules.txt` 的 upstream-dead 条目随迁移清理 |
 | 上游 2.7 的 core loop 按模型顺序一次只启动一个 tool call；fork 旧 machine loop 并行启动 sibling | 依赖 sibling 并行/abort 的用例必须按顺序语义改写；`abortTool` 只影响当前运行中的 call | 接受上游顺序执行（2026-11-24）；`toolAdapter.test.ts` 的 sibling 用例与 `core/record.test.ts` 的 detached 用例改为顺序启动；并行需求另行设计 |
 
-| 上游 #4965 删除 KAP 的预测提示、会话子代理、goal 编辑与 session abort 等“废弃”接口，并把 prompts abort 收窄为 abort-only；fork 的 klient/SDK 与桌面/TUI 仍在调用这些接口 | 照搬删除会让 `predictNextPrompt`、goal 编辑、子代理列表与会话 abort 立即失效；fork 的 `cancel` 动作已用自有 `cancelSessionRequestSchema` 提供等价能力 | 有意偏离：保留这些 KAP 接口与 schema，abort→cancel 以 fork 的 `cancel` 动作为准；本行随台账 #4965 记为 not-applicable，删除需先移除对应客户端能力 |
+| 上游 #4965 删除 KAP 的废弃接口，但后续 #5180 恢复了 predict 路由、#5013 把 `HOST_API_LEVEL` 回滚为 1；fork 的 goal 引擎仍可能产生 `budget_limited`/`usage_limited` | 按 #4965 原样删会把已恢复的 `predict-prompt` 误删，也会让 goal 帧暴露官方客户端不认识的 6 态 status | 2026-12-15 已按 `upstream/main` 净效果落地：删除 connections/gui/store/messages/children/goal/GET profile/session `:abort`/prompts `steer` action，clientConfigs 改 GET `/client-configs/{name}`；预测路由与 `HOST_API_LEVEL=1` 保留；goal 状态投影（`budget_limited`/`usage_limited`→`blocked`）内联到 `transport/ws/v1/agentState.ts` 供 fork 的 6 态引擎使用（上游已收窄为 4 态）。台账 #4965 关闭为 ported |
 
 | 上游 #5337 用 `loopLifecycleEvents` 能力标志把 `turn.ended.loopEnd`（drained/idle）接到 TUI：phase 置 waiting、`finalizeLoopEnd` 出队并写通知；fork 从未载入该能力标志，也没有 `finalizeLoopEnd`/`resumeLoopEnd` | 照搬会让 TUI 在 loop 排水时提前把 phase 变成 waiting，与 fork 的 queuedMessageDispatchPending/turnScoped notify 语义冲突 | 有意偏离：引擎侧保留 loopEnd 计算与 wire 字段（core loop-actor 的 postTurnLoopEnd/settleLoopEnd + closeUnfinished(followedByWork) 已落地，record 测试覆盖 idle），TUI 继续按既有 turn 语义收尾、忽略 loopEnd；要接 UI 需先设计 fork 自己的能力标志与 queued 出队时序 |
 | 上游 2.8 的 Workspace → Project 重命名（#5206） | 2026-11-26 起跟随上游：文件和符号统一用 Project，避免后续同步时同一概念两套名字；fork 独有功能保留 | 执行 #5206 的机械改名（106 文件移动、443 处 import、104 个顶层声明），按上游的“保留项”清单保留 DI/state/event/配置/持久化字符串与 workspaceId 等成员名；fork 功能在改名后重新接回 |
@@ -118,7 +111,7 @@
 | `wait_for` 在本 fork 是 `default: true`（默认开），上游是 `experimental`（默认关） | 照搬会把已发布的 WaitFor 工具对所有存量用户静默关掉 | 有意偏离：给 `wait_for` `ga`（唯一能表达“默认开”的 stage）。代价是上游 `ga` 在读 `configValue` 之前就返回，`[experimental.<profile>] wait_for = false` 会被忽略；因此 fork 额外让 `ga` 尊重显式 config 值（见下一行），保住今天“默认开、env 与 config 都能关”的行为。改回上游语义只需删掉那两行 |
 | 上游 `evaluate()` 对 `ga` 直接 `return { enabled: true }`，忽略 `configValue` | fork 的 `ga` 若照搬，设置页与 TUI 的开关会写进 config 后被 `/meta` 覆盖回开，变成一个按了没反应的开关 | 有意偏离：`ga` 先看 `configValue`，有显式值就按它走（`source: 'config'`），没有才默认开。fork 的 `ga` 因此是“默认开，可显式关”，上游的是“永远开”。目前上游没有任何 flag 用 `ga`，所以不影响别的 flag |
 | 上游把 `KIMI_CODE_EXPERIMENTAL_FLAG` 收窄成只开 `beta`（`betaState()` 只在 `stage === 'beta'` 时被读） | 本 fork 的 `CONVENTIONS.md` 写明它“enables all”，`flag.test.ts` 有四条用例钉住；照搬会让所有用这一个变量开实验的用户失去除 beta 外的全部 flag | 有意偏离：`evaluate()` 在 config 之后保留一条 `master-env` 分支，非 beta stage 也能被它打开。删掉这一条即回到上游语义 |
-| 上游 `experimentalFromToml` 把 legacy 扁平 key 迁进桶时，`LEGACY_CLI_ONLY_EXPERIMENTAL_KEYS = { notify_user }` 只写 `cli` 桶 | 2.10.0 期间 fork 曾把所有 legacy 扁平 key 都迁进 `cli` 与 `desktop` 两个桶（桌面/Web store 写扁平 `notify_user`，只迁 `cli` 会丢掉桌面设置）；M139 按 #5955 全量对齐上游 | 已对齐上游：恢复 `LEGACY_CLI_ONLY_EXPERIMENTAL_KEYS`，扁平 `notify_user` 只迁入 `cli` 桶，其余扁平 key 仍迁入两个桶（显式桶值优先）；`packages/agent-core-v2/test/app/flag/flag.test.ts` 与 `packages/node-sdk/test/config.test.ts` 钉住 |
+| 上游 `experimentalFromToml` 把 legacy 扁平 key 迁进桶时，`LEGACY_CLI_ONLY_EXPERIMENTAL_KEYS = { notify_user }` 只写 `cli` 桶 | 上游的 web 与 CLI 共用 `cli` profile；本 fork 的扁平 `notify_user` 是桌面/Web store（`setNotifyUserEnabled`）写的，只迁到 `cli` 会让桌面用户静默丢掉这个设置 | 有意偏离：所有 legacy 扁平 key 都迁进 `cli` 与 `desktop` 两个桶（显式桶值优先）。该常量在 fork 里不再存在 |
 | 上游 `flagService.ts` 里约 250 行的 legacy tower 配置迁移（需要 `IFileSystemStorageService`、`FileStorageService`、`resolveConfigPath` 与一次性历史布局标记） | 与“服务端驱动的实验功能系统”无关，是一次历史迁移 | 未搬：`IFlagService.ready` 保留为 `Promise.resolve()`，接口形状与上游一致，后续补迁移时不需要改接口。`experimentalFromToml` 的扁平 key 迁移是搬了的（见上），它才决定存量配置能不能继续用 |
 | 上游 TUI 按 `effectTiming` 决定是否重载会话（`immediate` 才重载），本 fork 是“除 `notify_user` 外一律重载” | 上游规则会让 `tower`（`restart`）改动不再重载会话，这是 fork 今天有的行为；`experiments-selector.ts` 也不在本批次范围内，无法像上游那样展示 Beta 总开关 | 有意偏离：保留 fork 的重载规则。后续若要对齐，需要连同 selector 的 Beta 展示一起做 |
 | goal 完成判定器（`IAgentGoalJudgeService`）只经 `goalFeature.ts` 的 `contributeAgentService` 注册（`OnScopeCreated`），文件底部不得自注册 | 该判定器已两次在边界移动中被当作“无引用死代码”删掉接线（aa4f3b6 删模块、fork 对齐丢 import、工具重写丢调用），完成判定随之静默失效且无测试报错 | 钉住全部边：`tools/review` 的 `goal-judge-wiring` 检查（CI `--check=` 列表内）断言注册唯一路径与 UpdateGoal/回合结束两处调用；`test/features/goal/goalJudgeWiring.test.ts` 用真实判定器（不替换 stub）跑通无 criterion 目标回合结束判定。删任一边先过这两关 |
@@ -164,15 +157,14 @@
 | 上游 #6085 的 ctor 一次构造 + `beforeStart` 屏障 + `seedProfile` | fork 无 core `acquireGate`，以 service 层 `released` 闸门 + pending 队列复刻屏障，`drainPendingToLoop` 在 quiescence 中早退保 mid-compaction 延迟提交；`seedProfile` 无 `actor.act`，以 open/idle 同步守卫等价；compaction 捕获过滤尾部空 loadable 快照注入（持久化保留、compaction 后 rearm）；`agentLifecycle` 在 `rosterAdopt` 后 seal+open 保 in-flight handle 同步可见性 | `loop.test`/`fullCompaction.test`/`forkParity.test` 锁定；改 submit/drain 或 latch 时序时禁绕过 quiescence 早退，禁摘除 loadable 注入持久化 |
 | 上游 #6173 的 afterRestore 无序屏障 + 急切构造 | fork 屏障插入点留在 `drainRestoredWaiters` + 首次 `drainQueue()` 之后、`notifyDidReplay` 之前（保 drainCounts 清零）；actor 迟到分支保留，fork 独有 profile/spec/spec-run/superagent-mode 与 mcp 注册在 ready 阶段走立即执行兜底；tower/modeMutex 采 (a)：`beforeTowerEnter` 复用 `evictConflictsOf`+`pauseActiveGoal` 的 fork void+catch 语义（不采上游 await pauseGoal 传播），`@ref` LiveRef 破环 | `eventDispatcher.test` afterRestore 六例 + lifecycle/loop/task/modeMutex 套件锁定；新增注册点禁假设晚构造时屏障未起 |
 | 上游 #6183 的 session permissionModeCoordinator | fork 广播统一走协调器（`bindBootstrap` 改调 `applyStartupDefault()`、删 `broadcastPermissionMode`、kap 改走 `coordinator.broadcast`）；tower pin 在构造器最前段、`afterRestore('tower')` 之前注册；`applyStartupDefault` 保持 managed alignMode + `permissionModeConfiguredKey` 恢复守卫的 fork 语义 | coordinator 五例（含 pin 谓词与 tower-worker pin）+ lifecycle/permissionMode 锁定；新增广播入口禁绕过协调器直调 lifecycle |
-| 上游 #4845 的 node:sqlite 单后端 + 删 /search | fork 单集合适配保留 #6021 carry-over（stale key stat+fresh-read 合并）、#6014 generationPublished 停放、#6024 shutdown、.index-dirty/.index-cache 与 prepare deadline-joining；S5 完成：memoryStore/associativeMemory 迁移至本地 node:sqlite SqliteKv（key-value，search 用本地 tokenize），sessionQuery/associativeMemory tokenize 改用本地 `_base/utils/tokenize`，memoryTool/fileProjectPersistence LockFile 改用本地 `_base/utils/fileLock`，native minidb worker 链移除，`packages/minidb` 已删除，依赖/lock/flake/oxlint/ratchet/review 基线同步清理；稳定标识 `KIMI_CODE_PERSISTENCE_MINIDB_READMODEL` 保留；visibility 写入源在 fork dormant（mask=0 全可见语义不变）；kap goldens 含并发 goalQueue 字段待该集群落地后刷新 | `sqliteQueryStore.test`/`sessionIndex.test`/`forkParity`/memoryStore/associativeMemory/sessionQuery 套件锁定；minidb 包删除后无源码 import 残留 |
-| 上游 #5994 的 CLI 会话导入新增 `GET /api/v1/sessions:importable` 与 `POST /api/v1/sessions:import`（`operationId: importSessions`、`KimiWebApi.importSessions(ids, target)`）；fork 既有的第一方 Claude Code/Codex 外部导入占用了同一组路由与方法名（`POST /sessions::import`、`operationId: importSessions`、`KimiWebApi.importSessions(input?)`） | 同名同路由会撞车；按“上游规范命名无条件优先”规则，fork 独有的第一方旧扩展顺延改名并全量同步调用方，行为保持 100% 不变 | 上游 CLI 导入保留原名与路径（`GET /sessions::importable` + `POST /sessions::import`，`operationId: importSessions`/`listImportableSessions`，`KimiWebApi.importSessions(ids, target)`）；fork 独有的 Claude Code/Codex 外部导入迁至 `POST /sessions::import-external` + `operationId: importExternalSessions` + `KimiWebApi.importExternalSessions(input?)`，`GET /sessions::import-candidates` 不变，请求/响应字段与导入行为原样保留；调用方（桌面 `ImportSessionsDialog`、app-core client/hostRouting/types）、schema/OpenAPI/contract、`apiSurface` 快照、`kap.md` 与测试同步更新 |
+| 上游 #4845 的 node:sqlite 单后端 + 删 /search | fork 单集合适配保留 #6021 carry-over（stale key stat+fresh-read 合并）、#6014 generationPublished 停放、#6024 shutdown、.index-dirty/.index-cache 与 prepare deadline-joining；原 minidb 消费者（memoryStore/associativeMemoryStore/sessionQuery/LockFile）已迁至 node:sqlite 与 `_base/lockfile` / `_base/textIndex`，`packages/minidb` 与 minidb-worker 已完整删除；visibility 写入源已随 #5731/#5743 落地，kap schema/goldens 的 `goal_completion_criterion` 已同步 | `sqliteQueryStore.test`/`sessionIndex.test`/`memoryStore.test`/`associativeMemory`/`lockfile.test`/`forkParity` 锁定；改 `MemoryStore`/`AssociativeMemoryStore` 时保持 `node:sqlite` 与同步 `close()` 句柄释放 |
 
 ## 每条的落地顺序
 
 1. `git show <sha>` 读上游改动
 2. **在动笔前，把这条提交触及的每个源文件的上游完整 post-image 读一遍**（`git show <sha>:<path>`），并与本地同路径文件逐行对比；新增的测试文件同样整份读。只看 diff hunk 不够：hunk 之外的本地文件可能早已与上游 pre-image 分叉，diff 不会显示这部分差异，照 hunk 改会漏搬或搬错。写完后必须能逐条说明"本地与上游 post-image 的差异只剩哪些 fork 自有块"
 3. 在本表找到对应形态
-4. 读本地同类实现，判断是"原样搬""需翻译"还是"已经等价"；若本地缺少上游新增的依赖包、前置模块、测试夹具或守卫函数，**按原名与原文件位置直接补齐该依赖/模块后再搬**，禁止改名、挪位置或用替代方案绕过；做性能优化也必须保证功能与结果完全一致
+4. 读本地同类实现，判断是"原样搬""需翻译"还是"已经等价"
 5. 改代码，同时补测试（测试用 `bun:test`）
 6. 跑 `design.md` 的 Gate
 7. 按 `CONVENTIONS.md` 的范围与模块完整性规则记录接线和行为证据；`--probe` 记探针，`--verify` 只校验证据，再用 `--set` 写判定（命令见 `DEVELOP.md` → Upstream Gap Tracking）。

@@ -268,7 +268,8 @@ export function isConcurrencySafe(
 ): boolean {
   if (execution.concurrencySafe !== undefined) return execution.concurrencySafe;
   return (execution.accesses ?? ToolAccesses.all()).every(
-    (access) => access.kind === 'file' && (access.operation === 'read' || access.operation === 'search'),
+    (access) =>
+      access.kind === 'file' && (access.operation === 'read' || access.operation === 'search'),
   );
 }
 

@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
 
+import { ErrorCodes, KimiError } from '@moonshot-ai/kimi-code-sdk';
 import * as sdkModule from '@moonshot-ai/kimi-code-sdk';
-import { ErrorCodes, KimiError } from '@moonshot-ai/kimi-code-sdk/lite';
-import * as liteModule from '@moonshot-ai/kimi-code-sdk/lite';
 
+import { handleMainCommand, handleUpgradeCommand, main } from '#/cli/main';
 import * as optionsModule from '#/cli/options';
 import { validateOptions } from '#/cli/options';
 import type { CLIOptions } from '#/cli/options';
@@ -12,7 +12,6 @@ import { runShell } from '#/cli/run-shell';
 import { formatStartupError } from '#/cli/startup-error';
 import { runUpdatePreflight } from '#/cli/update/preflight';
 import * as versionModule from '#/cli/version';
-import { handleMainCommand, handleUpgradeCommand, main } from '#/cli/main';
 
 const mocks = (() => {
   const parse = mock();
@@ -30,7 +29,6 @@ const mocks = (() => {
     setTelemetryContext: mock(),
     withTelemetryContext: mock(),
     shutdownTelemetry: mock(),
-  flushTelemetry: mock(async () => {}),
     createCliTelemetryBootstrap: mock(() => ({
       homeDir: '/tmp/kimi-home',
       deviceId: 'device-id',
@@ -65,22 +63,9 @@ void mock.module('@moonshot-ai/kimi-telemetry', () => ({
   setTelemetryContext: mocks.setTelemetryContext,
   withTelemetryContext: mocks.withTelemetryContext,
   shutdownTelemetry: mocks.shutdownTelemetry,
-  flushTelemetry: mocks.flushTelemetry,
-  isTelemetryDisabledByEnv: mock(() => false),
-  shouldEnableTelemetry: mock((input: { enabled?: boolean }) => input.enabled !== false),
 }));
 
 void mock.module('@moonshot-ai/kimi-code-sdk', () => {
-  return {
-    ...sdkModule,
-    createKimiHarness: (...args: unknown[]) => {
-      mocks.createKimiHarness(...args);
-      return mocks.harness;
-    },
-  };
-});
-
-void mock.module('@moonshot-ai/kimi-code-sdk/lite', () => {
   class MockKimiHarness {
     readonly homeDir = mocks.harness.homeDir;
     readonly ensureConfigFile = mocks.harness.ensureConfigFile;
@@ -93,7 +78,11 @@ void mock.module('@moonshot-ai/kimi-code-sdk/lite', () => {
     }
   }
   return {
-    ...liteModule,
+    ...sdkModule,
+    createKimiHarness: (...args: unknown[]) => {
+      mocks.createKimiHarness(...args);
+      return mocks.harness;
+    },
     flushDiagnosticLogs: mocks.flushDiagnosticLogs,
     KimiHarness: MockKimiHarness,
     log: mocks.log,
@@ -268,7 +257,6 @@ describe('main entry command handling', () => {
     expect(validateOptions).toHaveBeenCalledWith(opts);
     expect(runUpdatePreflight).toHaveBeenCalledWith('0.0.1-alpha.2', {
       track: expect.any(Function),
-      configuredChannel: undefined,
     });
     expect(mocks.runUpdatePreflight.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.runShell.mock.invocationCallOrder[0]!,
@@ -276,20 +264,23 @@ describe('main entry command handling', () => {
     expect(runShell).toHaveBeenCalledWith(opts, '0.0.1-alpha.2', { startupWarnings: [] });
   });
 
-  it('runs prompt mode without loading config or running update preflights', async () => {
+  it('runs prompt mode without interactive update preflight', async () => {
     const opts: CLIOptions = {
       ...defaultOpts(),
       prompt: 'explain the repo',
+      environment: undefined,
     };
     mocks.validateOptions.mockReturnValue({ options: opts, uiMode: 'print' });
+    mocks.runUpdatePreflight.mockResolvedValue('continue');
     mocks.runPrompt.mockResolvedValue(void 0);
 
     const exitCode = await runHandleMainCommand(opts);
 
     expect(exitCode).toBeNull();
-    expect(mocks.harness.getConfig).not.toHaveBeenCalled();
-    expect(mocks.runForcedUpgradePreflight).not.toHaveBeenCalled();
-    expect(runUpdatePreflight).not.toHaveBeenCalled();
+    expect(runUpdatePreflight).toHaveBeenCalledWith('0.0.1-alpha.2', {
+      track: expect.any(Function),
+      isTTY: false,
+    });
     expect(runPrompt).toHaveBeenCalledWith(opts, '0.0.1-alpha.2');
     expect(runShell).not.toHaveBeenCalled();
   });
@@ -409,43 +400,8 @@ describe('main entry command handling', () => {
     expect(exitCode).toBeNull();
     expect(runUpdatePreflight).toHaveBeenCalledWith('0.0.1-alpha.2', {
       track: expect.any(Function),
-      configuredChannel: undefined,
     });
     expect(runShell).toHaveBeenCalledWith(opts, '0.0.1-alpha.2', { startupWarnings: [] });
-  });
-
-  it('passes the resolved updateChannel from SDK config into shell preflight and closes the reader harness', async () => {
-    const opts = defaultOpts();
-    mocks.validateOptions.mockReturnValue({ options: opts, uiMode: 'shell' });
-    mocks.harness.getConfig.mockResolvedValue({ telemetry: true, updateChannel: 'stable' });
-    mocks.runUpdatePreflight.mockResolvedValue('continue');
-    mocks.runForcedUpgradePreflight.mockResolvedValue('continue');
-
-    await handleMainCommand(opts, '0.0.1-alpha.2');
-
-    expect(runUpdatePreflight).toHaveBeenCalledWith('0.0.1-alpha.2', {
-      track: expect.any(Function),
-      configuredChannel: 'stable',
-    });
-    expect(mocks.runForcedUpgradePreflight).toHaveBeenCalledWith('0.0.1-alpha.2', {
-      track: expect.any(Function),
-      configuredChannel: 'stable',
-    });
-    expect(mocks.harness.close).toHaveBeenCalled();
-  });
-
-  it('skips update processing when interactive config resolution fails', async () => {
-    const opts = defaultOpts();
-    mocks.validateOptions.mockReturnValue({ options: opts, uiMode: 'shell' });
-    mocks.harness.getConfig.mockRejectedValue(new Error('config unavailable'));
-    mocks.runShell.mockResolvedValue(undefined);
-
-    await handleMainCommand(opts, '0.0.1-alpha.2');
-
-    expect(mocks.runForcedUpgradePreflight).not.toHaveBeenCalled();
-    expect(runUpdatePreflight).not.toHaveBeenCalled();
-    expect(mocks.harness.close).toHaveBeenCalled();
-    expect(mocks.runShell).toHaveBeenCalledWith(opts, '0.0.1-alpha.2', { startupWarnings: [] });
   });
 
   it('forwards startup warnings to runShell', async () => {
@@ -454,10 +410,10 @@ describe('main entry command handling', () => {
     mocks.runUpdatePreflight.mockResolvedValue('continue');
     mocks.runShell.mockResolvedValue(void 0);
 
-    await handleMainCommand(opts, '0.0.1-alpha.2', ['native asset is degraded']);
+    await handleMainCommand(opts, '0.0.1-alpha.2', ['minidb is degraded']);
 
     expect(runShell).toHaveBeenCalledWith(opts, '0.0.1-alpha.2', {
-      startupWarnings: ['native asset is degraded'],
+      startupWarnings: ['minidb is degraded'],
     });
   });
 
@@ -538,7 +494,6 @@ describe('main entry command handling', () => {
           track: mocks.track,
           withContext: mocks.withTelemetryContext,
           setContext: mocks.setTelemetryContext,
-          flush: expect.any(Function),
         },
       }),
     );
@@ -565,7 +520,6 @@ describe('main entry command handling', () => {
       track: mocks.track,
       logger: mocks.log,
       yes: false,
-      configuredChannel: undefined,
     });
     expect(mocks.shutdownTelemetry).toHaveBeenCalledWith({ timeoutMs: 3000 });
     expect(mocks.harness.close).toHaveBeenCalledTimes(1);

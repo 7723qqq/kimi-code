@@ -21,7 +21,7 @@ import {
 import {
   createFakeProviderHarness,
   type FakeProviderHarness,
-} from '../../../packages/kosong/test/e2e/fake-provider-harness';
+} from './fake-provider-harness';
 import { Events } from '../shared/bridge';
 import type { UIStreamEvent } from '../shared/types';
 import { replaySessionToWebviewEvents } from '../src/runtime/replay-adapter';
