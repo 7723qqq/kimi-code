@@ -4437,7 +4437,7 @@ describe('bindSessionTranscript', () => {
       if (typeof typeOrHandler === 'function' && !('type' in typeOrHandler)) {
         handler = typeOrHandler as (event: Event2<any> | ProjectorBusEvent) => void;
       } else {
-        wanted = typeof typeOrHandler === 'string' ? typeOrHandler : typeOrHandler.type;
+        wanted = typeof typeOrHandler === 'string' ? typeOrHandler : (typeOrHandler as { readonly type: string }).type;
         handler = maybeHandler!;
       }
       const wrapped = (event: Event2<any> | ProjectorBusEvent): void => {

@@ -95,7 +95,7 @@ class FakeAgentBus {
         },
       };
     }
-    const key = typeof typeOrHandler === 'string' ? typeOrHandler : typeOrHandler.type;
+    const key = typeof typeOrHandler === 'string' ? typeOrHandler : (typeOrHandler as { readonly type: string }).type;
     const list = this.perType.get(key) ?? [];
     list.push(handler!);
     this.perType.set(key, list);

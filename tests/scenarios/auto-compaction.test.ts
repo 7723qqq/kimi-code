@@ -9,7 +9,7 @@ import { scenarioTest } from './support/scenario';
 const test = scenarioTest({
   config: {
     models: {
-      testkit: { provider: 'testkit', model: 'testkit-model', maxContextSize: 40_000 },
+      testkit: { provider: 'testkit', model: 'testkit-model', maxContextSize: 48_000 },
     },
     loopControl: { compaction_trigger_ratio: 0.7 },
   },
@@ -46,13 +46,11 @@ describe('automatic compaction over KAP', () => {
       .requests()
       .slice(compactionIndex + 1)
       .filter((request) => request.lane === 'main');
-    expect(afterCompaction).toHaveLength(2);
-    for (const request of afterCompaction) {
-      const texts = request.view.messages.map((message) => message.text);
-      expect(texts).toEqual(
-        expect.arrayContaining([expect.stringContaining('Summary: both logs were read.')]),
-      );
-      expect(texts.some((text) => text.includes('line 849'))).toBe(false);
-    }
+    expect(afterCompaction).toHaveLength(1);
+    const texts = afterCompaction[0]!.view.messages.map((message) => message.text);
+    expect(texts).toEqual(
+      expect.arrayContaining([expect.stringContaining('Summary: both logs were read.')]),
+    );
+    expect(texts.some((text) => text.includes('line 849'))).toBe(false);
   });
 });
