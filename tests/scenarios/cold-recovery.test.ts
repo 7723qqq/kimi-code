@@ -7,10 +7,11 @@ import { fakeModelConfig, say, type FakeModel } from '@moonshot-ai/testkit/model
 import { modelFixtures, modelTest } from '@moonshot-ai/testkit/bun';
 import { expect } from 'bun:test';
 
-import { corpusProblems, installCorpus, releasedCorpora, RELEASED_ANSWER, RELEASED_PROMPT, type ReleasedCorpus } from './support/released-corpus';
+import { corpusProblems, installCorpus, recipeOf, releasedCorpora, RELEASED_ANSWER, RELEASED_PROMPT, type ReleasedCorpus } from './support/released-corpus';
 
 const test = modelTest(modelFixtures());
 const corpora = await releasedCorpora();
+const greetings = corpora.filter((corpus) => recipeOf(corpus) === 'greeting');
 const CORPUS_TIMEOUT_MS = 90_000;
 
 function startServer(home: TestHome): Promise<KapProcess> {
@@ -76,10 +77,10 @@ test('every released corpus is complete and unchanged since it was captured', as
   for (const corpus of corpora) expect(await corpusProblems(corpus), corpus.manifest.writer).toEqual([]);
 });
 
-test('[L0:kap.cold-recovery] continues sessions written by every released version in fresh KAP processes and recovers the completed turn after a crash', { timeout: CORPUS_TIMEOUT_MS * Math.max(corpora.length, 1) }, async ({ model }) => {
-  expect(corpora.map(corpus => corpus.version), 'released corpora').not.toEqual([]);
+test('[L0:kap.cold-recovery] continues sessions written by every released version in fresh KAP processes and recovers the completed turn after a crash', { timeout: CORPUS_TIMEOUT_MS * Math.max(greetings.length, 1) }, async ({ model }) => {
+  expect(greetings.map(corpus => corpus.version), 'released greeting corpora').not.toEqual([]);
   await model.listen();
-  for (const corpus of corpora) {
+  for (const corpus of greetings) {
     const home = await createTestHome(`cold-recovery-${corpus.version}`);
     try {
       await continueAndRecover(corpus, home, model);

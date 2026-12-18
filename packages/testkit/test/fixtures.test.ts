@@ -5,7 +5,7 @@ import { existsSync, realpathSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import type { Readable } from 'node:stream';
 import { text } from 'node:stream/consumers';
 import { inflateSync } from 'node:zlib';
@@ -28,6 +28,7 @@ import { installNetworkGuard, isLoopback, tcpTargetOf } from '#/fixtures/network
 import { createNormalizer, normalize } from '#/fixtures/normalize';
 import { nodeShellCommand } from '#/fixtures/process';
 import { deferred, gate, until, waitForEvent } from '#/fixtures/wait';
+import { zipArchive, zipDirectory } from '#/fixtures/zip';
 
 async function expectRejection(promise: Promise<unknown>, predicate: (error: unknown) => boolean): Promise<void> {
   const settled = await promise.then(
@@ -791,6 +792,100 @@ function get(url: string): Promise<string> {
     request.end();
   });
 }
+
+
+describe('zip fixtures', () => {
+  it('zips a directory under slash-separated names in sorted order, with an entry per folder', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'zip-directory-'));
+    try {
+      await mkdir(join(root, 'skills', 'demo'), { recursive: true });
+      await writeFile(join(root, 'skills', 'demo', 'SKILL.md'), 'hi');
+      await writeFile(join(root, 'kimi.plugin.json'), '{"name":"demo"}');
+
+      expect(Buffer.from(await zipDirectory(root))).toEqual(Buffer.from(zipArchive({
+        'kimi.plugin.json': '{"name":"demo"}',
+        'skills/': '',
+        'skills/demo/': '',
+        'skills/demo/SKILL.md': 'hi',
+      })));
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps every file of a directory in name order, also numeric names and names an object key would swallow', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'zip-directory-names-'));
+    try {
+      for (const name of ['2', '10', '__proto__']) await writeFile(join(root, name), name);
+
+      const archive = Buffer.from(await zipDirectory(root));
+      const names: string[] = [];
+      for (let offset = 0; archive.readUInt32LE(offset) === 0x04034b50;) {
+        const nameLength = archive.readUInt16LE(offset + 26);
+        names.push(archive.toString('utf8', offset + 30, offset + 30 + nameLength));
+        offset += 30 + nameLength + archive.readUInt32LE(offset + 18);
+      }
+
+      expect(names).toEqual(['10', '2', '__proto__']);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('fake MCP shim', () => {
+  it('launches a PATH shim with exact arguments and reports a server failure', async () => {
+    const home = await createTestHome('fake-mcp-shim');
+    const pathKey = Object.keys(process.env).find((key) => key.toLowerCase() === 'path') ?? 'PATH';
+    const previousPath = process.env[pathKey];
+    try {
+      const binDir = join(home.root, 'bin');
+      const argvLog = join(home.root, 'argv.json');
+      const startLog = join(home.root, 'starts.jsonl');
+      const callLog = join(home.root, 'calls.jsonl');
+      const entry = fakeMcpServer('shim', {
+        shim: { binDir, argvLog, args: ['two words', '你好 世界'] },
+        startLog,
+        callLog,
+        tools: [{ name: 'ping', reply: 'shim reached' }],
+      });
+      expect(entry.command).toMatch(/^fake-mcp-shim-[a-f0-9-]+$/);
+      const script = await readFile(join(binDir, `${entry.command}${process.platform === 'win32' ? '.cmd' : ''}`));
+      expect([...script].every((byte) => byte < 128)).toBe(true);
+      process.env[pathKey] = [binDir, previousPath].filter((value) => value !== undefined).join(delimiter);
+      const client = new Client({ name: 'testkit-test', version: '0.0.0' });
+      try {
+        await client.connect(new StdioClientTransport({ ...stdioParams(entry), env: { ...testEnv(), ...entry.env } }));
+        expect(await client.callTool({ name: 'ping', arguments: {} })).toEqual({ content: [{ type: 'text', text: 'shim reached' }] });
+        expect(JSON.parse(await readFile(argvLog, 'utf8'))).toEqual([entry.args[0], 'two words', '你好 世界']);
+        expect(await readMcpCalls(callLog)).toEqual([{ server: 'shim', tool: 'ping', arguments: {} }]);
+        expect((await readMcpStarts(startLog)).map(({ server }) => server)).toEqual(['shim']);
+      } finally {
+        await client.close();
+      }
+
+      const failing = fakeMcpServer('broken-shim', {
+        shim: { binDir, argvLog, args: ['two words', '你好 世界'] },
+        tools: [],
+        exitBeforeConnect: { code: 2, stderr: 'shim server failed' },
+      });
+      const transport = new StdioClientTransport({ ...stdioParams(failing), env: { ...testEnv(), ...failing.env }, stderr: 'pipe' });
+      const stderr = text(transport.stderr as Readable);
+      const brokenClient = new Client({ name: 'testkit-test', version: '0.0.0' });
+      try {
+        await expect(brokenClient.connect(transport)).rejects.toThrow();
+        expect(await stderr).toContain('shim server failed');
+        expect(JSON.parse(await readFile(argvLog, 'utf8'))).toEqual([failing.args[0], 'two words', '你好 世界']);
+      } finally {
+        await brokenClient.close();
+      }
+    } finally {
+      if (previousPath === undefined) delete process.env[pathKey];
+      else process.env[pathKey] = previousPath;
+      await home.remove();
+    }
+  }, 20_000);
+});
 
 describe('shortPathOf', () => {
   it.skipIf(process.platform !== 'win32')('spells a folder named with spaces, %TEMP% and non-ASCII characters in 8.3 form that opens the same folder', async () => {

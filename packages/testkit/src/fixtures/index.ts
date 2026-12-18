@@ -90,3 +90,4 @@ export {
   type Subscribe,
   type UntilOptions,
 } from '#/fixtures/wait';
+export { zipArchive, zipDirectory, type ZipEntries } from '#/fixtures/zip';

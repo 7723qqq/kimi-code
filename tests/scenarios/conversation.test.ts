@@ -647,19 +647,19 @@ async function readMainWireRecords(home: TestHome, sessionId: string): Promise<r
 
 
 function isRetryUpdate(frame: Record<string, unknown>): boolean {
-  return frame.type === 'turn.updated' && frame['retry'] !== undefined;
+  return frame['type'] === 'turn.updated' && frame['retry'] !== undefined;
 }
 
 function countFailedStepUpdates(frames: readonly Record<string, unknown>[]): number {
   return frames.filter((frame) => {
     const step = frame['step'] as { readonly outcome?: string; readonly status?: string } | undefined;
-    return frame.type === 'turn.updated' && (step?.outcome === 'failed' || step?.status === 'failed');
+    return frame['type'] === 'turn.updated' && (step?.outcome === 'failed' || step?.status === 'failed');
   }).length;
 }
 
 function findRestartedAssistantIndex(frames: readonly Record<string, unknown>[], removed: number): number {
   return frames.findIndex(
-    (frame, index) => index > removed && frame.type === 'item.started' && itemOf(frame)?.type === 'assistant_message',
+    (frame, index) => index > removed && frame['type'] === 'item.started' && itemOf(frame)?.type === 'assistant_message',
   );
 }
 
@@ -667,7 +667,7 @@ function liveAssistantStepIds(frames: readonly Record<string, unknown>[], sessio
   return frames
     .filter((frame) => {
       const type = itemOf(frame)?.type;
-      return frame.type === 'item.started' && frame['session_id'] === sessionId && (type === 'assistant_message' || type === 'reasoning');
+      return frame['type'] === 'item.started' && frame['session_id'] === sessionId && (type === 'assistant_message' || type === 'reasoning');
     })
     .map((frame) => String(itemOf(frame)?.item_id).split(':')[0] ?? '');
 }

@@ -36,7 +36,7 @@ test(
       );
       expect(results.map((r) => r.status).toSorted()).toEqual([200, 412]);
       expect(results.find((r) => r.status === 412)?.envelope.code).toBe(41201);
-      expect(await readFile(path, 'utf8')).toBe(results.find((r) => r.status === 200)?.body);
+      expect(await readFile(path, 'utf8')).toBe(results.find((r) => r.status === 200)!.body);
     } finally {
       await Promise.all(servers.map((server) => server.close()));
       await home.remove();

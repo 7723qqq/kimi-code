@@ -202,10 +202,29 @@ class TestkitObserverStub {
     return [];
   }
 }
-for (const key of ['ResizeObserver', 'IntersectionObserver']) {
+class TestkitIntersectionObserverStub extends TestkitObserverStub {
+  readonly root = null;
+  readonly rootMargin = '0px';
+  readonly thresholds = [0];
+
+  constructor(private readonly callback: IntersectionObserverCallback) {
+    super();
+  }
+
+  override observe(target: Element): void {
+    this.callback(
+      [{ isIntersecting: true, intersectionRatio: 1, target } as IntersectionObserverEntry],
+      this as unknown as IntersectionObserver,
+    );
+  }
+}
+for (const [key, value] of [
+  ['ResizeObserver', TestkitObserverStub],
+  ['IntersectionObserver', TestkitIntersectionObserverStub],
+] as const) {
   if ((globalThis as UnknownRecord)[key] === undefined) {
     Object.defineProperty(globalThis, key, {
-      value: TestkitObserverStub,
+      value,
       configurable: true,
       writable: true,
     });

@@ -163,7 +163,7 @@ export function toWebviewConfig(config: SdkKimiConfig): WebviewKimiConfig {
 function toWebviewModel(
   id: string,
   model: ModelAlias,
-  providerType?: ProviderType,
+  providerType?: ProviderType | NonNullable<ModelAlias['protocol']>,
   providerName?: string,
 ): ModelConfig {
   const effective = effectiveModelAlias(model, providerType);
