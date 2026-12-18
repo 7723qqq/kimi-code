@@ -11,7 +11,11 @@
     ".": "./src/index.ts",
     "./support": "./src/support.ts",
     "./dock-card.css": "./src/lib/dock-card.css",
-    "./chip-trigger.css": "./src/lib/chip-trigger.css"
+    "./chip-trigger.css": "./src/lib/chip-trigger.css",
+    "./settings-common.css": "./src/settings/settings-common.css",
+    "./plan-usage.css": "./src/settings/plan-usage.css",
+    "./sidebar-row-button.css": "./src/sidebar/sidebar-row-button.css",
+    "./drop-card.css": "./src/lib/drop-card.css"
   },
   "dependencies": {
     "@chenglou/pretext": "0.0.8",

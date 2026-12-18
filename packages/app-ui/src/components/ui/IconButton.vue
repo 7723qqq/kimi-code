@@ -4,6 +4,7 @@ import TooltipBubble from './TooltipBubble.vue';
 
 withDefaults(defineProps<{
   size?: 'xs' | 'sm' | 'md' | 'lg';
+  tone?: 'default' | 'danger';
   disabled?: boolean;
   pressed?: boolean;
   label?: string;
@@ -13,6 +14,7 @@ withDefaults(defineProps<{
   type?: 'button' | 'submit' | 'reset';
 }>(), {
   size: 'md',
+  tone: 'default',
   type: 'button',
   pressed: undefined,
   keys: () => [],
@@ -27,7 +29,7 @@ defineExpose({ el });
   <button
     ref="el"
     class="ui-icon-button"
-    :class="[`ui-icon-button--${size}`, { 'is-pressed': pressed }]"
+    :class="[`ui-icon-button--${size}`, { 'ui-icon-button--danger': tone === 'danger', 'is-pressed': pressed }]"
     :aria-pressed="pressed"
     :type="type"
     :disabled="disabled"
@@ -54,6 +56,7 @@ defineExpose({ el });
     color var(--duration-base) var(--ease-out);
 }
 .ui-icon-button:hover:not(:disabled) { background: var(--color-hover); color: var(--color-text); }
+.ui-icon-button--danger:hover:not(:disabled) { background: var(--color-danger-soft); color: var(--color-danger); }
 .ui-icon-button.is-pressed { background: var(--color-selected); color: var(--color-text); }
 .ui-icon-button.is-pressed:hover:not(:disabled) { background: var(--color-selected-hover); }
 .ui-icon-button:focus-visible { outline: none; box-shadow: var(--p-focus-ring); }

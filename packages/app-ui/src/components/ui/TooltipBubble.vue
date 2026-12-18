@@ -266,7 +266,7 @@ onBeforeUnmount(() => {
   <Teleport v-if="open" to="body">
     <div
       ref="bubble"
-      class="ui-tip__bubble"
+      class="ui-tip-surface ui-tip__bubble"
       :class="{
         positioned,
         'ui-tip__bubble--keys': keys.length > 0,
@@ -293,12 +293,6 @@ onBeforeUnmount(() => {
   position: fixed;
   z-index: var(--z-tooltip);
   max-width: 280px;
-  padding: 4px 8px;
-  border-radius: var(--radius-sm);
-  background: var(--color-text);
-  color: var(--color-bg);
-  font-family: var(--font-ui);
-  font-size: var(--text-xs);
   line-height: 1.35;
   white-space: pre-line;
   overflow: visible;
