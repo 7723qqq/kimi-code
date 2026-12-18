@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 
 import { assign, fromCallback, sendTo, setup, type Snapshot } from 'xstate';
 
@@ -45,6 +44,7 @@ import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import type { BeforeToolExecuteEvent } from '#/agent/toolExecutor/toolHooks';
+import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { WAIT_FOR_FLAG_ID } from '#/agent/tools/task/task-wait/flag';
 import { type UsageRecordedContext } from '#/features/usage/agent/usage';
@@ -375,6 +375,15 @@ function isObjectiveEditedSinceTurnStart(context: GoalOperationContext, turnId: 
   return revision !== undefined && revision !== context.effects.objectiveRevision;
 }
 
+function assertGoalDriverAvailable(context: GoalOperationContext): void {
+  const policy = context.runtime.get(IAgentToolPolicyService);
+  if (policy.isToolActive('UpdateGoal') || policy.isToolActiveForDisclosure('UpdateGoal')) return;
+  throw new Error2(
+    ErrorCodes.VALIDATION_FAILED,
+    'Goal mode requires the UpdateGoal tool; enable it before creating or resuming a goal',
+  );
+}
+
 async function createGoal(
   context: GoalOperationContext,
   input: CreateGoalInput,
@@ -382,6 +391,7 @@ async function createGoal(
 ): Promise<GoalSnapshot> {
   assertSupportedAgent(context);
   assertNoSpecRun(context);
+  assertGoalDriverAvailable(context);
   const objective = validateObjective(context, input.objective);
   prepareForGoalCreation(context, input.replace === true);
   const wallClockResumedAt = Date.now();
@@ -497,6 +507,7 @@ async function resumeGoal(
   assertNoSpecRun(context);
   const state = requireState(context);
   if (state.status === 'active') return toSnapshot(context, state);
+  assertGoalDriverAvailable(context);
   if (state.status !== 'paused' && state.status !== 'blocked') {
     throw new Error2(
       ErrorCodes.GOAL_NOT_RESUMABLE,

@@ -16,7 +16,6 @@ export default {
   }),
   endpoint: { baseUrl: 'https://example.test', apiKey: 'test-key' },
   stream: false,
-  rawRequest: true,
   response: {
     json: {
       id: 'msg-heic',
