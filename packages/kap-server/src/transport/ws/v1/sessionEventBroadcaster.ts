@@ -1,4 +1,5 @@
 import { IConfigService, isInstantiationServiceDisposedError } from '@moonshot-ai/agent-core-v2';
+import type { SessionWorktreeService } from '../../../services/worktrees/sessionWorktreeService';
 import type {
   ApprovalRequest,
   ApprovalResponse,
@@ -115,6 +116,7 @@ export type BroadcastFrame =
   | ConversationMessage;
 
 export interface BroadcastTarget {
+  readonly viaHostBridge?: boolean;
   send(frame: BroadcastFrame, delivery?: BroadcastDelivery): void;
 }
 
@@ -199,6 +201,7 @@ export class SessionEventBroadcaster {
       readonly logger?: BroadcastLogger;
       readonly transcriptService?: TranscriptService;
       readonly conversations: ConversationService;
+      readonly worktrees?: Pick<SessionWorktreeService, 'refreshFacts'>;
     },
   ) {
     const sessionManager = opts.core.accessor.get(ISessionManager);
