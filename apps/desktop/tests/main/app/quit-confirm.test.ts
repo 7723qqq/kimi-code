@@ -71,7 +71,7 @@ import {
   confirmUpdateRestart,
   hasBusySession,
   quitConfirmStrings,
-  remoteControlEnabled,
+  parseRemoteControlEnabled,
   remoteControlStatusUrl,
   resolveQuitConfirmResponse,
   setQuitConfirmLocale,
@@ -156,19 +156,19 @@ describe('hasBusySession', () => {
   });
 });
 
-describe('remoteControlEnabled', () => {
+describe('parseRemoteControlEnabled', () => {
   it('returns true only when the status payload says enabled', () => {
-    expect(remoteControlEnabled(rcEnvelope(true))).toBe(true);
-    expect(remoteControlEnabled(rcEnvelope(false))).toBe(false);
-    expect(remoteControlEnabled(null)).toBe(false);
-    expect(remoteControlEnabled({ data: null })).toBe(false);
-    expect(remoteControlEnabled({ data: { enabled: 'yes' } })).toBe(false);
+    expect(parseRemoteControlEnabled(rcEnvelope(true))).toBe(true);
+    expect(parseRemoteControlEnabled(rcEnvelope(false))).toBe(false);
+    expect(parseRemoteControlEnabled(null)).toBeUndefined();
+    expect(parseRemoteControlEnabled({ data: null })).toBeUndefined();
+    expect(parseRemoteControlEnabled({ data: { enabled: 'yes' } })).toBeUndefined();
   });
 
   it('returns true while this process is still starting the tunnel', () => {
-    expect(remoteControlEnabled({ code: 0, data: { enabled: false, state: 'starting' } })).toBe(true);
-    expect(remoteControlEnabled({ code: 0, data: { enabled: false, state: 'stopping' } })).toBe(false);
-    expect(remoteControlEnabled({ code: 0, data: { enabled: false, state: 'off' } })).toBe(false);
+    expect(parseRemoteControlEnabled({ code: 0, data: { enabled: false, state: 'starting' } })).toBe(true);
+    expect(parseRemoteControlEnabled({ code: 0, data: { enabled: false, state: 'stopping' } })).toBe(false);
+    expect(parseRemoteControlEnabled({ code: 0, data: { enabled: false, state: 'off' } })).toBe(false);
   });
 });
 

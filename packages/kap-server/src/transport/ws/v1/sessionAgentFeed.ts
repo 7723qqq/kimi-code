@@ -30,7 +30,7 @@ import {
   readUsageState,
 } from './agentState';
 
-export const USAGE_FRAME_INTERVAL_MS = 250;
+const USAGE_FRAME_INTERVAL_MS = 250;
 
 const TURN_EVENT_TYPES = ['turn.started', 'step.started', 'turn.resumed', 'turn.ended'] as const;
 

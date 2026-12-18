@@ -15,11 +15,7 @@ import type {
   ToolCall,
 } from '@moonshot-ai/kimi-code-sdk';
 
-import {
-  replayRecordTurnCount,
-  replaySessionToWebviewEvents,
-  replayToWebviewEvents,
-} from '../src/runtime/replay-adapter';
+import { replaySessionToWebviewEvents } from '../src/runtime/replay-adapter';
 import { t } from '../src/i18n';
 
 type ReplayMessage = Extract<AgentReplayRecord, { type: 'message' }>['message'];
@@ -120,15 +116,30 @@ function resumedAgent(
   };
 }
 
+function replayAgent(agent: ResumedAgentState) {
+  const state: ResumedSessionState = {
+    sessionMetadata: {
+      createdAt: '',
+      updatedAt: '',
+      title: '',
+      isCustomTitle: false,
+      agents: { main: { type: 'main', parentAgentId: null } },
+      custom: {},
+    },
+    agents: { main: agent },
+  };
+  return replaySessionToWebviewEvents(state, 'session-1');
+}
+
 function replay(records: readonly AgentReplayRecord[]) {
-  return replayToWebviewEvents(resumedAgent(records), 'session-1');
+  return replayAgent(resumedAgent(records));
 }
 
 describe('replay adapter (renders the public SDK resume state for the Webview)', () => {
   it('restores the selected model before transcript events', () => {
     const agent = resumedAgent([]);
 
-    expect(replayToWebviewEvents(agent, 'session-1')[0]).toMatchObject({
+    expect(replayAgent(agent)[0]).toMatchObject({
       type: 'StatusUpdate',
       payload: { model: 'kimi-test' },
     });
@@ -137,7 +148,7 @@ describe('replay adapter (renders the public SDK resume state for the Webview)',
   it('restores thinking effort before transcript events', () => {
     const agent = resumedAgent([], { thinkingEffort: 'high' });
 
-    expect(replayToWebviewEvents(agent, 'session-1')[0]).toMatchObject({
+    expect(replayAgent(agent)[0]).toMatchObject({
       type: 'StatusUpdate',
       payload: { thinking_effort: 'high' },
     });
@@ -148,7 +159,7 @@ describe('replay adapter (renders the public SDK resume state for the Webview)',
       plan: { id: 'plan-1', content: 'Plan', path: '/workspace/plan.md' },
     });
 
-    expect(replayToWebviewEvents(agent, 'session-1')[0]).toMatchObject({
+    expect(replayAgent(agent)[0]).toMatchObject({
       type: 'StatusUpdate',
       payload: { plan_mode: true },
     });
@@ -157,7 +168,7 @@ describe('replay adapter (renders the public SDK resume state for the Webview)',
   it('restores context usage after all transcript turns', () => {
     const agent = resumedAgent([], { contextTokenCount: 32_000 });
 
-    expect(replayToWebviewEvents(agent, 'session-1').at(-1)).toMatchObject({
+    expect(replayAgent(agent).at(-1)).toMatchObject({
       type: 'StatusUpdate',
       payload: { context_usage: 0.25 },
     });
@@ -175,7 +186,7 @@ describe('replay adapter (renders the public SDK resume state for the Webview)',
       },
     });
 
-    const statusEvents = replayToWebviewEvents(agent, 'session-1').filter(
+    const statusEvents = replayAgent(agent).filter(
       (event) =>
         event.type === 'StatusUpdate' &&
         typeof event.payload === 'object' &&
@@ -738,34 +749,7 @@ describe('replay adapter (renders the public SDK resume state for the Webview)',
       ),
     ];
 
-    expect(replayRecordTurnCount(records)).toBe(0);
     expect(replay(records).filter((event) => event.type === 'TurnBegin')).toEqual([]);
-  });
-
-  it('counts only visible prompts when replay reports the number of turns', () => {
-    const records: AgentReplayRecord[] = [
-      record(message('user', [{ type: 'text', text: 'First' }], { origin: { kind: 'user' } }), 1),
-      record(
-        message('user', [{ type: 'text', text: 'Hidden' }], {
-          origin: { kind: 'injection', variant: 'system_reminder' },
-        }),
-        2,
-      ),
-      record(
-        message('user', [{ type: 'text', text: '/review' }], {
-          origin: {
-            kind: 'plugin_command',
-            activationId: 'activation-1',
-            pluginId: 'review-plugin',
-            commandName: 'review',
-            trigger: 'user-slash',
-          },
-        }),
-        3,
-      ),
-    ];
-
-    expect(replayRecordTurnCount(records)).toBe(2);
   });
 
   it('routes repeated runs of one subagent to their corresponding Agent calls', () => {

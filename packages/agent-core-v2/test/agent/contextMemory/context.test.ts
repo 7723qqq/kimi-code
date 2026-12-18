@@ -7,9 +7,9 @@ import {
   COMPACT_USER_MESSAGE_HEAD_TOKENS,
   COMPACT_USER_MESSAGE_MAX_TOKENS,
   selectCompactionUserMessages,
-  selectRecentUserMessages,
   type TokenEstimate,
 } from '#/agent/contextMemory/compactionHandoff';
+import { truncateUserMessage } from '#/agent/contextMemory/compactionRetention';
 import {
   closeTrailingOpenToolExchange,
   INHERITED_IN_FLIGHT_TOOL_OUTPUT,
@@ -749,13 +749,13 @@ describe('Agent context', () => {
         ],
         toolCalls: [],
       };
-      const truncated = selectRecentUserMessages([hooked], 10);
-      expect(truncated[0]?.content[0]).toMatchObject({
+      const truncated = truncateUserMessage(hooked, 10);
+      expect(truncated.content[0]).toMatchObject({
         type: 'text',
         text: '<hook_result hook_event="UserPromptSubmit">\nhook note\n</hook_result>',
         meta: { contentType: 'text/xml', source: 'user prompt submit hook' },
       });
-      expect(truncated[0]?.content).toHaveLength(2);
+      expect(truncated.content).toHaveLength(2);
     });
 
     it('keeps the first user message verbatim and drops oversized later messages whole', () => {

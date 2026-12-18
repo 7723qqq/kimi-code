@@ -17,13 +17,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { readUpdateInstallState } from '#/cli/update/install-state';
-import { readStagedNativeUpdate, stagedExeFileName } from '#/cli/update/native-stage';
+import { readStagedNativeUpdate } from '#/cli/update/native-stage';
 import { maybeRelaunchWithStagedNativeUpdate, type NativeSwapDeps } from '#/cli/update/native-swap';
 import { KIMI_CODE_UPDATE_REEXEC_ENV } from '#/constant/app';
 import { getNativeStagedStateFile, getNativeStagingDir } from '#/utils/paths';
 import type { InstallIntent, UpdateChannel } from '#/cli/update/types';
 import { setEnv, restoreEnvs } from '#test/helpers/stubs';
 import { waitForAssertion } from '#test/helpers/waitFor';
+
+function stagedExeFileName(version: string): string {
+  return `kimi-${version}`;
+}
 
 const fsMocks = (() => ({
   /** When set, renames matching the predicate fail with an injected error. */
@@ -152,13 +156,13 @@ async function seedStagedUpdate(
   const stagingDir = getNativeStagingDir(exePath);
   await mkdir(stagingDir, { recursive: true });
   const exeBytes = Buffer.alloc(STAGED_EXE_SIZE, 1);
-  await writeFile(join(stagingDir, stagedExeFileName(version, 'linux')), exeBytes);
+  await writeFile(join(stagingDir, stagedExeFileName(version)), exeBytes);
   await writeFile(
     getNativeStagedStateFile(exePath),
     `${JSON.stringify({
       version,
       target: 'linux-x64',
-      exeFileName: stagedExeFileName(version, 'linux'),
+      exeFileName: stagedExeFileName(version),
       // The swap re-verifies the staged bytes against this checksum, so the
       // seed must record the payload's real sha256.
       sha256: createHash('sha256').update(exeBytes).digest('hex'),
@@ -254,7 +258,7 @@ describe('maybeRelaunchWithStagedNativeUpdate', () => {
     // freshly republished stage).
     await expect(stat(getNativeStagedStateFile(exePath))).rejects.toThrow();
     await expect(
-      stat(join(getNativeStagingDir(exePath), stagedExeFileName(CURRENT_VERSION, 'linux'))),
+      stat(join(getNativeStagingDir(exePath), stagedExeFileName(CURRENT_VERSION))),
     ).resolves.toBeDefined();
   });
 
@@ -333,7 +337,7 @@ describe('maybeRelaunchWithStagedNativeUpdate', () => {
 
   it('discards staged metadata whose exe is missing', async () => {
     await seedStagedUpdate(exePath, STAGED_VERSION);
-    await rm(join(getNativeStagingDir(exePath), stagedExeFileName(STAGED_VERSION, 'linux')));
+    await rm(join(getNativeStagingDir(exePath), stagedExeFileName(STAGED_VERSION)));
     const { calls, spawnImpl } = createSpawnMock({});
     const relaunched = await maybeRelaunchWithStagedNativeUpdate(makeDeps(exePath, { spawnImpl }));
     expect(relaunched).toBe(false);
@@ -448,7 +452,7 @@ describe('maybeRelaunchWithStagedNativeUpdate', () => {
     const restored = await readStagedNativeUpdate(exePath);
     expect(restored).toMatchObject({ version: STAGED_VERSION });
     await expect(
-      stat(join(getNativeStagingDir(exePath), stagedExeFileName(STAGED_VERSION, 'linux'))),
+      stat(join(getNativeStagingDir(exePath), stagedExeFileName(STAGED_VERSION))),
     ).resolves.toBeDefined();
   });
 
@@ -647,7 +651,7 @@ describe('maybeRelaunchWithStagedNativeUpdate', () => {
   it('cleans up stale swap claims without touching staged exes', async () => {
     const stagingDir = getNativeStagingDir(exePath);
     await mkdir(stagingDir, { recursive: true });
-    const exeFileName = stagedExeFileName(STAGED_VERSION, 'linux');
+    const exeFileName = stagedExeFileName(STAGED_VERSION);
     const orphanedExe = join(stagingDir, exeFileName);
     await writeFile(orphanedExe, Buffer.alloc(STAGED_EXE_SIZE, 1));
     const claimPath = join(stagingDir, 'staged.json.swap-4242');
@@ -700,7 +704,7 @@ describe('maybeRelaunchWithStagedNativeUpdate', () => {
     expect(await readFile(`${exePath}.bak`, 'utf-8')).toBe('old-binary');
     const stagingDir = getNativeStagingDir(exePath);
     await expect(
-      stat(join(stagingDir, stagedExeFileName(STAGED_VERSION, 'linux'))),
+      stat(join(stagingDir, stagedExeFileName(STAGED_VERSION))),
     ).resolves.toBeDefined();
     await expect(stat(join(stagingDir, `staged.json.swap-${process.pid}`))).resolves.toBeDefined();
   });
@@ -717,7 +721,7 @@ describe('maybeRelaunchWithStagedNativeUpdate', () => {
       `${JSON.stringify({
         version: STAGED_VERSION,
         target: 'linux-x64',
-        exeFileName: stagedExeFileName(STAGED_VERSION, 'linux'),
+        exeFileName: stagedExeFileName(STAGED_VERSION),
         sha256: 'a'.repeat(64),
         exeSize: STAGED_EXE_SIZE,
         stagedAt: new Date(Date.now() - 10 * 60 * 1000).toISOString(),
@@ -742,7 +746,7 @@ describe('maybeRelaunchWithStagedNativeUpdate', () => {
     await seedStagedUpdate(exePath, STAGED_VERSION);
     // Same size, different bytes — post-download on-disk damage.
     const stagingDir = getNativeStagingDir(exePath);
-    const stagedExe = join(stagingDir, stagedExeFileName(STAGED_VERSION, 'linux'));
+    const stagedExe = join(stagingDir, stagedExeFileName(STAGED_VERSION));
     await writeFile(stagedExe, Buffer.alloc(STAGED_EXE_SIZE, 2));
     const { calls, spawnImpl } = createSpawnMock({});
     const relaunched = await maybeRelaunchWithStagedNativeUpdate(makeDeps(exePath, { spawnImpl }));
@@ -829,7 +833,7 @@ describe('maybeRelaunchWithStagedNativeUpdate', () => {
         // Mid-smoke: a downloader publishes a NEWER stage (the state-file
         // path is free — we claimed the older one).
         const stagingDir = getNativeStagingDir(exePath);
-        const v2Exe = stagedExeFileName(v2, 'linux');
+        const v2Exe = stagedExeFileName(v2);
         writeFileSync(join(stagingDir, v2Exe), 'newer-binary');
         writeFileSync(
           getNativeStagedStateFile(exePath),
@@ -856,7 +860,7 @@ describe('maybeRelaunchWithStagedNativeUpdate', () => {
     const staged = await readStagedNativeUpdate(exePath);
     expect(staged?.version).toBe(v2);
     await expect(
-      stat(join(getNativeStagingDir(exePath), stagedExeFileName(STAGED_VERSION, 'linux'))),
+      stat(join(getNativeStagingDir(exePath), stagedExeFileName(STAGED_VERSION))),
     ).resolves.toBeDefined();
     expect(await readFile(exePath, 'utf-8')).toBe('old-binary');
   });
@@ -920,7 +924,7 @@ describe('maybeRelaunchWithStagedNativeUpdate', () => {
     expect(callsB).toHaveLength(0);
     await expect(stat(claimPath)).resolves.toBeDefined();
     await expect(
-      stat(join(stagingDir, stagedExeFileName(STAGED_VERSION, 'linux'))),
+      stat(join(stagingDir, stagedExeFileName(STAGED_VERSION))),
     ).resolves.toBeDefined();
 
     // A finishes the swap unharmed.

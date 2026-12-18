@@ -12,7 +12,7 @@ export type { ColorToken } from './theme';
 export { darkColors, lightColors, getBuiltInPalette } from './colors';
 export type { ColorPalette, ResolvedPalette, ResolvedTheme } from './colors';
 export { detectTerminalTheme } from './detect';
-export { loadCustomTheme, loadCustomThemeMerged } from './custom-theme-loader';
+export { loadCustomThemeMerged } from './custom-theme-loader';
 
 /**
  * User-facing theme preference.

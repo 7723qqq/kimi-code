@@ -88,11 +88,6 @@ export function matchesStagedUpdateRequest(
   return request.manual === true && staged.manual === true && staged.intent === 'switch-channel';
 }
 
-export function stagedExeFileName(version: string, platform: NodeJS.Platform): string {
-  return platform === 'win32' ? `kimi-${version}.exe` : `kimi-${version}`;
-}
-
-/** Uniquifies the published staged-exe name across concurrent in-process workers. */
 let stageTempCounter = 0;
 
 /**

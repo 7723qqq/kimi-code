@@ -1,14 +1,10 @@
 import { Error2, type Error2Options } from '#/_base/errors/errors';
 import { isAbortError } from '@moonshot-ai/core/llm/protocol/errors';
 import {
-  appendThinkingEffortConfigHint,
   isContextOverflowStatusError,
   isImageFormatStatusError,
-  isProviderOverloadStatusError,
   isRequestStructureStatusError,
   isRequestTooLargeStatusError,
-  isToolExchangeAdjacencyStatusError,
-  isTransientHttpStatus,
 } from '@moonshot-ai/core/llm/protocol/rules/status';
 import {
   llmStatusErrorMessage,
@@ -714,91 +710,8 @@ export function llmMessageFromError(error: unknown): LlmRemoteErrorMessage | und
   return undefined;
 }
 
-const IMAGE_FORMAT_PROVIDER_MESSAGE_PATTERNS = [
-  /unsupported media type for base64 image/,
-  /invalid data url for image/,
-] as const;
-
-const UNKNOWN_CACHE_KEY_FIELD_MESSAGE_PATTERNS = [
-  /prompt_cache_key/,
-  /unknown field/,
-] as const;
-
 export function throwIfAbortError(error: unknown): void {
   if (isAbortError(error)) {
     throw createAbortError();
   }
-}
-
-export function isImageFormatError(error: unknown): boolean {
-  if (error instanceof APIStatusError) {
-    if (error instanceof APIContextOverflowError) return false;
-    if (error instanceof APIRequestTooLargeError) return false;
-    return (
-      error.statusCode !== undefined && isImageFormatStatusError(error.statusCode, error.message)
-    );
-  }
-  if (error instanceof ChatProviderError) {
-    const lowerMessage = error.message.toLowerCase();
-    return IMAGE_FORMAT_PROVIDER_MESSAGE_PATTERNS.some((pattern) => pattern.test(lowerMessage));
-  }
-  return false;
-}
-
-export function normalizeAPIStatusError(
-  statusCode: number,
-  message: string,
-  requestId?: string | null,
-  retryAfterMs?: number | null,
-  traceId?: string | null,
-): APIStatusError {
-  if (statusCode === 429) {
-    return new APIProviderRateLimitError(message, requestId, retryAfterMs, traceId);
-  }
-  if (isContextOverflowStatusError(statusCode, message)) {
-    return new APIContextOverflowError(statusCode, message, requestId, retryAfterMs, traceId);
-  }
-  if (isRequestTooLargeStatusError(statusCode, message)) {
-    return new APIRequestTooLargeError(statusCode, message, requestId, retryAfterMs, traceId);
-  }
-  if (isProviderOverloadStatusError(statusCode, message)) {
-    return new APIProviderOverloadedError(statusCode, message, requestId, retryAfterMs, traceId);
-  }
-  return new APIStatusError(
-    statusCode,
-    appendThinkingEffortConfigHint(statusCode, message),
-    isTransientHttpStatus(statusCode),
-    requestId,
-    retryAfterMs,
-    traceId,
-  );
-}
-
-export function isToolExchangeAdjacencyError(error: unknown): boolean {
-  if (!(error instanceof APIStatusError)) return false;
-  if (error instanceof APIContextOverflowError) return false;
-  return (
-    error.statusCode !== undefined &&
-    isToolExchangeAdjacencyStatusError(error.statusCode, error.message)
-  );
-}
-
-export function isRecoverableRequestStructureError(error: unknown): boolean {
-  if (!(error instanceof APIStatusError)) return false;
-  if (error instanceof APIContextOverflowError) return false;
-  return (
-    error.statusCode !== undefined &&
-    isRequestStructureStatusError(error.statusCode, error.message)
-  );
-}
-
-export function isUnknownCacheKeyFieldError(error: unknown): boolean {
-  if (!(error instanceof APIStatusError)) return false;
-  if (error instanceof APIContextOverflowError) return false;
-  if (error.statusCode !== 400 && error.statusCode !== 422) return false;
-  const lowerMessage = error.message.toLowerCase();
-  return (
-    lowerMessage.includes('prompt_cache_key') &&
-    UNKNOWN_CACHE_KEY_FIELD_MESSAGE_PATTERNS.some((pattern) => pattern.test(lowerMessage))
-  );
 }

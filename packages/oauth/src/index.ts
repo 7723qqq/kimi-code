@@ -57,7 +57,6 @@ export {
   createKimiDeviceId,
   createKimiUserAgent,
   KIMI_CODE_CUSTOM_HEADERS_ENV,
-  KIMI_CODE_PLATFORM,
   parseKimiCodeCustomHeaders,
   readKimiDeviceId,
   replaceUserAgentProduct,

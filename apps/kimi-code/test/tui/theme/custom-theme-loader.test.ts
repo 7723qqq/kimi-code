@@ -7,7 +7,6 @@ import { darkColors, getColorPalette, lightColors, Theme } from '#/tui/theme';
 import {
   getCustomThemesDir,
   listCustomThemesSync,
-  loadCustomTheme,
   loadCustomThemeMerged,
 } from '#/tui/theme/custom-theme-loader';
 
@@ -51,8 +50,11 @@ describe('custom theme loader', () => {
         colors: { primary: '#268bd2', text: 'not-a-hex', accent: '#ff0000' },
       });
 
-      const loaded = await loadCustomTheme('mixed');
-      expect(loaded).toEqual({ primary: '#268bd2', accent: '#ff0000' });
+      const loaded = await loadCustomThemeMerged('mixed');
+      expect(loaded).toEqual({
+        base: 'dark',
+        colors: { ...darkColors, primary: '#268bd2', accent: '#ff0000' },
+      });
       expect(warn).not.toHaveBeenCalled();
     } finally {
       warn.mockRestore();
@@ -60,7 +62,7 @@ describe('custom theme loader', () => {
   });
 
   it('returns null for a missing theme file', async () => {
-    expect(await loadCustomTheme('does-not-exist')).toBeNull();
+    expect(await loadCustomThemeMerged('does-not-exist')).toBeNull();
   });
 
   it('falls back to the dark palette for unspecified tokens by default', async () => {

@@ -36,7 +36,8 @@ import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 import type { Protocol as CoreProtocol, LlmModule as CoreLlmModule } from '@moonshot-ai/core/llm/protocol/protocol';
 import { isError2 } from '#/_base/errors/errors';
 import { estimateTokensForMessages } from '#/llm-adapter/contract/tokens';
-import { APIStatusError, ChatProviderError, errorFromLlmMessage, isImageFormatError, llmMessageFromError } from '#/llm-adapter/contract/errors';
+import { APIContextOverflowError, APIRequestTooLargeError, APIStatusError, ChatProviderError, errorFromLlmMessage, llmMessageFromError } from '#/llm-adapter/contract/errors';
+import { isImageFormatStatusError } from '@moonshot-ai/core/llm/protocol/rules/status';
 
 import {
   generateInputSnapshot,
@@ -59,6 +60,24 @@ import type {
 import type { ThinkingRequestOptions } from '#human/llm/thinking';
 import type { TokenUsage as LegacyTokenUsage } from '#human/llm/usage';
 
+
+const IMAGE_FORMAT_PROVIDER_MESSAGE_PATTERNS = [
+  /unsupported media type for base64 image/,
+  /invalid data url for image/,
+] as const;
+
+function isImageFormatError(error: unknown): boolean {
+  if (error instanceof APIStatusError) {
+    if (error instanceof APIContextOverflowError) return false;
+    if (error instanceof APIRequestTooLargeError) return false;
+    return error.statusCode !== undefined && isImageFormatStatusError(error.statusCode, error.message);
+  }
+  if (error instanceof ChatProviderError) {
+    const lowerMessage = error.message.toLowerCase();
+    return IMAGE_FORMAT_PROVIDER_MESSAGE_PATTERNS.some((pattern) => pattern.test(lowerMessage));
+  }
+  return false;
+}
 
 export interface MockProviderHttpError {
   readonly statusCode: number;

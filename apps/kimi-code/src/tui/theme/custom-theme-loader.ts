@@ -65,10 +65,6 @@ async function readCustomTheme(name: string): Promise<ParsedCustomTheme | null> 
   }
 }
 
-export async function loadCustomTheme(name: string): Promise<Partial<ColorPalette> | null> {
-  return (await readCustomTheme(name))?.colors ?? null;
-}
-
 /** Load a custom theme and merge it onto its base palette (dark unless `base` says otherwise). */
 export async function loadCustomThemeMerged(name: string): Promise<MergedCustomTheme | null> {
   const parsed = await readCustomTheme(name);

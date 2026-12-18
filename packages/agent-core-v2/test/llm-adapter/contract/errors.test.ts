@@ -13,10 +13,7 @@ import {
   classifyApiError,
   createAbortError,
   isAbortError,
-  isImageFormatError,
-  isRecoverableRequestStructureError,
   isRetryableGenerateError,
-  normalizeAPIStatusError,
   throwIfAbortError,
   errorFromLlmMessage,
   llmMessageFromError,
@@ -172,7 +169,7 @@ describe('classifyApiError', () => {
     expect(classifyApiError(new APIStatusError(413, 'Request exceeds the maximum size', false)).kind).toBe(
       '4xx_client',
     );
-    expect(classifyApiError(normalizeAPIStatusError(413, 'context length exceeded')).kind).toBe(
+    expect(classifyApiError(new APIContextOverflowError(413, 'context length exceeded')).kind).toBe(
       'context_overflow',
     );
   });
@@ -318,11 +315,4 @@ describe('model error HTTP status source', () => {
     expect(isRetryableGenerateError(error)).toBe(false);
   });
 
-  it('does not apply message recovery patterns without a real HTTP status', () => {
-    const structural = new APIStatusError(undefined, 'tool_use followed by tool_result', false);
-    const image = new APIStatusError(undefined, 'unsupported image format', false);
-
-    expect(isRecoverableRequestStructureError(structural)).toBe(false);
-    expect(isImageFormatError(image)).toBe(false);
-  });
 });

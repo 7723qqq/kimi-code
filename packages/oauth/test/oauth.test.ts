@@ -16,7 +16,6 @@ import {
   OAuthWorkspaceSwitchError,
   RetryableRefreshError,
 } from '../src/errors';
-import { KIMI_CODE_PLATFORM } from '../src/identity';
 import {
   pollDeviceToken,
   refreshAccessToken,
@@ -120,7 +119,7 @@ class FakeOAuthServer {
 let server: FakeOAuthServer;
 
 const TEST_DEVICE_HEADERS: DeviceHeaders = {
-  'X-Msh-Platform': KIMI_CODE_PLATFORM,
+  'X-Msh-Platform': 'kimi_code_cli',
   'X-Msh-Version': '0.0.0-test',
   'X-Msh-Device-Name': 'test-device',
   'X-Msh-Device-Model': 'test-model',
@@ -230,7 +229,7 @@ describe('requestDeviceAuthorization', () => {
     });
     await requestAuth();
     const recorded = server.recorded[0]!;
-    expect(recorded.headers['x-msh-platform']).toBe(KIMI_CODE_PLATFORM);
+    expect(recorded.headers['x-msh-platform']).toBe('kimi_code_cli');
     expect(recorded.headers['x-msh-device-id']).toBe('test-device-id');
     expect(recorded.headers['x-msh-version']).toBe('0.0.0-test');
     expect(recorded.headers['user-agent'] ?? '').not.toContain('kimi-code-cli');

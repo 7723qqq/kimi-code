@@ -1,5 +1,4 @@
 import {
-  flushSync,
   getDefaultTelemetryClient,
   getSink,
   setContext,
@@ -32,9 +31,6 @@ export function withTelemetryContext(patch: TelemetryContextIds): TelemetryClien
   return withContext(patch);
 }
 
-export function flushTelemetrySync(): void {
-  flushSync();
-}
 
 export async function flushTelemetry(
   options: { readonly timeoutMs?: number } = {},

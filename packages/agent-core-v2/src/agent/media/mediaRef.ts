@@ -78,33 +78,6 @@ export function mediaExtensionForMime(mimeType: string): string | undefined {
   );
 }
 
-function mediaSuffix(path: string): string {
-  const idx = path.lastIndexOf('.');
-  if (idx === -1) return '';
-  const lastSep = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
-  if (idx <= lastSep + 1) return '';
-  return path.slice(idx).toLowerCase();
-}
-
-export function mediaKindForPath(path: string): MediaKind | undefined {
-  const suffix = mediaSuffix(path);
-  if (suffix in IMAGE_MIME_BY_SUFFIX) return 'image';
-  if (suffix in VIDEO_MIME_BY_SUFFIX) return 'video';
-  if (suffix in AUDIO_MIME_BY_SUFFIX) return 'audio';
-  if (suffix in DOCUMENT_MIME_BY_SUFFIX) return 'document';
-  return undefined;
-}
-
-export function mediaKindForMime(mimeType: string): MediaKind | undefined {
-  const semi = mimeType.indexOf(';');
-  const base = (semi === -1 ? mimeType : mimeType.slice(0, semi)).trim().toLowerCase();
-  if (base.startsWith('image/')) return 'image';
-  if (base.startsWith('video/')) return 'video';
-  if (base.startsWith('audio/')) return 'audio';
-  if (base === 'application/pdf') return 'document';
-  return undefined;
-}
-
 export function mediaKindOfPart(part: ContentPart): MediaKind | undefined {
   if (part.type === 'image_url') return 'image';
   if (part.type === 'video_url') return 'video';
