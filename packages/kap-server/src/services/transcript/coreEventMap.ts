@@ -46,14 +46,14 @@ import type {
   ToolResultEvent,
 } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
 import type {
-  AssistantDelta,
-  ThinkingDelta,
-  ToolCallDelta,
-  TurnStarted,
-  TurnStepCompleted,
-  TurnStepInterrupted,
-  TurnStepRetrying,
-  TurnStepStarted,
+  AssistantDeltaPayload,
+  ThinkingDeltaPayload,
+  ToolCallDeltaPayload,
+  TurnStartedPayload,
+  TurnStepCompletedPayload,
+  TurnStepInterruptedPayload,
+  TurnStepRetryingPayload,
+  TurnStepStartedPayload,
 } from '@moonshot-ai/agent-core-v2/contract';
 import type { TurnEnded, TurnSteer } from '@moonshot-ai/agent-core-v2/contract';
 import type { TurnPrompt } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
@@ -121,15 +121,15 @@ type SteerFileAttachment = {
 export type ProjectorBusEvent =
   | PlanRevisionEvent
   | ({ readonly type: 'turn.prompt' } & TurnPrompt)
-  | ({ readonly type: 'turn.started' } & TurnStarted)
+  | ({ readonly type: 'turn.started' } & TurnStartedPayload)
   | ({ readonly type: 'turn.ended' } & TurnEnded)
-  | ({ readonly type: 'turn.step.started' } & TurnStepStarted)
-  | ({ readonly type: 'turn.step.completed' } & TurnStepCompleted)
-  | ({ readonly type: 'turn.step.interrupted' } & TurnStepInterrupted)
-  | ({ readonly type: 'turn.step.retrying' } & TurnStepRetrying)
-  | ({ readonly type: 'assistant.delta' } & AssistantDelta)
-  | ({ readonly type: 'thinking.delta' } & ThinkingDelta)
-  | ({ readonly type: 'tool.call.delta' } & ToolCallDelta)
+  | ({ readonly type: 'turn.step.started' } & TurnStepStartedPayload)
+  | ({ readonly type: 'turn.step.completed' } & TurnStepCompletedPayload)
+  | ({ readonly type: 'turn.step.interrupted' } & TurnStepInterruptedPayload)
+  | ({ readonly type: 'turn.step.retrying' } & TurnStepRetryingPayload)
+  | ({ readonly type: 'assistant.delta' } & AssistantDeltaPayload)
+  | ({ readonly type: 'thinking.delta' } & ThinkingDeltaPayload)
+  | ({ readonly type: 'tool.call.delta' } & ToolCallDeltaPayload)
   | ({ readonly type: 'tool.progress' } & ToolProgress)
   | ({ readonly type: 'tool.call.started' } & ToolCallStarted)
   | ({ readonly type: 'tool.result' } & ToolResultEvent)

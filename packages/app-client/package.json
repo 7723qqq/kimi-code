@@ -48,6 +48,7 @@
       "test/input-history.test.ts",
       "test/panel-tabs-agent.test.ts",
       "test/goal-store.test.ts",
+      "test/goal-actions.test.ts",
       "test/composer-draft.test.ts",
       "test/session-actions.test.ts",
       "test/warnings-store.test.ts",

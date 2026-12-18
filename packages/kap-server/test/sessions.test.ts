@@ -70,7 +70,6 @@ import { SessionMetaUpdated } from '@moonshot-ai/agent-core-v2';
 import { encodeWorkDirKey } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 import { renderToolResultForModel } from '@moonshot-ai/agent-core-v2/agent/contextMemory/toolResultRender';
 import { EnvironmentSetBinding } from '@moonshot-ai/agent-core-v2/agent/environmentBinding/environmentBindingOps';
-import { TurnStarted } from '@moonshot-ai/agent-core-v2/agent/loop/turnEvents';
 import { REMOTE_CONTROL_ACCESS_HEADER } from '@moonshot-ai/remote-control';
 import { TurnSteer } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
 import { mcpResultToExecutableOutput } from '@moonshot-ai/agent-core-v2/agent/mcp/output';
@@ -139,9 +138,11 @@ interface PageWire {
 
 function goalContinuationStarts(events: readonly Event2<any>[]): readonly Event2<any>[] {
   return events.filter((event) => {
-    if (event.type !== 'turn.started') return false;
-    const { origin } = event as TurnStarted;
-    return origin.kind === 'system_trigger' && origin.name === 'goal_continuation';
+    if (event.type !== CoreLoopEvent.type) return false;
+    const inner = (event as CoreLoopEvent).event;
+    if (inner.type !== 'turn.started') return false;
+    const origin = inner.message?.attributes?.origin as PromptOrigin | undefined;
+    return origin?.kind === 'system_trigger' && origin.name === 'goal_continuation';
   });
 }
 
@@ -4872,9 +4873,9 @@ kapTest(
     frame.type === 'turn.started' && (frame['turn'] as { ordinal?: number }).ordinal === 1,
   );
   expect(summarize(streamFrames.slice(0, secondTurnIndex))).toEqual([
-    'turn.prompt',
     'turn.started',
     'item.ended:user_message',
+    'turn.prompt',
     'turn.step.started',
     'item.started:<partial-reasoning>',
     'item.delta:<partial-reasoning>:text',
@@ -4894,11 +4895,11 @@ kapTest(
     'turn.step.completed',
     { type: 'turn.updated', step: 'completed', retry: undefined },
     'turn.ended',
-    'turn.prompt',
   ]);
   expect(summarize(streamFrames.slice(secondTurnIndex))).toEqual([
     'turn.started',
     'item.ended:user_message',
+    'turn.prompt',
     'turn.step.started',
     'turn.step.stream_reset',
     'turn.step.started',

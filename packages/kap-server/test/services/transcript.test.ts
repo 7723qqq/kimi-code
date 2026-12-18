@@ -32,7 +32,6 @@ import {
   PromptCompleted,
   SubagentSpawned,
   TurnEnded,
-  TurnStarted,
   TurnSteer,
   type AgentContext,
   type ContextMessage,
@@ -4348,16 +4347,15 @@ describe('AgentTranscriptProjector', () => {
   });
 
   it('projects a durable event identically from the event object and its wire record', () => {
-    const seed = new TurnStarted(
-      {
-        agentId: 'main',
-        turnId: 0,
-        promptId: 'p1',
-        origin: { kind: 'user' },
-        prompt: 'hi',
-      },
-      900,
-    );
+    const seed = {
+      type: 'turn.started',
+      time: 900,
+      agentId: 'main',
+      turnId: 0,
+      promptId: 'p1',
+      origin: { kind: 'user' },
+      prompt: 'hi',
+    };
     const cases: readonly Event2<any>[] = [
       new TurnSteer(
         {
@@ -4429,12 +4427,27 @@ describe('AgentTranscript transcript task vocabulary', () => {
 
 describe('bindSessionTranscript', () => {
   class FakeBus {
-    private readonly handlers = new Set<(event: Event2<any>) => void>();
-    subscribe(cb: (event: Event2<any>) => void): { dispose: () => void } {
-      this.handlers.add(cb);
-      return { dispose: () => this.handlers.delete(cb) };
+    private readonly handlers = new Set<(event: Event2<any> | ProjectorBusEvent) => void>();
+    subscribe(
+      typeOrHandler: string | { readonly type: string } | ((event: Event2<any> | ProjectorBusEvent) => void),
+      maybeHandler?: (event: Event2<any> | ProjectorBusEvent) => void,
+    ): { dispose: () => void } {
+      let handler: (event: Event2<any> | ProjectorBusEvent) => void;
+      let wanted: string | undefined;
+      if (typeof typeOrHandler === 'function' && !('type' in typeOrHandler)) {
+        handler = typeOrHandler as (event: Event2<any> | ProjectorBusEvent) => void;
+      } else {
+        wanted = typeof typeOrHandler === 'string' ? typeOrHandler : typeOrHandler.type;
+        handler = maybeHandler!;
+      }
+      const wrapped = (event: Event2<any> | ProjectorBusEvent): void => {
+        if (wanted !== undefined && event.type !== wanted) return;
+        handler(event);
+      };
+      this.handlers.add(wrapped);
+      return { dispose: () => this.handlers.delete(wrapped) };
     }
-    emit(event: Event2<any>): void {
+    emit(event: Event2<any> | ProjectorBusEvent): void {
       for (const cb of this.handlers) cb(event);
     }
   }
@@ -4633,7 +4646,7 @@ describe('bindSessionTranscript', () => {
     binding.dispose();
   });
 
-  it('projects quiet durable wire appends and leaves observable durable records to the bus', () => {
+  it('projects quiet durable wire appends including non-observable turn endings', () => {
     const agents = new FakeAgents();
     const store = new TranscriptStore('s1');
     const binding = bindSessionTranscript(store, fakeSession(agents));
@@ -4666,7 +4679,8 @@ describe('bindSessionTranscript', () => {
       reason: 'completed',
       time: 3000,
     });
-    expect(transcript.getItems()).toHaveLength(items);
+    expect(transcript.getItems()).toHaveLength(items + 1);
+    expect(transcript.getItems().at(-1)).toMatchObject({ kind: 'turn', state: 'completed' });
     binding.dispose();
   });
 

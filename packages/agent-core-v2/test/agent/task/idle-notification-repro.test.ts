@@ -6,8 +6,8 @@ import { join } from 'pathe';
 
 import { type IAgentScopeHandle } from '#/_base/di/scope';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { TurnStarted } from '#/agent/loop/turnEvents';
-import { TurnPrompt } from '#/agent/loop/turnOps';
+import { lastUserMessage, onCoreTurnLifecycle, type CoreTurnStart } from '#/agent/loop/coreLoopEvent';
+import { subscribeLegacyTurnEvents, type ProjectedTurnEvent } from '#/agent/loop/legacyTurnEventProjector';
 import { IAgentProfileService } from '#/agent/profile/profile';
 import { IAgentTaskService } from '#/agent/task/task';
 import { SubagentTask } from '#/agent/tools/agent/subagent-task';
@@ -65,13 +65,23 @@ describe('task notification → main agent (real Agent instance)', () => {
       expect(ctx.llmCalls.length).toBe(0);
 
       ctx.mockNextResponse({ type: 'text', text: 'ack from main agent' });
-      const turnStarted: TurnStarted[] = [];
-      const turnPrompts: TurnPrompt[] = [];
-      const subscription = ctx.get(IEventBus).subscribe(TurnStarted, (event) => {
-        turnStarted.push(event);
-      });
-      const promptSubscription = ctx.get(IEventBus).subscribe(TurnPrompt, (event) => {
-        turnPrompts.push(event);
+      const turnStarted: CoreTurnStart[] = [];
+      const turnPrompts: Array<Extract<ProjectedTurnEvent, { type: 'turn.prompt' }>> = [];
+      const loopHandle = ctx.get(IAgentLoopService);
+      const subscription = onCoreTurnLifecycle(
+        ctx.get(IEventBus),
+        {
+          onStarted: (_turnId, _envelope, started) => {
+            turnStarted.push(started);
+          },
+        },
+        { fallbackMessage: () => lastUserMessage(loopHandle.rawHistory()) },
+      );
+      const promptSubscription = subscribeLegacyTurnEvents(ctx.get(IEventBus), {
+        agentId: 'main',
+        onEvent: (event) => {
+          if (event.type === 'turn.prompt') turnPrompts.push(event);
+        },
       });
       const turnEnd = ctx.untilTurnEnd();
       const taskId = background.registerTask(
@@ -100,8 +110,13 @@ describe('task notification → main agent (real Agent instance)', () => {
       expect(flatHistoryText).toContain('<output-file');
       expect(flatHistoryText).not.toContain('background agent finished its job');
       const notificationTurn = turnStarted.find((event) => event.origin?.kind === 'task');
-      expect(notificationTurn?.prompt).toBeUndefined();
-      expect(notificationTurn?.promptId).toBeUndefined();
+      expect(notificationTurn?.origin).toMatchObject({
+        kind: 'task',
+        taskId,
+        status: 'completed',
+      });
+      expect(notificationTurn?.prompt).toContain('<notification');
+      expect(notificationTurn?.promptId).toEqual(expect.any(String));
       const notificationPromptText = JSON.stringify(
         turnPrompts.find(
           (event) => event.origin.kind === 'task' && event.turnId === notificationTurn?.turnId,
@@ -373,9 +388,16 @@ describe('task notification → main agent (real Agent instance)', () => {
 
     it('RESUME: previous-session lost tasks surface as one unified reminder (no auto-turn)', async () => {
       const launches: number[] = [];
-      const launchSubscription = ctx.get(IEventBus).subscribe(TurnStarted, (event) => {
-        launches.push(event.turnId);
-      });
+      const loopHandle = ctx.get(IAgentLoopService);
+      const launchSubscription = onCoreTurnLifecycle(
+        ctx.get(IEventBus),
+        {
+          onStarted: (turnId) => {
+            launches.push(turnId);
+          },
+        },
+        { fallbackMessage: () => lastUserMessage(loopHandle.rawHistory()) },
+      );
 
       await background.loadFromDisk();
       await background.reconcile();

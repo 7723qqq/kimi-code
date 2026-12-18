@@ -8,15 +8,13 @@ import type { IDisposable } from '#/_base/di/lifecycle';
 import { isUserCancellation } from '#/_base/utils/abort';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import { USER_PROMPT_ORIGIN, type PromptOrigin } from '#/agent/contextMemory/types';
-import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
+import { CoreLoopEvent, lastUserMessage, onCoreTurnLifecycle, turnOutcomeResult } from '#/agent/loop/coreLoopEvent';
 import type { TurnOutcome } from '@moonshot-ai/core/loop/index';
 import {
   createMaxStepsExceededError,
   IAgentLoopService,
   type AfterStepContext,
 } from '#/agent/loop/loop';
-import { TurnStarted } from '#/agent/loop/turnEvents';
-import { TurnEnded } from '#/agent/loop/turnOps';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import type { PermissionMode, PermissionPolicyResult } from '#/agent/permissionPolicy/types';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -585,15 +583,24 @@ describe('AgentGoalService', () => {
       const endedTurnReasons: string[] = [];
       const continuationTurnIds: number[] = [];
       const eventBus = ctx.get(IEventBus);
-      eventBus.subscribe(TurnEnded, (event) => {
-        endedTurnIds.push(event.turnId);
-        endedTurnReasons.push(event.reason);
-      });
-      eventBus.subscribe(TurnStarted, (event) => {
-        if (event.origin.kind === 'system_trigger' && event.origin.name === 'goal_continuation') {
-          continuationTurnIds.push(event.turnId);
-        }
-      });
+      onCoreTurnLifecycle(
+        eventBus,
+        {
+          onStarted: (turnId, _envelope, started) => {
+            if (
+              started.origin.kind === 'system_trigger' &&
+              started.origin.name === 'goal_continuation'
+            ) {
+              continuationTurnIds.push(turnId);
+            }
+          },
+          onEnded: (event) => {
+            endedTurnIds.push(event.turnId);
+            endedTurnReasons.push(turnOutcomeResult(event.outcome).reason);
+          },
+        },
+        { fallbackMessage: () => lastUserMessage(ctx.get(IAgentLoopService).rawHistory()) },
+      );
 
       await goals.createGoal({ objective: 'finish the task' });
       await goals.markBlocked({ reason: 'need credentials' });
@@ -623,10 +630,12 @@ describe('AgentGoalService', () => {
         { ok: true, reason: 'The transcript shows the test suite passing.' },
       );
       const continuationTexts: string[] = [];
-      ctx.get(IEventBus).subscribe(TurnStarted, (event) => {
-        if (event.origin.kind === 'system_trigger' && event.origin.name === 'goal_continuation') {
-          continuationTexts.push(JSON.stringify(context.get()));
-        }
+      onCoreTurnLifecycle(ctx.get(IEventBus), {
+        onStarted: (_turnId, _envelope, started) => {
+          if (started.origin.kind === 'system_trigger' && started.origin.name === 'goal_continuation') {
+            continuationTexts.push(JSON.stringify(context.get()));
+          }
+        },
       });
 
       await goals.createGoal({
@@ -2305,8 +2314,11 @@ describe('AgentGoalService hard wall-clock deadline', () => {
       const events = await ctx.untilTurnEnd();
       expect(events).toContainEqual(
         expect.objectContaining({
-          event: 'turn.ended',
-          args: expect.objectContaining({ reason: 'cancelled' }),
+          type: '[rpc]',
+          event: 'core.loop.event',
+          args: expect.objectContaining({
+            committed: expect.objectContaining({ reason: 'cancelled' }),
+          }),
         }),
       );
       expect((await ctx.rpc.getGoal({})).goal).toMatchObject({
@@ -2365,8 +2377,11 @@ describe('AgentGoalService hard wall-clock deadline', () => {
       const events = await ctx.untilTurnEnd();
       expect(events).toContainEqual(
         expect.objectContaining({
-          event: 'turn.ended',
-          args: expect.objectContaining({ reason: 'cancelled' }),
+          type: '[rpc]',
+          event: 'core.loop.event',
+          args: expect.objectContaining({
+            committed: expect.objectContaining({ reason: 'cancelled' }),
+          }),
         }),
       );
       expect((await ctx.rpc.getGoal({})).goal).toMatchObject({
@@ -2435,12 +2450,14 @@ describe('AgentGoalService mid-turn budget stop', () => {
       expect(ctx.llmCalls).toHaveLength(2);
       expect(events).toContainEqual(
         expect.objectContaining({
+          type: '[wire]',
           event: 'turn.ended',
           args: expect.objectContaining({ reason: 'completed' }),
         }),
       );
       expect(events).not.toContainEqual(
         expect.objectContaining({
+          type: '[wire]',
           event: 'turn.ended',
           args: expect.objectContaining({ reason: 'failed' }),
         }),
@@ -2492,12 +2509,14 @@ describe('AgentGoalService mid-turn budget stop', () => {
       expect(ctx.llmCalls).toHaveLength(2);
       expect(events).toContainEqual(
         expect.objectContaining({
+          type: '[wire]',
           event: 'turn.ended',
           args: expect.objectContaining({ reason: 'completed' }),
         }),
       );
       expect(events).not.toContainEqual(
         expect.objectContaining({
+          type: '[wire]',
           event: 'turn.ended',
           args: expect.objectContaining({ reason: 'cancelled' }),
         }),
@@ -2544,6 +2563,7 @@ describe('AgentGoalService mid-turn budget stop', () => {
       expect(ctx.llmCalls).toHaveLength(2);
       expect(events).toContainEqual(
         expect.objectContaining({
+          type: '[wire]',
           event: 'turn.ended',
           args: expect.objectContaining({ reason: 'completed' }),
         }),
@@ -2627,6 +2647,7 @@ describe('AgentGoalService mid-turn budget stop', () => {
       expect(ctx.llmCalls).toHaveLength(1);
       expect(events).toContainEqual(
         expect.objectContaining({
+          type: '[wire]',
           event: 'turn.ended',
           args: expect.objectContaining({ reason: 'completed' }),
         }),
@@ -2640,7 +2661,7 @@ describe('AgentGoalService mid-turn budget stop', () => {
         'goal_continued',
       );
       expect(
-        ctx.allEvents.filter((entry) => entry.type === '[rpc]' && entry.event === 'turn.started'),
+        ctx.allEvents.filter((entry) => entry.type === '[wire]' && entry.event === 'turn.prompt'),
       ).toHaveLength(1);
     } finally {
       await ctx.dispose();
@@ -2678,6 +2699,7 @@ describe('AgentGoalService goal outcome tool result flow', () => {
       expect(ctx.llmCalls).toHaveLength(2);
       expect(events).toContainEqual(
         expect.objectContaining({
+          type: '[wire]',
           event: 'turn.ended',
           args: expect.objectContaining({ reason: 'completed' }),
         }),
@@ -2714,12 +2736,14 @@ describe('AgentGoalService goal outcome tool result flow', () => {
       expect(ctx.llmCalls).toHaveLength(1);
       expect(events).toContainEqual(
         expect.objectContaining({
+          type: '[wire]',
           event: 'turn.ended',
           args: expect.objectContaining({ reason: 'completed' }),
         }),
       );
       expect(events).not.toContainEqual(
         expect.objectContaining({
+          type: '[wire]',
           event: 'turn.ended',
           args: expect.objectContaining({ reason: 'failed' }),
         }),
@@ -2844,10 +2868,12 @@ describe('AgentGoalService WaitFor regression', () => {
       await ctx.rpc.createGoal({ objective: 'finish bounded work' });
 
       const continuationTurnIds: number[] = [];
-      ctx.get(IEventBus).subscribe(TurnStarted, (event) => {
-        if (event.origin.kind === 'system_trigger' && event.origin.name === 'goal_continuation') {
-          continuationTurnIds.push(event.turnId);
-        }
+      onCoreTurnLifecycle(ctx.get(IEventBus), {
+        onStarted: (turnId, _envelope, started) => {
+          if (started.origin.kind === 'system_trigger' && started.origin.name === 'goal_continuation') {
+            continuationTurnIds.push(turnId);
+          }
+        },
       });
 
       ctx.mockNextResponse({
@@ -2943,14 +2969,15 @@ describe('AgentGoalService WaitFor background scenarios', () => {
   } {
     const continuationTurnIds: number[] = [];
     const endedReasons: string[] = [];
-    const eventBus = ctx.get(IEventBus);
-    eventBus.subscribe(TurnStarted, (event) => {
-      if (event.origin.kind === 'system_trigger' && event.origin.name === 'goal_continuation') {
-        continuationTurnIds.push(event.turnId);
-      }
-    });
-    eventBus.subscribe(TurnEnded, (event) => {
-      endedReasons.push(event.reason);
+    onCoreTurnLifecycle(ctx.get(IEventBus), {
+      onStarted: (turnId, _envelope, started) => {
+        if (started.origin.kind === 'system_trigger' && started.origin.name === 'goal_continuation') {
+          continuationTurnIds.push(turnId);
+        }
+      },
+      onEnded: (event) => {
+        endedReasons.push(turnOutcomeResult(event.outcome).reason);
+      },
     });
     return { continuationTurnIds, endedReasons };
   }

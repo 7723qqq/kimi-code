@@ -3,8 +3,11 @@ import {
   IAgentConversationUndoParticipantRegistry,
   IAgentLoopService,
   IAgentScopeContext,
+  CoreLoopEvent,
   IAgentTaskService,
   IEventBus,
+  lastUserMessage,
+  subscribeLegacyTurnEvents,
   INTERACTION_TAG_AGENT_ID,
   INTERACTION_TAG_SESSION_ID,
   ISessionMetadata,
@@ -154,7 +157,19 @@ export function bindSessionTranscript(
     const projector = projectorFor(handle.id);
     store.ensureAgent(handle.id, { agentId: handle.id });
     const bus = handle.accessor.get(IEventBus);
+    const loop = handle.accessor.get(IAgentLoopService);
+    const legacyD = subscribeLegacyTurnEvents(bus, {
+      agentId: handle.id,
+      fallbackMessage: () => lastUserMessage(loop.rawHistory()),
+      isTurnEnding: () => loop.snapshot().turn?.ending === true,
+      snapshot: () => loop.snapshot(),
+      onEvent: (event) => {
+        if (event.type === 'turn.prompt' || event.type === 'turn.ended') return;
+        applyOps(handle.id, projectorFor(handle.id).map(event as unknown as ProjectorBusEvent));
+      },
+    });
     const busD = bus.subscribe((event) => {
+      if (event instanceof CoreLoopEvent || event.type === CoreLoopEvent.type) return;
       const durable = (event.constructor as { readonly durable?: boolean }).durable === true;
       const source = durable
         ? (event.serialize() as unknown as ProjectorBusEvent)
@@ -173,7 +188,7 @@ export function bindSessionTranscript(
       projector.seedActiveTurn({ turnId: loopStatus.activeTurnId, promptId });
     }
     const list = agentDisposables.get(handle.id) ?? [];
-    list.push(busD);
+    list.push(legacyD, busD);
     if (wireD !== undefined) list.push(wireD);
     if (reconcileAfterUndo !== undefined) {
       list.push(

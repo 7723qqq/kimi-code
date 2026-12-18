@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 
+import { onCoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IEventBus } from '#/app/event/eventBus';
 import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
@@ -12,6 +13,7 @@ import {
   type TestAgentContext,
 } from '../../harness';
 import {
+  coreLoopEnvelopes,
   createLoopTestAgent,
   makeEchoTool,
   nextTurnMessage,
@@ -22,6 +24,11 @@ import {
 type GenerateFn = LegacyGenerateFn;
 
 function rpcEvents(ctx: TestAgentContext, event: string): Array<Record<string, unknown>> {
+  if (event === 'turn.ended') {
+    return coreLoopEnvelopes(ctx)
+      .filter((envelope) => envelope.event.type === 'turn.ended')
+      .map((envelope) => (envelope.committed ?? envelope.event) as unknown as Record<string, unknown>);
+  }
   return ctx.allEvents
     .filter((entry) => entry.type === '[rpc]' && entry.event === event)
     .map((entry) => entry.args as Record<string, unknown>);
@@ -64,7 +71,7 @@ describe('Agent loop — abort handling', () => {
 
   it('returns cancelled when the LLM call itself observes the signal', async () => {
     const loop = ctx.get(IAgentLoopService);
-    const subscription = ctx.get(IEventBus).subscribe('assistant.delta', () => {
+    const subscription = onCoreLoopEvent(ctx.get(IEventBus), 'llm.delta.part', () => {
       loop.cancel();
     });
 

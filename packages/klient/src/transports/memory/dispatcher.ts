@@ -42,6 +42,8 @@ import {
   type InteractionKind,
   type InteractionRequest,
 } from '@moonshot-ai/agent-core-v2';
+import { CoreLoopEvent, lastUserMessage, subscribeLegacyTurnEvents } from '@moonshot-ai/agent-core-v2';
+import { fromCoreToolOutput } from '@moonshot-ai/agent-core-v2/human/message';
 import { IEventBus } from '@moonshot-ai/agent-core-v2/app/event/eventBus';
 import { FileErrors } from '@moonshot-ai/agent-core-v2/errors';
 import { ErrorCodes } from '@moonshot-ai/agent-core-v2/errors';
@@ -60,6 +62,19 @@ export interface ScopeLike {
 export function wireClone<T>(value: T): T {
   if (value === undefined) return value;
   return JSON.parse(JSON.stringify(value)) as T;
+}
+
+function projectAgentEvent(event: unknown): unknown {
+  if (
+    typeof event !== 'object' ||
+    event === null ||
+    !('type' in event) ||
+    event.type !== 'tool.result' ||
+    !('output' in event)
+  ) {
+    return event;
+  }
+  return { ...event, output: fromCoreToolOutput(event.output) };
 }
 
 /**
@@ -458,10 +473,28 @@ export function createMemoryDispatcher(
       };
     }
     if (resolved.kind === 'agent' && name === 'events') {
-      const bus = resolved.handle.accessor.get(IEventBus);
-      return bus.subscribe((event) => {
-        handler(cloneEvent(event));
+      const agent = resolved.handle;
+      const bus = agent.accessor.get(IEventBus);
+      const loop = agent.accessor.get(IAgentLoopService) as IAgentLoopService | undefined;
+      const legacy = subscribeLegacyTurnEvents(bus, {
+        agentId: agent.id,
+        fallbackMessage: () => (loop === undefined ? undefined : lastUserMessage(loop.rawHistory())),
+        isTurnEnding: () => loop?.snapshot().turn?.ending === true,
+        snapshot: () => loop?.snapshot(),
+        onEvent: (event) => {
+          handler(cloneEvent(event));
+        },
       });
+      const subscription = bus.subscribe((event) => {
+        if (event instanceof CoreLoopEvent || event.type === CoreLoopEvent.type) return;
+        handler(cloneEvent(projectAgentEvent(event)));
+      });
+      return {
+        dispose: () => {
+          legacy.dispose();
+          subscription.dispose();
+        },
+      };
     }
     throw new RPCError(REQUEST_INVALID, `unknown event stream: ${name} (${resolved.kind})`);
   }

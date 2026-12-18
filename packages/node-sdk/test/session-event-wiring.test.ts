@@ -32,18 +32,33 @@ import { readStatusModelContext, SessionEventWiring, type SessionEventSink } fro
 type FakeBusEvent = { type: string } & Record<string, unknown>;
 
 class FakeAgentBus {
-  private handlers: Array<(e: FakeBusEvent) => void> = [];
-  subscribe(handler: (e: FakeBusEvent) => void): { dispose(): void } {
-    this.handlers.push(handler);
+  private handlers: Array<{ type?: string; fn: (e: FakeBusEvent) => void }> = [];
+  subscribe(
+    typeOrHandler: string | { readonly type: string } | ((e: FakeBusEvent) => void),
+    maybeHandler?: (e: FakeBusEvent) => void,
+  ): { dispose(): void } {
+    const entry =
+      typeof typeOrHandler === 'function' && !('type' in typeOrHandler)
+        ? { fn: typeOrHandler as (e: FakeBusEvent) => void }
+        : {
+            type:
+              typeof typeOrHandler === 'string'
+                ? typeOrHandler
+                : (typeOrHandler as { readonly type: string }).type,
+            fn: maybeHandler!,
+          };
+    this.handlers.push(entry);
     return {
       dispose: () => {
-        const i = this.handlers.indexOf(handler);
+        const i = this.handlers.indexOf(entry);
         if (i >= 0) this.handlers.splice(i, 1);
       },
     };
   }
   emit(e: FakeBusEvent): void {
-    for (const h of [...this.handlers]) h(e);
+    for (const h of [...this.handlers]) {
+      if (h.type === undefined || h.type === e.type) h.fn(e);
+    }
   }
 }
 

@@ -95,7 +95,7 @@ export function eventSnapshot(events: readonly EventSnapshotEntry[], labels: Sna
       stableEvent = { ...stableEvent, args: { ...event.args, toolsHash: '<tools-hash>' } };
     }
     if (event.type === '[rpc]' && event.event === 'core.loop.event') {
-      const args = event.args as {
+      const args = stableEvent.args as {
         readonly event: {
           readonly type: string;
           readonly tools?: readonly { readonly name: string }[];
@@ -110,7 +110,7 @@ export function eventSnapshot(events: readonly EventSnapshotEntry[], labels: Sna
       }
       if (typeof inner.toolsHash === 'string') nextInner['toolsHash'] = '<tools-hash>';
       if (typeof inner.taskId === 'string') nextInner['taskId'] = '<taskId>';
-      stableEvent = { ...event, args: { ...args, event: nextInner } };
+      stableEvent = { ...stableEvent, args: { ...args, event: nextInner } };
     }
     return normalizeValue(stableEvent, labels);
   });

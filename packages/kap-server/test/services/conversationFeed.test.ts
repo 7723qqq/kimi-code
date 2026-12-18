@@ -11,16 +11,15 @@ import {
   ContextAppendLoopEvent,
   ContextApplyCompaction,
   ContextUndo,
-  TurnStepRetrying,
   IAgentLifecycleService,
   IAgentLoopService,
   IEventDispatcher,
   IModelCatalog,
   IWireService,
   TaskStarted,
+  TurnCancel,
   TurnEnded,
   TurnPrompt,
-  TurnStepInterrupted,
   getLiveSessionById,
   type AgentTaskInfo,
   type ContextMessage,
@@ -297,12 +296,11 @@ describe('recorded conversation feed', () => {
       await t.result('read0', 'file body');
       await t.result('read1', 'file not found', true);
       await t.dispatch(
-        new TurnStepInterrupted({
+        new TurnCancel({
           agentId: 'main',
           turnId: 1,
-          step: 1,
-          stepId: 's1',
-          reason: 'aborted',
+          target: 'active',
+          reason: 'user_cancelled',
         }),
       );
       await t.result('c1', 'Interrupted by user', true);
@@ -336,15 +334,6 @@ describe('recorded conversation feed', () => {
       await t.prompt();
       await t.step();
       await t.call();
-      await t.dispatch(
-        new TurnStepInterrupted({
-          agentId: 'main',
-          turnId: 1,
-          step: 1,
-          stepId: 's1',
-          reason: 'error',
-        }),
-      );
       await t.result('c1', 'Tool aborted', true);
       await t.end('failed');
       expect(toolCallOf(t.feed, 'c1')).toMatchObject({ outcome: 'failed', error: 'Tool aborted' });
@@ -353,44 +342,43 @@ describe('recorded conversation feed', () => {
     }
   });
 
-  it('removes failed-attempt items on retry and keeps tool indexes correct', async () => {
+  it('removes failed-attempt live items on retry and keeps tool indexes correct', async () => {
     const t = await harness();
     try {
       await t.prompt();
       await t.step();
-      await t.loop({
-        type: 'content.part',
-        stepUuid: 's1',
-        turnId: '1',
+      t.core({
+        type: 'llm.delta.part',
+        turnId: 1,
         step: 1,
         block: 0,
         part: { type: 'text', text: 'discard' },
       });
       await t.call();
-      await t.loop({ type: 'step.end', uuid: 's1', finishReason: 'error' });
-      await t.dispatch(
-        new TurnStepRetrying({
-          agentId: 'main',
-          turnId: 1,
-          step: 1,
-          stepId: 's1',
-          failedAttempt: 1,
-          nextAttempt: 2,
-          maxAttempts: 3,
-          delayMs: 0,
-          errorName: 'Error',
-          errorMessage: 'retry',
-        }),
-      );
-      expect(t.feed.turns()[0]!.items).toContainEqual(
-        expect.objectContaining({ item_id: 's1:attempt1:0', text: 'discard' }),
+      t.core({
+        type: 'llm.retry',
+        turnId: 1,
+        step: 1,
+        reason: 'backoff',
+        error: {
+          kind: 'rate_limit',
+          message: 'retry',
+          requestId: null,
+          retryAfterMs: null,
+          headers: null,
+          retryable: true,
+        },
+        failedAttempt: 1,
+        nextAttempt: 2,
+        maxAttempts: 3,
+        delayMs: 0,
+      });
+      expect(t.events).toContainEqual(
+        expect.objectContaining({ type: 'item.removed', item_id: 's1:0' }),
       );
       expect(t.feed.turns()[0]!.items.some((item) => item.item_id === 's1:0')).toBe(false);
       await t.step('s2', 2);
       await t.result('c1', 'done');
-      expect(t.events).toContainEqual(
-        expect.objectContaining({ type: 'item.removed', item_id: 's1:0' }),
-      );
       expect(toolCallOf(t.feed, 'c1')).toMatchObject({ output: 'done' });
     } finally {
       t.feed.dispose();

@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 
+import type { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
 
 import { permissionModeServices, type TestAgentContext } from '../../harness';
 import {
+  coreLoopEnvelopes,
   createLoopTestAgent,
   makeEchoTool,
   nextTurnMessage,
@@ -59,12 +61,20 @@ describe('Agent loop — event sequences', () => {
 
     const order: string[] = [];
     for (const [index, entry] of ctx.allEvents.entries()) {
+      if (entry.type === '[rpc]' && entry.event === 'core.loop.event') {
+        const inner = (entry.args as unknown as CoreLoopEvent).event;
+        if (inner.type === 'step.started') order.push(`step.started:${String(index)}`);
+        if (inner.type === 'turn.ended') order.push(`turn.ended:${String(index)}`);
+        continue;
+      }
+      if (entry.type === '[wire]' && entry.event === 'context.append_loop_event') {
+        const inner = (entry.args as { readonly event?: { readonly type?: string } }).event;
+        if (inner?.type === 'step.end') order.push(`step.completed:${String(index)}`);
+        continue;
+      }
       if (entry.type !== '[rpc]') continue;
-      if (entry.event === 'turn.step.started') order.push(`step.started:${String(index)}`);
       if (entry.event === 'tool.call.started') order.push(`tool.call:${String(index)}`);
       if (entry.event === 'tool.result') order.push(`tool.result:${String(index)}`);
-      if (entry.event === 'turn.step.completed') order.push(`step.completed:${String(index)}`);
-      if (entry.event === 'turn.ended') order.push(`turn.ended:${String(index)}`);
     }
     expect(order.map((entry) => entry.split(':')[0])).toEqual([
       'step.started',
@@ -97,8 +107,10 @@ describe('Agent loop — event sequences', () => {
 
     expect(rpcEvents(ctx, 'tool.call.started')).toHaveLength(0);
     expect(rpcEvents(ctx, 'tool.result')).toHaveLength(0);
-    expect(rpcEvents(ctx, 'turn.step.started')).toHaveLength(1);
-    expect(rpcEvents(ctx, 'turn.step.completed')).toHaveLength(1);
+    expect(
+      coreLoopEnvelopes(ctx).filter((envelope) => envelope.event.type === 'step.started'),
+    ).toHaveLength(1);
+    expect(loopEventIndexes(ctx, 'step.end')).toHaveLength(1);
     expect(loopEventIndexes(ctx, 'step.begin')).toHaveLength(1);
     expect(loopEventIndexes(ctx, 'step.end')).toHaveLength(1);
   });

@@ -100,7 +100,7 @@ import type {
 } from '@moonshot-ai/agent-core-v2/features/toolSelect/toolSelectOps';
 import type { EnvironmentSetBinding } from '@moonshot-ai/agent-core-v2/agent/environmentBinding/environmentBindingOps';
 import type { TurnCancel, TurnEnded, TurnPrompt, TurnSteer } from '@moonshot-ai/agent-core-v2/contract';
-import type { TurnStepInterrupted, TurnStepRetrying } from '@moonshot-ai/agent-core-v2/contract';
+import type { TurnStepInterruptedPayload, TurnStepRetryingPayload } from '@moonshot-ai/agent-core-v2/contract';
 import type { UsageRecord } from '@moonshot-ai/agent-core-v2/contract';
 import type {
   HelloWorldModeEnter,
@@ -283,8 +283,8 @@ export type AgentRecord =
   | WireRecordOf<'turn.ended', TurnEnded>
   | WireRecordOf<'turn.prompt', TurnPrompt>
   | WireRecordOf<'turn.steer', TurnSteer>
-  | WireRecordOf<'turn.step.interrupted', TurnStepInterrupted>
-  | WireRecordOf<'turn.step.retrying', TurnStepRetrying>
+  | WireRecordOf<'turn.step.interrupted', TurnStepInterruptedPayload>
+  | WireRecordOf<'turn.step.retrying', TurnStepRetryingPayload>
   | WireRecordOf<'usage.record', UsageRecord>
   | ContextUpdateTokenCountRecord
   | MicroCompactionApplyRecord

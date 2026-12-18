@@ -10,7 +10,7 @@ import { Disposable } from '#/_base/di/lifecycle';
 import { ILogService } from '#/_base/log/log';
 import { createDeadlineAbortSignal } from '#/_base/utils/abort';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { TurnStarted } from '#/agent/loop/turnEvents';
+import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
 import { runOperationRequest } from '#/agent/loop/operationRequest';
 import { IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';
 import { IAgentProfileService } from '#/agent/profile/profile';
@@ -131,9 +131,12 @@ export class AgentAdvisorService extends Disposable implements IAdvisorService {
       }),
     );
     this._register(
-      eventBus.subscribe(TurnStarted, (event) => {
-        if (event.agentId !== this.scopeContext.agentId) return;
-        this.syncRegistration();
+      onCoreTurnLifecycle(eventBus, {
+        onStarted: (turnId, envelope) => {
+          void turnId;
+          if (envelope.agentId !== this.scopeContext.agentId) return;
+          this.syncRegistration();
+        },
       }),
     );
     this.syncRegistration();

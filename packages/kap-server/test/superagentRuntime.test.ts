@@ -15,6 +15,8 @@ import {
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
 
+import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
+
 import { removeTempHome } from './helpers/tempHome';
 
 const CLIENT_IDENTITY = {
@@ -90,7 +92,7 @@ describe('superagent runtime startup', () => {
     const status = service.status();
     expect(status.started).toBe(true);
     expect(status.sources).toBe(1);
-    expect(service.workspace.root).toBe(projectDir);
+    expect(service.workspace.root).toBe(slashPathOf(projectDir));
     expect(status.workspaceId).toBe(service.workspace.workspaceId);
 
     await service.stop();

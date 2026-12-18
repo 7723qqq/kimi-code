@@ -576,8 +576,12 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
       }
 
       if ((modeStore().goalModeBySession[sid] ?? false) && text) {
-        if (!(await persistSessionProfile({ goalObjective: text.trim(), planMode: false }, sid))) return withdraw();
+        if (!(await persistSessionProfile({ goalObjective: text.trim(), planMode: false, towerMode: false }, sid))) return withdraw();
         modeStore().planModeBySession = { ...modeStore().planModeBySession, [sid]: false };
+        if (modeStore().towerModeBySession[sid]) {
+          modeStore().towerModeBySession = { ...modeStore().towerModeBySession, [sid]: false };
+          modeStore().saveTowerModeToStorage();
+        }
         modeStore().goalModeBySession = { ...modeStore().goalModeBySession, [sid]: false };
         modeStore().saveGoalModeToStorage();
       }

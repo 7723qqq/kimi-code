@@ -60,6 +60,7 @@ import { IAgentMicroCompactionService } from "#/agent/microCompaction/microCompa
 import { IAgentGoalService } from "#/features/goal/goalService";
 import { GoalUpdated } from "#/features/goal/goalOps";
 import { IAgentCacheBreakService } from "#/features/usage/agent/cacheBreak";
+import { emptyUsage as emptyHumanUsage, usageFromCore } from "#/human/llm/usage";
 import { IAgentContextMemoryService } from "#/agent/contextMemory/contextMemory";
 import { AgentSpaceImpl } from "#/agent/agentContext/agentSpace";
 import { IAgentScopeContext } from "#/agent/scopeContext/scopeContext";
@@ -231,7 +232,6 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     this.turns = new AgentTurnProjection({
       commitTurnEnded: (commit) => this.journal.commitTurnEnded(commit),
       dispatcher,
-      events: this.events,
       scopeContext,
       telemetry,
       plugins,
@@ -240,8 +240,6 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       prompts: this.prompts,
       hooks: this.hooks,
       errorHandlers: this.errorHandlers,
-      cache: () => this.observer.lastTurnCache(),
-      cacheBreak: this.cacheBreak,
       cancel: (turnId, reason) => this.cancel({ turnId }, reason),
       recordStreamPart: (turnId, step, block) => this.journal.recordStreamPart(turnId, step, block),
     });
@@ -1006,8 +1004,29 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   }
 
   private publishCoreEvent(enriched: LoopEmitted): void {
+    let cache: CoreLoopEvent['cache'];
+    let cacheBreak: CoreLoopEvent['cacheBreak'];
+    if (enriched.type === 'llm.ended' && enriched.outcome.type === 'done') {
+      cache = this.observer.lastTurnCache();
+      const usage = enriched.outcome.usage === undefined
+        ? emptyHumanUsage()
+        : (usageFromCore(enriched.outcome.usage) ?? emptyHumanUsage());
+      cacheBreak = this.cacheBreak.observe({
+        usage,
+        cache,
+        turnId: enriched.turnId,
+        step: enriched.step,
+      });
+    }
     if (!this.sessionBus.isAgentActive(this.scopeContext.agentContext)) return;
-    this.events.publish(new CoreLoopEvent({ agentId: this.scopeContext.agentId, event: enriched }));
+    this.events.publish(
+      new CoreLoopEvent({
+        agentId: this.scopeContext.agentId,
+        event: enriched,
+        ...(cache === undefined ? {} : { cache }),
+        ...(cacheBreak === undefined ? {} : { cacheBreak }),
+      }),
+    );
   }
 
   private dropTaskNotification(taskId: string): void {

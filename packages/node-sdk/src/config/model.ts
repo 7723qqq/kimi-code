@@ -12,7 +12,12 @@ import {
 
 import type { ModelAlias, ProviderType } from '#/types';
 
-export function effectiveModelAlias(alias: ModelAlias, providerType?: ProviderType): ModelAlias {
+type EffectiveProviderType = ProviderType | NonNullable<ModelAlias['protocol']>;
+
+export function effectiveModelAlias(
+  alias: ModelAlias,
+  providerType?: EffectiveProviderType,
+): ModelAlias {
   const { overrides, ...base } = alias;
   const effective: ModelAlias = overrides === undefined ? alias : { ...base, ...overrides };
 
@@ -36,7 +41,7 @@ export function effectiveModelAlias(alias: ModelAlias, providerType?: ProviderTy
   return withAnthropicProfile(clamped, providerType);
 }
 
-function withAnthropicProfile(model: ModelAlias, providerType?: ProviderType): ModelAlias {
+function withAnthropicProfile(model: ModelAlias, providerType?: EffectiveProviderType): ModelAlias {
   const protocol = model.protocol ?? providerType;
   const profile =
     providerType !== undefined && providerType !== 'kimi' && protocol === 'anthropic'

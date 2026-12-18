@@ -3,6 +3,7 @@ import {
   IAgentTodoService,
   IEventBus,
   MAIN_AGENT_ID,
+  onCoreLoopEvent,
   type Event2,
   type IAgentLifecycleService,
   type IAgentScopeHandle,
@@ -31,9 +32,9 @@ import {
 
 export const USAGE_FRAME_INTERVAL_MS = 250;
 
+const TURN_EVENT_TYPES = ['turn.started', 'step.started', 'turn.resumed', 'turn.ended'] as const;
+
 const STATE_EVENT_TYPES = [
-  'turn.started',
-  'turn.ended',
   'agent.status.updated',
   'goal.updated',
   'compaction.started',
@@ -136,6 +137,14 @@ class AgentWatch implements IDisposable {
     this.running = loopRunning(handle);
     const bus = optionalService(handle, IEventBus);
     if (bus !== undefined) {
+      for (const type of TURN_EVENT_TYPES) {
+        this.subscriptions.push(
+          onCoreLoopEvent(bus, type, () => {
+            this.running = loopRunning(this.handle);
+            this.schedule();
+          }),
+        );
+      }
       for (const type of STATE_EVENT_TYPES) {
         this.subscriptions.push(
           bus.subscribe(type, (event) => {
@@ -183,9 +192,7 @@ class AgentWatch implements IDisposable {
   }
 
   private onEvent(event: Event2<unknown>): void {
-    if (event.type === 'turn.started') this.running = true;
-    else if (event.type === 'turn.ended') this.running = false;
-    else if (event.type === 'goal.updated') {
+    if (event.type === 'goal.updated') {
       const change = (event as { readonly change?: GoalChange }).change;
       if (change?.kind === 'judge' && change.judgePhase !== undefined && change.judgeMode !== undefined) {
         this.judge = {

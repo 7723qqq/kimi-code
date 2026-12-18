@@ -2,9 +2,8 @@ import { afterEach, describe, expect, it } from 'bun:test';
 
 import { SyncDescriptor } from '#/_base/di/descriptors';
 import { AsyncEmitter, Emitter } from '#/_base/event';
-import { USER_PROMPT_ORIGIN } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { TurnStarted } from '#/agent/loop/turnEvents';
+import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IAgentPluginService } from '#/agent/plugin/agentPlugin';
 import { AgentPluginService } from '#/agent/plugin/agentPluginService';
 import { IEventBus } from '#/app/event/eventBus';
@@ -118,9 +117,17 @@ describe('AgentPluginService plugin session-start wiring', () => {
     ctx.get(IAgentPluginService);
 
     await runInjectionBoundary(ctx);
-    ctx
-      .get(IEventBus)
-      .publish(new TurnStarted({ agentId: 'main', turnId: 2, origin: USER_PROMPT_ORIGIN }));
+    ctx.get(IEventBus).publish(
+      new CoreLoopEvent({
+        agentId: 'main',
+        event: {
+          type: 'step.started',
+          turnId: 2,
+          step: 1,
+          stepId: 'step-2',
+        },
+      }),
+    );
     await runInjectionBoundary(ctx);
 
     expect(findPluginSessionStartEventMessages(ctx)).toHaveLength(1);

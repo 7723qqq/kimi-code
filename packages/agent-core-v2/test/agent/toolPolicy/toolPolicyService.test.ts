@@ -1,8 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 
 import { USER_PROMPT_ORIGIN } from '#/agent/contextMemory/types';
-import { TurnStarted } from '#/agent/loop/turnEvents';
-import { TurnEnded } from '#/agent/loop/turnOps';
+import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IAgentProfileService } from '#/agent/profile/profile';
 import { TOOLS_SECTION } from '#/agent/toolPolicy/configSection';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
@@ -112,7 +111,18 @@ describe('AgentToolPolicyService', () => {
     const bus = ctx.get(IEventBus);
     await profile.bind({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
 
-    bus.publish(new TurnStarted({ agentId: MAIN_AGENT_ID, turnId: 1, origin: USER_PROMPT_ORIGIN }));
+    bus.publish(
+      new CoreLoopEvent({
+        agentId: MAIN_AGENT_ID,
+        event: {
+          type: 'turn.started',
+          turnId: 1,
+          trigger: 'normal',
+          promptOnly: true,
+          message: { role: 'user', content: [], attributes: { origin: USER_PROMPT_ORIGIN } },
+        },
+      }),
+    );
     profile.addActiveTool('LateTurnTool');
     expect(policy.isToolActive('LateTurnTool')).toBe(true);
 
@@ -120,9 +130,23 @@ describe('AgentToolPolicyService', () => {
     expect(policy.isToolActive('AfterSnapshotTool')).toBe(false);
 
     bus.publish(
-      new TurnEnded({ agentId: MAIN_AGENT_ID, turnId: 1, reason: 'completed' }),
+      new CoreLoopEvent({
+        agentId: MAIN_AGENT_ID,
+        event: { type: 'turn.ended', turnId: 1, outcome: { type: 'done' } },
+      }),
     );
-    bus.publish(new TurnStarted({ agentId: MAIN_AGENT_ID, turnId: 2, origin: USER_PROMPT_ORIGIN }));
+    bus.publish(
+      new CoreLoopEvent({
+        agentId: MAIN_AGENT_ID,
+        event: {
+          type: 'turn.started',
+          turnId: 2,
+          trigger: 'normal',
+          promptOnly: true,
+          message: { role: 'user', content: [], attributes: { origin: USER_PROMPT_ORIGIN } },
+        },
+      }),
+    );
     expect(policy.isToolActive('AfterSnapshotTool')).toBe(true);
   });
 });

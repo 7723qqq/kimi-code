@@ -9,8 +9,7 @@ import {
   ContextClear,
   ContextUndo,
 } from '#/agent/contextMemory/contextEvents';
-import { TurnStepInterrupted } from '#/agent/loop/turnEvents';
-import { TurnStepRetrying } from '#/agent/loop/turnEvents';
+import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { TokenCountingMeasured } from '#/features/tokenCounting/agent/tokenCountingOps';
 import { type Event2Class } from '#/app/event/event2';
 import { ToolsUpdateStore } from '#/features/todo/todoOps';
@@ -212,29 +211,40 @@ describe('v1 wire vocabulary', () => {
     ]);
   });
 
-  it('persists step retrying and interrupted records with full payloads and replays them safely', async () => {
+  it('keeps core loop retry and step-ended events live-only and replays safely', async () => {
     await dispatcher.restore();
     await dispatcher.dispatch(
-      new TurnStepRetrying({
+      new CoreLoopEvent({
         agentId: 'test-agent',
-        turnId: 1,
-        step: 2,
-        failedAttempt: 1,
-        nextAttempt: 2,
-        maxAttempts: 10,
-        delayMs: 500,
-        errorName: 'APIStatusError',
-        errorMessage: 'Overloaded',
-        statusCode: 429,
+        event: {
+          type: 'llm.retry',
+          turnId: 1,
+          step: 2,
+          reason: 'backoff',
+          error: {
+            kind: 'rate_limit',
+            message: 'Overloaded',
+            requestId: null,
+            retryAfterMs: null,
+            headers: null,
+            retryable: true,
+          },
+          failedAttempt: 1,
+          nextAttempt: 2,
+          maxAttempts: 10,
+          delayMs: 500,
+        },
       }),
     );
     await dispatcher.dispatch(
-      new TurnStepInterrupted({
+      new CoreLoopEvent({
         agentId: 'test-agent',
-        turnId: 1,
-        step: 2,
-        reason: 'error',
-        message: 'boom',
+        event: {
+          type: 'step.ended',
+          turnId: 1,
+          step: 2,
+          outcome: { type: 'failed', error: new Error('boom') },
+        },
       }),
     );
     const records = await readRecords();
@@ -244,29 +254,6 @@ describe('v1 wire vocabulary', () => {
         protocol_version: WIRE_PROTOCOL_VERSION,
         min_protocol_version: WIRE_MIN_READER_VERSION,
         created_at: expect.any(Number),
-      },
-      {
-        type: 'turn.step.retrying',
-        agentId: 'test-agent',
-        turnId: 1,
-        step: 2,
-        failedAttempt: 1,
-        nextAttempt: 2,
-        maxAttempts: 10,
-        delayMs: 500,
-        errorName: 'APIStatusError',
-        errorMessage: 'Overloaded',
-        statusCode: 429,
-        time: expect.any(Number),
-      },
-      {
-        type: 'turn.step.interrupted',
-        agentId: 'test-agent',
-        turnId: 1,
-        step: 2,
-        reason: 'error',
-        message: 'boom',
-        time: expect.any(Number),
       },
     ]);
 

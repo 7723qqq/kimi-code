@@ -1,5 +1,4 @@
 import {
-  TurnStepStarted,
   CompactionCancelled,
   FullCompactionBegin,
   FullCompactionCancel,
@@ -21,8 +20,6 @@ import {
   PromptCompleted,
   retryErrorFields,
   ToolProgress,
-  TurnStepInterrupted,
-  TurnStepRetrying,
   onCoreLoopEvent,
   type IAgentScopeHandle,
   type IDisposable,
@@ -105,9 +102,6 @@ const RECORD_EVENTS = [
   ContextAppendLoopEvent,
   TurnSteer,
   TurnCancel,
-  TurnStepInterrupted,
-  TurnStepRetrying,
-  TurnStepStarted,
   TurnEnded,
   PromptCompleted,
   InteractionRequestEvent,
@@ -281,11 +275,6 @@ export class ConversationFeed implements IDisposable {
         for (const key of this.streamToolIds.keys()) {
           if (key.startsWith(prefix)) this.streamToolIds.delete(key);
         }
-      }),
-      bus.subscribe(TurnStepRetrying, (event) => {
-        if (event.stepId === undefined) return;
-        this.flushPending();
-        this.dropLive((entry) => entry.stepId === event.stepId);
       }),
       bus.subscribe(WarningIssued, (event) => {
         this.notify({ level: 'warning', title: event.message, code: event.code });

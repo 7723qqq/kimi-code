@@ -27,6 +27,7 @@ import {
   IAuthSummaryService,
   IBootstrapService,
   IConfigService,
+  CoreLoopEvent,
   IEventBus,
   IEventDispatcher,
   IEnvironmentService,
@@ -174,7 +175,7 @@ function opts(overrides: Record<string, unknown> = {}) {
 function makeFakeHarness() {
   // Native event listeners registered on the main agent's IEventBus; the turn
   // emits a streaming assistant delta before completing.
-  const eventListeners = new Set<(event: Event2<any>) => void>();
+  const eventListeners = new Set<{ readonly type?: string; readonly handler: (event: Event2<any>) => void }>();
   const profileState: { profileName: string | undefined; modelAlias?: string } = {
     profileName: undefined,
   };
@@ -211,10 +212,25 @@ function makeFakeHarness() {
     [
       IEventBus,
       {
-        subscribe: jest.fn((handler: (event: Event2<any>) => void) => {
-          eventListeners.add(handler);
-          return { dispose: () => eventListeners.delete(handler) };
-        }),
+        subscribe: jest.fn(
+          (
+            typeOrHandler: string | { readonly type: string } | ((event: Event2<any>) => void),
+            maybeHandler?: (event: Event2<any>) => void,
+          ) => {
+            const entry =
+              typeof typeOrHandler === 'function' && !('type' in typeOrHandler)
+                ? { handler: typeOrHandler as (event: Event2<any>) => void }
+                : {
+                    type:
+                      typeof typeOrHandler === 'string'
+                        ? typeOrHandler
+                        : (typeOrHandler as { readonly type: string }).type,
+                    handler: maybeHandler!,
+                  };
+            eventListeners.add(entry);
+            return { dispose: () => { eventListeners.delete(entry); } };
+          },
+        ),
       },
     ],
     [IAgentTaskService, { list: jest.fn(() => []), stopAllOnExit: jest.fn(async () => []) }],
@@ -225,14 +241,44 @@ function makeFakeHarness() {
       IAgentLoopService,
       {
         submit: jest.fn(() => {
-          // Emit a native assistant delta on the main agent bus, then complete.
-          for (const listener of [...eventListeners]) {
-            listener({
-              type: 'assistant.delta',
-              turnId: 1,
-              delta: 'hello world',
-            } as unknown as Event2<any>);
-          }
+          const emit = (event: Event2<any>): void => {
+            for (const listener of [...eventListeners]) {
+              if (listener.type !== undefined && listener.type !== event.type) continue;
+              listener.handler(event);
+            }
+          };
+          emit(
+            new CoreLoopEvent({
+              agentId: 'main',
+              event: {
+                type: 'turn.started',
+                turnId: 1,
+                trigger: 'normal',
+                message: {
+                  role: 'user',
+                  content: [{ type: 'text', text: 'hello world' }],
+                },
+              } as never,
+            }),
+          );
+          emit(
+            new CoreLoopEvent({
+              agentId: 'main',
+              event: { type: 'step.started', turnId: 1, step: 1, stepId: 'step-1' },
+            }),
+          );
+          emit(
+            new CoreLoopEvent({
+              agentId: 'main',
+              event: {
+                type: 'llm.delta.part',
+                turnId: 1,
+                step: 1,
+                block: 0,
+                part: { type: 'text', text: 'hello world' },
+              },
+            }),
+          );
           return { id: 'p1' };
         }),
         promptHandle: jest.fn(() => ({

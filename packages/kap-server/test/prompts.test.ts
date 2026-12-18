@@ -40,6 +40,7 @@ import {
   ISessionMetadata,
   IProjectInstanceManager,
   MAX_IMAGE_DECODE_BYTES,
+  CoreLoopEvent,
   Error2,
   ErrorCodes,
   closeSessionById,
@@ -446,7 +447,7 @@ describe('server-v2 /api/v1 prompts', () => {
     const ended: { reason?: string; error?: { code?: string; message?: string } }[] = [];
     const completed: { reason?: string }[] = [];
     const subscription = main.accessor.get(IEventBus).subscribe((event) => {
-      if (event.type === 'turn.ended') ended.push(event as (typeof ended)[number]);
+      if (event instanceof CoreLoopEvent && event.committed !== undefined) ended.push(event.committed);
       if (event.type === 'prompt.completed') completed.push(event as (typeof completed)[number]);
     });
     const submitted = await call<PromptItemWire>('POST', `/api/v1/sessions/${id}/prompts`, {
@@ -480,7 +481,7 @@ describe('server-v2 /api/v1 prompts', () => {
     const ended: { reason?: string; error?: { code?: string; message?: string } }[] = [];
     const completed: { reason?: string }[] = [];
     const subscription = main.accessor.get(IEventBus).subscribe((event) => {
-      if (event.type === 'turn.ended') ended.push(event as (typeof ended)[number]);
+      if (event instanceof CoreLoopEvent && event.committed !== undefined) ended.push(event.committed);
       if (event.type === 'prompt.completed') completed.push(event as (typeof completed)[number]);
     });
     const submitted = await call<PromptItemWire>('POST', `/api/v1/sessions/${id}/prompts`, {

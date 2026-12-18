@@ -92,7 +92,6 @@ describe('loop projection retention', () => {
 
     const after = projection.history([tool]);
     expect(after).toEqual(before);
-    expect(internals(projection).publishedPromptTurns.size).toBe(0);
   });
 
   it('keeps the failed-turn projection stable once the turn has ended', () => {
@@ -115,7 +114,6 @@ describe('loop projection retention', () => {
 
     const after = projection.history([assistant], new Set(['call_2']));
     expect(after[0]?.role === 'assistant' ? after[0].toolCalls : undefined).toEqual([]);
-    expect(internals(projection).publishedPromptTurns.size).toBe(0);
   });
 
   it('bounds the id-keyed tool metadata while live entries keep projecting', () => {

@@ -1,6 +1,7 @@
 import { createDecorator } from '#/_base/di/instantiation';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { Service } from '#/_base/di/service';
+import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import type { ToolDidExecuteContext } from '#/agent/toolExecutor/toolHooks';
 import { IEventBus } from '#/app/event/eventBus';
@@ -50,8 +51,10 @@ export class ProgressTrackerService extends Service implements IProgressTrackerS
       }),
     );
     this._register(
-      eventBus.subscribe('turn.started', () => {
-        this.ebmInjectedThisTurn = false;
+      onCoreTurnLifecycle(eventBus, {
+        onStarted: () => {
+          this.ebmInjectedThisTurn = false;
+        },
       }),
     );
   }

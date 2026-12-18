@@ -27,7 +27,7 @@ import {
   type LoopSnapshot,
   type PromptSubmitContext,
 } from '#/agent/loop/loop';
-import { TurnStarted } from '#/agent/loop/turnEvents';
+import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IAgentMcpService } from '#/agent/mcp/mcp';
 import { IAgentProfileService } from '#/agent/profile/profile';
 import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -2155,7 +2155,7 @@ describe('AgentToolSelectService consecutive failures', () => {
   it('counts failed calls across different names and turns, not names within a batch', () => {
     const h = createHarness();
     expect(h.sut.load(['Automation', 'automations', 'AutomationList']).consecutiveFailures).toBe(1);
-    h.eventBus.publish(new TurnStarted({ agentId: 'main', turnId: 99, origin: { kind: 'user' } }));
+    h.eventBus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.started', turnId: 99, trigger: 'normal', promptOnly: true, message: { role: 'user', content: [], attributes: { origin: { kind: 'user' } } } } }));
     expect(h.sut.load(['mcp__example__automation']).consecutiveFailures).toBe(2);
     expect(h.sut.load(['another_name']).consecutiveFailures).toBe(3);
   });
@@ -2527,7 +2527,7 @@ describe('AgentToolSelectService loadable-tools announcements', () => {
     expect(first).toContain('use the tools you already have');
     expect(await announce(h, 2)).toBeUndefined();
 
-    h.eventBus.publish(new TurnStarted({ agentId: 'main', turnId: 99, origin: { kind: 'user' } }));
+    h.eventBus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.started', turnId: 99, trigger: 'normal', promptOnly: true, message: { role: 'user', content: [], attributes: { origin: { kind: 'user' } } } } }));
     expect(await announce(h)).toBeUndefined();
   });
 
@@ -2545,7 +2545,7 @@ describe('AgentToolSelectService loadable-tools announcements', () => {
         });
       }
       h.eventBus.publish(
-        new TurnStarted({ agentId: 'main', turnId: 99, origin: { kind: 'user' } }),
+        new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.started', turnId: 99, trigger: 'normal', promptOnly: true, message: { role: 'user', content: [], attributes: { origin: { kind: 'user' } } } } }),
       );
       expect(await announce(h)).toContain(
         'No tools are currently available for dynamic loading in this session.',
@@ -2559,20 +2559,20 @@ describe('AgentToolSelectService loadable-tools announcements', () => {
     await announce(h);
 
     const registration = registerMcp(h, new StubMcpTool(MCP_ALPHA));
-    h.eventBus.publish(new TurnStarted({ agentId: 'main', turnId: 99, origin: { kind: 'user' } }));
+    h.eventBus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.started', turnId: 99, trigger: 'normal', promptOnly: true, message: { role: 'user', content: [], attributes: { origin: { kind: 'user' } } } } }));
     const added = await announce(h);
     expect(added).toContain(`<tools_added>\n${MCP_ALPHA}\n</tools_added>`);
     expect(added).not.toContain('No tools are currently available');
 
     registration.dispose();
-    h.eventBus.publish(new TurnStarted({ agentId: 'main', turnId: 100, origin: { kind: 'user' } }));
+    h.eventBus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.started', turnId: 100, trigger: 'normal', promptOnly: true, message: { role: 'user', content: [], attributes: { origin: { kind: 'user' } } } } }));
     const removed = await announce(h);
     expect(removed).toContain(`<tools_removed>\n${MCP_ALPHA}\n</tools_removed>`);
     expect(removed).toContain(
       'No tools are currently available for dynamic loading in this session.',
     );
 
-    h.eventBus.publish(new TurnStarted({ agentId: 'main', turnId: 101, origin: { kind: 'user' } }));
+    h.eventBus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.started', turnId: 101, trigger: 'normal', promptOnly: true, message: { role: 'user', content: [], attributes: { origin: { kind: 'user' } } } } }));
     expect(await announce(h)).toBeUndefined();
   });
 
@@ -2583,7 +2583,7 @@ describe('AgentToolSelectService loadable-tools announcements', () => {
     await announce(h);
 
     alpha.dispose();
-    h.eventBus.publish(new TurnStarted({ agentId: 'main', turnId: 99, origin: { kind: 'user' } }));
+    h.eventBus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.started', turnId: 99, trigger: 'normal', promptOnly: true, message: { role: 'user', content: [], attributes: { origin: { kind: 'user' } } } } }));
     const removed = await announce(h);
     expect(removed).toContain(`<tools_removed>\n${MCP_ALPHA}\n</tools_removed>`);
     expect(removed).not.toContain('No tools are currently available');
@@ -2689,7 +2689,7 @@ describe('AgentToolSelectService loadable-tools announcements', () => {
 
     betaRegistration.dispose();
     registerMcp(h, new StubMcpTool(MCP_GAMMA));
-    h.eventBus.publish(new TurnStarted({ agentId: 'main', turnId: 99, origin: { kind: 'user' } }));
+    h.eventBus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.started', turnId: 99, trigger: 'normal', promptOnly: true, message: { role: 'user', content: [], attributes: { origin: { kind: 'user' } } } } }));
 
     const diff = await announce(h);
     expect(diff).toContain(`<tools_added>\n${MCP_GAMMA}\n</tools_added>`);

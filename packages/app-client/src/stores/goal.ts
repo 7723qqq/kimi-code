@@ -238,6 +238,10 @@ export const useGoalStore = defineStore('kimi.goal', () => {
     delete goalVersionBySession.value[sessionId];
   }
 
+  function $resetSession(sessionId: string): void {
+    forgetSessionGoal(sessionId);
+  }
+
   function resetGoals(): void {
     goalBySession.value = {};
     goalJudgeBySession.value = {};
@@ -257,6 +261,7 @@ export const useGoalStore = defineStore('kimi.goal', () => {
     editGoalObjective,
     applyGoalDiff,
     forgetSessionGoal,
+    $resetSession,
     resetGoals,
   };
 });

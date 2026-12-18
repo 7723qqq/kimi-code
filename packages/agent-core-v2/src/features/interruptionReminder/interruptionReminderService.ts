@@ -5,7 +5,8 @@ import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory'
 import { isUndoAnchor } from '#/agent/contextMemory/conversationTime';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { isVacuousContentPart } from '#/agent/contextMemory/vacuousContent';
-import { TurnCancel, TurnEnded } from '#/agent/loop/turnOps';
+import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
+import { TurnCancel } from '#/agent/loop/turnOps';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import type { Event2 } from '#/app/event/event2';
@@ -76,7 +77,9 @@ export class AgentInterruptionReminderService
       this.notifyUserCancellation(event.turnId, userCancellationReason());
     }));
     this._register(
-      eventBus.subscribe(TurnEnded, (event) => {
+      eventBus.subscribe(CoreLoopEvent, (envelope) => {
+        if (envelope.event.type !== 'turn.ended' || envelope.committed === undefined) return;
+        const event = envelope.committed;
         if (event.reason !== 'cancelled' || event.interruptReason !== 'user_cancelled') return;
         const history = this.context.get();
         const origin = lastComparableMessage(history)?.origin;

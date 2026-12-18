@@ -1,31 +1,57 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 
+import { lastUserMessage } from '#/agent/loop/coreLoopEvent';
+import { subscribeLegacyTurnEvents, type ProjectedTurnEvent } from '#/agent/loop/legacyTurnEventProjector';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { IEventBus } from '#/app/event/eventBus';
 
 import { type TestAgentContext } from '../../harness';
-import { createLoopTestAgent, nextTurnMessage, submitTurn } from './helpers';
+import { createLoopTestAgent, nextTurnMessage, submitTurn, turnEndedPayload } from './helpers';
 
 function rpcEvents(ctx: TestAgentContext, event: string): Array<Record<string, unknown>> {
+  if (event === 'turn.ended') {
+    const payload = turnEndedPayload(ctx);
+    return payload === undefined ? [] : [payload as unknown as Record<string, unknown>];
+  }
   return ctx.allEvents
     .filter((entry) => entry.type === '[rpc]' && entry.event === event)
     .map((entry) => entry.args as Record<string, unknown>);
 }
 
-function interruptedReasons(ctx: TestAgentContext): unknown[] {
-  return rpcEvents(ctx, 'turn.step.interrupted').map((e) => e['reason']);
-}
-
 describe('Agent loop — error paths', () => {
   let ctx: TestAgentContext;
+  let projected: ProjectedTurnEvent[] = [];
+  let projectorSubscription: { dispose(): void } | undefined;
 
   beforeEach(async () => {
     ctx = createLoopTestAgent();
     await ctx.open();
+    projected = [];
+    const loop = ctx.get(IAgentLoopService);
+    projectorSubscription = subscribeLegacyTurnEvents(ctx.get(IEventBus), {
+      agentId: 'main',
+      fallbackMessage: () => lastUserMessage(loop.rawHistory()),
+      isTurnEnding: () => loop.snapshot().turn?.ending === true,
+      snapshot: () => loop.snapshot(),
+      onEvent: (event) => projected.push(event),
+    });
   });
 
   afterEach(async () => {
+    projectorSubscription?.dispose();
     await ctx.dispose();
   });
+
+  function interruptedEvents(): Array<Extract<ProjectedTurnEvent, { type: 'turn.step.interrupted' }>> {
+    return projected.filter(
+      (event): event is Extract<ProjectedTurnEvent, { type: 'turn.step.interrupted' }> =>
+        event.type === 'turn.step.interrupted',
+    );
+  }
+
+  function interruptedReasons(): unknown[] {
+    return interruptedEvents().map((event) => event.reason);
+  }
 
   it('fails the turn on an LLM error with one turn.step.interrupted{reason:"error"}', async () => {
     const loop = ctx.get(IAgentLoopService);
@@ -34,17 +60,17 @@ describe('Agent loop — error paths', () => {
     await expect(turn.result).resolves.toMatchObject({ type: 'failed' });
 
     expect(rpcEvents(ctx, 'turn.ended')[0]).toMatchObject({ reason: 'failed' });
-    expect(interruptedReasons(ctx)).toEqual(['error']);
-    const interrupted = rpcEvents(ctx, 'turn.step.interrupted')[0];
-    expect(interrupted?.['step']).toBe(1);
-    expect(String(interrupted?.['message'])).toContain('Unexpected generate call');
+    expect(interruptedReasons()).toEqual(['error']);
+    const interrupted = interruptedEvents()[0];
+    expect(interrupted?.step).toBe(1);
+    expect(String(interrupted?.message)).toContain('Unexpected generate call');
   });
 
   it('emits turn.step.interrupted exactly once per failure', async () => {
     const { turn } = submitTurn(ctx.get(IAgentLoopService), { message: nextTurnMessage('Hello') });
     await expect(turn.result).resolves.toMatchObject({ type: 'failed' });
 
-    expect(interruptedReasons(ctx)).toEqual(['error']);
+    expect(interruptedReasons()).toEqual(['error']);
   });
 
   it('does not emit turn.step.interrupted for a normal end_turn', async () => {
@@ -52,7 +78,7 @@ describe('Agent loop — error paths', () => {
     const { turn } = submitTurn(ctx.get(IAgentLoopService), { message: nextTurnMessage('Hello') });
     await expect(turn.result).resolves.toMatchObject({ type: 'completed' });
 
-    expect(interruptedReasons(ctx)).toEqual([]);
+    expect(interruptedReasons()).toEqual([]);
     expect(rpcEvents(ctx, 'turn.ended')[0]).toMatchObject({ reason: 'completed' });
   });
 
@@ -84,10 +110,8 @@ describe('Agent loop — error paths', () => {
     await expect(turn.result).resolves.toMatchObject({ type: 'failed' });
 
     expect(ctx.llmCalls).toHaveLength(0);
-    expect(interruptedReasons(ctx)).toEqual(['error']);
-    expect(String(rpcEvents(ctx, 'turn.step.interrupted')[0]?.['message'])).toContain(
-      'hook crashed',
-    );
+    expect(interruptedReasons()).toEqual(['error']);
+    expect(String(interruptedEvents()[0]?.message)).toContain('hook crashed');
   });
 
   it('lets a loop error handler recover a non-context loop error by retrying', async () => {
@@ -112,7 +136,7 @@ describe('Agent loop — error paths', () => {
 
     expect(recoveries).toBe(1);
     expect(ctx.llmCalls).toHaveLength(1);
-    expect(interruptedReasons(ctx)).toEqual([]);
+    expect(interruptedReasons()).toEqual([]);
   });
 
   it('fails with the error handler error when recovery throws', async () => {

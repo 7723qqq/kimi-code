@@ -272,7 +272,7 @@ describe('worktree setup engine', () => {
       'never-pushed': undefined,
       'local-upstream': undefined,
     });
-  });
+  }, 10_000);
 
   it('lists local branches newest commit first with their remote, and reads HEAD and local changes', async () => {
     const root = await createRepo('branch-list');

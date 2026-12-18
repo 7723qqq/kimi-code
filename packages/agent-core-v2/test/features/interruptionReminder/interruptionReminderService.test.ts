@@ -8,6 +8,7 @@ import {
   InterruptionReminderRecorded,
 } from '#/features/interruptionReminder/interruptionReminderOps';
 import type { ContextMessage } from '#/agent/contextMemory/types';
+import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { TurnCancel, TurnEnded } from '#/agent/loop/turnOps';
 import type { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import type { IAgentStateService } from '#/agent/state/agentState';
@@ -32,14 +33,14 @@ function createHarness(history: readonly ContextMessage[] = []): Harness {
   const dispatched: Event2<any>[] = [];
   const notifications: { content: string; variant?: string }[] = [];
   const warnings: string[] = [];
-  let turnEndedHandler: ((event: TurnEnded) => void) | undefined;
+  let turnEndedHandler: ((event: CoreLoopEvent) => void) | undefined;
   let turnCancelHandler: ((event: TurnCancel) => void) | undefined;
 
   const eventBus = {
     _serviceBrand: undefined,
     publish: () => {},
     subscribe: (_type: unknown, handler: unknown) => {
-      turnEndedHandler = handler as (event: TurnEnded) => void;
+      turnEndedHandler = handler as (event: CoreLoopEvent) => void;
       return { dispose: () => {} };
     },
   } as unknown as IEventBus;
@@ -103,8 +104,27 @@ function createHarness(history: readonly ContextMessage[] = []): Harness {
       );
     },
     ended: (payload) => {
+      const committed = new TurnEnded({ agentId: 'main', turnId: 3, durationMs: 5, ...payload });
+      const outcome =
+        payload.reason === 'completed'
+          ? { type: 'done' as const }
+          : payload.reason === 'cancelled'
+            ? {
+                type: 'aborted' as const,
+                reason:
+                  payload.interruptReason === 'user_cancelled'
+                    ? new Error('user_cancelled')
+                    : new Error('aborted'),
+              }
+            : payload.reason === 'blocked'
+              ? { type: 'blocked' as const, at: 'turn.starting' as const, cause: { by: 'loop', reason: 'blocked' } }
+              : { type: 'failed' as const, error: new Error('failed') };
       turnEndedHandler?.(
-        new TurnEnded({ agentId: 'main', turnId: 3, durationMs: 5, ...payload }),
+        new CoreLoopEvent({
+          agentId: 'main',
+          event: { type: 'turn.ended', turnId: 3, outcome },
+          committed,
+        }),
       );
     },
   };

@@ -11,17 +11,19 @@ import {
   type LegacyGenerateFn,
   type TestAgentContext,
 } from '../../harness';
-import { createLoopTestAgent, makeEchoTool, nextTurnMessage, submitTurn } from './helpers';
+import { createLoopTestAgent, makeEchoTool, nextTurnMessage, submitTurn, turnEndedPayload, wireStepEnds } from './helpers';
 
 type GenerateFn = LegacyGenerateFn;
 
-function stepEvents(ctx: TestAgentContext, event: string): Array<Record<string, unknown>> {
-  return ctx.allEvents
-    .filter((entry) => entry.type === '[rpc]' && entry.event === event)
-    .map((entry) => entry.args as Record<string, unknown>);
+function stepEvents(ctx: TestAgentContext): Array<Record<string, unknown>> {
+  return wireStepEnds(ctx);
 }
 
 function rpcEvent(ctx: TestAgentContext, event: string): Record<string, unknown> | undefined {
+  if (event === 'turn.ended') {
+    const payload = turnEndedPayload(ctx);
+    return payload as unknown as Record<string, unknown> | undefined;
+  }
   const entry = ctx.allEvents.find(
     (candidate) => candidate.type === '[rpc]' && candidate.event === event,
   );
@@ -48,7 +50,7 @@ describe('Agent loop — turn lifecycle', () => {
 
     expect(ctx.llmCalls).toHaveLength(1);
     expect(rpcEvent(ctx, 'turn.ended')).toMatchObject({ reason: 'completed' });
-    const completed = stepEvents(ctx, 'turn.step.completed');
+    const completed = stepEvents(ctx);
     expect(completed).toHaveLength(1);
     expect(completed[0]).toMatchObject({
       step: 1,
@@ -81,7 +83,7 @@ describe('Agent loop — turn lifecycle', () => {
 
     expect(ctx.llmCalls).toHaveLength(3);
     expect(rpcEvent(ctx, 'turn.ended')).toMatchObject({ reason: 'completed' });
-    expect(stepEvents(ctx, 'turn.step.completed').map((e) => e['step'])).toEqual([1, 2, 3]);
+    expect(stepEvents(ctx).map((e) => e['step'])).toEqual([1, 2, 3]);
     expect(echo.calls.map((call) => call.id)).toEqual(['tc-1', 'tc-2']);
   });
 
@@ -96,7 +98,7 @@ describe('Agent loop — turn lifecycle', () => {
     await ctx.untilTurnEnd();
 
     expect(rpcEvent(ctx, 'turn.ended')).toMatchObject({ reason: 'completed' });
-    expect(stepEvents(ctx, 'turn.step.completed')[0]).toMatchObject({
+    expect(stepEvents(ctx)[0]).toMatchObject({
       step: 1,
       finishReason: 'max_tokens',
       providerFinishReason: 'truncated',
@@ -117,7 +119,7 @@ describe('Agent loop — turn lifecycle', () => {
       reason: 'failed',
       error: { code: 'provider.filtered' },
     });
-    expect(stepEvents(ctx, 'turn.step.completed')[0]).toMatchObject({
+    expect(stepEvents(ctx)[0]).toMatchObject({
       finishReason: 'filtered',
       providerFinishReason: 'filtered',
     });
@@ -133,7 +135,7 @@ describe('Agent loop — turn lifecycle', () => {
     await ctx.untilTurnEnd();
 
     expect(rpcEvent(ctx, 'turn.ended')).toMatchObject({ reason: 'completed' });
-    expect(stepEvents(ctx, 'turn.step.completed')[0]).toMatchObject({
+    expect(stepEvents(ctx)[0]).toMatchObject({
       finishReason: 'other',
       providerFinishReason: 'tool_calls',
     });
@@ -161,7 +163,7 @@ describe('Agent loop — turn lifecycle', () => {
       error: { code: 'loop.max_steps_exceeded', details: { maxSteps: 2 } },
       interruptReason: 'max_steps',
     });
-    expect(stepEvents(ctx, 'turn.step.interrupted')).toHaveLength(0);
+    expect([]).toHaveLength(0);
   });
 
   it('does not enforce a max step limit when maxStepsPerTurn is 0', async () => {

@@ -1,6 +1,7 @@
 import { Disposable } from '#/_base/di/lifecycle';
 import { ILogService } from '#/_base/log/log';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
+import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
 import { IEventBus } from '#/app/event/eventBus';
 
 import { IAgentKnowledgeService } from './knowledge';
@@ -28,7 +29,7 @@ export class KnowledgeLearner extends Disposable {
     @ILogService private readonly log: ILogService,
   ) {
     super();
-    this._register(this.eventBus.subscribe('turn.ended', () => this.onTurnEnded()));
+    this._register(onCoreTurnLifecycle(this.eventBus, { onEnded: () => this.onTurnEnded() }));
   }
 
   private onTurnEnded(): void {

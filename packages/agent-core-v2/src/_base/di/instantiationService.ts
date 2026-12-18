@@ -750,29 +750,6 @@ export class InstantiationService implements IInstantiationService {
     const serviceDependencies = _util
       .getServiceDependencies(ctor)
       .toSorted((a, b) => a.index - b.index);
-    const serviceArgs: unknown[] = [];
-    for (const dependency of serviceDependencies) {
-      const kind = dependency.kind ?? 'instance';
-      if (kind === 'collection') {
-        serviceArgs.push(
-          this._collectionView(dependency.id as unknown as CollectionToken<unknown>),
-        );
-        continue;
-      }
-      if (kind === 'ref') {
-        serviceArgs.push(this._liveRef(dependency.id));
-        continue;
-      }
-      const service = this._getOrCreateServiceInstance(dependency.id, _trace);
-      if (!service) {
-        this._throwIfStrict(
-          `[createInstance] ${ctor.name} depends on UNKNOWN service ${String(dependency.id)}.`,
-          false,
-        );
-      }
-      serviceArgs.push(service);
-    }
-
     const firstServiceArgPos =
       serviceDependencies.length > 0 ? serviceDependencies[0]!.index : args.length;
 
@@ -788,7 +765,28 @@ export class InstantiationService implements IInstantiationService {
       }
     }
 
-    const finalArgs = args.concat(serviceArgs);
+    const finalArgs = args.slice();
+    for (const dependency of serviceDependencies) {
+      const kind = dependency.kind ?? 'instance';
+      let value: unknown;
+      if (kind === 'collection') {
+        value = this._collectionView(
+          dependency.id as unknown as CollectionToken<unknown>,
+        );
+      } else if (kind === 'ref') {
+        value = this._liveRef(dependency.id);
+      } else {
+        value = this._getOrCreateServiceInstance(dependency.id, _trace);
+        if (!value) {
+          this._throwIfStrict(
+            `[createInstance] ${ctor.name} depends on UNKNOWN service ${String(dependency.id)}.`,
+            false,
+          );
+        }
+      }
+      while (finalArgs.length < dependency.index) finalArgs.push(undefined);
+      finalArgs[dependency.index] = value;
+    }
     if (!isServiceRecipe(ctor)) {
       return Reflect.construct<unknown[], T>(ctor, finalArgs);
     }

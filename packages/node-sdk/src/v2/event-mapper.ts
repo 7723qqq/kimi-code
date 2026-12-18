@@ -1,5 +1,6 @@
-import type { Event2 } from '@moonshot-ai/agent-core-v2';
+import type { Event2, ProjectedTurnEvent } from '@moonshot-ai/agent-core-v2';
 import { projectPromptContentParts } from '@moonshot-ai/agent-core-v2';
+import { fromCoreToolOutput } from '@moonshot-ai/agent-core-v2/human/message';
 /**
  * v2 → v1 event translation for the SDK event channel (pure mapping layer).
  *
@@ -36,6 +37,7 @@ import type { Event } from '@moonshot-ai/agent-core-v2/contract';
  */
 const DROPPED_DOMAIN_EVENT_TYPES: ReadonlySet<string> = new Set([
   'context.spliced',
+  'core.loop.event',
   'task.notified',
   'plan.revision',
   'permission.approval.requested',
@@ -65,7 +67,7 @@ const RENAMED_DOMAIN_EVENT_TYPES: Readonly<Record<string, string>> = {
  * counterpart.
  */
 export function translateDomainEvent(
-  event: Event2<any>,
+  event: Event2<any> | ProjectedTurnEvent,
   sessionId: string,
   agentId: string,
 ): Event | undefined {
@@ -85,10 +87,19 @@ export function translateDomainEvent(
     }) as unknown as Event;
   }
   if (event.type === 'turn.started') {
-    const { promptAttachments: _internal, ...publicFields } = event as Event2<any> & {
+    const { promptAttachments: _internal, ...publicFields } = event as ProjectedTurnEvent & {
       promptAttachments?: unknown;
     };
     return Object.assign({}, publicFields, { type, sessionId, agentId }) as unknown as Event;
+  }
+  if (event.type === 'tool.result') {
+    const output = (event as { readonly output?: unknown }).output;
+    return Object.assign({}, event, {
+      output: fromCoreToolOutput(output),
+      type,
+      sessionId,
+      agentId,
+    }) as unknown as Event;
   }
   return Object.assign({}, event, { type, sessionId, agentId }) as unknown as Event;
 }

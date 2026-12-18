@@ -15,8 +15,7 @@ import { isUserCancellation, userCancellationReason } from '#/_base/utils/abort'
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { TurnStarted } from '#/agent/loop/turnEvents';
-import { TurnEnded } from '#/agent/loop/turnOps';
+import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { IAgentProfileService } from '#/agent/profile/profile';
 import { PromptSubmitted } from '#/agent/prompt/promptEvents';
@@ -3347,15 +3346,11 @@ describe('AgentTowerService', () => {
         const turn = loop.startTurn();
         publishAsMain(
           ix,
-          new TurnStarted({
-            agentId: 'main',
-            turnId: turn.id,
-            origin: wakeOrigin,
-          }),
+          new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.started', turnId: turn.id, trigger: 'normal', promptOnly: true, message: { role: 'user', content: [], attributes: { origin: (wakeOrigin) as never } } } }),
         );
         publishAsMain(
           ix,
-          new TurnEnded({ agentId: 'main', turnId: turn.id, reason: 'completed' }),
+          new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId: turn.id, outcome: { type: 'done' } } }),
         );
       }
       expect(tower.autoWakeState()).toEqual({
@@ -3435,16 +3430,12 @@ describe('AgentTowerService', () => {
           const turnId = 100 + index;
           publishAsMain(
             ix,
-            new TurnStarted({
-              agentId: 'main',
-              turnId,
-              origin: wakeOrigin,
-            }),
+            new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.started', turnId, trigger: 'normal', promptOnly: true, message: { role: 'user', content: [], attributes: { origin: (wakeOrigin) as never } } } }),
           );
           tower.noteProgress();
           publishAsMain(
             ix,
-            new TurnEnded({ agentId: 'main', turnId, reason: 'completed' }),
+            new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId, outcome: { type: 'done' } } }),
           );
         }
 
@@ -3486,15 +3477,11 @@ describe('AgentTowerService', () => {
           const turnId = 200 + index;
           publishAsMain(
             ix,
-            new TurnStarted({
-              agentId: 'main',
-              turnId,
-              origin: wakeOrigin,
-            }),
+            new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.started', turnId, trigger: 'normal', promptOnly: true, message: { role: 'user', content: [], attributes: { origin: (wakeOrigin) as never } } } }),
           );
           publishAsMain(
             ix,
-            new TurnEnded({ agentId: 'main', turnId, reason: 'completed' }),
+            new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId, outcome: { type: 'done' } } }),
           );
         }
 
@@ -4344,11 +4331,7 @@ describe('AgentTowerService', () => {
         wakeTurnIds.push(wakeTurn.id);
         publishAsMain(
           ix,
-          new TurnStarted({
-            agentId: 'main',
-            turnId: wakeTurn.id,
-            origin: { kind: 'injection', variant: TOWER_INBOX_WAKE_VARIANT },
-          }),
+          new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.started', turnId: wakeTurn.id, trigger: 'normal', promptOnly: true, message: { role: 'user', content: [], attributes: { origin: { kind: 'injection', variant: TOWER_INBOX_WAKE_VARIANT } as never } } } }),
         );
         publishPrompt(`p${String(index + 1)}`, origin);
         await flushEvents();
@@ -4365,11 +4348,7 @@ describe('AgentTowerService', () => {
       const cronTurn = loop.startTurn();
       publishAsMain(
         ix,
-        new TurnStarted({
-          agentId: 'main',
-          turnId: cronTurn.id,
-          origin: { kind: 'injection', variant: 'cron' },
-        }),
+        new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.started', turnId: cronTurn.id, trigger: 'normal', promptOnly: true, message: { role: 'user', content: [], attributes: { origin: { kind: 'injection', variant: 'cron' } as never } } } }),
       );
       publishPrompt('p1', { kind: 'user' });
       await flushEvents();
@@ -4377,11 +4356,7 @@ describe('AgentTowerService', () => {
       const wakeTurn = loop.startTurn();
       publishAsMain(
         ix,
-        new TurnStarted({
-          agentId: 'main',
-          turnId: wakeTurn.id,
-          origin: { kind: 'injection', variant: TOWER_INBOX_WAKE_VARIANT },
-        }),
+        new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.started', turnId: wakeTurn.id, trigger: 'normal', promptOnly: true, message: { role: 'user', content: [], attributes: { origin: { kind: 'injection', variant: TOWER_INBOX_WAKE_VARIANT } as never } } } }),
       );
       publishPrompt('p2', {
         kind: 'task',
@@ -4408,15 +4383,11 @@ describe('AgentTowerService', () => {
       const wakeTurn = loop.startTurn();
       publishAsMain(
         ix,
-        new TurnStarted({
-          agentId: 'main',
-          turnId: wakeTurn.id,
-          origin: { kind: 'injection', variant: TOWER_INBOX_WAKE_VARIANT },
-        }),
+        new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.started', turnId: wakeTurn.id, trigger: 'normal', promptOnly: true, message: { role: 'user', content: [], attributes: { origin: { kind: 'injection', variant: TOWER_INBOX_WAKE_VARIANT } as never } } } }),
       );
       publishAsMain(
         ix,
-        new TurnEnded({ agentId: 'main', turnId: wakeTurn.id, reason: 'completed' }),
+        new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId: wakeTurn.id, outcome: { type: 'done' } } }),
       );
       publishPrompt('p1', { kind: 'user' });
       await settleWake();
@@ -4441,11 +4412,7 @@ describe('AgentTowerService', () => {
       const wakeTurn = loop.startTurn();
       publishAsMain(
         ix,
-        new TurnStarted({
-          agentId: 'main',
-          turnId: wakeTurn.id,
-          origin: { kind: 'injection', variant: TOWER_INBOX_WAKE_VARIANT },
-        }),
+        new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.started', turnId: wakeTurn.id, trigger: 'normal', promptOnly: true, message: { role: 'user', content: [], attributes: { origin: { kind: 'injection', variant: TOWER_INBOX_WAKE_VARIANT } as never } } } }),
       );
       publishPrompt('p1', { kind: 'user' });
       await settleWake();
@@ -4453,9 +4420,9 @@ describe('AgentTowerService', () => {
 
       publishAsMain(
         ix,
-        new TurnEnded({ agentId: 'main', turnId: wakeTurn.id, reason: 'cancelled' }),
+        new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId: wakeTurn.id, outcome: { type: 'aborted', reason: 'cancelled' } } }),
       );
-      publishAsMain(ix, new TurnEnded({ agentId: 'main', turnId: 99, reason: 'completed' }));
+      publishAsMain(ix, new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId: 99, outcome: { type: 'done' } } }));
       await flushWake();
 
       const rearmed = drainWakeMessages();

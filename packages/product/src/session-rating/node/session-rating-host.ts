@@ -21,6 +21,8 @@ import {
   ITelemetryService,
   MAIN_AGENT_ID,
   CompactionCompleted,
+  lastUserMessage,
+  onCoreTurnLifecycle,
   SubagentSpawned,
   type AgentMeta,
   type IAgentScopeHandle,
@@ -30,8 +32,6 @@ import {
 } from '@moonshot-ai/agent-core-v2';
 import {
   ToolCallStarted,
-  TurnEnded,
-  TurnStarted,
   ToolResultEvent,
 } from '@moonshot-ai/agent-core-v2';
 
@@ -246,15 +246,26 @@ export class SessionRatingHost implements IDisposable {
         this.options.log?.('session rating history unavailable', { error: String(error) });
       });
       const bus = agent.accessor.get(IEventBus);
+      const loop = agent.accessor.get(IAgentLoopService);
       const subscriptions = [
         counter,
-        bus.subscribe(TurnStarted, (event) => {
-          if (isSurveyTurnOrigin(event.origin) === true) userTurnsObserved += 1;
-          mount.observe({ kind: 'turn-started', origin: event.origin });
-        }),
-        bus.subscribe(TurnEnded, (event) => {
-          mount.observe({ kind: 'turn-ended', traceId: event.traceId });
-        }),
+        onCoreTurnLifecycle(
+          bus,
+          {
+            onStarted: (turnId, envelope, started) => {
+              void turnId;
+              void envelope;
+              if (isSurveyTurnOrigin(started.origin) === true) userTurnsObserved += 1;
+              mount.observe({ kind: 'turn-started', origin: started.origin });
+            },
+            onEnded: (event, envelope) => {
+              void event;
+              const traceId = envelope.committed?.traceId ?? envelope.committed?.requestId;
+              mount.observe({ kind: 'turn-ended', ...(traceId === undefined ? {} : { traceId }) });
+            },
+          },
+          { fallbackMessage: () => lastUserMessage(loop.rawHistory()) },
+        ),
         bus.subscribe(ToolCallStarted, (event) => {
           mount.observe({
             kind: 'tool-call-started',

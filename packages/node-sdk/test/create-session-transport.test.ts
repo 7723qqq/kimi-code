@@ -34,7 +34,7 @@ const toPosix = (p: string): string => p.replaceAll('\\', '/');
 // `session_started` row (see SDKRpcClientV2.enabledExperimentalFlags), so the
 // clean-env expectation carries the default-enabled set next to the
 // attribution / canonical fields.
-const DEFAULT_EXPERIMENTAL_FLAGS = 'wait_for';
+const DEFAULT_EXPERIMENTAL_FLAGS = 'goal_subagent_verifier,wait_for';
 
 const tempDirs: string[] = [];
 
@@ -169,8 +169,11 @@ describe('KimiHarness.createSession transport link', () => {
           client_name: 'kimi-code-cli',
           client_version: '0.0.0-test',
           experimental_flags: DEFAULT_EXPERIMENTAL_FLAGS,
+          experimental_beta: false,
+          is_worktree: false,
           ui_mode: 'shell',
           resumed: false,
+          source: 'startup',
         },
       });
       // The v2 engine forwards its own `session_started` track2 event into
@@ -209,8 +212,11 @@ describe('KimiHarness.createSession transport link', () => {
           client_name: 'kimi-code-cli',
           client_version: '0.0.0-test',
           experimental_flags: DEFAULT_EXPERIMENTAL_FLAGS,
+          experimental_beta: false,
+          is_worktree: false,
           ui_mode: 'shell',
           resumed: true,
+          source: 'resume',
         },
       });
       expect(records).toContainEqual({
@@ -248,8 +254,11 @@ describe('KimiHarness.createSession transport link', () => {
           client_name: 'kimi-code-cli',
           client_version: '0.0.0-test',
           experimental_flags: DEFAULT_EXPERIMENTAL_FLAGS,
+          experimental_beta: false,
+          is_worktree: false,
           ui_mode: 'print',
           resumed: false,
+          source: 'startup',
         },
       });
     } finally {
@@ -282,10 +291,13 @@ describe('KimiHarness.createSession transport link', () => {
           client_name: 'kimi-code-cli',
           client_version: '0.0.0-test',
           experimental_flags: DEFAULT_EXPERIMENTAL_FLAGS,
+          experimental_beta: false,
+          is_worktree: false,
           ui_mode: 'shell',
           resumed: false,
           yolo: true,
           plan: false,
+          source: 'startup',
         },
       });
     } finally {
@@ -319,10 +331,12 @@ describe('KimiHarness.createSession transport link', () => {
           client_name: 'kimi-code-cli',
           client_version: '0.0.0-test',
           experimental_flags: DEFAULT_EXPERIMENTAL_FLAGS,
+          experimental_beta: false,
+          is_worktree: false,
           ui_mode: 'shell',
           resumed: false,
           mode: 'new',
-          source: 'process',
+          source: 'startup',
         },
       });
 
@@ -340,10 +354,12 @@ describe('KimiHarness.createSession transport link', () => {
           client_name: 'kimi-code-cli',
           client_version: '0.0.0-test',
           experimental_flags: DEFAULT_EXPERIMENTAL_FLAGS,
+          experimental_beta: false,
+          is_worktree: false,
           ui_mode: 'shell',
           resumed: true,
           mode: 'load',
-          source: 'process',
+          source: 'resume',
         },
       });
     } finally {
@@ -382,9 +398,12 @@ describe('KimiHarness.createSession transport link', () => {
           client_name: 'kimi-code-cli',
           client_version: '0.0.0-test',
           experimental_flags: DEFAULT_EXPERIMENTAL_FLAGS,
+          experimental_beta: false,
+          is_worktree: false,
           ui_mode: 'shell',
           resumed: false,
           extra: 'kept',
+          source: 'startup',
         },
       });
     } finally {
@@ -461,8 +480,11 @@ describe('KimiHarness.createSession transport link', () => {
           client_name: 'kimi-code-cli',
           client_version: '0.0.0-test',
           experimental_flags: DEFAULT_EXPERIMENTAL_FLAGS,
+          experimental_beta: false,
+          is_worktree: false,
           ui_mode: 'shell',
-          resumed: true,
+          resumed: false,
+          source: 'fork',
         },
       });
       expect(records).toContainEqual({

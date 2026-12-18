@@ -13,6 +13,7 @@ import {
   type TestAgentOptions,
   type TestAgentServiceOverride,
 } from '../../harness';
+import { turnEndedPayload } from './helpers';
 
 function textResult(text: string): LegacyGenerateResult {
   return {
@@ -97,8 +98,7 @@ function oauthTestAgentOptions(
 }
 
 function turnEndedArgs(ctx: TestAgentContext): unknown {
-  return ctx.allEvents.find((event) => event.type === '[rpc]' && event.event === 'turn.ended')
-    ?.args;
+  return turnEndedPayload(ctx);
 }
 
 describe('agent loop credential recovery', () => {

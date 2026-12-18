@@ -50,6 +50,7 @@ import {
   ErrorCodes,
   isError2,
   isVisibleToClient,
+  lastUserMessage,
   resumeSessionById,
   parseAgentFileText,
   resolveAgentPath,
@@ -57,6 +58,7 @@ import {
   resolveKimiHome,
   resolvePrintBackgroundMode,
   setClampedTimeout,
+  subscribeLegacyTurnEvents,
   visibilityClientKind,
   type Error2,
   type Event2,
@@ -65,15 +67,9 @@ import {
   type LoopRunResult,
   type McpServerConfig,
   type PrintBackgroundMode,
+  type ProjectedTurnEvent,
   type ServicesAccessor,
 } from '@moonshot-ai/agent-core-v2';
-import type {
-  AssistantDelta,
-  ThinkingDelta,
-  ToolCallDelta,
-} from '@moonshot-ai/agent-core-v2/agent/loop/turnEvents';
-import type { TurnStepRetrying } from '@moonshot-ai/agent-core-v2/agent/loop/turnEvents';
-import type { TurnEnded } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
 import type { PermissionMode } from '@moonshot-ai/agent-core-v2/agent/permissionPolicy/types';
 import { sameDir } from '@moonshot-ai/agent-core-v2';
 import type {
@@ -700,15 +696,25 @@ async function runNativeTurn(
   await agent.accessor.get(IAuthSummaryService).ensureReady(sessionModel || undefined);
 
   const turnEndings = createPrintTurnEndings();
-  const subscription = agent.accessor.get(IEventBus).subscribe((event: Event2<any>) => {
+  const bus = agent.accessor.get(IEventBus);
+  const loop = agent.accessor.get(IAgentLoopService);
+  const projectedSubscription = subscribeLegacyTurnEvents(bus, {
+    agentId: agent.id,
+    fallbackMessage: () => lastUserMessage(loop.rawHistory()),
+    isTurnEnding: () => loop.snapshot().turn?.ending === true,
+    snapshot: () => loop.snapshot(),
+    onEvent: (event) => {
+      dispatchProjectedPrintEvent(writer, event);
+      // Arm the turn-endings collector before `turn.result` settles so a
+      // background-task completion that steers a new turn right after the main
+      // turn ends cannot have its `turn.ended` slip past the policy loop.
+      if (event.type === 'turn.ended') turnEndings.push(event);
+    },
+  });
+  const subscription = bus.subscribe((event: Event2<any>) => {
     dispatchNativeEvent(writer, event, stderr);
-    // Arm the turn-endings collector before `turn.result` settles so a
-    // background-task completion that steers a new turn right after the main
-    // turn ends cannot have its `turn.ended` slip past the policy loop.
-    if (event.type === 'turn.ended') turnEndings.push(event as TurnEnded);
   });
   try {
-    const loop = agent.accessor.get(IAgentLoopService);
     const { id } = loop.submit({
       role: 'user',
       content: [{ type: 'text', text: prompt }],
@@ -780,6 +786,7 @@ async function runNativeTurn(
     writer.finish();
     throw error instanceof Error ? error : new Error(String(error));
   } finally {
+    projectedSubscription.dispose();
     subscription.dispose();
   }
 }
@@ -862,11 +869,7 @@ async function runNativeGoalTurn(
   }
 }
 
-function dispatchNativeEvent(
-  writer: PromptTurnWriter,
-  event: Event2<any>,
-  stderr: PromptOutput,
-): void {
+function dispatchProjectedPrintEvent(writer: PromptTurnWriter, event: ProjectedTurnEvent): void {
   switch (event.type) {
     case 'turn.step.started':
     case 'turn.step.interrupted':
@@ -874,25 +877,38 @@ function dispatchNativeEvent(
       return;
     case 'turn.step.retrying':
       writer.discardAssistant();
-      writer.writeRetrying(event as unknown as TurnStepRetrying);
+      writer.writeRetrying(event);
       return;
     case 'assistant.delta':
-      writer.writeAssistantDelta((event as unknown as AssistantDelta).delta);
-      return;
-    case 'hook.result':
-      writer.writeHookResult(event as unknown as HookResult);
+      writer.writeAssistantDelta(event.delta);
       return;
     case 'thinking.delta':
-      writer.writeThinkingDelta((event as unknown as ThinkingDelta).delta);
+      writer.writeThinkingDelta(event.delta);
+      return;
+    case 'tool.call.delta':
+      writer.writeToolCallDelta(event.toolCallId, event.name, event.argumentsPart);
+      return;
+    case 'turn.prompt':
+    case 'turn.started':
+    case 'turn.ended':
+    case 'turn.step.completed':
+    case 'turn.step.stream_reset':
+      return;
+  }
+}
+
+function dispatchNativeEvent(
+  writer: PromptTurnWriter,
+  event: Event2<any>,
+  stderr: PromptOutput,
+): void {
+  switch (event.type) {
+    case 'hook.result':
+      writer.writeHookResult(event as unknown as HookResult);
       return;
     case 'tool.call.started': {
       const started = event as unknown as ToolCallStarted;
       writer.writeToolCall(started.toolCallId, started.name, started.args);
-      return;
-    }
-    case 'tool.call.delta': {
-      const delta = event as unknown as ToolCallDelta;
-      writer.writeToolCallDelta(delta.toolCallId, delta.name, delta.argumentsPart);
       return;
     }
     case 'tool.result': {
@@ -910,7 +926,7 @@ function dispatchNativeEvent(
   }
 }
 
-export type PrintTurnEnding = TurnEnded;
+export type PrintTurnEnding = Extract<ProjectedTurnEvent, { type: 'turn.ended' }>;
 
 /**
  * Source of `turn.ended` events for the print steer loop. `next` resolves with

@@ -1,4 +1,6 @@
 import type { AssistantMessage, UserMessage } from '@moonshot-ai/core/llm/message';
+import type { CacheBreakObservation } from '#/features/usage/agent/cacheBreak';
+import type { CacheObservation } from '#/features/usage/agent/cacheObservation';
 import type { FinishReason, LlmTiming } from '@moonshot-ai/core/llm/response';
 import { emptyUsage, mergeUsagePatch, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { emptyUsage as emptyHumanUsage, usageFromCore } from '#human/llm/usage';
@@ -60,6 +62,8 @@ interface StepStreamState {
   timing?: LlmTiming;
   providerFinishReason?: FinishReason;
   rawFinishReason?: string;
+  cache?: CacheObservation;
+  cacheBreak?: CacheBreakObservation;
   pendingToolIds: Set<string>;
 }
 
@@ -145,6 +149,8 @@ export function subscribeLegacyTurnEvents(
       step: step.number,
       stepId: step.uuid,
       usage: usageFromCore(step.usage ?? emptyUsage()) ?? emptyHumanUsage(),
+      cache: step.cache,
+      cacheBreak: step.cacheBreak,
       finishReason: normalized,
       llmFirstTokenLatencyMs: step.timing?.firstTokenLatencyMs,
       llmStreamDurationMs: step.timing?.streamDurationMs,
@@ -307,6 +313,8 @@ export function subscribeLegacyTurnEvents(
       case 'llm.ended': {
         if (activeTurnId !== event.turnId || current === undefined) return;
         if (event.outcome.type === 'done') current.timing = event.outcome.timing;
+        current.cache = envelope.cache;
+        current.cacheBreak = envelope.cacheBreak;
         return;
       }
       case 'llm.retry': {
@@ -356,7 +364,7 @@ export function subscribeLegacyTurnEvents(
         if (activeTurnId !== event.turnId) return;
         current = undefined;
         lastStep = { number: event.step, outcome: event.outcome };
-        if (event.outcome.type !== 'done' || event.outcome.cause?.reason !== 'steered') return;
+        if ((event.outcome.type !== 'done' && event.outcome.type !== 'continue') || event.outcome.cause?.reason !== 'steered') return;
         lastStep = undefined;
         options.onEvent({
           type: 'turn.step.interrupted',

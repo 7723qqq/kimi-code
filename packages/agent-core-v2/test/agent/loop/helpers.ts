@@ -1,4 +1,6 @@
+import type { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import type { IAgentLoopService, Turn } from '#/agent/loop/loop';
+import type { TurnEndedPayload } from '#/agent/loop/turnOps';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentProfileService } from '#/index';
 import type { ExecutableTool, ExecutableToolResult, ToolExecution } from '#/tool/toolContract';
@@ -114,4 +116,28 @@ export function createLoopTestAgent(
   ...inputs: readonly (TestAgentServiceOverride | TestAgentOptions)[]
 ): TestAgentContext {
   return createTestAgent(...inputs);
+}
+
+
+export function coreLoopEnvelopes(ctx: TestAgentContext): CoreLoopEvent[] {
+  return ctx.allEvents
+    .filter((entry) => entry.type === '[rpc]' && entry.event === 'core.loop.event')
+    .map((entry) => entry.args as CoreLoopEvent);
+}
+
+export function turnEndedPayload(ctx: TestAgentContext): TurnEndedPayload | undefined {
+  const envelope = coreLoopEnvelopes(ctx)
+    .filter((entry) => entry.event.type === 'turn.ended')
+    .at(-1);
+  return envelope?.committed;
+}
+
+export function wireStepEnds(ctx: TestAgentContext): Array<Record<string, unknown>> {
+  return ctx.allEvents
+    .filter((entry) => entry.type === '[wire]' && entry.event === 'context.append_loop_event')
+    .map((entry) => (entry.args as { readonly event?: Record<string, unknown> }).event)
+    .filter(
+      (event): event is Record<string, unknown> =>
+        event !== undefined && event['type'] === 'step.end',
+    );
 }

@@ -4,6 +4,8 @@ import type { LoopEmitted, TurnOutcome, TurnTrigger } from '@moonshot-ai/core/lo
 
 import type { IDisposable } from '#/_base/di/lifecycle';
 import type { KimiErrorPayload } from '#/_base/errors/serialize';
+import type { CacheBreakObservation } from '#/features/usage/agent/cacheBreak';
+import type { CacheObservation } from '#/features/usage/agent/cacheObservation';
 import { isUserPromptSubmitHookPart } from '#/agent/contextMemory/hookParts';
 import { USER_PROMPT_ORIGIN, type PromptOrigin } from '#/agent/contextMemory/types';
 import { AgentEvent2 } from '#/app/event/event2';
@@ -17,6 +19,8 @@ export interface CoreLoopEventPayload {
   readonly agentId: string;
   readonly event: LoopEmitted;
   readonly committed?: TurnEndedPayload;
+  readonly cache?: CacheObservation;
+  readonly cacheBreak?: CacheBreakObservation;
 }
 
 export class CoreLoopEvent extends AgentEvent2<CoreLoopEventPayload> {

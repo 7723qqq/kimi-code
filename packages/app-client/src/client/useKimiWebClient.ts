@@ -33,6 +33,9 @@ import { useWorkspaceLoader } from '../composables/useWorkspaceLoader';
 import { useDeviceFs } from '../composables/useDeviceFs';
 import { useWorkspaceActions } from '../composables/useWorkspaceActions';
 import { useWarningActions } from '../composables/useWarningActions';
+import { useApprovalActions } from '../composables/useApprovalActions';
+import { useGoalActions } from '../composables/useGoalActions';
+import { useTaskActions } from '../composables/useTaskActions';
 import {
   type WorkspaceSortMode,
 } from '@moonshot-ai/app-core/lib';
@@ -570,12 +573,12 @@ function forgetSession(sessionId: string): void {
   sideChat.clearSideChatForSession(sessionId);
   removeSession(sessionId);
   sessionRuntimeStore().dispose(sessionId);
-  approvalsStore().clearSessionApprovals(sessionId);
-  approvalsStore().clearSessionQuestions(sessionId);
-  tasksStore().forgetSessionTasks(sessionId);
+  approvalsStore().$resetSession(sessionId);
+  tasksStore().$resetSession(sessionId);
   agentStatesStore().forgetSession(sessionId);
   delete rawState.goalBySession[sessionId];
   delete rawState.goalVersionBySession[sessionId];
+  goalStore().$resetSession(sessionId);
   goalQueueStore().forgetSession(sessionId);
   filesStore().clearSessionGitStatus(sessionId);
   filesStore().clearSessionFileTree(sessionId);
@@ -3325,6 +3328,9 @@ const workspaceBoot = createWorkspaceBoot(rawState, {
 });
 
 const { confirm } = useConfirmDialog();
+const { respondApproval, respondQuestion, dismissQuestion } = useApprovalActions();
+const { cancelTask, detachTask } = useTaskActions();
+const { createGoalObjective, createGoal, controlGoal, editGoalObjective } = useGoalActions({ t, promptPipeline });
 setModeHooks({
   persistSessionProfile,
   confirmSwarmEnable: () =>
@@ -4035,14 +4041,14 @@ export function useKimiWebClient() {
     useLocalForSessionWorktree: (sessionId: string) => promptPipeline.runSessionWorktreeAction(sessionId, 'useLocal'),
     recreateSessionWorktree: (sessionId: string) => promptPipeline.runSessionWorktreeAction(sessionId, 'recreate'),
     deleteSession: sessionListStore().deleteSessionWithOptions,
-    respondApproval: approvalsStore().respondApproval,
-    respondQuestion: approvalsStore().respondQuestion,
-    dismissQuestion: approvalsStore().dismissQuestion,
+    respondApproval,
+    respondQuestion,
+    dismissQuestion,
     pendingQuestionActions: approvalsStore().pendingQuestionActions,
     pendingApprovalActions: approvalsStore().pendingApprovalActions,
-    cancelTask: tasksStore().cancelTask,
+    cancelTask,
     pendingTaskCancellations: tasksStore().pendingTaskCancellations,
-    detachTask: tasksStore().detachTask,
+    detachTask,
     agentRunningOf: (sessionId: string, agentId: string) => agentStatesStore().running(sessionId, agentId),
     watchTaskOutput: taskOutputStream.watch,
     unwatchTaskOutput: taskOutputStream.unwatch,
@@ -4129,9 +4135,10 @@ export function useKimiWebClient() {
     sendTowerPrompt,
     setGoalMode: modeStore().setGoalMode,
     toggleGoalMode: modeStore().toggleGoalMode,
-    createGoal: goalStore().createGoal,
-    controlGoal: goalStore().controlGoal,
-    editGoalObjective: goalStore().editGoalObjective,
+    createGoalObjective,
+    createGoal,
+    controlGoal,
+    editGoalObjective,
     goalQueue: computed<readonly AppUpcomingGoal[]>(() => {
       const sid = rawState.activeSessionId;
       return sid ? (goalQueueStore().queueBySession[sid] ?? []) : [];

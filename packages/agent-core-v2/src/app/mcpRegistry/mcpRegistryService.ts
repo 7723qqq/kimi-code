@@ -34,7 +34,7 @@ export class McpRegistryService implements IMcpRegistryService {
     const dir = query.cwd === undefined ? undefined : await this.trustedProjectDir(resolveProjectDir(query.cwd));
 
     if (dir === undefined) {
-      const userServers: Record<string, McpServerConfig> = {};
+      const userServers: Record<string, McpServerConfig> = Object.create(null);
       if (policy.allowManagedOnly !== true) {
         for (const server of await this.store.list()) {
           if (!isMcpServerAllowedByPolicy(policy, server.name, false)) continue;
@@ -42,7 +42,7 @@ export class McpRegistryService implements IMcpRegistryService {
           userServers[name] = config;
         }
       }
-      const origins: Record<string, string> = {};
+      const origins: Record<string, string> = Object.create(null);
       for (const name of Object.keys(userServers)) origins[name] = this.store.path;
       const layers: Record<string, McpServerConfigEntry>[] = [userServers];
       if (managedPath !== undefined) {

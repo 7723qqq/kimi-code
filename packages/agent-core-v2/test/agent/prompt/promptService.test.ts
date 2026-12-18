@@ -5,8 +5,9 @@ import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory'
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentLoopService, type PromptHandle } from '#/agent/loop/loop';
 import { loopUserAttributes, loopUserEntry } from '#/agent/loop/userEntry';
-import { TurnStarted, TurnStepInterrupted } from '#/agent/loop/turnEvents';
-import { TurnEnded, TurnSteer } from '#/agent/loop/turnOps';
+import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
+import { subscribeLegacyTurnEvents, type ProjectedTurnEvent } from '#/agent/loop/legacyTurnEventProjector';
+import { TurnSteer } from '#/agent/loop/turnOps';
 import { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
 import { IAgentProfileService } from '#/agent/profile/profile';
 import {
@@ -110,6 +111,21 @@ describe('prompt queue', () => {
   async function setup(...inputs: (TestAgentOptions | TestAgentServiceOverride)[]): Promise<void> {
     ctx = await openTestAgent(...inputs);
     loop = ctx.get(IAgentLoopService);
+  }
+
+  function subscribeProjected<T extends ProjectedTurnEvent['type']>(
+    type: T,
+    handler: (event: Extract<ProjectedTurnEvent, { type: T }>) => void,
+  ): ReturnType<typeof subscribeLegacyTurnEvents> {
+    return subscribeLegacyTurnEvents(ctx.get(IEventBus), {
+      agentId: 'main',
+      fallbackMessage: () => loop.rawHistory().findLast((entry) => entry.role === 'user') as never,
+      isTurnEnding: () => loop.snapshot().turn?.ending === true,
+      snapshot: () => loop.snapshot(),
+      onEvent: (event) => {
+        if (event.type === type) handler(event as Extract<ProjectedTurnEvent, { type: T }>);
+      },
+    });
   }
 
   function holdNextStep(): { readonly started: Promise<void>; readonly release: () => void } {
@@ -482,8 +498,8 @@ describe('prompt queue', () => {
       await next();
     });
     ctx.mockNextResponse({ type: 'text', text: 'continued' });
-    const turnEnds: TurnEnded[] = [];
-    ctx.get(IEventBus).subscribe(TurnEnded, (event) => turnEnds.push(event));
+    const turnEnds: Array<Extract<ProjectedTurnEvent, { type: 'turn.ended' }>> = [];
+    subscribeProjected('turn.ended', (event) => turnEnds.push(event));
     await enqueue(loop, { message: message('active') });
     await first;
 
@@ -525,8 +541,8 @@ describe('prompt queue', () => {
       },
     };
     await setup({ generate });
-    const turnStarts: TurnStarted[] = [];
-    ctx.get(IEventBus).subscribe(TurnStarted, (event) => turnStarts.push(event));
+    const turnStarts: Array<Extract<ProjectedTurnEvent, { type: 'turn.started' }>> = [];
+    subscribeProjected('turn.started', (event) => turnStarts.push(event));
     loop.submit(loopUserEntry({
       message: { role: 'user', content: message('continuation').content },
       meta: { origin: { kind: 'user' }, tracked: false },
@@ -577,13 +593,13 @@ describe('prompt queue', () => {
     };
     await setup({ generate });
     const steerEvents: TurnSteer[] = [];
-    const stepInterruptions: TurnStepInterrupted[] = [];
-    const turnStarts: TurnStarted[] = [];
-    const turnEnds: TurnEnded[] = [];
+    const stepInterruptions: Array<Extract<ProjectedTurnEvent, { type: 'turn.step.interrupted' }>> = [];
+    const turnStarts: Array<Extract<ProjectedTurnEvent, { type: 'turn.started' }>> = [];
+    const turnEnds: Array<Extract<ProjectedTurnEvent, { type: 'turn.ended' }>> = [];
     ctx.get(IEventBus).subscribe(TurnSteer, (event) => steerEvents.push(event));
-    ctx.get(IEventBus).subscribe(TurnStepInterrupted, (event) => stepInterruptions.push(event));
-    ctx.get(IEventBus).subscribe(TurnStarted, (event) => turnStarts.push(event));
-    ctx.get(IEventBus).subscribe(TurnEnded, (event) => turnEnds.push(event));
+    subscribeProjected('turn.step.interrupted', (event) => stepInterruptions.push(event));
+    subscribeProjected('turn.started', (event) => turnStarts.push(event));
+    subscribeProjected('turn.ended', (event) => turnEnds.push(event));
 
     await enqueue(loop, { message: message('active') });
     await waitForAssertion(() => {
@@ -672,8 +688,10 @@ describe('prompt queue', () => {
       markEntered = resolve;
     });
     const started: string[] = [];
-    ctx.get(IEventBus).subscribe(TurnStarted, (event) => {
-      if (event.prompt !== undefined) started.push(event.prompt);
+    onCoreTurnLifecycle(ctx.get(IEventBus), {
+      onStarted: (_turnId, _envelope, event) => {
+        if (event.prompt !== undefined) started.push(event.prompt);
+      },
     });
     loop.hooks.onBeforeSubmitPrompt.register('gate', async (hookCtx, next) => {
       markEntered();

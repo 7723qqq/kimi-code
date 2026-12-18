@@ -1067,18 +1067,37 @@ describe('tool exchange structure', () => {
     ): Promise<Record<string, unknown>[]> => {
       const ctx = await newCase(model, label);
       await writeFile(join(ctx.workDir, 'pixel.png'), Buffer.from(PNG_1X1_BASE64, 'base64'));
-      resetMock(
-        queueScript(
-          {
-            kind: 'sse',
-            lines: openAiToolCallSse('call_media_1', 'Read', '{"path":"pixel.png"}'),
-          },
-          OK_OPENAI,
-        ),
-      );
+      let chatCalls = 0;
+      resetMock((request) => {
+        if (request.url === '/v1/files') {
+          return {
+            kind: 'json',
+            status: 200,
+            body: {
+              id: 'file-mock-image',
+              object: 'file',
+              bytes: 68,
+              created_at: 1,
+              filename: 'pixel.png',
+              purpose: 'image',
+            },
+          };
+        }
+        chatCalls += 1;
+        return chatCalls === 1
+          ? {
+              kind: 'sse',
+              lines: openAiToolCallSse('call_media_1', 'Read', '{"path":"pixel.png"}'),
+            }
+          : OK_OPENAI;
+      });
       await promptAndWait(ctx, [{ type: 'text', text: 'look at pixel.png' }]);
       expect(ctx.payloads('prompt.completed')[0]?.['reason'], label).toBe('completed');
-      return openAiMessages(1);
+      const chatRequests = requests.filter((request) => request.url === '/v1/chat/completions');
+      expect(chatRequests, label).toHaveLength(2);
+      const body = chatRequests[1]?.json as { messages?: Record<string, unknown>[] } | undefined;
+      expect(body?.messages, label).toBeDefined();
+      return body!.messages!.filter((message) => !isDateReminderMessage(message));
     };
 
     // Plain openai: the base's extract_text fallback flattens the tool result

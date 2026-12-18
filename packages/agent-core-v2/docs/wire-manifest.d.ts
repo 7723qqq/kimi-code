@@ -24,7 +24,7 @@
 // cross-reducers), blobs (the folding states whose blob codec offloads inline
 // media to blob storage), owner (the source file declaring the class).
 
-// Index (93 record types)
+// Index (91 record types)
 //   changeNotifier.snapshot            changeNotifier.snapshot                                                                          src/agent/changeNotifier/changeNotifierOps.ts
 //   config.update                      profile                                                                                          src/agent/profile/profileOps.ts
 //   context.append_loop_event          changeNotifier.snapshot, contextMemory, interruptionReminder, plan, spec, turn                   src/agent/contextMemory/contextEvents.ts
@@ -115,8 +115,6 @@
 //   turn.ended                         changeNotifier.snapshot, contextMemory, interruptionReminder, plan, spec, turn                   src/agent/loop/turnOps.ts
 //   turn.prompt                        changeNotifier.snapshot, contextMemory, interruptionReminder, plan, spec, turn                   src/agent/loop/turnOps.ts
 //   turn.steer                         changeNotifier.snapshot, contextMemory, interruptionReminder, plan, spec, turn                   src/agent/loop/turnOps.ts
-//   turn.step.interrupted              (none)                                                                                           src/agent/loop/turnEvents.ts
-//   turn.step.retrying                 (none)                                                                                           src/agent/loop/turnEvents.ts
 //   usage.record                       (none)                                                                                           src/features/usage/agent/usageOps.ts
 
 /**
@@ -1355,39 +1353,6 @@ interface TurnSteerPayload {
 
 /**
  * states: (none)
- * owner: src/agent/loop/turnEvents.ts
- */
-interface TurnStepInterruptedPayload {
-  _name: 'turn.step.interrupted';
-  agentId: string;
-  turnId: number;
-  step: number;
-  stepId?: string;
-  reason: string;
-  message?: string;
-}
-
-/**
- * states: (none)
- * owner: src/agent/loop/turnEvents.ts
- */
-interface TurnStepRetryingPayload {
-  _name: 'turn.step.retrying';
-  agentId: string;
-  turnId: number;
-  step: number;
-  stepId?: string;
-  failedAttempt: number;
-  nextAttempt: number;
-  maxAttempts: number;
-  delayMs: number;
-  errorName: string;
-  errorMessage: string;
-  statusCode?: number;
-}
-
-/**
- * states: (none)
  * owner: src/features/usage/agent/usageOps.ts
  */
 interface UsageRecordPayload {
@@ -1491,7 +1456,5 @@ interface WirePayloadMap {
   "turn.ended": TurnEndedPayload;
   "turn.prompt": TurnPromptPayload;
   "turn.steer": TurnSteerPayload;
-  "turn.step.interrupted": TurnStepInterruptedPayload;
-  "turn.step.retrying": TurnStepRetryingPayload;
   "usage.record": UsageRecordPayload;
 }

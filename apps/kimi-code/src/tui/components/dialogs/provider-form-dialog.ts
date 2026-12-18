@@ -444,7 +444,7 @@ export class ProviderFormDialogComponent extends Container implements Focusable 
   private rowAdaptiveThinkingDeclared = false;
   private rowBetaApiDeclared = false;
   /** The protocol override being edited; `''` lets the provider's type decide. */
-  private rowProtocol: '' | 'anthropic' | 'openai' | 'openai_responses' = '';
+  private rowProtocol: NonNullable<ProviderFormModelRow['protocol']> = '';
   /** The selected default effort; `''` is the leading "not declared" position. */
   private rowDefaultEffort = '';
   private apiKeyRevealed = false;
@@ -1550,7 +1550,7 @@ export class ProviderFormDialogComponent extends Container implements Focusable 
    */
   private cycleRowProtocol(delta: number): void {
     const count = ROW_PROTOCOLS.length;
-    const index = Math.max(0, ROW_PROTOCOLS.indexOf(this.rowProtocol));
+    const index = Math.max(0, ROW_PROTOCOLS.indexOf(this.rowProtocol as (typeof ROW_PROTOCOLS)[number]));
     this.rowProtocol = ROW_PROTOCOLS[(index + delta + count) % count] ?? '';
   }
 

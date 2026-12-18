@@ -3,7 +3,7 @@ import { Service } from '#/_base/di/service';
 import { ILogService } from '#/_base/log/log';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { TurnEnded } from '#/agent/loop/turnOps';
+import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { loopUserEntry } from '#/agent/loop/userEntry';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
@@ -69,8 +69,9 @@ export class AgentSpecRunService extends Service implements IAgentSpecRunService
       }),
     );
     this._register(
-      eventBus.subscribe(TurnEnded, (event) => {
-        if (event.agentId !== this.scope.agentId) return;
+      eventBus.subscribe(CoreLoopEvent, (envelope) => {
+        if (envelope.agentId !== this.scope.agentId) return;
+        if (envelope.event.type !== 'turn.ended') return;
         this.pending = false;
         this.pendingToken += 1;
         this.ensureContinuation();

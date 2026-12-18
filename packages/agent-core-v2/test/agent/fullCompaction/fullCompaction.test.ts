@@ -2481,18 +2481,21 @@ describe('FullCompaction', () => {
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Answer after compacting' }] });
 
     const events = await ctx.untilTurnEnd();
+    const stepStartedIndex = events.findIndex((event) => {
+      const entry = event as { event?: string; args?: { event?: { type?: string } } };
+      return entry.event === 'core.loop.event' && entry.args?.event?.type === 'step.started';
+    });
     expect(events).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ type: '[wire]', event: 'context.append_message' }),
         expect.objectContaining({ type: '[wire]', event: 'turn.prompt' }),
-        expect.objectContaining({ type: '[rpc]', event: 'turn.started' }),
         expect.objectContaining({ type: '[wire]', event: 'full_compaction.begin' }),
         expect.objectContaining({ type: '[rpc]', event: 'compaction.blocked' }),
         expect.objectContaining({ type: '[wire]', event: 'full_compaction.complete' }),
-        expect.objectContaining({ type: '[rpc]', event: 'turn.step.started' }),
-        expect.objectContaining({ type: '[rpc]', event: 'turn.ended' }),
+        expect.objectContaining({ type: '[wire]', event: 'turn.ended' }),
       ]),
     );
+    expect(stepStartedIndex).toBeGreaterThanOrEqual(0);
     expect(eventIndex(events, 'turn.prompt')).toBeLessThan(
       eventIndex(events, 'full_compaction.begin'),
     );
@@ -2502,8 +2505,11 @@ describe('FullCompaction', () => {
     expect(eventIndex(events, 'compaction.blocked')).toBeLessThan(
       eventIndex(events, 'full_compaction.complete'),
     );
+    expect(stepStartedIndex).toBeLessThan(
+      eventIndex(events, 'full_compaction.begin'),
+    );
     expect(eventIndex(events, 'full_compaction.complete')).toBeLessThan(
-      eventIndex(events, 'turn.step.completed'),
+      eventIndex(events, 'turn.ended'),
     );
     expect(renderSnapshot(ctx.llmInputs())).toMatchInlineSnapshot(`
       "call 1:
@@ -3386,7 +3392,7 @@ describe('FullCompaction', () => {
 
     expect(callCount).toBe(5);
     expect(eventIndex(events, 'compaction.started')).toBeLessThan(
-      eventIndex(events, 'turn.step.completed'),
+      loopRecordTypeIndex(events, 'step.end'),
     );
     expect(events).toContainEqual(
       expect.objectContaining({
@@ -3497,7 +3503,7 @@ describe('FullCompaction', () => {
 
     expect(callCount).toBe(5);
     expect(eventIndex(events, 'compaction.started')).toBeLessThan(
-      eventIndex(events, 'turn.step.completed'),
+      loopRecordTypeIndex(events, 'step.end'),
     );
   });
 
@@ -4623,6 +4629,22 @@ function deferred<T>() {
     reject = rejectPromise;
   });
   return { promise, resolve, reject };
+}
+
+function loopRecordTypeIndex(events: ReturnType<TestAgentContext['newEvents']>, type: string): number {
+  return events.findIndex((event) => {
+    if (typeof event !== 'object' || event === null) return false;
+    const entry = event as {
+      readonly type?: string;
+      readonly event?: string;
+      readonly args?: { readonly event?: { readonly type?: string } };
+    };
+    return (
+      entry.type === '[wire]' &&
+      entry.event === 'context.append_loop_event' &&
+      entry.args?.event?.type === type
+    );
+  });
 }
 
 function eventIndex(events: ReturnType<TestAgentContext['newEvents']>, type: string): number {

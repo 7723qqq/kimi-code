@@ -2,8 +2,7 @@ import { Disposable } from "#/_base/di/lifecycle";
 import { ScopeActivation, registerScopedService } from "#/_base/di/scope";
 import { IAgentProfileService, ProfileError, ProfileErrors } from "#/agent/profile/profile";
 import { IAgentScopeContext } from "#/agent/scopeContext/scopeContext";
-import { TurnStarted } from "#/agent/loop/turnEvents";
-import { TurnEnded } from "#/agent/loop/turnOps";
+import { onCoreTurnLifecycle } from "#/agent/loop/coreLoopEvent";
 import { IAgentToolExecutorService } from "#/agent/toolExecutor/toolExecutor";
 import { SELECT_TOOLS_TOOL_NAME } from "#/features/toolSelect/toolSelect";
 import { IConfigService } from "#/app/config/config";
@@ -37,15 +36,19 @@ export class AgentToolPolicyService extends Disposable implements IAgentToolPoli
   ) {
     super();
     this.globalPolicy = this.config.get<ToolsConfig | undefined>(TOOLS_SECTION);
-    this._register(eventBus.subscribe(TurnStarted, (event) => {
-      if (event.agentId !== scopeContext.agentId) return;
-      this.turnActive = true;
-      this.turnPolicy = undefined;
-    }));
-    this._register(eventBus.subscribe(TurnEnded, (event) => {
-      if (event.agentId !== scopeContext.agentId) return;
-      this.turnActive = false;
-      this.turnPolicy = undefined;
+    this._register(onCoreTurnLifecycle(eventBus, {
+      onStarted: (turnId, envelope) => {
+        void turnId;
+        if (envelope.agentId !== scopeContext.agentId) return;
+        this.turnActive = true;
+        this.turnPolicy = undefined;
+      },
+      onEnded: (event, envelope) => {
+        void event;
+        if (envelope.agentId !== scopeContext.agentId) return;
+        this.turnActive = false;
+        this.turnPolicy = undefined;
+      },
     }));
     this._register(
       this.config.onDidSectionChange((event) => {

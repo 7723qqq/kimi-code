@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, spyOn } from 'bun:test';
 
+import { CoreLoopEvent, coreTurnStart } from '#/agent/loop/coreLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { InMemorySkillCatalog } from '#/features/skill/catalog/registry';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
@@ -174,17 +175,21 @@ describe('promptWithSkills', () => {
     const events = ctx.allEvents.filter(
       (event) =>
         event.type === '[rpc]' &&
-        (event.event === 'skill.activated' || event.event === 'turn.started'),
+        (event.event === 'skill.activated' ||
+          (event.event === 'core.loop.event' &&
+            (event.args as unknown as CoreLoopEvent).event.type === 'turn.started')),
     );
-    expect(events.map((event) => event.event)).toEqual([
-      'skill.activated',
-      'skill.activated',
-      'turn.started',
-    ]);
+    expect(
+      events.map((event) => (event.event === 'core.loop.event' ? 'turn.started' : event.event)),
+    ).toEqual(['skill.activated', 'skill.activated', 'turn.started']);
     expect(
       events.slice(0, 2).map((event) => (event.args as { readonly skillName?: string }).skillName),
     ).toEqual(['review', 'security']);
-    const started = events[2]?.args as { readonly prompt?: string };
+    const turnStarted = (events[2]?.args as unknown as CoreLoopEvent).event as Extract<
+      CoreLoopEvent['event'],
+      { type: 'turn.started' }
+    >;
+    const started = coreTurnStart(turnStarted.turnId, turnStarted.message);
     expect(started.prompt).toBe('Review this change.');
   });
 
@@ -235,9 +240,13 @@ describe('promptWithSkills', () => {
     const events = ctx.allEvents.filter(
       (event) =>
         event.type === '[rpc]' &&
-        (event.event === 'skill.activated' || event.event === 'turn.started'),
+        (event.event === 'skill.activated' ||
+          (event.event === 'core.loop.event' &&
+            (event.args as unknown as CoreLoopEvent).event.type === 'turn.started')),
     );
-    expect(events.map((event) => event.event)).toEqual(['turn.started', 'skill.activated']);
+    expect(
+      events.map((event) => (event.event === 'core.loop.event' ? 'turn.started' : event.event)),
+    ).toEqual(['turn.started', 'skill.activated']);
   });
 
   it('clears a previous parent workspace when a multi-skill bundle steers into the turn', async () => {
@@ -321,7 +330,10 @@ describe('promptWithSkills', () => {
       expect(secondInput).toContain('/review src/app.ts');
 
       const started = ctx.allEvents.filter(
-        (event) => event.type === '[rpc]' && event.event === 'turn.started',
+        (event) =>
+          event.type === '[rpc]' &&
+          event.event === 'core.loop.event' &&
+          (event.args as unknown as CoreLoopEvent).event.type === 'turn.started',
       );
       expect(started).toHaveLength(2);
     },

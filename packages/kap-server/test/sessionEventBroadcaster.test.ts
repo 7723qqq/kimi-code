@@ -13,6 +13,7 @@ import type {
   SessionActivityState,
 } from '@moonshot-ai/agent-core-v2';
 import {
+  CoreLoopEvent,
   INTERACTION_TAG_SESSION_ID,
   LifecycleScope,
   IAgentLifecycleService,
@@ -47,7 +48,6 @@ import {
   interactions,
   makeAgentScopeContext,
 } from '@moonshot-ai/agent-core-v2';
-import { TurnStarted } from '@moonshot-ai/agent-core-v2/agent/loop/turnEvents';
 import { Event2 } from '@moonshot-ai/agent-core-v2/app/event/event2';
 import {
   AgentEventBusView,
@@ -81,12 +81,12 @@ class FakeAgentBus {
   private allHandlers: Array<(e: FakeBusEvent) => void> = [];
   private perType = new Map<string, Array<(e: FakeBusEvent) => void>>();
   subscribe(handler: (e: FakeBusEvent) => void): { dispose(): void };
-  subscribe(type: string, handler: (e: FakeBusEvent) => void): { dispose(): void };
+  subscribe(type: string | { readonly type: string }, handler: (e: FakeBusEvent) => void): { dispose(): void };
   subscribe(
-    typeOrHandler: string | ((e: FakeBusEvent) => void),
+    typeOrHandler: string | { readonly type: string } | ((e: FakeBusEvent) => void),
     handler?: (e: FakeBusEvent) => void,
   ) {
-    if (typeof typeOrHandler === 'function') {
+    if (typeof typeOrHandler === 'function' && !('type' in typeOrHandler)) {
       this.allHandlers.push(typeOrHandler);
       return {
         dispose: () => {
@@ -95,9 +95,10 @@ class FakeAgentBus {
         },
       };
     }
-    const list = this.perType.get(typeOrHandler) ?? [];
+    const key = typeof typeOrHandler === 'string' ? typeOrHandler : typeOrHandler.type;
+    const list = this.perType.get(key) ?? [];
     list.push(handler!);
-    this.perType.set(typeOrHandler, list);
+    this.perType.set(key, list);
     return {
       dispose: () => {
         const i = list.indexOf(handler!);
@@ -1170,14 +1171,20 @@ describe('SessionEventBroadcaster', () => {
     await bc.subscribe('s1', target);
 
     sessionBus.publish(
-      new TurnStarted({ agentId: 'main', turnId: 1, origin: { kind: 'user' } }),
+      new CoreLoopEvent({
+        agentId: 'main',
+        event: { type: 'turn.started', turnId: 1, trigger: 'normal', promptOnly: true, message: { role: 'user', content: [], attributes: { origin: { kind: 'user' } } } },
+      }) as unknown as Event2<any>,
       main.context,
     );
     await settle();
     sessionBus.publish(new ShardedProbe({ marker: 'main' }), main.context);
     await settle();
     sessionBus.publish(
-      new TurnStarted({ agentId: 'agent-1', turnId: 9, origin: { kind: 'user' } }),
+      new CoreLoopEvent({
+        agentId: 'agent-1',
+        event: { type: 'turn.started', turnId: 9, trigger: 'normal', promptOnly: true, message: { role: 'user', content: [], attributes: { origin: { kind: 'user' } } } },
+      }) as unknown as Event2<any>,
       sub.context,
     );
     await settle();

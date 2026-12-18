@@ -31,6 +31,9 @@ export const useApprovalsStore = defineStore('kimi.approvals', () => {
   const pendingApprovalActions = ref<Record<string, true>>({});
   const answeredApprovalsBySession = ref<Record<string, Record<string, true>>>({});
   const pendingQuestionActions = ref<Record<string, 'answer' | 'dismiss'>>({});
+  const actionGenerationBySession = new Map<string, number>();
+  const pendingApprovalSessionById = new Map<string, string>();
+  const pendingQuestionSessionById = new Map<string, string>();
 
   function applyApprovalsDiff(next: Record<string, AppApprovalRequest[]>): void {
     applyRecordDiff(approvalsBySession.value, next);
@@ -81,6 +84,54 @@ export const useApprovalsStore = defineStore('kimi.approvals', () => {
 
   function clearSessionQuestions(sid: string): void {
     delete questionsBySession.value[sid];
+  }
+
+  function actionGeneration(sessionId: string): number {
+    return actionGenerationBySession.get(sessionId) ?? 0;
+  }
+
+  function beginApprovalAction(sessionId: string, approvalId: string): boolean {
+    if (pendingApprovalActions.value[approvalId]) return false;
+    pendingApprovalActions.value[approvalId] = true;
+    pendingApprovalSessionById.set(approvalId, sessionId);
+    return true;
+  }
+
+  function endApprovalAction(approvalId: string): void {
+    delete pendingApprovalActions.value[approvalId];
+    pendingApprovalSessionById.delete(approvalId);
+  }
+
+  function beginQuestionAction(sessionId: string, questionId: string, action: 'answer' | 'dismiss'): boolean {
+    if (pendingQuestionActions.value[questionId]) return false;
+    pendingQuestionActions.value[questionId] = action;
+    pendingQuestionSessionById.set(questionId, sessionId);
+    return true;
+  }
+
+  function endQuestionAction(questionId: string): void {
+    delete pendingQuestionActions.value[questionId];
+    pendingQuestionSessionById.delete(questionId);
+  }
+
+  function markApprovalAnswered(sid: string, approvalId: string): void {
+    (answeredApprovalsBySession.value[sid] ??= {})[approvalId] = true;
+  }
+
+  function clearApprovalAnswered(sid: string, approvalId: string): void {
+    delete answeredApprovalsBySession.value[sid]?.[approvalId];
+  }
+
+  function $resetSession(sessionId: string): void {
+    actionGenerationBySession.set(sessionId, actionGeneration(sessionId) + 1);
+    for (const [approvalId, owner] of pendingApprovalSessionById) {
+      if (owner === sessionId) endApprovalAction(approvalId);
+    }
+    for (const [questionId, owner] of pendingQuestionSessionById) {
+      if (owner === sessionId) endQuestionAction(questionId);
+    }
+    clearSessionApprovals(sessionId);
+    clearSessionQuestions(sessionId);
   }
 
   async function respondApproval(
@@ -170,7 +221,15 @@ export const useApprovalsStore = defineStore('kimi.approvals', () => {
     removePendingQuestion,
     clearSessionApprovals,
     clearSessionQuestions,
+    markApprovalAnswered,
+    clearApprovalAnswered,
     isApprovalAnswered,
+    actionGeneration,
+    beginApprovalAction,
+    endApprovalAction,
+    beginQuestionAction,
+    endQuestionAction,
+    $resetSession,
     respondApproval,
     respondQuestion,
     dismissQuestion,

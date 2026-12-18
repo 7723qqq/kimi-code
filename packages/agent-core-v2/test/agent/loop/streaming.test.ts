@@ -4,6 +4,7 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 
 import { permissionModeServices, type TestAgentContext } from '../../harness';
 import {
+  coreLoopEnvelopes,
   createLoopTestAgent,
   makeEchoTool,
   nextTurnMessage,
@@ -11,10 +12,10 @@ import {
   submitTurn,
 } from './helpers';
 
-function rpcEvents(ctx: TestAgentContext, event: string): Array<Record<string, unknown>> {
-  return ctx.allEvents
-    .filter((entry) => entry.type === '[rpc]' && entry.event === event)
-    .map((entry) => entry.args as Record<string, unknown>);
+function deltaParts(ctx: TestAgentContext): Array<Record<string, unknown>> {
+  return coreLoopEnvelopes(ctx)
+    .map((envelope) => envelope.event as unknown as Record<string, unknown>)
+    .filter((event) => event['type'] === 'llm.delta.part');
 }
 
 describe('Agent loop — streaming callbacks', () => {
@@ -35,7 +36,10 @@ describe('Agent loop — streaming callbacks', () => {
     const { turn } = submitTurn(ctx.get(IAgentLoopService), { message: nextTurnMessage('run') });
     await expect(turn.result).resolves.toMatchObject({ type: 'completed' });
 
-    const deltas = rpcEvents(ctx, 'assistant.delta').map((e) => e['delta']);
+    const deltas = deltaParts(ctx)
+      .map((event) => event['part'] as Record<string, unknown>)
+      .filter((part) => part['type'] === 'text')
+      .map((part) => part['text']);
     expect(deltas).toEqual(['hel', 'lo']);
   });
 
@@ -45,7 +49,10 @@ describe('Agent loop — streaming callbacks', () => {
     const { turn } = submitTurn(ctx.get(IAgentLoopService), { message: nextTurnMessage('run') });
     await expect(turn.result).resolves.toMatchObject({ type: 'completed' });
 
-    const thinks = rpcEvents(ctx, 'thinking.delta').map((e) => e['delta']);
+    const thinks = deltaParts(ctx)
+      .map((event) => event['part'] as Record<string, unknown>)
+      .filter((part) => part['type'] === 'think')
+      .map((part) => part['think']);
     expect(thinks).toEqual(['ponder']);
   });
 
@@ -64,12 +71,14 @@ describe('Agent loop — streaming callbacks', () => {
     const { turn } = submitTurn(ctx.get(IAgentLoopService), { message: nextTurnMessage('run') });
     await expect(turn.result).resolves.toMatchObject({ type: 'completed' });
 
-    const deltas = rpcEvents(ctx, 'tool.call.delta');
+    const deltas = deltaParts(ctx)
+      .map((event) => event['part'] as Record<string, unknown>)
+      .filter((part) => part['type'] === 'function');
     expect(deltas).toHaveLength(1);
     expect(deltas[0]).toMatchObject({
-      toolCallId: 'tc-1',
+      id: 'tc-1',
       name: 'echo',
-      argumentsPart: '{"text":"hi"}',
+      arguments: '{"text":"hi"}',
     });
   });
 

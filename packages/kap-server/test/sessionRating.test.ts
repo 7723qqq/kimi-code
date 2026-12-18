@@ -9,6 +9,7 @@ import { Writable } from 'node:stream';
 import {
   closeSessionById,
   CompactionCompleted,
+  CoreLoopEvent,
   getLiveSessionById,
   IEventBus,
   IAgentProfileService,
@@ -26,7 +27,6 @@ import {
   ContextAppendMessage,
   TurnEnded,
   TurnPrompt,
-  TurnStarted,
 } from '@moonshot-ai/agent-core-v2';
 import { ToolCallStarted, ToolResultEvent } from '@moonshot-ai/agent-core-v2';
 import { pino } from 'pino';
@@ -110,16 +110,32 @@ class RatingClient {
         },
       }),
     );
-    await dispatcher.dispatch(new TurnStarted({ agentId: MAIN_AGENT_ID, turnId, origin }));
+    const message = {
+      role: 'user' as const,
+      content: [{ type: 'text' as const, text: 'Please rate.' }],
+      attributes: { origin },
+    };
+    bus.publish(new CoreLoopEvent({
+      agentId: MAIN_AGENT_ID,
+      event: { type: 'turn.started', turnId, trigger: 'normal', message },
+    }));
+    bus.publish(new CoreLoopEvent({
+      agentId: MAIN_AGENT_ID,
+      event: { type: 'step.started', turnId, step: 1, stepId: `step-${turnId}` },
+    }));
     during?.(bus);
-    await dispatcher.dispatch(
-      new TurnEnded({
-        agentId: MAIN_AGENT_ID,
-        turnId,
-        reason: 'completed',
-        traceId: 'trace-1',
-      }),
-    );
+    const ended = new TurnEnded({
+      agentId: MAIN_AGENT_ID,
+      turnId,
+      reason: 'completed',
+      traceId: 'trace-1',
+    });
+    await dispatcher.dispatch(ended);
+    bus.publish(new CoreLoopEvent({
+      agentId: MAIN_AGENT_ID,
+      event: { type: 'turn.ended', turnId, outcome: { type: 'done' }, requestId: 'trace-1' },
+      committed: ended,
+    }));
   }
 
   async latestTurnId(sessionId: string): Promise<string> {

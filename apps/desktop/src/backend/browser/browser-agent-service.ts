@@ -23,7 +23,7 @@ import {
   type McpSection,
   Service,
   type ToolDidExecuteContext,
-  TurnEnded,
+  CoreLoopEvent,
   environmentTempTarget,
   legacyDidExecuteContext,
   legacyRejectedResult,
@@ -141,8 +141,9 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
           }
         },
       });
-      this._register(eventBus.subscribe(TurnEnded, (event) => {
-        host.finishSubagentTurn(sessionId, { agentId, generation, turnId: event.turnId });
+      this._register(eventBus.subscribe(CoreLoopEvent, (envelope) => {
+        if (envelope.event.type !== 'turn.ended') return;
+        host.finishSubagentTurn(sessionId, { agentId, generation, turnId: envelope.event.turnId });
       }));
       this._register({ dispose: (): void => { host.closeSubagent(sessionId, agentId, generation); } });
     }

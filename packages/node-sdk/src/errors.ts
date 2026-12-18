@@ -5,6 +5,7 @@ import {
   APIProviderRateLimitError,
   APIStatusError,
   APITimeoutError,
+  sanitizeStatusErrorMessage,
   ChatProviderError,
 } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/errors';
 
@@ -1264,7 +1265,7 @@ export function toKimiErrorPayload(error: unknown): KimiErrorPayload {
             : ErrorCodes.PROVIDER_API_ERROR;
     return {
       code,
-      message: error.message,
+      message: sanitizeStatusErrorMessage(error.message),
       name: error.name,
       details: {
         statusCode: apiError.statusCode,

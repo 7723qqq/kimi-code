@@ -890,17 +890,7 @@ export * from '#/agent/loop/coreLoopEvent';
 export * from '#/agent/loop/legacyTurnEventProjector';
 export * from '#/agent/loop/loop';
 export * from '#/agent/loop/loopService';
-export {
-  AssistantDelta,
-  ThinkingDelta,
-  ToolCallDelta,
-  TurnStarted,
-  TurnStepStarted,
-  TurnStepInterrupted,
-  TurnStepRetrying,
-  TurnStepStreamReset,
-  turnPromptText,
-} from '#/agent/loop/turnEvents';
+export { turnPromptText } from '#/agent/loop/turnEvents';
 export { TurnPrompt, TurnEnded, TurnSteer, TurnCancel, ToolsSettled } from '#/agent/loop/turnOps';
 export * from '#/agent/loop/promptChannel';
 export * from '#/features/interruptionReminder/interruptionReminder';

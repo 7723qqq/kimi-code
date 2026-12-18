@@ -16,6 +16,7 @@ import type {
 } from '../client/useModelProviderState';
 import type { UseSideChat } from '../client/useSideChat';
 import { useConfirmDialog } from '../composables/useConfirmDialog';
+import { useGoalActions } from '../composables/useGoalActions';
 import { useWarningActions } from '../composables/useWarningActions';
 import { authStore } from '../stores/auth';
 import { goalStore, setGoalHooks } from '../stores/goal';
@@ -130,6 +131,7 @@ export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDe
         variant: 'primary',
       }),
   });
+  const { createGoalObjective, createGoal, controlGoal, editGoalObjective } = useGoalActions({ t, promptPipeline });
   setGoalHooks({
     pushOperationFailure,
     confirmGoalStart: (objective) =>
@@ -218,9 +220,10 @@ export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDe
     sendTowerPrompt,
     setGoalMode: modeStore().setGoalMode,
     toggleGoalMode: modeStore().toggleGoalMode,
-    createGoal: goalStore().createGoal,
-    controlGoal: goalStore().controlGoal,
-    editGoalObjective: goalStore().editGoalObjective,
+    createGoalObjective,
+    createGoal,
+    controlGoal,
+    editGoalObjective,
     setPermission: permissionsStore().setPermission,
     dismissWarning: warningsStore().dismissWarning,
     renameSession: sessionListStore().renameSession,
