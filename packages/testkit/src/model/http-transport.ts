@@ -48,7 +48,7 @@ async function dispatch(handler: RequestHandler, request: IncomingMessage, respo
   }
 }
 
-function readBody(request: IncomingMessage): Promise<Buffer> {
+export function readBody(request: IncomingMessage): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     request.on('data', (chunk: Buffer) => chunks.push(chunk));
@@ -57,7 +57,7 @@ function readBody(request: IncomingMessage): Promise<Buffer> {
   });
 }
 
-function headersOf(request: IncomingMessage): Record<string, string> {
+export function headersOf(request: IncomingMessage): Record<string, string> {
   const headers: Record<string, string> = {};
   for (const [name, value] of Object.entries(request.headers)) {
     if (value === undefined) continue;
@@ -101,7 +101,7 @@ class HttpSink implements PlaybackSink {
     this.response.flushHeaders();
   }
 
-  write(data: string): void {
+  write(data: string | Uint8Array): void {
     if (this.gone || this.response.writableEnded) return;
     this.response.write(data);
   }

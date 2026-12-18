@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 
+import { lowerMessage } from '#/llm/builtin/protocol/openai/lower';
 import { openAIProtocol } from '#/llm/builtin/protocol/openai/index';
 import {
   createAssistantMessage,
@@ -296,6 +297,19 @@ describe('cleanMessages passthrough handling', () => {
     expect(cleanMessages([createUserMessage([blank])], report, true, null)).toEqual([]);
     expect(cleanMessages([createUserMessage([blank])], report, true, key)).toHaveLength(1);
     expect(cleanMessages([createUserMessage([blank])], report, true, other)).toEqual([]);
+  });
+});
+
+describe('lowerMessage tool lifecycle parts', () => {
+  it('omits empty tool lifecycle metadata parts from provider content', () => {
+    const lowered = lowerMessage(
+      createUserMessage([
+        { type: 'text', text: 'Tools changed.' },
+        { type: 'text', text: '', meta: { kind: 'tool_lifecycle', added: [], removed: ['weather'] } },
+      ]),
+      { reasoningKey: 'reasoning_content', preserveThinking: false, toolMessageConversion: undefined },
+    );
+    expect(lowered).toEqual([{ role: 'user', content: 'Tools changed.' }]);
   });
 });
 

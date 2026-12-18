@@ -471,6 +471,43 @@ function formatReport(changes, unused, diagnostics) {
   return lines;
 }
 
+export function ratchetBaseline(path, counts, args) {
+  const changes = compareCounts(existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {}, counts);
+  if (!args.includes('--update')) return { status: 'compared', changes };
+  const added = changes.filter((change) => change.kind === 'added');
+  if (added.length > 0 && !args.includes('--allow-increase')) return { status: 'refused', changes: added };
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify(sortCounts(counts), null, 2) + String.fromCodePoint(10));
+  return { status: 'written', changes };
+}
+
+export function reportChanges(changes, describe) {
+  const added = changes.filter((change) => change.kind === 'added');
+  const removed = changes.filter((change) => change.kind === 'removed');
+  return [...(added.length > 0 ? describe.added(added) : []), ...(removed.length > 0 ? describe.removed(removed) : [])];
+}
+
+export function runCountCheck({ name, root, checkFile, baselineFile, args, measure, formatReport, summary }) {
+  const known = new Set(['--update', '--allow-increase']);
+  if (args.some((arg) => !known.has(arg)) || (args.includes('--allow-increase') && !args.includes('--update'))) {
+    process.stderr.write('✗ ' + name + ': unsupported arguments ' + args.join(' ') + '. Run `bun run lint`; `node ' + checkFile + ' --update` lowers ' + baselineFile + '.' + String.fromCodePoint(10));
+    return 2;
+  }
+  const counts = measure();
+  const outcome = ratchetBaseline(join(root, baselineFile), counts, args);
+  if (outcome.status === 'written') {
+    process.stdout.write('✓ ' + name + ': wrote ' + baselineFile + String.fromCodePoint(10));
+    return 0;
+  }
+  const report = formatReport(outcome.changes);
+  if (report.length > 0) {
+    process.stderr.write(report.join(String.fromCodePoint(10)) + String.fromCodePoint(10));
+    return 1;
+  }
+  process.stdout.write('✓ ' + name + ': ' + summary(counts) + String.fromCodePoint(10));
+  return 0;
+}
+
 export function trackedFiles(root, keep, pathspecs = []) {
   const output = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z', '--', ...pathspecs], {
     cwd: root,

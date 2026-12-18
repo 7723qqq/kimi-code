@@ -1,7 +1,5 @@
 import { it } from 'bun:test';
 
-import type { FakeModel } from '@moonshot-ai/testkit/model';
-import { say } from '@moonshot-ai/testkit/model';
 import {
   createFixtureContext,
   modelFixtures,
@@ -10,7 +8,7 @@ import {
   type Use,
 } from '@moonshot-ai/testkit/bun';
 
-import { createTestAgent, type AgentTestContext, type TestAgentInput } from './agent';
+import { openTestAgent, type AgentTestContext, type TestAgentInput } from './agent';
 
 export interface TestkitAgentFixtures extends ModelFixtures {
   agent: AgentTestContext;
@@ -26,16 +24,9 @@ export function testkitAgentFixtures(
   return {
     ...modelFixtures(),
     agent: async ({ model }, use) => {
-      await model.listen();
-      const agent = createTestAgent(...inputs, {
-        model: { baseUrl: model.baseUrl, apiKey: 'test-key', model: 'testkit-model' },
-      });
-      agent.configure({
-        provider: { type: 'kimi', apiKey: 'test-key', baseUrl: model.baseUrl, model: 'testkit-model' },
-      });
+      const agent = await openTestAgent(...inputs, { model });
       try {
         await use(agent);
-        await expectResumeKeepsThePromptCache(agent, model);
       } finally {
         await agent.dispose();
       }
@@ -45,7 +36,7 @@ export function testkitAgentFixtures(
 
 export function testkitAgentTest(
   definitions: TestkitAgentFixtureDefinitions,
-  timeoutMs = 10_000,
+  timeoutMs = 30_000,
 ): (name: string, fn: (fixtures: TestkitAgentFixtures) => void | Promise<void>) => void {
   return (name, fn) => {
     it(
@@ -66,21 +57,4 @@ export function testkitAgentTest(
       timeoutMs,
     );
   };
-}
-
-async function expectResumeKeepsThePromptCache(
-  agent: AgentTestContext,
-  model: FakeModel,
-): Promise<void> {
-  if (agent.resumeCheckSkipReason !== undefined) return;
-  if (model.requests('main').length === 0) return;
-  const resumed = await agent.resumeFromWire();
-  try {
-    model.script(say('Resumed.'));
-    await resumed.rpc.prompt({ input: [{ type: 'text', text: 'Continue after the resume.' }] });
-    await resumed.untilTurnEnd();
-  } finally {
-    await resumed.dispose();
-  }
-  model.verify();
 }

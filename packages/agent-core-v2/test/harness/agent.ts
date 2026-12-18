@@ -1,5 +1,5 @@
 import { loopUserAttributes, loopUserEntry } from '#/agent/loop/userEntry';
-import { expect, mock } from 'bun:test';
+import { expect, jest as vi, mock } from 'bun:test';
 import { EventEmitter } from 'node:events';
 import { isAbsolute, relative, resolve } from 'node:path';
 import { Readable, type Writable } from 'node:stream';
@@ -87,6 +87,25 @@ import { type QuestionRequest } from '#/features/interaction/question';
 import { TurnPrompt } from '#/agent/loop/turnOps';
 import { type LogLevel } from '#/_base/log/log';
 import { promptMetadataTextFromContentParts } from '#/agent/prompt/promptMetadataText';
+import type { ToolRegistrationOptions } from '#/agent/toolRegistry/toolRegistry';
+import { noModelEndpoint, withModelEndpoint, type TestModelEndpoint } from './model-endpoint';
+import {
+  createTwinModel,
+  forkBreaks,
+  parkedEndpoint,
+  reportingResumeChecks,
+  reportResumeCheck,
+  resumeBreak,
+  RESUME_CHECK_PROMPT,
+  RESUMED_AGENT_COMPACTED,
+  SentRequestLog,
+  tailDifference,
+  turnEndOf,
+  TwinDeadline,
+  type SentRequest,
+} from './resume-twin';
+import { sliceMainRecordsForFork } from '#/wire/forkTurnSlice';
+import { flattenChain } from '#/wire/tree/fork';
 
 type EmptyPayload = {};
 type CreateGoalPayload = CreateGoalInput;
@@ -119,6 +138,7 @@ import type { EnvironmentBinding, EnvironmentLease } from '#/environment/environ
 import { LocalEnvironment } from '#/environment/localEnvironment';
 import { IAgentToolDedupeService } from '#/agent/toolDedupe/toolDedupe';
 import type {
+  ExecutableTool,
   ExecutableToolOutput as ToolOutput,
   ExecutableToolResult,
 } from '#/tool/toolContract';
@@ -279,7 +299,7 @@ import {
 
 const TEST_HOME_DIR = '/home/test';
 
-const MOCK_PROVIDER = {
+export const MOCK_PROVIDER = {
   type: 'kimi',
   apiKey: 'test-key',
   baseUrl: 'https://api.example.test/v1',
@@ -289,6 +309,7 @@ const MOCK_PROVIDER = {
 interface TestProviderCatalogOptions {
   readonly generate?: LlmRequester;
   readonly scriptedProvider?: MockProvider;
+  readonly endpoint?: TestModelEndpoint;
 }
 
 interface TestModelProviderOptions {
@@ -472,18 +493,30 @@ interface ResumeStateSnapshot {
   readonly usage: Omit<ReturnType<ISessionUsageService['status']>, 'currentTurn'>;
 }
 
+type TestModelCapabilities = Partial<Omit<ModelCapability, 'max_context_tokens'>> & {
+  readonly max_context_tokens?: number;
+  readonly maxContextSize?: number;
+  readonly maxInputSize?: number;
+};
+
 interface ConfigureOptions {
   readonly tools?: readonly string[] | undefined;
   readonly provider?: TestProviderConfig | undefined;
-  readonly modelCapabilities?: ModelCapability | undefined;
+  readonly modelCapabilities?: TestModelCapabilities | undefined;
   readonly preserveProfile?: boolean | undefined;
 }
 
+export type TestModelConfig = { readonly baseUrl: string; readonly apiKey?: string; readonly model?: string };
+
+export const isTestModelEndpoint = (value: unknown): value is TestModelEndpoint =>
+  typeof value === 'object' && value !== null && typeof (value as TestModelEndpoint).fetch === 'function';
+
 export type TestAgentContext = AgentTestContext;
+export type { TestModelEndpoint } from './model-endpoint';
 
 export interface TestAgentOptions {
   readonly generate?: LlmRequester | undefined;
-  readonly model?: { readonly baseUrl: string; readonly apiKey?: string; readonly model?: string } | undefined;
+  readonly model?: TestModelConfig | TestModelEndpoint | undefined;
   readonly telemetry?: ITelemetryService | undefined;
   readonly persistence?: WireRecordPersistence | undefined;
   readonly hookEngine?:
@@ -494,6 +527,16 @@ export interface TestAgentOptions {
   readonly autoConfigure?: boolean | undefined;
   readonly cwd?: string | undefined;
   readonly [key: string]: unknown;
+}
+
+export interface ResumeFromWireOptions {
+  readonly hookEngine?: TestAgentOptions['hookEngine'];
+  readonly beforeRestore?: (agent: AgentTestContext) => void;
+}
+
+export interface ForkFromWireOptions extends ResumeFromWireOptions {
+  readonly model: TestModelEndpoint;
+  readonly turnIndex?: number;
 }
 
 type MutableScopeSeed = Array<readonly [ServiceIdentifier<unknown>, unknown]>;
@@ -1120,6 +1163,9 @@ class ConfigBackedProviderCatalog extends ProviderCatalogService {
     ...args: Parameters<ProviderCatalogService['createRequester']>
   ): ReturnType<ProviderCatalogService['createRequester']> {
     const initialized = super.createRequester(...args);
+    if (this.options.endpoint !== undefined) {
+      return withModelEndpoint(initialized, this.options.endpoint);
+    }
     const legacyRequester =
       this.options.generate ?? legacyGatewayRequester(this.adapters);
     if (legacyRequester !== undefined) {
@@ -1195,6 +1241,15 @@ export class AgentTestContext {
   private readonly options: TestAgentOptions;
   private readonly scriptedGenerate = createScriptedGenerate();
   private readonly testkitModel: boolean;
+  private readonly endpointModel: TestModelEndpoint | undefined;
+  private readonly requestLog: SentRequestLog;
+  private readonly forkStarts: number[] = [];
+  private readonly testTools = new Map<string, { readonly tool: ExecutableTool; readonly options?: ToolRegistrationOptions }>();
+  private testToolRegistry: IAgentToolRegistryService | undefined;
+  private closing: Promise<void> | undefined;
+  private twinEvents: ReturnType<typeof recordAgentEvents> | undefined;
+  private releaseTwin: (() => Promise<void>) | undefined;
+  expectedResumeBreak: string | undefined;
   private readonly root: Scope;
   private readonly session: Scope;
   private readonly agent: Scope;
@@ -1253,6 +1308,8 @@ export class AgentTestContext {
   constructor(overrides: readonly TestAgentServiceOverride[] = [], options: TestAgentOptions = {}) {
     this.options = options;
     this.testkitModel = options.model !== undefined;
+    this.endpointModel = isTestModelEndpoint(options.model) ? options.model : undefined;
+    this.requestLog = new SentRequestLog(this.endpointModel ?? noModelEndpoint);
     if (options.cwd !== undefined) this.cwd = options.cwd;
     this.serviceOverrides = flattenServiceOverrides(overrides);
     this.emitter.on('error', () => {});
@@ -1324,6 +1381,7 @@ export class AgentTestContext {
             new SyncDescriptor(ConfigBackedProviderCatalog, [{
               generate: options.generate,
               scriptedProvider: this.testkitModel ? undefined : this.scriptedGenerate.provider,
+              endpoint: this.endpointModel === undefined ? undefined : this.requestLog,
             }]),
           );
           reg.defineDescriptor(
@@ -1627,13 +1685,14 @@ export class AgentTestContext {
       };
     }
     this.initializeRestorableServices();
-    if (!this.agentConfigured && this.testkitModel) {
+    if (!this.agentConfigured && this.testkitModel && this.endpointModel === undefined) {
+      const model = this.options.model as TestModelConfig;
       this.configure({
         provider: {
           type: 'openai',
-          apiKey: this.options.model?.apiKey ?? 'test-key',
-          baseUrl: this.options.model!.baseUrl,
-          model: this.options.model?.model ?? 'testkit-model',
+          apiKey: model.apiKey ?? 'test-key',
+          baseUrl: model.baseUrl,
+          model: model.model ?? 'testkit-model',
         },
         preserveProfile: this.options.autoConfigure === false,
       });
@@ -1648,7 +1707,26 @@ export class AgentTestContext {
     if (id === undefined) {
       throw new Error('AgentTestContext.get called with undefined service id');
     }
-    return this.agent.accessor.get(id);
+    const service = this.agent.accessor.get(id);
+    if ((id as ServiceIdentifier<unknown>) !== IAgentToolRegistryService) return service;
+    this.testToolRegistry ??= this.recordingTestTools(service as IAgentToolRegistryService);
+    return this.testToolRegistry as T;
+  }
+
+  private recordingTestTools(registry: IAgentToolRegistryService): IAgentToolRegistryService {
+    return new Proxy(registry, {
+      get: (target, property) => {
+        if (property === 'register') {
+          return (tool: ExecutableTool, options?: ToolRegistrationOptions) => {
+            const registration = target.register(tool, options);
+            this.testTools.set(tool.name, { tool, options });
+            return registration;
+          };
+        }
+        const value: unknown = Reflect.get(target, property, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
   }
 
   get modelResolver(): IModelCatalog {
@@ -1948,7 +2026,7 @@ export class AgentTestContext {
 
   configureRuntimeModel(
     provider: TestProviderConfig,
-    modelCapabilities?: ModelCapability | undefined,
+    modelCapabilities?: TestModelCapabilities | undefined,
     preserveProfile = false,
   ): void {
     this.agentConfigured = true;
@@ -2260,7 +2338,7 @@ export class AgentTestContext {
   }
 
   expectResumeMatches(): Promise<void> {
-    return this.checkResume((resumed) => {
+    return this.checkResumeState((resumed) => {
       expect(resumeStateSnapshot(resumed)).toEqual(resumeStateSnapshot(this));
     });
   }
@@ -2268,28 +2346,73 @@ export class AgentTestContext {
   resumeCheckSkipReason: string | undefined;
 
   skipResumeCheck(reason: string): void {
+    if (reason.trim() === '') throw new Error('skipResumeCheck(reason) needs the reason this test cannot compare a resumed agent');
     this.resumeCheckSkipReason = reason;
   }
 
-  async resumeFromWire(): Promise<AgentTestContext> {
+  expectResumeBreak(reason: string): void {
+    if (reason.trim() === '') throw new Error('expectResumeBreak(reason) needs the bug that makes the resumed agent break the prompt cache');
+    this.expectedResumeBreak = reason;
+  }
+
+  resumeFromWire(options: ResumeFromWireOptions = {}): Promise<AgentTestContext> {
+    const hooks = options.hookEngine === undefined ? {} : { hookEngine: options.hookEngine };
+    return this.resumeAgent({ model: this.options.model, ...hooks }, false, options.beforeRestore);
+  }
+
+  async forkFromWire(options: ForkFromWireOptions): Promise<AgentTestContext> {
+    const loop = this.get(IAgentLoopService);
+    const snapshot = loop.snapshot();
+    const activeTurnId = snapshot.activeTurnId ?? snapshot.turn?.turnId;
+    const pending: PendingMainWork | undefined = activeTurnId !== undefined || snapshot.hasPendingRequests
+      ? { activeTurnId, queuedPromptIds: snapshot.queue.flatMap((item) => (typeof item.attributes?.promptId === 'string' ? [item.attributes.promptId] : [])) }
+      : undefined;
+    const hold = loop.tryAcquireHold(pending === undefined ? 'quiescence' : 'history');
+    if (hold === undefined) throw new Error('the session cannot be forked while another session history operation is in progress');
+    const hooks = options.hookEngine === undefined ? {} : { hookEngine: options.hookEngine };
+    try {
+      return await this.resumeAgent({ model: options.model, ...hooks }, false, options.beforeRestore, (records) => [
+        ...(options.turnIndex === undefined && pending === undefined
+          ? records
+          : sliceMainRecordsForFork(flattenChain(records), 'test-session', options.turnIndex, pending).records),
+        { type: 'forked', agentId: 'main', time: Date.now() },
+      ]);
+    } finally {
+      hold.dispose();
+    }
+  }
+
+  private async resumeAgent(
+    model: TestAgentOptions,
+    internal: boolean,
+    beforeRestore?: (agent: AgentTestContext) => void,
+    recordsOf: (records: readonly WireRecord[]) => readonly WireRecord[] = (records) => records,
+  ): Promise<AgentTestContext> {
     await this.waitForSessionMetadata();
     await this.drainWirePersistence();
     const configSnapshot = structuredClone(this.get(IConfigService).getAll() as KimiConfig);
-    const records = (await this.wireHistory()).filter((record) => record['agentId'] === undefined || record['agentId'] === 'main');
+    const records = recordsOf((await this.persistedRecords()).filter((record) => record['agentId'] === undefined || record['agentId'] === 'main'));
+    const recorder: { agent?: AgentTestContext } = {};
     const resumed = createTestAgent(
-      { autoConfigure: false, cwd: this.cwd, model: this.options.model },
+      { autoConfigure: false, cwd: this.cwd, ...model },
       ...this.serviceOverrides,
       configServices(() => configSnapshot),
-      wireRecordPersistenceServices(new InMemoryWireRecordPersistence(withMetadata(records))),
+      appService(IAppendLogStore, new PersistenceAppendLogStore(
+        new InMemoryWireRecordPersistence(withMetadata(records)),
+        (event) => recorder.agent?.captureRecord(event),
+        () => {},
+      )),
     );
+    recorder.agent = resumed;
+    if (internal) internalAgents.add(resumed);
     try {
+      beforeRestore?.(resumed);
       await resumed.restorePersisted();
-      const liveTools = this.get(IAgentToolRegistryService);
+      const liveTools = this.agent.accessor.get(IAgentToolRegistryService);
       const resumedTools = resumed.get(IAgentToolRegistryService);
-      for (const reference of liveTools.listReferences()) {
-        const tool = liveTools.resolve(reference.name);
-        if (tool !== undefined && resumedTools.resolve(reference.name) === undefined) {
-          resumedTools.register(tool, { source: reference.source });
+      for (const [name, { tool, options }] of this.testTools) {
+        if (liveTools.resolve(name) === tool && resumedTools.resolve(name) === undefined) {
+          resumedTools.register(tool, options);
         }
       }
       return resumed;
@@ -2300,13 +2423,13 @@ export class AgentTestContext {
   }
 
   expectResumeSendsTheSameHistory(): Promise<void> {
-    return this.checkResume((resumed) => {
+    return this.checkResumeState((resumed) => {
       expect(resumeStateSnapshot(resumed)).toEqual(resumeStateSnapshot(this));
       expect(nextRequestMessages(resumed)).toEqual(nextRequestMessages(this));
     });
   }
 
-  private async checkResume(check: (resumed: AgentTestContext) => void): Promise<void> {
+  private async checkResumeState(check: (resumed: AgentTestContext) => void): Promise<void> {
     await this.waitForSessionMetadata();
     await this.drainWirePersistence();
     const configSnapshot = structuredClone(this.get(IConfigService).getAll() as KimiConfig);
@@ -2337,6 +2460,105 @@ export class AgentTestContext {
       await resumed.waitForSessionMetadata();
       await resumed.dispose();
     }
+  }
+
+  private async checkResume(): Promise<void> {
+    if (internalAgents.has(this)) return;
+    if (this.resumeCheckSkipReason !== undefined) {
+      reportResumeCheck({ outcome: 'skipped', reason: this.resumeCheckSkipReason });
+      return;
+    }
+    const baseline = this.requestLog.lastMain();
+    if (baseline === undefined && this.forkStarts.length === 0) {
+      reportResumeCheck({ outcome: 'no main request' });
+      if (this.expectedResumeBreak !== undefined) {
+        throw new Error(`expectResumeBreak(${JSON.stringify(this.expectedResumeBreak)}) was declared, but this agent sent no main request to compare. Remove the declaration.`);
+      }
+      return;
+    }
+    if (vi.isFakeTimers()) {
+      throw new Error(`Fake timers are still on when the agent closes, but the resume check needs real timers. Call vi.useRealTimers() before closing the agent. ${RESUME_CHECK_HELP}`);
+    }
+    const breaks: string[] = [];
+    let outcome = 'forks only';
+    let tail: Awaited<ReturnType<typeof tailDifference>>;
+    let uncompared: string | undefined;
+    const started = performance.now();
+    const twin = baseline === undefined || this.liveAgentBusy() ? undefined : await this.sendTwinPrompts();
+    if (baseline !== undefined && twin === undefined) outcome = 'agent busy';
+    else if (baseline !== undefined && twin !== undefined) {
+      const { live, resumed } = twin;
+      outcome = 'compared';
+      if (live !== undefined && resumed !== undefined) {
+        const found = await resumeBreak(baseline, live, resumed);
+        if (found !== undefined) breaks.push(twin.resumedCompactedAlone ? `${found} ${RESUMED_AGENT_COMPACTED}` : found);
+        if (reportingResumeChecks()) tail = await tailDifference(live, resumed);
+      } else if (live !== resumed) {
+        breaks.push(`After the same prompt, the ${live === undefined ? 'live' : 'resumed'} agent sent no main request and the other one did.`);
+      } else {
+        outcome = 'no request after the prompt';
+        uncompared = `After the resume check's prompt, neither the live agent nor the resumed agent sent a main request, so there is nothing to compare: the live agent's turn ended ${twin.liveEnded}. A test that leaves the agent unable to send requests calls agent.skipResumeCheck(reason).`;
+      }
+    }
+    breaks.push(...(await forkBreaks(this.requestLog, this.forkStarts)));
+    reportResumeCheck({ outcome, forks: this.forkStarts.length, breaks, tail, declared: this.expectedResumeBreak, settled: this.releaseTwin === undefined, ms: Math.round(performance.now() - started) });
+    if (uncompared !== undefined) throw new Error(uncompared);
+    if (this.expectedResumeBreak !== undefined) {
+      if (breaks.length === 0) {
+        throw new Error(`expectResumeBreak(${JSON.stringify(this.expectedResumeBreak)}) was declared, but the resume check found no break. Remove the declaration.`);
+      }
+      return;
+    }
+    if (breaks.length > 0) throw new Error([...breaks, RESUME_CHECK_HELP].join('\n'));
+  }
+
+  private async sendTwinPrompts(): Promise<{ readonly live: SentRequest | undefined; readonly resumed: SentRequest | undefined; readonly liveEnded: string; readonly resumedCompactedAlone: boolean } | undefined> {
+    const liveFrom = this.requestLog.sent.length;
+    this.requestLog.redirect(parkedEndpoint);
+    const model = createTwinModel();
+    const store = this.get(IAppendLogStore);
+    const deadline = new TwinDeadline();
+    let resumed: AgentTestContext | undefined;
+    const compacted = new Set<AgentTestContext>();
+    const watching: { dispose(): void }[] = [];
+    try {
+      try {
+        resumed = await this.resumeAgent({ model }, true);
+      } catch (error) {
+        throw new Error(`The resume check could not resume an agent from this agent's wire records: ${error instanceof Error ? error.message : String(error)}. Both agents share the service overrides the test passes as instances; if one is bound to this agent's session, call agent.skipResumeCheck(reason).`, { cause: error });
+      }
+      if (this.liveAgentBusy()) return undefined;
+      await deadline.within('the resumed agent to settle after the restore', resumed.get(IAgentLoopService).settled());
+      const resumedFrom = resumed.requestLog.sent.length;
+      for (const agent of [this, resumed]) watching.push(agent.get(IAgentFullCompactionService).onDidFinishCompaction(() => compacted.add(agent)));
+      this.requestLog.redirect(model);
+      if (store instanceof PersistenceAppendLogStore) store.divert([]);
+      this.twinEvents = recordAgentEvents();
+      const liveTurnEnded = this.twinEvents.until('turn.ended');
+      const liveEnded = await deadline.within("the live agent's turn to end", Promise.resolve(this.rpc.prompt({ input: [{ type: 'text', text: RESUME_CHECK_PROMPT }] })).then(() => liveTurnEnded));
+      this.requestLog.redirect(parkedEndpoint);
+      await this.drainWirePersistence();
+      const resumedLoop = resumed.get(IAgentLoopService);
+      await deadline.within("the resumed agent's turn to end", Promise.resolve(resumed.rpc.prompt({ input: [{ type: 'text', text: RESUME_CHECK_PROMPT }] })).then(() => resumedLoop.settled()));
+      return { live: this.requestLog.firstMainFrom(liveFrom), resumed: resumed.requestLog.firstMainFrom(resumedFrom), liveEnded: turnEndOf(liveEnded), resumedCompactedAlone: compacted.has(resumed) && !compacted.has(this) };
+    } finally {
+      for (const watch of watching) watch.dispose();
+      deadline.clear();
+      this.requestLog.redirect(parkedEndpoint);
+      await resumed?.dispose();
+      const release = async (): Promise<void> => {
+        this.twinEvents = undefined;
+        if (store instanceof PersistenceAppendLogStore) store.divert(undefined);
+        await model.close();
+      };
+      if (this.liveAgentBusy()) this.releaseTwin = release;
+      else await release();
+    }
+  }
+
+  private liveAgentBusy(): boolean {
+    const loop = this.get(IAgentLoopService).snapshot();
+    return loop.state !== 'idle' || loop.queue.length > 0;
   }
 
   private async waitForSessionMetadata(): Promise<void> {
@@ -2382,22 +2604,35 @@ export class AgentTestContext {
   }
 
   async close(_reason = 'Agent runtime test closed'): Promise<void> {
-    if (this.closed) return;
-    this.closed = true;
-    for (const disposable of this.disposables.splice(0)) {
-      disposable.dispose();
+    if (this.closing !== undefined) {
+      await this.closing.catch(() => undefined);
+      return;
     }
-    await this.closeWire();
-    this.root.dispose();
-    await Promise.all([
-      this.agent.instantiation.disposeAsync(),
-      this.session.instantiation.disposeAsync(),
-      this.root.instantiation.disposeAsync(),
-    ]);
-    await drainSessionIndexMirror();
-    await drainQueryStoreDisposals();
-    await drainSessionMetadataWrites();
-    await drainLogCloses();
+    this.closing = this.closeOnce();
+    await this.closing;
+  }
+
+  private async closeOnce(): Promise<void> {
+    try {
+      await this.checkResume();
+    } finally {
+      this.closed = true;
+      for (const disposable of this.disposables.splice(0)) {
+        disposable.dispose();
+      }
+      await this.closeWire();
+      this.root.dispose();
+      await Promise.all([
+        this.agent.instantiation.disposeAsync(),
+        this.session.instantiation.disposeAsync(),
+        this.root.instantiation.disposeAsync(),
+      ]);
+      await drainSessionIndexMirror();
+      await drainQueryStoreDisposals();
+      await drainSessionMetadataWrites();
+      await drainLogCloses();
+      await this.releaseTwin?.();
+    }
   }
 
   async dispose(): Promise<void> {
@@ -2412,6 +2647,7 @@ export class AgentTestContext {
   }
 
   private recordWire(event: WireRecord): WireSnapshotEntry {
+    if (this.twinEvents !== undefined) return this.twinEvents.recordWire(event);
     const entry = this.snapshots.recordWire(event);
     this.emitter.emit(entry.event, entry);
     this.emitter.emit('event', entry);
@@ -2423,6 +2659,7 @@ export class AgentTestContext {
     args: unknown,
     response?: RpcPromise<unknown>,
   ): RecordedEventEntry {
+    if (this.twinEvents !== undefined) return this.twinEvents.recordEmit(method, args, response);
     const entry = this.snapshots.recordEmit(method, args, response);
     this.emitter.emit(method, entry);
     this.emitter.emit('event', entry);
@@ -2705,6 +2942,18 @@ function nextRequestMessages(ctx: AgentTestContext): readonly unknown[] {
   return ctx.project().map(({ attributes: _attributes, ...message }) => message);
 }
 
+const internalAgents = new WeakSet<AgentTestContext>();
+
+const RESUME_CHECK_HELP = [
+  'When an agent closes, the harness resumes another agent from its wire records, sends the same prompt to both and compares the requests they send.',
+  'Declare a known product bug with agent.expectResumeBreak(reason); a test that cannot compare a resumed agent calls agent.skipResumeCheck(reason).',
+].join(' ');
+
+type PendingMainWork = {
+  readonly activeTurnId: number | undefined;
+  readonly queuedPromptIds: readonly string[];
+};
+
 function resumeStateSnapshot(ctx: AgentTestContext): ResumeStateSnapshot {
   const usage = ctx.usage;
   const permission = ctx.get(IAgentPermissionGate);
@@ -2907,7 +3156,13 @@ function configService(readConfig: () => KimiConfig): IConfigService {
         memoryValue: value,
       };
     },
-    getAll: () => effectiveConfig() as never,
+    getAll: () => {
+      const base = effectiveConfig() as Record<string, unknown>;
+      if (memory.size === 0) return base as never;
+      const merged = { ...base };
+      for (const [domain, value] of memory) merged[domain] = value;
+      return merged as never;
+    },
     set: (domain: string, patch: unknown) => {
       const current = valueFor(domain);
       const value =
@@ -3029,10 +3284,10 @@ function asMutableRecord(value: unknown): Record<string, unknown> {
 function configWithProvider(
   config: KimiConfig,
   provider: TestProviderConfig,
-  modelCapabilities: ModelCapability | undefined,
+  modelCapabilities: TestModelCapabilities | undefined,
 ): KimiConfig {
   const providerName = 'test-provider';
-  const maxContextSize = modelCapabilities?.max_context_tokens;
+  const maxContextSize = modelCapabilities?.maxContextSize ?? modelCapabilities?.max_context_tokens;
   return {
     ...config,
     providers: {
@@ -3062,7 +3317,7 @@ function providerConfigForAlias(provider: TestProviderConfig): KimiConfig['provi
   };
 }
 
-function capabilityNames(capabilities: ModelCapability | undefined): string[] {
+function capabilityNames(capabilities: TestModelCapabilities | undefined): string[] {
   if (capabilities === undefined) return [];
   return [
     capabilities.image_in ? 'image_in' : undefined,

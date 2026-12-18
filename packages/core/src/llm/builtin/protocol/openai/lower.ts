@@ -1,7 +1,7 @@
 import type OpenAI from 'openai';
 import { shake } from 'radashi';
 
-import { extractText, type ContentPart, type Message, type ToolDescription } from '@moonshot-ai/core/llm/message';
+import { extractText, readToolLifecycleMeta, type ContentPart, type Message, type ToolDescription } from '@moonshot-ai/core/llm/message';
 import type { LlmModelSpec, LlmSampling, ResponseFormat, ThinkingRequestOptions } from '@moonshot-ai/core/llm/request';
 import { resolveThinkingEffort } from '@moonshot-ai/core/llm/thinking';
 import { SyntaxRequestFormatError } from '@moonshot-ai/core/llm/protocol/errors';
@@ -139,7 +139,7 @@ export function lowerMessage(message: Message, lower: OpenAILowerContext): Nativ
       if (includeHidden || part.hidden !== true) {
         reasoningContent += part.think;
       }
-    } else {
+    } else if (readToolLifecycleMeta(part) === undefined) {
       nonThinkParts.push(part);
     }
   }

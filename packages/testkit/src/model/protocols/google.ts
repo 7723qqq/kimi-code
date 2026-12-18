@@ -1,3 +1,4 @@
+import { googleRequestProblems } from '#/model/acceptance/google';
 import { emissionsOf, type Emission } from '#/model/emission';
 import {
   jsonResponse,
@@ -8,6 +9,7 @@ import {
   type ProtocolCodec,
   type ResolvedUsage,
 } from '#/model/protocols/codec';
+import { pickedFields, promptSegment, type PromptPrefix } from '#/model/prompt-cache';
 import { asArray, asRecord, optionalString, stringOf } from '#/model/protocols/json';
 import type { ErrorSpec, ReplyStep, RequestView, ToolCallSpec, ViewCall, ViewMessage, ViewPart } from '#/model/types';
 import { textOfParts } from '#/model/view';
@@ -16,6 +18,8 @@ export const googleCodec: ProtocolCodec = {
   name: 'google',
   matches: (path) => path.includes(':streamGenerateContent') || path.includes(':generateContent'),
   parseRequest,
+  requestProblems: googleRequestProblems,
+  promptPrefix,
   encodeStream(step, context) {
     const emissions = emissionsOf({ ...step, interleaveCalls: false }, (callIndex, call) => context.callId(callIndex, call));
     const segments = emissions.flatMap((emission, unit) => {
@@ -126,6 +130,39 @@ function statusOf(status: number): string {
   }
 }
 
+function modelOfPath(path: string): string | undefined {
+  return /\/models\/([^/:]+):/.exec(path)?.[1];
+}
+
+function promptPrefix(body: unknown, path: string): PromptPrefix {
+  const record = asRecord(body);
+  const declarations = asArray(record['tools']).flatMap((tool) => {
+    const functions = asRecord(tool)['functionDeclarations'];
+    return functions === undefined ? [tool] : asArray(functions);
+  });
+  return {
+    model: modelOfPath(path),
+    segments: [
+      promptSegment('params', 'params', {
+        model: modelOfPath(path),
+        ...pickedFields(asRecord(record['generationConfig']), ['thinkingConfig', 'responseMimeType', 'responseJsonSchema', 'responseSchema']),
+      }),
+      ...(record['systemInstruction'] === undefined ? [] : [promptSegment('system', 'systemInstruction', record['systemInstruction'])]),
+      ...declarations.map((declaration, index) => promptSegment('tools', `tools[${index}] ${stringOf(asRecord(declaration)['name'])}`, declaration)),
+      ...asArray(record['contents']).flatMap((raw, index) => {
+        const content = asRecord(raw);
+        const label = `contents[${index}] ${stringOf(content['role'])}`;
+        const fromModel = content['role'] === 'model';
+        const segments = [promptSegment('messages', label, { ...content, parts: undefined }, fromModel)];
+        for (const [position, part] of asArray(content['parts']).entries()) {
+          segments.push(promptSegment('messages', `${label} parts[${position}]`, part, fromModel));
+        }
+        return segments;
+      }),
+    ],
+  };
+}
+
 function parseRequest(body: unknown, path: string): RequestView {
   const record = asRecord(body);
   const contents = asArray(record['contents']);
@@ -157,7 +194,13 @@ function parseRequest(body: unknown, path: string): RequestView {
       } else if (part['thought'] === true) {
         reasoning.push(stringOf(part['text']));
       } else {
-        parts.push(viewPartOf(part));
+        const viewPart = viewPartOf(part);
+        const result = contentMessages.at(-1);
+        if (role === 'user' && parts.length === 0 && result?.role === 'tool' && (viewPart.type === 'image' || viewPart.type === 'video')) {
+          contentMessages[contentMessages.length - 1] = { ...result, parts: [...result.parts, viewPart] };
+        } else {
+          parts.push(viewPart);
+        }
       }
     }
     if (role === 'assistant') {
@@ -168,7 +211,7 @@ function parseRequest(body: unknown, path: string): RequestView {
     messages.push(...withOpeningPartsAfterTheirResults(contentMessages));
   }
   return {
-    model: /\/models\/([^/:]+):/.exec(path)?.[1],
+    model: modelOfPath(path),
     stream: path.includes(':streamGenerateContent'),
     system: asArray(asRecord(record['systemInstruction'])['parts'])
       .map((part) => stringOf(asRecord(part)['text']))
