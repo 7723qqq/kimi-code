@@ -266,6 +266,10 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     ],
     [
       "GET",
+      "/api/v1/sessions:import-hint",
+    ],
+    [
+      "GET",
       "/api/v1/sessions:importable",
     ],
     [
