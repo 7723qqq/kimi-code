@@ -116,6 +116,6 @@ describe('NotifyUser progress row', () => {
     await nextTick();
     expect(el.querySelector('.pg-title')).toBeNull();
     expect(el.querySelector('.kw-dot--unread')).toBeNull();
-    expect(el.textContent).toContain('tools.label.notify_user');
+    expect(el.textContent).toContain('Progress update');
   });
 });
