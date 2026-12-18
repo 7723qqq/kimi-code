@@ -341,6 +341,37 @@ export function withConversationRetry(
   return { ...state, turns };
 }
 
+export function supersedeConversationStep(
+  state: ConversationState,
+  turnNumber: number,
+  stepIndex: number,
+  attempt: number,
+): ConversationState {
+  const turnIndex = state.turns.findLastIndex(
+    (candidate) => candidate.turn_number === turnNumber && candidate.status === 'running',
+  );
+  if (turnIndex === -1) return state;
+  const turn = state.turns[turnIndex]!;
+  const step = (state.steps[turn.turn_id] ?? []).findLast((candidate) => candidate.index === stepIndex);
+  if (step === undefined) return state;
+  const prefix = `${step.id}:`;
+  if (!turn.items.some((item) => item.item_id.startsWith(prefix))) return state;
+  const items = turn.items.map((item) =>
+    item.item_id.startsWith(prefix)
+      ? { ...item, item_id: `${step.id}:attempt${attempt}:${item.item_id.slice(prefix.length)}` }
+      : item,
+  );
+  const next: ConversationState = {
+    ...state,
+    turns: [...state.turns],
+    tools: { ...state.tools },
+    superseded: { ...state.superseded, [step.id]: attempt },
+  };
+  next.turns[turnIndex] = { ...turn, items };
+  reindexTools(next);
+  return next;
+}
+
 export function clearConversationRetry(
   state: ConversationState,
   turnNumber: number,

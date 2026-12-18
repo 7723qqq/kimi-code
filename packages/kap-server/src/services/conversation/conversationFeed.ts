@@ -55,6 +55,7 @@ import {
   createConversationState,
   findToolCall,
   settleOrphanTurns,
+  supersedeConversationStep,
   withConversationRetry,
   type ConversationFork,
   type ConversationState,
@@ -445,7 +446,13 @@ export class ConversationFeed implements IDisposable {
     const target = this.liveTarget(turnId);
     if (target?.stepIndex === step) {
       const stepId = target.stepId;
+      const hadLive = [...this.live.values()].some((entry) => entry.stepId === stepId);
       this.dropLive((entry) => entry.stepId === stepId);
+      if (!hadLive) {
+        const attempt = event.reason === 'recovery' ? 1 : event.failedAttempt;
+        const superseded = supersedeConversationStep(this.state, turnId, step, attempt);
+        if (superseded !== this.state) this.commit(superseded);
+      }
     }
     if (event.reason === 'recovery') return;
     const fields = retryErrorFields(event.error);
