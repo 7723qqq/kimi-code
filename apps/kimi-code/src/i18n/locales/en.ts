@@ -1970,6 +1970,16 @@ export default {
             description:
               'Inject distilled git history into the system prompt and file tool results: recent commits, co-change partners, and per-directory memory for the workspace.',
           },
+          goal_subagent_verifier: {
+            title: 'Independent goal verifier',
+            description:
+              'Verify goal completion through a dedicated goal-verifier subagent instead of the active agent.',
+          },
+          openai_responses_beta: {
+            title: 'OpenAI Responses beta',
+            description:
+              'Use the OpenAI Responses beta endpoint when the selected provider and model support it.',
+          },
           lsp: {
             title: 'LSP tool',
             description:
@@ -2019,11 +2029,6 @@ export default {
             title: 'WaitFor tool',
             description:
               'Give the model the WaitFor tool so it can wait for background tasks inside the current turn instead of ending the turn and being re-invoked.',
-          },
-          worktree: {
-            title: 'Git worktrees',
-            description:
-              'Start sessions in new git worktrees with kimi -w, and list, enter and remove them from the /worktree panel.',
           },
         },
       },

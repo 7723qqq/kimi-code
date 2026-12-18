@@ -507,9 +507,9 @@ describe('SettingsSelectorComponent experimental entries', () => {
     });
     picker.focused = true;
 
-    for (let i = 0; i < 15; i++) {
+    for (let i = 0; i < 16; i++) {
       picker.handleInput('\r');
-      if (i < 14) picker.handleInput('\u001B[B');
+      if (i < 15) picker.handleInput('\u001B[B');
     }
     expect(selected).toEqual([
       'model',
@@ -517,6 +517,7 @@ describe('SettingsSelectorComponent experimental entries', () => {
       'theme',
       'tuiMode',
       'mermaid',
+      'toolResults',
       'language',
       'editor',
       'followUpBehavior',
@@ -552,7 +553,7 @@ describe('SettingsSelectorComponent experimental entries', () => {
 
     expect(picker.render(120).map(strip).join('\n')).not.toContain('Prompt optimizer');
 
-    for (let i = 0; i < 13; i++) picker.handleInput('\u001B[B');
+    for (let i = 0; i < 14; i++) picker.handleInput('\u001B[B');
     picker.handleInput('\r');
     expect(selected).toEqual(['github_token']);
   });

@@ -62,7 +62,7 @@ describe('transcript display selectors', () => {
     };
 
     const regular = settingsText(false);
-    expect(regular).toContain('Usage');
+    expect(regular).toContain('Mermaid diagrams');
     expect(regular).not.toContain('Tool call density');
     expect(regular).not.toContain('Thinking folding');
     expect(regular).not.toContain('Copy on select');

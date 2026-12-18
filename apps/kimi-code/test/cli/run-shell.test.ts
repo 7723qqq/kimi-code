@@ -78,6 +78,7 @@ const mocks = (() => {
     initializeTelemetry: jest.fn(),
     setCrashPhase: jest.fn(),
     shutdownTelemetry: jest.fn(),
+  flushTelemetry: jest.fn(async () => {}),
     telemetryTrack: jest.fn(),
     setTelemetryContext: jest.fn(),
     lifecycleTrack,
@@ -154,6 +155,7 @@ jest.mock('@moonshot-ai/kimi-telemetry', () => ({
   initializeTelemetry: mocks.initializeTelemetry,
   setCrashPhase: mocks.setCrashPhase,
   shutdownTelemetry: mocks.shutdownTelemetry,
+  flushTelemetry: mocks.flushTelemetry,
   track: mocks.telemetryTrack,
   setTelemetryContext: mocks.setTelemetryContext,
   withTelemetryContext: mocks.withTelemetryContext,
@@ -399,7 +401,7 @@ describe('runShell', () => {
       },
       version: '1.2.3-test',
       workDir: process.cwd(),
-      resolvedTuiMode: 'regular',
+      resolvedTuiMode: 'fullscreen',
       telemetryDisabled: false,
     });
     expect(mocks.tuiStart).toHaveBeenCalledTimes(1);

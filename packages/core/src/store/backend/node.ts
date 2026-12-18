@@ -35,7 +35,12 @@ export class FileStorageService implements Storage {
     for (let attempt = 0; ; attempt += 1) {
       let bytes: Uint8Array;
       try {
-        bytes = await Bun.file(filePath).bytes();
+        const fh = await open(filePath, 'r');
+        try {
+          bytes = await fh.readFile();
+        } finally {
+          await fh.close();
+        }
       } catch (error) {
         if (isEnoent(error)) return undefined;
         throw this.mapError(error, { path: filePath, op: 'read' });

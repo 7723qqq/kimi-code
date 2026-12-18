@@ -34,6 +34,7 @@ jest.mock('@moonshot-ai/kimi-telemetry', () => ({
   setTelemetryContext: jest.fn(),
   track: jest.fn(),
   withTelemetryContext: jest.fn(),
+  flushTelemetry: jest.fn(async () => {}),
 }));
 
 const realOAuth = requireReal('@moonshot-ai/kimi-code-oauth');

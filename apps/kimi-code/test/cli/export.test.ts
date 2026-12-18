@@ -7,11 +7,12 @@
 
 import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import type { createKimiDeviceId as createKimiDeviceIdFn } from '@moonshot-ai/kimi-code-oauth';
+import * as realOAuth from '@moonshot-ai/kimi-code-oauth';
+import * as realSdk from '@moonshot-ai/kimi-code-sdk';
+import * as realSdkLite from '@moonshot-ai/kimi-code-sdk/lite';
 import type {
   ExportSessionInput,
   ExportSessionManifest,
@@ -28,9 +29,7 @@ import { setEnv, restoreEnvs } from '../helpers/stubs';
 
 let tmp: string;
 
-const requireReal = createRequire(import.meta.url);
-
-type CreateKimiDeviceId = typeof createKimiDeviceIdFn;
+type CreateKimiDeviceId = typeof realOAuth.createKimiDeviceId;
 
 const mocks = (() => ({
   kimiHarnessConstructor: jest.fn(),
@@ -47,6 +46,7 @@ const mocks = (() => ({
   createKimiDeviceId: jest.fn<CreateKimiDeviceId>(() => 'device-1'),
   initializeTelemetry: jest.fn(),
   shutdownTelemetry: jest.fn(),
+  flushTelemetry: jest.fn(async () => {}),
   telemetryTrack: jest.fn(),
   setTelemetryContext: jest.fn(),
   withTelemetryContext: jest.fn(),
@@ -73,7 +73,7 @@ jest.mock('@moonshot-ai/kimi-code-sdk', () => {
     };
   };
   return {
-    ...requireReal('@moonshot-ai/kimi-code-sdk'),
+    ...realSdk,
     createKimiHarness: (...args: unknown[]) => {
       mocks.kimiHarnessConstructor(...args);
       return createFakeHarness(args[0] as { readonly homeDir?: string } | undefined);
@@ -82,12 +82,12 @@ jest.mock('@moonshot-ai/kimi-code-sdk', () => {
 });
 
 jest.mock('@moonshot-ai/kimi-code-sdk/lite', () => ({
-  ...requireReal('@moonshot-ai/kimi-code-sdk/lite'),
+  ...realSdkLite,
   resolveKimiHome: mocks.resolveKimiHome,
 }));
 
 jest.mock('@moonshot-ai/kimi-code-oauth', () => ({
-  ...requireReal('@moonshot-ai/kimi-code-oauth'),
+  ...realOAuth,
   createKimiDeviceId: mocks.createKimiDeviceId,
   KIMI_CODE_PROVIDER_NAME: 'kimi-code',
 }));
@@ -95,6 +95,7 @@ jest.mock('@moonshot-ai/kimi-code-oauth', () => ({
 jest.mock('@moonshot-ai/kimi-telemetry', () => ({
   initializeTelemetry: mocks.initializeTelemetry,
   shutdownTelemetry: mocks.shutdownTelemetry,
+  flushTelemetry: mocks.flushTelemetry,
   track: mocks.telemetryTrack,
   setTelemetryContext: mocks.setTelemetryContext,
   withTelemetryContext: mocks.withTelemetryContext,
@@ -457,6 +458,7 @@ describe('kimi export', () => {
           track: mocks.telemetryTrack,
           setContext: mocks.setTelemetryContext,
           withContext: mocks.withTelemetryContext,
+          flush: expect.any(Function),
         },
       }),
     );

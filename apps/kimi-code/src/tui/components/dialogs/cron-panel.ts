@@ -13,6 +13,7 @@ import { t } from '#/i18n';
 import { SELECT_POINTER } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
 import { centeredWindow } from '#/tui/utils/paging';
+import { printableChar } from '#/tui/utils/printable-key';
 
 export interface CronTaskView {
   readonly id: string;
@@ -93,8 +94,9 @@ export class CronPanelComponent extends Container implements Focusable {
       this.opts.onClose();
       return;
     }
+    const printable = printableChar(data);
     if (this.confirmDeleteId !== undefined) {
-      if (data === 'y' || data === 'Y') {
+      if (printable === 'y' || printable === 'Y') {
         void this.deleteTask(this.confirmDeleteId);
       } else {
         this.confirmDeleteId = undefined;
@@ -126,16 +128,16 @@ export class CronPanelComponent extends Container implements Focusable {
       this.invalidate();
       return;
     }
-    if (data === 'n' || data === 'N') {
+    if (printable === 'n' || printable === 'N') {
       this.startForm();
       return;
     }
-    if ((data === 'x' || data === 'X') && selected !== undefined) {
+    if ((printable === 'x' || printable === 'X') && selected !== undefined) {
       this.confirmDeleteId = selected.id;
       this.invalidate();
       return;
     }
-    if (data === 'r' || data === 'R') {
+    if (printable === 'r' || printable === 'R') {
       void this.refresh();
     }
   }

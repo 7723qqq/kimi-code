@@ -1906,6 +1906,14 @@ export default {
             description:
               '把提炼后的 git 历史注入系统提示与文件工具结果：工作区最近的提交、共同改动的文件，以及按目录组织的历史记忆。',
           },
+          goal_subagent_verifier: {
+            title: '独立目标验证器',
+            description: '通过专门的 goal-verifier 子代理验证目标完成情况，而不是使用当前代理。',
+          },
+          openai_responses_beta: {
+            title: 'OpenAI Responses beta',
+            description: '当所选提供商和模型支持时使用 OpenAI Responses beta 端点。',
+          },
           lsp: {
             title: 'LSP 工具',
             description:
@@ -1952,11 +1960,6 @@ export default {
             title: 'WaitFor 工具',
             description:
               '向模型提供 WaitFor 工具，使其能在当前轮内等待后台任务，而不必结束本轮后被重新调用。',
-          },
-          worktree: {
-            title: 'Git worktree 工作树',
-            description:
-              '使用 kimi -w 在新的 git worktree 中启动会话，并在 /worktree 面板中列出、进入和移除工作树。',
           },
         },
       },

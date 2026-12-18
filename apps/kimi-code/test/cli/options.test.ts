@@ -650,6 +650,7 @@ describe('CLI options parsing', () => {
         'doctor',
         'vis',
         'install-desktop',
+        'spec-install-check',
         'app',
         'migrate',
         'import-sessions',

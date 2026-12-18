@@ -414,7 +414,8 @@ export class TranscriptRendererController {
 
     const children = this.host.state.transcriptContainer.children;
 
-    const turns = groupTurns(this.host.state.transcriptEntries);
+    const backgroundTurnIds = this.host.streamingUI.backgroundNotificationTurnIds;
+    const turns = groupTurns(this.host.state.transcriptEntries, backgroundTurnIds);
 
     const toRemove = turnsToTrim(turns, TRANSCRIPT_MAX_TURNS, TRANSCRIPT_HYSTERESIS);
     if (toRemove.size === 0) return false;
@@ -436,14 +437,15 @@ export class TranscriptRendererController {
     const retainedTurnIds = new Set<string>();
     const trimmedTurnIds = new Set<string>();
     for (const turn of turns) {
-      if (turn.turnId === undefined) continue;
-      if (turn.entries.some((entry) => toRemove.has(entry))) {
-        trimmedTurnIds.add(turn.turnId);
-      } else {
-        retainedTurnIds.add(turn.turnId);
+      const target = turn.entries.some((entry) => toRemove.has(entry))
+        ? trimmedTurnIds
+        : retainedTurnIds;
+      for (const entry of turn.entries) {
+        if (entry.turnId !== undefined) target.add(entry.turnId);
       }
     }
     for (const turnId of retainedTurnIds) trimmedTurnIds.delete(turnId);
+    for (const turnId of trimmedTurnIds) backgroundTurnIds.delete(turnId);
 
     const firstRetainedIndex = children.findIndex((child) => {
       const entry = getTranscriptComponentEntry(child);
@@ -469,6 +471,9 @@ export class TranscriptRendererController {
       this.host.state.transcriptContainer.removeChild(child);
       if (hasDispose(child)) child.dispose();
     }
+    this.host.streamingUI.timeline.forget(
+      removed.flatMap((child) => (child instanceof ToolCallComponent ? [child.toolCallView.id] : [])),
+    );
 
     this.host.state.transcriptEntries = this.host.state.transcriptEntries.filter(
       (e) => !toRemove.has(e),

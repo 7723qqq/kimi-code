@@ -52,6 +52,7 @@ function makeHost(options: { tasks?: readonly CronTaskSnapshot[]; withSession?: 
         additionalDirs: [],
       },
       ui: { mode: 'regular' as const },
+      terminal: { rows: 24 },
     },
     session: options.withSession === false ? undefined : session,
     track: mock(),

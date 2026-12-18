@@ -38,7 +38,9 @@ export interface WorkspaceSelectorOptions {
   readonly onCancel: () => void;
 }
 
-const DISABLED_WORKSPACE_WARNING = t('tui.commands.workspace.disabledWarning');
+function disabledWorkspaceWarning(): string {
+  return t('tui.commands.workspace.disabledWarning');
+}
 
 function buildWorkspaceChoices(workspaces: readonly ManagedWorkspace[]): readonly WorkspaceChoice[] {
   return workspaces.map((ws) => {
@@ -173,8 +175,8 @@ export class WorkspaceSelectorComponent implements Component, Focusable {
 
   private confirmChoice(choice: WorkspaceChoice): boolean {
     if (!choice.workspace.switchable) {
-      const changed = this.warning !== DISABLED_WORKSPACE_WARNING;
-      this.warning = DISABLED_WORKSPACE_WARNING;
+      const changed = this.warning !== disabledWorkspaceWarning();
+      this.warning = disabledWorkspaceWarning();
       return changed;
     }
     const changed = this.warning !== undefined;

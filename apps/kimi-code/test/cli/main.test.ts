@@ -30,6 +30,7 @@ const mocks = (() => {
     setTelemetryContext: mock(),
     withTelemetryContext: mock(),
     shutdownTelemetry: mock(),
+  flushTelemetry: mock(async () => {}),
     createCliTelemetryBootstrap: mock(() => ({
       homeDir: '/tmp/kimi-home',
       deviceId: 'device-id',
@@ -64,6 +65,9 @@ void mock.module('@moonshot-ai/kimi-telemetry', () => ({
   setTelemetryContext: mocks.setTelemetryContext,
   withTelemetryContext: mocks.withTelemetryContext,
   shutdownTelemetry: mocks.shutdownTelemetry,
+  flushTelemetry: mocks.flushTelemetry,
+  isTelemetryDisabledByEnv: mock(() => false),
+  shouldEnableTelemetry: mock((input: { enabled?: boolean }) => input.enabled !== false),
 }));
 
 void mock.module('@moonshot-ai/kimi-code-sdk', () => {
@@ -534,6 +538,7 @@ describe('main entry command handling', () => {
           track: mocks.track,
           withContext: mocks.withTelemetryContext,
           setContext: mocks.setTelemetryContext,
+          flush: expect.any(Function),
         },
       }),
     );

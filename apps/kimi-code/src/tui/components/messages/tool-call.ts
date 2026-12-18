@@ -628,6 +628,7 @@ export function extractKeyArgumentDetail(
     session_query: ['operation'],
     Skill: ['skill'],
     TowerExec: ['code'],
+    TowerSpawn: ['name', 'prompt'],
   };
 
   // Glob: concatenate multiple args into a single summary so the header

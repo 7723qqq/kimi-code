@@ -17,10 +17,18 @@ import {
 import { formatErrorMessage } from '../utils/event-payload';
 import type { SlashCommandHost } from './dispatch';
 
-const NOT_LOGGED_IN_MESSAGE = t('tui.commands.workspace.notLoggedIn');
-const NO_BUSINESS_WORKSPACES_MESSAGE = t('tui.commands.workspace.noBusinessWorkspaces');
-const ACTIVE_PROMPT_DEFER_MESSAGE = t('tui.commands.workspace.activePrompt');
-const STREAMING_DEFER_MESSAGE = t('tui.commands.workspace.streaming');
+function notLoggedInMessage(): string {
+  return t('tui.commands.workspace.notLoggedIn');
+}
+function noBusinessWorkspacesMessage(): string {
+  return t('tui.commands.workspace.noBusinessWorkspaces');
+}
+function activePromptDeferMessage(): string {
+  return t('tui.commands.workspace.activePrompt');
+}
+function streamingDeferMessage(): string {
+  return t('tui.commands.workspace.streaming');
+}
 
 function isSessionBusy(host: SlashCommandHost): boolean {
   const appState = (host.state as SlashCommandHost['state'] | undefined)?.appState;
@@ -77,16 +85,16 @@ export async function handleWorkspaceCommand(host: SlashCommandHost): Promise<vo
     (provider) => provider.providerName === DEFAULT_OAUTH_PROVIDER_NAME && provider.hasToken,
   );
   if (!hasToken) {
-    host.showError(NOT_LOGGED_IN_MESSAGE);
+    host.showError(notLoggedInMessage());
     return;
   }
 
   if (isSessionBusy(host)) {
-    host.showError(STREAMING_DEFER_MESSAGE);
+    host.showError(streamingDeferMessage());
     return;
   }
   if (hasBlockingPrompt(host)) {
-    host.showStatus(ACTIVE_PROMPT_DEFER_MESSAGE, 'warning');
+    host.showStatus(activePromptDeferMessage(), 'warning');
     return;
   }
 
@@ -109,23 +117,23 @@ export async function handleWorkspaceCommand(host: SlashCommandHost): Promise<vo
   if (!hasBusinessWorkspace) {
     host.authFlow.clearManagedWorkspace?.();
     host.setAppState({ managedWorkspace: { hasBusinessWorkspace: false } });
-    host.showStatus(NO_BUSINESS_WORKSPACES_MESSAGE);
+    host.showStatus(noBusinessWorkspacesMessage());
     return;
   }
 
   if (isSessionBusy(host)) {
-    host.showError(STREAMING_DEFER_MESSAGE);
+    host.showError(streamingDeferMessage());
     return;
   }
   if (hasBlockingPrompt(host)) {
-    host.showStatus(ACTIVE_PROMPT_DEFER_MESSAGE, 'warning');
+    host.showStatus(activePromptDeferMessage(), 'warning');
     return;
   }
 
   const chosen = await promptWorkspaceSelection(host, listResult.workspaces);
   if (chosen === null) return;
   if (isSessionBusy(host)) {
-    host.showError(STREAMING_DEFER_MESSAGE);
+    host.showError(streamingDeferMessage());
     return;
   }
 
