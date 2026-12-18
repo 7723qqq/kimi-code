@@ -1818,6 +1818,44 @@ describe('normalizeLegacyTurnSteerRecords turn clock', () => {
     ]);
     expect(normalized.filter((record) => record.type === 'turn.ended').map((record) => record['turnId'])).toEqual([0, 1, 2, 3]);
   });
+
+  it('reuses a retracted turn once across steers and clamps the following prompt', () => {
+    const normalized = normalizeLegacyTurnSteerRecords([
+      { type: 'turn.cancel', agentId: 'main', turnId: 0, target: 'queued' },
+      prompt('reused zero', 0),
+      steer('steer one', 0),
+      steer('steer two', 0),
+      ended(0),
+      prompt('clamped next', 1),
+      ended(1),
+      { type: 'turn.cancel', agentId: 'main', turnId: 4, target: 'queued' },
+      prompt('reused four', 4),
+      ended(4),
+      prompt('tail', 5),
+      ended(5),
+    ]);
+    expect(promptIds(normalized)).toEqual([
+      ['reused zero', 0],
+      ['steer one', 1],
+      ['steer two', 2],
+      ['clamped next', 3],
+      ['reused four', 4],
+      ['tail', 5],
+    ]);
+  });
+
+  it('clamps orphan steers without advancing the clock twice', () => {
+    const normalized = normalizeLegacyTurnSteerRecords([
+      steer('orphan', 5),
+      ended(5),
+      prompt('next', 6),
+      ended(6),
+    ]);
+    expect(promptIds(normalized)).toEqual([
+      ['orphan', 5],
+      ['next', 6],
+    ]);
+  });
 });
 
 describe('WireService append notifications', () => {

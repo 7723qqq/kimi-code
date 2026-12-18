@@ -10,7 +10,7 @@ import {
 } from '@moonshot-ai/app-core/lib';
 import { useKimiI18n } from '@moonshot-ai/app-i18n';
 
-import { cliSessionImportStore } from '../stores/cliSessionImport';
+import { getKimiWebApi } from '../client/deps';
 import { uiPreferencesStore } from '../stores/uiPreferences';
 import { useConfirmDialog } from './useConfirmDialog';
 
@@ -42,11 +42,10 @@ export function useCliSessionImportNotice(options: CliSessionImportNoticeOptions
       if (!enabled || !synced || isDismissed || showing.value) return;
       if (!attempted) {
         attempted = true;
-        void cliSessionImportStore()
-          .hasCandidates()
-          .then((found) => {
-            pending.value = found;
-            return found;
+        void getKimiWebApi()
+          .getSessionImportHint('desktop')
+          .then((hint) => {
+            if (hint.clientKinds.includes('cli')) pending.value = true;
           })
           .catch(() => {});
         return;

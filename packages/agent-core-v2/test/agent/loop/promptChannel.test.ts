@@ -27,6 +27,18 @@ function createHarness(options: { readonly busy: boolean }): {
       submitted.push(entry);
       return { id: 'prompt-1' };
     },
+    promptSnapshot: (id: string) => ({
+      id,
+      userMessageId: id,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      state: 'pending',
+      message: { role: 'user', content: [], origin: { kind: 'user' } },
+    }),
+    waitPrompt: async () => ({
+      id: 7,
+      ready: Promise.resolve(),
+      started: Promise.resolve(),
+    }),
     promptHandle: () => ({
       launched: Promise.resolve({
         id: 7,

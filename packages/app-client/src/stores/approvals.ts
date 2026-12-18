@@ -5,6 +5,7 @@ import type { AppApprovalRequest, AppQuestionRequest, ApprovalDecision, Approval
 import { isDaemonApiError } from '@moonshot-ai/app-core/api';
 import { applyRecordDiff } from '@moonshot-ai/app-core/client';
 import { getKimiWebApi } from '../client/deps';
+import type { OperationFailureReporter } from '../contracts';
 import { clientPinia } from './pinia';
 import { sessionsStore } from './sessions';
 
@@ -15,11 +16,7 @@ function isAlreadyResolvedError(err: unknown): boolean {
 }
 
 export interface ApprovalsHooks {
-  pushOperationFailure: (
-    operation: string,
-    err: unknown,
-    opts?: { title?: string; message?: string; sessionId?: string },
-  ) => void;
+  pushOperationFailure: OperationFailureReporter;
 }
 
 let approvalsHooks: ApprovalsHooks | null = null;

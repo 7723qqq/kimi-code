@@ -2,6 +2,7 @@ import { ref } from 'vue';
 import { defineStore } from 'pinia';
 import type { KimiEventConnection, SessionTask, TaskCommandResult } from '@moonshot-ai/app-core/api';
 import { shallowEqualRecord } from '@moonshot-ai/app-core/api';
+import type { OperationFailureReporter } from '../contracts';
 import { clientPinia } from './pinia';
 import { getEventConn } from './connection';
 import { sessionsStore } from './sessions';
@@ -11,11 +12,7 @@ const TASK_NOT_FOUND_CODE = 40406;
 const NO_TASKS: readonly SessionTask[] = Object.freeze([]);
 
 export interface TasksHooks {
-  pushOperationFailure: (
-    operation: string,
-    err: unknown,
-    opts?: { title?: string; message?: string; sessionId?: string },
-  ) => void;
+  pushOperationFailure: OperationFailureReporter;
 }
 
 let tasksHooks: TasksHooks | null = null;

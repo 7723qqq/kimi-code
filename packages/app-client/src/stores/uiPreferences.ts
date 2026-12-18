@@ -10,10 +10,11 @@ import {
   type UiPreferencesMode,
 } from '@moonshot-ai/app-core/lib';
 import { getKimiWebApi } from '../client/deps';
+import type { OperationFailureReporter } from '../contracts';
 import { clientPinia } from './pinia';
 
 export interface UiPreferencesHooks {
-  pushOperationFailure: (operation: string, err: unknown) => void;
+  pushOperationFailure: OperationFailureReporter;
 }
 
 let uiPreferencesHooks: UiPreferencesHooks | null = null;

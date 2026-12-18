@@ -1655,6 +1655,7 @@ class LoopActor implements Loop {
     this.report('step.starting', turn, reports, true);
     if (run.blocked !== undefined) {
       step.outcome = { type: 'blocked', at: 'step.starting', cause: run.blocked };
+      if (run.turnOutcome !== undefined) turn.terminalOutcome = run.turnOutcome;
       turn.outcome = step.outcome;
     } else if (turn.promptOnly === true) {
       step.outcome = { type: 'done', cause: { by: 'loop', reason: 'prompt_only' } };
@@ -2278,6 +2279,7 @@ class LoopActor implements Loop {
   private completeStepEnding(turn: LiveTurn, step: StepState, run: StepEndingRun): void {
     if (!this.isCurrentStep(turn, step, 'ending')) return;
     step.outcome = run.outcome;
+    if (run.turnOutcome !== undefined) turn.terminalOutcome = run.turnOutcome;
     if (run.outcome.type !== 'continue') turn.outcome = run.outcome;
     for (const { point, failure } of run.failures) {
       this.report(point, turn, hookFailureReports(point, [failure]), true);
@@ -2361,10 +2363,15 @@ class LoopActor implements Loop {
       this.tools.delete(key);
       this.notifyTool(slot);
     }
-    const outcome = convergeTurnOutcome(turn.outcome ?? { type: 'aborted' as const }, turn.filtered === true);
+    const outcome = convergeTurnOutcome(turn.outcome ?? { type: 'aborted' as const }, {
+      filtered: turn.filtered === true,
+      ...(turn.terminalOutcome === undefined ? {} : { terminal: turn.terminalOutcome }),
+    });
     turn.outcome = outcome;
     turn.phase = 'finished';
-    if (outcome.type === 'aborted') this.appendPendingReminders(turn);
+    if (outcome.type === 'aborted' && !(turn.cancelledBeforeStart === true && !turn.announced)) {
+      this.appendPendingReminders(turn);
+    }
     if (turn.cancelledBeforeStart !== true) {
       const continuation = this.resolveContinuation(this.held);
       this.record(

@@ -61,6 +61,7 @@ const ROUTES = {
   archiveSessions: 'custom',
   restoreSessions: 'custom',
   listImportableSessions: 'local',
+  getSessionImportHint: 'local',
   importSessions: 'local',
   createFeedback: 'custom',
   updateFeedback: 'custom',

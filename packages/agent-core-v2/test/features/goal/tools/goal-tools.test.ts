@@ -6,7 +6,7 @@ import {
   type JudgeVerdict,
 } from '#/agent/goal/judge/goalJudgeService';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { TurnStarted } from '#/agent/loop/turnEvents';
+import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import {
   IAgentToolExecutorService,
@@ -32,6 +32,30 @@ import {
 import { stubAgentSwarm } from '../stubs';
 
 const signal = new AbortController().signal;
+
+function publishCoreTurnStarted(eventBus: IEventBus, turnId: number): void {
+  eventBus.publish(
+    new CoreLoopEvent({
+      agentId: 'main',
+      event: {
+        type: 'turn.started',
+        turnId,
+        trigger: 'normal',
+        message: {
+          role: 'user',
+          content: [{ type: 'text', text: 'goal tool turn' }],
+          attributes: { origin: USER_PROMPT_ORIGIN },
+        },
+      },
+    }),
+  );
+  eventBus.publish(
+    new CoreLoopEvent({
+      agentId: 'main',
+      event: { type: 'step.started', turnId, step: 1, stepId: `step-${String(turnId)}` },
+    }),
+  );
+}
 
 describe('goal tools', () => {
   let ctx: TestAgentContext;
@@ -73,7 +97,7 @@ describe('goal tools', () => {
 
   it('CreateGoal does not apply a delayed execution to a replacement goal', async () => {
     await goals.createGoal({ objective: 'old task' });
-    eventBus.publish(new TurnStarted({ agentId: 'main', turnId: 6, origin: USER_PROMPT_ORIGIN }));
+    publishCoreTurnStarted(eventBus, 6);
     const tool = ctx.get(IAgentToolRegistryService).resolve('CreateGoal');
     if (tool === undefined) throw new Error('CreateGoal should be registered');
     const execution = await tool.resolveExecution({ objective: 'stale task', replace: true });
@@ -94,7 +118,7 @@ describe('goal tools', () => {
   });
 
   it('CreateGoal does not apply a no-goal execution to an externally created goal', async () => {
-    eventBus.publish(new TurnStarted({ agentId: 'main', turnId: 7, origin: USER_PROMPT_ORIGIN }));
+    publishCoreTurnStarted(eventBus, 7);
     const tool = ctx.get(IAgentToolRegistryService).resolve('CreateGoal');
     if (tool === undefined) throw new Error('CreateGoal should be registered');
     const execution = await tool.resolveExecution({ objective: 'stale task', replace: true });
@@ -192,7 +216,7 @@ describe('goal tools', () => {
 
   it('SetGoalBudget ignores a stale call from a replaced goal turn', async () => {
     await goals.createGoal({ objective: 'old task' });
-    eventBus.publish(new TurnStarted({ agentId: 'main', turnId: 1, origin: USER_PROMPT_ORIGIN }));
+    publishCoreTurnStarted(eventBus, 1);
     const replacement = await goals.createGoal({ objective: 'new task', replace: true });
 
     const results = await executeGoalCalls(
@@ -210,7 +234,7 @@ describe('goal tools', () => {
   });
 
   it('SetGoalBudget applies a delayed execution to a goal created earlier in the same batch', async () => {
-    eventBus.publish(new TurnStarted({ agentId: 'main', turnId: 2, origin: USER_PROMPT_ORIGIN }));
+    publishCoreTurnStarted(eventBus, 2);
 
     const results = await executeGoalCalls(
       [
@@ -231,7 +255,7 @@ describe('goal tools', () => {
 
   it('SetGoalBudget applies a same-batch budget to the replacement goal', async () => {
     await goals.createGoal({ objective: 'old task' });
-    eventBus.publish(new TurnStarted({ agentId: 'main', turnId: 3, origin: USER_PROMPT_ORIGIN }));
+    publishCoreTurnStarted(eventBus, 3);
 
     const results = await executeGoalCalls(
       [
@@ -449,7 +473,7 @@ describe('goal tools', () => {
     async (updateStatus, expectedCurrentStatus, expectedOutput, verdict) => {
       judgeVerdict = verdict;
       await goals.createGoal({ objective: 'old task' });
-      eventBus.publish(new TurnStarted({ agentId: 'main', turnId: 4, origin: USER_PROMPT_ORIGIN }));
+      publishCoreTurnStarted(eventBus, 4);
 
       const results = await executeGoalCalls(
         [
@@ -478,7 +502,7 @@ describe('goal tools', () => {
     'UpdateGoal applies %s when the goal was created earlier in the same batch',
     async (updateStatus, expectedCurrentStatus, expectedOutput, verdict) => {
       judgeVerdict = verdict;
-      eventBus.publish(new TurnStarted({ agentId: 'main', turnId: 5, origin: USER_PROMPT_ORIGIN }));
+      publishCoreTurnStarted(eventBus, 5);
 
       const results = await executeGoalCalls(
         [
@@ -514,7 +538,7 @@ describe('goal tools', () => {
 
   async function countGoalTurn(turnId: number): Promise<void> {
     const abortController = new AbortController();
-    eventBus.publish(new TurnStarted({ agentId: 'main', turnId, origin: USER_PROMPT_ORIGIN }));
+    publishCoreTurnStarted(eventBus, turnId);
     await loopService.hooks.onWillBeginStep.run({
       turnId,
       step: 1,

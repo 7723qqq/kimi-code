@@ -17,6 +17,7 @@ import { submitWithNetworkRetry } from './submitRetry';
 import type { ChatGateVerdict } from '../lib/chatGate';
 import { consumeSessionIntent, track, type SessionCreatedSource } from '../contracts';
 import { useNewSessionEnvironment } from '../composables/useNewSessionEnvironment';
+import { useWarningActions } from '../composables/useWarningActions';
 import { modeStore } from '../stores/mode';
 import { modelsStore } from '../stores/models';
 import { modelSwitchConfirmStore } from '../stores/modelSwitchConfirm';
@@ -92,8 +93,9 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     upsertSessionSorted,
     watchDraftEntry,
   } = deps;
+  const { pushOperationFailure } = useWarningActions();
   const pushSendFailure = createSendFailureNotifier({
-    pushOperationFailure: warningsStore().pushOperationFailure,
+    pushOperationFailure,
     mapSendAuthFailure,
   });
   const pendingSubmitBySession = new Map<string, { promise: Promise<void>; resolve: () => void }>();
@@ -253,7 +255,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
       applyWorktreeSession(await getKimiWebApi().sessionWorktreeAction(sid, action, input));
       return true;
     } catch (err) {
-      warningsStore().pushOperationFailure('sessionWorktree', err, { sessionId: sid });
+      pushOperationFailure('sessionWorktree', err, { sessionId: sid });
       return false;
     }
   }
@@ -412,7 +414,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
       const outcome = await submitPromptInternal(sid, prompt, { throughWorktreeHold: true });
       return { sessionId: sid, promptRejected: outcome === 'rejected' };
     } catch (err) {
-      warningsStore().pushOperationFailure('startSessionAndSendPrompt', err);
+      pushOperationFailure('startSessionAndSendPrompt', err);
       return { sessionId: createdId, promptRejected: false };
     } finally {
       promptStore().endStartingFirstPrompt(workspaceId);
@@ -437,7 +439,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
       const activated = await modelProvider.activateSkill(skillName, args, attachments, sid, { snapshot: savedSnapshot, skillPath });
       return { sessionId: sid, activated };
     } catch (err) {
-      warningsStore().pushOperationFailure('startSessionAndActivateSkill', err);
+      pushOperationFailure('startSessionAndActivateSkill', err);
       return { sessionId: createdId, activated: false };
     } finally {
       promptStore().endStartingFirstPrompt(workspaceId);
@@ -461,7 +463,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
       }
       return { sessionId: sid, target: result.target, sent: result.sent };
     } catch (err) {
-      warningsStore().pushOperationFailure('startSessionAndOpenSideChat', err);
+      pushOperationFailure('startSessionAndOpenSideChat', err);
       return createdId ? { sessionId: createdId, target: null, sent: false } : null;
     } finally {
       promptStore().endStartingFirstPrompt(workspaceId);
@@ -910,7 +912,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
       return { fileId: result.id, name: result.name, mediaType: result.mediaType };
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return null;
-      warningsStore().pushOperationFailure('uploadImage', err);
+      pushOperationFailure('uploadImage', err);
       return null;
     }
   }
@@ -979,7 +981,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
           const retries = (item.compactRetries ?? 0) + 1;
           if (retries >= MAX_QUEUE_FLUSH_FAILURES) {
             modelSwitchConfirmStore().noteCompactionSettled(sid, 'request-failed');
-            warningsStore().pushOperationFailure('compact', err, { sessionId: sid });
+            pushOperationFailure('compact', err, { sessionId: sid });
             flushQueueHead(sid);
             return;
           }
@@ -1027,7 +1029,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
         return true;
       } catch (err) {
         if (!isDaemonApiError(err) || err.code !== PROMPT_NOT_FOUND_CODE) {
-          warningsStore().pushOperationFailure('abortCurrentPrompt', err, { sessionId: sid });
+          pushOperationFailure('abortCurrentPrompt', err, { sessionId: sid });
         }
         return false;
       }
@@ -1038,7 +1040,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
       const result = await api.cancelSession(sid);
       return result.cancelled === true;
     } catch (err) {
-      warningsStore().pushOperationFailure('abortCurrentPrompt', err, { sessionId: sid });
+      pushOperationFailure('abortCurrentPrompt', err, { sessionId: sid });
       return false;
     }
   }

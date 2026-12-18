@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 
-import { TurnEnded } from '#/agent/loop/turnOps';
+import type { TurnOutcome } from '@moonshot-ai/core/loop/index';
+import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
+import { IEventBus } from '#/app/event/eventBus';
 import {
   anchorsEqual,
   normalizeAnchorLength,
@@ -37,6 +39,31 @@ function totalOf(usage: TokenUsage | undefined): number {
 
 function tokenCountingState(ctx: TestAgentContext) {
   return ctx.readModel(TokenCountingAgentModelDefinition, (model) => model._state());
+}
+
+function publishCoreTurnEnded(ctx: TestAgentContext, turnId: number, outcome: TurnOutcome): void {
+  const bus = ctx.get(IEventBus);
+  const agent = ctx.agentContext;
+  bus.publish(
+    new CoreLoopEvent({
+      agentId: 'main',
+      event: {
+        type: 'turn.started',
+        turnId,
+        trigger: 'normal',
+        message: { role: 'user', content: [{ type: 'text', text: 'prompt' }] },
+      },
+    }),
+    agent,
+  );
+  bus.publish(
+    new CoreLoopEvent({
+      agentId: 'main',
+      event: { type: 'step.started', turnId, step: 1, stepId: `step-${String(turnId)}` },
+    }),
+    agent,
+  );
+  bus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId, outcome } }), agent);
 }
 
 type ReferenceEvent = {
@@ -392,9 +419,8 @@ describe('Agent token counting', () => {
     expect(expected).toBeGreaterThan(0);
     expect(tokenCountingState(ctx).anchors).toEqual([]);
 
-    await ctx.dispatcher.dispatch(
-      new TurnEnded({ agentId: 'main', turnId: 1, reason: 'completed' }),
-    );
+    publishCoreTurnEnded(ctx, 1, { type: 'done' });
+    await ctx.dispatcher.flush();
 
     expect(tokenCountingState(ctx).anchors).toEqual([
       { length: 1, tokens: expected, measured: false },
@@ -402,11 +428,43 @@ describe('Agent token counting', () => {
     expect(tokenCounting.statusSize()).toBe(expected);
   });
 
+  it('does not pin turn readings for gate-blocked or unannounced cancelled turns', async () => {
+    const bus = ctx.get(IEventBus);
+    const agent = ctx.agentContext;
+    ctx.appendUserMessage([{ type: 'text', text: 'unmeasured tail' }]);
+
+    bus.publish(
+      new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.started', turnId: 1, trigger: 'normal' } }),
+      agent,
+    );
+    bus.publish(
+      new CoreLoopEvent({
+        agentId: 'main',
+        event: {
+          type: 'turn.ended',
+          turnId: 1,
+          outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'prompt', reason: 'blocked' } },
+        },
+      }),
+      agent,
+    );
+    bus.publish(
+      new CoreLoopEvent({ agentId: 'main', event: { type: 'prompt.canceled', promptId: 'p2', canceled: true, startingTurnId: 2 } }),
+      agent,
+    );
+    bus.publish(
+      new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId: 2, outcome: { type: 'aborted' } } }),
+      agent,
+    );
+    await ctx.dispatcher.flush();
+
+    expect(tokenCountingState(ctx).anchors).toEqual([]);
+  });
+
   it('drops the pinned turn reading on compaction', async () => {
     ctx.appendUserMessage([{ type: 'text', text: 'unmeasured tail' }]);
-    await ctx.dispatcher.dispatch(
-      new TurnEnded({ agentId: 'main', turnId: 1, reason: 'completed' }),
-    );
+    publishCoreTurnEnded(ctx, 1, { type: 'done' });
+    await ctx.dispatcher.flush();
     expect(tokenCountingState(ctx).anchors).toHaveLength(1);
 
     context.applyCompaction({

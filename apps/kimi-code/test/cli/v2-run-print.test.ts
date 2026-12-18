@@ -241,6 +241,10 @@ function makeFakeHarness() {
             result: Promise.resolve({ type: 'completed' }),
           }),
         })),
+        waitPrompt: jest.fn(async () => ({
+          id: 1,
+          result: Promise.resolve({ type: 'completed' }),
+        })),
         snapshot: jest.fn(() => ({
           state: 'idle',
           activeTurnId: undefined,
@@ -331,7 +335,7 @@ function makeFakeHarness() {
         listRecent: jest.fn(async () => ({ items: [] })),
         get: jest.fn(async (id: string) => ({
           id,
-          workspaceId: 'wd_v2',
+          projectId: 'wd_v2',
           cwd: process.cwd(),
           createdAt: 1,
           updatedAt: 1,
@@ -1073,15 +1077,13 @@ describe('runV2Print', () => {
     const { app, agentServices } = makeFakeHarness();
 
     const promptService = agentServices.get(IAgentLoopService) as {
-      promptHandle: ReturnType<typeof jest.fn>;
+      waitPrompt: ReturnType<typeof jest.fn>;
     };
-    promptService.promptHandle.mockReturnValueOnce({
-      launched: Promise.resolve({
-        id: 1,
-        result: Promise.resolve({
-          type: 'failed',
-          error: { code: 'provider.overloaded', message: 'llm request failed' },
-        }),
+    promptService.waitPrompt.mockResolvedValueOnce({
+      id: 1,
+      result: Promise.resolve({
+        type: 'failed',
+        error: { code: 'provider.overloaded', message: 'llm request failed' },
       }),
     });
 
@@ -1107,15 +1109,13 @@ describe('runV2Print', () => {
     const { app, agentServices } = makeFakeHarness();
 
     const promptService = agentServices.get(IAgentLoopService) as {
-      promptHandle: ReturnType<typeof jest.fn>;
+      waitPrompt: ReturnType<typeof jest.fn>;
     };
-    promptService.promptHandle.mockReturnValueOnce({
-      launched: Promise.resolve({
-        id: 1,
-        result: Promise.resolve({
-          type: 'failed',
-          error: { code: 'provider.overloaded', message: 'llm request failed' },
-        }),
+    promptService.waitPrompt.mockResolvedValueOnce({
+      id: 1,
+      result: Promise.resolve({
+        type: 'failed',
+        error: { code: 'provider.overloaded', message: 'llm request failed' },
       }),
     });
     const dispatcher = agentServices.get(IEventDispatcher) as {
@@ -1181,17 +1181,15 @@ describe('runV2Print', () => {
     // A turn still in flight when the signal arrives: the queue snapshot reports
     // the pending item, then the running prompt, then goes empty.
     const promptService = agentServices.get(IAgentLoopService) as {
-      promptHandle: ReturnType<typeof jest.fn>;
+      waitPrompt: ReturnType<typeof jest.fn>;
       snapshot: ReturnType<typeof jest.fn>;
       cancel: ReturnType<typeof jest.fn>;
     };
     let settleTurn!: (result: unknown) => void;
-    promptService.promptHandle.mockReturnValueOnce({
-      launched: Promise.resolve({
-        id: 1,
-        result: new Promise((resolve) => {
-          settleTurn = resolve;
-        }),
+    promptService.waitPrompt.mockResolvedValueOnce({
+      id: 1,
+      result: new Promise((resolve) => {
+        settleTurn = resolve;
       }),
     });
     let promptPhase: 'launching' | 'active' | 'empty' = 'launching';
@@ -1548,7 +1546,7 @@ describe('runV2Print', () => {
         const { app, appServices } = makeFakeHarness();
         (appServices.get(ISessionIndex) as { get: ReturnType<typeof jest.fn> }).get.mockResolvedValue({
           id: 'ses_same',
-          workspaceId: 'wd_v2',
+          projectId: 'wd_v2',
           cwd: existingOtherDir,
         });
         mocks.bootstrap.mockReturnValue({ app });
@@ -1567,7 +1565,7 @@ describe('runV2Print', () => {
         const missingDir = join(existingOtherDir, 'deleted');
         (appServices.get(ISessionIndex) as { get: ReturnType<typeof jest.fn> }).get.mockResolvedValue({
           id: 'ses_gone',
-          workspaceId: 'wd_v2',
+          projectId: 'wd_v2',
           cwd: missingDir,
         });
         const stderrGone = writer();
@@ -1586,7 +1584,7 @@ describe('runV2Print', () => {
 
         (appServices.get(ISessionIndex) as { get: ReturnType<typeof jest.fn> }).get.mockResolvedValue({
           id: 'ses_other_project',
-          workspaceId: 'wd_different_project',
+          projectId: 'wd_different_project',
           cwd: existingOtherDir,
         });
         const refusal = await runV2Print(

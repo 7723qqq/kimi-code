@@ -125,7 +125,7 @@ function coldTranscriptService(home: string, liveAgents?: unknown): TranscriptSe
           if (token === IProjectInstanceManager) {
             return { list: () => [], onDidChange: () => ({ dispose: () => undefined }) };
           }
-          if (token === ISessionIndex) return { get: async () => ({ workspaceId: 'ws' }) };
+          if (token === ISessionIndex) return { get: async () => ({ projectId: 'ws' }) };
           return undefined;
         },
       },
@@ -2835,7 +2835,7 @@ describe('AgentTranscriptProjector', () => {
             if (token === IProjectInstanceManager) {
               return { list: () => [], onDidChange: () => ({ dispose: () => undefined }) };
             }
-            if (token === ISessionIndex) return { get: async () => ({ workspaceId: 'ws' }) };
+            if (token === ISessionIndex) return { get: async () => ({ projectId: 'ws' }) };
             return undefined;
           },
         },
@@ -2936,7 +2936,7 @@ describe('AgentTranscriptProjector', () => {
               if (token === IProjectInstanceManager) {
                 return { list: () => [], onDidChange: () => ({ dispose: () => undefined }) };
               }
-              if (token === ISessionIndex) return { get: async () => ({ workspaceId: 'ws' }) };
+              if (token === ISessionIndex) return { get: async () => ({ projectId: 'ws' }) };
               return undefined;
             },
           },
@@ -4565,7 +4565,7 @@ describe('bindSessionTranscript', () => {
                   turn: activity.turn,
                   activeTraceId: undefined,
                 }),
-                promptHandle: (id: string) => (active?.id === id ? active : undefined),
+                promptSnapshot: (id: string) => (active?.id === id ? active : undefined),
               };
             }
             if (token === IAgentTaskService) {
@@ -4882,7 +4882,7 @@ describe('bindSessionTranscript', () => {
               onDidChange: () => ({ dispose: () => undefined }),
             };
           }
-          if (token === ISessionIndex) return { get: async () => ({ workspaceId: 'ws' }) };
+          if (token === ISessionIndex) return { get: async () => ({ projectId: 'ws' }) };
           return undefined;
         },
       },

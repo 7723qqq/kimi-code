@@ -35,6 +35,7 @@ import { LifecycleScope } from "#/app/scopes";
 import { IBootstrapService } from "#/app/bootstrap/bootstrap";
 import { IBusinessSystemPromptService } from "#/app/businessSystemPrompt/businessSystemPrompt";
 import { initialVisibility, type ClientKind, type VisibilityClientKind } from "#/app/clientKind/clientKind";
+import { markSessionImportHint } from "#/app/clientKind/sessionImportHint";
 import { IConfigService } from "#/app/config/config";
 import { IProjectLocalConfigService } from "#/app/projectLocalConfig/projectLocalConfig";
 import { IEventService } from "#/app/event/event";
@@ -275,6 +276,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       }
       await opts.prepare?.(handle);
       await this.appendSessionIndexEntry(sessionId, workDir, clientKind, visibility);
+      await markSessionImportHint(this.docs, this.bootstrap, clientKind, visibility);
     } catch (error) {
       const sessionDir = handle.accessor.get(ISessionContext).sessionDir;
       this.sessions.delete(sessionId);
@@ -1393,6 +1395,9 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         }),
       );
       await this.appendSessionIndexEntry(targetId, this.workspaceContext.cwd, clientKind, visibility);
+      if (meta.custom?.[PARENT_SESSION_ID_KEY] === undefined) {
+        await markSessionImportHint(this.docs, this.bootstrap, clientKind, visibility);
+      }
       this._onDidForkSession.fire({ sourceSessionId: sourceId, sessionId: targetId });
       this.forkedPendingFirstResume.add(targetId);
       const forkWorktree =

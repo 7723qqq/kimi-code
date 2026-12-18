@@ -442,7 +442,7 @@ describe('HostRouter', () => {
     localHandlers!.onConnectionChange(false);
     hostHandlers.onConnectionChange(true);
 
-    expect(handlers.onConnectionChange.mock.calls).toEqual([[false]]);
+    expect(handlers.onConnectionChange.mock.calls).toEqual([[false, undefined]]);
   });
   it('names the host whose stream connected and leaves the local stream unnamed', async () => {
     const { api, local, remote } = await setup();

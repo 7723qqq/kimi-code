@@ -99,6 +99,7 @@ import type {
   SessionGroupsPage,
   SessionsPage,
   BatchSessionResponse,
+  SessionImportHint,
   GitStatusEntry,
   GitStatusQuery,
   GitStatusBatchResult,
@@ -934,6 +935,15 @@ export class DaemonKimiWebApi implements KimiWebApi {
       })),
       nextCursor: data.next_cursor,
     };
+  }
+
+  async getSessionImportHint(target: AppVisibilityClientKind): Promise<SessionImportHint> {
+    const data = await this.http.get<{ client_kinds: AppClientKind[] }>(
+      '/sessions:import-hint',
+      { target },
+      { background: true },
+    );
+    return { clientKinds: data.client_kinds };
   }
 
   importSessions(ids: string[], target: AppVisibilityClientKind): Promise<BatchSessionResponse> {

@@ -518,16 +518,12 @@ describe('migrateV2Session', () => {
     const elidedMessages = loadedElided.agents[0]!.messages;
     expect(elidedMessages.map((entry) => entry.meta?.source)).toEqual([
       'input',
-      'injection',
-      'input',
       'compaction_summary',
       'injection',
     ]);
-    expect(extractText(elidedMessages[0]!.message)).toHaveLength(8_000);
-    expect(extractText(elidedMessages[1]!.message)).toContain('roughly 2499 tokens');
-    expect(extractText(elidedMessages[2]!.message)).toHaveLength(72_000);
-    expect(extractText(elidedMessages[3]!.message)).toBe('BIG-SUM');
-    expect(extractText(elidedMessages[4]!.message)).toBe(COMPACTION_CONTINUATION_TEXT);
+    expect(extractText(elidedMessages[0]!.message)).toHaveLength(90_000);
+    expect(extractText(elidedMessages[1]!.message)).toBe('BIG-SUM');
+    expect(extractText(elidedMessages[2]!.message)).toBe(COMPACTION_CONTINUATION_TEXT);
 
     const legacy = await makeV2SessionDir({
       agents: {
@@ -679,24 +675,16 @@ describe('migrateV2Session', () => {
     const messages = loaded.agents[0]!.messages;
     expect(messages.map((entry) => entry.meta?.source)).toEqual([
       'input',
-      'injection',
-      'input',
       'compaction_summary',
       'injection',
     ]);
-    const [head, , tail] = messages;
+    const [head] = messages;
     expect(head!.message.content).toEqual([
+      { type: 'text', text: 'y'.repeat(120_000) },
       hook,
       skill,
-      { type: 'text', text: expect.any(String) },
     ]);
-    expect(tail!.message.content).toEqual([
-      hook,
-      skill,
-      { type: 'text', text: expect.any(String) },
-    ]);
-    expect(extractText(head!.message)).toHaveLength(8_012);
-    expect(extractText(tail!.message)).toHaveLength(72_012);
+    expect(extractText(head!.message)).toHaveLength(120_012);
   });
 
   it('handles legacy protocol versions and rejects newer ones', async () => {

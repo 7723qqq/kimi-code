@@ -80,6 +80,7 @@ import { IWireService } from "#/wire/wire";
 import { LOOP_CONTROL_SECTION } from "./configSection";
 import type { LoopControl } from "./loopControlConfig";
 import { CoreLoopEvent } from "./coreLoopEvent";
+import { PromptAborted, PromptCompleted, PromptStarted } from '#/agent/prompt/promptEvents';
 import { TurnCancel, turnKey } from "./turnOps";
 import { createLoopHookRegistry } from "@moonshot-ai/core/hook/loop/registry";
 import { LoopJournal } from "./journal";
@@ -97,7 +98,7 @@ import type { LlmRequest, LlmRequestModel, ThinkingEffort } from "@moonshot-ai/c
 import { requesterContents, type InitializedLlmRequester, type InitializedLlmRequestPart, type LlmRequestPart } from "@moonshot-ai/core/llm/requester";
 import { createLlmRequesterExecution } from "@moonshot-ai/core/llm/policy/policy";
 import { withCompactionUsageBudget } from "#/agent/fullCompaction/compactionBudget";
-import { IAgentLoopSeed, IAgentLoopService, type LoopCancelOptions, type LoopCancelTarget, type LoopDetachedTask, type LoopErrorHandler, type LoopErrorHandlerRegistrationOptions, type LoopNotify, type LoopNotifyMessage, type LoopNotifyHandle, type LoopRequestContent, type LoopSnapshot, type LoopSubmitOptions, type LoopSubmitResult, type PromptAdmission, type PromptHandle, type PromptLaunchResult, type PromptPayload, type PromptSubmitContext, type SteerResult, type TurnResult } from "./loop";
+import { IAgentLoopSeed, IAgentLoopService, type LoopCancelOptions, type LoopCancelTarget, type LoopDetachedTask, type LoopErrorHandler, type LoopErrorHandlerRegistrationOptions, type LoopNotify, type LoopNotifyMessage, type LoopNotifyHandle, type LoopRequestContent, type LoopSnapshot, type LoopSubmitOptions, type LoopSubmitResult, type PromptAdmission, type PromptCompletion, type PromptHandle, type PromptLaunchOutcome, type PromptLaunchResult, type PromptPayload, type PromptSnapshot, type PromptSubmitContext, type PromptWaitMode, type PromptWaitOptions, type SteerResult, type Turn, type TurnResult } from "./loop";
 import { EMPTY_LOOP_PROMPT, contextFromHistoryEntry, historyFromContext, historyFromContextPreservingToolNotes } from "./history";
 import { createLoop, createMaxStepsHook, normalizeLlmOutcome, outcomeForError, pairedRequestMessages, type Loop, type LoopEmitted, type LoopGate, type LoopHold, type LoopHoldKind, type QuiesceAndCloseOptions, type FullLoopLlmRequester, type LoopHooks, type MessageAppendingEvent, type TurnStartingEvent } from "@moonshot-ai/core/loop/index";
 
@@ -134,6 +135,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   private readonly errorHandlers: LoopErrorHandler[] = [];
   private readonly clientPromptAdmissions: ClientPromptAdmission[] = [];
   private readonly suppressedTaskNotifications = new Set<string>();
+  private readonly promptWaitListeners = new Set<() => void>();
   private taskReconciliation: Promise<void> | undefined;
   readonly loop: Loop;
   private startupGate: LoopGate | undefined;
@@ -219,14 +221,15 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     }));
     const flags = this.instantiation.invokeFunction((accessor) => accessor.get(IFlagService));
     this._register(flags.onDidChangeFlags(() => this.syncRequester()));
-    this.journal = new LoopJournal(wire, scopeContext.agentId, dispatcher);
+    this.journal = new LoopJournal(wire, scopeContext.agentId, dispatcher, { events: this.events, attribution });
+    this._register(this.journal);
     this.prompts = new AgentPromptProjection(
       dispatcher,
       scopeContext.agentId,
       (includeCurrent) => this.snapshot().queue.length + (includeCurrent ? 1 : 0),
     );
     this.turns = new AgentTurnProjection({
-      attribution,
+      commitTurnEnded: (commit) => this.journal.commitTurnEnded(commit),
       dispatcher,
       events: this.events,
       scopeContext,
@@ -354,7 +357,9 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
         }));
       }
       const enriched = this.turns.enrich(event, this.toolExecutor);
-      this.publishCoreEvent(enriched);
+      if (enriched.type !== 'turn.ended' || !this.turns.isActive(enriched.turnId)) {
+        this.publishCoreEvent(enriched);
+      }
       this.notifications.project(event);
       this.turns.project(enriched, loop);
       this.projectTaskEvent(enriched);
@@ -1073,6 +1078,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     this.disposing = true;
     const reason = abortError('Agent loop disposed');
     this.prompts.close();
+    for (const listener of this.promptWaitListeners) listener();
     this.notifications.close();
     this.turns.close(reason);
     this.closePromise = (async () => {
@@ -1178,15 +1184,14 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     const steerable = status.state === 'running';
     const queued = status.state === 'running' || status.paused || status.queue.length > 0;
     const { id } = steerable ? this.sendNow(input) : this.submit(input);
-    const handle = this.promptHandle(id)!;
+    const initial = this.promptSnapshot(id)!;
     if (!steerable && queued) {
-      return { prompt_id: id, created_at: handle.createdAt, state: 'queued', steered: false };
+      return { prompt_id: id, created_at: initial.createdAt, state: 'queued', steered: false };
     }
-    await Promise.race([handle.launched, handle.completion]);
-    const turn = await handle.launched;
+    const { snapshot, turn } = await this.waitPrompt(id, 'launched-or-completed');
     if (turn === undefined) {
-      if (handle.state === 'blocked') {
-        return { prompt_id: id, created_at: handle.createdAt, state: 'blocked', steered: false };
+      if (snapshot.state === 'blocked') {
+        return { prompt_id: id, created_at: snapshot.createdAt, state: 'blocked', steered: false };
       }
       throw new Error2(ErrorCodes.INTERNAL, 'Steer failed to launch a turn');
     }
@@ -1194,7 +1199,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     return {
       turn_id: turn.id,
       prompt_id: id,
-      created_at: handle.createdAt,
+      created_at: snapshot.createdAt,
       state: 'running',
       steered: steerable,
     };
@@ -1211,7 +1216,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   }
 
   private async launchResult(id: string): Promise<PromptLaunchResult | undefined> {
-    const turn = await this.promptHandle(id)?.launched;
+    const turn = await this.waitPrompt(id, 'launched');
     if (turn === undefined) return undefined;
     await turn.ready.catch(() => undefined);
     return turn.id === undefined ? undefined : { turn_id: turn.id };
@@ -1260,6 +1265,81 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     });
     const merged = this.prompts.steer(pendingEntries, activeTurnId);
     loop.steer(fifoIds, merged);
+  }
+
+  promptSnapshot(id: string): PromptSnapshot | undefined {
+    return this.prompts.snapshot(id);
+  }
+
+  waitPrompt(id: string, mode: 'launched', options?: PromptWaitOptions): Promise<Turn | undefined>;
+  waitPrompt(id: string, mode: 'completed' | 'settled', options?: PromptWaitOptions): Promise<PromptCompletion>;
+  waitPrompt(id: string, mode: 'launched-or-completed', options?: PromptWaitOptions): Promise<PromptLaunchOutcome>;
+  async waitPrompt(
+    id: string,
+    mode: PromptWaitMode,
+    options: PromptWaitOptions = {},
+  ): Promise<Turn | PromptCompletion | PromptLaunchOutcome | undefined> {
+    if (this.prompts.snapshot(id) === undefined) {
+      throw new Error2(ErrorCodes.PROMPT_NOT_FOUND, `prompt ${id} not found`);
+    }
+    const signal = options.signal;
+    const outcome = await new Promise<PromptLaunchOutcome>((resolve, reject) => {
+      let active = true;
+      const subscriptions: IDisposable[] = [];
+      const dispose = (): void => {
+        active = false;
+        this.promptWaitListeners.delete(check);
+        signal?.removeEventListener('abort', onAbort);
+        for (const subscription of subscriptions) subscription.dispose();
+      };
+      const check = (): void => {
+        if (!active) return;
+        const snapshot = this.prompts.snapshot(id);
+        if (snapshot === undefined) return;
+        const turn = this.prompts.launchedTurn(id);
+        const completed = this.prompts.completion(id) !== undefined;
+        const waitsForCompletion = mode === 'completed' || mode === 'settled';
+        if (!completed && (waitsForCompletion || turn === undefined)) return;
+        dispose();
+        resolve(turn === undefined ? { snapshot } : { snapshot, turn });
+      };
+      const onAbort = (): void => {
+        if (!active) return;
+        dispose();
+        reject(abortError());
+      };
+      subscriptions.push(
+        this.events.subscribe(CoreLoopEvent, (envelope) => {
+          const type = envelope.event.type;
+          if (type === 'turn.started' || type === 'turn.ended' || type === 'prompt.canceled') check();
+        }),
+        this.events.subscribe(PromptStarted, (event) => {
+          if (event.promptId === id) check();
+        }),
+        this.events.subscribe(PromptCompleted, (event) => {
+          if (event.promptId === id) check();
+        }),
+        this.events.subscribe(PromptAborted, (event) => {
+          if (event.promptId === id) check();
+        }),
+      );
+      if (signal?.aborted) {
+        onAbort();
+        return;
+      }
+      signal?.addEventListener('abort', onAbort, { once: true });
+      this.promptWaitListeners.add(check);
+      check();
+    });
+    if (mode === 'launched') return outcome.turn;
+    if (mode === 'launched-or-completed') return outcome;
+    if (mode === 'settled') {
+      await this.turns.drain();
+      await this.dispatcher.flush();
+      await this.wire.flush();
+      if (signal?.aborted) throw abortError();
+    }
+    return this.prompts.completion(id)!;
   }
 
   promptHandle(id: string): PromptHandle | undefined {
@@ -1448,8 +1528,8 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     }
     const { promptId } = target;
     if (this.prompts.isActive(promptId)) return this.cancelActiveTurn(undefined, cancellation, options);
-    const handle = this.promptHandle(promptId);
-    if (handle === undefined) {
+    const promptSnapshot = this.promptSnapshot(promptId);
+    if (promptSnapshot === undefined) {
       const admission = this.clientPromptAdmissions.find((candidate) => candidate.promptId === promptId);
       if (admission !== undefined) {
         admission.cancellation ??= cancellation;
@@ -1457,11 +1537,11 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       }
     }
     if (
-      handle === undefined ||
-      handle.state === 'completed' ||
-      handle.state === 'failed' ||
-      handle.state === 'cancelled' ||
-      handle.state === 'blocked'
+      promptSnapshot === undefined ||
+      promptSnapshot.state === 'completed' ||
+      promptSnapshot.state === 'failed' ||
+      promptSnapshot.state === 'cancelled' ||
+      promptSnapshot.state === 'blocked'
     ) {
       throw new Error2(ErrorCodes.PROMPT_NOT_FOUND, `prompt ${promptId} not found`);
     }

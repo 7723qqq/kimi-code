@@ -472,6 +472,10 @@ export interface BatchSessionResponse {
   failed: number;
 }
 
+export interface SessionImportHint {
+  clientKinds: AppClientKind[];
+}
+
 export interface AppImportableSession {
   id: string;
   title?: string;
@@ -1622,6 +1626,7 @@ export interface KimiWebApi {
   archiveSessions(ids: string[]): Promise<BatchSessionResponse>;
   restoreSessions(ids: string[]): Promise<BatchSessionResponse>;
   listImportableSessions(options: ListImportableSessionsOptions): Promise<AppImportableSessionsPage>;
+  getSessionImportHint(target: AppVisibilityClientKind): Promise<SessionImportHint>;
   importSessions(ids: string[], target: AppVisibilityClientKind): Promise<BatchSessionResponse>;
   getAgentTurns(
     sessionId: string,

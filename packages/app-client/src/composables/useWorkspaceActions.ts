@@ -5,7 +5,7 @@ import { getKimiWebApi } from '../client/deps';
 import { toast } from '../client/toast';
 import { track } from '../contracts';
 import { workspacesStore } from '../stores/workspaces';
-import { warningsStore } from '../stores/warnings';
+import { useWarningActions } from './useWarningActions';
 import { WORKTREE_RESULT_TOAST_MS, askExistingWorktreeProject } from './worktreeProjectPrompt';
 
 const WORKSPACE_NOT_FOUND_CODE = 40410;
@@ -56,6 +56,7 @@ export interface UseWorkspaceActionsOptions {
 
 export function useWorkspaceActions({ t, refreshWorkspaceSkills }: UseWorkspaceActionsOptions) {
   const store = workspacesStore();
+  const { pushOperationFailure } = useWarningActions();
 
   async function resolveWorktreeProject(root: string): Promise<AppWorkspace | 'proceed' | 'cancelled'> {
     const rootKey = workspaceRootKey(root);
@@ -140,7 +141,7 @@ export function useWorkspaceActions({ t, refreshWorkspaceSkills }: UseWorkspaceA
       store.resetCreateWorkspaceAttempt();
       return ws;
     } catch (error) {
-      warningsStore().pushOperationFailure('createWorkspace', error, { message: workspaceErrorMessage(t, error) });
+      pushOperationFailure('createWorkspace', error, { message: workspaceErrorMessage(t, error) });
       return undefined;
     }
   }
@@ -155,7 +156,7 @@ export function useWorkspaceActions({ t, refreshWorkspaceSkills }: UseWorkspaceA
       }
       return true;
     } catch (error) {
-      warningsStore().pushOperationFailure('setWorkspacePrimary', error);
+      pushOperationFailure('setWorkspacePrimary', error);
       return false;
     }
   }
@@ -215,7 +216,7 @@ export function useWorkspaceActions({ t, refreshWorkspaceSkills }: UseWorkspaceA
         store.overrideWorkspaceName(input.id, input.name);
         return true;
       }
-      warningsStore().pushOperationFailure('saveWorkspace', error, { message: workspaceErrorMessage(t, error) });
+      pushOperationFailure('saveWorkspace', error, { message: workspaceErrorMessage(t, error) });
       return false;
     }
   }

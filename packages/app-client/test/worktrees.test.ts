@@ -68,10 +68,10 @@ function session(id: string, cwd: string): AppSession {
 
 function fakeApi(overrides: Partial<KimiWebApi> = {}): KimiWebApi {
   return {
-    listWorktrees: () => Promise.resolve(listing),
+    listWorkspaceWorktrees: () => Promise.resolve(listing),
     createWorktree: () => Promise.resolve(created),
     inspectWorktreeRemoval: () => Promise.resolve(check),
-    removeWorktree: () => Promise.resolve({ deleted: true }),
+    removeWorkspaceWorktree: () => Promise.resolve({ deleted: true }),
     createSession: () => Promise.resolve(session('s1', '/repo/wt2')),
     moveSession: (_id, cwd) => Promise.resolve(session('s1', cwd)),
     ...overrides,
@@ -90,7 +90,7 @@ describe('useWorktrees', () => {
     const calls: string[] = [];
     const worktrees = useWorktrees(
       fakeApi({
-        listWorktrees: () => {
+        listWorkspaceWorktrees: () => {
           calls.push('list');
           return Promise.resolve(listing);
         },
@@ -133,10 +133,10 @@ describe('useWorktrees', () => {
   });
 
   it('keeps the previous listing and sets the error on failure', async () => {
-    const listWorktrees = mock()
+    const listWorkspaceWorktrees = mock()
       .mockResolvedValueOnce(listing)
       .mockRejectedValueOnce(new Error('boom'));
-    const worktrees = useWorktrees(fakeApi({ listWorktrees }));
+    const worktrees = useWorktrees(fakeApi({ listWorkspaceWorktrees }));
     await worktrees.refresh('ws_1');
     await worktrees.refresh('ws_1');
     expect(worktrees.listing.value?.repoRoot).toBe('/repo');

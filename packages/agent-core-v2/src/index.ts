@@ -253,6 +253,7 @@ export type { ConfigChangedEvent } from '#/app/config/configEvents';
 export * from '#/app/config/configService';
 export * from '#/app/config/configSectionContributions';
 export * from '#/app/clientKind/clientKind';
+export * from '#/app/clientKind/sessionImportHint';
 import '#/features/providerCatalog/config/configSection';
 import '#/features/providerCatalog/providerCatalogFeature';
 export * from '#/llm-adapter/provider/provider';
@@ -886,6 +887,7 @@ export * from '#/_base/utils/timer';
 export { normalizeDir, sameDir, workspaceRootKey } from '#/_base/utils/workdir-slug';
 import '#/agent/loop/configSection';
 export * from '#/agent/loop/coreLoopEvent';
+export * from '#/agent/loop/legacyTurnEventProjector';
 export * from '#/agent/loop/loop';
 export * from '#/agent/loop/loopService';
 export {

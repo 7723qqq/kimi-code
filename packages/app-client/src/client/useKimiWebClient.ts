@@ -32,6 +32,7 @@ import { useWorkspaceTrustActions } from '../composables/useWorkspaceTrustAction
 import { useWorkspaceLoader } from '../composables/useWorkspaceLoader';
 import { useDeviceFs } from '../composables/useDeviceFs';
 import { useWorkspaceActions } from '../composables/useWorkspaceActions';
+import { useWarningActions } from '../composables/useWarningActions';
 import {
   type WorkspaceSortMode,
 } from '@moonshot-ai/app-core/lib';
@@ -585,6 +586,7 @@ function forgetSession(sessionId: string): void {
   failedCompactionSettled.delete(sessionId);
   failedCompactionErrorDue.delete(sessionId);
   promptStore().forgetLocalTurnState(sessionId);
+  warningsStore().forgetSessionWarnings(sessionId);
   promptStore().clearQueued(sessionId);
   promptStore().clearInFlight(sessionId);
   delete rawState.planModeBySession[sessionId];
@@ -727,6 +729,8 @@ function persistSessionProfile(
   });
 }
 
+const { pushOperationFailure, refreshSessionWarnings } = useWarningActions();
+
 async function writeSessionProfile(
   sid: string,
   patch: PersistSessionProfilePatch,
@@ -739,7 +743,7 @@ async function writeSessionProfile(
     if (updated.agent !== undefined) agentStatesStore().applySettings(sid, MAIN_AGENT_ID, updated.agent);
   } catch (err) {
     ok = false;
-    warningsStore().pushOperationFailure('persistSessionProfile', err, { sessionId: sid });
+    pushOperationFailure('persistSessionProfile', err, { sessionId: sid });
   }
   sessionRuntimeStore().ackModelPending(sid, tokens.model);
   ackThinkingPending(rawState, sid, tokens.thinking);
@@ -836,7 +840,7 @@ function conversationConnection(): ReturnType<typeof getEventConn> {
 }
 
 function reportConversationLoadFailure(entry: ConversationEntry, error: ConversationLoadError): void {
-  warningsStore().pushOperationFailure(
+  pushOperationFailure(
     'loadConversation',
     new DaemonApiError({ code: error.code, msg: error.msg, requestId: '' }),
     { sessionId: entry.sessionId },
@@ -1901,7 +1905,7 @@ async function takeoverExternalSession(sessionId?: string): Promise<boolean> {
   try {
     await getKimiWebApi().takeoverSessionLock(sid);
   } catch (error) {
-    warningsStore().pushOperationFailure('takeoverSession', error, {
+    pushOperationFailure('takeoverSession', error, {
       sessionId: sid,
       message: t('conversation.externalSync.takeoverFailed'),
     });
@@ -1938,7 +1942,7 @@ const isStartingFirstPrompt = computed<boolean>(() => promptStore().isStartingFi
 const sideChat = useSideChat(rawState, {
   api: getKimiWebApi(),
   conversations: auxiliaryConversations,
-  pushOperationFailure: warningsStore().pushOperationFailure,
+  pushOperationFailure: pushOperationFailure,
   nextOptimisticMsgId,
   resolveThinkingForPrompt: (sessionId, modelId) =>
     modelProvider.resolveThinkingForPrompt(sessionId, modelId),
@@ -2424,7 +2428,7 @@ const activity = computed<ActivityState>(() => {
 
 const modelProvider = useModelProviderState(rawState, {
   api: getKimiWebApi(),
-  pushOperationFailure: warningsStore().pushOperationFailure,
+  pushOperationFailure: pushOperationFailure,
   persistSessionProfile,
   whenSessionProfileSettled,
   savePlanModeToStorage: () => modeStore().savePlanModeToStorage(),
@@ -2686,7 +2690,7 @@ async function runModelSwitchAction(
             },
       );
       if (request === undefined) {
-        warningsStore().pushOperationFailure('compact', new Error('compact request was not sent'), {
+        pushOperationFailure('compact', new Error('compact request was not sent'), {
           sessionId: sid,
         });
         return false;
@@ -2702,7 +2706,7 @@ async function runModelSwitchAction(
           await modelProvider.setSessionModel(sid, modelId);
           return false;
         }
-        warningsStore().pushOperationFailure(
+        pushOperationFailure(
           'modelSwitch',
           new Error(`compaction ${outcome}`),
           { sessionId: sid, message: t('model.switchCompactAborted') },
@@ -3331,7 +3335,7 @@ setModeHooks({
     }),
 });
 setGoalHooks({
-  pushOperationFailure: warningsStore().pushOperationFailure,
+  pushOperationFailure: pushOperationFailure,
   confirmGoalStart: (objective) =>
     confirm({
       title: t('workspace.goalStartTitle'),
@@ -3346,13 +3350,13 @@ setGoalHooks({
 });
 setPermissionsHooks({ persistSessionProfile });
 setConfigHooks({
-  pushOperationFailure: warningsStore().pushOperationFailure,
+  pushOperationFailure: pushOperationFailure,
   pushConfigWarnings: warningsStore().pushConfigWarnings,
 });
-setApprovalsHooks({ pushOperationFailure: warningsStore().pushOperationFailure });
-setTasksHooks({ pushOperationFailure: warningsStore().pushOperationFailure });
-setUiPreferencesHooks({ pushOperationFailure: warningsStore().pushOperationFailure });
-setAuthHooks({ reload: () => workspaceBoot.load() });
+setApprovalsHooks({ pushOperationFailure: pushOperationFailure });
+setTasksHooks({ pushOperationFailure: pushOperationFailure });
+setUiPreferencesHooks({ pushOperationFailure: pushOperationFailure });
+setAuthHooks({ reload: () => workspaceBoot.load(), pushOperationFailure });
 setHostsHooks({
   onHostsChanged: ({ removed, becameDisabled }) => {
     if (removed.length > 0) {
@@ -3379,7 +3383,7 @@ setWorkspacesHooks({
 });
 
 setSessionListHooks({
-  pushOperationFailure: warningsStore().pushOperationFailure,
+  pushOperationFailure: pushOperationFailure,
   onSessionsArchivedLocally: async (ids) => {
     const idSet = new Set(ids);
     for (const id of ids) forgetSession(id);
@@ -3399,7 +3403,7 @@ setSessionListHooks({
 });
 
 const sessionAdmin = useSessionAdmin({
-  pushOperationFailure: warningsStore().pushOperationFailure,
+  pushOperationFailure: pushOperationFailure,
   applySessionsArchivedLocally: sessionListStore().applySessionsArchivedLocally,
 });
 watch(
@@ -3672,7 +3676,7 @@ function onMainTurnEnd(
     : sessionReadScope.offscreenOptions(sid);
   void loadGitStatus(sid, readOptions);
   void sessionInfoStore().refresh(sid, readOptions);
-  warningsStore().refreshSessionWarnings(sid, readOptions);
+  refreshSessionWarnings(sid, readOptions);
   void modelsStore().loadSkillsForSession(sid, readOptions);
   if (sid === rawState.activeSessionId) {
     const diffRoot = filesStore().selectedDiffRoot;

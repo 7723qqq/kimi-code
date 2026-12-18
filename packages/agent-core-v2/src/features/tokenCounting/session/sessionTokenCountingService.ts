@@ -1,7 +1,7 @@
 import { Disposable } from '#/_base/di/lifecycle';
 import type { AgentContext } from '#/agent/agentContext/agentContext';
 import { agentSpaceOf } from '#/agent/agentContext/agentSpace';
-import { TurnEnded } from '#/agent/loop/turnOps';
+import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
 import {
   TOKEN_COUNTING_SECTION,
   type TokenCountingConfig,
@@ -44,12 +44,14 @@ export class SessionTokenCountingService
   ) {
     super();
     this._register(
-      eventBus.subscribe(TurnEnded, (event) => {
-        const agent = agentLifecycle.get(event.agentId);
-        if (agent === undefined) return;
-        void agentSpaceOf(agent).use(TokenCountingAgentModelDefinition, (model) =>
-          model.recordTurn(event.turnId, this.strategy),
-        );
+      onCoreTurnLifecycle(eventBus, {
+        onEnded: (event, envelope) => {
+          const agent = agentLifecycle.get(envelope.agentId);
+          if (agent === undefined) return;
+          void agentSpaceOf(agent).use(TokenCountingAgentModelDefinition, (model) =>
+            model.recordTurn(event.turnId, this.strategy),
+          );
+        },
       }),
     );
   }

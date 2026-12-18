@@ -399,20 +399,20 @@ export class TranscriptService {
     const loop = agent.accessor.get(IAgentLoopService);
     const snapshot = loop.snapshot();
     const ops: TranscriptOperation[] = [];
-    const activeHandle =
+    const activePrompt =
       snapshot.activePromptId === undefined
         ? undefined
-        : loop.promptHandle(snapshot.activePromptId);
-    if (activeHandle !== undefined) {
-      const activeOrigin = activeHandle.message.origin;
+        : loop.promptSnapshot(snapshot.activePromptId);
+    if (activePrompt !== undefined) {
+      const activeOrigin = activePrompt.message.origin;
       ops.push({
         op: 'prompt.upsert',
         prompt: {
-          promptId: activeHandle.id,
+          promptId: activePrompt.id,
           status: 'running',
-          userMessageId: activeHandle.userMessageId,
-          content: projectPromptContentParts(activeHandle.message.content),
-          createdAt: activeHandle.createdAt,
+          userMessageId: activePrompt.userMessageId,
+          content: projectPromptContentParts(activePrompt.message.content),
+          createdAt: activePrompt.createdAt,
           clientMetadata:
             activeOrigin?.kind === 'user' || activeOrigin?.kind === 'skill_activation'
               ? activeOrigin.clientMetadata
@@ -429,16 +429,16 @@ export class TranscriptService {
           }
         | undefined;
       if (attributes?.tracked !== true) continue;
-      const handle =
-        attributes.promptId === undefined ? undefined : loop.promptHandle(attributes.promptId);
+      const prompt =
+        attributes.promptId === undefined ? undefined : loop.promptSnapshot(attributes.promptId);
       ops.push({
         op: 'prompt.upsert',
         prompt: {
           promptId: attributes.promptId ?? '',
           status: 'queued',
-          userMessageId: handle?.userMessageId ?? attributes.promptId ?? '',
-          content: projectPromptContentParts(handle?.message.content ?? item.content),
-          createdAt: handle?.createdAt ?? '',
+          userMessageId: prompt?.userMessageId ?? attributes.promptId ?? '',
+          content: projectPromptContentParts(prompt?.message.content ?? item.content),
+          createdAt: prompt?.createdAt ?? '',
           clientMetadata: (attributes.origin as UserPromptOrigin | undefined)?.clientMetadata,
         },
       });

@@ -25,12 +25,12 @@ import {
   type ContextCompactionInput,
   type ContextCompactionResult,
 } from '#/agent/contextMemory/contextMemory';
-import { type ContextMessage } from '#/agent/contextMemory/types';
+import { type ContextMessage, type PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
+import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IAgentLoopService, type AfterStepContext } from '#/agent/loop/loop';
 import { IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';
-import { TurnStarted } from '#/agent/loop/turnEvents';
-import { TurnEnded } from '#/agent/loop/turnOps';
+import type { TurnOutcome } from '@moonshot-ai/core/loop/index';
 import { IAgentPermissionGate } from '#/agent/permissionGate/permissionGate';
 import { PromptQueued } from '#/agent/prompt/promptEvents';
 import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -392,6 +392,45 @@ function activateAgentEventBus(ix: TestInstantiationService): IEventBus {
   return ix.get(IEventBus);
 }
 
+function publishCoreTurnStarted(
+  eventBus: IEventBus,
+  turnId: number,
+  origin: PromptOrigin,
+  prompt?: string,
+): void {
+  eventBus.publish(
+    new CoreLoopEvent({
+      agentId: 'main',
+      event: {
+        type: 'turn.started',
+        turnId,
+        trigger: 'normal',
+        message: {
+          role: 'user',
+          content: prompt === undefined ? [] : [{ type: 'text', text: prompt }],
+          attributes: { origin },
+        },
+      },
+    }),
+  );
+  eventBus.publish(
+    new CoreLoopEvent({
+      agentId: 'main',
+      event: { type: 'step.started', turnId, step: 1, stepId: `step-${String(turnId)}` },
+    }),
+  );
+}
+
+function publishCoreTurnEnded(eventBus: IEventBus, turnId: number, outcome: TurnOutcome): void {
+  eventBus.publish(
+    new CoreLoopEvent({
+      agentId: 'main',
+      event: { type: 'step.started', turnId, step: 1, stepId: `step-${String(turnId)}` },
+    }),
+  );
+  eventBus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId, outcome } }));
+}
+
 describe('IExternalHooksRunnerService integration', () => {
   it('blocks a dangerous Bash command and allows a safe one via a PreToolUse script hook', async () => {
     const engine = makeHookRunner([
@@ -623,14 +662,7 @@ describe('IExternalHooksRunnerService integration', () => {
       expect(stopInputs).toEqual([]);
       expect(loop.snapshot().hasPendingRequests).toBe(false);
 
-      eventBus.publish(
-        new TurnEnded({
-          agentId: 'main',
-          turnId: 0,
-          reason: 'completed',
-          durationMs: 0,
-        }),
-      );
+      publishCoreTurnEnded(eventBus, 0, { type: 'done' });
       await waitForAssertion(() => {
         expect(stopInputs).toHaveLength(1);
       });
@@ -654,22 +686,9 @@ describe('IExternalHooksRunnerService integration', () => {
         }),
       );
 
-      eventBus.publish(
-        new TurnStarted({
-          agentId: 'main',
-          turnId: 1,
-          origin: { kind: 'system_trigger', name: 'stop_hook' },
-        }),
-      );
+      publishCoreTurnStarted(eventBus, 1, { kind: 'system_trigger', name: 'stop_hook' });
       await loop.hooks.onDidFinishStep.run({ ...makeAfterStep(signal), turnId: 1 });
-      eventBus.publish(
-        new TurnEnded({
-          agentId: 'main',
-          turnId: 1,
-          reason: 'completed',
-          durationMs: 0,
-        }),
-      );
+      publishCoreTurnEnded(eventBus, 1, { type: 'done' });
       await waitForAssertion(() => {
         expect(stopInputs).toHaveLength(2);
       });
@@ -740,21 +759,8 @@ describe('IExternalHooksRunnerService integration', () => {
       const signal = new AbortController().signal;
       await loop.hooks.onDidFinishStep.run(makeAfterStep(signal));
 
-      eventBus.publish(
-        new TurnStarted({
-          agentId: 'main',
-          turnId: 0,
-          origin: { kind: 'system_trigger', name: 'stop_hook' },
-        }),
-      );
-      eventBus.publish(
-        new TurnEnded({
-          agentId: 'main',
-          turnId: 0,
-          reason: 'completed',
-          durationMs: 0,
-        }),
-      );
+      publishCoreTurnStarted(eventBus, 0, { kind: 'system_trigger', name: 'stop_hook' });
+      publishCoreTurnEnded(eventBus, 0, { type: 'done' });
 
       await waitForAssertion(() => {
         expect(stopInputs).toHaveLength(1);
@@ -1047,14 +1053,7 @@ describe('IExternalHooksRunnerService integration', () => {
 
       const afterStep = makeAfterStep(new AbortController().signal);
       await loop.hooks.onDidFinishStep.run(afterStep);
-      eventBus.publish(
-        new TurnEnded({
-          agentId: 'main',
-          turnId: afterStep.turnId,
-          reason: 'completed',
-          durationMs: 0,
-        }),
-      );
+      publishCoreTurnEnded(eventBus, afterStep.turnId, { type: 'done' });
       await flushMicrotasks();
       expect(loop.snapshot().hasPendingRequests).toBe(false);
 
@@ -1758,21 +1757,8 @@ describe('IExternalHooksRunnerService integration', () => {
       const eventBus = ix.get(IEventBus);
       await flushMicrotasks();
 
-      eventBus.publish(
-        new TurnStarted({
-          agentId: 'main',
-          turnId: 3,
-          origin: { kind: 'system_trigger', name: 'goal' },
-        }),
-      );
-      eventBus.publish(
-        new TurnStarted({
-          agentId: 'main',
-          turnId: 4,
-          origin: { kind: 'user' },
-          prompt: 'user text',
-        }),
-      );
+      publishCoreTurnStarted(eventBus, 3, { kind: 'system_trigger', name: 'goal' });
+      publishCoreTurnStarted(eventBus, 4, { kind: 'user' }, 'user text');
       const queuedContent = [{ type: 'text' as const, text: 'later' }];
       eventBus.publish(
         new PromptQueued({
@@ -1849,13 +1835,7 @@ describe('IExternalHooksRunnerService integration', () => {
       ]);
 
       effectiveCwd = '/promoted';
-      eventBus.publish(
-        new TurnStarted({
-          agentId: 'main',
-          turnId: 5,
-          origin: { kind: 'user' },
-        }),
-      );
+      publishCoreTurnStarted(eventBus, 5, { kind: 'user' });
       await flushMicrotasks();
       expect(fired.at(-1)).toMatchObject({
         event: 'TurnStarted',

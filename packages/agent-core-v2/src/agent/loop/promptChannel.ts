@@ -93,15 +93,14 @@ export class AgentPromptChannel implements IAgentPromptChannel {
       }),
       { steerIfActive: true },
     );
-    const handle = this.loop.promptHandle(id)!;
+    const initial = this.loop.promptSnapshot(id)!;
     if (!steerable && (status.state === 'running' || status.paused || status.queue.length > 0)) {
-      return { prompt_id: id, created_at: handle.createdAt, state: 'queued', steered: false };
+      return { prompt_id: id, created_at: initial.createdAt, state: 'queued', steered: false };
     }
-    await Promise.race([handle.launched, handle.completion]);
-    const turn = await handle.launched;
+    const { snapshot, turn } = await this.loop.waitPrompt(id, 'launched-or-completed');
     if (turn === undefined) {
-      if (handle.state === 'blocked') {
-        return { prompt_id: id, created_at: handle.createdAt, state: 'blocked', steered: false };
+      if (snapshot.state === 'blocked') {
+        return { prompt_id: id, created_at: snapshot.createdAt, state: 'blocked', steered: false };
       }
       throw new Error2(ErrorCodes.INTERNAL, 'Steer failed to launch a turn');
     }
@@ -110,7 +109,7 @@ export class AgentPromptChannel implements IAgentPromptChannel {
     return {
       turn_id: turn.id,
       prompt_id: id,
-      created_at: handle.createdAt,
+      created_at: snapshot.createdAt,
       state: 'running',
       steered: steerable && turn.id === status.activeTurnId,
     };
@@ -134,7 +133,7 @@ async function launchResult(
   loop: IAgentLoopService,
   id: string,
 ): Promise<PromptLaunchResult | undefined> {
-  const turn = await loop.promptHandle(id)?.launched;
+  const turn = await loop.waitPrompt(id, 'launched');
   if (turn === undefined) return undefined;
   await turn.ready.catch(() => undefined);
   await turn.started.catch(() => undefined);

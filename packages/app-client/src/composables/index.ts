@@ -57,5 +57,6 @@ export * from './useWorkspaceLoader';
 export * from './useCliSessionImportNotice';
 export * from './useCliSessionImportActions';
 export * from './usePinnedOrdering';
+export * from './useWarningActions';
 export * from './useWorkspaceFiles';
 export * from './useFileDiffs';

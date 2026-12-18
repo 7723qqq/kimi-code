@@ -714,12 +714,11 @@ async function runNativeTurn(
       content: [{ type: 'text', text: prompt }],
       attributes: { origin: { kind: 'user' }, tracked: true },
     });
-    const handle = loop.promptHandle(id)!;
-    const turn = await handle.launched;
+    const turn = await loop.waitPrompt(id, 'launched');
     if (turn === undefined) {
       // A prompt blocked by an onBeforeSubmitPrompt hook never launches a turn.
       writer.finish();
-      const completion = await handle.completion;
+      const completion = await loop.waitPrompt(id, 'completed');
       throw new Error(
         completion.state === 'blocked'
           ? t('tui.statusMessages.promptBlocked')

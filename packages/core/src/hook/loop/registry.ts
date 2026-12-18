@@ -164,7 +164,12 @@ const chains: HookChains<LoopHooks> = {
       const decided = run.decision?.blocked;
       const blocked = decided === undefined ? run.blocked : signed(decided, item);
       if (blocked !== undefined) {
-        return wrapHookChainResult({ decision: { messages, blocked }, failures, rewrittenBy });
+        const turnOutcome = run.decision?.turnOutcome;
+        return wrapHookChainResult({
+          decision: { messages, blocked, ...(turnOutcome === undefined ? {} : { turnOutcome }) },
+          failures,
+          rewrittenBy,
+        });
       }
     }
     return wrapHookChainResult<StepStartingDecision | void>({

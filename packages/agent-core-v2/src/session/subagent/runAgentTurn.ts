@@ -67,7 +67,7 @@ export async function runAgentTurn(
             message: { role: 'user', content: [] },
             meta: { origin: { kind: 'retry' } },
           }));
-    const launched = await loop.promptHandle(id)?.launched;
+    const launched = await loop.waitPrompt(id, 'launched');
     if (launched === undefined) throw new Error2(ErrorCodes.INTERNAL, 'Agent turn could not be started');
     turn = launched;
   } catch (error) {

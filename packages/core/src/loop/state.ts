@@ -5,7 +5,7 @@ import type { ToolExecutionHandler, ToolResult } from '#/tool/types';
 import { withAbort, type AbortScope } from '#/utils/abort';
 import type { LoopHoldKind } from './contract/hold';
 import type { Inbox, MessageSource, QueuedItem, TurnTrigger } from './contract/inbox';
-import type { AsyncToolOutcome, Cause, StepOutcome, ToolCallOutcome, TurnOutcome } from './contract/outcome';
+import type { AsyncToolOutcome, Cause, StepOutcome, TerminalTurnOutcome, ToolCallOutcome, TurnOutcome } from './contract/outcome';
 import type { LoopProfile } from './contract/profile';
 import type { HookFailure } from '#/hook/loop/failure';
 import type { LoopRecordState } from './record';
@@ -64,6 +64,7 @@ export interface LiveTurn extends LoopTurn {
   pending: QueuedItem[];
   readonly scope: AbortScope;
   outcome?: TurnOutcome;
+  terminalOutcome?: TerminalTurnOutcome;
   readonly promptOnly?: true;
   readonly resumed?: true;
   announced: boolean;

@@ -48,7 +48,7 @@ export class RestGateway implements IRestGateway {
       message: { role: 'user', content: [{ type: 'text', text: input }] },
       meta: { origin: { kind: 'user' }, tracked: true },
     }));
-    const turn = await loop.promptHandle(id)?.launched;
+    const turn = await loop.waitPrompt(id, 'launched');
     if (turn === undefined) return undefined;
     await turn.ready.catch(() => undefined);
     await turn.started.catch(() => undefined);
@@ -67,7 +67,7 @@ export class RestGateway implements IRestGateway {
       }),
       { steerIfActive: true },
     );
-    const turn = await service.promptHandle(id)?.launched;
+    const turn = await service.waitPrompt(id, 'launched');
     if (turn === undefined) return undefined;
     await turn.ready.catch(() => undefined);
     await turn.started.catch(() => undefined);

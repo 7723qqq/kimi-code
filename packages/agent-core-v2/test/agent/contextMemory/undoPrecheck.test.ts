@@ -3,6 +3,8 @@ import { describe, expect, it } from 'bun:test';
 import { castDraft } from 'immer';
 
 import { ContextUndo } from '#/agent/contextMemory/contextEvents';
+import { cutTurnUndo, wireLinesOf } from '#/agent/undo/turnUndo';
+import type { WireRecord } from '#/wire/record';
 import {
   computeUndoCut,
   contextMemoryKey,
@@ -137,4 +139,34 @@ describe('contextUndo op', () => {
       expect(applyContextUndo(state, count)).toBe(state);
     },
   );
+});
+
+describe('cutTurnUndo turn clock', () => {
+  function prompt(value: string): WireRecord {
+    return {
+      type: 'turn.prompt',
+      input: [text(value)],
+      origin: { kind: 'user' },
+      promptId: value,
+      turnId: 0,
+      trigger: 'normal',
+    };
+  }
+
+  it('keeps undo anchors collision-free across retracted turn reuse and legacy steer expansion', () => {
+    const records: WireRecord[] = [
+      { type: 'turn.cancel', turnId: 0, target: 'queued' },
+      { ...prompt('first'), turnId: 0 },
+      { type: 'turn.steer', input: [text('steer one')], origin: { kind: 'user' }, turnId: 0 },
+      { type: 'turn.steer', input: [text('steer two')], origin: { kind: 'user' }, turnId: 0 },
+      { type: 'turn.ended', turnId: 0, reason: 'completed' },
+      { ...prompt('second'), turnId: 1 },
+      { type: 'turn.ended', turnId: 1, reason: 'completed' },
+      { type: 'turn.cancel', turnId: 4, target: 'queued' },
+      { ...prompt('third'), turnId: 4 },
+    ];
+    const result = cutTurnUndo(wireLinesOf(records), new Set(), 1);
+    expect(result.anchors.map((anchor) => anchor.turnId)).toEqual([0, 1, 2, 3, 4]);
+    expect(result.cut).toMatchObject({ index: 8, line: 8 });
+  });
 });

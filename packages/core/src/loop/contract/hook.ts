@@ -1,6 +1,6 @@
 import type { ContentPart, Message, ToolCall } from '@moonshot-ai/core/llm/message';
 import type { QueuedItem, TurnTrigger } from './inbox';
-import type { Cause, StepOutcome } from './outcome';
+import type { Cause, StepOutcome, TerminalTurnOutcome } from './outcome';
 import type { LoopProfile } from './profile';
 
 export interface ToolResult {
@@ -56,11 +56,16 @@ export type MessageAppendingDecision = { readonly message?: Message; readonly bl
 export type StepStartingDecision = {
   readonly messages?: readonly Message[];
   readonly blocked?: Cause;
+  readonly turnOutcome?: TerminalTurnOutcome;
 };
 
 export type ToolBatchStartingDecision = { readonly blocked: Cause; readonly result?: ToolResult };
 
-export type StepStoppingVerdict = { readonly type: 'continue' | 'done'; readonly cause: Cause };
+export type StepStoppingVerdict = {
+  readonly type: 'continue' | 'done';
+  readonly cause: Cause;
+  readonly turnOutcome?: TerminalTurnOutcome;
+};
 
 export type StepContinuingVerdict = { readonly type: 'done' | 'blocked'; readonly cause: Cause };
 

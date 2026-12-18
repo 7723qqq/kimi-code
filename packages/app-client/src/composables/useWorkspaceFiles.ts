@@ -18,9 +18,9 @@ import {
 import { getDeviceApi, getKimiWebApi } from '../client/deps';
 import { filesStore, type FileTreeWorkspaceScope } from '../stores/files';
 import { sessionsStore } from '../stores/sessions';
-import { warningsStore } from '../stores/warnings';
 import { workspacesStore } from '../stores/workspaces';
 import type { FileSearch } from './useMentionMenu';
+import { useWarningActions } from './useWarningActions';
 
 const FS_PATH_NOT_FOUND_CODE = 40409;
 const FS_TOO_LARGE_CODE = 41302;
@@ -127,6 +127,7 @@ function workspaceMachineApi(workspaceId: string | null | undefined) {
 
 export function useWorkspaceFiles() {
   const store = filesStore();
+  const { pushOperationFailure } = useWarningActions();
 
   async function loadGitStatus(sessionId: string, options?: ReadRequestOptions & { root?: string }): Promise<void> {
     if (options?.signal?.aborted) return;
@@ -295,7 +296,7 @@ export function useWorkspaceFiles() {
       await getKimiWebApi().openFile(sid, { path, line });
       return true;
     } catch (error) {
-      warningsStore().pushOperationFailure('openFile', error, { sessionId: sid });
+      pushOperationFailure('openFile', error, { sessionId: sid });
       return false;
     }
   }
@@ -307,7 +308,7 @@ export function useWorkspaceFiles() {
       await getKimiWebApi().revealFile(sid, { path });
       return true;
     } catch (error) {
-      warningsStore().pushOperationFailure('revealFile', error, { sessionId: sid });
+      pushOperationFailure('revealFile', error, { sessionId: sid });
       return false;
     }
   }

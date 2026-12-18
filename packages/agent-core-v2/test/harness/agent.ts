@@ -52,7 +52,6 @@ import type { UserToolRegistration } from '#/agent/userTool/userTool';
 import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
 import { getConfigSectionContributions } from '#/app/config/configSectionContributions';
 import { applySectionEnv } from '#/app/config/configService';
-import { IFeatureManager } from '#/app/feature/featureManager';
 import { IFlagService } from '#/app/flag/flag';
 import { IAgentCronService } from '#/features/cron/cronService';
 import { IGoalDeadlineScheduler } from '#/features/goal/goalDeadlineScheduler';
@@ -970,42 +969,6 @@ function collectScopeSeed(
   return seed;
 }
 
-function reassertServiceOverrides(
-  overrides: readonly TestAgentScopedServiceOverride[],
-  scope: TestAgentServiceScope,
-  instantiation: IInstantiationService,
-): void {
-  const contributed = new Set(
-    instantiation
-      .invokeFunction((accessor) => accessor.get(IFeatureManager))
-      .contributedServices()
-      .filter((entry) => entry.scope === scope)
-      .map((entry) => entry.id),
-  );
-  if (contributed.size === 0) {
-    return;
-  }
-  const reg: TestAgentServiceRegistration = {
-    define: (id, ctor) => {
-      if (contributed.has(id)) instantiation.provide(id, new SyncDescriptor(ctor));
-    },
-    defineDescriptor: (id, descriptor) => {
-      if (contributed.has(id)) instantiation.provide(id, descriptor);
-    },
-    defineInstance: (id, instance) => {
-      if (contributed.has(id)) instantiation.provide(id, instance);
-    },
-    definePartialInstance: (id, instance) => {
-      if (contributed.has(id)) instantiation.provide(id, instance as never);
-    },
-  };
-  for (const override of overrides) {
-    if (override.scope === scope) {
-      override.register(reg);
-    }
-  }
-}
-
 class PersistenceAppendLogStore implements IAppendLogStore {
   declare readonly _serviceBrand: undefined;
   readonly onDidWrite: IAppendLogStore['onDidWrite'] = Event.None as IAppendLogStore['onDidWrite'];
@@ -1398,7 +1361,6 @@ export class AgentTestContext {
       'app',
     );
     this.root = createAppScope({ seeds: appSeeds });
-    reassertServiceOverrides(this.serviceOverrides, 'app', this.root.instantiation);
     const hookRunnerSeed = appSeeds.find(([id]) => id === IExternalHooksRunnerService);
     if (hookRunnerSeed !== undefined) {
       this.root.instantiation.provide(
@@ -1496,7 +1458,6 @@ export class AgentTestContext {
         'session',
       ),
     });
-    reassertServiceOverrides(this.serviceOverrides, 'session', this.session.instantiation);
     const workspace = this.session.accessor.get(ISessionWorkspaceContext);
 
     const agentScopeContext = makeAgentScopeContext({
@@ -1618,7 +1579,6 @@ export class AgentTestContext {
     const harnessAgentContext = this.agent.accessor.get(IAgentScopeContext).agentContext;
     this.session.accessor.get(ISessionEventBus).activateAgent(harnessAgentContext);
     this.installInteractionBridge();
-    reassertServiceOverrides(this.serviceOverrides, 'agent', this.agent.instantiation);
 
     const eventBus = this.get(IEventBus);
     this.disposables.push(

@@ -729,7 +729,7 @@ describe('server-v2 /api/v1 prompts', () => {
       activePromptId: 'active-skill',
       queue: [],
     });
-    const lookup = spyOn(loop, 'promptHandle').mockImplementation(
+    const lookup = spyOn(loop, 'promptSnapshot').mockImplementation(
       (promptId) => (promptId === 'active-skill' ? handle : undefined) as never,
     );
     try {

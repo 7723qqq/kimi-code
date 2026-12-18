@@ -60,6 +60,8 @@ describe('RestGateway', () => {
       });
       return { id: 'p' };
     }) as StubLoop['submit'];
+    const promptTurn = turnService.startTurn();
+    turnService.waitPrompt = (async () => promptTurn) as unknown as StubLoop['waitPrompt'];
 
     const agentHandle: IAgentScopeHandle = {
       id: 'main',

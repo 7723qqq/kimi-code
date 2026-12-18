@@ -24,16 +24,13 @@ import {
 } from '@moonshot-ai/app-core/lib';
 import type { PermissionMode } from '@moonshot-ai/app-core/client/types';
 import { getKimiWebApi } from '../client/deps';
+import type { OperationFailureReporter } from '../contracts';
 import { clientPinia } from './pinia';
 import { modelsStore } from './models';
 import { permissionsStore } from './permissions';
 
 export interface ConfigHooks {
-  pushOperationFailure: (
-    operation: string,
-    err: unknown,
-    opts?: { title?: string; message?: string; sessionId?: string },
-  ) => void;
+  pushOperationFailure: OperationFailureReporter;
   pushConfigWarnings: (warnings: readonly { domain?: string; message: string }[]) => void;
 }
 

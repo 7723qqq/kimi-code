@@ -9,7 +9,7 @@ import {
   type WorkspaceTrustRequest,
   type WorkspaceTrustResult,
 } from '../stores/workspaces';
-import { warningsStore } from '../stores/warnings';
+import { useWarningActions } from './useWarningActions';
 
 function toWorkspaceTrustError(operation: 'read' | 'write', error: unknown): WorkspaceTrustError {
   const result: WorkspaceTrustError = {
@@ -30,11 +30,12 @@ function toWorkspaceTrustError(operation: 'read' | 'write', error: unknown): Wor
 export function useWorkspaceTrustActions(t: Translator) {
   const store = workspacesStore();
   const hosts = hostsStore();
+  const { pushOperationFailure } = useWarningActions();
 
   function reportTrustError(workspaceId: string, error: WorkspaceTrustError): void {
     store.setTrustError(workspaceId, error);
     if (store.activeWorkspaceId !== workspaceId || store.hasTrustErrorNotified(workspaceId, error)) return;
-    warningsStore().pushOperationFailure(
+    pushOperationFailure(
       error.operation === 'read' ? 'ensureWorkspaceTrust' : 'trustWorkspace',
       error.originalError,
       {

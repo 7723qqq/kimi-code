@@ -301,6 +301,38 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
         activeRequestId: undefined,
       };
     },
+    promptSnapshot: (id: string) => {
+      const handle = handles.get(id);
+      if (handle === undefined) return undefined;
+      return {
+        id: handle.id,
+        userMessageId: handle.userMessageId,
+        createdAt: handle.createdAt,
+        state: handle.state,
+        message: handle.message,
+      };
+    },
+    async waitPrompt(
+      id: string,
+      mode: 'launched' | 'completed' | 'settled' | 'launched-or-completed' = 'launched',
+    ) {
+      const handle = handles.get(id);
+      if (handle === undefined) throw new Error(`missing prompt ${id}`);
+      if (mode === 'completed' || mode === 'settled') return handle.completion;
+      const turn = await Promise.race([
+        handle.launched,
+        handle.completion.then(() => undefined),
+      ]);
+      if (mode === 'launched') return turn;
+      const snapshot = {
+        id: handle.id,
+        userMessageId: handle.userMessageId,
+        createdAt: handle.createdAt,
+        state: handle.state,
+        message: handle.message,
+      };
+      return turn === undefined ? { snapshot } : { snapshot, turn };
+    },
     promptHandle: (id: string) => handles.get(id),
     cancel(target: LoopCancelTarget | undefined, reason: unknown) {
       cancels.push({ turnId: target?.turnId, reason });

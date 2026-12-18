@@ -15,8 +15,8 @@ import type {
   TurnStartingEvent,
   TurnStartingVerdict,
 } from '#/loop/contract/hook';
-import type { Cause, StepEndingPoint, StepOutcome } from '#/loop/contract/outcome';
-import { isCause, isMessage, isObject, isToolResult } from '#/loop/guards';
+import type { Cause, StepEndingPoint, StepOutcome, TerminalTurnOutcome } from '#/loop/contract/outcome';
+import { isCause, isMessage, isObject, isTerminalTurnOutcome, isToolResult } from '#/loop/guards';
 
 export function isTurnStartingVerdict(value: unknown): value is TurnStartingVerdict {
   return isObject(value) && value['type'] === 'blocked' && isCause(value['cause']);
@@ -35,7 +35,8 @@ export function isStepStartingDecision(value: unknown): value is StepStartingDec
     isObject(value) &&
     (value['messages'] === undefined ||
       (Array.isArray(value['messages']) && value['messages'].every(isMessage))) &&
-    (value['blocked'] === undefined || isCause(value['blocked']))
+    (value['blocked'] === undefined || isCause(value['blocked'])) &&
+    (value['turnOutcome'] === undefined || isTerminalTurnOutcome(value['turnOutcome']))
   );
 }
 
@@ -48,7 +49,12 @@ export function isToolBatchStartingDecision(value: unknown): value is ToolBatchS
 }
 
 export function isStepStoppingVerdict(value: unknown): value is StepStoppingVerdict {
-  return isObject(value) && (value['type'] === 'continue' || value['type'] === 'done') && isCause(value['cause']);
+  return (
+    isObject(value) &&
+    (value['type'] === 'continue' || value['type'] === 'done') &&
+    isCause(value['cause']) &&
+    (value['turnOutcome'] === undefined || isTerminalTurnOutcome(value['turnOutcome']))
+  );
 }
 
 export function isStepContinuingVerdict(value: unknown): value is StepContinuingVerdict {
@@ -136,6 +142,7 @@ export interface StepStartingRun {
   messages: readonly Message[];
   rewrittenBy?: string;
   blocked?: Cause;
+  turnOutcome?: TerminalTurnOutcome;
   failures: HookFailure[];
 }
 
@@ -147,10 +154,12 @@ export async function runStepStarting(
   const hook = hooks['step.starting'];
   if (hook === undefined) return { messages: event.messages, failures: [] };
   const run = await runItem('step.starting', () => hook(event, signal), isStepStartingDecision);
+  const blocked = run.decision?.blocked ?? run.blocked;
   return {
     messages: run.decision?.messages ?? event.messages,
     rewrittenBy: run.rewrittenBy,
-    blocked: run.decision?.blocked ?? run.blocked,
+    blocked,
+    turnOutcome: run.decision?.blocked === undefined ? undefined : run.decision.turnOutcome,
     failures: run.failures,
   };
 }
@@ -191,6 +200,7 @@ export interface StepEndingFailure {
 export interface StepEndingRun {
   outcome: StepOutcome;
   stoppingDecided: boolean;
+  turnOutcome?: TerminalTurnOutcome;
   failures: StepEndingFailure[];
 }
 
@@ -211,6 +221,14 @@ export function runStepEnding(
   };
   const finishStopping = (stopping: ItemRun<StepStoppingVerdict>): StepEndingRun | Promise<StepEndingRun> => {
     failures.push(...stopping.failures.map((failure) => ({ point: 'step.stopping' as const, failure })));
+    if (stopping.decision?.turnOutcome !== undefined) {
+      return {
+        outcome: draft.type === 'failed' ? draft : { type: 'done', cause: stopping.decision.cause },
+        stoppingDecided: true,
+        turnOutcome: stopping.decision.turnOutcome,
+        failures,
+      };
+    }
     if (stopping.blocked !== undefined) {
       return { outcome: { type: 'blocked', at: 'step.stopping', cause: stopping.blocked }, stoppingDecided: true, failures };
     }

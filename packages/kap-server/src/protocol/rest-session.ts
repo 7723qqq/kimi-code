@@ -358,6 +358,18 @@ export const importSessionsRequestSchema = z
   .superRefine(refineBatchSessionIds);
 export type ImportSessionsRequest = z.infer<typeof importSessionsRequestSchema>;
 
+export const sessionImportHintQuerySchema = z
+  .object({
+    target: visibilityClientKindSchema,
+  })
+  .strict();
+export type SessionImportHintQuery = z.infer<typeof sessionImportHintQuerySchema>;
+
+export const sessionImportHintResponseSchema = z.object({
+  client_kinds: z.array(clientKindSchema),
+});
+export type SessionImportHintResponse = z.infer<typeof sessionImportHintResponseSchema>;
+
 export const getSessionResponseSchema = sessionSchema;
 export type GetSessionResponse = z.infer<typeof getSessionResponseSchema>;
 

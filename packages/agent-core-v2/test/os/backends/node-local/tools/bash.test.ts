@@ -1040,7 +1040,7 @@ describe('BashTool', () => {
     const { runner } = createTestRunner(processWithOutput());
     const tool = bashTool(runner);
 
-    expect(tool.description).toContain('File patterns → `Glob`');
+    expect(tool.description).toContain('File paths → `Glob`');
     expect(tool.description).toContain('Use `ls` for directory entries');
     expect(tool.description).toContain('A commit request does not authorize a push');
     expect(tool.description).toContain('run_in_background=true');

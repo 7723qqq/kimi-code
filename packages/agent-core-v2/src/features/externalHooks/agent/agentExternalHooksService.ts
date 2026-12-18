@@ -13,8 +13,13 @@ import {
 import type { CompactionResult } from '#/agent/fullCompaction/types';
 import { IAgentLoopService, type AfterStepContext } from '#/agent/loop/loop';
 import { type PromptSubmitContext } from '#/agent/loop/loop';
-import { TurnStarted } from '#/agent/loop/turnEvents';
-import { TurnEnded } from '#/agent/loop/turnOps';
+import {
+  lastUserMessage,
+  onCoreTurnLifecycle,
+  turnOutcomeResult,
+  type CoreTurnEndResult,
+  type CoreTurnStart,
+} from '#/agent/loop/coreLoopEvent';
 import { PromptQueued } from '#/agent/prompt/promptEvents';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import {
@@ -326,23 +331,43 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
   }
 
   private registerTurnHooks(): void {
-    this._register(this.eventBus.subscribe(TurnStarted, (e) => this.notifyTurnStarted(e)));
-    this._register(this.eventBus.subscribe(TurnEnded, (e) => this.notifyTurnEnded(e)));
+    this._register(
+      onCoreTurnLifecycle(
+        this.eventBus,
+        {
+          onStarted: (turnId, envelope, started) => {
+            void turnId;
+            void envelope;
+            this.notifyTurnStarted(started);
+          },
+          onEnded: (event, envelope) =>
+            this.notifyTurnEnded(event.turnId, turnOutcomeResult(event.outcome, envelope.committed)),
+        },
+        {
+          fallbackMessage: () => {
+            const loop = this.loop;
+            return loop === undefined || typeof loop.rawHistory !== 'function'
+              ? undefined
+              : lastUserMessage(loop.rawHistory());
+          },
+        },
+      ),
+    );
   }
 
-  private notifyTurnStarted(event: TurnStarted): void {
-    if (event.origin.kind === 'system_trigger' && event.origin.name === 'stop_hook') {
-      this.stopHookContinuationTurnIds.add(event.turnId);
+  private notifyTurnStarted({ turnId, origin, prompt }: CoreTurnStart): void {
+    if (origin.kind === 'system_trigger' && origin.name === 'stop_hook') {
+      this.stopHookContinuationTurnIds.add(turnId);
     }
     this.fireAndForget(
       'TurnStarted',
       {
-        turnId: event.turnId,
-        originKind: event.origin.kind,
-        originName: 'name' in event.origin ? event.origin.name : undefined,
-        prompt: event.prompt,
+        turnId,
+        originKind: origin.kind,
+        originName: 'name' in origin ? origin.name : undefined,
+        prompt,
       },
-      event.origin.kind,
+      origin.kind,
     );
   }
 
@@ -546,17 +571,17 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
     return false;
   }
 
-  private notifyTurnEnded(event: TurnEnded): void {
-    const stopHookContinuation = this.stopHookContinuationTurnIds.delete(event.turnId);
-    const facts = this.stepFactsByTurn.get(event.turnId);
-    this.stepFactsByTurn.delete(event.turnId);
-    if (event.reason === 'failed' && event.error !== undefined) {
-      this.notifyStopFailure(event.error, new AbortController().signal);
+  private notifyTurnEnded(turnId: number, result: CoreTurnEndResult): void {
+    const stopHookContinuation = this.stopHookContinuationTurnIds.delete(turnId);
+    const facts = this.stepFactsByTurn.get(turnId);
+    this.stepFactsByTurn.delete(turnId);
+    if (result.reason === 'failed' && result.error !== undefined) {
+      this.notifyStopFailure(result.error, new AbortController().signal);
     }
-    if (event.reason === 'cancelled') {
-      this.fireAndForget('Interrupt', { turnId: event.turnId, reason: 'cancelled' });
+    if (result.reason === 'cancelled') {
+      this.fireAndForget('Interrupt', { turnId, reason: 'cancelled' });
     }
-    if (event.reason !== 'completed' || facts === undefined) return;
+    if (result.reason !== 'completed' || facts === undefined) return;
     const loop = this.loop;
     if (loop === undefined || loop.snapshot().hasPendingRequests) return;
     const responseText = lastAssistantText(loop.history());

@@ -348,6 +348,7 @@ function handleWith(
           return { id: 'p' };
         },
         promptHandle: () => ({ launched: Promise.resolve(turn) }),
+        waitPrompt: async () => turn,
         settled: settled ?? (async () => (await turn).result),
         snapshot: () => events.snapshot(),
         cancel: (target?: unknown, reason?: unknown, options?: unknown) => {

@@ -10,6 +10,7 @@ import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { TurnEnded, TurnPrompt, TurnSteer } from '#/agent/loop/turnOps';
 import type { ReplayableStateMeta } from '#/state/state';
 import type { WireRecord } from '#/wire/record';
+import { WireTurnClock } from '#/wire/turnClock';
 import type { WireLine } from '#/wire/tree/tree';
 
 import { isUndoAnchorOrigin } from '#/agent/contextMemory/conversationTime';
@@ -101,8 +102,7 @@ export function projectTurnUndo(
 ): TurnUndoProjection {
   let anchors: TurnUndoAnchor[] = [];
   let stoppedAtCompaction = false;
-  let nextTurnId = 0;
-  const cancelledTurnIds = new Set<number>();
+  const clock = new WireTurnClock();
   for (let index = 0; index < records.length; index++) {
     const { record, line } = records[index]!;
     if (record.type === 'context.clear') {
@@ -124,16 +124,11 @@ export function projectTurnUndo(
     }
     if (record.type === 'turn.cancel') {
       const turnId = record['turnId'];
-      if (record['target'] !== undefined && typeof turnId === 'number' && turnId >= nextTurnId) {
-        cancelledTurnIds.add(turnId);
-        while (cancelledTurnIds.delete(nextTurnId)) nextTurnId += 1;
-      }
+      if (record['target'] !== undefined && typeof turnId === 'number') clock.cancelQueued(turnId);
       continue;
     }
     if (record.type === 'turn.steer') {
-      const turnId = nextTurnId;
-      nextTurnId += 1;
-      while (cancelledTurnIds.delete(nextTurnId)) nextTurnId += 1;
+      const turnId = clock.assignSteer();
       const promptIds = record['promptIds'];
       const promptId = typeof record['messageId'] === 'string'
         ? record['messageId']
@@ -156,9 +151,7 @@ export function projectTurnUndo(
     }
     if (record.type !== 'turn.prompt') continue;
     const explicitTurnId = record['turnId'];
-    const turnId = typeof explicitTurnId === 'number' ? explicitTurnId : nextTurnId;
-    nextTurnId = Math.max(nextTurnId, turnId + 1);
-    while (cancelledTurnIds.delete(nextTurnId)) nextTurnId += 1;
+    const turnId = clock.assignPrompt(typeof explicitTurnId === 'number' ? explicitTurnId : undefined);
     const prompt = turnPromptInput(record);
     if (!isUndoAnchorTurnPrompt(prompt)) continue;
     const promptId = prompt.promptId;

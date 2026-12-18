@@ -20,7 +20,6 @@ import {
   promptMetadataTextFromContentParts,
   ProfileError,
   type ContextMessage,
-  type PromptHandle,
   type PromptOrigin,
   type PromptState,
   type PromptWithSkillsResult,
@@ -517,7 +516,9 @@ async function steerPromptAction(ctx: PromptActionCtx): Promise<void> {
 function projectPromptList(loop: IAgentLoopService) {
   const snapshot = loop.snapshot();
   const active =
-    snapshot.activePromptId === undefined ? undefined : loop.promptHandle(snapshot.activePromptId);
+    snapshot.activePromptId === undefined
+      ? undefined
+      : loop.promptSnapshot(snapshot.activePromptId);
   return {
     active: active === undefined ? null : projectPromptSnapshot(active),
     queued: snapshot.queue
@@ -529,26 +530,22 @@ function projectPromptList(loop: IAgentLoopService) {
         const attributes = item.attributes as
           | { readonly promptId?: string; readonly origin?: PromptOrigin }
           | undefined;
-        const handle =
-          attributes?.promptId === undefined ? undefined : loop.promptHandle(attributes.promptId);
+        const prompt =
+          attributes?.promptId === undefined ? undefined : loop.promptSnapshot(attributes.promptId);
         return projectPromptSnapshot({
           id: attributes?.promptId ?? '',
-          userMessageId: handle?.userMessageId ?? attributes?.promptId ?? '',
-          createdAt: handle?.createdAt ?? '',
+          userMessageId: prompt?.userMessageId ?? attributes?.promptId ?? '',
+          createdAt: prompt?.createdAt ?? '',
           state: 'pending',
           message: {
             role: 'user',
-            content: [...(handle?.message.content ?? item.content)],
+            content: [...(prompt?.message.content ?? item.content)],
             toolCalls: [],
-            origin: (attributes?.origin as PromptOrigin | undefined) ?? handle?.message.origin,
+            origin: (attributes?.origin as PromptOrigin | undefined) ?? prompt?.message.origin,
           },
         });
       }),
   };
-}
-
-function projectPromptHandle(handle: PromptHandle) {
-  return projectPromptSnapshot(handle);
 }
 
 export function projectPromptSnapshot(prompt: {
@@ -827,13 +824,18 @@ export async function runPromptSubmission(
       if (attempt.handOff()) cancelHandedOffPrompt(resolved.prompt, id);
       attempt.enqueued();
       enqueued = true;
-      const handle = resolved.prompt.promptHandle(id)!;
-      if (status.state === 'idle' && !status.paused && status.queue.length === 0) {
-        await Promise.race([handle.launched, handle.completion]);
+      if (
+        (directSteer && status.state === 'running') ||
+        (status.state === 'idle' && !status.paused && status.queue.length === 0)
+      ) {
+        await resolved.prompt.waitPrompt(id, 'launched-or-completed');
       }
-      const settlement = watchPromptSettlements(resolved.events);
-      settlement.settle(id, () => preparedMedia?.discard());
-      return projectPromptHandle(handle);
+      const staging = preparedMedia;
+      void resolved.prompt.waitPrompt(id, 'launched-or-completed').then(
+        () => staging?.discard(),
+        () => staging?.discard(),
+      );
+      return projectPromptSnapshot(resolved.prompt.promptSnapshot(id)!);
     } catch (error) {
       if (!enqueued) {
         attempt.reopenHandOff();

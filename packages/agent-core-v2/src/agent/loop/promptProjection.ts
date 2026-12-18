@@ -17,7 +17,15 @@ import {
   PromptSubmitted,
 } from '#/agent/prompt/promptEvents';
 import type { LoopEmitted, TurnStartingEvent, TurnTrigger } from '@moonshot-ai/core/loop/index';
-import type { PromptCompletion, PromptHandle, PromptState, Turn, TurnResult } from './loop';
+import type {
+  PromptCompletion,
+  PromptHandle,
+  PromptSnapshot,
+  PromptState,
+  TerminalPromptState,
+  Turn,
+  TurnResult,
+} from './loop';
 
 export interface PromptProjection {
   readonly origin: PromptOrigin;
@@ -49,6 +57,11 @@ export interface PromptWaiter {
   settled?: boolean;
 }
 
+interface PromptTerminal {
+  readonly state: TerminalPromptState;
+  readonly result?: TurnResult;
+}
+
 interface ActivePromptState extends ActivePrompt {
   readonly steeredPromptIds: Set<string>;
 }
@@ -70,7 +83,7 @@ export class AgentPromptProjection {
         readonly turnSteerSent?: boolean;
       }
     | undefined;
-  private readonly terminalStates = new Map<string, PromptState>();
+  private readonly terminalStates = new Map<string, PromptTerminal>();
   private readonly pendingTurns = new Map<number, PendingTurn>();
   private readonly entriesByTurn = new Map<number, UserMessage>();
   private readonly materializedTurnIds = new Map<string, number>();
@@ -148,10 +161,37 @@ export class AgentPromptProjection {
     };
   }
 
+  snapshot(id: string): PromptSnapshot | undefined {
+    const waiter = this.waiters.get(id);
+    if (waiter === undefined) return undefined;
+    const projection = this.projectionOf(id);
+    const turnId = waiter.launchedTurn?.id;
+    const result = this.terminalStates.get(id)?.result;
+    return {
+      id,
+      userMessageId: projection?.userMessageId ?? '',
+      createdAt: projection?.createdAt ?? '',
+      state: this.stateOf(id),
+      message: projection?.message ?? EMPTY_HANDLE_MESSAGE,
+      ...(turnId === undefined ? {} : { turnId }),
+      ...(result === undefined ? {} : { result }),
+    };
+  }
+
+  launchedTurn(id: string): Turn | undefined {
+    return this.waiters.get(id)?.launchedTurn;
+  }
+
+  completion(id: string): PromptCompletion | undefined {
+    const terminal = this.terminalStates.get(id);
+    if (terminal === undefined) return undefined;
+    return { promptId: id, state: terminal.state, result: terminal.result };
+  }
+
   private stateOf(id: string): PromptState {
     if (this.isActive(id)) return 'running';
     if (this.steered.has(id)) return 'steered';
-    return this.terminalStates.get(id) ?? 'pending';
+    return this.terminalStates.get(id)?.state ?? 'pending';
   }
 
   isActive(id: string): boolean {
@@ -389,11 +429,11 @@ export class AgentPromptProjection {
     const waiter = pending?.waiter;
     if (waiter === undefined || waiter.settled === true) return;
     waiter.settled = true;
+    if (state === 'failed') waiter.failedEntry = pending?.entry;
+    this.terminalStates.set(waiter.id, { state });
     waiter.launched.resolve(undefined);
     waiter.completion.resolve({ promptId: waiter.id, result: undefined, state });
-    if (state === 'failed') waiter.failedEntry = pending?.entry;
     this.publishCompleted(waiter.id, state);
-    this.terminalStates.set(waiter.id, state);
   }
 
   project(event: LoopEmitted): void {
@@ -414,11 +454,11 @@ export class AgentPromptProjection {
     this.materializedTurnIds.delete(id);
     if (waiter === undefined || waiter.settled === true) return false;
     waiter.settled = true;
+    this.terminalStates.set(id, { state: 'cancelled' });
+    this.steered.delete(id);
     waiter.launched.resolve(undefined);
     waiter.completion.resolve({ promptId: id, result: undefined, state: 'cancelled' });
     this.publishAborted(id);
-    this.terminalStates.set(id, 'cancelled');
-    this.steered.delete(id);
     return true;
   }
 
@@ -430,11 +470,11 @@ export class AgentPromptProjection {
     for (const waiter of this.waiters.values()) {
       if (waiter.settled === true) continue;
       waiter.settled = true;
+      this.terminalStates.set(waiter.id, { state: 'failed' });
+      waiter.failedEntry = waiter.entry;
       waiter.launched.resolve(undefined);
       waiter.completion.resolve({ promptId: waiter.id, result: undefined, state: 'failed' });
-      waiter.failedEntry = waiter.entry;
       this.publishCompleted(waiter.id, 'failed');
-      this.terminalStates.set(waiter.id, 'failed');
     }
     this.pendingTurns.clear();
     this.entriesByTurn.clear();
@@ -444,9 +484,9 @@ export class AgentPromptProjection {
     for (const waiter of this.waiters.values()) {
       if (waiter.settled === true) continue;
       waiter.settled = true;
+      this.terminalStates.set(waiter.id, { state: 'cancelled' });
       waiter.launched.resolve(undefined);
       waiter.completion.resolve({ promptId: waiter.id, result: undefined, state: 'cancelled' });
-      this.terminalStates.set(waiter.id, 'cancelled');
     }
     this.pendingTurns.clear();
     this.entriesByTurn.clear();
@@ -491,11 +531,11 @@ export class AgentPromptProjection {
     if (waiter.settled === true) return;
     waiter.settled = true;
     const state = result.type === 'cancelled' ? 'cancelled' : result.type === 'failed' ? 'failed' : 'completed';
+    this.terminalStates.set(waiter.id, { state, result });
+    this.steered.delete(waiter.id);
     waiter.completion.resolve({ promptId: waiter.id, result, state });
     if (state === 'cancelled') this.publishAborted(waiter.id);
     else this.publishCompleted(waiter.id, state);
-    this.terminalStates.set(waiter.id, state);
-    this.steered.delete(waiter.id);
   }
 
   private projectionOf(id: string): (PromptProjection & { readonly state?: PromptState }) | undefined {
@@ -508,7 +548,7 @@ export class AgentPromptProjection {
     const steered = this.steered.get(id);
     if (steered !== undefined) return { ...steered, state: 'steered' };
     const entry = this.waiters.get(id)?.entry;
-    if (entry !== undefined) return { ...projectionFromEntry(entry), state: this.terminalStates.get(id) };
+    if (entry !== undefined) return { ...projectionFromEntry(entry), state: this.terminalStates.get(id)?.state };
     return undefined;
   }
 

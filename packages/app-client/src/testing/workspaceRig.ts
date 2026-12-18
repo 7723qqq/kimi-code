@@ -16,6 +16,7 @@ import type {
 } from '../client/useModelProviderState';
 import type { UseSideChat } from '../client/useSideChat';
 import { useConfirmDialog } from '../composables/useConfirmDialog';
+import { useWarningActions } from '../composables/useWarningActions';
 import { authStore } from '../stores/auth';
 import { goalStore, setGoalHooks } from '../stores/goal';
 import { modeStore, setModeHooks } from '../stores/mode';
@@ -56,6 +57,7 @@ export interface WorkspaceRigDeps {
 }
 
 export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDeps) {
+  const { pushOperationFailure, refreshSessionWarnings } = useWarningActions();
   const sessionSelection = createSessionSelection({
     modelProvider: deps.modelProvider,
     hasLoadedMessages: deps.hasLoadedMessages,
@@ -129,7 +131,7 @@ export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDe
       }),
   });
   setGoalHooks({
-    pushOperationFailure: warningsStore().pushOperationFailure,
+    pushOperationFailure,
     confirmGoalStart: (objective) =>
       confirm({
         title: t('workspace.goalStartTitle'),
@@ -205,7 +207,7 @@ export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDe
     flushQueueHead: promptPipeline.flushQueueHead,
     syncWorktreeHold: promptPipeline.syncWorktreeHold,
     runSessionWorktreeAction: promptPipeline.runSessionWorktreeAction,
-    refreshSessionWarnings: warningsStore().refreshSessionWarnings,
+    refreshSessionWarnings,
     markSessionWarningShown: warningsStore().markSessionWarningShown,
     setPlanMode: modeStore().setPlanMode,
     togglePlanMode: modeStore().togglePlanMode,

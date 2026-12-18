@@ -77,7 +77,7 @@ describe('AgentTitlePromptSource', () => {
             turn: undefined,
             activeRequestId: undefined,
           }),
-          promptHandle: (id: string) => (queue.active?.id === id ? queue.active : undefined),
+          promptSnapshot: (id: string) => (queue.active?.id === id ? queue.active : undefined),
         });
         reg.define(IAgentTitlePromptSource, AgentTitlePromptSourceService);
       },

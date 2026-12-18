@@ -1345,25 +1345,6 @@ describe('Agent config', () => {
         {
           "args": {
             "agentId": "main",
-            "event": {
-              "continuation": "none",
-              "outcome": {
-                "type": "done",
-              },
-              "requestId": undefined,
-              "stopReason": "completed",
-              "turnId": 0,
-              "type": "turn.ended",
-            },
-            "time": "<time>",
-          },
-          "event": "core.loop.event",
-          "response": undefined,
-          "type": "[rpc]",
-        },
-        {
-          "args": {
-            "agentId": "main",
             "continuation": "none",
             "modelSteps": [
               {
@@ -1393,6 +1374,60 @@ describe('Agent config', () => {
           },
           "event": "turn.ended",
           "type": "[wire]",
+        },
+        {
+          "args": {
+            "agentId": "main",
+            "committed": {
+              "agentId": "main",
+              "continuation": "none",
+              "error": undefined,
+              "interruptReason": undefined,
+              "modelSteps": [
+                {
+                  "isKfc": false,
+                  "model": "mock-model",
+                  "provider": "openai",
+                  "requestId": undefined,
+                  "role": "step",
+                  "step": 1,
+                },
+                {
+                  "isKfc": false,
+                  "model": "mock-model",
+                  "provider": "openai",
+                  "requestId": undefined,
+                  "role": "step",
+                  "step": 2,
+                },
+              ],
+              "reason": "completed",
+              "replyModel": {
+                "model": "mock-model",
+                "provider": "openai",
+              },
+              "requestId": undefined,
+              "stopReason": undefined,
+              "time": "<time>",
+              "traceId": undefined,
+              "turnId": 0,
+              "type": "turn.ended",
+            },
+            "event": {
+              "continuation": "none",
+              "outcome": {
+                "type": "done",
+              },
+              "requestId": undefined,
+              "stopReason": "completed",
+              "turnId": 0,
+              "type": "turn.ended",
+            },
+            "time": "<time>",
+          },
+          "event": "core.loop.event",
+          "response": undefined,
+          "type": "[rpc]",
         },
         {
           "args": {
@@ -1486,8 +1521,8 @@ describe('Agent config', () => {
       [wire] context.append_loop_event      { "agentId": "main", "event": { "type": "content.part", "uuid": "<uuid-7>", "turnId": "1", "step": 1, "stepUuid": "<uuid-6>", "block": 0, "part": { "type": "text", "text": "Now the changed config is active." }, "startedAt": "<time>" }, "time": "<time>" }
       [emit] core.loop.event                { "time": "<time>", "agentId": "main", "event": { "type": "step.ended", "turnId": 1, "step": 1, "outcome": { "type": "done" }, "timing": {}, "llmTiming": {} } }
       [wire] context.append_loop_event      { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-6>", "turnId": "1", "step": 1, "finishReason": "end_turn", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "messageId": "mock-3", "providerFinishReason": "completed", "rawFinishReason": "stop" }, "time": "<time>" }
-      [emit] core.loop.event                { "time": "<time>", "agentId": "main", "event": { "type": "turn.ended", "turnId": 1, "outcome": { "type": "done" }, "continuation": "none", "stopReason": "completed" } }
       [wire] turn.ended                     { "agentId": "main", "turnId": 1, "reason": "completed", "replyModel": { "provider": "openai", "model": "changed-model" }, "modelSteps": [ { "model": "changed-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" } ], "continuation": "none", "time": "<time>" }
+      [emit] core.loop.event                { "time": "<time>", "agentId": "main", "event": { "type": "turn.ended", "turnId": 1, "outcome": { "type": "done" }, "continuation": "none", "stopReason": "completed" }, "committed": { "type": "turn.ended", "time": "<time>", "agentId": "main", "turnId": 1, "reason": "completed", "replyModel": { "provider": "openai", "model": "changed-model" }, "modelSteps": [ { "model": "changed-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" } ], "continuation": "none" } }
       [emit] turn.ended                     { "time": "<time>", "agentId": "main", "turnId": 1, "reason": "completed", "replyModel": { "provider": "openai", "model": "changed-model" }, "modelSteps": [ { "model": "changed-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" } ], "continuation": "none" }"
     `);
     expect(renderSnapshot(ctx.lastLlmInput())).toMatchInlineSnapshot(`

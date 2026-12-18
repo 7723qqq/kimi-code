@@ -72,7 +72,7 @@ import {
   type ForkAgentOptions,
   IAgentLifecycleService,
 } from "./agentLifecycle";
-import { TurnEnded } from "#/agent/loop/turnOps";
+import { onCoreTurnLifecycle } from "#/agent/loop/coreLoopEvent";
 import { IAgentTaskService } from "#/agent/task/task";
 import { IAgentContextMemoryService } from "#/agent/contextMemory/contextMemory";
 import {
@@ -131,8 +131,10 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
   ) {
     super();
     this._register(
-      bus.subscribe(TurnEnded, (event) => {
-        cancelInteractionsForTurn(event.agentId, this.ctx.sessionId, event.turnId);
+      onCoreTurnLifecycle(bus, {
+        onEnded: (event, envelope) => {
+          cancelInteractionsForTurn(envelope.agentId, this.ctx.sessionId, event.turnId);
+        },
       }),
     );
     this._register(

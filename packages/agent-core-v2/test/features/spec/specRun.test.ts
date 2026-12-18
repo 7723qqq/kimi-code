@@ -133,7 +133,8 @@ function makeRun(options: {
       submitted.push(message);
       return { id: 'prompt-1' };
     },
-    promptHandle: () => undefined,
+    promptSnapshot: () => undefined,
+    waitPrompt: async () => undefined,
   } as unknown as IAgentLoopService;
   const config = {
     get: (domain: string) =>

@@ -418,6 +418,8 @@ describe('AgentSkillService fire-and-forget', () => {
       snapshot: () => unknown;
       submit: () => { id: string };
       promptHandle: () => unknown;
+      promptSnapshot: () => unknown;
+      waitPrompt: () => Promise<unknown>;
       beginPromptAdmission: () => { dispose: () => void };
     },
   ): AgentSkillService {
@@ -445,6 +447,8 @@ describe('AgentSkillService fire-and-forget', () => {
     snapshot: () => ({ state: 'idle', activeTurnId: undefined, queue: [] }),
     submit: () => ({ id: 'prompt-1' }),
     promptHandle: () => undefined,
+    promptSnapshot: () => undefined,
+    waitPrompt: async () => undefined,
     beginPromptAdmission: () => ({ dispose: () => {} }),
   };
 
@@ -481,13 +485,16 @@ describe('AgentSkillService fire-and-forget', () => {
       {
         snapshot: () => ({ state: 'running', activeTurnId: 7, queue: [], paused: false }),
         submit: () => ({ id: 'prompt-1' }),
+        promptHandle: () => undefined,
         beginPromptAdmission: () => ({ dispose: () => {} }),
-        promptHandle: () => ({
-          launched: Promise.reject(new Error('launch failed')),
-          completion: new Promise(() => undefined),
+        promptSnapshot: () => ({
+          id: 'prompt-1',
+          userMessageId: 'prompt-1',
           createdAt: '2026-01-01T00:00:00.000Z',
           state: 'queued',
+          message: { role: 'user', content: [] },
         }),
+        waitPrompt: () => Promise.reject(new Error('launch failed')),
       },
     );
     const reported: unknown[] = [];

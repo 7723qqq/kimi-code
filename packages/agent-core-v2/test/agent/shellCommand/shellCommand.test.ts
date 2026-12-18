@@ -132,6 +132,9 @@ describe('AgentShellCommandService', () => {
 
   it('carries the foreground task id on shell events for mid-attach consumers', async () => {
     const fakeBash = {
+      name: 'Bash',
+      description: 'fake bash',
+      parameters: { type: 'object', properties: {} },
       resolveExecution: async () => ({
         isError: false as const,
         description: 'run',

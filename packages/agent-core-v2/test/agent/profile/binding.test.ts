@@ -282,7 +282,6 @@ describe('AgentProfileService.bind', () => {
       'plan',
       'draft-reviewer',
       'spec-verifier',
-      'spec-worker',
       'goal-verifier',
       'code-reviewer',
     ]);
@@ -300,7 +299,6 @@ describe('AgentProfileService.bind', () => {
       'plan',
       'draft-reviewer',
       'spec-verifier',
-      'spec-worker',
       'goal-verifier',
     ]);
 
@@ -327,7 +325,6 @@ describe('AgentProfileService.bind', () => {
       'plan',
       'draft-reviewer',
       'spec-verifier',
-      'spec-worker',
       'goal-verifier',
       'code-reviewer',
     ]);
@@ -378,7 +375,7 @@ describe('AgentProfileService.bind', () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     await ctx.get(IWireService).flush();
 
-    expect(svc.data().subagents).toEqual(['coder', 'explore', 'plan', 'draft-reviewer', 'spec-verifier', 'spec-worker', 'goal-verifier', 'code-reviewer']);
+    expect(svc.data().subagents).toEqual(['coder', 'explore', 'plan', 'draft-reviewer', 'spec-verifier', 'goal-verifier', 'code-reviewer']);
     expect(svc.data().thinkingLevel).toBe('off');
     expect(svc.data().activeToolNames).toEqual(['Read']);
   });

@@ -3,7 +3,7 @@ import { t } from '@moonshot-ai/kimi-i18n';
 import { Service } from '#/_base/di/service';
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
-import { TurnEnded } from '#/agent/loop/turnOps';
+import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
@@ -55,10 +55,11 @@ export class AgentSwarmService extends Service implements IAgentSwarmService {
       }),
     );
     this._register(
-      eventBus.subscribe(TurnEnded, () => {
-        if (this.shouldAutoExit) {
+      onCoreTurnLifecycle(eventBus, {
+        onEnded: () => {
+          if (!this.shouldAutoExit) return;
           this.exit();
-        }
+        },
       }),
     );
     this._register(

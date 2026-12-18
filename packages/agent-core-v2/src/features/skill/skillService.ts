@@ -217,24 +217,23 @@ export class AgentSkillService extends Disposable implements IAgentSkillService 
     } finally {
       admission.dispose();
     }
-    const handle = this.loop.promptHandle(id)!;
     if (!steerable && (status.state === 'running' || status.paused || status.queue.length > 0)) {
+      const queuedSnapshot = this.loop.promptSnapshot(id)!;
       if (prepared.length === 1) {
-        void handle.launched
+        void this.loop.waitPrompt(id, 'launched')
           .then((turn) => {
             if (turn?.id !== undefined) this.rememberModelToolParent(prepared[0]!.origin, turn.id);
           })
           .catch(onUnexpectedError);
       }
-      return { prompt_id: id, created_at: handle.createdAt, state: 'queued', steered: false };
+      return { prompt_id: id, created_at: queuedSnapshot.createdAt, state: 'queued', steered: false };
     }
-    await Promise.race([handle.launched, handle.completion]);
-    const turn = await handle.launched;
+    const { snapshot, turn } = await this.loop.waitPrompt(id, 'launched-or-completed');
     if (turn === undefined) {
-      if (handle.state === 'cancelled') {
-        return { prompt_id: id, created_at: handle.createdAt, state: 'queued', steered: false };
+      if (snapshot.state === 'cancelled') {
+        return { prompt_id: id, created_at: snapshot.createdAt, state: 'queued', steered: false };
       }
-      if (handle.state !== 'blocked') {
+      if (snapshot.state !== 'blocked') {
         throw new Error2(ErrorCodes.INTERNAL, 'promptWithSkills failed to launch a turn');
       }
     }
@@ -247,8 +246,8 @@ export class AgentSkillService extends Disposable implements IAgentSkillService 
     return {
       turn_id: turn?.id,
       prompt_id: id,
-      created_at: handle.createdAt,
-      state: handle.state === 'blocked' ? 'blocked' : 'running',
+      created_at: snapshot.createdAt,
+      state: snapshot.state === 'blocked' ? 'blocked' : 'running',
       steered: steerable && turn?.id === status.activeTurnId,
     };
   }
@@ -384,7 +383,7 @@ export class AgentSkillService extends Disposable implements IAgentSkillService 
       }),
       { steerIfActive: steer },
     );
-    return this.loop.promptHandle(id)!.launched;
+    return this.loop.waitPrompt(id, 'launched');
   }
 
   private renderSkillPrompt(skill: SkillDefinition, rawArgs: string): string {

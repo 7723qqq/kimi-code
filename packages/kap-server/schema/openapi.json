@@ -4538,7 +4538,7 @@
           }
         ]
       },
-      "GetSessionsImportableResponseOkGroupItemClientKind": {
+      "GetSessionsImportHintResponseOkClientKind": {
         "enum": [
           "desktop",
           "desktop/rc",
@@ -6906,7 +6906,7 @@
             "type": "array"
           },
           "client_kind": {
-            "$ref": "#/components/schemas/GetSessionsImportableResponseOkGroupItemClientKind"
+            "$ref": "#/components/schemas/GetSessionsImportHintResponseOkClientKind"
           },
           "created_at": {},
           "host_id": {
@@ -9998,7 +9998,7 @@
             "type": "boolean"
           },
           "client_kind": {
-            "$ref": "#/components/schemas/GetSessionsImportableResponseOkGroupItemClientKind"
+            "$ref": "#/components/schemas/GetSessionsImportHintResponseOkClientKind"
           },
           "created_at": {},
           "current_prompt_id": {
@@ -30432,6 +30432,87 @@
         ]
       }
     },
+    "/api/v1/sessions:import-hint": {
+      "get": {
+        "description": "List the client kinds that have created sessions hidden from the target client. Reads a cached hint without scanning session directories, so a kind stays listed after its sessions are imported.",
+        "operationId": "getSessionImportHint",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "enum": [
+                "desktop",
+                "cli",
+                "vscode",
+                "acp"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "client_kinds": {
+                              "items": {
+                                "$ref": "#/components/schemas/GetSessionsImportHintResponseOkClientKind"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "client_kinds"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailedWithDetails"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "sessions"
+        ]
+      }
+    },
     "/api/v1/sessions:importable": {
       "get": {
         "description": "Search sessions created by client_kinds (default: every importable kind) that are hidden from the target client and have a prompt, including archived ones, grouped by working directory on the server and paginated by cursor. q matches title, directory, or session id; session_id matches an exact session.",
@@ -30548,7 +30629,7 @@
                                           "type": "boolean"
                                         },
                                         "client_kind": {
-                                          "$ref": "#/components/schemas/GetSessionsImportableResponseOkGroupItemClientKind"
+                                          "$ref": "#/components/schemas/GetSessionsImportHintResponseOkClientKind"
                                         },
                                         "cwd": {
                                           "type": "string"

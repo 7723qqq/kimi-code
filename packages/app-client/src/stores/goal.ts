@@ -5,6 +5,7 @@ import { GOAL_OBJECTIVE_MAX_LENGTH, isDaemonApiError } from '@moonshot-ai/app-co
 import { applyRecordDiff } from '@moonshot-ai/app-core/client';
 import type { Translator } from '@moonshot-ai/app-core/contracts';
 import { getKimiWebApi, t } from '../client/deps';
+import type { OperationFailureReporter } from '../contracts';
 import type { PromptEnvelope, PromptEnvelopeContent } from '../client/types';
 import { composerDisplayText } from '../lib/browserReferenceSubmission';
 import { clientPinia } from './pinia';
@@ -35,11 +36,7 @@ export function goalErrorMessage(t: Translator, err: unknown, keys: Record<numbe
 }
 
 export interface GoalHooks {
-  pushOperationFailure: (
-    operation: string,
-    err: unknown,
-    opts?: { title?: string; message?: string; sessionId?: string },
-  ) => void;
+  pushOperationFailure: OperationFailureReporter;
   confirmGoalStart?: (objective: string) => Promise<boolean>;
   createDraftSession: (workspaceId: string) => Promise<string | null>;
   sendPrompt: (

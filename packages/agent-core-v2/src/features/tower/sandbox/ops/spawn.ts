@@ -555,7 +555,7 @@ export class TowerSpawnOp implements ExecutableTool<TowerSpawnInput> {
     for (const entry of loop.snapshot().queue) {
       const promptId = entry.attributes?.promptId;
       if (promptId === undefined) continue;
-      const state = loop.promptHandle(promptId)?.state;
+      const state = loop.promptSnapshot(promptId)?.state;
       if (state === 'completed' || state === 'failed' || state === 'cancelled' || state === 'blocked') {
         continue;
       }

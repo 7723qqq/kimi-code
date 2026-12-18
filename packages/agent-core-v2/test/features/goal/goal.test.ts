@@ -7,12 +7,13 @@ import { PassThrough, Readable, type Writable } from 'node:stream';
 import type { IDisposable } from '#/_base/di/lifecycle';
 import { isUserCancellation } from '#/_base/utils/abort';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
-import { USER_PROMPT_ORIGIN } from '#/agent/contextMemory/types';
+import { USER_PROMPT_ORIGIN, type PromptOrigin } from '#/agent/contextMemory/types';
+import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
+import type { TurnOutcome } from '@moonshot-ai/core/loop/index';
 import {
   createMaxStepsExceededError,
   IAgentLoopService,
   type AfterStepContext,
-  type PromptHandle,
 } from '#/agent/loop/loop';
 import { TurnStarted } from '#/agent/loop/turnEvents';
 import { TurnEnded } from '#/agent/loop/turnOps';
@@ -101,7 +102,7 @@ const testAgent = createTestAgent;
 type GoalServiceTestManager = IAgentGoalService;
 type GoalRecord = WireRecord & { type: `goal.${string}` };
 type TurnEndedInput = {
-  readonly reason: TurnEnded['reason'];
+  readonly reason: 'completed' | 'cancelled' | 'failed';
   readonly error?: unknown;
 };
 
@@ -295,20 +296,43 @@ async function executeToolCall(
   return results;
 }
 
+function publishCoreTurnStarted(eventBus: IEventBus, turnId: number, origin: PromptOrigin): void {
+  eventBus.publish(
+    new CoreLoopEvent({
+      agentId: 'main',
+      event: {
+        type: 'turn.started',
+        turnId,
+        trigger: 'normal',
+        message: {
+          role: 'user',
+          content: [{ type: 'text', text: 'goal turn' }],
+          attributes: { origin },
+        },
+      },
+    }),
+  );
+  eventBus.publish(
+    new CoreLoopEvent({
+      agentId: 'main',
+      event: { type: 'step.started', turnId, step: 1, stepId: `step-${String(turnId)}` },
+    }),
+  );
+}
+
 function endTurn(
   eventBus: IEventBus,
   turn: StubTurn,
   result: TurnEndedInput = { reason: 'completed' },
 ): void {
-  const error = result.error !== undefined ? toKimiErrorPayload(result.error) : undefined;
+  const outcome: TurnOutcome =
+    result.reason === 'completed'
+      ? { type: 'done' }
+      : result.reason === 'cancelled'
+        ? { type: 'aborted' }
+        : { type: 'failed', error: result.error ?? new Error('Turn failed') };
   eventBus.publish(
-    new TurnEnded({
-      agentId: 'main',
-      turnId: turn.id,
-      reason: result.reason,
-      error,
-      durationMs: 0,
-    }),
+    new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId: turn.id, outcome } }),
   );
 }
 
@@ -1013,19 +1037,15 @@ describe('AgentGoalService core workflow hooks', () => {
       result: new Promise<never>(() => {}),
     };
     spyOn(loopService, 'submit').mockReturnValue({ id: 'p' });
-    spyOn(loopService, 'promptHandle').mockReturnValue({
-      launched: Promise.resolve(turn),
-      completion: new Promise(() => {}),
-    } as unknown as PromptHandle);
+    spyOn(loopService, 'waitPrompt').mockImplementation(((id: string, mode: string) =>
+      mode === 'launched' ? Promise.resolve(turn) : new Promise(() => {})) as unknown as IAgentLoopService['waitPrompt']);
     const cancel = spyOn(loopService, 'cancel').mockReturnValue(true);
 
     await goals.createGoal({ objective: 'finish the task' });
     await goals.markBlocked({ reason: 'need credentials' });
     await goals.resumeGoal({ continueIfBlocked: true });
     await Promise.resolve();
-    eventBus.publish(
-      new TurnStarted({ agentId: 'main', turnId: turn.id, origin: USER_PROMPT_ORIGIN }),
-    );
+    publishCoreTurnStarted(eventBus, turn.id, USER_PROMPT_ORIGIN);
     return cancel;
   }
 
@@ -1054,9 +1074,7 @@ describe('AgentGoalService core workflow hooks', () => {
         await goals.markBlocked({ reason: 'need credentials' });
       }
       const turn = makeTurn(49);
-      eventBus.publish(
-        new TurnStarted({ agentId: 'main', turnId: turn.id, origin: USER_PROMPT_ORIGIN }),
-      );
+      publishCoreTurnStarted(eventBus, turn.id, USER_PROMPT_ORIGIN);
       await loopService.hooks.onWillBeginStep.run({
         turnId: turn.id,
         step: 1,
@@ -1082,9 +1100,7 @@ describe('AgentGoalService core workflow hooks', () => {
     await goals.createGoal({ objective: 'finish the task' });
     await goals.pauseGoal();
     const turn = makeTurn(50);
-    eventBus.publish(
-      new TurnStarted({ agentId: 'main', turnId: turn.id, origin: USER_PROMPT_ORIGIN }),
-    );
+    publishCoreTurnStarted(eventBus, turn.id, USER_PROMPT_ORIGIN);
     await loopService.hooks.onWillBeginStep.run({
       turnId: turn.id,
       step: 1,
@@ -1139,9 +1155,7 @@ describe('AgentGoalService core workflow hooks', () => {
   it('queues a continuation for a replacement goal created by its current goal turn', async () => {
     await goals.createGoal({ objective: 'old task' });
     const turn = makeTurn(47);
-    eventBus.publish(
-      new TurnStarted({ agentId: 'main', turnId: turn.id, origin: USER_PROMPT_ORIGIN }),
-    );
+    publishCoreTurnStarted(eventBus, turn.id, USER_PROMPT_ORIGIN);
     await loopService.hooks.onWillBeginStep.run({
       turnId: turn.id,
       step: 1,
@@ -1174,9 +1188,7 @@ describe('AgentGoalService core workflow hooks', () => {
     const created = await goals.createGoal({ objective: 'old task' });
     const turn = makeTurn(70);
     const cancel = spyOn(loopService, 'cancel');
-    eventBus.publish(
-      new TurnStarted({ agentId: 'main', turnId: turn.id, origin: USER_PROMPT_ORIGIN }),
-    );
+    publishCoreTurnStarted(eventBus, turn.id, USER_PROMPT_ORIGIN);
 
     await goals.editGoalObjective({ objective: 'new task' });
 
@@ -1188,9 +1200,7 @@ describe('AgentGoalService core workflow hooks', () => {
   it('ignores UpdateGoal complete from a turn that started before the objective edit', async () => {
     await goals.createGoal({ objective: 'old task' });
     const turn = makeTurn(71);
-    eventBus.publish(
-      new TurnStarted({ agentId: 'main', turnId: turn.id, origin: USER_PROMPT_ORIGIN }),
-    );
+    publishCoreTurnStarted(eventBus, turn.id, USER_PROMPT_ORIGIN);
     await goals.editGoalObjective({ objective: 'new task' });
 
     const results = await executeToolCall(toolExecutor, turn, {
@@ -1209,9 +1219,7 @@ describe('AgentGoalService core workflow hooks', () => {
   it('ignores UpdateGoal blocked when the objective is edited while the call awaits approval', async () => {
     const created = await goals.createGoal({ objective: 'old task' });
     const turn = makeTurn(74);
-    eventBus.publish(
-      new TurnStarted({ agentId: 'main', turnId: turn.id, origin: USER_PROMPT_ORIGIN }),
-    );
+    publishCoreTurnStarted(eventBus, turn.id, USER_PROMPT_ORIGIN);
     const listener = toolExecutor.onBeforeExecuteTool((event) => {
       event.waitUntil(async () => {
         await goals.editGoalObjective({ objective: 'new task' });
@@ -1241,9 +1249,7 @@ describe('AgentGoalService core workflow hooks', () => {
   it('accepts UpdateGoal complete for a goal that replaced the edited goal in the same turn', async () => {
     await goals.createGoal({ objective: 'old task' });
     const turn = makeTurn(75);
-    eventBus.publish(
-      new TurnStarted({ agentId: 'main', turnId: turn.id, origin: USER_PROMPT_ORIGIN }),
-    );
+    publishCoreTurnStarted(eventBus, turn.id, USER_PROMPT_ORIGIN);
     await goals.editGoalObjective({ objective: 'new task' });
     await executeToolCall(toolExecutor, turn, {
       type: 'function',
@@ -1268,9 +1274,7 @@ describe('AgentGoalService core workflow hooks', () => {
   it('ignores UpdateGoal complete when a same-turn replacement goal is edited', async () => {
     await goals.createGoal({ objective: 'old task' });
     const turn = makeTurn(76);
-    eventBus.publish(
-      new TurnStarted({ agentId: 'main', turnId: turn.id, origin: USER_PROMPT_ORIGIN }),
-    );
+    publishCoreTurnStarted(eventBus, turn.id, USER_PROMPT_ORIGIN);
     await executeToolCall(toolExecutor, turn, {
       type: 'function',
       id: 'call_replace_before_edit',
@@ -1298,21 +1302,14 @@ describe('AgentGoalService core workflow hooks', () => {
   it('accepts UpdateGoal again on the turn after the objective edit', async () => {
     await goals.createGoal({ objective: 'old task' });
     const editedTurn = makeTurn(72);
-    eventBus.publish(
-      new TurnStarted({ agentId: 'main', turnId: editedTurn.id, origin: USER_PROMPT_ORIGIN }),
-    );
+    publishCoreTurnStarted(eventBus, editedTurn.id, USER_PROMPT_ORIGIN);
     await goals.editGoalObjective({ objective: 'new task' });
     spyOn(loopService, 'submit').mockReturnValue({ id: 'p' });
-    spyOn(loopService, 'promptHandle').mockReturnValue({
-      launched: new Promise(() => {}),
-      completion: new Promise(() => {}),
-    } as unknown as PromptHandle);
+    spyOn(loopService, 'waitPrompt').mockImplementation((() => new Promise(() => {})) as unknown as IAgentLoopService['waitPrompt']);
     endTurn(eventBus, editedTurn);
 
     const nextTurn = makeTurn(73);
-    eventBus.publish(
-      new TurnStarted({ agentId: 'main', turnId: nextTurn.id, origin: USER_PROMPT_ORIGIN }),
-    );
+    publishCoreTurnStarted(eventBus, nextTurn.id, USER_PROMPT_ORIGIN);
     await executeToolCall(toolExecutor, nextTurn, {
       type: 'function',
       id: 'call_update_next_turn',
@@ -1326,9 +1323,7 @@ describe('AgentGoalService core workflow hooks', () => {
   it('does not charge a same-turn replacement goal for usage owned by the prior goal', async () => {
     await goals.createGoal({ objective: 'old task' });
     const turn = makeTurn(48);
-    eventBus.publish(
-      new TurnStarted({ agentId: 'main', turnId: turn.id, origin: USER_PROMPT_ORIGIN }),
-    );
+    publishCoreTurnStarted(eventBus, turn.id, USER_PROMPT_ORIGIN);
     await loopService.hooks.onWillBeginStep.run({
       turnId: turn.id,
       step: 1,
@@ -1354,9 +1349,7 @@ describe('AgentGoalService core workflow hooks', () => {
   it('keeps a replacement goal isolated from late user-turn accounting', async () => {
     await goals.createGoal({ objective: 'old task' });
     const oldTurn = makeTurn(42);
-    eventBus.publish(
-      new TurnStarted({ agentId: 'main', turnId: oldTurn.id, origin: USER_PROMPT_ORIGIN }),
-    );
+    publishCoreTurnStarted(eventBus, oldTurn.id, USER_PROMPT_ORIGIN);
 
     const replacement = await goals.createGoal({ objective: 'new task', replace: true });
     await loopService.hooks.onWillBeginStep.run({
@@ -1381,9 +1374,7 @@ describe('AgentGoalService core workflow hooks', () => {
   it('ignores a late outcome continuation from a replaced goal user turn', async () => {
     await goals.createGoal({ objective: 'old task' });
     const oldTurn = makeTurn(45);
-    eventBus.publish(
-      new TurnStarted({ agentId: 'main', turnId: oldTurn.id, origin: USER_PROMPT_ORIGIN }),
-    );
+    publishCoreTurnStarted(eventBus, oldTurn.id, USER_PROMPT_ORIGIN);
     const replacement = await goals.createGoal({ objective: 'new task', replace: true });
 
     await runTerminalUpdateGoalResult(toolExecutor, oldTurn, 'complete', 'old outcome');
@@ -1411,9 +1402,7 @@ describe('AgentGoalService core workflow hooks', () => {
   ])('rejects a stale $name call from a replaced goal turn', async ({ name, args }) => {
     await goals.createGoal({ objective: 'old task' });
     const oldTurn = makeTurn(46);
-    eventBus.publish(
-      new TurnStarted({ agentId: 'main', turnId: oldTurn.id, origin: USER_PROMPT_ORIGIN }),
-    );
+    publishCoreTurnStarted(eventBus, oldTurn.id, USER_PROMPT_ORIGIN);
     const replacement = await goals.createGoal({ objective: 'new task', replace: true });
     const toolCall: ToolCall = {
       type: 'function',
@@ -1444,9 +1433,7 @@ describe('AgentGoalService core workflow hooks', () => {
     async (result) => {
       await goals.createGoal({ objective: 'old task' });
       const oldTurn = makeTurn(43);
-      eventBus.publish(
-        new TurnStarted({ agentId: 'main', turnId: oldTurn.id, origin: USER_PROMPT_ORIGIN }),
-      );
+      publishCoreTurnStarted(eventBus, oldTurn.id, USER_PROMPT_ORIGIN);
       const replacement = await goals.createGoal({ objective: 'new task', replace: true });
 
       endTurn(eventBus, oldTurn, result);
@@ -1468,9 +1455,7 @@ describe('AgentGoalService core workflow hooks', () => {
     async (result) => {
       await goals.createGoal({ objective: 'old task' });
       const oldUserTurn = makeTurn(44);
-      eventBus.publish(
-        new TurnStarted({ agentId: 'main', turnId: oldUserTurn.id, origin: USER_PROMPT_ORIGIN }),
-      );
+      publishCoreTurnStarted(eventBus, oldUserTurn.id, USER_PROMPT_ORIGIN);
       await runGoalStep(loopService, oldUserTurn);
       endTurn(eventBus, oldUserTurn);
       await waitForAssertion(() => {
@@ -1478,13 +1463,7 @@ describe('AgentGoalService core workflow hooks', () => {
       });
 
       const continuationTurn = makeTurn(loopService.launches[0]!);
-      eventBus.publish(
-        new TurnStarted({
-          agentId: 'main',
-          turnId: continuationTurn.id,
-          origin: { kind: 'system_trigger', name: 'goal_continuation' },
-        }),
-      );
+      publishCoreTurnStarted(eventBus, continuationTurn.id, { kind: 'system_trigger', name: 'goal_continuation' });
       const replacement = await goals.createGoal({ objective: 'new task', replace: true });
 
       await loopService.hooks.onWillBeginStep.run({
@@ -1532,9 +1511,7 @@ describe('AgentGoalService core workflow hooks', () => {
       }
 
       const turn = makeTurn(101);
-      eventBus.publish(
-        new TurnStarted({ agentId: 'main', turnId: turn.id, origin: USER_PROMPT_ORIGIN }),
-      );
+      publishCoreTurnStarted(eventBus, turn.id, USER_PROMPT_ORIGIN);
       if (budget === 'token') {
         await recordStepUsage(usageService, goals, turn, { ...zeroUsage, output: 1 });
       } else {
@@ -1556,9 +1533,7 @@ describe('AgentGoalService core workflow hooks', () => {
     await goals.createGoal({ objective: 'finish the task' });
 
     const turn = loopService.startTurn();
-    eventBus.publish(
-      new TurnStarted({ agentId: 'main', turnId: turn.id, origin: USER_PROMPT_ORIGIN }),
-    );
+    publishCoreTurnStarted(eventBus, turn.id, USER_PROMPT_ORIGIN);
     await goals.markBlocked({ reason: 'need credentials' });
     const resumed = await goals.resumeGoal({ continueIfBlocked: true });
 
@@ -1634,9 +1609,7 @@ describe('AgentGoalService core workflow hooks', () => {
     await goals.createGoal({ objective: 'finish the task' });
 
     const turn = makeTurn(1);
-    eventBus.publish(
-      new TurnStarted({ agentId: 'main', turnId: turn.id, origin: USER_PROMPT_ORIGIN }),
-    );
+    publishCoreTurnStarted(eventBus, turn.id, USER_PROMPT_ORIGIN);
     await runGoalStep(loopService, turn);
     endTurn(eventBus, turn);
 
@@ -1658,9 +1631,7 @@ describe('AgentGoalService core workflow hooks', () => {
     await goals.setBudgetLimits({ budgetLimits: { turnBudget: 1 } }, 'model');
 
     const turn = makeTurn(11);
-    eventBus.publish(
-      new TurnStarted({ agentId: 'main', turnId: turn.id, origin: USER_PROMPT_ORIGIN }),
-    );
+    publishCoreTurnStarted(eventBus, turn.id, USER_PROMPT_ORIGIN);
     await loopService.hooks.onWillBeginStep.run({
       turnId: turn.id,
       step: 1,
@@ -1702,21 +1673,13 @@ describe('AgentGoalService core workflow hooks', () => {
     await goals.setBudgetLimits({ budgetLimits: { turnBudget: 2 } }, 'model');
 
     const firstTurn = makeTurn(14);
-    eventBus.publish(
-      new TurnStarted({ agentId: 'main', turnId: firstTurn.id, origin: USER_PROMPT_ORIGIN }),
-    );
+    publishCoreTurnStarted(eventBus, firstTurn.id, USER_PROMPT_ORIGIN);
     await runGoalStep(loopService, firstTurn);
     endTurn(eventBus, firstTurn);
 
     await waitForAssertion(() => expect(loopService.launches).toHaveLength(1));
     const continuation = makeTurn(loopService.launches[0]!);
-    eventBus.publish(
-      new TurnStarted({
-        agentId: 'main',
-        turnId: continuation.id,
-        origin: { kind: 'system_trigger', name: 'goal_continuation' },
-      }),
-    );
+    publishCoreTurnStarted(eventBus, continuation.id, { kind: 'system_trigger', name: 'goal_continuation' });
     await loopService.hooks.onWillBeginStep.run({
       turnId: continuation.id,
       step: 1,
@@ -1737,9 +1700,7 @@ describe('AgentGoalService core workflow hooks', () => {
     await goals.setBudgetLimits({ budgetLimits: { turnBudget: 1 } }, 'model');
 
     const turn = makeTurn(15);
-    eventBus.publish(
-      new TurnStarted({ agentId: 'main', turnId: turn.id, origin: USER_PROMPT_ORIGIN }),
-    );
+    publishCoreTurnStarted(eventBus, turn.id, USER_PROMPT_ORIGIN);
     await loopService.hooks.onWillBeginStep.run({
       turnId: turn.id,
       step: 1,
@@ -1768,9 +1729,7 @@ describe('AgentGoalService core workflow hooks', () => {
     await goals.createGoal({ objective: 'finish the task' });
 
     const turn = loopService.startTurn();
-    eventBus.publish(
-      new TurnStarted({ agentId: 'main', turnId: turn.id, origin: USER_PROMPT_ORIGIN }),
-    );
+    publishCoreTurnStarted(eventBus, turn.id, USER_PROMPT_ORIGIN);
 
     expect(
       await recordStepUsage(usageService, goals, turn, {
@@ -1821,9 +1780,7 @@ describe('AgentGoalService core workflow hooks', () => {
     await goals.createGoal({ objective: 'finish the task' });
 
     const turn = loopService.startTurn();
-    eventBus.publish(
-      new TurnStarted({ agentId: 'main', turnId: turn.id, origin: USER_PROMPT_ORIGIN }),
-    );
+    publishCoreTurnStarted(eventBus, turn.id, USER_PROMPT_ORIGIN);
 
     await usageService.record(
       'advisor-model',
@@ -1841,9 +1798,7 @@ describe('AgentGoalService core workflow hooks', () => {
     await goals.createGoal({ objective: 'finish the task' });
 
     const turn = loopService.startTurn();
-    eventBus.publish(
-      new TurnStarted({ agentId: 'main', turnId: turn.id, origin: USER_PROMPT_ORIGIN }),
-    );
+    publishCoreTurnStarted(eventBus, turn.id, USER_PROMPT_ORIGIN);
 
     const lifecycle = ctx!.get(IAgentLifecycleService);
     const child = await lifecycle.create({
@@ -1866,9 +1821,7 @@ describe('AgentGoalService core workflow hooks', () => {
 
   it('counts the goal-creating turn as the first goal turn and continues', async () => {
     const turn = makeTurn(2);
-    eventBus.publish(
-      new TurnStarted({ agentId: 'main', turnId: turn.id, origin: USER_PROMPT_ORIGIN }),
-    );
+    publishCoreTurnStarted(eventBus, turn.id, USER_PROMPT_ORIGIN);
     await runGoalStep(loopService, turn);
 
     await goals.createGoal({ objective: 'finish the task' }, 'model');
@@ -1883,9 +1836,7 @@ describe('AgentGoalService core workflow hooks', () => {
 
   it('blocks at the turn budget when the goal-creating turn consumes it', async () => {
     const turn = makeTurn(12);
-    eventBus.publish(
-      new TurnStarted({ agentId: 'main', turnId: turn.id, origin: USER_PROMPT_ORIGIN }),
-    );
+    publishCoreTurnStarted(eventBus, turn.id, USER_PROMPT_ORIGIN);
     await runGoalStep(loopService, turn);
 
     await goals.createGoal({ objective: 'finish the task' }, 'model');
@@ -1903,9 +1854,7 @@ describe('AgentGoalService core workflow hooks', () => {
 
   it('charges post-creation step output tokens for the goal-creating turn', async () => {
     const turn = makeTurn(13);
-    eventBus.publish(
-      new TurnStarted({ agentId: 'main', turnId: turn.id, origin: USER_PROMPT_ORIGIN }),
-    );
+    publishCoreTurnStarted(eventBus, turn.id, USER_PROMPT_ORIGIN);
     await runGoalStep(loopService, turn);
 
     await goals.createGoal({ objective: 'finish the task' }, 'model');
@@ -1928,9 +1877,7 @@ describe('AgentGoalService core workflow hooks', () => {
     await goals.createGoal({ objective: 'finish the task' });
 
     const turn = makeTurn(3);
-    eventBus.publish(
-      new TurnStarted({ agentId: 'main', turnId: turn.id, origin: USER_PROMPT_ORIGIN }),
-    );
+    publishCoreTurnStarted(eventBus, turn.id, USER_PROMPT_ORIGIN);
     const step = {
       turnId: turn.id,
       step: 1,
@@ -1977,9 +1924,7 @@ describe('AgentGoalService core workflow hooks', () => {
     await goals.createGoal({ objective: 'finish the task' });
 
     const turn = makeTurn(4);
-    eventBus.publish(
-      new TurnStarted({ agentId: 'main', turnId: turn.id, origin: USER_PROMPT_ORIGIN }),
-    );
+    publishCoreTurnStarted(eventBus, turn.id, USER_PROMPT_ORIGIN);
     endTurn(eventBus, turn, { reason: 'failed', error: new Error('boom') });
 
     expect(goals.getGoal().goal).toMatchObject({
@@ -1993,9 +1938,7 @@ describe('AgentGoalService core workflow hooks', () => {
     await goals.createGoal({ objective: 'finish the task' });
 
     const turn = makeTurn(4);
-    eventBus.publish(
-      new TurnStarted({ agentId: 'main', turnId: turn.id, origin: USER_PROMPT_ORIGIN }),
-    );
+    publishCoreTurnStarted(eventBus, turn.id, USER_PROMPT_ORIGIN);
     await runGoalStep(loopService, turn);
     endTurn(eventBus, turn, { reason: 'failed', error: createMaxStepsExceededError(1) });
 
@@ -2011,19 +1954,24 @@ describe('AgentGoalService core workflow hooks', () => {
     expect(prompt).toContain('continue from where that turn stopped');
   });
 
-  it('blocks active goals when the user prompt hook blocks the turn', async () => {
+  it('keeps active goals unchanged when the user prompt hook blocks an unactivated turn', async () => {
     await goals.createGoal({ objective: 'finish the task' });
 
-    const turn = makeTurn(5);
     eventBus.publish(
-      new TurnStarted({ agentId: 'main', turnId: turn.id, origin: USER_PROMPT_ORIGIN }),
+      new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.started', turnId: 5, trigger: 'normal' } }),
     );
-    endTurn(eventBus, turn, { reason: 'blocked' });
+    eventBus.publish(
+      new CoreLoopEvent({
+        agentId: 'main',
+        event: {
+          type: 'turn.ended',
+          turnId: 5,
+          outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'prompt', reason: 'blocked' } },
+        },
+      }),
+    );
 
-    expect(goals.getGoal().goal).toMatchObject({
-      status: 'blocked',
-      terminalReason: 'Blocked by UserPromptSubmit hook',
-    });
+    expect(goals.getGoal().goal).toMatchObject({ status: 'active' });
     expect(loopService.launches).toEqual([]);
   });
 
@@ -2036,9 +1984,7 @@ describe('AgentGoalService core workflow hooks', () => {
     eventBus.subscribe(GoalUpdated, (event) => updates.push(event));
 
     const turn = makeTurn(21);
-    eventBus.publish(
-      new TurnStarted({ agentId: 'main', turnId: turn.id, origin: USER_PROMPT_ORIGIN }),
-    );
+    publishCoreTurnStarted(eventBus, turn.id, USER_PROMPT_ORIGIN);
     await runGoalStep(loopService, turn);
     endTurn(eventBus, turn);
 
@@ -2053,9 +1999,7 @@ describe('AgentGoalService core workflow hooks', () => {
     await goals.createGoal({ objective: 'finish the task' });
 
     const goalTurn = makeTurn(31);
-    eventBus.publish(
-      new TurnStarted({ agentId: 'main', turnId: goalTurn.id, origin: USER_PROMPT_ORIGIN }),
-    );
+    publishCoreTurnStarted(eventBus, goalTurn.id, USER_PROMPT_ORIGIN);
     await runGoalStep(loopService, goalTurn);
     endTurn(eventBus, goalTurn);
 

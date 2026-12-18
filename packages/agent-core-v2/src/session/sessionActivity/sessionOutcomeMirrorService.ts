@@ -1,8 +1,9 @@
 import { Disposable, DisposableStore } from '#/_base/di/lifecycle';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
+import { isUserCancellation } from '#/_base/utils/abort';
 import { ILogService } from '#/_base/log/log';
 import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
-import { TurnEnded, turnKey } from '#/agent/loop/turnOps';
+import { turnKey } from '#/agent/loop/turnOps';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { ContextUndone } from '#/agent/undo/undoService';
 import { IEventBus } from '#/app/event/eventBus';
@@ -21,7 +22,6 @@ export class SessionOutcomeMirror extends Disposable implements ISessionOutcomeM
   private lastPersistedTurnId: number | undefined;
   private adopted = false;
   private turnStartedHere = false;
-  private activeTurnId: number | undefined;
   private mainSubscription: DisposableStore | undefined;
   private readonly metadataReady: Promise<void>;
 
@@ -74,26 +74,24 @@ export class SessionOutcomeMirror extends Disposable implements ISessionOutcomeM
     }
     subscription.add(
       onCoreTurnLifecycle(bus, {
-        onStarted: (turnId) => {
+        onStarted: () => {
           this.turnStartedHere = true;
-          this.activeTurnId = turnId;
           this.write(undefined);
         },
-      }),
-    );
-    subscription.add(
-      bus.subscribe(TurnEnded, (event) => {
-        if (event.agentId !== MAIN_AGENT_ID || event.turnId !== this.activeTurnId) return;
-        this.activeTurnId = undefined;
-        const outcome =
-          event.reason === 'completed'
-            ? 'completed'
-            : event.reason === 'cancelled'
-              ? event.interruptReason === 'user_cancelled'
-                ? 'cancelled'
-                : undefined
-              : 'failed';
-        if (outcome !== undefined) this.write(outcome, { turnId: event.turnId });
+        onEnded: (event) => {
+          const { outcome } = event;
+          if (outcome.type === 'done') {
+            this.write('completed', { turnId: event.turnId });
+            return;
+          }
+          if (outcome.type === 'failed' || outcome.type === 'blocked') {
+            this.write('failed', { turnId: event.turnId });
+            return;
+          }
+          if (outcome.type === 'aborted' && isUserCancellation(outcome.reason)) {
+            this.write('cancelled', { turnId: event.turnId });
+          }
+        },
       }),
     );
     subscription.add(
