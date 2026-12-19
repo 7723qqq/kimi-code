@@ -19,7 +19,7 @@ import {
   ISessionEventBus,
   ISessionManager,
   ISessionMcpHandle,
-  TurnEnded,
+  CoreLoopEvent,
 } from '@moonshot-ai/agent-core-v2';
 import { startServer } from '@moonshot-ai/kap-server';
 import { startFakeMcpHttpServer } from '@moonshot-ai/testkit/fixtures';
@@ -677,7 +677,10 @@ it('passes trusted subagent runs through dynamic and direct tools without weaken
 
     const revoked = vi.fn<(sessionId: string, run: BrowserSubagentRun) => void>();
     harness.access.runs.onDidRevoke(revoked);
-    worker.agent.accessor.get(IEventBus).publish(new TurnEnded({ agentId: 'worker', turnId: 7, reason: 'completed' }), workerContext);
+    worker.agent.accessor.get(IEventBus).publish(
+      new CoreLoopEvent({ agentId: 'worker', event: { type: 'turn.ended', turnId: 7, outcome: { type: 'done' } } }),
+      workerContext,
+    );
     expect(revoked).toHaveBeenCalledWith(session.id, { agentId: 'worker', generation: workerContext.generation, turnId: 7 });
     worker.activity.running = false;
     expect((await call(worker.agent, 7, 'browser.get_downloads')).isError).toBe(true);

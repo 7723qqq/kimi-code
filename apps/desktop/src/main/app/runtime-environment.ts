@@ -330,7 +330,7 @@ export function restoreRuntimeEnvironmentForRelaunch(): void {
 }
 
 export function applyRuntimeEnvironmentOverrides(
-  userDataDir: string = app.getPath('userData'),
+  userDataDir?: string,
   homeDir: string = homedir(),
 ): void {
   if (!runtimeEnvironmentCustomizationEnabled(app.getVersion(), app.isPackaged)) {
@@ -343,7 +343,7 @@ export function applyRuntimeEnvironmentOverrides(
   restoreEnvFromSnapshot(original);
   let persisted: PersistedRuntimeEnvironment;
   try {
-    persisted = readRuntimeEnvironment(userDataDir);
+    persisted = readRuntimeEnvironment(userDataDir ?? app.getPath('userData'));
   } catch (error) {
     appliedEnabled = false;
     appliedOverrides = {};
@@ -366,7 +366,7 @@ export function logRuntimeEnvironmentBootIssue(logger: { error: (message: string
   }
 }
 
-export function getRuntimeEnvironmentState(userDataDir: string = app.getPath('userData')): RuntimeEnvironmentState {
+export function getRuntimeEnvironmentState(userDataDir?: string): RuntimeEnvironmentState {
   const available = runtimeEnvironmentCustomizationEnabled(app.getVersion(), app.isPackaged);
   if (!available) {
     return {
@@ -378,7 +378,7 @@ export function getRuntimeEnvironmentState(userDataDir: string = app.getPath('us
     };
   }
   try {
-    const persisted = readRuntimeEnvironment(userDataDir);
+    const persisted = readRuntimeEnvironment(userDataDir ?? app.getPath('userData'));
     return {
       available: true,
       enabled: persisted.enabled,

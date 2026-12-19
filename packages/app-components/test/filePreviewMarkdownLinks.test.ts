@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createApp, h, type App } from 'vue';
+import { createApp, h, nextTick, type App } from 'vue';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { OpenInServiceKey } from '@moonshot-ai/app-client/contracts';
@@ -67,4 +67,16 @@ it('opens a relative image from the folder of the previewed file', () => {
   el.querySelector<HTMLButtonElement>('.nested-image')!.click();
 
   expect(openImage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ path: '/Users/test/docs/images/chart.png' }));
+});
+
+it('virtualizes large text previews instead of mounting every source row', async () => {
+  const content = Array.from({ length: 10_000 }, (_, index) => `line ${index} ${'x'.repeat(30)}`).join('\n');
+  const file: FileData = { path: '/Users/test/docs/large.log', content, encoding: 'utf-8', mime: 'text/plain', isBinary: false, size: content.length };
+  app = createApp({ render: () => h(FilePreview, { file, loading: false }) });
+  app.use(createKimiI18n({ locale: 'en' }));
+  app.provide(OpenInServiceKey, undefined);
+  app.mount(host);
+  await nextTick();
+
+  expect(host.querySelectorAll('.hl-row').length).toBeLessThan(10_000);
 });

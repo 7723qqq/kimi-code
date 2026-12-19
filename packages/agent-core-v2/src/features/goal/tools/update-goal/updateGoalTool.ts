@@ -98,7 +98,7 @@ export class UpdateGoalTool implements IUpdateGoalTool {
               output:
                 `Goal completion rejected by the independent judge (turn ${String(goalAtExecution.turnsUsed)}): ${verdict.reason}\n` +
                 `Goal condition: ${goalAtExecution.completionCriterion?.trim() || goalAtExecution.objective}\n` +
-                'Continue working toward the condition. Do not ask the user whether to continue.',
+                'Continue working toward the condition. Before calling UpdateGoal again, make a concrete change that addresses the judge reason and run a relevant verification command. Do not resubmit a status update that only summarizes progress or repeats the same check without a relevant change. Do not ask the user whether to continue.',
             };
           }
           const completed = await this.goal.markComplete({ reason: verdict.reason }, 'model');
@@ -139,7 +139,7 @@ export class UpdateGoalTool implements IUpdateGoalTool {
               output:
                 `Goal blocked rejected by the independent judge (turn ${String(goalAtExecution.turnsUsed)}): ${verdict.reason}\n` +
                 `Goal condition: ${goalAtExecution.completionCriterion?.trim() || goalAtExecution.objective}\n` +
-                'Keep working toward the condition, or gather evidence of a concrete external blocker and try again.',
+                'Keep working toward the condition. Before calling UpdateGoal again, make a concrete change that addresses the judge reason and run a relevant verification command. Do not resubmit a status update that only summarizes progress or repeats the same check without a relevant change. Use blocked again only after new evidence shows a concrete external blocker.',
             };
           }
           const blocked = await this.goal.markBlocked({ reason: verdict.reason }, 'model');

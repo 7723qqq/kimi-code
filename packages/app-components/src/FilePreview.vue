@@ -150,7 +150,7 @@ const jsonReformatted = computed<boolean>(
   () => contentKind.value === 'json' && prettyJson.value !== decodedContent.value,
 );
 
-const lineNumberList = computed<number[]>(() => lines.value.map((_, i) => i + 1));
+const virtualizeCode = computed(() => sourceText.value.length > MAX_HIGHLIGHT_CHARS);
 
 const highlightPath = computed<string | undefined>(() =>
   props.file && sourceText.value.length <= MAX_HIGHLIGHT_CHARS ? props.file.path : undefined,
@@ -579,7 +579,7 @@ function menuDownload(): void {
             :resolve-mention-path="resolveMarkdownLinkDir"
           />
           <div v-else class="fp-code">
-            <HighlightedCode :code="lines" :path="highlightPath" :line-numbers="lineNumberList" :framed="false" :line-class="lineClass" :wrap="codeWrap" />
+            <HighlightedCode :code="lines" :path="highlightPath" line-numbers :framed="false" :line-class="lineClass" :wrap="codeWrap" :virtualize="virtualizeCode" :target-line="line" />
           </div>
         </div>
 
@@ -587,7 +587,7 @@ function menuDownload(): void {
              has FORMATTED display lines instead of source-file lines — the
              quote provenance marker tracks jsonReformatted) -->
         <div v-else-if="contentKind === 'json'" class="fp-body fp-code" data-panel-content :data-quote-display-lines="jsonReformatted || undefined">
-          <HighlightedCode :code="lines" :path="highlightPath" :line-numbers="lineNumberList" :framed="false" :line-class="lineClass" :wrap="codeWrap" />
+          <HighlightedCode :code="lines" :path="highlightPath" line-numbers :framed="false" :line-class="lineClass" :wrap="codeWrap" :virtualize="virtualizeCode" :target-line="line" />
         </div>
 
         <!-- Body: HTML (sandboxed preview + source mode) -->
@@ -600,7 +600,7 @@ function menuDownload(): void {
             :title="file.path"
           ></iframe>
           <div v-else class="fp-code">
-            <HighlightedCode :code="lines" :path="highlightPath" :line-numbers="lineNumberList" :framed="false" :line-class="lineClass" :wrap="codeWrap" />
+            <HighlightedCode :code="lines" :path="highlightPath" line-numbers :framed="false" :line-class="lineClass" :wrap="codeWrap" :virtualize="virtualizeCode" :target-line="line" />
           </div>
         </div>
 
@@ -645,7 +645,7 @@ function menuDownload(): void {
 
         <!-- Body: Text/Code (with line numbers) -->
         <div v-else-if="contentKind === 'text'" class="fp-body fp-code" data-panel-content>
-          <HighlightedCode :code="lines" :path="highlightPath" :line-numbers="lineNumberList" :framed="false" :line-class="lineClass" :wrap="codeWrap" />
+          <HighlightedCode :code="lines" :path="highlightPath" line-numbers :framed="false" :line-class="lineClass" :wrap="codeWrap" :virtualize="virtualizeCode" :target-line="line" />
         </div>
 
         <!-- Body: Binary / unknown -->
@@ -873,6 +873,10 @@ function menuDownload(): void {
   flex-direction: column;
   padding: 24px;
   text-align: center;
+}
+
+.fp-error :deep(.ui-button) {
+  user-select: none;
 }
 
 @media (max-width: 640px) {

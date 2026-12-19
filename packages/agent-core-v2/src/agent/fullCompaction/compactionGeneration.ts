@@ -17,6 +17,7 @@ import type { ContextMessage } from '#/agent/contextMemory/types';
 import {
   collectSummary,
   CompactionTruncatedError,
+  planCompactionCut,
   shrinkCompactionHistoryAfterOverflow,
   snipLargeToolResults,
   stripPriorCompactionScaffolding,
@@ -101,19 +102,29 @@ export async function generateCompactionSummary(
     setTrace,
   } = deps;
   let attempt: CompactionAttemptResult | undefined;
-  let historyForModel: readonly ContextMessage[] = stripPriorCompactionScaffolding(history);
+  const preparedHistory = stripPriorCompactionScaffolding(history);
+  const cut = planCompactionCut(preparedHistory);
+  const anchor = cut.anchorIndex >= 0 ? preparedHistory[cut.anchorIndex]! : undefined;
+  const toolStubs = cut.toolStubs;
+  let historyForModel: readonly ContextMessage[] = cut.summaryPrefix;
   let droppedCount = 0;
   let overflowShrinkCount = 0;
   let requestAttempts = 0;
   let cacheProbePending = true;
   while (true) {
     const messagesToCompact = historyForModel;
+    const activeToolStubs =
+      anchor !== undefined && messagesToCompact.at(-1) === anchor ? toolStubs : [];
     const effectiveMaxTokens = getEffectiveMaxContextTokens();
     const completionMargin =
       effectiveMaxTokens > 0
         ? Math.ceil(effectiveMaxTokens * COMPLETION_BUDGET_ESTIMATE_MARGIN_RATIO)
         : 0;
-    const rawMessages: Message[] = [...messagesToCompact, createUserMessage(instruction)];
+    const rawMessages: Message[] = [
+      ...messagesToCompact,
+      ...activeToolStubs,
+      createUserMessage(instruction),
+    ];
     const rawEstimatedTokens = tokenProfile.estimateRequest(rawMessages);
     const rawUsedContextTokens =
       effectiveMaxTokens > 0 ? rawEstimatedTokens + completionMargin : undefined;
@@ -127,7 +138,7 @@ export async function generateCompactionSummary(
     const messages: Message[] =
       compactedBody === messagesToCompact
         ? rawMessages
-        : [...compactedBody, createUserMessage(instruction)];
+        : [...compactedBody, ...activeToolStubs, createUserMessage(instruction)];
     const estimatedCompactionRequestTokens =
       messages === rawMessages ? rawEstimatedTokens : tokenProfile.estimateRequest(messages);
     const usedContextTokens =

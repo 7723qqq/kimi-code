@@ -1,7 +1,5 @@
 import { clearLine, cursorTo, emitKeypressEvents, moveCursor } from 'node:readline';
 
-import chalk from 'chalk';
-
 import { PRODUCT_NAME } from '#/constant/app';
 import { HIDE_CURSOR, SHOW_CURSOR } from '#/constant/terminal';
 import {
@@ -14,6 +12,23 @@ import {
 import { t } from '#/i18n';
 
 import { type ActionableUpdatePlan, type InstallSource } from './types';
+
+type PromptColor = {
+  (text: string): string;
+  bold(text: string): string;
+  underline(text: string): string;
+};
+
+type PromptChalk = {
+  hex(color: string): PromptColor;
+};
+
+function plainChalk(): PromptChalk {
+  const format = ((text: string) => text) as PromptColor;
+  format.bold = format;
+  format.underline = format;
+  return { hex: () => format };
+}
 
 export const CHANGELOG_URL =
   'https://moonshotai.github.io/kimi-code/en/release-notes/changelog.html';
@@ -82,11 +97,12 @@ export function moveInstallPromptSelection(
 }
 
 function renderInstallPrompt(
+  chalk: PromptChalk,
   options: InstallPromptOptions,
   choices: readonly InstallPromptChoice[],
   selectedIndex: number,
 ): readonly string[] {
-  const label = chalk.hex(UPDATE_PROMPT_TEXT_DIM).bold;
+  const label = (text: string): string => chalk.hex(UPDATE_PROMPT_TEXT_DIM).bold(text);
   const currentVersion = chalk.hex(UPDATE_PROMPT_WARNING).bold(options.currentVersion);
   const targetVersion = chalk.hex(UPDATE_PROMPT_SUCCESS).bold(options.plan.target.version);
   const sourceLabel = chalk.hex(UPDATE_PROMPT_PRIMARY).bold(options.installSource);
@@ -171,6 +187,7 @@ export async function promptForInstallChoice(
   let selectedIndex = getDefaultInstallPromptSelection(choices);
 
   return new Promise<InstallPromptChoiceValue>((resolve) => {
+    let chalk = plainChalk();
     let lineCount = 0;
     let settled = false;
     const hadRawMode = 'isRaw' in input ? input.isRaw : false;
@@ -206,7 +223,7 @@ export async function promptForInstallChoice(
     const render = (): void => {
       lineCount = writePromptFrame(
         output,
-        renderInstallPrompt(options, choices, selectedIndex),
+        renderInstallPrompt(chalk, options, choices, selectedIndex),
         lineCount,
       );
     };
@@ -231,6 +248,11 @@ export async function promptForInstallChoice(
         finish('skip');
       }
     };
+
+    void import('chalk').then(({ default: loadedChalk }) => {
+      chalk = loadedChalk;
+      if (!settled) render();
+    });
 
     emitKeypressEvents(input);
     if (canSetRawMode) {

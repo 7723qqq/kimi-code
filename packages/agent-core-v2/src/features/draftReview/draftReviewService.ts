@@ -28,6 +28,7 @@ import {
   type DraftReviewVerdict,
 } from './draftReview';
 import { buildDraftReviewPrompt } from './draftReviewPrompt';
+import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 
 const MAX_USER_REQUEST_CHARS = 24000;
 
@@ -92,7 +93,7 @@ export class DraftReviewService extends Disposable implements IDraftReviewServic
         model: plan.model,
         thinkingEffort: plan.thinking,
       }),
-    );
+    ).catch(onUnexpectedError);
     const controller = new AbortController();
     const timeoutMs = resolveDraftReviewTimeoutMs(this.config);
     const timer = setTimeout(() => {
@@ -109,21 +110,21 @@ export class DraftReviewService extends Disposable implements IDraftReviewServic
     }
     let terminal = false;
     const startTurn = (): void => {
-      void this.dispatcher.dispatch(new SubagentStarted({ subagentId: spawned.agentId }));
+      void this.dispatcher.dispatch(new SubagentStarted({ subagentId: spawned.agentId })).catch(onUnexpectedError);
     };
     const complete = (summary: string, usage: TokenUsage | undefined): void => {
       if (terminal) return;
       terminal = true;
       void this.dispatcher.dispatch(
         new SubagentCompleted({ subagentId: spawned.agentId, resultSummary: summary, usage }),
-      );
+      ).catch(onUnexpectedError);
     };
     const fail = (error: unknown): void => {
       if (terminal) return;
       terminal = true;
       const reason: unknown = controller.signal.aborted ? controller.signal.reason : error;
       if (isUserCancellation(reason)) {
-        void this.dispatcher.dispatch(new SubagentCancelled({ subagentId: spawned.agentId }));
+        void this.dispatcher.dispatch(new SubagentCancelled({ subagentId: spawned.agentId })).catch(onUnexpectedError);
         return;
       }
       void this.dispatcher.dispatch(
@@ -131,7 +132,7 @@ export class DraftReviewService extends Disposable implements IDraftReviewServic
           subagentId: spawned.agentId,
           error: error instanceof Error ? error.message : String(error),
         }),
-      );
+      ).catch(onUnexpectedError);
     };
     try {
       this.log.debug('draft.review.start', {

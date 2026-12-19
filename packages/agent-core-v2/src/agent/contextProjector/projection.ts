@@ -362,6 +362,23 @@ function appendMergeContent(group: MergeState, content: readonly ContentPart[]):
 }
 
 function projectedContent(source: ContextMessage, onAnomaly?: OnAnomaly): ContentPart[] {
+  if (
+    source.role === 'tool' &&
+    source.isError !== true &&
+    source.note === undefined &&
+    source.durationMs === undefined &&
+    source.content.length === 1
+  ) {
+    const part = source.content[0];
+    if (
+      part?.type === 'text' &&
+      part.meta === undefined &&
+      part.text.trim().length > 0 &&
+      part.text.trim() !== 'Tool output is empty.'
+    ) {
+      return [part];
+    }
+  }
   const content =
     source.role === 'tool'
       ? renderToolResultForModel({

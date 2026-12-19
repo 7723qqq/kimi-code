@@ -395,8 +395,8 @@ defineExpose({ reveal, release });
 </template>
 
 <style scoped>
-.transcript-list { min-width: 0; flex-shrink: 0; overflow-anchor: none; }
-.transcript-measure { height: 0; overflow: hidden; }
+.transcript-list { width: 100%; min-width: 0; flex-shrink: 0; overflow-anchor: none; }
+.transcript-measure { width: 100%; height: 0; overflow: hidden; }
 .transcript-space { pointer-events: none; overflow-anchor: none; }
 .history-row { position: relative; }
 .history-row:focus, .history-row:focus-visible { outline: none; }

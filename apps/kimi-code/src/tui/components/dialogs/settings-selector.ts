@@ -34,6 +34,7 @@ const SETTINGS_SELECTION_MEMBERS = [
   'upgrade',
   'usage',
   'advisor',
+  'completionGuard',
   'github_token',
   'promptOptimizer',
 ] as const;
@@ -143,6 +144,11 @@ function getSettingsOptions(): readonly SettingsChoiceOption[] {
       value: 'advisor',
       label: t('tui.dialogs.settingsSelector.advisor'),
       description: t('tui.dialogs.settingsSelector.advisorDesc'),
+    },
+    {
+      value: 'completionGuard',
+      label: t('tui.dialogs.settingsSelector.completionGuard'),
+      description: t('tui.dialogs.settingsSelector.completionGuardDesc'),
     },
     {
       value: 'github_token',

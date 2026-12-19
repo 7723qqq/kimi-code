@@ -1,8 +1,6 @@
 import { execFile } from 'node:child_process';
-import { realpathSync } from 'node:fs';
-import { join, resolve } from 'node:path';
-
-import { getHostPackageRoot } from '#/cli/version';
+import { existsSync, realpathSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { getBunEmbeddedAssetSource } from '#/native/bun-assets';
 import { resolveCommandPath } from '#/utils/process/resolve-command';
 
@@ -15,6 +13,20 @@ export type NativeInstallKind = 'sea' | 'bun';
 export type NativeInstallDetection =
   | { readonly native: false }
   | { readonly native: true; readonly kind: NativeInstallKind };
+
+const MODULE_DIR = import.meta.dirname;
+
+function getHostPackageRoot(): string {
+  let dir = MODULE_DIR;
+  for (let i = 0; i < 6; i++) {
+    const candidate = resolve(dir, 'package.json');
+    if (existsSync(candidate)) return dirname(candidate);
+    const parent = dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  throw new Error(`Could not locate package.json near ${MODULE_DIR}`);
+}
 
 /**
  * The runtime markers packaging detection reads. Injectable so tests can

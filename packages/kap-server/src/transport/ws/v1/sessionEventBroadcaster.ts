@@ -1,4 +1,10 @@
-import { IConfigService, isInstantiationServiceDisposedError } from '@moonshot-ai/agent-core-v2';
+import {
+  CoreLoopEvent,
+  IConfigService,
+  isInstantiationServiceDisposedError,
+  lastUserMessage,
+  subscribeLegacyTurnEvents,
+} from '@moonshot-ai/agent-core-v2';
 import type { SessionWorktreeService } from '../../../services/worktrees/sessionWorktreeService';
 import type {
   ApprovalRequest,
@@ -1403,9 +1409,20 @@ export class SessionEventBroadcaster {
 
   private attachAgent(sessionId: string, handle: IAgentScopeHandle): IDisposable {
     const eventBus = handle.accessor.get(IEventBus);
+    const loop = handle.accessor.get(IAgentLoopService);
     const disposables: IDisposable[] = [
       eventBus.subscribe((event) => {
+        if (event.type === CoreLoopEvent.type) return;
         this.onAgentEvent(sessionId, handle.id, event);
+      }),
+      subscribeLegacyTurnEvents(eventBus, {
+        agentId: handle.id,
+        fallbackMessage: () => lastUserMessage(loop.rawHistory()),
+        isTurnEnding: () => loop.snapshot().turn?.ending === true,
+        snapshot: () => loop.snapshot(),
+        onEvent: (event) => {
+          this.onAgentEvent(sessionId, handle.id, event as unknown as Event2<any>);
+        },
       }),
     ];
 

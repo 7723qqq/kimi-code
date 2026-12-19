@@ -219,6 +219,12 @@ export default {
     mcpToolNameCollisionAction: '请重命名冲突的工具或禁用其中一个 server。',
     mcpOauthFailed: 'MCP OAuth 失败',
     mcpOauthFailedAction: '请重新向 MCP server 进行认证。',
+    mcpServerConflict: 'MCP server 已存在',
+    mcpServerConflictAction: '请使用其他 server 名称，或编辑现有的 MCP 配置。',
+    mcpServerReadOnly: 'MCP server 为只读状态',
+    mcpServerReadOnlyAction: '由插件或企业策略提供的 MCP server 无法编辑。',
+    mcpProjectUntrusted: '项目尚未受信任',
+    mcpProjectUntrustedAction: '请先信任该项目，再编辑其 MCP server 配置。',
     // message.*
     messageNotFound: '未找到消息',
     messageNotFoundAction: '请检查消息 ID。',
@@ -499,6 +505,7 @@ export default {
       doctor: '验证 Kimi Code 配置文件。',
       doctorConfig: '验证 config.toml。',
       doctorTui: '验证 tui.toml。',
+      doctorGuard: '检查 completion_guard 配置、持久化状态及审计数据集指标。',
       shells: '管理内置 Windows shell 载荷（bash、pwsh）。',
       shellsStatus: '查看 shell 载荷状态与当前实际使用的 shell。',
       shellsProvision: '下载、校验并安装钉版 shell 载荷。',
@@ -595,6 +602,8 @@ export default {
       visSessionId: '直接打开到此会话。',
       doctorConfigPath: '将此文件作为 config.toml 进行验证，替代默认路径。',
       doctorTuiPath: '将此文件作为 tui.toml 进行验证，替代默认路径。',
+      doctorGuardJson: '以 JSON 格式输出 completion_guard 诊断信息。',
+      doctorGuardExport: '将 audit.jsonl 导出为可供 SFT/DPO 训练使用的 JSONL 文件。',
       serverRunOptionPort: '绑定的端口（默认：{{port}}）。',
       serverRunOptionHost:
         '绑定的主机。省略时绑定 {{host}}（仅本机）；传入 --host 绑定 {{lanHost}}（所有接口），或 --host <host> 绑定指定地址。启动时会打印令牌。',
@@ -1736,6 +1745,8 @@ export default {
         githubTokenDesc: '设置内置 GitHub 工具的 Personal Access Token。',
         advisor: '顾问模型',
         advisorDesc: '配置或开关提供二审建议的顾问模型（/advisor）。',
+        completionGuard: '完成守卫',
+        completionGuardDesc: '阻止未验证提前收工、注入宿主验证结果并追踪未验证改动。',
         promptOptimizer: '提示词优化',
         promptOptimizerDesc: 'Ctrl+P 重写的思考等级与时间预算。',
       },
@@ -1747,6 +1758,18 @@ export default {
         timeoutDefault: '默认 180',
         timeoutOutOfRange: '秒数必须在 {{min}} 到 {{max}} 之间。',
         saved: '提示词优化设置已保存。',
+      },
+      completionGuardSettings: {
+        title: '完成守卫',
+        hint: '↑↓ 选择字段 · ←→/Space 切换 · Enter 保存 · Esc 取消',
+        enabled: '启用完成守卫',
+        mode: '干预模式',
+        hostVerify: '注入宿主验证结果',
+        proactive: '主动行内检查点',
+        rehydrate: '压缩后重注账本',
+        on: '开',
+        off: '关',
+        saved: '完成守卫设置已保存。',
       },
       tuiModeSelector: {
         title: 'TUI 模式',
@@ -1951,6 +1974,16 @@ export default {
             title: 'Git worktree 工作树',
             description:
               '使用 kimi -w 在新的 git worktree 中启动会话，并在 /worktree 面板中列出、进入和移除工作树。',
+          },
+          goal_subagent_verifier: {
+            title: '目标子代理验证器',
+            description:
+              '通过工作区中独立的只读子代理验证目标完成条件，而不是仅根据对话记录评估。',
+          },
+          openai_responses_beta: {
+            title: 'OpenAI Responses API（Beta）',
+            description:
+              '启用实验性的 OpenAI Responses 后台请求与轮询，同时不改变稳定的 Responses 路径。',
           },
         },
       },

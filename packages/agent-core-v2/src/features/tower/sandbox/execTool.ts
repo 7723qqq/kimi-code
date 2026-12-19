@@ -67,6 +67,7 @@ import {
   TowerExecToolInputSchema,
   type TowerExecToolInput,
 } from './exec';
+import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 
 const MAX_TOWER_EXEC_OPS = 64;
 const MAIN_READ_METHODS = [
@@ -398,7 +399,7 @@ export class TowerExecTool implements ITowerExecTool {
                 terminalNotificationSuppressed: true,
               },
             }),
-          );
+          ).catch(onUnexpectedError);
           void handler
             .wait()
             .catch(() => undefined)
@@ -409,7 +410,7 @@ export class TowerExecTool implements ITowerExecTool {
                   agentId: this.scopeContext.agentId,
                   info: { ...agentTaskInfo(handler), terminalNotificationSuppressed: true },
                 }),
-              );
+              ).catch(onUnexpectedError);
             });
         }
         return { ok: true, detached: true, output, fields: handler.snapshot().fields };

@@ -13,7 +13,7 @@ import type {
 } from '#/features/tokenCounting/agent/tokenCounting';
 import { IConfigService } from '#/app/config/config';
 import { ISessionEventBus } from '#/app/event/eventBus';
-import { fromLlmMessage, type Message } from '#/llm-adapter/contract/message';
+import type { Message } from '#/llm-adapter/contract/message';
 import type { ImageTokenPricing } from '#/llm-adapter/contract/modelFamily';
 import {
   estimateTokens,
@@ -105,7 +105,7 @@ export class SessionTokenCountingService
     return (
       this.estimateText(request.systemPrompt) +
       this.estimateTools(request.tools) +
-      this.estimateMessages(request.messages.map(fromLlmMessage), pricing)
+      estimateTokensForMessages(request.messages, pricing)
     );
   }
 

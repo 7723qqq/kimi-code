@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { readFileSync, rmSync } from 'node:fs';
 import { mkdir, readdir, rename, rm, stat, unlink, utimes, writeFile } from 'node:fs/promises';
+import { hostname } from 'node:os';
 
 import { dirname, join } from 'pathe';
 
@@ -43,6 +45,32 @@ async function readLockToken(path: string): Promise<string | undefined> {
     return await Bun.file(path).text();
   } catch {
     return;
+  }
+}
+
+function isLockOwnerDead(token: string | undefined): boolean {
+  if (token === undefined) return false;
+  const firstColon = token.indexOf(':');
+  if (firstColon <= 0) return false;
+  const secondColon = token.indexOf(':', firstColon + 1);
+  if (secondColon <= firstColon + 1) return false;
+  if (token.slice(0, firstColon) !== hostname()) return false;
+  const pid = Number(token.slice(firstColon + 1, secondColon));
+  if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) return false;
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (error) {
+    return errorCode(error) === 'ESRCH';
+  }
+}
+
+function releaseLockOnExit(path: string, token: string): void {
+  try {
+    if (readFileSync(path, 'utf8') === token) rmSync(path, { force: true });
+  } catch (error) {
+    const code = errorCode(error);
+    if (code !== 'ENOENT' && code !== 'EPERM') return;
   }
 }
 
@@ -209,10 +237,10 @@ export class FileSnapshotStore implements ISnapshotStore {
       if (errorCode(error) === 'ENOENT') return [];
       throw error;
     }
+    const jsonNames = names.filter((name) => name.endsWith('.json'));
+    const parsedAll = await Promise.all(jsonNames.map((name) => this.readJson(join(dir, name))));
     const marks: SnapshotAgentMark[] = [];
-    for (const name of names) {
-      if (!name.endsWith('.json')) continue;
-      const parsed = await this.readJson(join(dir, name));
+    for (const parsed of parsedAll) {
       if (isSnapshotAgentMark(parsed)) marks.push(parsed);
     }
     return marks.toSorted((left, right) => left.at.localeCompare(right.at));
@@ -301,9 +329,14 @@ export class FileSnapshotStore implements ISnapshotStore {
   }
 
   private async pathDirs(): Promise<string[]> {
+    const buckets = await this.readdirSafe(this.pathsDir);
+    const keysByBucket = await Promise.all(
+      buckets.map((bucket) => this.readdirSafe(join(this.pathsDir, bucket))),
+    );
     const dirs: string[] = [];
-    for (const bucket of await this.readdirSafe(this.pathsDir)) {
-      for (const key of await this.readdirSafe(join(this.pathsDir, bucket))) {
+    for (let i = 0; i < buckets.length; i += 1) {
+      const bucket = buckets[i]!;
+      for (const key of keysByBucket[i]!) {
         dirs.push(join(this.pathsDir, bucket, key));
       }
     }
@@ -472,17 +505,27 @@ export class FileSnapshotStore implements ISnapshotStore {
       this.dropHolder(queue);
       return;
     }
-    const close = await queue.open;
+    const open = queue.open;
     queue.open = undefined;
-    this.dropHolder(queue);
-    await close?.();
+    let close: (() => Promise<void>) | undefined;
+    try {
+      close = await open;
+      await close?.();
+    } finally {
+      this.dropHolder(queue);
+    }
   }
 
   private async openFileLock(): Promise<() => Promise<void>> {
-    this.rootReady ??= mkdir(this.root, { recursive: true, mode: 0o700 }).then(() => void 0);
+    this.rootReady ??= mkdir(this.root, { recursive: true, mode: 0o700 })
+      .then(() => void 0)
+      .catch((error: unknown) => {
+        this.rootReady = undefined;
+        throw error;
+      });
     await this.rootReady;
     const path = join(this.root, '.lock');
-    const token = randomUUID();
+    const token = `${hostname()}:${process.pid}:${randomUUID()}`;
     const deadline = Date.now() + LOCK_TIMEOUT_MS;
     for (;;) {
       try {
@@ -496,7 +539,7 @@ export class FileSnapshotStore implements ISnapshotStore {
         const age = await stat(path)
           .then((info) => Date.now() - info.mtimeMs)
           .catch(() => 0);
-        if (age > LOCK_STALE_MS) {
+        if (isLockOwnerDead(observed) || age > LOCK_STALE_MS) {
           const current = await readLockToken(path);
           if (observed !== undefined && current === observed) {
             await rm(path, { force: true });
@@ -508,12 +551,17 @@ export class FileSnapshotStore implements ISnapshotStore {
         await Bun.sleep(LOCK_RETRY_MS);
       }
     }
+    const onExit = (): void => {
+      releaseLockOnExit(path, token);
+    };
+    process.once('exit', onExit);
     const heartbeat = setInterval(() => {
       const at = new Date();
       void utimes(path, at, at).catch(() => undefined);
     }, LOCK_HEARTBEAT_MS);
     heartbeat.unref();
     return async () => {
+      process.off('exit', onExit);
       clearInterval(heartbeat);
       const owner = await Bun.file(path)
         .text()

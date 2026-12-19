@@ -77,7 +77,6 @@ import { resolvePasswordHash } from './services/auth/password';
 import { createTokenStore } from './services/auth/tokenStore';
 import { startConfigChangedPublisher } from './services/config/configChangedPublisher';
 import { ConversationService } from './services/conversation/conversationService';
-import { GuiStoreService } from './services/guiStore/guiStoreService';
 import { ModelCatalogRefreshScheduler } from './services/modelCatalog/modelCatalogRefreshScheduler';
 import { DEFAULT_MANAGED_IDLE_EXIT_MS, ManagedIdleExit } from './services/managedIdleExit';
 import {
@@ -218,7 +217,6 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     exposureClass === 'loopback' ? undefined : createAuthFailureLimiter({ logger });
 
   const configPath = resolveConfigPath({ homeDir, configPath: opts.configPath });
-  const guiStore = new GuiStoreService(homeDir, logger);
   let authTokenService: IAuthTokenService;
   let passwordConfigured = false;
   if (opts.authTokenService !== undefined) {

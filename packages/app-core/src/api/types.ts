@@ -1244,6 +1244,24 @@ export interface AppConfig {
   experimental?: AppExperimentalConfig;
   promptOptimizer?: { timeoutMs?: number; effort?: string };
   advisor?: { enabled?: boolean; model?: string; effort?: string; timeoutMs?: number };
+  completionGuard?: {
+    enabled?: boolean;
+    mode?: 'off' | 'observe' | 'msg_only' | 'thinking_only' | 'thinking_and_msg' | 'prefill_thinking';
+    maxStopsWithoutProgress?: number;
+    maxAttemptsPerItem?: number;
+    stripPrematureText?: boolean;
+    proactiveCheckpoints?: boolean;
+    proactiveEditThreshold?: number;
+    proactiveLineThreshold?: number;
+    detectBlindWrite?: boolean;
+    repeatActionThreshold?: number;
+    rehydrateAfterCompaction?: boolean;
+    injectHostVerifyResult?: boolean;
+    auditLog?: string;
+    stateFile?: string;
+    checks?: Record<string, unknown>;
+    providers?: Record<string, Record<string, unknown>>;
+  };
   github?: { token?: string };
   telemetry?: boolean;
   disableFeedbackSurvey?: boolean;

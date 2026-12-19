@@ -314,6 +314,7 @@ export class SubagentActivityStore {
     record.resultSummary = resultSummary;
     this.dropStreamingBuffers(agentId);
     this.bump(record);
+    this.evictOverflow();
   }
 
   markFailed(agentId: string, error?: string): void {
@@ -323,6 +324,7 @@ export class SubagentActivityStore {
     record.error = error;
     this.dropStreamingBuffers(agentId);
     this.bump(record);
+    this.evictOverflow();
   }
 
   markCancelled(agentId: string): void {
@@ -331,6 +333,7 @@ export class SubagentActivityStore {
     record.status = 'cancelled';
     this.dropStreamingBuffers(agentId);
     this.bump(record);
+    this.evictOverflow();
   }
 
   clear(): void {
@@ -347,6 +350,13 @@ export class SubagentActivityStore {
   drop(agentId: string): void {
     this.records.delete(agentId);
     this.dropStreamingBuffers(agentId);
+    const prefix = `${agentId}:`;
+    for (const key of this.startedSteps) {
+      if (key.startsWith(prefix)) this.startedSteps.delete(key);
+    }
+    for (const key of this.retryingSteps) {
+      if (key.startsWith(prefix)) this.retryingSteps.delete(key);
+    }
   }
 
   /** Evict the oldest terminal records once the cross-record cap is crossed.

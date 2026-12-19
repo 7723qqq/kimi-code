@@ -195,9 +195,12 @@ export function createWireRecordFactsProjector(
   const appended: TranscriptItem[] = [];
   const activeCancelTurnIds = new Set<number>();
   let markerSeq = 0;
+  let lastSyncedBaseItems = 0;
   const usedRefIds = new Set<string>();
   const syncBase = (base: AgentTranscriptSnapshot): void => {
-    for (const item of base.items) {
+    if (base.items.length < lastSyncedBaseItems) lastSyncedBaseItems = 0;
+    for (let index = lastSyncedBaseItems; index < base.items.length; index++) {
+      const item = base.items[index]!;
       if (item.kind === 'marker') {
         const match = /^m(\d+)$/.exec(item.markerId);
         if (match !== null) markerSeq = Math.max(markerSeq, Number(match[1]));
@@ -205,6 +208,7 @@ export function createWireRecordFactsProjector(
         usedRefIds.add(item.refId);
       }
     }
+    lastSyncedBaseItems = base.items.length;
   };
   const pushMarker = (marker: string, record: HistoryWireRecord): void => {
     markerSeq += 1;

@@ -493,11 +493,11 @@ bun run publish               # Full publish pipeline
 The performance suite is driven by a manifest. Benchmarks are excluded from the normal test suite and are not run by `bun run test`.
 
 ```sh
-# Run the whole W2-W6 suite; each workload repeats its command three times.
+# Run the whole W2, W4-W6 suite; each workload repeats its command three times.
 bun scripts/perf/run-benches.mjs --manifest scripts/perf/bench-manifest.json --out <result.json>
 
 # One workload (comma-separated ids are accepted).
-bun scripts/perf/run-benches.mjs --only W3
+bun scripts/perf/run-benches.mjs --only W2
 
 # CLI cold start: build first so dist/main.mjs matches the working tree.
 cd apps/kimi-code && bun run build
@@ -507,7 +507,7 @@ bun scripts/perf/startup.mjs \
   --json <startup.json>
 ```
 
-Workloads: W2 context projection (`packages/agent-core-v2`), W3 global search (`packages/kap-server/test/search/search.bench.ts`), W4 session list (`packages/agent-core-v2/test/app/sessionIndex/sessionIndexList.bench.ts`), W5 TUI frame and render memo (`apps/kimi-code/test/tui`), W6 session replay (`packages/agent-core-v2/test/agent/replayBuilder/replay.bench.ts`).
+Workloads: W2 context projection (`packages/agent-core-v2`), W4 session list (`packages/agent-core-v2/test/app/sessionIndex/sessionIndexList.bench.ts`), W5 TUI frame and render memo (`apps/kimi-code/test/tui`), W6 session replay (`packages/agent-core-v2/test/agent/replayBuilder/replay.bench.ts`).
 
 #### Recovering an overwritten file
 

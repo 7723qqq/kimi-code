@@ -16,16 +16,6 @@
       "comparator": ["legacy"]
     },
     {
-      "id": "W3",
-      "cwd": ".",
-      "command": "bun packages/kap-server/test/search/search.bench.ts",
-      "parser": "json-line",
-      "repetitions": 3,
-      "gate": "search\\.terms\\.400",
-      "production": [".*"],
-      "comparator": []
-    },
-    {
       "id": "W4",
       "cwd": "packages/agent-core-v2",
       "command": "bun test/app/sessionIndex/sessionIndexList.bench.ts",

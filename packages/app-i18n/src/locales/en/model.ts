@@ -17,5 +17,6 @@ export default {
   switchConfirmContinueDesc: "Quality may degrade {'|'} cache miss, higher token usage",
   switchConfirmCancel: 'Cancel',
   switchCompactAborted: 'Compaction did not finish — model unchanged.',
+  switchModelUnavailable: 'Model {model} is not in the current model list — model unchanged.',
 } as const;
 

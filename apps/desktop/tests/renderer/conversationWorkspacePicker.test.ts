@@ -57,6 +57,7 @@ vi.mock('@moonshot-ai/app-client/client', () => ({
     activeTurnEnd: ref(null),
     planMode: ref(false),
     planArmed: ref(false),
+    activeSessionWorktree: ref(undefined),
     activeExternalOwner: mockExternalOwner,
     externalSessionSyncEnabled: mockExternalSyncEnabled,
     setExternalSessionSyncEnabled: mockSetExternalSyncEnabled,

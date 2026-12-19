@@ -20,6 +20,7 @@ import {
   PermissionRulesAdd,
   permissionRulesKey,
 } from './permissionRulesOps';
+import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 
 export class AgentPermissionRulesService implements IAgentPermissionRulesService {
   declare readonly _serviceBrand: undefined;
@@ -95,7 +96,7 @@ export class AgentPermissionRulesService implements IAgentPermissionRulesService
         ...record,
         agentId: this.scopeContext.agentId,
       }),
-    );
+    ).catch(onUnexpectedError);
   }
 }
 

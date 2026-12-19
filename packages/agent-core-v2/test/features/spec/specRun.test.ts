@@ -12,6 +12,7 @@ import type { IAgentReminderService } from '#/features/reminder/reminderService'
 import type { ContextInjectionContext, ContextInjectionResult } from '#/features/reminder/types';
 import { SpecRunInjection } from '#/features/spec/run/specRunInjection';
 import { specRunKey } from '#/features/spec/run/specRunOps';
+import { buildSpecRunPrompt } from '#/features/spec/run/specRunPrompt';
 import { AgentSpecRunService } from '#/features/spec/run/specRunService';
 import { buildSpecVerificationPrompt } from '#/features/spec/run/specVerificationPrompt';
 import type {
@@ -288,6 +289,25 @@ describe('AgentSpecRunService continuation', () => {
     const text = contentText(message.content);
     expect(text).toContain('/ws/specs/spec-1');
     expect(text).toContain('SpecSubmitForReview');
+  });
+
+  it('requires new task-specific evidence before a failed review is resubmitted', () => {
+    const prompt = buildSpecRunPrompt({
+      dir: '/ws/specs/spec-1',
+      round: 2,
+      lastVerdict: {
+        ok: false,
+        reason: 'T1.1 has no evidence',
+        missing: ['T1.1: run the acceptance command after the implementation change'],
+      },
+    });
+
+    expect(prompt).toContain('A large scope is a reason to split work');
+    expect(prompt).toContain(
+      'make a concrete change that addresses it or run a new acceptance check',
+    );
+    expect(prompt).toContain('do not resubmit a report that only summarizes progress');
+    expect(prompt).toContain('isolate that task, reproduce the failure, fix it, and verify it');
   });
 });
 

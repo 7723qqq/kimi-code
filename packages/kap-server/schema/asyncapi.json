@@ -80,6 +80,9 @@
             "compacting": {
               "type": "boolean"
             },
+            "compacting_started_at": {
+              "type": "string"
+            },
             "event_created_at": {
               "type": "string"
             },
@@ -2364,6 +2367,14 @@
                           "type": "boolean"
                         },
                         "thinking": {},
+                        "update_channel": {
+                          "enum": [
+                            "latest",
+                            "canary",
+                            "stable"
+                          ],
+                          "type": "string"
+                        },
                         "warnings": {
                           "items": {
                             "properties": {

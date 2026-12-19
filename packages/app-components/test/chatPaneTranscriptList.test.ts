@@ -239,4 +239,48 @@ describe('ChatPane with the transcript list', () => {
       vi.useRealTimers();
     }
   });
+
+  it('settles the streamed reply through the pause transition without losing its message row', async () => {
+    const active = ref(true);
+    const liveTurns = ref<ChatTurn[]>([
+      {
+        id: 'a-live',
+        role: 'assistant',
+        no: 1,
+        daemonTurnId: 1,
+        blocks: [
+          { kind: 'thinking', thinking: 'Thinking', streaming: true },
+          { kind: 'text', text: '目前可以确定这一件事：指定目录只有 wire.json、state.json 和 agent 目录。', streaming: true },
+        ],
+      } as unknown as ChatTurn,
+    ]);
+    app = createApp({
+      setup() {
+        scroll = useTranscriptScroll({ sessionId: () => 's1' });
+        return () => h('div', { ref: (el: unknown) => scroll.bindScroller(el as HTMLElement | null) }, [
+          h(ChatPane, {
+            turns: liveTurns.value,
+            sessionId: 's1',
+            windowHistory: true,
+            historyState: new Map(),
+            turnActive: active.value,
+          }),
+        ]);
+      },
+    });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.mount(host);
+    await nextTick();
+    await nextTick();
+
+    expect(host.querySelector('.turn-fold.streaming')).not.toBeNull();
+    expect(host.querySelector('.a-msg .msg')?.textContent).toContain('目前可以确定');
+
+    active.value = false;
+    await nextTick();
+    await nextTick();
+
+    expect(host.querySelector('.turn-fold.streaming')).toBeNull();
+    expect(host.querySelector('.a-msg .msg')?.textContent).toContain('目前可以确定');
+  });
 });

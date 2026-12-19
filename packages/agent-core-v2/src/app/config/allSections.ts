@@ -27,6 +27,7 @@ import '#/agent/media/configSection';
 import '#/agent/llmRequester/configSection';
 import '#/agent/tools/github/configSection';
 import '#/features/advisor/configSection';
+import '#/features/completionGuard/completionGuardConfigSection';
 import '#/features/draftReview/configSection';
 import '#/features/lsp/configSection';
 import '#/features/operationLog/configSection';

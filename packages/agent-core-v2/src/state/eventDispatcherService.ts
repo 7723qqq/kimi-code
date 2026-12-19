@@ -884,12 +884,17 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
 
   override dispose(): void {
     this.disposed = true;
+    this.rejectRestoredWaiters(new Error('agent state restore failed'));
     this.space()?._detachHost(this.spaceHost);
     super.dispose();
   }
 
   private drainRestoredWaiters(): void {
     for (const waiter of this.restoredWaiters.splice(0)) waiter.resolve();
+  }
+
+  private rejectRestoredWaiters(error: Error): void {
+    for (const waiter of this.restoredWaiters.splice(0)) waiter.reject(error);
   }
 
   whenRestored(): Promise<void> {
@@ -947,6 +952,7 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
       }
     } catch (error) {
       this.restorePhase = 'failed';
+      this.rejectRestoredWaiters(new Error('agent state restore failed'));
       for (const entry of this.queue.splice(0)) entry.reject(error);
       if (!replayed) this.notifyDidReplay(this.participantAttachments.values(), { ok: false });
       throw error;

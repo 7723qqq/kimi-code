@@ -111,7 +111,7 @@ export class GitMemoryService extends Disposable implements IGitMemoryService {
     return {
       process: this.process,
       storeDir: this.bootstrap.storeDir,
-      cwd: this.bootstrap.cwd,
+      cwd: this.repoCwd(),
       log: this.log,
       now: () => this.now(),
       onIndexChanged: () => {
@@ -275,10 +275,14 @@ export class GitMemoryService extends Disposable implements IGitMemoryService {
     }
   }
 
+  private repoCwd(): string {
+    return this.session.cwd || this.bootstrap.cwd;
+  }
+
   private notifyUnavailable(reason: GitUnavailableReason): void {
     if (this.unavailableNotified || !this.enabled()) return;
     this.unavailableNotified = true;
-    const cwd = this.bootstrap.cwd;
+    const cwd = this.repoCwd();
     let message: string;
     switch (reason) {
       case 'not-a-repo':

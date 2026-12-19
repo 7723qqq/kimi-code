@@ -40,6 +40,7 @@ const TUI_DIR = resolve(process.cwd(), '../../apps/kimi-code/src/tui');
 const COMMAND_NAMES = [
   'yolo',
   'auto',
+  'unrestricted',
   'permission',
   'settings',
   'plan',
@@ -781,6 +782,13 @@ const DIALOG_EQUIVALENTS: Readonly<Record<string, DialogEquivalent>> = {
       'saves the prompt optimizer settings through the store',
     ),
   },
+  'completion-guard-settings': {
+    desktopChange: 'apps/desktop/src/renderer/components/settings/SettingsDialog.vue',
+    evidence: desktopEvidence(
+      'renderer/settings-advisor.test.ts',
+      'saves completion guard controls through SettingsDialog',
+    ),
+  },
   'settings-selector': {
     desktopChange: 'apps/desktop/src/renderer/components/settings/SettingsDialog.vue',
     evidence: SETTINGS_PARITY_EVIDENCE,
@@ -858,6 +866,13 @@ const DIALOG_EQUIVALENTS: Readonly<Record<string, DialogEquivalent>> = {
     evidence: desktopEvidence(
       'renderer/msys2PromptDialog.test.ts',
       'offers install and skip, and emits the chosen action',
+    ),
+  },
+  'tool-result-markdown-preference-selector': {
+    desktopChange: 'packages/app-components/src/chat/tool-calls/ReadTool.vue',
+    evidence: appComponentsVitestEvidence(
+      'readToolMarkdown.test.ts',
+      'renders a Markdown file body through Markdown instead of the code view',
     ),
   },
 };

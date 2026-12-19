@@ -67,7 +67,7 @@ import {
 import { refreshModelSwitchConfirmConfig } from '#/utils/model-switch-confirm-config';
 import { openUrl } from '#/utils/open-url';
 import { getInputHistoryFile } from '#/utils/paths';
-import { detectFdPath, ensureFdPath } from '#/utils/process/fd-detect';
+import { ensureFdPath } from '#/utils/process/fd-detect';
 import { applyRecommendedEffort } from '#/utils/recommended-effort';
 import { getRecommendedEffortConfig } from '#/utils/recommended-effort-config';
 import { isDirectoryAsync, resumeElsewhereHint } from '#/utils/session-directory';
@@ -1270,12 +1270,6 @@ export class KimiTUI {
     if (this.fdDownloadStarted) return;
     this.fdDownloadStarted = true;
 
-    this.fdPath = detectFdPath();
-    if (this.fdPath !== null) {
-      this.setupAutocomplete();
-      return;
-    }
-
     void ensureFdPath()
       .then((fdPath) => {
         if (fdPath === null) return;
@@ -1695,10 +1689,16 @@ export class KimiTUI {
       }
     }
     this.streamingUI.discardPending();
+    this.shellOutputStreams.clear();
     // Stop background polling, streaming intervals, and per-component timers
     // before tearing the UI down, so they can't keep firing requestRender after
     // stop() returns (or leak when stop() runs without process.exit).
     this.clearCompactRetryTimer();
+    if (this.detachHintClearTimer !== undefined) {
+      clearTimeout(this.detachHintClearTimer);
+      this.detachHintClearTimer = undefined;
+    }
+    this.shellOutputStreams.clear();
     this.tasksBrowserController.close();
     this.btwPanelController.clear();
     this.stopActivitySpinner();
@@ -1748,6 +1748,8 @@ export class KimiTUI {
       this.forceExitListenerCleanup = undefined;
       this.sessionEventHandler.stopAllMcpServerStatusSpinners();
       this.sessionEventHandler.clearStepRetryAttemptTimer();
+      this.sessionEventHandler.clearQueuedGoalPromotionTimer();
+      this.sessionEventHandler.clearAgentSwarmProgress();
       this.uninstallRainbowDance();
       try {
         await this.state.terminal.drainInput();
@@ -2058,9 +2060,11 @@ export class KimiTUI {
 
     void session.runShellCommand(command, { commandId }).then(
       ({ stdout, stderr, isError, backgrounded }) => {
+        if (this.session !== session) return;
         this.finishShellOutput(commandId, stdout, stderr, isError, backgrounded);
       },
       (error: unknown) => {
+        if (this.session !== session) return;
         const message = formatErrorMessage(error);
         this.finishShellOutput(commandId, '', message, true);
         this.showError(t('tui.statusMessages.shellCommandFailed', { message }));
@@ -4195,7 +4199,6 @@ export class KimiTUI {
       this.setAppState({ sessionId: session.id });
       try {
         await this.activateRuntime();
-        await this.syncRuntimeState(session);
       } catch (error) {
         this.sessionEventHandler.startSubscription();
         const msg = formatErrorMessage(error);
@@ -4203,8 +4206,10 @@ export class KimiTUI {
         return undefined;
       }
       try {
-        await this.refreshSkillCommands(session);
-        await this.refreshPluginCommands(session);
+        await Promise.all([
+          this.refreshSkillCommands(session),
+          this.refreshPluginCommands(session),
+        ]);
       } catch {
         /* keep the new session usable even if dynamic skills fail */
       }
@@ -4397,7 +4402,6 @@ export class KimiTUI {
     for (const dispose of this.reverseRpcDisposers) {
       dispose();
     }
-    this.reverseRpcDisposers.length = 0;
   }
 
   private registerSessionHandlers(session: Session): void {
@@ -4604,6 +4608,7 @@ export class KimiTUI {
     this.promptPredictionController.reset();
     this.surveyController.reset();
     this.streamingUI.discardPending();
+    this.shellOutputStreams.clear();
     this.messageDispatch.resetSteerDeliveries();
     if (options?.keepQueuedMessages !== true) this.clearQueuedMessages();
     this.programStatus.resetSession();
@@ -4728,8 +4733,10 @@ export class KimiTUI {
       await this.syncRuntimeState(session);
       this.updateTerminalTitle();
       try {
-        await this.refreshSkillCommands(this.session);
-        await this.refreshPluginCommands(this.session);
+        await Promise.all([
+          this.refreshSkillCommands(this.session),
+          this.refreshPluginCommands(this.session),
+        ]);
       } catch {
         /* keep the switched session usable even if dynamic skills fail */
       }
@@ -4780,8 +4787,10 @@ export class KimiTUI {
         await this.syncRuntimeState(session);
         this.updateTerminalTitle();
         try {
-          await this.refreshSkillCommands(session);
-          await this.refreshPluginCommands(session);
+          await Promise.all([
+            this.refreshSkillCommands(session),
+            this.refreshPluginCommands(session),
+          ]);
         } catch {
           /* keep the reloaded session usable even if dynamic skills fail */
         }
@@ -4893,7 +4902,6 @@ export class KimiTUI {
     this.setAppState({ sessionId: session.id });
     try {
       await this.activateRuntime();
-      await this.syncRuntimeState(session);
     } catch (error) {
       this.sessionEventHandler.startSubscription();
       const msg = formatErrorMessage(error);
@@ -4901,8 +4909,10 @@ export class KimiTUI {
       return;
     }
     try {
-      await this.refreshSkillCommands(this.session);
-      await this.refreshPluginCommands(this.session);
+      await Promise.all([
+        this.refreshSkillCommands(this.session),
+        this.refreshPluginCommands(this.session),
+      ]);
     } catch {
       /* keep the new session usable even if dynamic skills fail */
     }
@@ -5143,6 +5153,7 @@ export class KimiTUI {
 
   private clearTranscriptView(): void {
     this.streamingUI.discardPending();
+    this.shellOutputStreams.clear();
     this.state.transcriptEntries = [];
     this.streamingUI.disposeActiveCompactionBlock();
     this.streamingUI.resetLiveText();
@@ -5294,6 +5305,12 @@ export class KimiTUI {
   }
 
   private foldCurrentTurnContent(keepSteps: number, keepAssistants: number): boolean {
+    if (
+      this.state.appState.isReplaying &&
+      (TRANSCRIPT_KEEP_RECENT_ASSISTANT_COMPLETED > 0 || TRANSCRIPT_KEEP_RECENT_ASSISTANT <= 0)
+    ) {
+      return false;
+    }
     if (transcriptGroupingActiveIn(this.state)) return false;
     if (keepSteps <= 0 && keepAssistants <= 0) return false;
     const children = this.state.transcriptContainer.children;

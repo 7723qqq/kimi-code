@@ -56,19 +56,19 @@ export class AgentBlobServiceImpl implements IAgentBlobService {
   }
 
   async writeBlobs(blobs: readonly PendingBlob[]): Promise<void> {
-    for (const blob of blobs) {
+    await mapWithBlobLimit(blobs, async (blob) => {
       const data = this.pendingWrites.get(blob.hash) ?? Buffer.from(blob.data);
       await this.blobs.put(this.storageScope, blob.hash, data);
       if (this.pendingWrites.get(blob.hash) === data) {
         this.pendingWrites.delete(blob.hash);
       }
-    }
+    });
   }
 
   async loadParts(parts: readonly ContentPart[], signal?: AbortSignal): Promise<readonly ContentPart[]> {
+    signal?.throwIfAborted();
     let changed = false;
-    const out: ContentPart[] = [];
-    for (const part of parts) {
+    const out = await mapWithBlobLimit(parts, async (part) => {
       signal?.throwIfAborted();
       const next = await this.rewriteMediaUrlsAsync(part, async (url) => {
         if (!this.isBlobRef(url)) return url;
@@ -76,8 +76,9 @@ export class AgentBlobServiceImpl implements IAgentBlobService {
       });
       signal?.throwIfAborted();
       if (next !== part) changed = true;
-      out.push(next);
-    }
+      return next;
+    });
+    signal?.throwIfAborted();
     return changed ? out : parts;
   }
 
@@ -184,4 +185,25 @@ function mediaEntries(part: ContentPart): [string, Record<string, unknown>, stri
     if (typeof container['url'] === 'string') entries.push([key, container, container['url']]);
   }
   return entries;
+}
+
+const BLOB_IO_CONCURRENCY = 16;
+
+async function mapWithBlobLimit<T, R>(
+  items: readonly T[],
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  if (items.length === 0) return [];
+  const results: R[] = Array.from({ length: items.length });
+  let cursor = 0;
+  const workers = Array.from({ length: Math.min(BLOB_IO_CONCURRENCY, items.length) }, async () => {
+    for (;;) {
+      const index = cursor;
+      cursor += 1;
+      if (index >= items.length) return;
+      results[index] = await fn(items[index]!);
+    }
+  });
+  await Promise.all(workers);
+  return results;
 }

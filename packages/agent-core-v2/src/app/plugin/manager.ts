@@ -120,10 +120,10 @@ export class PluginManager {
       readInstalled(this.kimiHomeDir),
       this.loadManagedRecords(),
     ]);
-    const next = new Map<string, PluginRecord>();
-    for (const entry of file.plugins) {
-      next.set(entry.id, await this.materialize(entry));
-    }
+    const materialized = await Promise.all(
+      file.plugins.map(async (entry) => [entry.id, await this.materialize(entry)] as const),
+    );
+    const next = new Map<string, PluginRecord>(materialized);
     this.userRecords = next;
     this.managedRecords = managed;
   }
@@ -500,12 +500,18 @@ export class PluginManager {
     ]);
     const next = new Map<string, PluginRecord>();
     const errors: Array<{ id: string; message: string }> = [];
-    for (const entry of file.plugins) {
-      try {
-        next.set(entry.id, await this.materialize(entry, requiredSkill));
-      } catch (error) {
-        errors.push({ id: entry.id, message: (error as Error).message });
-      }
+    const settled = await Promise.all(
+      file.plugins.map(async (entry) => {
+        try {
+          return { id: entry.id, record: await this.materialize(entry, requiredSkill), error: undefined };
+        } catch (error) {
+          return { id: entry.id, record: undefined, error: (error as Error).message };
+        }
+      }),
+    );
+    for (const result of settled) {
+      if (result.record !== undefined) next.set(result.id, result.record);
+      else errors.push({ id: result.id, message: result.error });
     }
     this.userRecords = next;
     this.managedRecords = managed;
@@ -541,19 +547,21 @@ export class PluginManager {
   }
 
   async enabledCommands(): Promise<readonly PluginCommandDef[]> {
-    const out: PluginCommandDef[] = [];
+    const tasks: Promise<PluginCommandDef | undefined>[] = [];
     for (const record of this.activeRecords().values()) {
       if (!record.enabled || record.state !== 'ok' || record.manifest === undefined) continue;
       for (const entry of record.manifest.commands ?? []) {
-        const def = await loadPluginCommand({
-          commandPath: entry.path,
-          pluginId: record.id,
-          fallbackName: entry.name,
-        });
-        if (def !== undefined) out.push(def);
+        tasks.push(
+          loadPluginCommand({
+            commandPath: entry.path,
+            pluginId: record.id,
+            fallbackName: entry.name,
+          }),
+        );
       }
     }
-    return out;
+    const defs = await Promise.all(tasks);
+    return defs.filter((def): def is PluginCommandDef => def !== undefined);
   }
 
   pluginSkillRoots(managed = false): readonly SkillRoot[] {

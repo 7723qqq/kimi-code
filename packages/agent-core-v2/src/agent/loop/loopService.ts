@@ -59,6 +59,7 @@ import { ISessionAgentProfileCatalog } from "#/session/sessionAgentProfileCatalo
 import { IAgentMicroCompactionService } from "#/agent/microCompaction/microCompaction";
 import { IAgentGoalService } from "#/features/goal/goalService";
 import { GoalUpdated } from "#/features/goal/goalOps";
+import { ICompletionGuardService } from "#/features/completionGuard/completionGuard";
 import { IAgentCacheBreakService } from "#/features/usage/agent/cacheBreak";
 import { emptyUsage as emptyHumanUsage, usageFromCore } from "#/human/llm/usage";
 import { IAgentContextMemoryService } from "#/agent/contextMemory/contextMemory";
@@ -102,6 +103,7 @@ import { withCompactionUsageBudget } from "#/agent/fullCompaction/compactionBudg
 import { IAgentLoopSeed, IAgentLoopService, type LoopCancelOptions, type LoopCancelTarget, type LoopDetachedTask, type LoopErrorHandler, type LoopErrorHandlerRegistrationOptions, type LoopNotify, type LoopNotifyMessage, type LoopNotifyHandle, type LoopRequestContent, type LoopSnapshot, type LoopSubmitOptions, type LoopSubmitResult, type PromptAdmission, type PromptCompletion, type PromptHandle, type PromptLaunchOutcome, type PromptLaunchResult, type PromptPayload, type PromptSnapshot, type PromptSubmitContext, type PromptWaitMode, type PromptWaitOptions, type SteerResult, type Turn, type TurnResult } from "./loop";
 import { EMPTY_LOOP_PROMPT, contextFromHistoryEntry, historyFromContext, historyFromContextPreservingToolNotes } from "./history";
 import { createLoop, createMaxStepsHook, normalizeLlmOutcome, outcomeForError, pairedRequestMessages, type Loop, type LoopEmitted, type LoopGate, type LoopHold, type LoopHoldKind, type QuiesceAndCloseOptions, type FullLoopLlmRequester, type LoopHooks, type MessageAppendingEvent, type TurnStartingEvent } from "@moonshot-ai/core/loop/index";
+import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 
 export type LoopInterruptReason = 'aborted' | 'max_steps' | 'error' | 'steered';
 
@@ -188,6 +190,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     @IAgentCacheBreakService private readonly cacheBreak: IAgentCacheBreakService,
     @IManagedPolicyService private readonly managedPolicy: IManagedPolicyService,
     @ref(IAgentGoalService) private readonly goal?: LiveRef<IAgentGoalService>,
+    @ref(ICompletionGuardService) private readonly completionGuard?: LiveRef<ICompletionGuardService>,
   ) {
     super();
     this.activeGoal = this.isActiveGoal();
@@ -262,8 +265,16 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       hook: (event) => this.turns.stepStarting(event),
     });
     this.loopHooks.addLoopHook({
+      point: 'step.starting',
+      hook: (event) => this.completionGuard?.current?.onStepStarting(event),
+    });
+    this.loopHooks.addLoopHook({
       point: 'step.stopping',
       hook: (event) => this.turns.stepStopping(event),
+    });
+    this.loopHooks.addLoopHook({
+      point: 'step.stopping',
+      hook: (event, signal) => this.completionGuard?.current?.onStepStopping(event, signal),
     });
     this.profileAdapter = new AgentLoopProfileAdapter(
       profile,
@@ -338,7 +349,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
           name: event.toolCall.name,
           args: event.args,
           display: event.display as never,
-        }));
+        })).catch(onUnexpectedError);
       }
       if (event.type === 'tool.ended' && event.taskId === undefined) {
         const content = event.outcome.message.content;
@@ -352,7 +363,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
           toolCallId: event.toolCallId,
           output,
           isError: event.outcome.type === 'succeeded' ? undefined : true,
-        }));
+        })).catch(onUnexpectedError);
       }
       const enriched = this.turns.enrich(event, this.toolExecutor);
       if (enriched.type !== 'turn.ended' || !this.turns.isActive(enriched.turnId)) {
@@ -363,6 +374,9 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       this.projectTaskEvent(enriched);
       this.journal.append(enriched);
       this.prompts.project(enriched);
+      if (enriched.type === 'turn.ended') {
+        this.completionGuard?.current?.clearTurn(enriched.turnId);
+      }
       if ((event.type === 'tool.async_ended' || (event.type === 'tool.ended' && !event.detached)) && event.taskId !== undefined) {
         this.toolExecutor.release(event.taskId);
       }
@@ -860,7 +874,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       this.ownSpliceEvent = splice;
       void this.dispatcher.dispatch(splice).finally(() => {
         if (this.ownSpliceEvent === splice) this.ownSpliceEvent = undefined;
-      });
+      }).catch(onUnexpectedError);
       onAccepted?.();
       return this.loop?.setContext([...messages], reason)?.type === 'context.settled';
     }
@@ -877,7 +891,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       this.ownSpliceEvent = splice;
       void this.dispatcher.dispatch(splice).finally(() => {
         if (this.ownSpliceEvent === splice) this.ownSpliceEvent = undefined;
-      });
+      }).catch(onUnexpectedError);
     }
     return true;
   }
@@ -983,7 +997,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
         void this.dispatcher.dispatch(new TaskStarted({
           agentId: this.scopeContext.agentId,
           info: { ...info, status: 'running', endedAt: null },
-        }));
+        })).catch(onUnexpectedError);
       }
       return;
     }
@@ -999,7 +1013,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       : event.outcome.type === 'failed' && current.status !== 'timed_out'
         ? { ...current, status: 'failed' as const }
         : current;
-    void this.dispatcher.dispatch(new TaskTerminated({ agentId: this.scopeContext.agentId, info }));
+    void this.dispatcher.dispatch(new TaskTerminated({ agentId: this.scopeContext.agentId, info })).catch(onUnexpectedError);
     if (this.suppressedTaskNotifications.delete(info.taskId)) this.dropTaskNotification(info.taskId);
   }
 
@@ -1623,7 +1637,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
           turnId: activeTurnId,
           target: 'active',
           reason: isUserCancellation(reason) ? 'user_cancelled' : 'aborted',
-        }));
+        })).catch(onUnexpectedError);
       }
       this.turns.abort(activeTurnId, reason);
     }
@@ -1660,7 +1674,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
         turnId: activeTurnId,
         target: 'active',
         reason: isUserCancellation(cancellation) ? 'user_cancelled' : 'aborted',
-      }));
+      })).catch(onUnexpectedError);
     }
     this.turns.abort(activeTurnId, cancellation);
     const hasUserContinuation =

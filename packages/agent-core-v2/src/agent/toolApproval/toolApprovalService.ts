@@ -34,6 +34,7 @@ import { IEventDispatcher } from '#/state/eventDispatcher';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 
 import { IAgentToolApprovalService } from './toolApproval';
+import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 
 export interface PermissionApprovalRequestedPayload {
   readonly id?: string;
@@ -154,7 +155,7 @@ export class AgentToolApprovalService extends Service implements IAgentToolAppro
       [INTERACTION_TAG_TOOL_CALL_ID]: context.toolCall.id,
     };
     let response: ApprovalResponse;
-    void this.dispatcher.dispatch(new PermissionApprovalRequested(approvalContext));
+    void this.dispatcher.dispatch(new PermissionApprovalRequested(approvalContext)).catch(onUnexpectedError);
     try {
       response = await abortable(
         interactions.request<typeof approvalRequest, ApprovalResponse>({
@@ -191,7 +192,7 @@ export class AgentToolApprovalService extends Service implements IAgentToolAppro
           decision: 'error',
           error: error instanceof Error ? error.message : String(error),
         }),
-      );
+      ).catch(onUnexpectedError);
       const resolved = result.resolveError?.(error);
       if (resolved !== undefined) {
         return this.resolvePermissionResolution(resolved, context, origin);
@@ -208,7 +209,7 @@ export class AgentToolApprovalService extends Service implements IAgentToolAppro
         ...approvalContext,
         ...response,
       }),
-    );
+    ).catch(onUnexpectedError);
     this.rulesService.recordApprovalResult({
       turnId: context.turnId,
       toolCallId: context.toolCall.id,

@@ -2,7 +2,11 @@
 import { createApp, h, nextTick, ref, type App } from 'vue';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { HistoryStateKey } from '@moonshot-ai/app-core/contracts';
+import {
+  HistoryStateKey,
+  TranscriptScrollKey,
+  type TranscriptScrollHost,
+} from '@moonshot-ai/app-core/contracts';
 import { PinScrollKey } from '@moonshot-ai/app-client/contracts';
 import Markdown from './Markdown.vue';
 
@@ -30,12 +34,19 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function mount(render: () => ReturnType<typeof h>, state?: Map<string, unknown>, pin?: (el: HTMLElement, ms?: number) => void): void {
+function mount(
+  render: () => ReturnType<typeof h>,
+  state?: Map<string, unknown>,
+  pin?: (el: HTMLElement, ms?: number) => void,
+  syncTranscript?: () => void,
+): void {
   app?.unmount();
   app = createApp({ render });
   app.use(createKimiI18n({ locale: 'en' }));
   if (state) app.provide(HistoryStateKey, state);
   if (pin) app.provide(PinScrollKey, pin);
+  if (syncTranscript)
+    app.provide(TranscriptScrollKey, { sync: syncTranscript } as unknown as TranscriptScrollHost);
   app.mount(host);
 }
 
@@ -70,6 +81,21 @@ it('keeps the code block structure when a large answer finishes streaming', asyn
   } finally {
     vi.useRealTimers();
   }
+});
+
+it('syncs transcript layout after a streamed reply reaches the final renderer state', async () => {
+  const streaming = ref(true);
+  const syncTranscript = vi.fn();
+  const text = '目前可以确定这一件事：指定目录只有 wire.json、state.json 和 agent 目录。';
+  mount(
+    () => h(Markdown, { text, streaming: streaming.value }),
+    undefined,
+    undefined,
+    syncTranscript,
+  );
+  await nextTick();
+  streaming.value = false;
+  await vi.waitFor(() => expect(syncTranscript).toHaveBeenCalled());
 });
 
 function deferredResolver() {

@@ -40,6 +40,7 @@ export interface CompactionApplyInput {
   readonly attemptSummaryOutputTokens?: number;
   readonly attemptUsage: TokenUsage | null;
   readonly originalHistory: readonly ContextMessage[];
+  readonly compactedCount: number;
   readonly safeHistory?: readonly ContextMessage[];
   readonly nonHistoryStateBefore: string;
   readonly tokensBefore: number;
@@ -96,7 +97,7 @@ export async function applyCompactionRound(
     {
       summary,
       contextSummary: extraFooter.length === 0 ? summaryText : `${summaryText}\n\n${extraFooter}`,
-      compactedCount: input.originalHistory.length,
+      compactedCount: input.compactedCount,
       tokensBefore: input.tokensBefore,
       inFlightTurn: input.inFlightTurn,
       summaryOutputTokens:

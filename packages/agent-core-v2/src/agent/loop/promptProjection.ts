@@ -26,6 +26,7 @@ import type {
   Turn,
   TurnResult,
 } from './loop';
+import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 
 export interface PromptProjection {
   readonly origin: PromptOrigin;
@@ -290,7 +291,7 @@ export class AgentPromptProjection {
       const pending = this.pendingSteer;
       this.pendingSteer = undefined;
       if (pending.turnSteerSent !== true) {
-        void this.dispatcher.dispatch(this.turnSteer(pending, turn.id));
+        void this.dispatcher.dispatch(this.turnSteer(pending, turn.id)).catch(onUnexpectedError);
       }
     }
   }
@@ -357,7 +358,7 @@ export class AgentPromptProjection {
       if (turnId !== undefined && this.pendingSteer.turnSteerSent !== true) {
         const pending = { ...this.pendingSteer, turnSteerSent: true };
         this.pendingSteer = pending;
-        void this.dispatcher.dispatch(this.turnSteer(pending, turnId));
+        void this.dispatcher.dispatch(this.turnSteer(pending, turnId)).catch(onUnexpectedError);
       }
       return this.pendingSteer.message;
     }
@@ -395,8 +396,8 @@ export class AgentPromptProjection {
         stripBundledSkillBlocks(projection.message as never) as never[],
       ),
       steeredAt: new Date().toISOString(),
-    } as never));
-    if (turnId !== undefined) void this.dispatcher.dispatch(this.turnSteer(pending, turnId));
+    } as never)).catch(onUnexpectedError);
+    if (turnId !== undefined) void this.dispatcher.dispatch(this.turnSteer(pending, turnId)).catch(onUnexpectedError);
     return message;
   }
 
@@ -564,7 +565,7 @@ export class AgentPromptProjection {
       origin: projection.origin,
       clientMetadata: projection.origin.kind === 'user' ? projection.origin.clientMetadata : undefined,
       createdAt: projection.createdAt,
-    } as never));
+    } as never)).catch(onUnexpectedError);
   }
 
   private publishQueued(projection: PromptProjection & { readonly id?: string }, includeCurrent: boolean): void {
@@ -576,11 +577,11 @@ export class AgentPromptProjection {
       content: stripBundledSkillBlocks(projection.message as never),
       clientMetadata: projection.origin.kind === 'user' ? projection.origin.clientMetadata : undefined,
       queueLength: this.queueLength(includeCurrent),
-    }));
+    })).catch(onUnexpectedError);
   }
 
   private publishStarted(promptId: string): void {
-    void this.dispatcher.dispatch(new PromptStarted({ agentId: this.agentId, promptId }));
+    void this.dispatcher.dispatch(new PromptStarted({ agentId: this.agentId, promptId })).catch(onUnexpectedError);
   }
 
   private publishCompleted(promptId: string, reason: 'completed' | 'failed' | 'blocked'): void {
@@ -589,7 +590,7 @@ export class AgentPromptProjection {
       promptId,
       finishedAt: new Date().toISOString(),
       reason,
-    }));
+    })).catch(onUnexpectedError);
   }
 
   private publishAborted(promptId: string): void {
@@ -597,7 +598,7 @@ export class AgentPromptProjection {
       agentId: this.agentId,
       promptId,
       abortedAt: new Date().toISOString(),
-    }));
+    })).catch(onUnexpectedError);
   }
 }
 

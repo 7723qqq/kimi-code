@@ -27,6 +27,7 @@ import { DEFAULT_PERMISSION_MODE_SECTION } from "./configSection";
 import { IAgentPermissionModeService, type PermissionModeChangedContext } from "./permissionMode";
 import { blockedErrorMessage, IManagedPolicyService, permissionModePolicyViolation, type ManagedPermissionPolicy } from "#/app/managedPolicy/managedPolicy";
 import { permissionModeConfiguredKey, permissionModeKey, PermissionSetMode } from "./permissionModeOps";
+import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 
 export const PERMISSION_MODE_REMINDER_ENV = 'KIMI_CODE_PERMISSION_MODE_REMINDER';
 
@@ -144,7 +145,7 @@ export class AgentPermissionModeService
         code: 'managed-policy-fallback',
         message,
       }),
-    );
+    ).catch(onUnexpectedError);
     this.commitMode(fallback);
   }
 
@@ -165,10 +166,10 @@ export class AgentPermissionModeService
     if (!changed && this.agentState.get(permissionModeConfiguredKey)) return;
     void this.dispatcher.dispatch(
       new PermissionSetMode({ agentId: this.scopeContext.agentId, mode }),
-    );
+    ).catch(onUnexpectedError);
     void this.dispatcher.dispatch(
       new AgentStatusUpdated({ agentId: this.scopeContext.agentId, permission: mode }),
-    );
+    ).catch(onUnexpectedError);
     if (changed) this._onDidChangeMode.fire({ mode, previousMode });
   }
 

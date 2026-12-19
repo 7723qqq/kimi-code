@@ -470,4 +470,27 @@ describe('model switch confirm gate', () => {
     expect(localStorage.getItem(draftStorageKey(undefined))).toBe('migrated text');
   });
 
+  it('loads the switch config and config models before deciding whether to confirm', async () => {
+    const gate = await freshGate();
+    const { configStore } = await import('../src/stores/config');
+    gate.msc.resetForTest();
+    configStore().config = null;
+    clientApiMock.getClientConfig = vi.fn(async () => CLOUD_CONFIG);
+    clientApiMock.getConfig = vi.fn(async () => ({ models: CONFIG_MODELS }));
+    activateSession(gate);
+
+    const switched = gate.client.selectModel('kimi-code/k3-256k');
+    await vi.waitFor(() => expect(gate.msc.pending).not.toBeNull());
+    expect((clientApiMock.getClientConfig as ReturnType<typeof vi.fn>).mock.calls[0]?.[0]).toBe('model_switch_confirm');
+    expect(clientApiMock.getConfig).toHaveBeenCalled();
+    expect(gate.updateSession).not.toHaveBeenCalled();
+
+    gate.msc.settle('continue');
+    await expect(switched).resolves.toBe(true);
+    expect(gate.updateSession).toHaveBeenCalledWith(
+      'sess-1',
+      expect.objectContaining({ model: 'kimi-code/k3-256k' }),
+    );
+  });
+
 });

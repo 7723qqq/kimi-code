@@ -2,7 +2,7 @@ Submit the implemented spec for independent verification.
 
 ## When to use
 
-Only during a spec-goal run, after you believe every requirement and every task's acceptance criteria are met. This is a completion request, not a self-certification: the runtime spawns a fresh read-only verifier that re-runs the checks and inspects the repository.
+Only during a spec-goal run, after you believe every requirement and every task's acceptance criteria are met. This is a completion request, not a progress checkpoint or a way to obtain another review: the runtime spawns a fresh read-only verifier that re-runs the checks and inspects the repository.
 
 ## What to include
 

@@ -233,13 +233,20 @@ for (const [key, value] of [
 
 const bunVi = vi as unknown as UnknownRecord;
 const savedGlobals = new Map<string, { had: boolean; value: unknown }>();
+const savedWindowGlobals = new Map<string, { descriptor: PropertyDescriptor | undefined }>();
 const savedEnvs = new Map<string, string | undefined>();
 
 function stubGlobal(name: string, value: unknown): void {
   if (!savedGlobals.has(name)) {
     savedGlobals.set(name, { had: name in globalThis, value: (globalThis as UnknownRecord)[name] });
   }
+  if (!savedWindowGlobals.has(name)) {
+    savedWindowGlobals.set(name, { descriptor: Object.getOwnPropertyDescriptor(domWindow, name) });
+  }
   (globalThis as UnknownRecord)[name] = value;
+  try {
+    Object.defineProperty(domWindow, name, { value, configurable: true, writable: true });
+  } catch {}
 }
 
 function unstubAllGlobals(): void {
@@ -247,7 +254,16 @@ function unstubAllGlobals(): void {
     if (saved.had) (globalThis as UnknownRecord)[name] = saved.value;
     else delete (globalThis as UnknownRecord)[name];
   }
+  for (const [name, saved] of savedWindowGlobals) {
+    if (saved.descriptor !== undefined) Object.defineProperty(domWindow, name, saved.descriptor);
+    else {
+      try {
+        delete domWindow[name];
+      } catch {}
+    }
+  }
   savedGlobals.clear();
+  savedWindowGlobals.clear();
 }
 
 function stubEnv(name: string, value: string | undefined): void {

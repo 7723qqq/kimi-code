@@ -63,8 +63,14 @@ export const BEHAVIOR_CONTRACT_CLAUSES: readonly BehaviorContractClause[] = [
       'continue until the whole deliverable is implemented and verified. When a request lists items or steps, complete every ' +
       'unblocked item in the same run; a failing item is not a stopping point — finish the open items and state clearly what ' +
       'failed or remains blocked. Never shrink scope, substitute a partial approximation, or report unverified work as complete; ' +
-      'the user decides whether a smaller result is acceptable. Pause only for a materially different decision, a risky or ' +
-      'irreversible action, or an unresolvable blocker.',
+      'the user decides whether a smaller result is acceptable. Do not turn an execution request into a feasibility debate: ' +
+      'do not spend a turn estimating human schedules, arguing that the task is too large or difficult, defending why less work should be done, ' +
+      'or choosing a smaller self-selected target to look productive. Those are not progress and do not establish a blocker. ' +
+      'Treat the requested scope as the execution assignment; use complexity to choose the next verifiable slice and its checks, then make the corresponding tool call in the same turn. ' +
+      'A concrete blocker requires observable evidence from a tool or an external condition; a task-size estimate, line count, dependency count, ' +
+      'architectural mismatch, unfamiliar API, or expected number of turns is not one. When a real external blocker affects one step, record its exact evidence and continue every independent part. ' +
+      'Do not replace requested work with a smaller target, explanation, feasibility estimate, or partial implementation. ' +
+      'Pause only when the user must choose a materially different direction, for a risky or irreversible action, or for an evidence-backed unresolvable external blocker.',
   },
   {
     id: 'tools_and_repository_context',

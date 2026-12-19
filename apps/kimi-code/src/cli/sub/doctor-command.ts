@@ -30,4 +30,23 @@ export function registerDoctorCommand(parent: Command, deps?: Partial<DoctorDeps
       const { runDoctorCli } = await import('./doctor');
       await runDoctorCli({ target: 'tui', path }, deps);
     });
+
+  doctor
+    .command('guard')
+    .description(t('cli.commandDescriptions.doctorGuard'))
+    .argument('[path]', t('cli.optionDescriptions.doctorConfigPath'))
+    .option('--json', t('cli.optionDescriptions.doctorGuardJson'))
+    .option('--export-dataset <file>', t('cli.optionDescriptions.doctorGuardExport'))
+    .action(
+      async (
+        path: string | undefined,
+        opts: { json?: boolean; exportDataset?: string },
+      ) => {
+        const { runDoctorGuardCli } = await import('./doctor-guard');
+        await runDoctorGuardCli(
+          { configPath: path, json: opts.json, exportDataset: opts.exportDataset },
+          deps,
+        );
+      },
+    );
 }

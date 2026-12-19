@@ -48,6 +48,7 @@ import {
   agentLLMRequestLogFields,
   requestSourceOf,
 } from './requesterContract';
+import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 
 export interface LLMRequestTrace {
   readonly requestId: string | undefined;
@@ -241,7 +242,7 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
                 ? 'Provider rejected the request as too large; older media were dropped and the request was retried.'
                 : 'Provider rejected the media in the request; all media were omitted and the request was retried.',
           }),
-        );
+        ).catch(onUnexpectedError);
       } catch {
       }
     }
@@ -259,7 +260,7 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
         agentId: this.scopeContext.agentId,
         hash: toolsSnapshot.hash,
         tools: toolsSnapshot.tools,
-      }));
+      })).catch(onUnexpectedError);
     }
     const loopContext = this.loopContext();
     const requestKind = fields['requestKind'];
@@ -294,7 +295,7 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
       ...(projection === undefined ? {} : { projection }),
       ...(typeof fields['droppedCount'] === 'number' ? { droppedCount: fields['droppedCount'] } : {}),
     };
-    void this.dispatcher.dispatch(new LlmRequestEvent(payload));
+    void this.dispatcher.dispatch(new LlmRequestEvent(payload)).catch(onUnexpectedError);
     this.logRequest(request, logInput);
     observation.recorded = {
       toolsHash: toolsSnapshot.hash,
@@ -691,7 +692,7 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
     try {
       void this.dispatcher.dispatch(
         new WarningIssued({ agentId: this.scopeContext.agentId, code, message }),
-      );
+      ).catch(onUnexpectedError);
     } catch {
     }
   }

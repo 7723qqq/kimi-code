@@ -32,6 +32,7 @@ import {
   type LocalWorkDirRebindInput,
 } from './environmentBinding';
 import { EnvironmentSetBinding, environmentBindingKey } from './environmentBindingOps';
+import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 
 export const ENVIRONMENT_BINDING_REMINDER_VARIANT = 'environment_binding';
 
@@ -177,7 +178,7 @@ export class AgentEnvironmentBindingService implements IAgentEnvironmentBindingS
     const next = { environmentId: binding.environmentId, cwd: binding.cwd };
     void this.dispatcher.dispatch(
       new EnvironmentSetBinding({ ...next, agentId: this.scopeContext.agentId }),
-    );
+    ).catch(onUnexpectedError);
     this.state.set(environmentBindingKey, next);
     this.applySessionWorkDir(next);
     this.emitProjectContextReminder(next);

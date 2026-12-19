@@ -27,6 +27,7 @@ import type {
 
 import { IAgentUserToolService, type UserToolRegistration } from './userTool';
 import { ToolsRegisterUserTool, ToolsUnregisterUserTool, userToolKey } from './userToolOps';
+import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 
 interface UserToolExecutionRequest {
   readonly turnId?: number;
@@ -65,7 +66,7 @@ export class AgentUserToolService extends Service implements IAgentUserToolServi
     for (const registration of parent.list()) {
       void this.dispatcher.dispatch(
         new ToolsRegisterUserTool({ ...registration, agentId: this.scopeContext.agentId }),
-      );
+      ).catch(onUnexpectedError);
       const activate = activeToolNames === undefined || activeToolNames.includes(registration.name);
       this.applyRegister(registration, { activate });
     }
@@ -74,14 +75,14 @@ export class AgentUserToolService extends Service implements IAgentUserToolServi
   register(input: UserToolRegistration): void {
     void this.dispatcher.dispatch(
       new ToolsRegisterUserTool({ ...input, agentId: this.scopeContext.agentId }),
-    );
+    ).catch(onUnexpectedError);
     this.applyRegister(input);
   }
 
   unregister(name: string): void {
     void this.dispatcher.dispatch(
       new ToolsUnregisterUserTool({ agentId: this.scopeContext.agentId, name }),
-    );
+    ).catch(onUnexpectedError);
     this.applyUnregister(name);
   }
 

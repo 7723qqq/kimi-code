@@ -72,6 +72,7 @@ export interface StreamingUITimingOptions {
 }
 
 export class StreamingUIController {
+  private queuedMessageDispatchTimer: RenderTimerHandle | undefined;
   private flushTimer: RenderTimerHandle | undefined;
   private lastFlushAt: number | undefined;
   private pendingAssistantFlush = false;
@@ -411,6 +412,12 @@ export class StreamingUIController {
     this.pendingToolCallFlushIds.add(id);
   }
 
+  getStreamingToolCallName(id: string): string | undefined {
+    const streaming = this._streamingToolCallArguments.get(id);
+    if (streaming === undefined) return undefined;
+    return streaming.name ?? this._activeToolCalls.get(id)?.name ?? UNNAMED_TOOL_CALL_NAME;
+  }
+
   getStreamingToolCallPreview(
     id: string,
   ):
@@ -538,6 +545,11 @@ export class StreamingUIController {
 
   discardPending(): void {
     this.clearFlushTimer();
+    if (this.queuedMessageDispatchTimer !== undefined) {
+      this.clock.clearTimeout(this.queuedMessageDispatchTimer);
+      this.queuedMessageDispatchTimer = undefined;
+      this.host.state.queuedMessageDispatchPending = false;
+    }
     this.pendingAssistantFlush = false;
     this.pendingThinkingFlush = false;
     this.pendingOutputTokens = 0;
@@ -697,7 +709,13 @@ export class StreamingUIController {
       state.queuedMessageDispatchPending = true;
       this.host.setAppState({ streamingPhase: 'idle' });
       this.host.resetLivePane();
-      this.clock.setTimeout(() => {
+      if (this.queuedMessageDispatchTimer !== undefined) {
+        this.clock.clearTimeout(this.queuedMessageDispatchTimer);
+      }
+      const session = this.host.session;
+      this.queuedMessageDispatchTimer = this.clock.setTimeout(() => {
+        this.queuedMessageDispatchTimer = undefined;
+        if (this.host.session !== session) return;
         state.queuedMessageDispatchPending = false;
         sendQueued(next);
       }, 0);
@@ -825,9 +843,14 @@ export class StreamingUIController {
       void (async () => {
         try {
           const plan = await session.getPlan();
+          if (this.host.session !== session || this._pendingToolComponents.get(toolCallId) !== tc) {
+            return;
+          }
           tc.setPlanInfo(plan === null ? {} : { plan: plan.content, path: plan.path ?? undefined });
         } catch {
-          if (this._pendingToolComponents.get(toolCallId) !== tc) return;
+          if (this.host.session !== session || this._pendingToolComponents.get(toolCallId) !== tc) {
+            return;
+          }
           tc.setPlanInfo({});
         }
       })();

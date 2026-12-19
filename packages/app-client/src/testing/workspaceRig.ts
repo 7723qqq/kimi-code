@@ -16,17 +16,18 @@ import type {
 } from '../client/useModelProviderState';
 import type { UseSideChat } from '../client/useSideChat';
 import { useConfirmDialog } from '../composables/useConfirmDialog';
+import { useGoalActions } from '../composables/useGoalActions';
+import { useWarningActions } from '../composables/useWarningActions';
 import { authStore } from '../stores/auth';
 import { goalStore } from '../stores/goal';
 import { modeStore } from '../stores/mode';
 import { permissionsStore } from '../stores/permissions';
 import { configureWorkspaceHooks } from '../lib/workspaceHooks';
-import { workspaceModeActions } from '../lib/workspaceModeActions';
 import { promptStore } from '../stores/prompt';
 import { sessionListStore } from '../stores/sessionList';
 import { sessionsStore } from '../stores/sessions';
 import { warningsStore } from '../stores/warnings';
-import { workspacesStore } from '../stores/workspaces';
+import { setWorkspacesHooks, workspacesStore } from '../stores/workspaces';
 
 export interface WorkspaceRigDeps {
   sideChat: UseSideChat;
@@ -58,6 +59,7 @@ export interface WorkspaceRigDeps {
 }
 
 export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDeps) {
+  const { pushOperationFailure, refreshSessionWarnings } = useWarningActions();
   const sessionSelection = createSessionSelection({
     modelProvider: deps.modelProvider,
     hasLoadedMessages: deps.hasLoadedMessages,
@@ -77,6 +79,8 @@ export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDe
     selectSession: sessionSelection.selectSession,
     fetchSessionIntoList: sessionSelection.fetchSessionIntoList,
     setActiveSessionId: deps.setActiveSessionId,
+    beginNavigation: sessionSelection.beginNavigation,
+    isCurrentNavigation: sessionSelection.isCurrentNavigation,
   });
   const promptPipeline = usePromptPipeline(rawState, {
     sideChat: deps.sideChat,
@@ -93,6 +97,7 @@ export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDe
     promptIdToAbort: deps.promptIdToAbort,
     selectSession: sessionSelection.selectSession,
     upsertSessionSorted: deps.upsertSessionSorted,
+    watchDraftEntry: sessionRoute.watchDraftEntry,
   });
   const sessionActions = createSessionActions({
     mainUndoTarget: deps.mainUndoTarget,
@@ -108,12 +113,17 @@ export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDe
     connectEventsIfNeeded: deps.connectEventsIfNeeded,
     modelProvider: deps.modelProvider,
     bindSessionRoute: sessionRoute.bindSessionRoute,
-    writeSessionUrl: sessionRoute.writeSessionUrl,
+    leaveToDraft: sessionRoute.leaveToDraft,
     unpinSessions: deps.unpinSessions,
-    setActiveSessionId: deps.setActiveSessionId,
     sessionSelection,
   });
+  setWorkspacesHooks({
+    selectSession: (sid, opts) => sessionSelection.selectSession(sid, opts),
+    openDraft: sessionRoute.openDraft,
+    leaveToDraft: sessionRoute.leaveToDraft,
+  });
   const { confirm } = useConfirmDialog();
+  const { createGoalObjective, createGoal, controlGoal, editGoalObjective } = useGoalActions({ t, promptPipeline });
   configureWorkspaceHooks({
     persistSessionProfile: deps.persistSessionProfile,
     confirmGoalStart: (objective) =>
@@ -160,11 +170,14 @@ export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDe
     startSessionAndOpenSideChat: promptPipeline.startSessionAndOpenSideChat,
     getDraftPromotion,
     writeSessionUrl: sessionRoute.writeSessionUrl,
+    openDraft: sessionRoute.openDraft,
+    leaveToDraft: sessionRoute.leaveToDraft,
+    leaveSession: sessionRoute.leaveSession,
     openSessionAdmin: sessionRoute.openSessionAdmin,
     closeSessionAdmin: sessionRoute.closeSessionAdmin,
     fetchSessionIntoList: sessionSelection.fetchSessionIntoList,
-    onSessionRoutePopState: sessionRoute.onSessionRoutePopState,
     bindSessionRoute: sessionRoute.bindSessionRoute,
+    sessionRouter: sessionRoute.sessionRouter,
     selectSession: sessionSelection.selectSession,
     submitPromptInternal: promptPipeline.submitPromptInternal,
     maybeGenerateSessionTitle: sessionListStore().maybeGenerateSessionTitle,
@@ -183,7 +196,7 @@ export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDe
     flushQueueHead: promptPipeline.flushQueueHead,
     syncWorktreeHold: promptPipeline.syncWorktreeHold,
     runSessionWorktreeAction: promptPipeline.runSessionWorktreeAction,
-    refreshSessionWarnings: warningsStore().refreshSessionWarnings,
+    refreshSessionWarnings,
     markSessionWarningShown: warningsStore().markSessionWarningShown,
     setPlanMode: modeStore().setPlanMode,
     togglePlanMode: modeStore().togglePlanMode,
@@ -194,9 +207,10 @@ export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDe
     sendTowerPrompt,
     setGoalMode: modeStore().setGoalMode,
     toggleGoalMode: modeStore().toggleGoalMode,
-    createGoal: goalStore().createGoal,
-    controlGoal: goalStore().controlGoal,
-    editGoalObjective: goalStore().editGoalObjective,
+    createGoalObjective,
+    createGoal,
+    controlGoal,
+    editGoalObjective,
     setPermission: permissionsStore().setPermission,
     dismissWarning: warningsStore().dismissWarning,
     renameSession: sessionListStore().renameSession,

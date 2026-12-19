@@ -460,4 +460,151 @@ max_retries_per_step = 3
     expect(code).toBe(0);
     expect(stdout.join('')).not.toContain('KIMI_LOOP_MAX_RETRIES_PER_STEP');
   });
+
+  it('validates [completion_guard] in config.toml without unknown-key warnings', async () => {
+    await writeFile(
+      join(dir, 'config.toml'),
+      `
+[completion_guard]
+enabled = true
+mode = "prefill_thinking"
+inject_host_verify_result = true
+proactive_checkpoints = true
+max_attempts_per_item = 3
+rehydrate_after_compaction = true
+`,
+      'utf-8',
+    );
+    const { deps, stdout, stderr } = makeDeps();
+    const code = await handleDoctor(deps, { target: 'config' });
+    expect(code).toBe(0);
+    expect(stderr.join('')).toBe('');
+    expect(stdout.join('')).not.toContain('completion_guard');
+
+    await writeFile(
+      join(dir, 'config.toml'),
+      '[completion_guard]\nenabled = true\nmode = "bogus_mode"\n',
+      'utf-8',
+    );
+    const bad = makeDeps();
+    const badCode = await handleDoctor(bad.deps, { target: 'config' });
+    expect(badCode).toBe(1);
+    expect(bad.stderr.join('')).toContain('completion_guard.mode');
+  });
+
+  it('reports persisted state, audit metrics, and exports DPO dataset via doctor guard', async () => {
+    const auditLog = join(dir, 'audit.jsonl');
+    const stateFile = join(dir, 'guard-state.json');
+    const datasetOut = join(dir, 'pairs.jsonl');
+    const configPath = join(dir, 'config.toml');
+    const norm = (p: string) => p.replaceAll('\\', '/');
+
+    await writeFile(
+      configPath,
+      `
+[completion_guard]
+enabled = true
+mode = "prefill_thinking"
+audit_log = "${norm(auditLog)}"
+state_file = "${norm(stateFile)}"
+`,
+      'utf-8',
+    );
+    await writeFile(
+      stateFile,
+      JSON.stringify({
+        version: 1,
+        updatedAt: '2026-12-19T06:00:00Z',
+        downgradedModels: [],
+        prefillDisabledModels: ['foo:bar'],
+        ledgerByScope: {
+          'main::/repo': {
+            items: [{ id: 'mod_a', label: 'mod_a', status: 'done', attempts: 1 }],
+            activeItemId: undefined,
+            remainingCount: 0,
+            unverifiedFiles: [],
+            unverifiedLines: 0,
+            lastVerifyExit: 0,
+            lastGoalObjective: undefined,
+            updatedAt: '2026-12-19T06:00:00Z',
+          },
+        },
+      }),
+      'utf-8',
+    );
+    await writeFile(
+      auditLog,
+      [
+        JSON.stringify({
+          ts: '2026-12-19T06:00:00Z',
+          agentId: 'main',
+          turnId: 1,
+          step: 1,
+          provider: 'minimax-cn-coding-plan',
+          model: 'DeepSeek-Flash',
+          mode: 'prefill_thinking',
+          kind: 'intercept_continue',
+          violations: ['unverified_edits'],
+          hostVerifyInjected: true,
+          originalThinkingTail: 'good enough',
+          injectedThinking: 'fix ttl_cache.py:4 directly',
+          remainingBefore: 2,
+        }),
+        JSON.stringify({
+          ts: '2026-12-19T06:00:02Z',
+          agentId: 'main',
+          turnId: 1,
+          step: 2,
+          provider: 'minimax-cn-coding-plan',
+          model: 'DeepSeek-Flash',
+          mode: 'prefill_thinking',
+          kind: 'followup_step',
+          nextTools: ['Write'],
+        }),
+        JSON.stringify({
+          ts: '2026-12-19T06:00:05Z',
+          agentId: 'main',
+          turnId: 1,
+          step: 4,
+          provider: 'minimax-cn-coding-plan',
+          model: 'DeepSeek-Flash',
+          mode: 'prefill_thinking',
+          kind: 'allow_done',
+          remainingAfter: 0,
+        }),
+      ].join('\n'),
+      'utf-8',
+    );
+
+    const { deps, stdout, stderr } = makeDeps();
+    const program = new Command();
+    registerDoctorCommand(program, deps);
+    await program.parseAsync([
+      'node',
+      'kimi',
+      'doctor',
+      'guard',
+      configPath,
+      '--export-dataset',
+      datasetOut,
+      '--json',
+    ]);
+    expect(stderr.join('')).toBe('');
+    const report = JSON.parse(stdout.join('')) as {
+      enabled: boolean;
+      mode: string;
+      prefillDisabledModels: string[];
+      datasetPairCount: number;
+      avgRewardDeltaRemaining: number;
+      exportedDatasetPath: string;
+      ledgers: { scope: string; done: number }[];
+    };
+    expect(report.enabled).toBe(true);
+    expect(report.mode).toBe('prefill_thinking');
+    expect(report.prefillDisabledModels).toEqual(['foo:bar']);
+    expect(report.ledgers[0]?.done).toBe(1);
+    expect(report.datasetPairCount).toBe(1);
+    expect(report.avgRewardDeltaRemaining).toBe(1);
+    expect(report.exportedDatasetPath).toBe(resolve(datasetOut));
+  });
 });

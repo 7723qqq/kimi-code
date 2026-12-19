@@ -13,7 +13,16 @@ import { MarkdownRender, disableMermaid, enableKatex, enableMermaid, languageMap
 import { ensureMarkdownWorkers } from './lib/markdownWorkers';
 import { useAppearance, useIsDark } from '@moonshot-ai/app-core';
 import { PinScrollKey } from '@moonshot-ai/app-client/contracts';
-import { HistoryStateKey, OpenFileLinkKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
+import {
+  HistoryStateKey,
+  OpenFileLinkKey,
+  OpenLocalHtmlFileKey,
+  OpenMarkdownImageKey,
+  OpenSessionLinkKey,
+  OpenSidebarBrowserUrlKey,
+  ResolveImageKey,
+  TranscriptScrollKey,
+} from '@moonshot-ai/app-core/contracts';
 import { fileUrlPath, isAbsoluteLocalPath } from '@moonshot-ai/app-core/lib';
 import { classifyMentionHref, decodeSessionMention, decodeSkillMention, mentionActionLine, mentionActionPath, mentionActionSuffix, unescapeLinkDest, unescapeRenderedLinkText } from '@moonshot-ai/app-composer/model';
 import { fileMentionIconSvg, mentionHrefToPath, mentionIconSvg, truncateMentionName } from '@moonshot-ai/app-composer/features/mention';
@@ -23,6 +32,7 @@ import Frontmatter from './Frontmatter.vue';
 import { configureMarkdownIt } from './lib/inlineMath';
 import { markdownRenderPlan } from './lib/markdownPerformance';
 import { splitDiffFences } from './lib/codeFences';
+import { fenceBareJsonBlocks } from './lib/jsonFences';
 import { imageSources, rewriteImageSources } from './lib/imageSources';
 import { MARKDOWN_CODE_THEME, MARKDOWN_CODE_THEME_DARK } from './lib/codeTheme';
 import { isMarkdownCodeHeader, markdownFenceSources } from './lib/codePreview';
@@ -95,6 +105,7 @@ const resolveOpenLocalHtmlFile = inject(OpenLocalHtmlFileKey, undefined);
 const openFileLink = inject(OpenFileLinkKey, undefined);
 const resolveOpenSessionLink = inject(OpenSessionLinkKey, undefined);
 const pinScroll = inject(PinScrollKey, undefined);
+const transcriptScroll = inject(TranscriptScrollKey, undefined);
 const mdRef = ref<HTMLElement | null>(null);
 const props = withDefaults(
   defineProps<{
@@ -199,10 +210,23 @@ function restoreWindowState(): void {
 }
 
 const final = computed(() => !props.streaming);
+const streamed = ref(props.streaming);
+watch(
+  () => props.streaming,
+  (streaming) => {
+    if (streaming) streamed.value = true;
+  },
+);
+
+function onRenderFinal(): void {
+  if (!streamed.value) return;
+  streamed.value = false;
+  transcriptScroll?.sync();
+}
 
 const frontmatterSplit = computed(() => splitFrontmatter(props.text ?? ''));
 const frontmatter = computed(() => frontmatterSplit.value.frontmatter);
-const markdownBody = computed(() => frontmatterSplit.value.body);
+const markdownBody = computed(() => fenceBareJsonBlocks(frontmatterSplit.value.body));
 
 const filePathAliases = computed(() => collectFilePathAliases(markdownBody.value));
 const renderPlan = computed(() => markdownRenderPlan(markdownBody.value));
@@ -961,6 +985,7 @@ watch([() => numberedDiffs.size, segments], async () => {
         :viewport-priority="!historyState"
         :node-virtual="false"
         @copy="copyCodeBlockFallback"
+        @render-final="onRenderFinal"
       />
 
       <div
@@ -1037,6 +1062,14 @@ watch([() => numberedDiffs.size, segments], async () => {
 </template>
 
 <style scoped>
+.md {
+  width: 100%;
+  min-width: 0;
+}
+.md :deep(.markdown-renderer) {
+  width: 100%;
+  min-width: 0;
+}
 .md,
 .md :deep(.markdown-renderer) {
   font: var(--markdown-font-weight-regular) var(--markdown-body-font-size)/var(--markdown-body-line-height) var(--markdown-font-family);

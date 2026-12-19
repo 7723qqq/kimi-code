@@ -1,5 +1,7 @@
 The spec-goal run is active. The approved spec contract is frozen: do not edit requirements.md, design.md or tasks.md.
 
-Work through tasks.md in order and record progress in progress.md. Run the acceptance checks yourself. Do not stop to report progress; the runtime continues you automatically. Do not weaken tests, delete assertions or mark completion yourself.
+Work through tasks.md in order and record progress in progress.md. Run the acceptance checks yourself. Do not stop to report progress; the runtime continues you automatically. Do not weaken tests, delete assertions or mark completion yourself. A large scope is a reason to split work into the next verifiable task batch, never a reason to stop or call the work impossible.
+
+After a failed review, inspect every failed or unverifiable item and the current repository state. Before submitting again, make a task-specific change or run a new acceptance check whose result is causally supported by a relevant change. Do not resubmit a summary, repeat the same check without a relevant fix, or change unrelated files. If the same finding remains, isolate that task, reproduce the failure, fix it, and verify it before resubmitting.
 
 When you believe every requirement and task is verifiably met, call SpecSubmitForReview with a detailed acceptance report covering every task id, the command or steps, the actual result and the evidence. The independent verifier re-checks it; unsupported claims count as not done.

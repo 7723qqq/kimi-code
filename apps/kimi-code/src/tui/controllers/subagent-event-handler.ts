@@ -381,6 +381,9 @@ export class SubAgentEventHandler {
     const info = this.subagentInfo.get(event.subagentId);
     if (info === undefined || info.runInBackground) return;
     this.handleForegroundSubagentCompleted(event, info);
+    if (!this.isTrackedBackgroundAgent(event.subagentId)) {
+      this.subagentInfo.delete(event.subagentId);
+    }
   }
 
   private handleSubagentFailed(event: SubagentLifecycleEventOf<'subagent.failed'>): void {
@@ -422,6 +425,9 @@ export class SubAgentEventHandler {
     const info = this.subagentInfo.get(event.subagentId);
     if (info === undefined || info.runInBackground) return;
     this.handleForegroundSubagentFailed(event, info);
+    if (!this.isTrackedBackgroundAgent(event.subagentId)) {
+      this.subagentInfo.delete(event.subagentId);
+    }
   }
 
   private handleSubagentCancelled(event: SubagentLifecycleEventOf<'subagent.cancelled'>): void {
@@ -456,6 +462,9 @@ export class SubAgentEventHandler {
     const info = this.subagentInfo.get(event.subagentId);
     if (info === undefined || info.runInBackground) return;
     this.handleForegroundSubagentCancelled(event, info);
+    if (!this.isTrackedBackgroundAgent(event.subagentId)) {
+      this.subagentInfo.delete(event.subagentId);
+    }
   }
 
   private findAgentTaskId(
@@ -482,13 +491,18 @@ export class SubAgentEventHandler {
   /** A subagent that never became a background task (foreground-only) can
    *  never appear in /tasks, so its activity record is dropped at terminal
    *  state — otherwise records would pile up for the rest of the session. */
+  private isTrackedBackgroundAgent(subagentId: string): boolean {
+    if (this.backgroundAgentMetadata.has(subagentId)) return true;
+    for (const info of this.deps.backgroundTasks.values()) {
+      if (info.kind === 'agent' && info.agentId === subagentId) return true;
+    }
+    return false;
+  }
+
   private pruneForegroundOnlyRecord(subagentId: string): void {
     // A spawn-time background agent keeps its record even when the
     // background.task.started sync has not landed yet (short-lived agents).
-    if (this.backgroundAgentMetadata.has(subagentId)) return;
-    for (const info of this.deps.backgroundTasks.values()) {
-      if (info.kind === 'agent' && info.agentId === subagentId) return;
-    }
+    if (this.isTrackedBackgroundAgent(subagentId)) return;
     this.activityStore.drop(subagentId);
   }
 

@@ -29,6 +29,7 @@ describe('panel width bound', () => {
       activeAppTasks: ref([]),
       activeSessionId: ref(null),
       activeWorkspaceId: ref(null),
+      sideChatTargetsOfSession: () => [],
     };
     let panel!: ReturnType<typeof usePanelTabs>;
     const app = createApp({

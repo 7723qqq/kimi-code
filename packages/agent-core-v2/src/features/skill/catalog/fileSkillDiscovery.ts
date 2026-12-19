@@ -71,19 +71,39 @@ export async function discoverFileSkills(
     }
     scannedDirectories.push(dirPath);
 
+    const entryChecks = await Promise.all(
+      entries.map(async (entry) => {
+        const entryPath = path.join(dirPath, entry);
+        const [hasSkillMd, excluded, dir] = await Promise.all([
+          isFile(path.join(entryPath, 'SKILL.md')),
+          Promise.resolve(isSkillScanExcludedEntry(entry)),
+          isSkillScanExcludedEntry(entry) ? Promise.resolve(false) : isDir(entryPath),
+        ]);
+        return { entry, hasSkillMd, excluded, dir };
+      }),
+    );
     const directorySkills = new Set<string>();
     const subdirs: string[] = [];
-    for (const entry of entries) {
-      const entryPath = path.join(dirPath, entry);
-      if (await isFile(path.join(entryPath, 'SKILL.md'))) {
-        directorySkills.add(entry);
-      }
-      if (isSkillScanExcludedEntry(entry)) continue;
-      if (await isDir(entryPath)) subdirs.push(entry);
+    for (const check of entryChecks) {
+      if (check.hasSkillMd) directorySkills.add(check.entry);
+      if (!check.excluded && check.dir) subdirs.push(check.entry);
     }
 
+    const dirSkillEntries = [...directorySkills];
+    const dirSkillTexts = await Promise.all(
+      dirSkillEntries.map(async (entry) => {
+        const skillMdPath = path.join(dirPath, entry, 'SKILL.md');
+        try {
+          return { text: await Bun.file(skillMdPath).text(), error: undefined };
+        } catch (error) {
+          return { text: undefined, error };
+        }
+      }),
+    );
     const allowedSubSkillBundles = new Map<string, string>();
-    for (const entry of directorySkills) {
+    for (let i = 0; i < dirSkillEntries.length; i += 1) {
+      const entry = dirSkillEntries[i]!;
+      const loaded = dirSkillTexts[i]!;
       const skill = await parseAndRegister({
         byDiscoveryKey,
         bySkillPath,
@@ -94,6 +114,7 @@ export async function discoverFileSkills(
         skillDirName: entry,
         root,
         subSkillParentName,
+        preloaded: loaded,
       });
       if (skill !== undefined && hasSubSkillEnabled(skill)) {
         allowedSubSkillBundles.set(entry, skill.name);
@@ -117,22 +138,43 @@ export async function discoverFileSkills(
         }
       }
 
-      for (const entry of entries) {
-        if (!entry.endsWith('.md')) continue;
-        if (entry === 'SKILL.md') continue;
-        const skillName = entry.slice(0, -'.md'.length);
-        if (directorySkills.has(skillName)) continue;
-        const skillMdPath = path.join(dirPath, entry);
-        if (!(await isFile(skillMdPath))) continue;
+      const mdCandidates = entries.filter(
+        (entry) =>
+          entry.endsWith('.md') &&
+          entry !== 'SKILL.md' &&
+          !directorySkills.has(entry.slice(0, -'.md'.length)),
+      );
+      const mdLoaded = await Promise.all(
+        mdCandidates.map(async (entry) => {
+          const skillMdPath = path.join(dirPath, entry);
+          if (!(await isFile(skillMdPath))) return undefined;
+          try {
+            return {
+              entry,
+              skillMdPath,
+              preloaded: { text: await Bun.file(skillMdPath).text(), error: undefined } as const,
+            };
+          } catch (error) {
+            return {
+              entry,
+              skillMdPath,
+              preloaded: { text: undefined, error } as const,
+            };
+          }
+        }),
+      );
+      for (const candidate of mdLoaded) {
+        if (candidate === undefined) continue;
         await parseAndRegister({
           byDiscoveryKey,
           bySkillPath,
           seenVariantKeys,
           skipped,
           warn,
-          skillMdPath,
-          skillDirName: skillName,
+          skillMdPath: candidate.skillMdPath,
+          skillDirName: candidate.entry.slice(0, -'.md'.length),
           root,
+          preloaded: candidate.preloaded,
         });
       }
     }
@@ -173,9 +215,16 @@ async function parseAndRegister(input: {
   readonly skillDirName: string;
   readonly root: SkillRoot;
   readonly subSkillParentName?: string;
+  readonly preloaded?: { readonly text: string; readonly error: undefined } | { readonly text: undefined; readonly error: unknown };
 }): Promise<SkillDefinition | undefined> {
   try {
-    const text = await Bun.file(input.skillMdPath).text();
+    let text: string;
+    if (input.preloaded !== undefined) {
+      if (input.preloaded.text === undefined) throw input.preloaded.error;
+      text = input.preloaded.text;
+    } else {
+      text = await Bun.file(input.skillMdPath).text();
+    }
     const parsed = {
       ...parseSkillText({
         skillMdPath: input.skillMdPath,

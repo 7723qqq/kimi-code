@@ -120,7 +120,7 @@ export class AgentSpecRunService extends Service implements IAgentSpecRunService
             id: state.specId,
             reason: 'restore: spec inactive',
           }),
-        );
+        ).catch(onUnexpectedError);
       }
       return;
     }

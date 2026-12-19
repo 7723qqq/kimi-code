@@ -25,6 +25,7 @@ import {
   type RunShellCommandInput,
   type RunShellCommandResult,
 } from './shellCommand';
+import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 
 export interface ShellOutputPayload {
   readonly agentId: string;
@@ -135,7 +136,7 @@ export class AgentShellCommandService implements IAgentShellCommandService {
                 update,
                 taskId: this.shellCommandTasks.get(input.commandId),
               }),
-            );
+            ).catch(onUnexpectedError);
           }
         },
         onForegroundTaskStart: (taskId: string) => {
@@ -147,7 +148,7 @@ export class AgentShellCommandService implements IAgentShellCommandService {
                 commandId: input.commandId,
                 taskId,
               }),
-            );
+            ).catch(onUnexpectedError);
           }
         },
       });
@@ -173,7 +174,7 @@ export class AgentShellCommandService implements IAgentShellCommandService {
               update: { kind: 'stderr', text: stderr },
               taskId: this.shellCommandTasks.get(input.commandId),
             }),
-          );
+          ).catch(onUnexpectedError);
         }
       }
       if (input.commandId !== undefined) {
@@ -184,7 +185,7 @@ export class AgentShellCommandService implements IAgentShellCommandService {
             isError,
             taskId: this.shellCommandTasks.get(input.commandId),
           }),
-        );
+        ).catch(onUnexpectedError);
       }
       const injected =
         (isError !== true || shaped.truncated === true) && typeof shaped.output === 'string'
@@ -205,7 +206,7 @@ export class AgentShellCommandService implements IAgentShellCommandService {
               update: { kind: 'stderr', text: message },
               taskId: this.shellCommandTasks.get(input.commandId),
             }),
-          );
+          ).catch(onUnexpectedError);
         }
         void this.dispatcher.dispatch(
           new ShellCompleted({
@@ -214,7 +215,7 @@ export class AgentShellCommandService implements IAgentShellCommandService {
             isError: true,
             taskId: this.shellCommandTasks.get(input.commandId),
           }),
-        );
+        ).catch(onUnexpectedError);
       }
       this.appendShellOutput(stdout, stderr, true);
       return { stdout, stderr, isError: true };

@@ -413,6 +413,8 @@ describe('focus ring suppression on non-interactive containers', () => {
     const here = dirname(fileURLToPath(import.meta.url));
     const transcriptSfc = readFileSync(resolve(here, '../src/chat/TranscriptList.vue'), 'utf8');
     const transcriptCss = Array.from(transcriptSfc.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g), (match) => match[1]).join('\n');
+    expect(transcriptCss).toMatch(/\.transcript-list\s*\{[^}]*width:\s*100%;/);
+    expect(transcriptCss).toMatch(/\.transcript-measure\s*\{[^}]*width:\s*100%;/);
     expect(transcriptCss).toMatch(/\.history-row:focus,\s*\.history-row:focus-visible\s*\{\s*outline:\s*none;\s*\}/);
     expect(transcriptCss).not.toMatch(/\.history-row:focus-visible\s*\{[^}]*box-shadow/);
 

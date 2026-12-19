@@ -285,7 +285,7 @@ export class AcpSession {
    * args at started so any post-started delta emits cumulative REPLACE
    * content that includes the initial args. Cleaned at `tool.result`.
    */
-  private readonly toolCallStreamArgs = new Map<string, { args: string }>();
+  private readonly toolCallStreamArgs = new Map<string, { args: string; name?: string }>();
   /**
    * Locations derived at `tool.call.started`, keyed by the ACP wire
    * toolCallId, re-attached to the terminal `tool_call_update`
@@ -430,65 +430,74 @@ export class AcpSession {
         );
       }),
     );
-    const bus = this.resolveMainAgentBus(this.sessionId);
-    if (bus === undefined) {
-      throw new Error(`acp: main agent event bus is unavailable for session ${this.sessionId}`);
-    }
-    this.subscriptions.push(
-      onCoreLoopEvent(bus, 'llm.delta.part', (event) => {
-        this.dispatchTurnEvent(event.turnId, () => {
-          this.onStreamPart(event);
-        });
-      }),
-      onCoreLoopEvent(bus, 'llm.retry', (event) => {
-        this.dispatchTurnEvent(event.turnId, () => {
-          this.streamToolIds.get(event.turnId)?.delete(event.step);
-        });
-      }),
-      onCoreLoopEvent(bus, 'step.ended', (event) => {
-        this.dispatchTurnEvent(event.turnId, () => {
-          this.streamToolIds.get(event.turnId)?.delete(event.step);
-        });
-      }),
-      onCoreLoopEvent(bus, 'turn.ended', (event) => {
-        this.dispatchTurnEvent(event.turnId, () => {
-          this.streamToolIds.delete(event.turnId);
-        });
-      }),
-    );
-    // Session-scope stream: title changes surface as `session_info_update`.
-    this.subscriptions.push(
-      this.session.events.on('metadata.changed', (event) => {
-        this.onMetadataChanged(event);
-      }),
-    );
-    // Skill catalog changes refresh the cache and re-push the available
-    // commands so the client's slash menu tracks the live catalog.
-    this.subscriptions.push(
-      this.session.events.on('skills.changed', () => {
-        void this.refreshSkills().then(() => this.emitAvailableCommandsUpdate());
-      }),
-    );
-    // Terminal correlation: the ACP-backed process runner (same process,
-    // App-scope holder) announces every terminal it creates so this session
-    // can attach it to the matching in-flight Bash tool call.
-    const unsubscribeTerminal = this.acpConnection.onTerminalCreated((event) => {
-      this.onTerminalCreated(event);
-    });
-    this.subscriptions.push({ dispose: unsubscribeTerminal });
     try {
-      this.currentModelId = await this.agent.getModel();
-      this.currentThinkingLevel = await this.agent.getThinking();
-    } catch (error) {
-      // Keep the unbound defaults — configOptions stays honest.
-      log.warn('acp: could not seed model/thinking state', {
-        sessionId: this.sessionId,
-        error: error instanceof Error ? error.message : String(error),
+      const bus = this.resolveMainAgentBus(this.sessionId);
+      if (bus === undefined) {
+        throw new Error(`acp: main agent event bus is unavailable for session ${this.sessionId}`);
+      }
+      this.subscriptions.push(
+        onCoreLoopEvent(bus, 'llm.delta.part', (event) => {
+          this.dispatchTurnEvent(event.turnId, () => {
+            this.onStreamPart(event);
+          });
+        }),
+        onCoreLoopEvent(bus, 'llm.retry', (event) => {
+          this.dispatchTurnEvent(event.turnId, () => {
+            this.streamToolIds.get(event.turnId)?.delete(event.step);
+          });
+        }),
+        onCoreLoopEvent(bus, 'step.ended', (event) => {
+          this.dispatchTurnEvent(event.turnId, () => {
+            this.streamToolIds.get(event.turnId)?.delete(event.step);
+          });
+        }),
+        onCoreLoopEvent(bus, 'turn.ended', (event) => {
+          this.dispatchTurnEvent(event.turnId, () => {
+            this.streamToolIds.delete(event.turnId);
+          });
+        }),
+      );
+      // Session-scope stream: title changes surface as `session_info_update`.
+      this.subscriptions.push(
+        this.session.events.on('metadata.changed', (event) => {
+          this.onMetadataChanged(event);
+        }),
+      );
+      // Skill catalog changes refresh the cache and re-push the available
+      // commands so the client's slash menu tracks the live catalog.
+      this.subscriptions.push(
+        this.session.events.on('skills.changed', () => {
+          void this.refreshSkills().then(() => this.emitAvailableCommandsUpdate());
+        }),
+      );
+      // Terminal correlation: the ACP-backed process runner (same process,
+      // App-scope holder) announces every terminal it creates so this session
+      // can attach it to the matching in-flight Bash tool call.
+      const unsubscribeTerminal = this.acpConnection.onTerminalCreated((event) => {
+        this.onTerminalCreated(event);
       });
+      this.subscriptions.push({ dispose: unsubscribeTerminal });
+      try {
+        const [modelId, thinkingLevel] = await Promise.all([
+          this.agent.getModel(),
+          this.agent.getThinking(),
+        ]);
+        this.currentModelId = modelId;
+        this.currentThinkingLevel = thinkingLevel;
+      } catch (error) {
+        // Keep the unbound defaults — configOptions stays honest.
+        log.warn('acp: could not seed model/thinking state', {
+          sessionId: this.sessionId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+      // Awaited: the post-`session/new` `available_commands_update` must already
+      // carry the skills (see `activateSession`).
+      await this.refreshSkills();
+    } catch (error) {
+      this.dispose();
+      throw error;
     }
-    // Awaited: the post-`session/new` `available_commands_update` must already
-    // carry the skills (see `activateSession`).
-    await this.refreshSkills();
   }
 
   /** Refresh the skill cache from the session catalog (best-effort). */
@@ -1013,7 +1022,7 @@ export class AcpSession {
     // Either way the accumulator is (re)seeded with the full stringified
     // args: `tool_call_update` content is REPLACE-semantics, so a post-start
     // delta must emit the cumulative args string, not just its fragment.
-    const streamArgs = { args: stringifyArgs(mapped.args) };
+    const streamArgs = { args: stringifyArgs(mapped.args), name: mapped.name };
     const lazyCreated = this.toolCallStreamArgs.has(key);
     this.toolCallStreamArgs.set(key, streamArgs);
     this.emit(
@@ -1046,19 +1055,27 @@ export class AcpSession {
       // from this first delta so subsequent updates have a legitimate parent
       // — clients otherwise surface "Tool call not found" until the start
       // eventually lands.
-      this.toolCallStreamArgs.set(key, { args: event.argumentsPart ?? '' });
-      this.trackStreamedBashCommand(key, event.argumentsPart ?? '');
+      const args = event.argumentsPart ?? '';
+      const name = event.name;
+      this.toolCallStreamArgs.set(key, { args, name });
+      if (name === undefined || name === 'Bash') {
+        this.trackStreamedBashCommand(key, args);
+      }
       this.emit(toolCallLazyCreateToSessionUpdate(this.sessionId, mapped));
       return;
     }
     // Subsequent delta — the helper accumulates the fragment and emits an
     // update with the cumulative args text (REPLACE-content semantics).
+    if (acc.name === undefined && event.name !== undefined) acc.name = event.name;
     this.emit(toolCallDeltaToSessionUpdate(this.sessionId, mapped, acc));
-    this.trackStreamedBashCommand(key, acc.args);
+    if (acc.name === undefined || acc.name === 'Bash') {
+      this.trackStreamedBashCommand(key, acc.args);
+    }
   }
 
   private trackStreamedBashCommand(key: string, args: string): void {
     if (this.bashCallsAwaitingTerminal.has(key)) return;
+    if (!args.trimEnd().endsWith('}') || !args.includes('"command"')) return;
     try {
       const parsed = JSON.parse(args) as { readonly command?: unknown };
       if (typeof parsed.command === 'string') this.bashCallsAwaitingTerminal.set(key, parsed.command);

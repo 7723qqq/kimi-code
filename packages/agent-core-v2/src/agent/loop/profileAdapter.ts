@@ -10,6 +10,7 @@ import { DEFAULT_AGENT_PROFILE_NAME } from "#/app/agentProfileCatalog/agentProfi
 import type { LoopJournalSnapshot } from "./journal";
 import { EMPTY_LOOP_PROFILE, ProfileBind, ConfigUpdate, ToolsSetActiveTools, reduceLoopActiveTools, reduceLoopConfigUpdate, reduceLoopProfileBind } from "#/agent/profile/profileOps";
 import { IAgentProfileService, type ApplyProfileOptions, type BindAgentInput, type EffectiveProfileReader, type ProfileBindingSnapshot, type ProfileData, type ProfileModelContext, type ProfileSetModelResult, type ProfileUpdateData, type ResolvedAgentProfile, type SystemPromptContext } from "#/agent/profile/profile";
+import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 
 export class AgentLoopProfileAdapter implements EffectiveProfileReader {
   private state: { readonly profile?: ProfileBindingSnapshot; readonly bound: boolean } = { bound: false };
@@ -154,12 +155,12 @@ export class AgentLoopProfileAdapter implements EffectiveProfileReader {
     if (plan.config !== undefined) {
       const event = new ConfigUpdate(plan.config);
       this.ownEvents.add(event);
-      void this.dispatcher.dispatch(event);
+      void this.dispatcher.dispatch(event).catch(onUnexpectedError);
       this.state = { ...this.state, profile: reduceLoopConfigUpdate(this.snapshot(), plan.config) };
     }
     if (plan.tools !== undefined) {
       this.ownEvents.add(plan.tools);
-      void this.dispatcher.dispatch(plan.tools);
+      void this.dispatcher.dispatch(plan.tools).catch(onUnexpectedError);
       this.activeToolNamesOverlay = undefined;
       this.state = {
         ...this.state,

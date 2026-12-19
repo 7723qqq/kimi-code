@@ -130,10 +130,8 @@ async function createDefaultExportDeps(overrides: Partial<ExportDeps> = {}): Pro
     readonly close: () => Promise<void>;
   }
 > {
-  // The harness runtime pulls the engine; load it on dispatch so registering
-  // the command stays free of it.
-  const { CliHarnessRuntime } = await import('#/cli/harness');
-  const runtime = new CliHarnessRuntime();
+  const { createCliCommandHarness } = await import('./command-harness');
+  const runtime = createCliCommandHarness();
   return {
     listSessions:
       overrides.listSessions ??
@@ -143,15 +141,9 @@ async function createDefaultExportDeps(overrides: Partial<ExportDeps> = {}): Pro
         })),
     exportSession:
       overrides.exportSession ??
-      (async (input: ExportSessionInput) => {
-        await runtime.initializeTelemetry();
-        try {
-          return await runtime.getHarness().exportSession(input);
-        } finally {
-          await runtime.shutdownTelemetry();
-        }
-      }),
-    version: overrides.version ?? runtime.version,
+      ((input: ExportSessionInput) =>
+        runtime.withTelemetry(() => runtime.getHarness().exportSession(input))),
+    version: overrides.version ?? runtime.identity.version,
     getInstallSource: overrides.getInstallSource ?? (() => detectInstallSource()),
     getShellEnv: overrides.getShellEnv ?? detectShellEnvironment,
     confirmPreviousSession: overrides.confirmPreviousSession ?? confirmPreviousSession,
@@ -159,9 +151,6 @@ async function createDefaultExportDeps(overrides: Partial<ExportDeps> = {}): Pro
     stdout: overrides.stdout ?? process.stdout,
     stderr: overrides.stderr ?? process.stderr,
     exit: overrides.exit ?? ((code: number) => process.exit(code)),
-    // The v2 harness boots an engine whose watchers hold the event loop open;
-    // close it so a one-shot command can exit. No-op when the run never needed
-    // the harness.
     close: () => runtime.close(),
   };
 }

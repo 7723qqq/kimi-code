@@ -61,6 +61,36 @@ export const configResponseSchema = z
         timeout_ms: z.number().int().positive().optional(),
       })
       .optional(),
+    completion_guard: z
+      .object({
+        enabled: z.boolean().optional(),
+        mode: z
+          .enum([
+            'off',
+            'observe',
+            'msg_only',
+            'thinking_only',
+            'thinking_and_msg',
+            'prefill_thinking',
+          ])
+          .optional(),
+        max_stops_without_progress: z.number().int().min(1).max(20).optional(),
+        max_attempts_per_item: z.number().int().min(1).max(10).optional(),
+        strip_premature_text: z.boolean().optional(),
+        proactive_checkpoints: z.boolean().optional(),
+        proactive_edit_threshold: z.number().int().min(1).max(50).optional(),
+        proactive_line_threshold: z.number().int().min(20).max(5000).optional(),
+        detect_blind_write: z.boolean().optional(),
+        repeat_action_threshold: z.number().int().min(2).max(10).optional(),
+        rehydrate_after_compaction: z.boolean().optional(),
+        inject_host_verify_result: z.boolean().optional(),
+        audit_log: z.string().optional(),
+        state_file: z.string().optional(),
+        checks: z.record(z.string(), z.unknown()).optional(),
+        providers: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
+      })
+      .passthrough()
+      .optional(),
     sandbox: z.unknown().optional(),
     attachment: z.unknown().optional(),
     spill: z.unknown().optional(),
@@ -133,6 +163,36 @@ export const patchConfigRequestSchema = z
         effort: z.string().optional(),
         timeout_ms: z.number().int().positive().optional(),
       })
+      .optional(),
+    completion_guard: z
+      .object({
+        enabled: z.boolean().optional(),
+        mode: z
+          .enum([
+            'off',
+            'observe',
+            'msg_only',
+            'thinking_only',
+            'thinking_and_msg',
+            'prefill_thinking',
+          ])
+          .optional(),
+        max_stops_without_progress: z.number().int().min(1).max(20).optional(),
+        max_attempts_per_item: z.number().int().min(1).max(10).optional(),
+        strip_premature_text: z.boolean().optional(),
+        proactive_checkpoints: z.boolean().optional(),
+        proactive_edit_threshold: z.number().int().min(1).max(50).optional(),
+        proactive_line_threshold: z.number().int().min(20).max(5000).optional(),
+        detect_blind_write: z.boolean().optional(),
+        repeat_action_threshold: z.number().int().min(2).max(10).optional(),
+        rehydrate_after_compaction: z.boolean().optional(),
+        inject_host_verify_result: z.boolean().optional(),
+        audit_log: z.string().optional(),
+        state_file: z.string().optional(),
+        checks: z.record(z.string(), z.unknown()).optional(),
+        providers: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
+      })
+      .passthrough()
       .optional(),
     sandbox: z.unknown().optional(),
     attachment: z.unknown().optional(),

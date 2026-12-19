@@ -5,7 +5,7 @@ import {
 } from '#/agent/contextMemory/compactionHandoff';
 import type { ContextMessage, SkillActivationOrigin } from '#/agent/contextMemory/types';
 import { APIEmptyResponseError, APIStatusError } from '#/app/llmProtocol/errors';
-import type { Message } from '#/app/llmProtocol/message';
+import { createToolMessage, type Message } from '#/llm-adapter/contract/message';
 import type { TokenUsage } from '#/app/llmProtocol/usage';
 import { estimateTokensForMessage } from '#/llm-adapter/contract/tokens';
 import PERSISTENT_DISABLED_REMINDER from '../../features/persistent/injection/persistent-disabled.md?raw';
@@ -106,6 +106,51 @@ export function assistantUsageTotal(message: Message): number | undefined {
   if (usage === undefined) return undefined;
   const total = grandTotal(usage);
   return total !== undefined && Number.isFinite(total) && total > 0 ? total : undefined;
+}
+
+export const COMPACTION_TOOL_RESULT_STUB = '[Tool result omitted for compaction]';
+
+export interface CompactionCut {
+  readonly anchorIndex: number;
+  readonly summaryPrefix: readonly ContextMessage[];
+  readonly toolStubs: readonly Message[];
+  readonly compactedCount: number;
+}
+
+export function planCompactionCut(messages: readonly ContextMessage[]): CompactionCut {
+  const anchorIndex = findLatestAssistantUsageIndex(messages);
+  if (anchorIndex < 0) {
+    return {
+      anchorIndex: -1,
+      summaryPrefix: messages,
+      toolStubs: [],
+      compactedCount: messages.length,
+    };
+  }
+  const anchor = messages[anchorIndex]!;
+  let compactedCount = anchorIndex + 1;
+  const toolStubs: Message[] = [];
+  if (anchor.role === 'assistant' && anchor.toolCalls.length > 0) {
+    while (compactedCount < messages.length && messages[compactedCount]!.role === 'tool') {
+      compactedCount += 1;
+    }
+    for (const call of anchor.toolCalls) {
+      toolStubs.push(createToolMessage(call.id, COMPACTION_TOOL_RESULT_STUB));
+    }
+  }
+  return {
+    anchorIndex,
+    summaryPrefix: messages.slice(0, anchorIndex + 1),
+    toolStubs,
+    compactedCount,
+  };
+}
+
+function findLatestAssistantUsageIndex(messages: readonly ContextMessage[]): number {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    if (assistantUsageTotal(messages[i]!) !== undefined) return i;
+  }
+  return -1;
 }
 
 export function buildHistoryTokenProfile(

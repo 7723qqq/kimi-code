@@ -44,6 +44,7 @@ import {
   drainSessionMetadataWrites,
   followSessionLifecycles,
   getLiveSessionById,
+  getOrRestoreAgent,
   interactions,
   isTowerFeatureAssembled,
   programForSession,
@@ -119,6 +120,7 @@ import {
   undoSessionRequestSchema,
   undoSessionResponseSchema,
   updateSessionProfileRequestSchema,
+  updateSessionProfileResponseSchema,
   waitSessionRequestSchema,
   waitSessionResponseSchema,
   waiveHelloWorldRequestSchema,
@@ -140,6 +142,7 @@ import type { ExternalLockFacts } from '../services/conversation/externalSession
 import { readLegacyStatus } from '../services/legacyStatus/legacyStatus';
 import { workspaceRootOf } from '../services/workspaceVisibility';
 import { ensureMainAgent, MAIN_AGENT_ID } from '../transport/mainAgent';
+import { readAgentState } from '../transport/ws/v1/agentState';
 import { type ActionTable, dispatchAction } from './action-dispatch';
 import { sendEnvironmentError } from '../lib/environmentError';
 import {
@@ -544,7 +547,7 @@ export function registerSessionsRoutes(
       path: '/sessions/{session_id}/profile',
       params: sessionIdParamSchema,
       body: updateSessionProfileRequestSchema,
-      success: { data: sessionSchema },
+      success: { data: updateSessionProfileResponseSchema },
       errors: {
         [ErrorCode.VALIDATION_FAILED]: { detailsSchema },
         [ErrorCode.SESSION_NOT_FOUND]: {},
@@ -568,6 +571,16 @@ export function registerSessionsRoutes(
           fields.root,
           await resolveSessionFactsAsync(core, fields.id),
         );
+        const liveSession = getLiveSessionById(core.accessor, fields.id);
+        const agentHandle =
+          liveSession === undefined ? undefined : await getOrRestoreAgent(liveSession, MAIN_AGENT_ID);
+        const agent =
+          agentHandle === undefined
+            ? undefined
+            : readAgentState(
+                agentHandle,
+                agentHandle.accessor.get(IAgentLoopService).snapshot().state === 'running',
+              );
         if (typeof req.body.title === 'string' && req.body.title.trim().length > 0) {
           core.accessor.get(IEventService).publish(
             new SessionMetaUpdated({
@@ -580,7 +593,7 @@ export function registerSessionsRoutes(
             }),
           );
         }
-        reply.send(okEnvelope(session, req.id));
+        reply.send(okEnvelope({ session, agent }, req.id));
       } catch (error) {
         sendMappedError(reply, req, error);
       }

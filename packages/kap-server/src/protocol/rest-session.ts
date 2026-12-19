@@ -9,6 +9,7 @@ import { z } from 'zod';
 
 import { ErrorCode } from './error-codes';
 import { goalSnapshotSchema } from './goal';
+import { agentStateSchema } from './ws-agent';
 import {
   clientKindSchema,
   importableClientKindSchema,
@@ -396,7 +397,10 @@ export const exportSessionRequestSchema = z
   .strict();
 export type ExportSessionRequest = z.infer<typeof exportSessionRequestSchema>;
 
-export const updateSessionProfileResponseSchema = sessionSchema;
+export const updateSessionProfileResponseSchema = z.object({
+  session: sessionSchema,
+  agent: agentStateSchema.optional(),
+});
 export type UpdateSessionProfileResponse = z.infer<typeof updateSessionProfileResponseSchema>;
 
 export const updateSessionMetaRequestSchema = updateSessionProfileRequestSchema;

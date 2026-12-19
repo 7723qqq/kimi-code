@@ -1,12 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 
 import { USER_PROMPT_ORIGIN } from '#/agent/contextMemory/types';
-import {
-  IAgentGoalJudgeService,
-  type JudgeVerdict,
-} from '#/agent/goal/judge/goalJudgeService';
-import { IAgentLoopService } from '#/agent/loop/loop';
+import { IAgentGoalJudgeService, type JudgeVerdict } from '#/agent/goal/judge/goalJudgeService';
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
+import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import {
   IAgentToolExecutorService,
@@ -351,7 +348,12 @@ describe('goal tools', () => {
       {
         kind: 'status',
         customKind: 'goal.judge',
-        customData: { phase: 'started', mode: 'completion', path: 'transcript', agentId: undefined },
+        customData: {
+          phase: 'started',
+          mode: 'completion',
+          path: 'transcript',
+          agentId: undefined,
+        },
         replace: true,
       },
     ]);
@@ -383,6 +385,10 @@ describe('goal tools', () => {
     );
     expect(result.output).toContain('Goal condition: ship it');
     expect(result.output).toContain('Do not ask the user whether to continue.');
+    expect(result.output).toContain('make a concrete change that addresses the judge reason');
+    expect(result.output).toContain(
+      'Do not resubmit a status update that only summarizes progress',
+    );
     expect(goals.getGoal().goal?.status).toBe('active');
   });
 
@@ -410,6 +416,10 @@ describe('goal tools', () => {
       'Goal blocked rejected by the independent judge (turn 0): no evidence of a concrete external blocker',
     );
     expect(result.output).toContain('Goal condition: ship it');
+    expect(result.output).toContain('make a concrete change that addresses the judge reason');
+    expect(result.output).toContain(
+      'Use blocked again only after new evidence shows a concrete external blocker.',
+    );
     expect(goals.getGoal().goal?.status).toBe('active');
   });
 

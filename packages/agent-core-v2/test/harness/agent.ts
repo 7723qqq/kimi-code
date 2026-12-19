@@ -280,6 +280,7 @@ import {
   type SessionWillCloseEvent,
 } from '#/project/sessionLifecycle/sessionLifecycle';
 import { createOpenAIRequester } from '#/human/llm/requester/bases/openai/requester';
+import { kimiOpenAITrait } from '#human/llm-kimi/trait';
 import type { LlmRequester } from '#human/llm/requester/requester';
 import { type ThinkingEffort } from '#human/llm/thinking';
 import { type TokenUsage } from '#/features/usage/agent/usage';
@@ -1364,7 +1365,7 @@ export class AgentTestContext {
             IProtocolAdapterRegistry,
             createGenerateBackedGateway(
               options.generate ??
-                (this.testkitModel ? createOpenAIRequester() : this.scriptedGenerate.requester),
+                (this.testkitModel ? createOpenAIRequester({ trait: kimiOpenAITrait }) : this.scriptedGenerate.requester),
             ),
           );
           reg.defineInstance(IModelOAuthTokens, {
@@ -1687,12 +1688,20 @@ export class AgentTestContext {
     this.initializeRestorableServices();
     if (!this.agentConfigured && this.testkitModel && this.endpointModel === undefined) {
       const model = this.options.model as TestModelConfig;
+      const configuredProvider =
+        this.kimiConfig.defaultProvider === undefined
+          ? undefined
+          : this.kimiConfig.providers[this.kimiConfig.defaultProvider];
+      const configuredModel =
+        this.kimiConfig.defaultModel === undefined
+          ? undefined
+          : this.kimiConfig.models?.[this.kimiConfig.defaultModel];
       this.configure({
         provider: {
-          type: 'openai',
-          apiKey: model.apiKey ?? 'test-key',
+          type: configuredProvider?.type ?? 'openai',
+          apiKey: configuredProvider?.apiKey ?? model.apiKey ?? 'test-key',
           baseUrl: model.baseUrl,
-          model: model.model ?? 'testkit-model',
+          model: configuredModel?.model ?? model.model ?? 'testkit-model',
         },
         preserveProfile: this.options.autoConfigure === false,
       });
@@ -2394,7 +2403,7 @@ export class AgentTestContext {
     const records = recordsOf((await this.persistedRecords()).filter((record) => record['agentId'] === undefined || record['agentId'] === 'main'));
     const recorder: { agent?: AgentTestContext } = {};
     const resumed = createTestAgent(
-      { autoConfigure: false, cwd: this.cwd, ...model },
+      { autoConfigure: false, cwd: this.cwd, initialConfig: configSnapshot, ...model },
       ...this.serviceOverrides,
       configServices(() => configSnapshot),
       appService(IAppendLogStore, new PersistenceAppendLogStore(
@@ -2436,7 +2445,7 @@ export class AgentTestContext {
     let wireHistory = (await this.wireHistory()).filter((record) => record['agentId'] === undefined || record['agentId'] === 'main');
     let resumedThroughRecord = wireHistory.length;
     const resumed = createTestAgent(
-      { autoConfigure: false, cwd: this.cwd },
+      { autoConfigure: false, cwd: this.cwd, initialConfig: configSnapshot },
       ...this.serviceOverrides,
       configServices(() => configSnapshot),
       llmGenerateServices(failOnResumeRequester),

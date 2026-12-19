@@ -43,6 +43,7 @@ import type {
   RemindMessage,
   StepOutcome,
 } from '@moonshot-ai/core/loop/index';
+import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 
 export interface LoopJournalSnapshot {
   readonly input: LoopInput;
@@ -351,7 +352,7 @@ export class LoopJournal implements IDisposable {
       this.write({ type: 'tools.settled', ...payload });
       return;
     }
-    void this.dispatcher.dispatch(new ToolsSettled(payload));
+    void this.dispatcher.dispatch(new ToolsSettled(payload)).catch(onUnexpectedError);
   }
 
   recordStreamPart(turnId: number, step: number, block: number): void {
@@ -385,7 +386,7 @@ export class LoopJournal implements IDisposable {
               target: 'queued' as const,
             };
             if (this.dispatcher === undefined) this.write({ type: 'turn.cancel', ...cancellation });
-            else void this.dispatcher.dispatch(new TurnCancel(cancellation));
+            else void this.dispatcher.dispatch(new TurnCancel(cancellation)).catch(onUnexpectedError);
           }
         }
         return;
@@ -661,7 +662,7 @@ export class LoopJournal implements IDisposable {
         promptId: prompt?.attributes?.promptId,
         turnId: this.turnId,
         trigger: turn.trigger,
-      }));
+      })).catch(onUnexpectedError);
     }
     turn.prompted = true;
   }
@@ -713,18 +714,18 @@ export class LoopJournal implements IDisposable {
       void this.dispatcher.dispatch(new ContextAppendMessage({
         agentId: this.agentId,
         message: record['message'] as ContextMessage,
-      }, timed.time));
+      }, timed.time)).catch(onUnexpectedError);
       return;
     }
     if (timed.type === 'context.clear' && this.dispatcher !== undefined) {
-      void this.dispatcher.dispatch(new ContextClear({ agentId: this.agentId }, timed.time));
+      void this.dispatcher.dispatch(new ContextClear({ agentId: this.agentId }, timed.time)).catch(onUnexpectedError);
       return;
     }
     if (timed.type === 'context.append_loop_event' && this.dispatcher !== undefined) {
       void this.dispatcher.dispatch(new ContextAppendLoopEvent({
         agentId: this.agentId,
         event: record['event'] as LoopRecordedEvent,
-      }, timed.time));
+      }, timed.time)).catch(onUnexpectedError);
       return;
     }
     this.wire.append(timed, dehydrateLoopJournalRecord);

@@ -35,17 +35,36 @@ type FakeBusEvent = { type: string } & Record<string, unknown>;
 
 class FakeAgentBus {
   private handlers: Array<(e: FakeBusEvent) => void> = [];
-  subscribe(handler: (e: FakeBusEvent) => void): { dispose(): void } {
-    this.handlers.push(handler);
+  private perType = new Map<string, Array<(e: FakeBusEvent) => void>>();
+  subscribe(handler: (e: FakeBusEvent) => void): { dispose(): void };
+  subscribe(type: string | { readonly type: string }, handler: (e: FakeBusEvent) => void): { dispose(): void };
+  subscribe(
+    typeOrHandler: string | { readonly type: string } | ((e: FakeBusEvent) => void),
+    handler?: (e: FakeBusEvent) => void,
+  ): { dispose(): void } {
+    if (typeof typeOrHandler === 'function' && !('type' in typeOrHandler)) {
+      this.handlers.push(typeOrHandler);
+      return {
+        dispose: () => {
+          const i = this.handlers.indexOf(typeOrHandler);
+          if (i >= 0) this.handlers.splice(i, 1);
+        },
+      };
+    }
+    const key = typeof typeOrHandler === 'string' ? typeOrHandler : typeOrHandler.type;
+    const list = this.perType.get(key) ?? [];
+    list.push(handler!);
+    this.perType.set(key, list);
     return {
       dispose: () => {
-        const i = this.handlers.indexOf(handler);
-        if (i >= 0) this.handlers.splice(i, 1);
+        const i = list.indexOf(handler!);
+        if (i >= 0) list.splice(i, 1);
       },
     };
   }
   emit(e: FakeBusEvent): void {
     for (const h of [...this.handlers]) h(e);
+    for (const h of [...(this.perType.get(e.type) ?? [])]) h(e);
   }
 }
 

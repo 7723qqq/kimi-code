@@ -50,6 +50,7 @@ export const KIMI_CONFIG_DOMAINS = [
   'secondaryModel',
   'promptOptimizer',
   'advisor',
+  'completionGuard',
   'mcp',
   'image',
   'modelCatalog',

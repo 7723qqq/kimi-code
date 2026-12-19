@@ -34,6 +34,7 @@ import {
   MicroCompactionApplied,
   MicroCompactionClamped,
 } from './microCompactionOps';
+import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 
 interface TruncationEffect {
   readonly truncatedToolResultCount: number;
@@ -188,7 +189,7 @@ export class AgentMicroCompactionService
   }
 
   private apply(cutoff: number): void {
-    void this.dispatcher.dispatch(new MicroCompactionApplied({ cutoff }));
+    void this.dispatcher.dispatch(new MicroCompactionApplied({ cutoff })).catch(onUnexpectedError);
   }
 
   reset(maxCutoff = 0): void {

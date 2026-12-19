@@ -1,7 +1,5 @@
 import { clearLine, cursorTo, emitKeypressEvents, moveCursor } from 'node:readline';
 
-import chalk from 'chalk';
-
 import { PRODUCT_NAME } from '#/constant/app';
 import { HIDE_CURSOR, SHOW_CURSOR } from '#/constant/terminal';
 import {
@@ -14,6 +12,23 @@ import {
 import { t } from '#/i18n';
 
 export type ForcedUpgradePromptAction = 'install' | 'retry' | 'skip' | 'exit';
+
+type PromptColor = {
+  (text: string): string;
+  bold(text: string): string;
+  underline(text: string): string;
+};
+
+type PromptChalk = {
+  hex(color: string): PromptColor;
+};
+
+function plainChalk(): PromptChalk {
+  const format = ((text: string) => text) as PromptColor;
+  format.bold = format;
+  format.underline = format;
+  return { hex: () => format };
+}
 
 export interface ForcedUpgradePromptOptions {
   readonly currentVersion: string;
@@ -51,10 +66,14 @@ function createForcedUpgradeChoices(
   return choices;
 }
 
-function renderLines(options: ForcedUpgradePromptOptions, selectedIndex: number): string[] {
+function renderLines(
+  chalk: PromptChalk,
+  options: ForcedUpgradePromptOptions,
+  selectedIndex: number,
+): string[] {
   const now = options.now?.() ?? Date.now();
   const remaining = remainingSkipSeconds(now, options.skipAvailableAt);
-  const label = chalk.hex(UPDATE_PROMPT_TEXT_DIM).bold;
+  const label = (text: string): string => chalk.hex(UPDATE_PROMPT_TEXT_DIM).bold(text);
   const lines = [
     chalk
       .hex(UPDATE_PROMPT_PRIMARY)
@@ -117,13 +136,14 @@ export async function promptForForcedUpgradeChoice(
   let selectedIndex = 0;
 
   return new Promise<ForcedUpgradePromptAction>((resolve) => {
+    let chalk = plainChalk();
     let lineCount = 0;
     let settled = false;
     const hadRawMode = 'isRaw' in input ? input.isRaw : false;
     const canSetRawMode = typeof input.setRawMode === 'function';
 
     const render = (): void => {
-      lineCount = writeFrame(output, renderLines(options, selectedIndex), lineCount);
+      lineCount = writeFrame(output, renderLines(chalk, options, selectedIndex), lineCount);
     };
 
     const timer = setInterval(render, 250);
@@ -181,6 +201,11 @@ export async function promptForForcedUpgradeChoice(
         finish(options.error === undefined ? 'install' : 'retry');
       }
     };
+
+    void import('chalk').then(({ default: loadedChalk }) => {
+      chalk = loadedChalk;
+      if (!settled) render();
+    });
 
     emitKeypressEvents(input);
     if (canSetRawMode) {

@@ -76,11 +76,21 @@ const host = createScopedTestHost([
   stubPair(IQueryStore, stubQueryStore()),
   stubPair(ISessionLockService, new SessionLockService(stubBootstrap(homeDir), stubLog())),
   stubPair(ISessionIndexMirror, stubSessionIndexMirror()),
-  stubPair(IConfigService, stubConfigService({ [DATABASE_SECTION]: { base: false } })),
+  stubPair(
+    IConfigService,
+    stubConfigService({ [DATABASE_SECTION]: { base: process.env['KIMI_BENCH_W4_READ_MODEL'] === '1' } }),
+  ),
   stubPair(ITelemetryService, noopTelemetryService),
   stubPair(ILogService, stubLog()),
 ]);
 const index = host.app.accessor.get(ISessionIndex);
+const readModelEnabled = process.env['KIMI_BENCH_W4_READ_MODEL'] === '1';
+if (readModelEnabled) {
+  const status = await index.prepare({ deadlineMs: 60_000 });
+  if (status.state !== 'ready') {
+    throw new Error(`session index did not become ready: ${JSON.stringify(status)}`);
+  }
+}
 
 await index.listRecent({ projectIds: [workspaceId], limit: 50 });
 const samples: number[] = [];

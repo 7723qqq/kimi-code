@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import type { ThemedToken } from 'shiki';
 import { useIsDark } from '@moonshot-ai/app-core';
 import { codeLanguageFromPath, logWarn } from '@moonshot-ai/app-core/lib';
 import { splitLines } from '@moonshot-ai/app-core/client';
 import type { DiffFullTexts } from '@moonshot-ai/app-core/client';
 import type { DiffViewLine } from '@moonshot-ai/app-core/client/types';
+import VirtualList from './chat/VirtualList.vue';
 
 const props = withDefaults(
   defineProps<{
@@ -18,9 +19,13 @@ const props = withDefaults(
     lineClass?: (lineNo: number) => Record<string, boolean> | undefined;
     wrap?: boolean;
     boldWords?: readonly string[];
+    virtualize?: boolean;
+    targetLine?: number;
   }>(),
-  { code: undefined, lines: undefined, path: undefined, lineNumbers: false, framed: true, fullTexts: null, lineClass: undefined, wrap: false },
+  { code: undefined, lines: undefined, path: undefined, lineNumbers: false, framed: true, fullTexts: null, lineClass: undefined, wrap: false, virtualize: false, targetLine: undefined },
 );
+
+const rootRef = ref<HTMLElement | null>(null);
 
 const isDark = useIsDark();
 const language = computed(() => codeLanguageFromPath(props.path));
@@ -29,6 +34,9 @@ const showDiffGutter = computed(() => props.lineNumbers === true && isDiff.value
 const showOldGutter = computed(() => (props.lines ?? []).some((l) => l.oldNo !== undefined));
 const showNewGutter = computed(() => (props.lines ?? []).some((l) => l.newNo !== undefined));
 const plainGutter = computed(() => (Array.isArray(props.lineNumbers) ? props.lineNumbers : null));
+const showPlainGutter = computed(() => props.lineNumbers === true || plainGutter.value !== null);
+const virtualEnabled = computed(() => props.virtualize && !isDiff.value && !props.wrap);
+const virtualRowHeight = ref(22);
 
 const plainRows = computed(() => (Array.isArray(props.code) ? props.code : splitLines(props.code ?? '')));
 
@@ -110,6 +118,15 @@ watch([language, isDark, () => props.fullTexts], () => {
 });
 
 onMounted(highlight);
+onMounted(() => {
+  void nextTick(() => {
+    measureVirtualRow();
+    scrollToTargetLine();
+  });
+});
+watch([virtualEnabled, () => props.targetLine, virtualRowHeight], () => {
+  void nextTick(scrollToTargetLine);
+});
 onUnmounted(() => {
   ticket++;
   if (throttleTimer !== null) clearTimeout(throttleTimer);
@@ -120,6 +137,8 @@ const gutterCh = computed(() => {
   let maxNo = 0;
   if (Array.isArray(props.lineNumbers)) {
     for (const n of props.lineNumbers) if (n > maxNo) maxNo = n;
+  } else if (props.lineNumbers === true && !isDiff.value) {
+    maxNo = plainRows.value.length;
   } else {
     for (const l of props.lines ?? []) {
       if (l.oldNo !== undefined && l.oldNo > maxNo) maxNo = l.oldNo;
@@ -128,6 +147,29 @@ const gutterCh = computed(() => {
   }
   return Math.max(4, String(maxNo).length);
 });
+
+function lineNumberAt(index: number): number {
+  return plainGutter.value?.[index] ?? index + 1;
+}
+
+function measureVirtualRow(): void {
+  if (!virtualEnabled.value) return;
+  const row = rootRef.value?.querySelector<HTMLElement>('.hl-row');
+  const height = row?.getBoundingClientRect().height;
+  if (height !== undefined && height > 0 && height !== virtualRowHeight.value) {
+    virtualRowHeight.value = height;
+  }
+}
+
+function scrollToTargetLine(): void {
+  if (!virtualEnabled.value || props.targetLine === undefined) return;
+  const scroller = rootRef.value?.closest<HTMLElement>('.fp-body') ?? rootRef.value?.parentElement;
+  if (!scroller) return;
+  scroller.scrollTop = Math.max(
+    0,
+    (props.targetLine - 1) * virtualRowHeight.value - scroller.clientHeight / 2,
+  );
+}
 
 function rowTokens(line: DiffViewLine): ThemedToken[] | null {
   if (line.type === 'del') {
@@ -173,8 +215,6 @@ function sign(line: DiffViewLine): string {
   return line.type === 'add' ? '+' : line.type === 'del' ? '-' : ' ';
 }
 
-const rootRef = ref<HTMLElement | null>(null);
-
 function comparePoints(aNode: Node, aOffset: number, bNode: Node, bOffset: number): -1 | 0 | 1 {
   if (aNode === bNode) return aOffset < bOffset ? -1 : aOffset > bOffset ? 1 : 0;
   const pos = aNode.compareDocumentPosition(bNode);
@@ -197,6 +237,10 @@ function comparePoints(aNode: Node, aOffset: number, bNode: Node, bOffset: numbe
   return 0;
 }
 
+function escapeHtml(value: string): string {
+  return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+}
+
 const lineEols = computed<string[] | null>(() => {
   if (typeof props.code !== 'string') return null;
   const segments = props.code.split(/(\r\n|\n)/);
@@ -215,6 +259,19 @@ function onCopy(event: ClipboardEvent): void {
   const range = sel.getRangeAt(0);
   const full = doc.createRange();
   full.selectNodeContents(root);
+  if (
+    virtualEnabled.value &&
+    comparePoints(range.startContainer, range.startOffset, full.startContainer, full.startOffset) <= 0 &&
+    comparePoints(range.endContainer, range.endOffset, full.endContainer, full.endOffset) >= 0
+  ) {
+    clip.setData('text/plain', plainRows.value.join('\n'));
+    clip.setData(
+      'text/html',
+      plainRows.value.map((row) => `<div class="hl-row"><span class="hl-text">${escapeHtml(row)}</span></div>`).join(''),
+    );
+    event.preventDefault();
+    return;
+  }
   const before = doc.createRange();
   if (comparePoints(range.startContainer, range.startOffset, full.startContainer, full.startOffset) < 0) {
     before.setStart(range.startContainer, range.startOffset);
@@ -289,7 +346,7 @@ function onCopy(event: ClipboardEvent): void {
 </script>
 
 <template>
-  <div ref="rootRef" class="hl-code" :class="{ gutter: showDiffGutter, 'plain-pad': !isDiff && !plainGutter, framed, wrap }" :style="{ '--gutter-ch': `${gutterCh}ch` }" @copy="onCopy">
+  <div ref="rootRef" class="hl-code" :class="{ gutter: showDiffGutter || showPlainGutter, 'plain-pad': !isDiff && !showPlainGutter, framed, wrap }" :style="{ '--gutter-ch': `${gutterCh}ch` }" @copy="onCopy">
     <div class="hl-body">
       <template v-if="isDiff">
         <div v-for="(line, i) in lines ?? []" :key="i" class="hl-row" :class="`row-${line.type}`">
@@ -302,10 +359,27 @@ function onCopy(event: ClipboardEvent): void {
         </div>
       </template>
       <template v-else>
-        <div v-for="(row, i) in plainRows" :key="i" class="hl-row" :class="lineClass?.(plainGutter?.[i] ?? -1)" :data-line="plainGutter?.[i]">
-          <span v-if="plainGutter" class="hl-gutter">{{ plainGutter[i] ?? '' }}</span>
-          <span class="hl-text"><template v-if="plainTokens?.[i]"><span v-for="(t, j) in plainTokens[i] ?? []" :key="j" :style="tokenStyle(t)">{{ t.content }}</span></template><template v-else>{{ row }}</template></span>
-        </div>
+        <VirtualList
+          v-if="virtualEnabled"
+          :items="plainRows"
+          :item-key="(_row, index) => String(index)"
+          :item-size="virtualRowHeight"
+          :overscan="2"
+          scroll-root=".fp-body"
+        >
+          <template #default="{ item: row, index }">
+            <div class="hl-row" :class="lineClass?.(lineNumberAt(index))" :data-line="lineNumberAt(index)">
+              <span v-if="showPlainGutter" class="hl-gutter">{{ lineNumberAt(index) }}</span>
+              <span class="hl-text">{{ row }}</span>
+            </div>
+          </template>
+        </VirtualList>
+        <template v-else>
+          <div v-for="(row, i) in plainRows" :key="i" class="hl-row" :class="lineClass?.(lineNumberAt(i))" :data-line="showPlainGutter ? lineNumberAt(i) : undefined">
+            <span v-if="showPlainGutter" class="hl-gutter">{{ lineNumberAt(i) }}</span>
+            <span class="hl-text"><template v-if="plainTokens?.[i]"><span v-for="(t, j) in plainTokens[i] ?? []" :key="j" :style="tokenStyle(t)">{{ t.content }}</span></template><template v-else>{{ row }}</template></span>
+          </div>
+        </template>
       </template>
     </div>
   </div>

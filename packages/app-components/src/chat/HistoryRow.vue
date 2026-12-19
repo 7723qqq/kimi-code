@@ -13,6 +13,7 @@ provide(HistoryStateKey, props.state);
 <style scoped>
 .history-row {
   display: flow-root;
+  width: 100%;
   min-width: 0;
   overflow-anchor: none;
 }

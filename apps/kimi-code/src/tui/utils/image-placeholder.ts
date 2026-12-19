@@ -948,16 +948,19 @@ export async function makeSessionExtractionResendable(
   extraction: ExtractionResult,
   session: Session,
 ): Promise<ExtractionResult> {
-  const references = new Map<number, string>();
-  for (const [index, snapshot] of extraction.imageSnapshots.entries()) {
-    if (snapshot.original === undefined) continue;
-    references.set(
-      index,
-      await session.attachFile(snapshot.original.bytes, {
+  const uploads = await Promise.all(
+    extraction.imageSnapshots.map(async (snapshot, index) => {
+      if (snapshot.original === undefined) return undefined;
+      const ref = await session.attachFile(snapshot.original.bytes, {
         name: `original.${imageExtensionForMime(snapshot.original.mime)}`,
         mimeType: snapshot.original.mime,
-      }),
-    );
+      });
+      return [index, ref] as const;
+    }),
+  );
+  const references = new Map<number, string>();
+  for (const entry of uploads) {
+    if (entry !== undefined) references.set(entry[0], entry[1]);
   }
   return makeExtractionResendable(extraction, originalsDirForSession(session), references);
 }

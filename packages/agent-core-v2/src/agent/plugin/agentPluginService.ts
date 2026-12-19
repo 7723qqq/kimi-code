@@ -19,6 +19,7 @@ import { IEventDispatcher } from "#/state/eventDispatcher";
 import { defineState } from "#/state/state";
 import { IAgentPluginService } from "./agentPlugin";
 import { PluginSessionStartEvent, pluginSessionStartSnapshotKey } from "./agentPluginOps";
+import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 
 const SESSION_START_INJECTION_VARIANT = 'plugin_session_start';
 
@@ -182,7 +183,7 @@ export class AgentPluginService extends Service implements IAgentPluginService {
         agentId: this.scopeContext.agentId,
         content: content ?? null,
       }),
-    );
+    ).catch(onUnexpectedError);
   }
 }
 

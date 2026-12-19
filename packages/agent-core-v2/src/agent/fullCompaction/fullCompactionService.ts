@@ -10,7 +10,7 @@ import { compactionProtectedTailStart, isRealUserInput } from '#/agent/contextMe
 import { closeTrailingOpenToolExchange } from '#/agent/contextMemory/openToolExchange';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { IAgentLoopService, type LoopErrorContext } from '#/agent/loop/loop';
-import { historyFromContextPreservingToolNotes } from '#/agent/loop/history';
+import { contextFromHistoryEntry, historyFromContextPreservingToolNotes } from '#/agent/loop/history';
 import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
 import { AgentErrorEvent } from '#/agent/mcp/mcpEvents';
 import { IAgentProfileService, type ProfileModelContext } from '#/agent/profile/profile';
@@ -66,7 +66,15 @@ import {
   buildHistoryTokenProfile,
   findAPIStatusError,
   historySafeToCompact,
+  planCompactionCut,
   resolveCompactionSummaryBudget,
+  shrinkCompactionHistoryAfterOverflow,
+} from './compactionUtils';
+export {
+  COMPACTION_TOOL_RESULT_STUB,
+  planCompactionCut,
+  shrinkCompactionHistoryAfterOverflow,
+  type CompactionCut,
 } from './compactionUtils';
 import {
   IAgentFullCompactionService,
@@ -657,7 +665,16 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     const startedAt = Date.now();
     this.loopService.flushReminders();
     const capturedHistory = [...this.context.get()];
-    const originalHistory = withoutTrailingEmptyLoadableSnapshot(capturedHistory);
+    const rawHistory = withoutTrailingEmptyLoadableSnapshot(capturedHistory);
+    const originalHistory = hasOrphanedToolResult(rawHistory)
+      ? withoutTrailingEmptyLoadableSnapshot(
+          this.loopService.previewRequestContent().messages.map((entry) => contextFromHistoryEntry(entry)),
+        )
+      : rawHistory;
+    const cut = planCompactionCut(originalHistory);
+    const anchor = cut.anchorIndex >= 0 ? originalHistory[cut.anchorIndex]! : undefined;
+    const historyToSummarize = cut.summaryPrefix;
+    const compactedCount = cut.compactedCount;
     const applyDeps = {
       context: this.context,
       todo: this.todo,
@@ -669,7 +686,10 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
       estimateText: (text: string) => this.tokenCounting.estimateText(text),
     };
     const nonHistoryStateBefore = nonHistoryStateFingerprint(applyDeps);
-    const tokensBefore = this.historyRequestTokens(originalHistory);
+    const tokensBefore =
+      anchor === undefined
+        ? this.historyRequestTokens(historyToSummarize)
+        : assistantUsageTotal(anchor)!;
     const generationState = { retryCount: 0 };
     let thinkingEffort = this.profile.data().thinkingLevel;
 
@@ -687,10 +707,11 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
           ? Math.min(maxContextTokens, DEFAULT_COMPACTION_MAX_COMPLETION_TOKENS)
           : undefined;
       const compactionMaxOutputSize = resolvedModel.maxOutputSize ?? defaultCompactionCap;
+      const baselineTools = [...this.loopService.baselineTools()];
 
       const instruction = renderCompactionInstruction({ customInstruction: data.instruction });
       const tokenProfile = buildHistoryTokenProfile(
-        originalHistory,
+        historyToSummarize,
         this.requestTokens([]),
         (message) => this.tokenCounting.estimateMessage(message),
       );
@@ -699,14 +720,14 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
       let droppedCount = 0;
       const generation = await generateCompactionSummary({
         state: generationState,
-        history: originalHistory,
+        history: historyToSummarize,
         instruction,
         signal,
         maxAttempts,
         compactionMaxOutputSize,
         originTurnId: active.originTurnId,
         tokenProfile,
-        tools: this.defaultTools().filter((tool) => tool.deferred !== true),
+        tools: baselineTools.length === 0 ? undefined : baselineTools,
         getEffectiveMaxContextTokens: () => this.getEffectiveMaxContextTokens(),
         getThinkingLevel: () => {
           thinkingEffort = this.loopService.resolveModelContext().thinkingLevel;
@@ -737,6 +758,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
           attemptSummaryOutputTokens: attempt.summaryOutputTokens,
           attemptUsage: attempt.usage,
           originalHistory,
+          compactedCount,
           safeHistory: capturedHistory,
           nonHistoryStateBefore,
           tokensBefore,
@@ -829,6 +851,19 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     const usageAnchored = this.usageAnchoredRequestTokens(this.context.get());
     return usageAnchored === undefined ? counted : Math.max(counted, usageAnchored);
   }
+}
+
+function hasOrphanedToolResult(history: readonly ContextMessage[]): boolean {
+  const pending = new Set<string>();
+  for (const message of history) {
+    if (message.role === 'assistant') {
+      for (const call of message.toolCalls) pending.add(call.id);
+      continue;
+    }
+    if (message.role !== 'tool') continue;
+    if (!pending.delete(message.toolCallId ?? '')) return true;
+  }
+  return false;
 }
 
 function withoutTrailingEmptyLoadableSnapshot(

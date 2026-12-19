@@ -28,6 +28,15 @@ it('requires carrying the whole request to completion instead of a first slice',
   expect(clause.full).toContain('Never shrink scope');
 });
 
+it('does not replace execution with feasibility debate or self-selected scope reduction', () => {
+  const clause = behaviorContractClause('act_and_verify');
+  expect(clause.full).toContain('Do not turn an execution request into a feasibility debate');
+  expect(clause.full).toContain('choosing a smaller self-selected target to look productive');
+  expect(clause.full).toContain('make the corresponding tool call in the same turn');
+  expect(clause.full).toContain('A concrete blocker requires observable evidence from a tool or an external condition');
+  expect(clause.full).toContain('Do not replace requested work with a smaller target');
+});
+
 it('requires reading code before editing and reading a module before reusing it', () => {
   const clause = behaviorContractClause('tools_and_repository_context');
   expect(clause.full).toContain('Grep and Glob locate code');

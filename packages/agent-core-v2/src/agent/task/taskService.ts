@@ -74,6 +74,7 @@ import { formatTaskWallTime } from './wallTime';
 import '#/agent/tools/task/task-output/taskOutputTool';
 import '#/agent/tools/task/task-stop/taskStopTool';
 import '#/agent/tools/task/task-wait/taskWaitTool';
+import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 
 interface ForegroundRelease {
   readonly promise: Promise<ForegroundTaskReleaseReason>;
@@ -751,7 +752,7 @@ export class AgentTaskService extends Disposable implements IAgentTaskService {
     }
     void this.dispatcher.dispatch(
       new TaskWaitDelivered({ agentId: this.scopeContext.agentId, keys }),
-    );
+    ).catch(onUnexpectedError);
   }
 
   detach(taskId: string): AgentTaskInfo | undefined {
@@ -1155,7 +1156,7 @@ export class AgentTaskService extends Disposable implements IAgentTaskService {
         chunk,
         outputSizeBytes: entry.outputSizeBytes,
       }),
-    );
+    ).catch(onUnexpectedError);
   }
 
   private appendTaskOutput(entry: ManagedTask, chunk: string): void {
@@ -1290,7 +1291,7 @@ export class AgentTaskService extends Disposable implements IAgentTaskService {
           code: 'task_output_persistence_failed',
           message: `Output of task "${entry.taskId}" could not be fully written to disk; the stored log may be incomplete (${error.message}).`,
         }),
-      );
+      ).catch(onUnexpectedError);
     } catch (dispatchError) {
       this.log.error('task output warning dispatch failed', {
         taskId: entry.taskId,
@@ -1322,7 +1323,7 @@ export class AgentTaskService extends Disposable implements IAgentTaskService {
 
   private recordTaskStarted(info: AgentTaskInfo): void {
     if (this.lifecycleActive()) {
-      void this.dispatcher.dispatch(new TaskStarted({ agentId: this.scopeContext.agentId, info }));
+      void this.dispatcher.dispatch(new TaskStarted({ agentId: this.scopeContext.agentId, info })).catch(onUnexpectedError);
     }
     this.telemetry.track2('background_task_created', {
       task_id: info.taskId,
@@ -1334,7 +1335,7 @@ export class AgentTaskService extends Disposable implements IAgentTaskService {
     if (this.lifecycleActive()) {
       void this.dispatcher.dispatch(
         new TaskTerminated({ agentId: this.scopeContext.agentId, info, outputTail }),
-      );
+      ).catch(onUnexpectedError);
     } else {
       this.log.warn('task terminal event dropped: agent lifecycle inactive', {
         taskId: info.taskId,
@@ -1573,7 +1574,7 @@ export class AgentTaskService extends Disposable implements IAgentTaskService {
         sourceKind: notification.source_kind,
         sourceId: notification.source_id,
       }),
-    );
+    ).catch(onUnexpectedError);
   }
 
   private isTerminalNotificationSuppressed(taskId: string): boolean {

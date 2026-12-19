@@ -77,15 +77,15 @@ async function realRoots(
   fs: IHostFileSystem,
   workspace: WorkspaceConfig,
 ): Promise<readonly string[]> {
-  const roots: string[] = [];
-  for (const dir of [workspace.workspaceDir, ...workspace.additionalDirs]) {
-    try {
-      roots.push(await fs.realpath(dir));
-    } catch {
-      roots.push(dir);
-    }
-  }
-  return roots;
+  return Promise.all(
+    [workspace.workspaceDir, ...workspace.additionalDirs].map(async (dir) => {
+      try {
+        return await fs.realpath(dir);
+      } catch {
+        return dir;
+      }
+    }),
+  );
 }
 
 export interface RealPathAccessOptions {

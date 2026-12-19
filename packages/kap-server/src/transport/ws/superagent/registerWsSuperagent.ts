@@ -95,13 +95,18 @@ interface SnapshotStreamOptions {
   readonly heartbeatIntervalMs: number;
   readonly idleTimeoutMs: number;
   readonly clock: Clock;
-  readonly snapshot: () => SuperAgentSnapshotPayload;
+  readonly snapshot: () => CachedSnapshot;
   readonly deferBufferedBytes: number;
   readonly maxBufferedBytes: number;
 }
 
+interface CachedSnapshot {
+  readonly payload: SuperAgentSnapshotPayload;
+  readonly frame: string;
+}
+
 interface SnapshotCache {
-  read(service: SuperAgentSnapshotReader, now: number): SuperAgentSnapshotPayload;
+  read(service: SuperAgentSnapshotReader, now: number): CachedSnapshot;
 }
 
 function createSnapshotCache(ttlMs: number): SnapshotCache {
@@ -109,17 +114,18 @@ function createSnapshotCache(ttlMs: number): SnapshotCache {
     | {
         readonly service: SuperAgentSnapshotReader;
         readonly at: number;
-        readonly payload: SuperAgentSnapshotPayload;
+        readonly snapshot: CachedSnapshot;
       }
     | undefined;
   return {
     read(service, now) {
       if (entry !== undefined && entry.service === service && now - entry.at < ttlMs) {
-        return entry.payload;
+        return entry.snapshot;
       }
       const payload = superAgentSnapshotPayload(service, now);
-      entry = { service, at: now, payload };
-      return payload;
+      const snapshot = { payload, frame: formatSuperAgentSnapshotFrame(payload) };
+      entry = { service, at: now, snapshot };
+      return snapshot;
     },
   };
 }
@@ -213,6 +219,7 @@ function streamSnapshots(socket: WebSocket, opts: SnapshotStreamOptions): void {
     socket.off('message', onMessage);
     socket.off('pong', onPong);
     socket.off('close', cleanup);
+    socket.off('error', cleanup);
   };
 
   const onPong = (): void => {
@@ -278,8 +285,8 @@ function streamSnapshots(socket: WebSocket, opts: SnapshotStreamOptions): void {
     }
     if (bufferedAmount >= opts.deferBufferedBytes) return;
     try {
-      const payload = opts.snapshot();
-      socket.send(formatSuperAgentSnapshotFrame(payload));
+      const { payload, frame: snapshotFrame } = opts.snapshot();
+      socket.send(snapshotFrame);
       for (const frame of attentionFrames(payload)) socket.send(frame);
     } catch (error) {
       opts.logger?.warn(

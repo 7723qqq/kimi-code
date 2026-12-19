@@ -115,18 +115,66 @@ async function isDirectory(path: string): Promise<boolean> {
   );
 }
 
-async function walkSize(directory: string): Promise<number> {
-  let total = 0;
-  const entries = await readdir(directory, { withFileTypes: true }).catch(() => []);
-  for (const entry of entries) {
-    const path = join(directory, entry.name);
-    if (entry.isDirectory()) {
-      total += await walkSize(path);
-      continue;
+async function mapWithLimit<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  if (items.length === 0) return [];
+  const results: R[] = Array.from({ length: items.length });
+  let cursor = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    for (;;) {
+      const index = cursor;
+      cursor += 1;
+      if (index >= items.length) return;
+      results[index] = await fn(items[index]!, index);
     }
-    const info = await lstat(path).catch(() => undefined);
-    if (info !== undefined) total += info.blocks > 0 ? info.blocks * 512 : info.size;
-  }
+  });
+  await Promise.all(workers);
+  return results;
+}
+
+const WALK_STAT_CONCURRENCY = 32;
+const INSPECT_CONCURRENCY = 8;
+
+async function walkSize(root: string): Promise<number> {
+  const stack: { readonly path: string; readonly isDir: boolean }[] = [{ path: root, isDir: true }];
+  let total = 0;
+  let active = 0;
+  let done!: () => void;
+  const finished = new Promise<void>((resolve) => {
+    done = resolve;
+  });
+
+  const process = async (item: { readonly path: string; readonly isDir: boolean }): Promise<void> => {
+    try {
+      if (item.isDir) {
+        const entries = await readdir(item.path, { withFileTypes: true }).catch(() => []);
+        for (const entry of entries) {
+          stack.push({ path: join(item.path, entry.name), isDir: entry.isDirectory() });
+        }
+      } else {
+        const info = await lstat(item.path).catch(() => undefined);
+        if (info !== undefined) total += info.blocks > 0 ? info.blocks * 512 : info.size;
+      }
+    } finally {
+      active -= 1;
+      pump();
+    }
+  };
+
+  const pump = (): void => {
+    while (active < WALK_STAT_CONCURRENCY && stack.length > 0) {
+      const item = stack.pop()!;
+      active += 1;
+      void process(item);
+    }
+    if (active === 0 && stack.length === 0) done();
+  };
+
+  pump();
+  await finished;
   return total;
 }
 
@@ -153,25 +201,35 @@ export class WorktreeInventory {
     return this.removing.has(await canonical(path));
   }
 
-  private async known(filter?: WorktreeVisibilityFilter): Promise<readonly KnownWorktree[]> {
-    const projects = await this.core.accessor.get(IProjectService).list();
-    const roots = new Set<string>();
-    for (const project of projects) {
-      if (filter?.visibleWorkspaceIds !== undefined && !filter.visibleWorkspaceIds.has(project.id)) continue;
-      roots.add(await canonical(project.root));
-    }
+  private async known(
+    filter?: WorktreeVisibilityFilter,
+    preloadedProjects?: readonly Project[],
+  ): Promise<readonly KnownWorktree[]> {
+    const projects = preloadedProjects ?? (await this.core.accessor.get(IProjectService).list());
+    const visibleProjects = projects.filter(
+      (project) => filter?.visibleWorkspaceIds === undefined || filter.visibleWorkspaceIds.has(project.id),
+    );
+    const roots = new Set(await Promise.all(visibleProjects.map((project) => canonical(project.root))));
     const service = this.core.accessor.get(IWorktreeService);
     const listings = await Promise.all(
       [...roots].map((root) => service.list(root).catch(() => undefined)),
     );
-    const found = new Map<string, KnownWorktree>();
+    const uniqueListings: NonNullable<(typeof listings)[number]>[] = [];
     const scanned = new Set<string>();
     for (const listing of listings) {
       if (listing === undefined || scanned.has(listing.repoRoot)) continue;
       scanned.add(listing.repoRoot);
-      const repoKey = await canonical(listing.repoRoot);
-      for (const worktree of listing.worktrees) {
-        const key = await canonical(worktree.path);
+      uniqueListings.push(listing);
+    }
+    const repoKeys = await Promise.all(uniqueListings.map((listing) => canonical(listing.repoRoot)));
+    const found = new Map<string, KnownWorktree>();
+    for (let i = 0; i < uniqueListings.length; i += 1) {
+      const listing = uniqueListings[i]!;
+      const repoKey = repoKeys[i]!;
+      const keys = await Promise.all(listing.worktrees.map((worktree) => canonical(worktree.path)));
+      for (let j = 0; j < listing.worktrees.length; j += 1) {
+        const worktree = listing.worktrees[j]!;
+        const key = keys[j]!;
         found.set(key, {
           path: worktree.path,
           key,
@@ -201,8 +259,12 @@ export class WorktreeInventory {
       projectIds: filter?.visibleWorkspaceIds === undefined ? undefined : [...filter.visibleWorkspaceIds],
       visibility: filter?.clientKind,
     });
-    const entries: SessionDirectoryEntry[] = [];
-    const canonicalByCwd = new Map<string, string>();
+    const candidates: {
+      summary: (typeof page.items)[number];
+      effectiveCwd: string;
+      live: ReturnType<typeof getLiveSessionById>;
+    }[] = [];
+    const uniqueCwds = new Set<string>();
     for (const summary of page.items) {
       if (
         filter !== undefined &&
@@ -215,29 +277,37 @@ export class WorktreeInventory {
       const effectiveCwd =
         live?.accessor.get(ISessionContext).cwd ?? summary.cwd;
       if (effectiveCwd === undefined) continue;
-      const effectiveCustom =
-        live === undefined
-          ? summary.custom
-          : (await live.accessor.get(ISessionMetadata).read()).custom;
-      let key = canonicalByCwd.get(effectiveCwd);
-      if (key === undefined) {
-        key = await canonical(effectiveCwd);
-        canonicalByCwd.set(effectiveCwd, key);
-      }
-      entries.push({
-        key,
-        workspaceId: summary.projectId,
-        archived: summary.archived,
-        ref: {
-          id: summary.id,
-          title: summary.title ?? '',
-          archived: summary.archived,
-          busy:
-            sessionActive(this.core, summary.id) ||
-            storedSessionWorktree(effectiveCustom)?.setup.status === 'running',
-        },
-      });
+      uniqueCwds.add(effectiveCwd);
+      candidates.push({ summary, effectiveCwd, live });
     }
+    const uniqueCwdList = [...uniqueCwds];
+    const [resolvedKeys, customValues] = await Promise.all([
+      Promise.all(uniqueCwdList.map((cwd) => canonical(cwd))),
+      Promise.all(
+        candidates.map(async ({ summary, live }) =>
+          live === undefined
+            ? summary.custom
+            : (await live.accessor.get(ISessionMetadata).read()).custom,
+        ),
+      ),
+    ]);
+    const canonicalByCwd = new Map<string, string>();
+    for (let i = 0; i < uniqueCwdList.length; i += 1) {
+      canonicalByCwd.set(uniqueCwdList[i]!, resolvedKeys[i]!);
+    }
+    const entries: SessionDirectoryEntry[] = candidates.map(({ summary, effectiveCwd }, index) => ({
+      key: canonicalByCwd.get(effectiveCwd)!,
+      workspaceId: summary.projectId,
+      archived: summary.archived,
+      ref: {
+        id: summary.id,
+        title: summary.title ?? '',
+        archived: summary.archived,
+        busy:
+          sessionActive(this.core, summary.id) ||
+          storedSessionWorktree(customValues[index])?.setup.status === 'running',
+      },
+    }));
     const entriesUnder = (directory: string): readonly SessionDirectoryEntry[] => {
       const prefix = directory.endsWith('/') ? directory : `${directory}/`;
       return entries.filter(({ key }) => key === directory || key.startsWith(prefix));
@@ -263,11 +333,11 @@ export class WorktreeInventory {
   }
 
   async list(refreshSizes: boolean, filter?: WorktreeVisibilityFilter): Promise<ListWorktreesResponse> {
-    const [known, sessions, projects] = await Promise.all([
-      this.known(filter),
-      this.sessionsByDirectory(filter),
+    const [projects, sessions] = await Promise.all([
       this.core.accessor.get(IProjectService).list(),
+      this.sessionsByDirectory(filter),
     ]);
+    const known = await this.known(filter, projects);
     const visibleProjects = projects.filter(
       (project) => filter?.visibleWorkspaceIds === undefined || filter.visibleWorkspaceIds.has(project.id),
     );
@@ -342,7 +412,7 @@ export class WorktreeInventory {
       }
       requested.push({ path, worktree });
     }
-    for (const { path, worktree } of requested) {
+    const checks = await mapWithLimit(requested, INSPECT_CONCURRENCY, async ({ path, worktree }) => {
       const refs = sessions.under(worktree.key);
       try {
         const check = await this.core.accessor.get(IWorktreeService).inspectRemoval({
@@ -355,16 +425,28 @@ export class WorktreeInventory {
             .map((other) => other.worktree.path),
         });
         const openElsewhere = new Set(check.openSessionIds);
-        items.push({
+        return {
           path,
-          branch: check.branch,
-          uncommitted_files: check.uncommittedFiles,
-          unpushed_commits: check.uniqueCommits,
-          sessions: refs.map((ref) => (openElsewhere.has(ref.id) ? { ...ref, busy: true } : ref)),
-        });
+          item: {
+            path,
+            branch: check.branch,
+            uncommitted_files: check.uncommittedFiles,
+            unpushed_commits: check.uniqueCommits,
+            sessions: refs.map((ref) => (openElsewhere.has(ref.id) ? { ...ref, busy: true } : ref)),
+          },
+          error: undefined,
+        };
       } catch (error) {
-        errors[path] = { code: ErrorCode.FS_GIT_UNAVAILABLE, msg: errorMessage(error) };
+        return {
+          path,
+          item: undefined,
+          error: { code: ErrorCode.FS_GIT_UNAVAILABLE, msg: errorMessage(error) },
+        };
       }
+    });
+    for (const entry of checks) {
+      if (entry.item !== undefined) items.push(entry.item);
+      else errors[entry.path] = entry.error;
     }
     return { items, errors };
   }

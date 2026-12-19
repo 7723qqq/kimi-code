@@ -448,7 +448,6 @@ export function createHistoryMessageProjector(): HistoryMessageProjector {
         pushMarker(markerKey, { text: textOf(message), origin: message.origin });
         return;
       }
-      const contentKey = JSON.stringify(message.content ?? []);
       const steerKind = originKind ?? 'user';
       const opensAsTurnPrompt =
         message.id !== undefined && options?.turnPromptIds?.has(message.id) === true;
@@ -461,11 +460,15 @@ export function createHistoryMessageProjector(): HistoryMessageProjector {
         steeredByMessageId.delete(message.id);
         consumedSteerMessageIds.add(message.id);
       }
+      const contentKey =
+        opensAsTurnPrompt || steeredById || steeredContents.size === 0
+          ? undefined
+          : JSON.stringify(message.content ?? []);
       const steeredByKind =
-        opensAsTurnPrompt || steeredById ? undefined : steeredContents.get(contentKey);
+        contentKey === undefined ? undefined : steeredContents.get(contentKey);
       const steeredRemaining = steeredByKind?.get(steerKind) ?? 0;
       if (steeredById || (steeredByKind !== undefined && steeredRemaining > 0)) {
-        if (!steeredById) {
+        if (!steeredById && contentKey !== undefined) {
           steeredByKind!.set(steerKind, steeredRemaining - 1);
           const consumed = consumedSteeredContents.get(contentKey) ?? new Map<string, number>();
           consumed.set(steerKind, (consumed.get(steerKind) ?? 0) + 1);

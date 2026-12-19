@@ -35,6 +35,12 @@ import { modelDisplayName, segmentsFor } from '../components/dialogs/model-selec
 import { ModelSwitchConfirmDialogComponent } from '../components/dialogs/model-switch-confirm-dialog';
 import { PermissionSelectorComponent } from '../components/dialogs/permission-selector';
 import {
+  COMPLETION_GUARD_MODES,
+  CompletionGuardSettingsComponent,
+  type CompletionGuardModeChoice,
+  type CompletionGuardSettings,
+} from '../components/dialogs/completion-guard-settings';
+import {
   PromptOptimizerSettingsComponent,
   type PromptOptimizerSettings,
 } from '../components/dialogs/prompt-optimizer-settings';
@@ -1934,6 +1940,9 @@ function handleSettingsSelection(host: SlashCommandHost, value: SettingsSelectio
     case 'advisor':
       void handleAdvisorCommand(host, '');
       return;
+    case 'completionGuard':
+      void showCompletionGuardSettingsPanel(host);
+      return;
     case 'github_token':
       void handleGitHubTokenInput(host);
       return;
@@ -1958,6 +1967,57 @@ async function handleGitHubTokenInput(host: SlashCommandHost): Promise<void> {
     );
   }
 }
+export async function showCompletionGuardSettingsPanel(host: SlashCommandHost): Promise<void> {
+  const config = await host.harness.getConfig({ reload: true });
+  const stored = config.completionGuard;
+  const rawMode = typeof stored?.mode === 'string' ? stored.mode : 'prefill_thinking';
+  const mode: CompletionGuardModeChoice = (
+    COMPLETION_GUARD_MODES as readonly string[]
+  ).includes(rawMode)
+    ? (rawMode as CompletionGuardModeChoice)
+    : 'prefill_thinking';
+  host.mountEditorReplacement(
+    new CompletionGuardSettingsComponent({
+      initial: {
+        enabled: stored?.enabled === true,
+        mode,
+        injectHostVerifyResult: stored?.injectHostVerifyResult ?? true,
+        proactiveCheckpoints: stored?.proactiveCheckpoints ?? true,
+        rehydrateAfterCompaction: stored?.rehydrateAfterCompaction ?? true,
+      },
+      onSave: (settings) => {
+        void saveCompletionGuardSettings(host, settings);
+      },
+      onCancel: () => {
+        host.restoreEditor();
+      },
+    }),
+  );
+}
+
+export async function saveCompletionGuardSettings(
+  host: SlashCommandHost,
+  settings: CompletionGuardSettings,
+): Promise<void> {
+  try {
+    const config = await host.harness.getConfig({ reload: true });
+    await host.harness.setConfig({
+      completionGuard: {
+        ...config.completionGuard,
+        enabled: settings.enabled,
+        mode: settings.mode,
+        injectHostVerifyResult: settings.injectHostVerifyResult,
+        proactiveCheckpoints: settings.proactiveCheckpoints,
+        rehydrateAfterCompaction: settings.rehydrateAfterCompaction,
+      },
+    });
+    host.restoreEditor();
+    host.showStatus(t('tui.dialogs.completionGuardSettings.saved'), 'success');
+  } catch (error) {
+    host.showError(formatErrorMessage(error));
+  }
+}
+
 export async function showPromptOptimizerSettingsPanel(host: SlashCommandHost): Promise<void> {
   const config = await host.harness.getConfig({ reload: true });
   const stored = config.promptOptimizer;

@@ -165,13 +165,30 @@ export function hookExecutionError(hook: HookDef, result: HookResult): string | 
   return undefined;
 }
 
+const MAX_MATCHER_REGEX_CACHE = 256;
+const matcherRegexCache = new Map<string, RegExp | null>();
+
+function getMatcherRegex(pattern: string): RegExp | null {
+  const cached = matcherRegexCache.get(pattern);
+  if (cached !== undefined) return cached;
+  let compiled: RegExp | null;
+  try {
+    compiled = new RegExp(pattern);
+  } catch {
+    compiled = null;
+  }
+  if (matcherRegexCache.size >= MAX_MATCHER_REGEX_CACHE) {
+    const oldest = matcherRegexCache.keys().next();
+    if (!oldest.done) matcherRegexCache.delete(oldest.value);
+  }
+  matcherRegexCache.set(pattern, compiled);
+  return compiled;
+}
+
 function matches(pattern: string, value: string): boolean {
   if (pattern.length === 0) return true;
-  try {
-    return new RegExp(pattern).test(value);
-  } catch {
-    return false;
-  }
+  const regex = getMatcherRegex(pattern);
+  return regex !== null && regex.test(value);
 }
 
 function matcherValueText(value: HookMatcherValue | undefined): string {

@@ -57,6 +57,7 @@ const index: GitMemoryIndex = buildIndex(
 interface Harness {
   readonly service: GitMemoryService;
   readonly spawns: number;
+  readonly spawnCwds: readonly string[];
   readonly headSpawns: number;
   readonly listCalls: number;
   revision: number;
@@ -125,10 +126,13 @@ function harness(
     readonly memoryStoreFails?: boolean;
     readonly dispatchRejects?: boolean;
     readonly sessionBus?: EventBusService;
+    readonly bootstrapCwd?: string;
+    readonly sessionCwd?: string;
   } = {},
 ): Harness {
   const state = {
     spawns: 0,
+    spawnCwds: [] as string[],
     headSpawns: 0,
     indexAttempts: 0,
     now: 0,
@@ -148,8 +152,13 @@ function harness(
       : { kind: 'unavailable', reason: 'spawn-failed', detail: 'no git' };
   const process = {
     _serviceBrand: undefined as undefined,
-    spawn: async (_command: string, args?: readonly string[]) => {
+    spawn: async (
+      _command: string,
+      args?: readonly string[],
+      spawnOptions?: { readonly cwd?: string },
+    ) => {
       state.spawns += 1;
+      state.spawnCwds.push(spawnOptions?.cwd ?? '');
       const list = args ?? [];
       let out = '';
       let err = '';
@@ -201,7 +210,7 @@ function harness(
     constructor() {
       super(
         process as never,
-        { cwd: '/repo' } as never,
+        { cwd: options.bootstrapCwd ?? '/repo' } as never,
         {
           debug() {},
           warn(message: string, payload?: unknown) {
@@ -249,7 +258,10 @@ function harness(
           },
         } as never,
         { agentId: 'main' } as never,
-        { sessionId: 'session-test' } as never,
+        {
+          sessionId: 'session-test',
+          ...(options.sessionCwd === undefined ? {} : { cwd: options.sessionCwd }),
+        } as never,
         options.sessionBus,
       );
       stubValue.index = options.stub;
@@ -278,6 +290,9 @@ function harness(
     service,
     get spawns() {
       return state.spawns;
+    },
+    get spawnCwds() {
+      return state.spawnCwds;
     },
     get headSpawns() {
       return state.headSpawns;
@@ -521,6 +536,24 @@ describe('git memory unavailable warning', () => {
       expect(h.events[0]?.message).toContain(failure.guidance);
     });
   }
+
+  it('uses the session cwd instead of the backend process cwd', async () => {
+    const h = harness({
+      flagOn: true,
+      bootstrapCwd: 'C:\\Program Files\\Kimi Code\\resources',
+      sessionCwd: '/repo',
+      headResults: [{
+        kind: 'unavailable',
+        reason: 'not-a-repo',
+        detail: 'fatal: not a git repository',
+      }],
+    });
+    await h.probeHead();
+    expect(h.spawnCwds.length).toBeGreaterThan(0);
+    expect(new Set(h.spawnCwds)).toEqual(new Set(['/repo']));
+    expect(h.events[0]?.message).toContain('/repo');
+    expect(h.events[0]?.message).not.toContain('Program Files');
+  });
 
   it('dispatches only once across the repo, file and signal channels', async () => {
     const failure = {

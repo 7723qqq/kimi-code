@@ -1990,6 +1990,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 .chat .chat-empty { align-self: stretch; }
 
 .chat-row {
+  width: 100%;
   padding-top: var(--chat-turn-gap);
 }
 .chat-row[data-row-kind='assistant'] {
@@ -2339,6 +2340,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 }
 .a-msg {
   align-self: flex-start;
+  min-width: 0;
   max-width: 94%;
   width: 94%;
 }

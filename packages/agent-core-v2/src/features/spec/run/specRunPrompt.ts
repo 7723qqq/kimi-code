@@ -15,6 +15,9 @@ export function buildSpecRunPrompt(input: {
     '',
     'Work through tasks.md in order and record progress in progress.md. Run the acceptance checks yourself before submitting.',
     'Do not stop to report progress; the runtime continues you automatically. Do not weaken tests, delete assertions or mark completion yourself.',
+    'A large scope is a reason to split work into the next verifiable task batch, never a reason to stop or call the work impossible.',
+    'After a failed review, inspect every failed or unverifiable item and the current repository state before acting. For each item, make a concrete change that addresses it or run a new acceptance check whose result is causally supported by a change; do not resubmit a report that only summarizes progress, repeats the same check without a relevant change, or changes unrelated files.',
+    'Only after those task-specific changes and checks are complete may you call SpecSubmitForReview again. If the same finding remains, isolate that task, reproduce the failure, fix it, and verify it before resubmitting.',
     'When you believe every requirement and task is verifiably met, call SpecSubmitForReview with a detailed acceptance report. The report must cover every task id and include the command or steps, the actual result and the evidence.',
   ];
   if (input.batch !== undefined && input.batch.length > 0) {

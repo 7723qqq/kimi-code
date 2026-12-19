@@ -29,6 +29,12 @@ beforeAll(() => {
 });
 
 describe('summarizeActivity', () => {
+  it('aggregates per kind in first-appearance order', () => {
+    const s = summarizeActivity(t, [tool('read'), tool('bash'), tool('read'), tool('grep'), tool('bash')]);
+    expect(render(s.clauses)).toBe('读取了 2 个文件 · 运行了 2 条命令 · 搜索了 1 个模式');
+    expect(s.hasError).toBe(false);
+  });
+
   it('counts browser operations as their own kind', () => {
     const s = summarizeActivity(t, [tool('mcp__desktop_browser__run'), tool('read'), tool('mcp__desktop_browser__run', { status: 'error' })]);
     expect(render(s.clauses)).toBe('执行了 2 次浏览器操作（1 失败） · 读取了 1 个文件');

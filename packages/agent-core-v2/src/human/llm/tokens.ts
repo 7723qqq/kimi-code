@@ -7,7 +7,13 @@ export interface EstimableMessage {
   readonly toolCalls?: readonly ToolCall[];
 }
 
-const messageTokenEstimateCache = new WeakMap<EstimableMessage, number>();
+interface CachedMessageTokenEstimate {
+  readonly baseTokens: number;
+  readonly hasImages: boolean;
+}
+
+const messageTokenEstimateCache = new WeakMap<EstimableMessage, CachedMessageTokenEstimate>();
+const MAX_TOOL_TEXT_TOKEN_CACHE = 4096;
 
 export const MEDIA_TOKEN_ESTIMATE = 2000;
 
@@ -83,6 +89,10 @@ function estimateToolTextTokens(text: string): number {
   const cached = toolTextTokenCache.get(text);
   if (cached !== undefined) return cached;
   const estimate = estimateTokens(text);
+  if (toolTextTokenCache.size >= MAX_TOOL_TEXT_TOKEN_CACHE) {
+    const oldest = toolTextTokenCache.keys().next();
+    if (!oldest.done) toolTextTokenCache.delete(oldest.value);
+  }
   toolTextTokenCache.set(text, estimate);
   return estimate;
 }
@@ -109,23 +119,36 @@ export function estimateTokensForMessage(
   message: EstimableMessage,
   pricing?: ImageTokenPricing,
 ): number {
-  if (pricing === undefined) {
-    const cached = messageTokenEstimateCache.get(message);
-    if (cached !== undefined) {
-      return cached;
+  let cached = messageTokenEstimateCache.get(message);
+  if (cached === undefined) {
+    let baseTokens = estimateTokens(message.role);
+    let hasImages = false;
+    for (const part of message.content) {
+      if (part.type === 'image_url') {
+        hasImages = true;
+      } else {
+        baseTokens += estimateTokensForContentPart(part);
+      }
     }
+    if (message.toolCalls !== undefined) {
+      for (const call of message.toolCalls) {
+        baseTokens += estimateTokens(call.name);
+        baseTokens += estimateTokens(JSON.stringify(call.arguments));
+      }
+    }
+    cached = { baseTokens, hasImages };
+    messageTokenEstimateCache.set(message, cached);
   }
 
-  let total = estimateTokens(message.role);
-  total += estimateTokensForContentParts(message.content, pricing);
-  if (message.toolCalls !== undefined) {
-    for (const call of message.toolCalls) {
-      total += estimateTokens(call.name);
-      total += estimateTokens(JSON.stringify(call.arguments));
+  if (!cached.hasImages) return cached.baseTokens;
+  let total = cached.baseTokens;
+  for (const part of message.content) {
+    if (part.type === 'image_url') {
+      total +=
+        pricing === undefined
+          ? MEDIA_TOKEN_ESTIMATE
+          : imageTokensFor(pricing, part.imageUrl.dimensions);
     }
-  }
-  if (pricing === undefined) {
-    messageTokenEstimateCache.set(message, total);
   }
   return total;
 }

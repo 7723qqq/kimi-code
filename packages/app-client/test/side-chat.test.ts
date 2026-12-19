@@ -197,7 +197,7 @@ beforeEach(() => {
 });
 
 describe('useSideChat — sendSideChatPromptOn', () => {
-  it('carries model, thinking, permission and plan/swarm modes on the prompt', async () => {
+  it('keeps main-agent-only plan overrides out of side-chat prompts', async () => {
     permissionsStore().pickInSession('sess_1', 'auto');
     const { sideChat, pushOperationFailure } = createSideChat();
 
@@ -211,10 +211,10 @@ describe('useSideChat — sendSideChatPromptOn', () => {
         model: 'kimi-code',
         thinking: 'high',
         permissionMode: 'auto',
-        planMode: true,
         swarmMode: false,
       }),
     );
+    expect(apiMock.submitPrompt.mock.calls[0]?.[1]).not.toHaveProperty('planMode');
     expect(pushOperationFailure).not.toHaveBeenCalled();
   });
 

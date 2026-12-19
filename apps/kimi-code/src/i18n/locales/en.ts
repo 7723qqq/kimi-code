@@ -229,6 +229,12 @@ export default {
     mcpToolNameCollisionAction: 'Rename the conflicting tool or disable one of the servers.',
     mcpOauthFailed: 'MCP OAuth failed',
     mcpOauthFailedAction: 'Re-authenticate with the MCP server.',
+    mcpServerConflict: 'MCP server already exists',
+    mcpServerConflictAction: 'Use a different server name or update the existing MCP configuration.',
+    mcpServerReadOnly: 'MCP server is read-only',
+    mcpServerReadOnlyAction: 'Plugin-provided or organization-managed MCP servers cannot be edited.',
+    mcpProjectUntrusted: 'Project is not trusted',
+    mcpProjectUntrustedAction: 'Trust this project before editing its MCP servers.',
     // message.*
     messageNotFound: 'Message not found',
     messageNotFoundAction: 'Check the message id.',
@@ -520,6 +526,7 @@ export default {
       doctor: 'Validate Kimi Code configuration files.',
       doctorConfig: 'Validate config.toml.',
       doctorTui: 'Validate tui.toml.',
+      doctorGuard: 'Inspect completion_guard configuration, state, and audit dataset metrics.',
       shells: 'Manage bundled Windows shell payloads (bash, pwsh).',
       shellsStatus: 'Show shell payload status and which shell the agent uses.',
       shellsProvision: 'Download, verify and install the pinned shell payloads.',
@@ -622,6 +629,8 @@ export default {
       visSessionId: 'Open directly to this session.',
       doctorConfigPath: 'Validate this file as config.toml instead of the default path.',
       doctorTuiPath: 'Validate this file as tui.toml instead of the default path.',
+      doctorGuardJson: 'Print completion_guard diagnostics as JSON.',
+      doctorGuardExport: 'Export SFT/DPO preference pairs from audit.jsonl to this JSONL file.',
       serverRunOptionPort: 'Bind port (default {{port}}).',
       serverRunOptionHost:
         'Bind host. Omit for {{host}} (local); pass --host for {{lanHost}} (all interfaces), or --host <host> for a specific address. The bearer token is printed at startup.',
@@ -1806,6 +1815,8 @@ export default {
         githubTokenDesc: 'Set the GitHub personal access token for built-in GitHub tools.',
         advisor: 'Advisor model',
         advisorDesc: 'Configure or toggle the second-opinion reviewer model (/advisor).',
+        completionGuard: 'Completion guard',
+        completionGuardDesc: 'Prevent premature stops, inject host verification, and track unverified edits.',
         promptOptimizer: 'Prompt optimizer',
         promptOptimizerDesc: 'Thinking effort and time budget for the Ctrl+P rewrite.',
       },
@@ -1817,6 +1828,18 @@ export default {
         timeoutDefault: 'default 180',
         timeoutOutOfRange: 'Seconds must be between {{min}} and {{max}}.',
         saved: 'Prompt optimizer settings saved.',
+      },
+      completionGuardSettings: {
+        title: 'Completion guard',
+        hint: '↑↓ field · ←→/Space toggle · Enter save · Esc cancel',
+        enabled: 'Enable completion guard',
+        mode: 'Intervention mode',
+        hostVerify: 'Inject host verification result',
+        proactive: 'Proactive inline checkpoints',
+        rehydrate: 'Rehydrate ledger after compaction',
+        on: 'On',
+        off: 'Off',
+        saved: 'Completion guard settings saved.',
       },
       tuiModeSelector: {
         title: 'TUI mode',
@@ -2021,6 +2044,16 @@ export default {
             title: 'Git worktrees',
             description:
               'Start sessions in new git worktrees with kimi -w, and list, enter and remove them from the /worktree panel.',
+          },
+          goal_subagent_verifier: {
+            title: 'Goal subagent verifier',
+            description:
+              'Verify goal completion criteria using an isolated read-only subagent in the workspace instead of transcript-only evaluation.',
+          },
+          openai_responses_beta: {
+            title: 'OpenAI Responses API (Beta)',
+            description:
+              'Enable experimental OpenAI Responses background requests and polling without changing the stable Responses path.',
           },
         },
       },

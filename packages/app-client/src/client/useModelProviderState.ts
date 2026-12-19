@@ -242,14 +242,41 @@ export function useModelProviderState(
     return persisted;
   }
 
+  function declaredThinkingForSwitch(
+    model: AppModel | undefined,
+    level: ThinkingLevel | undefined,
+  ): ThinkingLevel | undefined {
+    if (model === undefined || level === undefined) return level;
+    if (levelDeclaredBy(model, level)) return level;
+    const fallback = defaultThinkingLevelFor(model);
+    return levelDeclaredBy(model, fallback) ? fallback : 'off';
+  }
+
+  function targetModelForSwitch(
+    modelId: string,
+    sessionId: string | null | undefined,
+  ): AppModel | undefined {
+    const target = modelById(modelId);
+    if (target !== undefined) return target;
+    pushOperationFailure('modelSwitch', new Error(`model "${modelId}" is not in the model list`), {
+      ...(sessionId ? { sessionId } : {}),
+      message: t('model.switchModelUnavailable', { model: modelId }),
+    });
+    return undefined;
+  }
+
   async function setModel(modelId: string): Promise<boolean> {
     const sid = rawState.activeSessionId;
-    const targetModel = modelById(modelId);
-    const targetModelId = canonicalModelId(modelId) ?? modelId;
+    const targetModel = targetModelForSwitch(modelId, sid);
+    if (targetModel === undefined) return false;
+    const targetModelId = targetModel.id;
     const previousModelId = currentModelId();
     const prevThinking = rawState.thinking;
     const isSwitch = previousModelId !== targetModelId;
-    const nextThinking = thinkingLevelForModelSwitch(targetModel, prevThinking, isSwitch);
+    const nextThinking = declaredThinkingForSwitch(
+      targetModel,
+      thinkingLevelForModelSwitch(targetModel, prevThinking, isSwitch),
+    );
     if (!sid) {
       store.setDraftModel(modelId);
       rawState.thinking = nextThinking;
@@ -266,12 +293,16 @@ export function useModelProviderState(
   async function setSessionModel(sessionId: string, modelId: string, thinking?: ThinkingLevel): Promise<boolean> {
     const sessionEntry = rawState.sessions.find((s) => s.id === sessionId);
     if (sessionEntry === undefined) return false;
-    const targetModel = modelById(modelId);
-    const targetModelId = canonicalModelId(modelId) ?? modelId;
+    const targetModel = targetModelForSwitch(modelId, sessionId);
+    if (targetModel === undefined) return false;
+    const targetModelId = targetModel.id;
     const previousModelId = canonicalModelId(sessionEntry.model || store.activeDefaultModel);
     const prevThinking = rawState.thinkingBySession[sessionId];
     const isSwitch = previousModelId !== targetModelId;
-    const nextThinking = thinking ?? thinkingLevelForModelSwitch(targetModel, prevThinking, isSwitch);
+    const nextThinking = declaredThinkingForSwitch(
+      targetModel,
+      thinking ?? thinkingLevelForModelSwitch(targetModel, prevThinking, isSwitch),
+    );
     const switched = await writeSessionModel(
       sessionId,
       modelId,
@@ -440,21 +471,23 @@ export function useModelProviderState(
     }
   }
 
-  async function refreshProvider(id: string): Promise<void> {
+  async function refreshProvider(id: string): Promise<ProviderRefreshResult | null> {
     try {
       const result = await api.refreshProvider(id);
       notifyProviderRefreshFailures('refreshProvider', result, [id]);
       await Promise.all([loadProviders(), loadModels(), loadConfig()]);
       await checkAuth();
+      return result;
     } catch (err) {
       pushOperationFailure('refreshProvider', err);
+      return null;
     }
   }
 
-  async function refreshAllProviders(): Promise<void> {
+  async function refreshAllProviders(): Promise<ProviderRefreshResult | null> {
     const hostId = store.activeHostId;
     if (hostId !== undefined) {
-      if (hostsStore().hostFor(hostId)?.status !== 'ready') return;
+      if (hostsStore().hostFor(hostId)?.status !== 'ready') return null;
       try {
         const result = await getDeviceApi(hostId).refreshAllProviders();
         notifyProviderRefreshFailures(
@@ -468,10 +501,11 @@ export function useModelProviderState(
           hostId,
         );
         await Promise.all([modelsStore().loadHostCatalog(hostId), hostsStore().loadAccount(hostId)]);
+        return result;
       } catch (err) {
         pushOperationFailure('refreshAllProviders', err);
+        return null;
       }
-      return;
     }
     try {
       const result = await api.refreshAllProviders();
@@ -482,8 +516,10 @@ export function useModelProviderState(
       ]);
       await Promise.all([loadProviders(), loadModels(), loadConfig()]);
       await checkAuth();
+      return result;
     } catch (err) {
       pushOperationFailure('refreshAllProviders', err);
+      return null;
     }
   }
 

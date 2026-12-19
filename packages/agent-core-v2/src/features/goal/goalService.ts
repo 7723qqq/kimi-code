@@ -3,9 +3,9 @@ import { randomUUID } from 'node:crypto';
 import { assign, fromCallback, sendTo, setup, type Snapshot } from 'xstate';
 
 import { createDecorator, IInstantiationService } from '#/_base/di/instantiation';
+import { MutableDisposable, type IDisposable } from '#/_base/di/lifecycle';
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { ILogService } from '#/_base/log/log';
-import { MutableDisposable, type IDisposable } from '#/_base/di/lifecycle';
 import { abortError } from '#/_base/utils/abort';
 import { isPlainRecord } from '#/_base/utils/canonical-args';
 import {
@@ -22,8 +22,13 @@ import {
   type GoalJudgePhaseUpdate,
   type JudgeVerdict,
 } from '#/agent/goal/judge/goalJudgeService';
-import { GoalPauseReason } from '#/features/interaction/engineMessages';
 import { LOOP_CONTROL_SECTION, type LoopControl } from '#/agent/loop/configSection';
+import {
+  lastUserMessage,
+  onCoreTurnLifecycle,
+  turnOutcomeResult,
+  type CoreTurnEndResult,
+} from '#/agent/loop/coreLoopEvent';
 import { LoopErrors } from '#/agent/loop/errors';
 import {
   IAgentLoopService,
@@ -31,12 +36,6 @@ import {
   type BeforeStepContext,
 } from '#/agent/loop/loop';
 import { loopUserEntry } from '#/agent/loop/userEntry';
-import {
-  lastUserMessage,
-  onCoreTurnLifecycle,
-  turnOutcomeResult,
-  type CoreTurnEndResult,
-} from '#/agent/loop/coreLoopEvent';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import type { PermissionMode } from '#/agent/permissionPolicy/types';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -47,7 +46,6 @@ import type { BeforeToolExecuteEvent } from '#/agent/toolExecutor/toolHooks';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { WAIT_FOR_FLAG_ID } from '#/agent/tools/task/task-wait/flag';
-import { type UsageRecordedContext } from '#/features/usage/agent/usage';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
 import { registerEvent2Class } from '#/app/event/event2';
@@ -57,21 +55,23 @@ import type { GoalBudgetProperties } from '#/app/telemetry/events';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { ErrorCodes, Error2, toKimiErrorPayload, type KimiErrorPayload } from '#/errors';
 import { GoalInjection } from '#/features/goal/injection/goalInjection';
+import { GoalPauseReason } from '#/features/interaction/engineMessages';
 import { notifyUserAvailable } from '#/features/notify/notifyUserAvailability';
 import { NOTIFY_USER_TOOL_NAME } from '#/features/notify/tools/notify-user/notify-user';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { specRunKey } from '#/features/spec/run/specRunOps';
+import { type UsageRecordedContext } from '#/features/usage/agent/usage';
+import { chargeableTokens } from '#/features/usage/agent/usage';
+import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
 import {
   IAgentLifecycleService,
   MAIN_AGENT_ID,
   type AgentScopeCreatedEvent,
 } from '#/session/agentLifecycle/agentLifecycle';
-import { subagentParentAgentId } from '#/session/agentLifecycle/subagentMetadata';
 import { Forked } from '#/session/agentLifecycle/forked';
-import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
+import { subagentParentAgentId } from '#/session/agentLifecycle/subagentMetadata';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import type { ExecutableToolResult } from '#/tool/toolContract';
-import { chargeableTokens } from '#/features/usage/agent/usage';
 
 import type { GoalReasonInput, ResumeGoalInput } from './goal';
 import { IGoalDeadlineScheduler } from './goalDeadlineScheduler';
@@ -199,13 +199,16 @@ function normalizeJudgeReasonKey(reason: string): string {
   return reason.trim().toLowerCase().replace(/\s+/g, ' ').slice(0, 160);
 }
 
-function buildStagnationDirective(diagnostics: ContinuationDiagnostics | undefined): string | undefined {
+function buildStagnationDirective(
+  diagnostics: ContinuationDiagnostics | undefined,
+): string | undefined {
   if (diagnostics === undefined) return undefined;
   if (diagnostics.consecutiveJudgeRejections >= STAGNATION_JUDGE_REJECTION_THRESHOLD) {
     return (
       `Repeated check failure (${String(diagnostics.consecutiveJudgeRejections)} consecutive turns for the same reason): ` +
       'stop repeating the previous approach. Re-inspect the actual files and command outputs from scratch, ' +
-      'try a materially different fix or verification strategy, or call UpdateGoal with `blocked` if a genuine external impasse prevents meeting the condition.'
+      'make a concrete change that addresses the reason and run a relevant verification command before the next completion attempt. ' +
+      'Try a materially different fix or verification strategy, or call UpdateGoal with `blocked` only if new evidence shows a genuine external impasse prevents meeting the condition.'
     );
   }
   if (diagnostics.consecutiveStepCaps >= STAGNATION_STEP_CAP_THRESHOLD) {
@@ -907,11 +910,7 @@ async function evaluateGoalCondition(
   }
 }
 
-function warnJudgeUnavailable(
-  context: GoalOperationContext,
-  goalId: string,
-  error: unknown,
-): void {
+function warnJudgeUnavailable(context: GoalOperationContext, goalId: string, error: unknown): void {
   try {
     context.runtime.get(ILogService).warn('goal.judge.unavailable', {
       goalId,
@@ -1000,8 +999,7 @@ function isNotifyUserAvailable(context: GoalOperationContext): boolean {
         context.runtime.get(IFlagService),
         context.runtime.get(IBootstrapService),
       ) &&
-      context.runtime.get(IAgentToolRegistryService).resolve(NOTIFY_USER_TOOL_NAME) !==
-        undefined &&
+      context.runtime.get(IAgentToolRegistryService).resolve(NOTIFY_USER_TOOL_NAME) !== undefined &&
       context.runtime.get(IAgentToolPolicyService).isToolActive(NOTIFY_USER_TOOL_NAME)
     );
   } catch {
@@ -1067,13 +1065,16 @@ function launchContinuationTurn(
     origin: GOAL_CONTINUATION_ORIGIN,
   };
   const loop = context.runtime.get(IAgentLoopService);
-  const { id } = loop.submit(loopUserEntry({
-    message: { role: 'user', content: message.content },
-    meta: { origin: message.origin },
-  }));
+  const { id } = loop.submit(
+    loopUserEntry({
+      message: { role: 'user', content: message.content },
+      meta: { origin: message.origin },
+    }),
+  );
   const pending: PendingContinuation = { promptId: id, goalId };
   context.effects.pendingContinuation = pending;
-  void loop.waitPrompt(id, 'launched')
+  void loop
+    .waitPrompt(id, 'launched')
     .then((launchedTurn) => {
       pending.turnId = launchedTurn?.id;
     })
@@ -1120,10 +1121,12 @@ function cancelPendingContinuation(
   context.effects.pendingContinuation = undefined;
   if (pending === undefined) return;
   const cancellation = reason ?? abortError('Goal continuation cancelled');
-  context.runtime.get(IAgentLoopService).cancel(
-    pending.turnId !== undefined ? { turnId: pending.turnId } : { promptId: pending.promptId },
-    cancellation,
-  );
+  context.runtime
+    .get(IAgentLoopService)
+    .cancel(
+      pending.turnId !== undefined ? { turnId: pending.turnId } : { promptId: pending.promptId },
+      cancellation,
+    );
 }
 
 function normalizeAfterReplay(context: GoalOperationContext): void {
@@ -1671,12 +1674,17 @@ const goalEffects = fromCallback(
               handlers.turnStarted(turnId, started.origin);
             },
             onEnded: (event, envelope) => {
-              handlers.turnEnded(event.turnId, turnOutcomeResult(event.outcome, envelope.committed));
+              handlers.turnEnded(
+                event.turnId,
+                turnOutcomeResult(event.outcome, envelope.committed),
+              );
             },
           },
           {
             fallbackMessage: () =>
-              typeof loop.rawHistory === 'function' ? lastUserMessage(loop.rawHistory()) : undefined,
+              typeof loop.rawHistory === 'function'
+                ? lastUserMessage(loop.rawHistory())
+                : undefined,
           },
         ),
       );

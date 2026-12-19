@@ -497,6 +497,26 @@ describe('buildSlashItems — plugin commands and TUI parity commands', () => {
       acceptsInput: true,
       argHint: 'commands.advisor.argHint',
     });
+    expect(items.find((i) => i.name === '/model')).toMatchObject({
+      acceptsInput: true,
+      argHint: 'commands.model.argHint',
+    });
+    expect(items.find((i) => i.name === '/secondary-model')).toMatchObject({
+      acceptsInput: true,
+      argHint: 'commands.secondaryModel.argHint',
+    });
+    expect(items.find((i) => i.name === '/provider')).toMatchObject({
+      acceptsInput: true,
+      argHint: 'commands.provider.argHint',
+    });
+    expect(analyzeLeadingSlashCommand('/model acme/a', items)?.item.name).toBe('/model');
+    expect(analyzeLeadingSlashCommand('/secondary-model acme/a', items)?.item.name).toBe('/secondary-model');
+    expect(analyzeLeadingSlashCommand('/provider refresh acme', items)?.item.name).toBe('/provider');
+    expect(items.find((i) => i.name === '/undo')).toMatchObject({
+      acceptsInput: true,
+      argHint: 'commands.undo.argHint',
+    });
+    expect(analyzeLeadingSlashCommand('/undo 2', items)?.item.name).toBe('/undo');
     expect(SKILL_COMMAND_PREFIX).toBe('skill:');
     expect(SLASH_COMMAND_ALIASES['/resume']).toBe('/sessions');
     expect(normalizeSlashAlias('/resume')).toBe('/sessions');

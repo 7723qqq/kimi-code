@@ -131,6 +131,10 @@ describe('modelThinking', () => {
       expect(defaultThinkingLevelFor(model({ capabilities: ['thinking'], supportEfforts: ['low', 'high'] }))).toBe('high');
     });
 
+    it('ignores a default effort the model does not declare', () => {
+      expect(defaultThinkingLevelFor(model({ capabilities: ['thinking'], supportEfforts: ['low', 'high'], defaultEffort: 'max' }))).toBe('high');
+    });
+
     it('returns on for boolean thinking models', () => {
       expect(defaultThinkingLevelFor(model({ capabilities: ['thinking'] }))).toBe('on');
     });
@@ -558,6 +562,43 @@ describe('useModelProviderState thinking on model selection', () => {
     await provider.setSessionModel('session-1', effortAppModel.id);
 
     expect(provider.recentModelIds.value).toEqual([effortAppModel.id, booleanAppModel.id]);
+  });
+
+  it('rejects switching to a model that is not in the current model list', async () => {
+    const state = createState({
+      activeSession: { id: 'session-1', model: booleanAppModel.id },
+      defaultModel: booleanAppModel.id,
+    });
+    const pushOperationFailure = vi.fn();
+    const provider = createModelProvider(state, { pushOperationFailure });
+
+    await expect(provider.setModel('provider/missing')).resolves.toBe(false);
+
+    expect(persistSessionProfileMock).not.toHaveBeenCalled();
+    expect(pushOperationFailure).toHaveBeenCalledWith(
+      'modelSwitch',
+      expect.any(Error),
+      expect.objectContaining({
+        sessionId: 'session-1',
+        message: 'model.switchModelUnavailable',
+      }),
+    );
+  });
+
+  it('uses a declared fallback effort when the target model default effort is invalid', async () => {
+    const invalidDefaultModel: AppModel = {
+      ...effortAppModel,
+      id: 'provider/invalid-default',
+      model: 'invalid-default',
+      defaultEffort: 'ultra',
+    };
+    const state = createState({ defaultModel: booleanAppModel.id });
+    const provider = createModelProvider(state);
+    modelsStore().setModels([effortAppModel, booleanAppModel, maxOnlyAppModel, invalidDefaultModel]);
+
+    await provider.setModel(invalidDefaultModel.id);
+
+    expect(state.thinking).toBe('high');
   });
 
   it('preserves the draft thinking level when normalizing a bare model name to its catalog id', async () => {

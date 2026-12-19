@@ -575,7 +575,7 @@ export class WireService extends Service implements IWireService, IAgentJournal 
           needsRewrite = true;
           migrations = [migrateV1_4ToV1_5];
           const envelope = createWireMetadataRecord();
-          push(envelope, fromPersistentWireRecord(envelope), rawLine);
+          push(envelope, envelope, rawLine);
         } else if (!isWireMetadataRecord(sourceRecord)) {
           throw new StorageError(
             StorageErrors.codes.STORAGE_CORRUPTED,
@@ -624,7 +624,7 @@ export class WireService extends Service implements IWireService, IAgentJournal 
         needsRewrite && normalized.type === 'metadata'
           ? { ...normalized, min_protocol_version: WIRE_MIN_READER_VERSION }
           : normalized;
-      push(outputRecord, fromPersistentWireRecord(outputRecord), rawLine);
+      push(outputRecord, outputRecord, rawLine);
       if (outputRecord.type !== 'metadata') {
         recordIndex++;
       }
@@ -633,12 +633,12 @@ export class WireService extends Service implements IWireService, IAgentJournal 
     if (!hasRecords) {
       needsRewrite = true;
       const envelope = createWireMetadataRecord();
-      push(envelope, fromPersistentWireRecord(envelope), 1);
+      push(envelope, envelope, 1);
     }
     if (needsRewrite && !newerWireVersion && scanned[0]?.persistent.type === 'metadata') {
       const first = scanned[0];
       const stamped = { ...first.persistent, min_protocol_version: WIRE_MIN_READER_VERSION };
-      scanned[0] = { persistent: stamped, runtime: fromPersistentWireRecord(stamped), rawLine: first.rawLine };
+      scanned[0] = { persistent: stamped, runtime: stamped, rawLine: first.rawLine };
     }
 
     const compacted = needsRewrite || truncation !== undefined;

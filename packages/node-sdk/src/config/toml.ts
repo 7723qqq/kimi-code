@@ -60,6 +60,7 @@ import {
   type OAuthRef,
   type PromptOptimizerConfig,
   type AdvisorConfig,
+  type CompletionGuardConfig,
   type ProviderConfig,
   type SecondaryModelConfig,
   type ServicesConfig,
@@ -383,6 +384,8 @@ export function transformTomlData(data: Record<string, unknown>): Record<string,
       result[targetKey] = transformPlainObject(value);
     } else if (targetKey === 'advisor' && isRecord(value)) {
       result[targetKey] = transformPlainObject(value);
+    } else if (targetKey === 'completionGuard' && isRecord(value)) {
+      result[targetKey] = completionGuardFromToml(value);
     } else if (targetKey === 'mcp' && isRecord(value)) {
       result[targetKey] = transformPlainObject(value);
     } else if (targetKey === 'hooks' && Array.isArray(value)) {
@@ -529,6 +532,7 @@ export function configToTomlData(config: KimiConfig): Record<string, unknown> {
   setSection(out, 'secondary_model', config.secondaryModel, secondaryModelToToml);
   setSection(out, 'prompt_optimizer', config.promptOptimizer, promptOptimizerToToml);
   setSection(out, 'advisor', config.advisor, advisorToToml);
+  setSection(out, 'completion_guard', config.completionGuard, completionGuardToToml);
   setSection(out, 'mcp', config.mcp, mcpToToml);
   setSection(out, 'image', config.image, imageToToml);
   setSection(out, 'model_catalog', config.modelCatalog, modelCatalogToToml);
@@ -739,6 +743,52 @@ function advisorToToml(advisor: AdvisorConfig, rawAdvisor: unknown): Record<stri
   const out = cloneRecord(rawAdvisor);
   for (const [key, value] of Object.entries(advisor)) {
     setDefined(out, camelToSnake(key), value);
+  }
+  return out;
+}
+
+function completionGuardFromToml(raw: Record<string, unknown>): Record<string, unknown> {
+  const out = transformPlainObject(raw);
+  if (isRecord(out['checks'])) {
+    out['checks'] = transformPlainObject(out['checks']);
+  }
+  if (isRecord(out['providers'])) {
+    const providers: Record<string, unknown> = {};
+    for (const [name, policy] of Object.entries(out['providers'])) {
+      providers[name] = isRecord(policy) ? transformPlainObject(policy) : policy;
+    }
+    out['providers'] = providers;
+  }
+  return out;
+}
+
+function completionGuardToToml(
+  guard: CompletionGuardConfig,
+  rawGuard: unknown,
+): Record<string, unknown> {
+  const out = cloneRecord(rawGuard);
+  for (const [key, value] of Object.entries(guard)) {
+    if (key === 'checks' && isRecord(value)) {
+      const checksOut = cloneRecord(out['checks']);
+      for (const [ck, cv] of Object.entries(value)) {
+        setDefined(checksOut, camelToSnake(ck), cv);
+      }
+      out['checks'] = checksOut;
+    } else if (key === 'providers' && isRecord(value)) {
+      const providersOut = cloneRecord(out['providers']);
+      for (const [providerName, policy] of Object.entries(value)) {
+        if (isRecord(policy)) {
+          const policyOut = cloneRecord(providersOut[providerName]);
+          for (const [pk, pv] of Object.entries(policy)) {
+            setDefined(policyOut, camelToSnake(pk), pv);
+          }
+          providersOut[providerName] = policyOut;
+        }
+      }
+      out['providers'] = providersOut;
+    } else {
+      setDefined(out, camelToSnake(key), value);
+    }
   }
   return out;
 }

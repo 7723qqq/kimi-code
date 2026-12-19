@@ -547,7 +547,10 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     }
   }
 
+  private closed = false;
+
   async close(): Promise<void> {
+    this.closed = true;
     for (const wiring of this.sessionWirings.values()) {
       wiring.dispose();
     }
@@ -599,9 +602,17 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
         client.track(record.event, record.properties);
       },
     });
-    void this.configReady.then(() => {
-      telemetry.setEnabled(this.engineAccessor.get(IConfigService).get('telemetry') !== false);
-    });
+    void this.configReady.then(
+      () => {
+        if (this.closed) return;
+        telemetry.setEnabled(this.engineAccessor.get(IConfigService).get('telemetry') !== false);
+      },
+      (error: unknown) => {
+        log.warn('engine telemetry config readiness failed', {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      },
+    );
   }
 
   private engineSessionStartedSuppressed = false;
@@ -1410,20 +1421,27 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       } catch {
         // No agents directory at all → the main agent is the whole roster.
       }
-      for (const agentId of subagentIds) {
-        try {
-          // `create` is create-or-get and cold-restores the persisted wire.
-          await handle.accessor.get(IAgentLifecycleService).create({ agentId });
-          agents[agentId] = await this.resumedAgentState(
-            handle,
-            handle.accessor.get(IAgentLifecycleService).handleOf(agentId)!,
-            'sub',
-            replay.replayTurnLimit,
-          );
-        } catch {
-          // Best-effort, same as v1: a subagent whose restore fails is left
-          // out of the map (v1 logs a warning and continues with the rest).
-        }
+      const restored = await Promise.all(
+        subagentIds.map(async (agentId) => {
+          try {
+            // `create` is create-or-get and cold-restores the persisted wire.
+            await handle.accessor.get(IAgentLifecycleService).create({ agentId });
+            const state = await this.resumedAgentState(
+              handle,
+              handle.accessor.get(IAgentLifecycleService).handleOf(agentId)!,
+              'sub',
+              replay.replayTurnLimit,
+            );
+            return [agentId, state] as const;
+          } catch {
+            // Best-effort, same as v1: a subagent whose restore fails is left
+            // out of the map (v1 logs a warning and continues with the rest).
+            return undefined;
+          }
+        }),
+      );
+      for (const entry of restored) {
+        if (entry !== undefined) agents[entry[0]] = entry[1];
       }
     }
     return {
@@ -1512,14 +1530,15 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    * the freshly minted bucket key for index-only sessions (mirrors how v1's
    * store lists a bucket that never touched the workspace registry).
    */
-  private async projectIdsFor(workDir: string): Promise<readonly string[]> {
-    const workspaces = await this.klient.global.workspaces.list();
+  private async projectIdsFor(
+    workDir: string,
+    workspaces: readonly { readonly id: string; readonly root: string; readonly additionalDirs?: readonly string[] }[],
+    aliasesByWorkspaceId: ReadonlyMap<string, readonly string[]>,
+  ): Promise<readonly string[]> {
     const ids: string[] = [];
     for (const workspace of workspaces) {
       if (normalizeWorkDir(workspace.root) === workDir) {
-        ids.push(
-          ...(await this.engineAccessor.get(IProjectAliases).resolveAliasIds(workspace.id)),
-        );
+        ids.push(...(aliasesByWorkspaceId.get(workspace.id) ?? []));
         continue;
       }
       const members = workspace.additionalDirs ?? [];
@@ -1556,24 +1575,30 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     const includeArchived = input.archivedOnly === true ? true : input.includeArchived;
     const workDir =
       input.workDir === undefined ? undefined : normalizeRequiredWorkDir('listSessions', input.workDir);
-    const projectIds = workDir === undefined ? undefined : await this.projectIdsFor(workDir);
     const workspaces = await this.klient.global.workspaces.list();
     const aliases = this.engineAccessor.get(IProjectAliases);
+    const aliasesByWorkspaceId = new Map<string, readonly string[]>();
     const workspacesById = new Map<string, { readonly root: string }>();
     await Promise.all(
       workspaces.map(async (workspace) => {
+        const aliasIds = await aliases.resolveAliasIds(workspace.id);
+        aliasesByWorkspaceId.set(workspace.id, aliasIds);
         workspacesById.set(workspace.id, workspace);
-        for (const aliasId of await aliases.resolveAliasIds(workspace.id)) {
+        for (const aliasId of aliasIds) {
           workspacesById.set(aliasId, workspace);
         }
       }),
     );
+    const projectIds =
+      workDir === undefined
+        ? undefined
+        : await this.projectIdsFor(workDir, workspaces, aliasesByWorkspaceId);
     const memberIds = new Set<string>();
     if (workDir !== undefined) {
       for (const workspace of workspaces) {
         const dirs = workspace.additionalDirs ?? [];
         if (!dirs.some((dir) => normalizeWorkDir(dir) === workDir)) continue;
-        for (const aliasId of await aliases.resolveAliasIds(workspace.id)) memberIds.add(aliasId);
+        for (const aliasId of aliasesByWorkspaceId.get(workspace.id) ?? []) memberIds.add(aliasId);
       }
     }
     const viewKind = visibilityClientKind(this.engineAccessor.get(IBootstrapService).clientKind);

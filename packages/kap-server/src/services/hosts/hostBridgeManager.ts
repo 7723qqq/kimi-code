@@ -1,6 +1,7 @@
 import {
   HOSTS_SECTION,
   IConfigService,
+  ILogService,
   type HostEntry,
   type HostsSection,
   type Scope,
@@ -83,9 +84,18 @@ export class HostBridgeManager {
   activate(): void {
     if (this.active) return;
     this.active = true;
-    void this.core.accessor.get(IConfigService).ready.then(() => {
-      this.startPending();
-    });
+    void this.core.accessor
+      .get(IConfigService)
+      .ready.then(() => {
+        if (!this.active) return;
+        this.startPending();
+      })
+      .catch((error: unknown) => {
+        if (!this.active) return;
+        this.core.accessor.get(ILogService).warn('host bridge activation config failed', {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
   }
 
   recover(): void {

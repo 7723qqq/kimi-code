@@ -268,6 +268,65 @@ describe('tower status parity wiring', () => {
   });
 });
 
+describe('model and provider command parity wiring', () => {
+  const appSource = readFileSync('src/renderer/App.vue', 'utf8');
+  const slashSource = readFileSync('../../packages/app-core/src/lib/slashCommands.ts', 'utf8');
+
+  function branch(startMarker: string, endMarker: string): string {
+    const start = appSource.indexOf(startMarker);
+    expect(start).toBeGreaterThan(-1);
+    const end = appSource.indexOf(endMarker, start);
+    expect(end).toBeGreaterThan(start);
+    return appSource.slice(start, end);
+  }
+
+  it('accepts model aliases and provider refresh arguments in the slash command catalog', () => {
+    expect(slashSource).toContain("name: '/model'");
+    expect(slashSource).toContain("argHint: 'commands.model.argHint'");
+    expect(slashSource).toContain("name: '/secondary-model'");
+    expect(slashSource).toContain("argHint: 'commands.secondaryModel.argHint'");
+    expect(slashSource).toContain("name: '/provider'");
+    expect(slashSource).toContain("argHint: 'commands.provider.argHint'");
+  });
+
+  it('selects a model by alias or opens the model picker when no alias is given', () => {
+    const body = branch("if (cmd === '/model'", "if (cmd === '/secondary-model'");
+    expect(body).toContain("t('commands.model.unknownModel'");
+    expect(body).toContain('resolveAppModel(arg)');
+    expect(body).toContain('client.selectModel(target.id)');
+    expect(body).toContain('openModelPicker()');
+    expect(appSource).not.toContain("case '/model':");
+  });
+
+  it('writes the secondary model config for an alias and falls back to Settings', () => {
+    const body = branch("if (cmd === '/secondary-model'", "if (cmd === '/provider'");
+    expect(body).toContain("t('commands.secondaryModel.unknownModel'");
+    expect(body).toContain('buildSecondaryModelPatch(current');
+    expect(body).toContain("openSettingsTab('agent')");
+    expect(body).toContain("t('commands.secondaryModel.updated'");
+    expect(appSource).not.toContain("case '/secondary-model':");
+  });
+
+  it('routes /provider refresh to the model refresh APIs and bare /provider to Settings', () => {
+    const body = branch("if (cmd === '/provider'", "if (cmd === '/compact'");
+    expect(body).toContain("t('commands.provider.usage')");
+    expect(body).toContain('openProviderSettings()');
+    expect(body).toContain('client.refreshProvider(providerId)');
+    expect(body).toContain('client.refreshAllProviders()');
+    expect(body).toContain("t('commands.provider.refreshedProvider'");
+    expect(appSource).not.toContain("case '/provider':");
+  });
+
+  it('supports /undo <count> by undoing the matching undo choice', () => {
+    const body = branch("if (cmd.startsWith('/undo '))", "if (cmd === '/compact'");
+    expect(body).toContain("t('commands.undo.invalidCount'");
+    expect(body).toContain("t('commands.undo.tooMany'");
+    expect(body).toContain('undoChoices.value');
+    expect(body).toContain('client.undo(choices[choices.length - count]!.turnId)');
+    expect(slashSource).toContain("argHint: 'commands.undo.argHint'");
+  });
+});
+
 describe('advisor and add-dir parity wiring', () => {
   const appSource = readFileSync('src/renderer/App.vue', 'utf8');
   const slashSource = readFileSync('../../packages/app-core/src/lib/slashCommands.ts', 'utf8');

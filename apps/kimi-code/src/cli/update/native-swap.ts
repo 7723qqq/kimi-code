@@ -31,9 +31,7 @@ import {
 import { getNativeStagedStateFile, getNativeStagingDir } from '#/utils/paths';
 import { createFileIfAbsent } from '#/utils/persistence';
 
-import { isAutoUpdateDisabledByEnv, shouldAutoInstallUpdates } from './auto-install';
 import type { StagedNativeUpdate } from './native-stage';
-import { decideUpdate } from './select';
 
 // The staged-update readers pull zod schema modules; they load only once a
 // staged update actually exists, which is the rare path on startup.
@@ -517,6 +515,7 @@ export async function maybeRelaunchWithStagedNativeUpdate(deps: NativeSwapDeps):
     return false;
   };
 
+  const { decideUpdate } = await import('./select');
   const plan = decideUpdate(deps.currentVersion, {
     channel: staged.channel,
     latest: staged.version,
@@ -541,6 +540,7 @@ export async function maybeRelaunchWithStagedNativeUpdate(deps: NativeSwapDeps):
   // automatic payload past the gate. A manually requested stage always
   // applies. When disabled, restore the claim (never overwriting a newer
   // stage) so a later launch without the opt-out can still apply it.
+  const { isAutoUpdateDisabledByEnv, shouldAutoInstallUpdates } = await import('./auto-install');
   if (
     staged.manual !== true &&
     (isAutoUpdateDisabledByEnv(deps.env) || !(await shouldAutoInstallUpdates()))

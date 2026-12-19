@@ -218,7 +218,7 @@ export class AgentMcpService extends Service implements IAgentMcpService {
           nextRetryAt: entry.nextRetryAt,
         },
       }),
-    );
+    ).catch(onUnexpectedError);
     if (entry.status === 'connected') {
       this.resolveServerFailure(entry, 'recovered');
       this.registerConnectedMcpServer(entry);
@@ -246,7 +246,7 @@ export class AgentMcpService extends Service implements IAgentMcpService {
             reason: 'mcp.disconnected',
             serverName: entry.name,
           }),
-        );
+        ).catch(onUnexpectedError);
       }
     }
   }
@@ -318,7 +318,7 @@ export class AgentMcpService extends Service implements IAgentMcpService {
         reason: 'mcp.connected',
         serverName: entry.name,
       }),
-    );
+    ).catch(onUnexpectedError);
   }
 
   private registerNeedsAuthMcpServer(entry: McpServerEntry): void {
@@ -347,7 +347,7 @@ export class AgentMcpService extends Service implements IAgentMcpService {
         reason: 'mcp.connected',
         serverName: entry.name,
       }),
-    );
+    ).catch(onUnexpectedError);
   }
 
   private registerMcpServer(
@@ -483,7 +483,7 @@ export class AgentMcpService extends Service implements IAgentMcpService {
           enabledNames: enabledNamesSnapshot,
           collisions: collisions.length > 0 ? collisions : undefined,
         }),
-      );
+      ).catch(onUnexpectedError);
     };
     if (!this.discoveryWritesReady) {
       this.pendingDiscoveries.push(work);
@@ -527,7 +527,7 @@ export class AgentMcpService extends Service implements IAgentMcpService {
         ),
         agentId: this.scopeContext.agentId,
       }),
-    );
+    ).catch(onUnexpectedError);
   }
 }
 

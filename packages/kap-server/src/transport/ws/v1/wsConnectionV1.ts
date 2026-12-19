@@ -98,6 +98,7 @@ export class WsConnectionV1 implements BroadcastTarget {
   private controlQueue: Promise<void> = Promise.resolve();
 
   private outbound: unknown[] = [];
+  private outboundDirty = false;
   private subscriptionSeed: { frame: BroadcastFrame; delivery: BroadcastDelivery }[] | undefined;
   private seedSessionId: string | undefined;
   private flushTimer?: TimerHandle;
@@ -419,6 +420,7 @@ export class WsConnectionV1 implements BroadcastTarget {
 
   private enqueue(msg: unknown): boolean {
     this.outbound.push(msg);
+    this.outboundDirty = true;
     if (this.outbound.length <= this.maxPendingFrames) return true;
     this.closeForOverflow();
     return false;
@@ -426,6 +428,7 @@ export class WsConnectionV1 implements BroadcastTarget {
 
   private closeForOverflow(): void {
     this.outbound = [];
+    this.outboundDirty = false;
     this.onClose();
     try {
       this.socket.close(OVERFLOW_CLOSE_CODE, 'outbound buffer overflow');
@@ -449,6 +452,7 @@ export class WsConnectionV1 implements BroadcastTarget {
     if (this.outbound.length === 0) return;
     if (this.closed || this.socket.readyState !== this.socket.OPEN) {
       this.outbound = [];
+      this.outboundDirty = false;
       return;
     }
 
@@ -457,8 +461,9 @@ export class WsConnectionV1 implements BroadcastTarget {
       return;
     }
 
-    const frames = coalesceFrames(this.outbound);
+    const frames = this.outboundDirty ? coalesceFrames(this.outbound) : this.outbound;
     this.outbound = [];
+    this.outboundDirty = false;
     for (const frame of frames) {
       if (this.closed || this.socket.readyState !== this.socket.OPEN) return;
       try {
@@ -468,7 +473,10 @@ export class WsConnectionV1 implements BroadcastTarget {
   }
 
   private deferForBackpressure(): void {
-    this.outbound = coalesceFrames(this.outbound);
+    if (this.outboundDirty) {
+      this.outbound = coalesceFrames(this.outbound);
+      this.outboundDirty = false;
+    }
     if (this.backpressureRetryTimer !== undefined) return;
     this.backpressureRetryTimer = this.clock.setTimeout(() => {
       this.backpressureRetryTimer = undefined;

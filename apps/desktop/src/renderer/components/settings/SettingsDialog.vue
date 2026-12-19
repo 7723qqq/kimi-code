@@ -19,15 +19,8 @@ import { saveDefaultOpenInTarget, useDefaultOpenInTarget } from '@moonshot-ai/ap
 import { canSetDockIconChoice, useDockIconChoice, type DockIconChoice } from '../../lib/dockIconChoice';
 import {
   buildSecondaryModelPatch,
-  commitLevel,
-  defaultThinkingLevelFor,
-  effortLabel,
   logWarn,
-  modelThinkingAvailability,
   nativePath,
-  segmentsFor,
-  thinkingLevelFromConfig,
-  thinkingLevelToConfig,
   workspaceRootKey,
 } from '@moonshot-ai/app-core/lib';
 import { track } from '../../lib/track';
@@ -45,7 +38,7 @@ import { isSleepPreventionMode } from '../../../shared/prevent-sleep';
 import { downloadTraceLog, isTraceEnabled, setTraceEnabled } from '@moonshot-ai/app-client/trace';
 import { useUpdateStatus, type UpdateCheckResult } from '@moonshot-ai/app-client/composables';
 import type { ColorScheme, FontScale } from '@moonshot-ai/app-client/client';
-import type { AppConfig, AppModel, ManagedQuotaResult, ManagedUserInfo, ThinkingLevel } from '../../api/types';
+import type { AppConfig, AppModel, ManagedQuotaResult, ManagedUserInfo } from '../../api/types';
 import PlanUsageCard from './PlanUsageCard.vue';
 import { SecondaryModelPicker } from '@moonshot-ai/app-components';
 import { PlanUpgradeCard } from '@moonshot-ai/app-components';
@@ -58,10 +51,10 @@ import {
 import RemoteControlPanel from '../remote-control/RemoteControlPanel.vue';
 import { useRemoteControl } from '../../composables/useRemoteControl';
 import RuntimeEnvironmentDialog from './RuntimeEnvironmentDialog.vue';
-import { createRuntimeEnvironmentVersionTrigger, runtimeEnvironmentBridge } from '../../lib/runtimeEnvironment';
-import type { RuntimeEnvironmentOverrides } from '../../../shared/runtime-environment';
+import { createRuntimeEnvironmentVersionTrigger } from '../../lib/runtimeEnvironment';
+import { useRuntimeEnvironment } from '../../composables/useRuntimeEnvironment';
 
-const { t } = useI18n();
+const { t, te } = useI18n();
 const providerCatalog = modelsStore();
 
 const { vibrancy, setVibrancy } = useVibrancy();
@@ -171,6 +164,16 @@ function isExperimentalFeatureLocked(feature: { source: string }): boolean {
     feature.source === 'master-env' ||
     feature.source === 'beta-config'
   );
+}
+
+function experimentalFeatureTitle(feature: { id: string; title: string }): string {
+  const key = `settings.lab.features.${feature.id}.title`;
+  return te(key) ? t(key) : feature.title || feature.id;
+}
+
+function experimentalFeatureDescription(feature: { id: string; description: string }): string {
+  const key = `settings.lab.features.${feature.id}.description`;
+  return te(key) ? t(key) : feature.description;
 }
 
 async function onOtherExperimentalFeatureChange(id: string, on: boolean): Promise<void> {
@@ -504,6 +507,13 @@ const PRIVACY_POLICY_URL = 'https://www.kimi.com/user/agreement/userPrivacy?vers
 function openAgreement(url: string): void {
   window.open(url, '_blank', 'noopener');
 }
+const permissionModes = ['manual', 'yolo', 'auto', 'unrestricted'] as const;
+const permissionLabelKey: Record<(typeof permissionModes)[number], string> = {
+  manual: 'status.permissionManual',
+  auto: 'status.permissionAuto',
+  yolo: 'status.permissionYolo',
+  unrestricted: 'status.permissionUnrestricted',
+};
 
 const dialogRef = ref<HTMLElement | null>(null);
 useDialogFocus(dialogRef);
@@ -570,33 +580,13 @@ const appVersionText =
     ? __KIMI_CLIENT_VERSION__
     : '-';
 
+const runtimeEnv = useRuntimeEnvironment();
 const runtimeEnvironmentOpen = ref(false);
-const runtimeEnvironmentOverrides = ref<RuntimeEnvironmentOverrides>({});
 
 async function openRuntimeEnvironment(): Promise<void> {
-  const bridge = runtimeEnvironmentBridge();
-  if (bridge?.getRuntimeEnvironmentOverrides === undefined) return;
-  try {
-    const result = await bridge.getRuntimeEnvironmentOverrides();
-    if (result.status === 'ok') {
-      runtimeEnvironmentOverrides.value = result.overrides;
-      runtimeEnvironmentOpen.value = true;
-    } else if (result.status === 'error') {
-      await confirm({
-        title: t('settings.runtimeEnvironmentTitle'),
-        message: t('settings.runtimeEnvironmentLoadFailed'),
-        confirmLabel: t('common.close'),
-        variant: 'primary',
-      });
-    }
-  } catch {
-    await confirm({
-      title: t('settings.runtimeEnvironmentTitle'),
-      message: t('settings.runtimeEnvironmentLoadFailed'),
-      confirmLabel: t('common.close'),
-      variant: 'primary',
-    });
-  }
+  await runtimeEnv.refreshState();
+  if (!runtimeEnv.available.value) return;
+  runtimeEnvironmentOpen.value = true;
 }
 
 const onAppVersionClick = createRuntimeEnvironmentVersionTrigger(openRuntimeEnvironment);
@@ -700,6 +690,27 @@ const modelGroups = computed<Array<{ provider: string; options: ModelOption[] }>
     .map(([provider, options]) => ({ provider, options }));
 });
 
+const defaultModelSelectOptions = computed(() => {
+  const options: Array<{ value: string; label: string; group?: string; disabled?: boolean }> = modelGroups.value.flatMap((group) =>
+    group.options.map((model) => ({
+      value: model.id,
+      label: model.label,
+      group: providerDisplayName(group.provider, t, providerCatalog.providers),
+    })),
+  );
+  if (!props.config?.defaultModel) {
+    options.unshift({ value: '', label: t('settings.noDefaultModel'), group: '', disabled: true });
+  }
+  return options;
+});
+
+const defaultPermissionMode = computed(() => {
+  const mode = props.config?.defaultPermissionMode;
+  return mode === 'auto' || mode === 'yolo' || mode === 'manual' || mode === 'unrestricted'
+    ? mode
+    : 'manual';
+});
+
 function extractConfigModelProvider(raw: unknown): string | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const source = raw as Record<string, unknown>;
@@ -719,6 +730,16 @@ function formatConfigModelLabel(id: string, raw: unknown, provider?: string): st
 
 function configBool(value: boolean | undefined): boolean {
   return value === true;
+}
+
+function setDefaultModel(value: string): void {
+  if (!value || value === props.config?.defaultModel) return;
+  emit('updateConfig', { defaultModel: value });
+}
+
+function setDefaultPermissionMode(mode: 'manual' | 'auto' | 'yolo' | 'unrestricted'): void {
+  if (mode === defaultPermissionMode.value) return;
+  emit('updateConfig', { defaultPermissionMode: mode });
 }
 
 const secondaryModel = computed(
@@ -757,22 +778,6 @@ async function setSecondaryModel(value: { model: string | null; effort?: string 
 const advisorEnabled = computed(() => props.config?.advisor?.enabled === true);
 const advisorModel = computed(() => props.config?.advisor?.model ?? '');
 const advisorEffort = computed(() => props.config?.advisor?.effort ?? '');
-const advisorSelectOptions = computed(() => [
-  { value: '', label: t('settings.advisorNoModel') },
-  ...modelOptions.value.map((option) => ({ value: option.id, label: option.label })),
-]);
-const advisorEffortSelectOptions = computed(() => {
-  const model = advisorModel.value ? modelInfoById.value[advisorModel.value] : undefined;
-  const segments = model ? segmentsFor(model) : ['off', 'low', 'medium', 'high'];
-  const options = [
-    { value: '', label: t('settings.advisorEffortDefault') },
-    ...segments.map((segment) => ({ value: segment, label: effortLabel(segment) })),
-  ];
-  if (advisorEffort.value && !segments.includes(advisorEffort.value)) {
-    options.push({ value: advisorEffort.value, label: effortLabel(advisorEffort.value) });
-  }
-  return options;
-});
 
 function setAdvisorEnabled(enabled: boolean): void {
   emit('updateConfig', {
@@ -784,55 +789,71 @@ function setAdvisorEnabled(enabled: boolean): void {
   });
 }
 
-function setAdvisorModel(model: string): void {
-  const trimmed = model.trim();
+function setAdvisorSelection(value: { model: string | null; effort?: string }): void {
+  const model = (value.model ?? '').trim();
   emit('updateConfig', {
     advisor: {
-      enabled: trimmed.length > 0,
-      model: trimmed || undefined,
-      effort: advisorEffort.value || undefined,
+      enabled: model.length > 0,
+      model: model || undefined,
+      effort: value.effort || undefined,
     },
   });
 }
 
-function setAdvisorEffort(effort: string): void {
+type CompletionGuardModeValue =
+  | 'prefill_thinking'
+  | 'thinking_and_msg'
+  | 'thinking_only'
+  | 'msg_only'
+  | 'observe'
+  | 'off';
+
+const completionGuardEnabled = computed(() => props.config?.completionGuard?.enabled === true);
+const completionGuardMode = computed<CompletionGuardModeValue>(
+  () => props.config?.completionGuard?.mode ?? 'prefill_thinking',
+);
+const completionGuardHostVerify = computed(
+  () => props.config?.completionGuard?.injectHostVerifyResult ?? true,
+);
+const completionGuardProactive = computed(
+  () => props.config?.completionGuard?.proactiveCheckpoints ?? true,
+);
+const completionGuardBlindWrite = computed(
+  () => props.config?.completionGuard?.detectBlindWrite ?? true,
+);
+const completionGuardRehydrate = computed(
+  () => props.config?.completionGuard?.rehydrateAfterCompaction ?? true,
+);
+const completionGuardMaxAttempts = computed(
+  () => props.config?.completionGuard?.maxAttemptsPerItem ?? 3,
+);
+const completionGuardModeOptions = computed(() => [
+  { value: 'prefill_thinking', label: t('settings.completionGuardModePrefill') },
+  { value: 'thinking_and_msg', label: t('settings.completionGuardModeThinkingAndMsg') },
+  { value: 'thinking_only', label: t('settings.completionGuardModeThinkingOnly') },
+  { value: 'msg_only', label: t('settings.completionGuardModeMsgOnly') },
+  { value: 'observe', label: t('settings.completionGuardModeObserve') },
+  { value: 'off', label: t('settings.completionGuardModeOff') },
+]);
+
+function updateCompletionGuard(patch: Partial<NonNullable<AppConfig['completionGuard']>>): void {
   emit('updateConfig', {
-    advisor: {
-      enabled: advisorEnabled.value,
-      model: advisorModel.value || undefined,
-      effort: effort || undefined,
+    completionGuard: {
+      ...props.config?.completionGuard,
+      ...patch,
     },
   });
 }
 
-const defaultModelInfo = computed(() =>
-  props.config?.defaultModel ? modelInfoById.value[props.config.defaultModel] : undefined,
-);
-const defaultThinkingAvailability = computed(() => modelThinkingAvailability(defaultModelInfo.value));
-const defaultThinkingSegments = computed(() => segmentsFor(defaultModelInfo.value));
-
-function defaultThinkingLevel(): ThinkingLevel {
-  return (
-    thinkingLevelFromConfig(props.config?.thinking, defaultModelInfo.value) ??
-    defaultThinkingLevelFor(defaultModelInfo.value)
-  );
+function setCompletionGuardMaxAttempts(value: number | string | null | undefined): void {
+  if (typeof value === 'number' && Number.isInteger(value)) {
+    updateCompletionGuard({ maxAttemptsPerItem: Math.min(10, Math.max(1, value)) });
+  }
 }
 
-const activeDefaultThinkingSegment = computed(() => {
-  const segs = defaultThinkingSegments.value;
-  const level = defaultThinkingLevel();
-  return segs.includes(level) ? level : '';
-});
-
-const defaultThinkingOptions = computed(() =>
-  defaultThinkingSegments.value.map((seg) => ({ value: seg, label: effortLabel(seg) })),
-);
-
-function setDefaultThinkingSegment(draft: string): void {
-  const level = commitLevel(defaultModelInfo.value, draft);
-  emit('updateConfig', {
-    thinking: thinkingLevelToConfig(level),
-  } as Partial<AppConfig>);
+function toggleConfigBoolean(key: 'defaultPlanMode'): void {
+  const current = props.config?.[key];
+  emit('updateConfig', { [key]: !configBool(current) } as Partial<AppConfig>);
 }
 
 function toggleTelemetry(): void {
@@ -1350,21 +1371,96 @@ defineExpose({ confirmDiscard });
             <template v-if="config">
               <div class="row">
                 <span class="rlabel">
-                  {{ t('settings.defaultThinking') }}
-                  <span class="hint">{{ t('settings.defaultThinkingHint') }}</span>
+                  {{ t('settings.defaultModel') }}
+                  <span class="hint">{{ t('settings.defaultModelHint') }}</span>
                 </span>
-                <span
-                  v-if="defaultThinkingAvailability === 'unsupported'"
-                  class="rvalue mono"
-                >{{ t('status.modeNotSupported') }}</span>
+                <div v-if="modelGroups.length > 0" class="select-wrap">
+                  <Select
+                    :model-value="config.defaultModel ?? ''"
+                    :options="defaultModelSelectOptions"
+                    :aria-label="t('settings.defaultModel')"
+                    @update:model-value="setDefaultModel"
+                  />
+                </div>
+                <span v-else class="rvalue mono">{{ config.defaultModel ?? t('settings.noDefaultModel') }}</span>
+              </div>
+
+              <div class="row">
+                <span class="rlabel">
+                  {{ t('settings.defaultPermission') }}
+                  <span class="hint">{{ t('settings.defaultPermissionHint') }}</span>
+                </span>
                 <SegmentedControl
-                  v-else-if="defaultThinkingSegments.length > 1"
-                  :model-value="activeDefaultThinkingSegment"
-                  :options="defaultThinkingOptions"
-                  :aria-label="t('settings.defaultThinking')"
-                  @update:model-value="setDefaultThinkingSegment"
+                  :model-value="defaultPermissionMode"
+                  :options="permissionModes.map((m) => ({ value: m, label: t(permissionLabelKey[m]) }))"
+                  @update:model-value="setDefaultPermissionMode($event as 'manual' | 'auto' | 'yolo' | 'unrestricted')"
                 />
-                <span v-else class="rvalue mono">{{ effortLabel(defaultThinkingSegments[0] ?? 'on') }}</span>
+              </div>
+
+              <div class="row">
+                <span class="rlabel">
+                  {{ t('settings.defaultPlanMode') }}
+                  <span class="hint">{{ t('settings.defaultPlanModeHint') }}</span>
+                </span>
+                <Switch
+                  :model-value="configBool(config.defaultPlanMode)"
+                  :label="t('settings.defaultPlanMode')"
+                  @update:model-value="toggleConfigBoolean('defaultPlanMode')"
+                />
+              </div>
+            </template>
+
+            <div v-else class="empty-config">
+              {{ t('settings.configUnavailable') }}
+            </div>
+            </div>
+          </section>
+          </div>
+
+          <GlobalAgentsMdSetting ref="globalAgentsMdSettingRef" @open-change="globalAgentsMdOpen = $event" />
+
+          <div v-show="!globalAgentsMdOpen" class="panel-sections">
+          <section v-if="config" class="sec">
+            <div class="sec-head">
+              <h3 class="sec-title">{{ t('settings.secondaryModelSection') }}</h3>
+            </div>
+
+            <div class="settings-group">
+              <div class="row">
+                <span class="rlabel">
+                  {{ t('settings.secondaryModel') }}
+                  <span class="hint">{{ t(hostsStore().hosts.length > 0 ? 'settings.secondaryModelHintLocalOnly' : 'settings.secondaryModelHint') }}</span>
+                </span>
+                <div v-if="modelGroups.length > 0" class="select-wrap">
+                  <SecondaryModelPicker
+                    :model-value="secondaryModel"
+                    :effort="secondaryModelEffort"
+                    :groups="modelGroups"
+                    :model-info-by-id="modelInfoById"
+                    @select="setSecondaryModel"
+                  />
+                </div>
+                <span v-else class="rvalue mono">{{ secondaryModel || t('settings.noSecondaryModel') }}</span>
+              </div>
+            </div>
+          </section>
+
+          <section v-if="config" class="sec">
+            <div class="sec-head">
+              <h3 class="sec-title">{{ t('settings.advisorSection') }}</h3>
+            </div>
+
+            <div class="settings-group">
+              <div class="row">
+                <span class="rlabel">
+                  {{ t('settings.advisorEnabled') }}
+                  <span class="hint">{{ t('settings.advisorEnabledHint') }}</span>
+                </span>
+                <Switch
+                  :model-value="advisorEnabled"
+                  :label="t('settings.advisorEnabled')"
+                  @update:model-value="setAdvisorEnabled"
+                />
               </div>
 
               <div class="row">
@@ -1372,30 +1468,115 @@ defineExpose({ confirmDiscard });
                   {{ t('settings.advisorModel') }}
                   <span class="hint">{{ t('settings.advisorModelHint') }}</span>
                 </span>
-                <div v-if="modelOptions.length > 0" class="select-wrap">
-                  <Select
+                <div v-if="modelGroups.length > 0" class="select-wrap">
+                  <SecondaryModelPicker
                     :model-value="advisorModel"
-                    :options="advisorSelectOptions"
+                    :effort="advisorEffort"
+                    :groups="modelGroups"
+                    :model-info-by-id="modelInfoById"
+                    :empty-label="t('settings.advisorNoModel')"
                     :aria-label="t('settings.advisorModel')"
-                    @update:model-value="setAdvisorModel($event as string)"
+                    @select="setAdvisorSelection"
                   />
                 </div>
                 <span v-else class="rvalue mono">{{ advisorModel || t('settings.advisorNoModel') }}</span>
               </div>
+            </div>
+          </section>
 
-              <div v-if="advisorModel" class="row">
+          <section v-if="config" class="sec">
+            <div class="sec-head">
+              <h3 class="sec-title">{{ t('settings.completionGuardSection') }}</h3>
+            </div>
+
+            <div class="settings-group">
+              <div class="row">
                 <span class="rlabel">
-                  {{ t('settings.advisorEffort') }}
-                  <span class="hint">{{ t('settings.advisorEffortHint') }}</span>
+                  {{ t('settings.completionGuardEnabled') }}
+                  <span class="hint">{{ t('settings.completionGuardEnabledHint') }}</span>
+                </span>
+                <Switch
+                  :model-value="completionGuardEnabled"
+                  :label="t('settings.completionGuardEnabled')"
+                  @update:model-value="updateCompletionGuard({ enabled: $event })"
+                />
+              </div>
+
+              <div class="row">
+                <span class="rlabel">
+                  {{ t('settings.completionGuardMode') }}
+                  <span class="hint">{{ t('settings.completionGuardModeHint') }}</span>
                 </span>
                 <div class="select-wrap">
                   <Select
-                    :model-value="advisorEffort"
-                    :options="advisorEffortSelectOptions"
-                    :aria-label="t('settings.advisorEffort')"
-                    @update:model-value="setAdvisorEffort($event as string)"
+                    :model-value="completionGuardMode"
+                    :options="completionGuardModeOptions"
+                    :aria-label="t('settings.completionGuardMode')"
+                    @update:model-value="updateCompletionGuard({ mode: $event as CompletionGuardModeValue })"
                   />
                 </div>
+              </div>
+
+              <div class="row">
+                <span class="rlabel">
+                  {{ t('settings.completionGuardHostVerify') }}
+                  <span class="hint">{{ t('settings.completionGuardHostVerifyHint') }}</span>
+                </span>
+                <Switch
+                  :model-value="completionGuardHostVerify"
+                  :label="t('settings.completionGuardHostVerify')"
+                  @update:model-value="updateCompletionGuard({ injectHostVerifyResult: $event })"
+                />
+              </div>
+
+              <div class="row">
+                <span class="rlabel">
+                  {{ t('settings.completionGuardProactive') }}
+                  <span class="hint">{{ t('settings.completionGuardProactiveHint') }}</span>
+                </span>
+                <Switch
+                  :model-value="completionGuardProactive"
+                  :label="t('settings.completionGuardProactive')"
+                  @update:model-value="updateCompletionGuard({ proactiveCheckpoints: $event })"
+                />
+              </div>
+
+              <div class="row">
+                <span class="rlabel">
+                  {{ t('settings.completionGuardBlindWrite') }}
+                  <span class="hint">{{ t('settings.completionGuardBlindWriteHint') }}</span>
+                </span>
+                <Switch
+                  :model-value="completionGuardBlindWrite"
+                  :label="t('settings.completionGuardBlindWrite')"
+                  @update:model-value="updateCompletionGuard({ detectBlindWrite: $event })"
+                />
+              </div>
+
+              <div class="row">
+                <span class="rlabel">
+                  {{ t('settings.completionGuardRehydrate') }}
+                  <span class="hint">{{ t('settings.completionGuardRehydrateHint') }}</span>
+                </span>
+                <Switch
+                  :model-value="completionGuardRehydrate"
+                  :label="t('settings.completionGuardRehydrate')"
+                  @update:model-value="updateCompletionGuard({ rehydrateAfterCompaction: $event })"
+                />
+              </div>
+
+              <div class="row">
+                <span class="rlabel">
+                  {{ t('settings.completionGuardMaxAttempts') }}
+                  <span class="hint">{{ t('settings.completionGuardMaxAttemptsHint') }}</span>
+                </span>
+                <NumberInput
+                  :model-value="completionGuardMaxAttempts"
+                  :min="1"
+                  :max="10"
+                  :aria-label="t('settings.completionGuardMaxAttempts')"
+                  @update:model-value="setCompletionGuardMaxAttempts($event)"
+                />
               </div>
             </div>
           </section>
@@ -1841,8 +2022,8 @@ defineExpose({ confirmDiscard });
             <div class="settings-group">
             <div v-for="feature in otherExperimentalFeatures" :key="feature.id" class="row">
               <span class="rlabel">
-                {{ feature.title || feature.id }}
-                <span class="hint">{{ feature.description }}</span>
+                {{ experimentalFeatureTitle(feature) }}
+                <span class="hint">{{ experimentalFeatureDescription(feature) }}</span>
                 <span v-if="isExperimentalFeatureLocked(feature)" class="hint">
                   {{ t('settings.lab.lockedByEnv', { env: feature.env }) }}
                 </span>
@@ -1850,7 +2031,7 @@ defineExpose({ confirmDiscard });
               <Switch
                 :model-value="feature.enabled"
                 :disabled="isExperimentalFeatureLocked(feature)"
-                :label="feature.title || feature.id"
+                :label="experimentalFeatureTitle(feature)"
                 @update:model-value="(on: boolean) => onOtherExperimentalFeatureChange(feature.id, on)"
               />
             </div>
@@ -1987,11 +2168,7 @@ defineExpose({ confirmDiscard });
         </div>
       </section>
     </div>
-    <RuntimeEnvironmentDialog
-      v-if="runtimeEnvironmentOpen"
-      :overrides="runtimeEnvironmentOverrides"
-      @close="runtimeEnvironmentOpen = false"
-    />
+    <RuntimeEnvironmentDialog v-model:open="runtimeEnvironmentOpen" />
   </Dialog>
 </template>
 

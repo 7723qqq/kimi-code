@@ -93,10 +93,8 @@ async function createDefaultForkDeps(overrides: Partial<ForkDeps> = {}): Promise
     readonly close: () => Promise<void>;
   }
 > {
-  // The harness runtime pulls the engine; load it on dispatch so registering
-  // the command stays free of it.
-  const { CliHarnessRuntime } = await import('#/cli/harness');
-  const runtime = new CliHarnessRuntime();
+  const { createCliCommandHarness } = await import('./command-harness');
+  const runtime = createCliCommandHarness();
   return {
     listSessions:
       overrides.listSessions ??
@@ -106,15 +104,11 @@ async function createDefaultForkDeps(overrides: Partial<ForkDeps> = {}): Promise
         })),
     forkSession:
       overrides.forkSession ??
-      (async (sessionId: string) => {
-        await runtime.initializeTelemetry();
-        try {
+      ((sessionId: string) =>
+        runtime.withTelemetry(async () => {
           const forked = await runtime.getHarness().forkSession({ id: sessionId });
           return { id: forked.id, title: forked.summary?.title };
-        } finally {
-          await runtime.shutdownTelemetry();
-        }
-      }),
+        })),
     confirmPreviousSession: overrides.confirmPreviousSession ?? confirmPreviousSession,
     cwd: overrides.cwd ?? (() => process.cwd()),
     stdout: overrides.stdout ?? process.stdout,

@@ -46,5 +46,5 @@ function rowState(key: string): Map<string, unknown> {
 </template>
 
 <style scoped>
-.block-list { min-width: 0; flex-shrink: 0; overflow-anchor: none; }
+.block-list { width: 100%; min-width: 0; flex-shrink: 0; overflow-anchor: none; }
 </style>

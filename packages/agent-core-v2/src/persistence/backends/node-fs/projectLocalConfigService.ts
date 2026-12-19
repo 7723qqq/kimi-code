@@ -349,10 +349,16 @@ function describeProjectLocalValidationError(error: z.ZodError): string {
 function enqueuePermissionWrite<T>(configPath: string, work: () => Promise<T>): Promise<T> {
   const previous = permissionWriteTails.get(configPath) ?? Promise.resolve();
   const run = previous.then(work, work);
-  permissionWriteTails.set(configPath, run.then(
+  const tail = run.then(
     () => undefined,
     () => undefined,
-  ));
+  );
+  permissionWriteTails.set(configPath, tail);
+  void tail.finally(() => {
+    if (permissionWriteTails.get(configPath) === tail) {
+      permissionWriteTails.delete(configPath);
+    }
+  });
   return run;
 }
 

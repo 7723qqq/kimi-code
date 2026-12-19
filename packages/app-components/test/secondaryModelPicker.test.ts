@@ -24,7 +24,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function mount(modelValue = 'a'): void {
+function mount(modelValue = 'a', extra: Record<string, unknown> = {}): void {
   app = createApp({
     render: () =>
       h(SecondaryModelPicker, {
@@ -41,6 +41,7 @@ function mount(modelValue = 'a'): void {
         ],
         modelInfoById: {},
         onSelect: (value: Selection) => selected.push(value),
+        ...extra,
       }),
   });
   app.use(createKimiI18n({ locale: 'zh' }));
@@ -97,5 +98,67 @@ describe('SecondaryModelPicker follow default model', () => {
     await key('Enter');
     expect(selected).toEqual([{ model: null }]);
     expect(document.querySelector('.sm-picker__menu')).toBeNull();
+  });
+});
+
+describe('SecondaryModelPicker provider selection', () => {
+  const groups = [
+    {
+      provider: 'acme',
+      options: [
+        { id: 'a', label: 'Alpha' },
+        { id: 'b', label: 'Beta' },
+      ],
+    },
+    {
+      provider: 'other',
+      options: [{ id: 'g', label: 'Gamma' }],
+    },
+  ];
+
+  function optionLabels(): string[] {
+    return [...document.querySelectorAll<HTMLElement>('.sm-picker__option-label')]
+      .map((element) => element.textContent?.trim() ?? '');
+  }
+
+  it('filters models by provider tab and search query', async () => {
+    mount('a', { groups });
+    await openMenu();
+
+    const tabs = [...document.querySelectorAll<HTMLButtonElement>('.sm-picker__tab')];
+    expect(tabs.map((tab) => tab.textContent?.trim())).toEqual(['全部', 'acme', 'other']);
+
+    tabs[2]!.click();
+    await nextTick();
+    expect(optionLabels()).toContain('Gamma');
+    expect(optionLabels()).not.toContain('Alpha');
+
+    tabs[0]!.click();
+    await nextTick();
+    const search = document.querySelector<HTMLInputElement>('.sm-picker__search')!;
+    search.value = 'bet';
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+    await nextTick();
+    expect(optionLabels()).toContain('Beta');
+    expect(optionLabels()).not.toContain('Alpha');
+    expect(optionLabels()).not.toContain('Gamma');
+  });
+
+  it('shows the empty state when the search matches nothing', async () => {
+    mount('a', { groups });
+    await openMenu();
+    const search = document.querySelector<HTMLInputElement>('.sm-picker__search')!;
+    search.value = 'nothing-matches';
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+    await nextTick();
+    expect(document.querySelector('.sm-picker__empty')?.textContent?.trim()).toBe('没有匹配的模型');
+  });
+
+  it('uses the configurable empty option label and aria label', async () => {
+    mount('a', { emptyLabel: '未选择顾问模型', ariaLabel: '顾问模型' });
+    expect(host.querySelector('.sm-picker__trigger')?.getAttribute('aria-label')).toBe('顾问模型');
+    await openMenu();
+    expect(optionLabels()).toContain('未选择顾问模型');
+    expect(document.querySelector('.sm-picker__menu')?.getAttribute('aria-label')).toBe('顾问模型');
   });
 });

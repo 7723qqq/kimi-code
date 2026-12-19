@@ -425,7 +425,6 @@ export function useSideChat(rawState: ExtendedState, deps: UseSideChatDeps) {
         model,
         thinking,
         permissionMode,
-        planMode: rawState.planModeBySession[sid] ?? false,
         swarmMode: rawState.swarmModeBySession[sid] ?? false,
       }));
       if (result.status === 'failed') throw new PromptFailedError(promptId);

@@ -219,11 +219,17 @@ export class SessionIndexProjector {
     const authoritative = new Map<string, string>();
     const projectSignals: Record<string, number> = {};
     let signalsComplete = true;
-    for (const projectId of projectIds) {
-      const signal = await storage.mtime(sessionsScope, projectId);
+    const projectEntries = await mapBounded(projectIds, SCAN_CONCURRENCY, async (projectId) => {
+      const [signal, sessionIds] = await Promise.all([
+        storage.mtime(sessionsScope, projectId),
+        listSessionIds(storage, sessionsScope, projectId),
+      ]);
+      return { projectId, signal, sessionIds };
+    });
+    for (const { projectId, signal, sessionIds } of projectEntries) {
       if (signal === undefined) signalsComplete = false;
       else projectSignals[projectId] = signal;
-      for (const sessionId of await listSessionIds(storage, sessionsScope, projectId)) {
+      for (const sessionId of sessionIds) {
         authoritative.set(sessionId, projectId);
       }
     }
@@ -311,52 +317,70 @@ export class SessionIndexProjector {
     const projectSignals: Record<string, number> = {};
     let signalsComplete = true;
     let sourceSessionCount = 0;
-    for (const projectId of await listProjectIds(storage, sessionsScope)) {
-      const signal = await storage.mtime(sessionsScope, projectId);
-      if (signal === undefined) signalsComplete = false;
-      else projectSignals[projectId] = signal;
-      const sessionIds = await listSessionIds(storage, sessionsScope, projectId);
-      sourceSessionCount += sessionIds.length;
-      const checks = await mapBounded(sessionIds, STAT_CONCURRENCY, async (sessionId) => {
-        const cached = cache.get(sessionId);
-        const stat = await statSessionStateFile(storage, sessionsScope, projectId, sessionId);
-        if (stat === undefined) return undefined;
-        const hit =
-          cached !== undefined &&
-          cached.projectId === projectId &&
-          cached.meta === stat.meta &&
-          cached.mtimeMs === stat.mtimeMs &&
-          cached.size === stat.size &&
-          cached.primaryDir === primaryByProject[projectId];
-        return { sessionId, stat, cached: hit ? cached : undefined };
-      });
-      const found = await mapBounded(checks, SCAN_CONCURRENCY, async (check) => {
-        if (check === undefined) return undefined;
-        if (check.cached !== undefined) {
-          nextCache.set(check.sessionId, check.cached);
-          return normalizeSessionDirs(check.cached.summary);
-        }
-        const summary = await readSessionSummary(
-          docs,
-          sessionsScope,
-          projectId,
-          check.sessionId,
-          primaryByProject[projectId],
-        );
-        if (summary === undefined) return undefined;
-        nextCache.set(check.sessionId, {
-          projectId,
+    const projectIds = await listProjectIds(storage, sessionsScope);
+    const projectListings = await mapBounded(projectIds, SCAN_CONCURRENCY, async (projectId) => {
+      const [signal, sessionIds] = await Promise.all([
+        storage.mtime(sessionsScope, projectId),
+        listSessionIds(storage, sessionsScope, projectId),
+      ]);
+      return { projectId, signal, sessionIds };
+    });
+    const allSessions: { readonly projectId: string; readonly sessionId: string }[] = [];
+    for (const listing of projectListings) {
+      if (listing.signal === undefined) signalsComplete = false;
+      else projectSignals[listing.projectId] = listing.signal;
+      sourceSessionCount += listing.sessionIds.length;
+      for (const sessionId of listing.sessionIds) {
+        allSessions.push({ projectId: listing.projectId, sessionId });
+      }
+    }
+    const checks = await mapBounded(allSessions, STAT_CONCURRENCY, async ({ projectId, sessionId }) => {
+      const cached = cache.get(sessionId);
+      const stat = await statSessionStateFile(storage, sessionsScope, projectId, sessionId);
+      if (stat === undefined) return undefined;
+      const hit =
+        cached !== undefined &&
+        cached.projectId === projectId &&
+        cached.meta === stat.meta &&
+        cached.mtimeMs === stat.mtimeMs &&
+        cached.size === stat.size &&
+        cached.primaryDir === primaryByProject[projectId];
+      return { projectId, sessionId, stat, cached: hit ? cached : undefined };
+    });
+    const found = await mapBounded(checks, SCAN_CONCURRENCY, async (check) => {
+      if (check === undefined) return undefined;
+      if (check.cached !== undefined) {
+        return {
+          sessionId: check.sessionId,
+          cacheEntry: check.cached,
+          summary: normalizeSessionDirs(check.cached.summary),
+        };
+      }
+      const summary = await readSessionSummary(
+        docs,
+        sessionsScope,
+        check.projectId,
+        check.sessionId,
+        primaryByProject[check.projectId],
+      );
+      if (summary === undefined) return undefined;
+      return {
+        sessionId: check.sessionId,
+        cacheEntry: {
+          projectId: check.projectId,
           meta: check.stat.meta,
           mtimeMs: check.stat.mtimeMs,
           size: check.stat.size,
-          primaryDir: primaryByProject[projectId],
+          primaryDir: primaryByProject[check.projectId],
           summary,
-        });
-        return summary;
-      });
-      for (const summary of found) {
-        summaries.push(summary);
-      }
+        },
+        summary,
+      };
+    });
+    for (const entry of found) {
+      if (entry === undefined) continue;
+      nextCache.set(entry.sessionId, entry.cacheEntry);
+      summaries.push(entry.summary);
     }
     try {
       await writeSessionScanCache(storage, sessionsScope, nextCache);

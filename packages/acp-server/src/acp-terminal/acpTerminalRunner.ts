@@ -112,6 +112,7 @@ class AcpTerminalProcess implements IHostProcess {
   private truncatedNotified = false;
   private lastPumpError: unknown;
   private pumpChain: Promise<void> = Promise.resolve();
+  private pumpInFlight = false;
   private readonly pollTimer: AcpTerminalTimerHandle;
   private readonly waitPromise: Promise<number>;
   private released = false;
@@ -133,6 +134,7 @@ class AcpTerminalProcess implements IHostProcess {
     waitPromise.catch(() => {});
     this.waitPromise = waitPromise;
     this.pollTimer = this.timers.setInterval(() => {
+      if (this.pumpInFlight) return;
       void this.pump();
     }, OUTPUT_POLL_MS);
     this.pollTimer.unref?.();
@@ -180,12 +182,20 @@ class AcpTerminalProcess implements IHostProcess {
       // A `waitForExit` rejection must not leave the poll timer running or the
       // stdout stream open forever.
       this.stopPolling();
+      this.accountedWindow = undefined;
       this.stdout.end();
     }
   }
 
   private pump(): Promise<boolean> {
-    const next = this.pumpChain.then(() => this.pumpOnce());
+    this.pumpInFlight = true;
+    const next = this.pumpChain.then(async () => {
+      try {
+        return await this.pumpOnce();
+      } finally {
+        this.pumpInFlight = false;
+      }
+    });
     this.pumpChain = next.then(
       () => {},
       () => {},

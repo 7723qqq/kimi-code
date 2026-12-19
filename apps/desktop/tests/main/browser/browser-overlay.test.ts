@@ -1226,6 +1226,7 @@ describe('browser overlay model menu', () => {
     activeProviderLabel: 'Kimi 订阅',
     currentModelId: model.id,
     currentEffort: 'high',
+    defaultModelId: model.id,
   };
 
   it('validates model menu payloads with empty flat items and rejects unknown fields', () => {
@@ -1335,6 +1336,19 @@ describe('browser overlay model menu', () => {
       itemId: 'model-menu',
       keepOpen: true,
       modelAction: { type: 'select-provider', providerId: 'openrouter' },
+    });
+
+    host.webContents.send.mockClear();
+    activateBrowserOverlayItem(view.webContents as never, {
+      requestId: 1,
+      itemId: 'model-menu',
+      modelAction: { type: 'set-default-model', modelId: model.id },
+    });
+    expect(host.webContents.send).toHaveBeenCalledWith(IPC.browserOverlayAction, {
+      menuId: request.menuId,
+      itemId: 'model-menu',
+      keepOpen: true,
+      modelAction: { type: 'set-default-model', modelId: model.id },
     });
     expect(view.visible).toBe(true);
   });

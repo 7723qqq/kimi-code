@@ -69,6 +69,7 @@ import { blockedErrorMessage, IManagedPolicyService, modelPolicyViolation, type 
 import { extractAgentsMdPathsFromSystemPrompt, prepareSystemPromptContext, splitAgentsMdFiles, type LoadedAgentsMd } from "./context";
 import type { ApplyProfileOptions, BindAgentInput, ProfileBindingSnapshot, ProfileData, ProfileModelContext, ProfileServiceOptions, ProfileSetModelResult, ProfileUpdateData } from "./profile";
 import { profileActiveToolsKey, ConfigUpdate, ProfileBind, profileKey, ToolsResetActiveTools, ToolsSetActiveTools, WarningIssued, profileManagedFallbackWarningsKey, type ActiveToolsState, type ConfigUpdatePayload, type ProfileModelState } from "./profileOps";
+import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 
 export type { WarningEvent } from '#/errors';
 
@@ -281,7 +282,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     }
     if (Object.keys(configChanged).length > 0) {
       const event = new ConfigUpdate(this.resolveConfigPayload(configChanged));
-      void this.dispatcher.dispatch(event);
+      void this.dispatcher.dispatch(event).catch(onUnexpectedError);
       this._onDidDispatchChange.fire(event);
       this.afterConfigDispatchInternal(configChanged);
     }
@@ -311,7 +312,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
       disallowedTools: snapshot.disallowedTools ?? [],
       subagents: snapshot.subagents,
     });
-    void this.dispatcher.dispatch(event);
+    void this.dispatcher.dispatch(event).catch(onUnexpectedError);
     this._onDidDispatchChange.fire(event);
     this.afterConfigDispatchInternal({
       modelAlias: snapshot.modelAlias,
@@ -343,7 +344,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
         code: 'managed-policy-fallback',
         message,
       }),
-    );
+    ).catch(onUnexpectedError);
   }
 
   getManagedFallbackWarnings(): readonly string[] {
@@ -884,7 +885,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
       this.emittedThinkingEffortWarnings.add(key);
       void this.dispatcher.dispatch(
         new WarningIssued({ agentId: this.scopeContext.agentId, code, message }),
-      );
+      ).catch(onUnexpectedError);
     } catch {}
   }
 
@@ -893,11 +894,11 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     if (names === undefined) {
       void this.dispatcher.dispatch(
         new ToolsResetActiveTools({ agentId: this.scopeContext.agentId }),
-      );
+      ).catch(onUnexpectedError);
       return;
     }
     const event = new ToolsSetActiveTools({ agentId: this.scopeContext.agentId, names: [...names] });
-    void this.dispatcher.dispatch(event);
+    void this.dispatcher.dispatch(event).catch(onUnexpectedError);
     this._onDidDispatchChange.fire(event);
   }
 
@@ -921,7 +922,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
         maxContextTokens:
           maxContextTokens !== undefined && maxContextTokens > 0 ? maxContextTokens : undefined,
       }),
-    );
+    ).catch(onUnexpectedError);
   }
 
   republishStatus(): void {
@@ -1040,7 +1041,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
         message: warning,
         code: 'agents-md-oversized',
       }),
-    );
+    ).catch(onUnexpectedError);
   }
 
   private publishToolPatternWarnings(profile?: ResolvedAgentProfile): void {
@@ -1087,7 +1088,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
             code: 'tool-pattern-no-match',
             message: describeInactiveToolPattern(context, field, issue),
           }),
-        );
+        ).catch(onUnexpectedError);
       }
     }
   }
@@ -1250,7 +1251,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
               `were skipped: the aggregate ${PLUGIN_SECTIONS_MAX_BYTES / 1024} KB budget is exhausted.`,
             code: 'plugin-sections-oversized',
           }),
-        );
+        ).catch(onUnexpectedError);
       }
     }
     const resolved = parts.join('\n\n');

@@ -100,7 +100,10 @@ export function createWireTranscriptProjector(
       prompts.add(record);
     }
     const context = reducer.result();
-    group.syncOptions(scanOptions(scan));
+    if (scan.optionsDirty) {
+      group.syncOptions(scanOptions(scan));
+      scan.optionsDirty = false;
+    }
     appendMessages(0, context.entries);
     signatures = signatureList(context.entries, context.times);
     facts.syncBase(group.result());
@@ -150,7 +153,10 @@ export function createWireTranscriptProjector(
       rebuild(records);
       return;
     }
-    group.syncOptions(scanOptions(scan));
+    if (scan.optionsDirty) {
+      group.syncOptions(scanOptions(scan));
+      scan.optionsDirty = false;
+    }
     appendMessages(previousSignatures.length, context.entries);
     signatures = signatureList(context.entries, context.times);
     facts.syncBase(group.result());
@@ -192,9 +198,10 @@ interface ColdScanState {
   )[];
   readonly pendingSteers: Map<string, Map<string, number>>;
   readonly turnPromptIds: Set<string>;
-  readonly anchorStack: { taskIdsSnapshot: Set<string>; steerCount: number }[];
+  readonly anchorStack: { taskIdsSnapshot?: Set<string>; steerCount: number }[];
   anchorFloor: number;
   sawTurnPrompt: boolean;
+  optionsDirty: boolean;
 }
 
 function emptyScanState(): ColdScanState {
@@ -206,6 +213,7 @@ function emptyScanState(): ColdScanState {
     anchorStack: [],
     anchorFloor: 0,
     sawTurnPrompt: false,
+    optionsDirty: false,
   };
 }
 
@@ -257,12 +265,19 @@ function scanRecord(scan: ColdScanState, record: HistoryWireRecord): void {
       const popped = scan.anchorStack.pop()!;
       scan.matchedSteers.length = popped.steerCount;
       scan.taskOriginTurnTaskIds.clear();
-      for (const id of popped.taskIdsSnapshot) scan.taskOriginTurnTaskIds.add(id);
+      if (popped.taskIdsSnapshot !== undefined) {
+        for (const id of popped.taskIdsSnapshot) scan.taskOriginTurnTaskIds.add(id);
+      }
+      scan.optionsDirty = true;
     }
     return;
   }
   if (record.type === 'context.clear') {
+    const previousFloor = scan.anchorFloor;
     scan.anchorFloor = scan.anchorStack.length;
+    for (let i = previousFloor; i < scan.anchorFloor; i++) {
+      scan.anchorStack[i]!.taskIdsSnapshot = undefined;
+    }
     return;
   }
   if (record.type === 'context.append_message') {
@@ -284,6 +299,7 @@ function scanRecord(scan: ColdScanState, record: HistoryWireRecord): void {
       if (remaining > 0) {
         pendingByKind!.set(steerKind, remaining - 1);
         scan.matchedSteers.push({ key, kind: steerKind });
+        scan.optionsDirty = true;
       }
     }
     return;
@@ -292,6 +308,7 @@ function scanRecord(scan: ColdScanState, record: HistoryWireRecord): void {
     const messageId = record['messageId'];
     if (typeof messageId === 'string' && messageId.length > 0) {
       scan.matchedSteers.push({ messageId, promptIds: promptIdsFromSteerRecord(record) });
+      scan.optionsDirty = true;
       return;
     }
     const input = record['input'];
@@ -306,18 +323,26 @@ function scanRecord(scan: ColdScanState, record: HistoryWireRecord): void {
     return;
   }
   if (record.type !== 'turn.prompt') return;
-  scan.sawTurnPrompt = true;
+  if (!scan.sawTurnPrompt) {
+    scan.sawTurnPrompt = true;
+    scan.optionsDirty = true;
+  }
   const promptId = record['promptId'];
-  if (typeof promptId === 'string') scan.turnPromptIds.add(promptId);
+  if (typeof promptId === 'string' && !scan.turnPromptIds.has(promptId)) {
+    scan.turnPromptIds.add(promptId);
+    scan.optionsDirty = true;
+  }
   const origin = record['origin'] as { kind?: unknown; taskId?: unknown } | undefined;
   if (origin === undefined) return;
   if (
     (origin.kind === 'task' ||
       origin.kind === 'background_task' ||
       origin.kind === 'task_notification') &&
-    typeof origin.taskId === 'string'
+    typeof origin.taskId === 'string' &&
+    !scan.taskOriginTurnTaskIds.has(origin.taskId)
   ) {
     scan.taskOriginTurnTaskIds.add(origin.taskId);
+    scan.optionsDirty = true;
   }
 }
 

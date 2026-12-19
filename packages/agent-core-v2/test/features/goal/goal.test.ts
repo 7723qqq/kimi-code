@@ -1,15 +1,33 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  mock,
+  spyOn,
+} from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough, Readable, type Writable } from 'node:stream';
 
+import type { TurnOutcome } from '@moonshot-ai/core/loop/index';
+
 import type { IDisposable } from '#/_base/di/lifecycle';
 import { isUserCancellation } from '#/_base/utils/abort';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import { USER_PROMPT_ORIGIN, type PromptOrigin } from '#/agent/contextMemory/types';
-import { CoreLoopEvent, lastUserMessage, onCoreTurnLifecycle, turnOutcomeResult } from '#/agent/loop/coreLoopEvent';
-import type { TurnOutcome } from '@moonshot-ai/core/loop/index';
+import { IAgentGoalJudgeService, type JudgeVerdict } from '#/agent/goal/judge/goalJudgeService';
+import * as sqliteKnowledge from '#/agent/knowledge/sqliteKnowledge';
+import {
+  CoreLoopEvent,
+  lastUserMessage,
+  onCoreTurnLifecycle,
+  turnOutcomeResult,
+} from '#/agent/loop/coreLoopEvent';
 import {
   createMaxStepsExceededError,
   IAgentLoopService,
@@ -34,15 +52,18 @@ import { ErrorCodes, Error2, errorInfo, toKimiErrorPayload } from '#/errors';
 import { GoalErrors } from '#/features/goal/errors';
 import { IGoalDeadlineScheduler } from '#/features/goal/goalDeadlineScheduler';
 import { GoalUpdate, GoalUpdated } from '#/features/goal/goalOps';
-import { AgentGoalService, buildContinuationPrompt, IAgentGoalService } from '#/features/goal/goalService';
-import { IAgentGoalJudgeService, type JudgeVerdict } from '#/agent/goal/judge/goalJudgeService';
+import {
+  AgentGoalService,
+  buildContinuationPrompt,
+  IAgentGoalService,
+} from '#/features/goal/goalService';
 import { UpdateGoalToolInputSchema } from '#/features/goal/tools/update-goal/update-goal';
 import { IAgentSwarmService } from '#/features/swarm/agent/swarm';
-import * as sqliteKnowledge from '#/agent/knowledge/sqliteKnowledge';
+import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
 import { APIConnectionError, APIStatusError } from '#/llm-adapter/contract/errors';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
+import { IHostTimers } from '#/os/interface/hostTimers';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
-import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import type { ExecutableTool, RunnableToolExecution } from '#/tool/toolContract';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
@@ -50,8 +71,6 @@ import type { WireRecord } from '#/wire/record';
 import type { ToolCall } from '#human/llm/message';
 import type { TokenUsage } from '#human/llm/usage';
 import { waitForAssertion } from '#test/helpers/waitFor';
-import { shortTimeoutHostTimers } from '../../helpers/hostTimers';
-import { IHostTimers } from '#/os/interface/hostTimers';
 
 import { stubAgentContext } from '../../agent/agentContext/stubs';
 import { stubLoopWithHooks, type StubLoop, type StubTurn } from '../../agent/loop/stubs';
@@ -75,6 +94,7 @@ import {
   type TestAgentServiceOverride,
   wireRecordPersistenceServices,
 } from '../../harness';
+import { shortTimeoutHostTimers } from '../../helpers/hostTimers';
 import { stubAgentSwarm, stubGoalJudge, stubGoalJudgeDynamic } from './stubs';
 
 const judgeVerdicts: JudgeVerdict[] = [];
@@ -89,7 +109,10 @@ function createTestAgent(
   ...inputs: readonly (TestAgentServiceOverride | TestAgentOptions)[]
 ): TestAgentContext {
   const context = createUnrestoredTestAgent(
-    agentService(IAgentGoalJudgeService, stubGoalJudgeDynamic(() => judgeVerdicts.shift())),
+    agentService(
+      IAgentGoalJudgeService,
+      stubGoalJudgeDynamic(() => judgeVerdicts.shift()),
+    ),
     ...inputs,
   );
   return context;
@@ -632,7 +655,10 @@ describe('AgentGoalService', () => {
       const continuationTexts: string[] = [];
       onCoreTurnLifecycle(ctx.get(IEventBus), {
         onStarted: (_turnId, _envelope, started) => {
-          if (started.origin.kind === 'system_trigger' && started.origin.name === 'goal_continuation') {
+          if (
+            started.origin.kind === 'system_trigger' &&
+            started.origin.name === 'goal_continuation'
+          ) {
             continuationTexts.push(JSON.stringify(context.get()));
           }
         },
@@ -1040,14 +1066,18 @@ describe('AgentGoalService core workflow hooks', () => {
     await ctx?.dispose();
   });
 
-  async function startLiveContinuation(): Promise<ReturnType<typeof spyOn<IAgentLoopService, 'cancel'>>> {
+  async function startLiveContinuation(): Promise<
+    ReturnType<typeof spyOn<IAgentLoopService, 'cancel'>>
+  > {
     const turn: StubTurn = {
       ...makeTurn(41),
       result: new Promise<never>(() => {}),
     };
     spyOn(loopService, 'submit').mockReturnValue({ id: 'p' });
     spyOn(loopService, 'waitPrompt').mockImplementation(((id: string, mode: string) =>
-      mode === 'launched' ? Promise.resolve(turn) : new Promise(() => {})) as unknown as IAgentLoopService['waitPrompt']);
+      mode === 'launched'
+        ? Promise.resolve(turn)
+        : new Promise(() => {})) as unknown as IAgentLoopService['waitPrompt']);
     const cancel = spyOn(loopService, 'cancel').mockReturnValue(true);
 
     await goals.createGoal({ objective: 'finish the task' });
@@ -1314,7 +1344,9 @@ describe('AgentGoalService core workflow hooks', () => {
     publishCoreTurnStarted(eventBus, editedTurn.id, USER_PROMPT_ORIGIN);
     await goals.editGoalObjective({ objective: 'new task' });
     spyOn(loopService, 'submit').mockReturnValue({ id: 'p' });
-    spyOn(loopService, 'waitPrompt').mockImplementation((() => new Promise(() => {})) as unknown as IAgentLoopService['waitPrompt']);
+    spyOn(loopService, 'waitPrompt').mockImplementation(
+      (() => new Promise(() => {})) as unknown as IAgentLoopService['waitPrompt'],
+    );
     endTurn(eventBus, editedTurn);
 
     const nextTurn = makeTurn(73);
@@ -1472,7 +1504,10 @@ describe('AgentGoalService core workflow hooks', () => {
       });
 
       const continuationTurn = makeTurn(loopService.launches[0]!);
-      publishCoreTurnStarted(eventBus, continuationTurn.id, { kind: 'system_trigger', name: 'goal_continuation' });
+      publishCoreTurnStarted(eventBus, continuationTurn.id, {
+        kind: 'system_trigger',
+        name: 'goal_continuation',
+      });
       const replacement = await goals.createGoal({ objective: 'new task', replace: true });
 
       await loopService.hooks.onWillBeginStep.run({
@@ -1688,7 +1723,10 @@ describe('AgentGoalService core workflow hooks', () => {
 
     await waitForAssertion(() => expect(loopService.launches).toHaveLength(1));
     const continuation = makeTurn(loopService.launches[0]!);
-    publishCoreTurnStarted(eventBus, continuation.id, { kind: 'system_trigger', name: 'goal_continuation' });
+    publishCoreTurnStarted(eventBus, continuation.id, {
+      kind: 'system_trigger',
+      name: 'goal_continuation',
+    });
     await loopService.hooks.onWillBeginStep.run({
       turnId: continuation.id,
       step: 1,
@@ -1967,7 +2005,10 @@ describe('AgentGoalService core workflow hooks', () => {
     await goals.createGoal({ objective: 'finish the task' });
 
     eventBus.publish(
-      new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.started', turnId: 5, trigger: 'normal' } }),
+      new CoreLoopEvent({
+        agentId: 'main',
+        event: { type: 'turn.started', turnId: 5, trigger: 'normal' },
+      }),
     );
     eventBus.publish(
       new CoreLoopEvent({
@@ -1975,7 +2016,11 @@ describe('AgentGoalService core workflow hooks', () => {
         event: {
           type: 'turn.ended',
           turnId: 5,
-          outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'prompt', reason: 'blocked' } },
+          outcome: {
+            type: 'blocked',
+            at: 'turn.starting',
+            cause: { by: 'prompt', reason: 'blocked' },
+          },
         },
       }),
     );
@@ -2089,7 +2134,10 @@ describe('AgentGoalService agent eligibility', () => {
       (goals: IAgentGoalService) => goals.isObjectiveEditedSinceTurnStart(1),
     ],
     ['createGoal', (goals: IAgentGoalService) => goals.createGoal({ objective: 'work' })],
-    ['editGoalObjective', (goals: IAgentGoalService) => goals.editGoalObjective({ objective: 'work' })],
+    [
+      'editGoalObjective',
+      (goals: IAgentGoalService) => goals.editGoalObjective({ objective: 'work' }),
+    ],
     ['pauseGoal', (goals: IAgentGoalService) => goals.pauseGoal()],
     ['resumeGoal', (goals: IAgentGoalService) => goals.resumeGoal()],
     [
@@ -2870,7 +2918,10 @@ describe('AgentGoalService WaitFor regression', () => {
       const continuationTurnIds: number[] = [];
       onCoreTurnLifecycle(ctx.get(IEventBus), {
         onStarted: (turnId, _envelope, started) => {
-          if (started.origin.kind === 'system_trigger' && started.origin.name === 'goal_continuation') {
+          if (
+            started.origin.kind === 'system_trigger' &&
+            started.origin.name === 'goal_continuation'
+          ) {
             continuationTurnIds.push(turnId);
           }
         },
@@ -2971,7 +3022,10 @@ describe('AgentGoalService WaitFor background scenarios', () => {
     const endedReasons: string[] = [];
     onCoreTurnLifecycle(ctx.get(IEventBus), {
       onStarted: (turnId, _envelope, started) => {
-        if (started.origin.kind === 'system_trigger' && started.origin.name === 'goal_continuation') {
+        if (
+          started.origin.kind === 'system_trigger' &&
+          started.origin.name === 'goal_continuation'
+        ) {
           continuationTurnIds.push(turnId);
         }
       },
@@ -3279,7 +3333,10 @@ describe('AgentGoalService WaitFor flag', () => {
       const secondHistory = JSON.stringify(ctx.llmCalls[1]?.history);
       const thirdHistory = JSON.stringify(ctx.llmCalls[2]?.history);
       expect(secondHistory).not.toContain('Repeated check failure');
-      expect(thirdHistory).toContain('Repeated check failure (2 consecutive turns for the same reason)');
+      expect(thirdHistory).toContain(
+        'Repeated check failure (2 consecutive turns for the same reason)',
+      );
+      expect(thirdHistory).toContain('make a concrete change that addresses the reason');
       expect(thirdHistory).toContain('materially different fix or verification strategy');
     } finally {
       judgeVerdicts.length = 0;

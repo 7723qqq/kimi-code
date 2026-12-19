@@ -708,9 +708,12 @@ export class AcpServer {
    * push leaves the client's slash-command palette empty.
    */
   private scheduleAvailableCommandsUpdate(acpSession: AcpSession): void {
-    setTimeout(() => {
+    const sessionId = acpSession.sessionId;
+    const timer = setTimeout(() => {
+      if (this.sessions.get(sessionId) !== acpSession) return;
       void acpSession.emitAvailableCommandsUpdate();
     }, 0);
+    timer.unref?.();
   }
 
   private async bindDefaultModel(agent: AgentHandle): Promise<void> {

@@ -4,7 +4,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { IOAuthService } from '@moonshot-ai/agent-core-v2';
-import { KIMI_CODE_PROVIDER_NAME } from '@moonshot-ai/kimi-code-oauth';
+import {
+  BUSINESS_WORKSPACE_DISABLED_ERROR_CODE,
+  BUSINESS_WORKSPACE_DISABLED_MESSAGE,
+  BusinessMembershipRevokedError,
+  KIMI_CODE_PROVIDER_NAME,
+  OAuthWorkspaceSwitchError,
+  type DeviceAuthorization,
+} from '@moonshot-ai/kimi-code-oauth';
 
 import { KimiAuthFacade, type KimiAuthIdentityChange } from '#/auth';
 import { SDKRpcClientV2 } from '#/sdk-rpc-client-v2';
@@ -16,6 +23,7 @@ interface ToolkitStub {
   login: (...args: readonly unknown[]) => Promise<unknown>;
   logout: (...args: readonly unknown[]) => Promise<unknown>;
   switchWorkspace: (...args: readonly unknown[]) => Promise<unknown>;
+  getCachedAccessToken: (...args: readonly unknown[]) => Promise<string | undefined>;
 }
 
 describe('KimiAuthFacade identity notifications', () => {
@@ -156,5 +164,132 @@ describe('KimiAuthFacade identity notifications', () => {
     } finally {
       await client.close();
     }
+  });
+});
+
+describe('KimiAuthFacade telemetry', () => {
+  let homeDir: string;
+  let configPath: string;
+  let telemetry: {
+    track: ReturnType<typeof mock>;
+    flush: ReturnType<typeof mock>;
+  };
+  let facade: KimiAuthFacade;
+  let toolkit: ToolkitStub;
+
+  beforeEach(async () => {
+    homeDir = await mkdtemp(join(tmpdir(), 'kimi-auth-facade-telemetry-'));
+    configPath = join(homeDir, 'config.toml');
+    await writeFile(configPath, '', 'utf8');
+    telemetry = { track: mock(), flush: mock(() => Promise.resolve()) };
+    facade = new KimiAuthFacade({ homeDir, configPath, telemetry });
+    toolkit = Reflect.get(facade, 'toolkit') as ToolkitStub;
+  });
+
+  afterEach(async () => {
+    mock.restore();
+    await rm(homeDir, { recursive: true, force: true });
+  });
+
+  it('distinguishes device-code login from cached credential refresh', async () => {
+    const deviceAuth: DeviceAuthorization = {
+      userCode: 'ABCD-EFGH',
+      deviceCode: 'device-code',
+      verificationUri: 'https://example.com/device',
+      verificationUriComplete: 'https://example.com/device?code=ABCD-EFGH',
+      expiresIn: 900,
+      interval: 5,
+    };
+    spyOn(toolkit, 'login').mockImplementation(async (_provider, options) => {
+      await (options as { onDeviceCode?: (auth: DeviceAuthorization) => void | Promise<void> }).onDeviceCode?.(deviceAuth);
+      return {
+        providerName: KIMI_CODE_PROVIDER_NAME,
+        ok: true,
+        provision: { providerName: KIMI_CODE_PROVIDER_NAME, defaultModel: 'model', defaultThinking: false, models: [] },
+      };
+    });
+
+    await facade.login(KIMI_CODE_PROVIDER_NAME);
+    expect(telemetry.track).toHaveBeenLastCalledWith('oauth_login_finished', expect.objectContaining({
+      provider: KIMI_CODE_PROVIDER_NAME,
+      status: 'authenticated',
+      already_logged_in: false,
+    }));
+
+    spyOn(toolkit, 'login').mockResolvedValue({
+      providerName: KIMI_CODE_PROVIDER_NAME,
+      ok: true,
+      provision: { providerName: KIMI_CODE_PROVIDER_NAME, defaultModel: 'model', defaultThinking: false, models: [] },
+    });
+    await facade.login();
+    expect(telemetry.track).toHaveBeenLastCalledWith('oauth_login_finished', expect.objectContaining({
+      provider: KIMI_CODE_PROVIDER_NAME,
+      status: 'authenticated',
+      already_logged_in: true,
+    }));
+  });
+
+  it('classifies denied and cancelled login telemetry separately', async () => {
+    spyOn(toolkit, 'login').mockRejectedValueOnce(new BusinessMembershipRevokedError('REASON_BUSINESS_MEMBER_REMOVED'));
+    await expect(facade.login()).rejects.toThrow();
+    expect(telemetry.track).toHaveBeenLastCalledWith('oauth_login_finished', expect.objectContaining({
+      status: 'denied',
+      error_type: 'REASON_BUSINESS_MEMBER_REMOVED',
+    }));
+
+    const controller = new AbortController();
+    spyOn(toolkit, 'login').mockImplementationOnce(async () => {
+      controller.abort();
+      throw new Error('aborted');
+    });
+    await expect(facade.login(KIMI_CODE_PROVIDER_NAME, { signal: controller.signal })).rejects.toThrow('aborted');
+    expect(telemetry.track).toHaveBeenLastCalledWith('oauth_login_finished', expect.objectContaining({
+      status: 'cancelled',
+    }));
+  });
+
+  it('flushes logout telemetry before removing managed credentials', async () => {
+    const order: string[] = [];
+    spyOn(toolkit, 'getCachedAccessToken').mockResolvedValue('cached-token');
+    spyOn(toolkit, 'logout').mockImplementation(async () => {
+      order.push('logout');
+      return { providerName: KIMI_CODE_PROVIDER_NAME, ok: true };
+    });
+    telemetry.flush.mockImplementation(async () => {
+      order.push('flush');
+    });
+
+    await facade.logout();
+    expect(order).toEqual(['flush', 'logout']);
+    expect(telemetry.track).toHaveBeenCalledWith('logout', {
+      provider: KIMI_CODE_PROVIDER_NAME,
+      trigger: 'user',
+    });
+  });
+
+  it('reports workspace switch success and OAuth failures', async () => {
+    spyOn(toolkit, 'switchWorkspace').mockResolvedValueOnce({
+      providerName: KIMI_CODE_PROVIDER_NAME,
+      ok: true,
+      target: { kind: 'business', businessId: 'biz-1' },
+    });
+    await facade.switchWorkspace({ kind: 'business', businessId: 'biz-1' });
+    expect(telemetry.track).toHaveBeenLastCalledWith('oauth_workspace_switch_finished', expect.objectContaining({
+      outcome: 'ok',
+      target_type: 'business',
+      business_id: 'biz-1',
+    }));
+
+    spyOn(toolkit, 'switchWorkspace').mockRejectedValueOnce(new OAuthWorkspaceSwitchError(
+      BUSINESS_WORKSPACE_DISABLED_MESSAGE,
+      { status: 403, oauthError: BUSINESS_WORKSPACE_DISABLED_ERROR_CODE, committed: false },
+    ));
+    await expect(facade.switchWorkspace({ kind: 'business', businessId: 'biz-disabled' })).rejects.toThrow(
+      BUSINESS_WORKSPACE_DISABLED_MESSAGE,
+    );
+    expect(telemetry.track).toHaveBeenLastCalledWith('oauth_workspace_switch_finished', expect.objectContaining({
+      outcome: 'error',
+      error_type: BUSINESS_WORKSPACE_DISABLED_ERROR_CODE,
+    }));
   });
 });

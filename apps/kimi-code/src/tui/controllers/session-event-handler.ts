@@ -280,6 +280,7 @@ export class SessionEventHandler {
   private queuedGoalPromotionInFlight = false;
   private queuedGoalPromotionTimer: RenderTimerHandle | undefined;
   private stepRetryAttemptTimer: RenderTimerHandle | undefined;
+  private compactionQueueDispatchTimer: RenderTimerHandle | undefined;
 
   resetRuntimeState(): void {
     this.backgroundTasks.clear();
@@ -301,6 +302,11 @@ export class SessionEventHandler {
     this.queuedGoalPromotionPending = false;
     this.queuedGoalPromotionInFlight = false;
     this.clearQueuedGoalPromotionTimer();
+    if (this.compactionQueueDispatchTimer !== undefined) {
+      this.timers.clearTimeout(this.compactionQueueDispatchTimer);
+      this.compactionQueueDispatchTimer = undefined;
+      this.host.state.queuedMessageDispatchPending = false;
+    }
     // Clear the retry timer AND the stale `stepRetry` appState — switching
     // sessions mid-backoff must not leave the previous session's countdown.
     this.clearStepRetry();
@@ -916,15 +922,17 @@ export class SessionEventHandler {
     const { state, streamingUI } = this.host;
     streamingUI.timeline.callDelta(event.toolCallId, event.name);
     streamingUI.accumulateToolCallDelta(event.toolCallId, event.name, event.argumentsPart);
-    const preview = streamingUI.getStreamingToolCallPreview(event.toolCallId);
+    const streamName = streamingUI.getStreamingToolCallName(event.toolCallId);
     if (
-      preview !== undefined &&
-      (preview.name === 'AgentSwarm' ||
-        this.subAgentEventHandler.hasAgentSwarmProgress(event.toolCallId))
+      streamName === 'AgentSwarm' ||
+      this.subAgentEventHandler.hasAgentSwarmProgress(event.toolCallId)
     ) {
-      this.subAgentEventHandler.handleAgentSwarmToolCallDelta(event.toolCallId, preview.args, {
-        streamingArguments: preview.argumentsText,
-      });
+      const preview = streamingUI.getStreamingToolCallPreview(event.toolCallId);
+      if (preview !== undefined) {
+        this.subAgentEventHandler.handleAgentSwarmToolCallDelta(event.toolCallId, preview.args, {
+          streamingArguments: preview.argumentsText,
+        });
+      }
     }
 
     this.host.patchLivePane({
@@ -1279,7 +1287,7 @@ export class SessionEventHandler {
     }, 0);
   }
 
-  private clearQueuedGoalPromotionTimer(): void {
+  clearQueuedGoalPromotionTimer(): void {
     if (this.queuedGoalPromotionTimer === undefined) return;
     this.timers.clearTimeout(this.queuedGoalPromotionTimer);
     this.queuedGoalPromotionTimer = undefined;
@@ -1643,7 +1651,13 @@ export class SessionEventHandler {
       });
       this.host.resetLivePane();
       if (next !== undefined) {
-        this.timers.setTimeout(() => {
+        if (this.compactionQueueDispatchTimer !== undefined) {
+          this.timers.clearTimeout(this.compactionQueueDispatchTimer);
+        }
+        const session = this.host.session;
+        this.compactionQueueDispatchTimer = this.timers.setTimeout(() => {
+          this.compactionQueueDispatchTimer = undefined;
+          if (this.host.session !== session || this.host.aborted) return;
           this.host.state.queuedMessageDispatchPending = false;
           sendQueued(next);
         }, 0);

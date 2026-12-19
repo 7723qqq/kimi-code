@@ -88,6 +88,10 @@ async function mountLab(setConfig: ReturnType<typeof vi.fn>): Promise<void> {
             serverFeature('sidebar_multi_tab'),
             serverFeature('tower', { effectTiming: 'restart' }),
             serverFeature('micro_compaction'),
+            serverFeature('custom_flag', {
+              title: 'Custom feature',
+              description: 'Custom feature description',
+            }),
           ],
           backend: 'v2',
           webTitle: '',
@@ -126,6 +130,10 @@ async function mountLab(setConfig: ReturnType<typeof vi.fn>): Promise<void> {
     serverFeature('sidebar_multi_tab'),
     serverFeature('tower', { effectTiming: 'restart' }),
     serverFeature('micro_compaction'),
+    serverFeature('custom_flag', {
+      title: 'Custom feature',
+      description: 'Custom feature description',
+    }),
   ] as never;
   store.config = { providers: {}, promptOptimizer: { effort: 'low', timeoutMs: 20000 } } as never;
   await flush();
@@ -186,9 +194,14 @@ describe('SettingsDialog Lab tab', () => {
     );
     await mountLab(setConfig);
 
-    expect(document.body.textContent).toContain('All experimental features');
+    const text = document.body.textContent;
+    expect(text).toContain('All experimental features');
+    expect(text).toContain('Micro compaction (cache-miss tool-result truncation)');
+    expect(text).toContain('After a prompt-cache miss');
+    expect(text).toContain('Custom feature');
+    expect(text).toContain('Custom feature description');
 
-    switchByLabel('micro_compaction').click();
+    switchByLabel('Micro compaction (cache-miss tool-result truncation)').click();
     await flush();
 
     expect(setConfig).toHaveBeenCalledWith({

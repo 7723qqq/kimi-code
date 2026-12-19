@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createApp, h, ref, type App } from 'vue';
+import { createApp, h, nextTick, ref, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import HighlightedCode from '../src/HighlightedCode.vue';
 
@@ -64,6 +64,22 @@ function selectAllAndCopy(wrapper: HTMLElement): ClipboardPayload {
 }
 
 describe('HighlightedCode copy serialization with string code prop', () => {
+  it('virtualizes large plain code while retaining the complete row count in the scroll model', async () => {
+    const rows = Array.from({ length: 10_000 }, (_, index) => `line ${index}`);
+    const wrapper = document.createElement('div');
+    wrapper.className = 'fp-body';
+    host.append(wrapper);
+    app = createApp({
+      render: () => h(HighlightedCode, { code: rows, lineNumbers: true, framed: false, virtualize: true }),
+    });
+    app.mount(wrapper);
+    await nextTick();
+
+    expect(wrapper.querySelectorAll('.hl-row').length).toBeLessThan(rows.length);
+    expect(wrapper.querySelector('.hl-row')?.getAttribute('data-line')).toBe('1');
+    expect(selectAllAndCopy(wrapper).plain).toBe(rows.join('\n'));
+  });
+
   it('preserves blank lines, HTML escaping, and the trailing newline for LF input', () => {
     const source = 'if (a < b && c > d) {\n  "x & y"\n}\n\nexport const third = 3;\n';
     const wrapper = mountCode(source);

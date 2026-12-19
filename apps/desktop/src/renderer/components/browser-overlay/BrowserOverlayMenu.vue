@@ -326,6 +326,11 @@ function onKeydown(event: KeyboardEvent): void {
   if (event.isComposing || event.keyCode === 229) return;
   const current = config.value;
   if (current === null) return;
+  if (current.kind === 'menu' && current.submitOnCtrlEnter === true && event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+    event.preventDefault();
+    dismiss('dismiss');
+    return;
+  }
   if (current.kind === 'menu' && current.modelMenu !== undefined) return;
   if (event.key === 'Escape') {
     if (current.kind === 'dialog' && current.loading === true) return;
@@ -425,6 +430,7 @@ onUnmounted(() => {
       @select-model="(modelId, effort, fromSearch) => config?.kind === 'menu' && bridge?.activate({ requestId: config.requestId, itemId: 'model-menu', modelAction: { type: 'select-model', modelId, ...(effort === undefined ? {} : { effort }), ...(fromSearch === true ? { fromSearch: true } : {}) } satisfies QuickModelMenuAction })"
       @select-effort="(effort) => config?.kind === 'menu' && bridge?.activate({ requestId: config.requestId, itemId: 'model-menu', modelAction: { type: 'select-effort', effort } satisfies QuickModelMenuAction })"
       @select-provider="(providerId) => config?.kind === 'menu' && bridge?.activate({ requestId: config.requestId, itemId: 'model-menu', modelAction: { type: 'select-provider', providerId } satisfies QuickModelMenuAction })"
+      @set-default-model="(modelId) => config?.kind === 'menu' && bridge?.activate({ requestId: config.requestId, itemId: 'model-menu', modelAction: { type: 'set-default-model', modelId } satisfies QuickModelMenuAction })"
       @dismiss="dismiss('escape')"
     />
     <Menu

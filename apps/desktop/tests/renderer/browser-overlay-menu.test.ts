@@ -181,6 +181,7 @@ describe('browser overlay menu renderer adapter', () => {
       activeProviderLabel: 'Provider P',
       currentModelId: 'p/m',
       currentEffort: 'high',
+      defaultModelId: 'p/m',
       effortDescriptions: { low: '轻量思考', high: '深入思考' },
     });
     const menu = scope.run(() =>
@@ -200,7 +201,7 @@ describe('browser overlay menu renderer adapter', () => {
       width: 240,
       maxHeight: 480,
       items: [],
-      modelMenu: expect.objectContaining({ activeProvider: 'p', currentModelId: 'p/m', effortDescriptions: { low: '轻量思考', high: '深入思考' } }),
+      modelMenu: expect.objectContaining({ activeProvider: 'p', currentModelId: 'p/m', defaultModelId: 'p/m', effortDescriptions: { low: '轻量思考', high: '深入思考' } }),
     }));
     const sent = sentModelMenu();
     expect(isProxy(sent)).toBe(false);
@@ -215,6 +216,10 @@ describe('browser overlay menu renderer adapter', () => {
     expect(onModelAction).toHaveBeenCalledWith(action);
     expect(onSelect).not.toHaveBeenCalled();
     expect(menu.open.value).toBe(true);
+
+    const defaultAction: QuickModelMenuAction = { type: 'set-default-model', modelId: 'p/m2' };
+    actionListener?.({ menuId: openMenu.mock.lastCall![0].menuId, itemId: 'model-menu', keepOpen: true, modelAction: defaultAction });
+    expect(onModelAction).toHaveBeenLastCalledWith(defaultAction);
     scope.stop();
   });
 });

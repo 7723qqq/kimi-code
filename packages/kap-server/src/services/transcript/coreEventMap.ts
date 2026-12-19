@@ -248,6 +248,7 @@ export class AgentTranscriptProjector {
   private openText: OpenTextFrame | undefined;
   private openThinking: OpenTextFrame | undefined;
   private readonly toolFrames = new Map<string, ToolFrameRecord>();
+  private static readonly MAX_TOOL_FRAMES = 512;
   private readonly tasks = new Map<string, TranscriptTask>();
   private readonly shellTasks = new Map<string, string>();
   private readonly subagentTaskIds = new Map<string, string>();
@@ -684,12 +685,35 @@ export class AgentTranscriptProjector {
     ops.push({ op: 'turn.upsert', turn: this.currentTurn });
     this.currentStep = undefined;
     this.pendingTaskNotifications = [];
+    this.pruneTurnToolFrames(turnId, event.reason);
     if (event.reason === 'cancelled' && event.interruptReason === 'user_cancelled') {
       ops.push(
         this.markerOp('interruption', { turnId: event.turnId, reason: event.interruptReason }),
       );
     }
     return ops;
+  }
+
+  private pruneTurnToolFrames(
+    turnId: string,
+    reason: 'completed' | 'cancelled' | 'failed' | 'blocked',
+  ): void {
+    const dropAll = reason === 'cancelled' || reason === 'failed';
+    for (const [toolCallId, entry] of this.toolFrames) {
+      if (entry.turnId === turnId && (dropAll || entry.frame.state !== 'running')) {
+        this.toolFrames.delete(toolCallId);
+      }
+    }
+    if (this.toolFrames.size <= AgentTranscriptProjector.MAX_TOOL_FRAMES) return;
+    for (const [toolCallId, entry] of this.toolFrames) {
+      if (this.toolFrames.size <= AgentTranscriptProjector.MAX_TOOL_FRAMES) return;
+      if (entry.frame.state !== 'running') this.toolFrames.delete(toolCallId);
+    }
+    while (this.toolFrames.size > AgentTranscriptProjector.MAX_TOOL_FRAMES) {
+      const oldest = this.toolFrames.keys().next();
+      if (oldest.done) break;
+      this.toolFrames.delete(oldest.value);
+    }
   }
 
   private takeTurnUsage(turnId: string): TranscriptUsage | undefined {

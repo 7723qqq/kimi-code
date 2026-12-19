@@ -221,6 +221,36 @@ export const AdvisorConfigSchema = z.object({
 
 export type AdvisorConfig = z.infer<typeof AdvisorConfigSchema>;
 
+export const CompletionGuardModeSchema = z.enum([
+  'off',
+  'observe',
+  'msg_only',
+  'thinking_only',
+  'thinking_and_msg',
+  'prefill_thinking',
+]);
+
+export const CompletionGuardConfigSchema = z.object({
+  enabled: z.boolean().optional(),
+  mode: CompletionGuardModeSchema.optional(),
+  maxStopsWithoutProgress: z.number().int().min(1).max(20).optional(),
+  maxAttemptsPerItem: z.number().int().min(1).max(10).optional(),
+  stripPrematureText: z.boolean().optional(),
+  proactiveCheckpoints: z.boolean().optional(),
+  proactiveEditThreshold: z.number().int().min(1).max(50).optional(),
+  proactiveLineThreshold: z.number().int().min(20).max(5000).optional(),
+  detectBlindWrite: z.boolean().optional(),
+  repeatActionThreshold: z.number().int().min(2).max(10).optional(),
+  rehydrateAfterCompaction: z.boolean().optional(),
+  injectHostVerifyResult: z.boolean().optional(),
+  auditLog: z.string().optional(),
+  stateFile: z.string().optional(),
+  checks: z.record(z.string(), z.unknown()).optional(),
+  providers: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
+});
+
+export type CompletionGuardConfig = z.infer<typeof CompletionGuardConfigSchema>;
+
 export const MAX_MCP_TIMEOUT_MS = 2_147_483_647;
 const McpTimeoutMsSchema = z.number().int().min(1).max(MAX_MCP_TIMEOUT_MS);
 
@@ -410,6 +440,7 @@ export const KimiConfigSchema = z.object({
   secondaryModel: SecondaryModelConfigSchema.optional(),
   promptOptimizer: PromptOptimizerConfigSchema.optional(),
   advisor: AdvisorConfigSchema.optional(),
+  completionGuard: CompletionGuardConfigSchema.optional(),
   mcp: McpConfigSchema.optional(),
   image: ImageConfigSchema.optional(),
   modelCatalog: ModelCatalogConfigSchema.optional(),
@@ -433,6 +464,7 @@ const SubagentConfigPatchSchema = SubagentConfigSchema.partial();
 const SecondaryModelConfigPatchSchema = SecondaryModelConfigSchema.partial();
 const PromptOptimizerConfigPatchSchema = PromptOptimizerConfigSchema.partial();
 const AdvisorConfigPatchSchema = AdvisorConfigSchema.partial();
+const CompletionGuardConfigPatchSchema = CompletionGuardConfigSchema.partial();
 const McpConfigPatchSchema = McpConfigSchema.partial();
 const ImageConfigPatchSchema = ImageConfigSchema.partial();
 const ModelCatalogConfigPatchSchema = ModelCatalogConfigSchema.partial();
@@ -469,6 +501,7 @@ export const KimiConfigPatchSchema = z
     secondaryModel: SecondaryModelConfigPatchSchema.optional(),
     promptOptimizer: PromptOptimizerConfigPatchSchema.optional(),
     advisor: AdvisorConfigPatchSchema.optional(),
+    completionGuard: CompletionGuardConfigPatchSchema.optional(),
     mcp: McpConfigPatchSchema.optional(),
     image: ImageConfigPatchSchema.optional(),
     modelCatalog: ModelCatalogConfigPatchSchema.optional(),

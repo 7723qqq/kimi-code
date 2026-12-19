@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, Menu } from '@moonshot-ai/app-ui';
 import { effortLabel, providerDisplayName, segmentsFor, type ModelThinkingInfo } from '@moonshot-ai/app-core/lib';
@@ -7,12 +7,17 @@ import { modelsStore } from '@moonshot-ai/app-client/stores';
 
 export type SecondaryModelGroup = { provider: string; options: Array<{ id: string; label: string }> };
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   modelValue: string;
   effort: string;
   groups: SecondaryModelGroup[];
   modelInfoById: Record<string, ModelThinkingInfo>;
-}>();
+  emptyLabel?: string;
+  ariaLabel?: string;
+}>(), {
+  emptyLabel: '',
+  ariaLabel: '',
+});
 
 const emit = defineEmits<{ select: [value: { model: string | null; effort?: string }] }>();
 
@@ -20,6 +25,7 @@ const { t } = useI18n();
 const providerCatalog = modelsStore();
 
 const FOLLOW_DEFAULT_MODEL_ID = '';
+const ALL_PROVIDERS = '__all__';
 const FLYOUT_WIDTH = 188;
 const HOVER_CLOSE_DELAY = 250;
 const VIEWPORT_MARGIN = 8;
@@ -36,6 +42,8 @@ const flipUp = ref(false);
 const menuStyle = ref<Record<string, string>>({});
 const menuId = `sm-picker-${Math.random().toString(36).slice(2, 9)}`;
 
+const activeProvider = ref(ALL_PROVIDERS);
+const searchQuery = ref('');
 const activeModelId = ref('');
 const flyoutFor = ref<string | null>(null);
 const flyoutDir = ref<'right' | 'left'>('right');
@@ -49,10 +57,41 @@ let hoverCloseTimer: ReturnType<typeof setTimeout> | null = null;
 const flatModels = computed<Array<{ id: string; label: string }>>(() =>
   props.groups.flatMap((group) => group.options),
 );
+
+const providerTabs = computed(() => [
+  { id: ALL_PROVIDERS, label: t('settings.modelPickerAllProviders') },
+  ...props.groups.map((group) => ({
+    id: group.provider,
+    label: providerDisplayName(group.provider, t, providerCatalog.providers),
+  })),
+]);
+
+const filteredGroups = computed(() => {
+  const query = searchQuery.value.trim().toLowerCase();
+  return props.groups
+    .filter((group) => activeProvider.value === ALL_PROVIDERS || group.provider === activeProvider.value)
+    .map((group) => {
+      const providerLabel = providerDisplayName(group.provider, t, providerCatalog.providers);
+      return {
+        provider: group.provider,
+        options: query.length === 0
+          ? group.options
+          : group.options.filter((option) =>
+              `${option.label} ${option.id} ${providerLabel}`.toLowerCase().includes(query)),
+      };
+    })
+    .filter((group) => group.options.length > 0);
+});
+
+const visibleModelIds = computed(() => new Set(filteredGroups.value.flatMap((group) => group.options.map((option) => option.id))));
+
 const modelIds = computed(() => [
   FOLLOW_DEFAULT_MODEL_ID,
-  ...flatModels.value.map((option) => option.id),
+  ...filteredGroups.value.flatMap((group) => group.options.map((option) => option.id)),
 ]);
+
+const emptyLabelText = computed(() => props.emptyLabel || t('settings.noSecondaryModel'));
+const ariaLabelText = computed(() => props.ariaLabel || t('settings.secondaryModel'));
 
 const modelLabel = computed(() => {
   if (!props.modelValue) return '';
@@ -60,8 +99,19 @@ const modelLabel = computed(() => {
 });
 
 const displayText = computed(() => {
-  if (!props.modelValue) return t('settings.noSecondaryModel');
+  if (!props.modelValue) return emptyLabelText.value;
   return props.effort ? `${modelLabel.value} · ${effortLabel(props.effort)}` : modelLabel.value;
+});
+
+watch([activeProvider, searchQuery], () => {
+  if (activeModelId.value !== FOLLOW_DEFAULT_MODEL_ID && !visibleModelIds.value.has(activeModelId.value)) {
+    activeModelId.value = filteredGroups.value[0]?.options[0]?.id ?? FOLLOW_DEFAULT_MODEL_ID;
+  }
+  activeModelIndex.value = Math.max(0, modelIds.value.indexOf(activeModelId.value));
+  if (flyoutFor.value !== null && !visibleModelIds.value.has(flyoutFor.value)) {
+    flyoutFor.value = null;
+    focusColumn.value = 'models';
+  }
 });
 
 const flyoutEfforts = computed<Array<string | null>>(() => {
@@ -161,11 +211,25 @@ function closeFlyout(): void {
 function openMenu(): void {
   if (open.value) return;
   open.value = true;
+  activeProvider.value = ALL_PROVIDERS;
+  searchQuery.value = '';
   activeModelId.value = props.modelValue;
   activeModelIndex.value = Math.max(0, modelIds.value.indexOf(activeModelId.value));
   flyoutFor.value = null;
   focusColumn.value = 'models';
   void nextTick(positionMenu);
+}
+
+function selectProviderTab(id: string): void {
+  if (activeProvider.value === id) return;
+  activeProvider.value = id;
+  closeFlyout();
+}
+
+function onSearchKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape' || event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Enter') {
+    onKeydown(event);
+  }
 }
 
 function closeMenu({ restoreFocus = false } = {}): void {
@@ -326,7 +390,7 @@ onUnmounted(() => {
       :aria-controls="menuId"
       :aria-expanded="open"
       aria-haspopup="dialog"
-      :aria-label="t('settings.secondaryModel')"
+      :aria-label="ariaLabelText"
       @click="toggleMenu"
       @keydown="onKeydown"
     >
@@ -345,9 +409,33 @@ onUnmounted(() => {
         :class="{ 'sm-picker__menu--up': flipUp }"
         :style="menuStyle"
         role="dialog"
-        :aria-label="t('settings.secondaryModel')"
+        :aria-label="ariaLabelText"
       >
-        <div class="sm-picker__models" role="listbox" :aria-label="t('settings.secondaryModel')">
+        <div class="sm-picker__controls">
+          <div class="sm-picker__tabs" role="tablist" :aria-label="t('status.switchProvider')">
+            <button
+              v-for="tab in providerTabs"
+              :key="tab.id"
+              class="sm-picker__tab"
+              :class="{ 'is-active': activeProvider === tab.id }"
+              type="button"
+              role="tab"
+              :aria-selected="activeProvider === tab.id"
+              @click="selectProviderTab(tab.id)"
+            >
+              {{ tab.label }}
+            </button>
+          </div>
+          <input
+            v-model="searchQuery"
+            class="sm-picker__search"
+            type="search"
+            :placeholder="t('status.searchModels')"
+            :aria-label="t('status.searchModels')"
+            @keydown="onSearchKeydown"
+          />
+        </div>
+        <div class="sm-picker__models" role="listbox" :aria-label="ariaLabelText">
           <button
             class="sm-picker__option"
             :class="{
@@ -363,9 +451,9 @@ onUnmounted(() => {
             @click="selectFollowDefault"
           >
             <Icon class="sm-picker__check" name="check" size="sm" />
-            <span class="sm-picker__option-label">{{ t('settings.noSecondaryModel') }}</span>
+            <span class="sm-picker__option-label">{{ emptyLabelText }}</span>
           </button>
-          <template v-for="group in groups" :key="group.provider">
+          <template v-for="group in filteredGroups" :key="group.provider">
             <div class="sm-picker__group">{{ providerDisplayName(group.provider, t, providerCatalog.providers) }}</div>
             <button
               v-for="option in group.options"
@@ -389,6 +477,7 @@ onUnmounted(() => {
               <Icon class="sm-picker__flyout-caret" name="chevron-right" size="sm" />
             </button>
           </template>
+          <div v-if="filteredGroups.length === 0" class="sm-picker__empty">{{ t('status.noMatchingModels') }}</div>
         </div>
 
         <Menu
@@ -490,11 +579,67 @@ onUnmounted(() => {
   max-width: calc(100vw - 64px);
 }
 .sm-picker__menu.ui-menu { padding: 0; }
+.sm-picker__controls {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-2) 0;
+}
+.sm-picker__tabs {
+  display: flex;
+  gap: var(--space-1);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.sm-picker__tabs::-webkit-scrollbar { display: none; }
+.sm-picker__tab {
+  flex: none;
+  height: 26px;
+  padding: 0 var(--space-2);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-muted);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.sm-picker__tab:hover { background: var(--color-hover); color: var(--color-text-strong); }
+.sm-picker__tab.is-active {
+  background: var(--color-hover);
+  color: var(--color-text-strong);
+  font-weight: var(--weight-semibold);
+}
+.sm-picker__search {
+  width: 100%;
+  height: 30px;
+  padding: 0 var(--space-2);
+  border: var(--p-hairline) solid var(--color-line-strong);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--text-sm);
+}
+.sm-picker__search:focus,
+.sm-picker__search:focus-visible {
+  outline: none;
+  border-color: var(--color-accent);
+  box-shadow: var(--p-focus-ring);
+}
 .sm-picker__models {
   max-height: 280px;
   overflow-y: auto;
   padding: var(--menu-pad);
   border-radius: inherit;
+}
+.sm-picker__empty {
+  padding: var(--space-3) var(--space-2);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  text-align: center;
 }
 .sm-picker__flyout {
   position: absolute;

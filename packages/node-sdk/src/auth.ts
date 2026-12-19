@@ -164,12 +164,15 @@ export class KimiAuthFacade {
       const expired =
         error instanceof Error &&
         (error.name === 'DeviceCodeExpiredError' || error.name === 'DeviceCodeTimeoutError');
+      const failure = describeManagedOAuthFailure(error);
       this.options.telemetry?.track('oauth_login_finished', {
         provider: providerName ?? KIMI_CODE_PROVIDER_NAME,
         status: cancelled ? 'cancelled' : expired ? 'expired' : 'denied',
         duration_ms: Date.now() - startedAt,
         already_logged_in: false,
-        ...(cancelled ? {} : { error_type: error instanceof Error ? error.name : 'unknown' }),
+        ...(cancelled
+          ? {}
+          : { error_type: failure.errorCode ?? (error instanceof Error ? error.name : 'unknown') }),
       });
       throw error;
     }

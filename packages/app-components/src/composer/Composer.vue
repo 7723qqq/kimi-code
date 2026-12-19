@@ -3453,7 +3453,7 @@ const nativePermissionMenu = nativeMenuHost?.register({
   onSelect: id => { if (PERM_MODES.some(option => option.mode === id)) choosePermission(id as PermissionMode); },
 });
 const nativeModelMenu = nativeMenuHost?.register({
-  id: `${nativeMenuId}-models`, width: 240, maxHeight: 480, placement: 'top-end',
+  id: `${nativeMenuId}-models`, width: 240, maxHeight: 480, placement: 'top-end', submitOnCtrlEnter: true,
   items: () => [],
   modelMenu: () => quickModelMenuPayload.value,
   onSelect: () => {},

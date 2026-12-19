@@ -355,6 +355,7 @@ export class ExternalConversationFeed implements ConversationFeedLike {
 export class ExternalSessionWatcher implements IDisposable {
   private readonly cache = new WireRecordCache({ maxEntries: 64 });
   private readonly feeds = new Map<string, ExternalConversationFeed>();
+  private readonly pendingFeeds = new Map<string, Promise<ExternalConversationFeed | undefined>>();
   private readonly cachedFacts = new Map<
     string,
     { readonly facts: ExternalSessionFacts; readonly wireMtimeMs: number; readonly wireSize: number }
@@ -406,11 +407,28 @@ export class ExternalSessionWatcher implements IDisposable {
 
   async openFeed(sessionId: string, agentId: string): Promise<ExternalConversationFeed | undefined> {
     if (this.disposed) return undefined;
+    const key = feedKey(sessionId, agentId);
+    const pending = this.pendingFeeds.get(key);
+    if (pending !== undefined) return pending;
+    const promise = this.openFeedOnce(sessionId, agentId, key);
+    this.pendingFeeds.set(key, promise);
+    try {
+      return await promise;
+    } finally {
+      if (this.pendingFeeds.get(key) === promise) this.pendingFeeds.delete(key);
+    }
+  }
+
+  private async openFeedOnce(
+    sessionId: string,
+    agentId: string,
+    key: string,
+  ): Promise<ExternalConversationFeed | undefined> {
+    if (this.disposed) return undefined;
     const holder = this.inspectExternalHolder(sessionId);
     if (holder === undefined) return undefined;
     const paths = await this.resolvePaths(sessionId, agentId);
     if (paths === undefined) return undefined;
-    const key = feedKey(sessionId, agentId);
     const existing = this.feeds.get(key);
     if (existing !== undefined) {
       await existing.ready;
@@ -422,6 +440,7 @@ export class ExternalSessionWatcher implements IDisposable {
       existing.refresh();
       return existing;
     }
+    if (this.disposed) return undefined;
     const feed = new ExternalConversationFeed(
       this,
       sessionId,
@@ -434,9 +453,10 @@ export class ExternalSessionWatcher implements IDisposable {
       await feed.ready;
     } catch (error) {
       if (this.feeds.get(key) === feed) this.feeds.delete(key);
+      feed.dispose();
       throw error;
     }
-    if (this.inspectExternalHolder(sessionId) === undefined) {
+    if (this.disposed || this.inspectExternalHolder(sessionId) === undefined) {
       this.discardFeed(key, feed);
       return;
     }
@@ -603,6 +623,7 @@ export class ExternalSessionWatcher implements IDisposable {
     this.disposed = true;
     for (const feed of this.feeds.values()) feed.dispose();
     this.feeds.clear();
+    this.pendingFeeds.clear();
     this.cachedFacts.clear();
     this.stateListeners.clear();
     this.releaseListeners.clear();

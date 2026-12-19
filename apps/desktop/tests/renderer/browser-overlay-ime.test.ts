@@ -45,6 +45,24 @@ it.each([{ isComposing: true, keyCode: 27 }, { isComposing: false, keyCode: 229 
   app.unmount();
 });
 
+it('dismisses a model menu on Ctrl/Cmd+Enter so the staged selection commits', () => {
+  const dismiss = vi.fn();
+  vi.stubGlobal('window', { cancelAnimationFrame() {}, clearTimeout() {}, addEventListener() {}, removeEventListener() {}, kimiBrowserOverlay: { ready() {}, onConfig: () => () => {}, onShown: () => () => {}, onHide: () => () => {}, dismiss } });
+  let state!: { config: { value: unknown }; onKeydown: (event: unknown) => void };
+  const app = renderer.createApp(defineComponent(() => {
+    state = (BrowserOverlayMenu as unknown as { setup: (props: unknown, context: unknown) => typeof state }).setup({}, { expose() {} });
+    return () => h('div');
+  }));
+  app.provide(ssrContextKey, {});
+  app.mount({ children: [], props: {} });
+  state.config.value = { kind: 'menu', requestId: 1, modelMenu: { models: [] }, submitOnCtrlEnter: true };
+  const preventDefault = vi.fn();
+  state.onKeydown({ key: 'Enter', ctrlKey: true, metaKey: false, preventDefault });
+  expect(preventDefault).toHaveBeenCalledOnce();
+  expect(dismiss).toHaveBeenCalledExactlyOnceWith({ requestId: 1, reason: 'dismiss' });
+  app.unmount();
+});
+
 it('cycles keyboard focus inside a focused dialog', () => {
   vi.stubGlobal('navigator', { platform: 'MacIntel' });
   vi.stubGlobal('window', { cancelAnimationFrame() {}, clearTimeout() {}, addEventListener() {}, removeEventListener() {}, kimiBrowserOverlay: { ready() {}, onConfig: () => () => {}, onShown: () => () => {}, onHide: () => () => {} } });
