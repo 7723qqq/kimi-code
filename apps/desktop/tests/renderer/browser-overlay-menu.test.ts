@@ -1,5 +1,5 @@
 import type { BrowserOverlayClosed, BrowserOverlayMenuRequest } from '../../src/shared/browser-overlay';
-import type { QuickModelMenuAction } from '@moonshot-ai/app-core/quick-model-menu';
+import type { ModelSelectMenuAction } from '@moonshot-ai/app-core/model-select-menu';
 import { effectScope, isProxy, reactive } from 'vue';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -8,7 +8,7 @@ const closeMenu = vi.fn<(menuId: string) => void>();
 const releaseSurface = vi.fn<() => void>();
 const addDocumentListener = vi.fn<(...args: unknown[]) => void>();
 let actionListener:
-  | ((payload: { menuId: string; itemId: string; keepOpen?: boolean; modelAction?: QuickModelMenuAction }) => void)
+  | ((payload: { menuId: string; itemId: string; keepOpen?: boolean; modelAction?: ModelSelectMenuAction }) => void)
   | undefined;
 let closedListener: ((payload: BrowserOverlayClosed) => void) | undefined;
 
@@ -115,6 +115,33 @@ describe('browser overlay menu renderer adapter', () => {
     scope.stop();
   });
 
+  it('calls onDismiss only when the menu is dismissed outside', async () => {
+    const { registerBrowserOverlayMenu } = await import('../../src/renderer/lib/browserOverlayMenu');
+    const onDismiss = vi.fn();
+    const scope = effectScope();
+    const menu = scope.run(() =>
+      registerBrowserOverlayMenu({
+        id: 'panel-tabs.dismiss-test',
+        items: () => [{ kind: 'item', id: 'one', label: 'One' }],
+        onSelect: vi.fn(),
+        onDismiss,
+        submitOnCtrlEnter: true,
+      }),
+    )!;
+
+    for (const reason of ['escape', 'action', 'programmatic'] as const) {
+      menu.showAt({ x: 100, y: 40, width: 20, height: 20 });
+      closedListener?.({ menuId: openMenu.mock.lastCall![0].menuId, reason });
+    }
+    expect(onDismiss).not.toHaveBeenCalled();
+
+    menu.showAt({ x: 100, y: 40, width: 20, height: 20 });
+    closedListener?.({ menuId: openMenu.mock.lastCall![0].menuId, reason: 'dismiss' });
+    expect(onDismiss).toHaveBeenCalledOnce();
+    expect(openMenu).toHaveBeenLastCalledWith(expect.objectContaining({ submitOnCtrlEnter: true }));
+    scope.stop();
+  });
+
   it('keeps composite actions open and refreshes their declarative value', async () => {
     const { registerBrowserOverlayMenu } = await import('../../src/renderer/lib/browserOverlayMenu');
     let value = '100%';
@@ -183,6 +210,7 @@ describe('browser overlay menu renderer adapter', () => {
       currentEffort: 'high',
       defaultModelId: 'p/m',
       effortDescriptions: { low: '轻量思考', high: '深入思考' },
+      options: [{ id: 'follow', label: '跟随主模型', description: '由主会话决定', value: 'Auto', selected: true, disabled: false, placement: 'top' as const }],
     });
     const menu = scope.run(() =>
       registerBrowserOverlayMenu({
@@ -209,15 +237,17 @@ describe('browser overlay menu renderer adapter', () => {
     expect(isProxy(sent.models)).toBe(false);
     expect(isProxy(sent.models[0])).toBe(false);
     expect(isProxy(sent.models[0]?.supportEfforts)).toBe(false);
+    expect(sent.options).toEqual([{ id: 'follow', label: '跟随主模型', description: '由主会话决定', value: 'Auto', selected: true, disabled: false, placement: 'top' }]);
+    expect(isProxy(sent.options![0])).toBe(false);
     expect(() => structuredClone(sent)).not.toThrow();
 
-    const action: QuickModelMenuAction = { type: 'select-model', modelId: 'p/m2', effort: 'max' };
+    const action: ModelSelectMenuAction = { type: 'select-model', modelId: 'p/m2', effort: 'max' };
     actionListener?.({ menuId: openMenu.mock.lastCall![0].menuId, itemId: 'model-menu', keepOpen: true, modelAction: action });
     expect(onModelAction).toHaveBeenCalledWith(action);
     expect(onSelect).not.toHaveBeenCalled();
     expect(menu.open.value).toBe(true);
 
-    const defaultAction: QuickModelMenuAction = { type: 'set-default-model', modelId: 'p/m2' };
+    const defaultAction: ModelSelectMenuAction = { type: 'set-default-model', modelId: 'p/m2' };
     actionListener?.({ menuId: openMenu.mock.lastCall![0].menuId, itemId: 'model-menu', keepOpen: true, modelAction: defaultAction });
     expect(onModelAction).toHaveBeenLastCalledWith(defaultAction);
     scope.stop();

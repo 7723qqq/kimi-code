@@ -42,6 +42,7 @@ function onRunningSendModeChange(mode: RunningSendMode): void {
 }
 
 const client = useKimiWebClient();
+const effortSwitchConfirmPending = computed(() => effortSwitchStore().pending);
 
 const props = withDefaults(
   defineProps<{
@@ -343,7 +344,7 @@ function toggleAutoSessionTitle(): void {
             ? t('settings.tabs.mcp')
             : t('mobile.settingsTitle')
     "
-    :close-on-esc="!isConfirmOpen && fontPageTarget === null"
+    :close-on-esc="!isConfirmOpen && effortSwitchConfirmPending === null && fontPageTarget === null"
     @update:model-value="emit('update:modelValue', $event)"
   >
     <template v-if="view === 'providers'">

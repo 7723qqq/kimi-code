@@ -204,14 +204,14 @@ export function deriveWorkState(
           invalidToolArgErrors += 1;
         }
       } else {
-        // Clear stale tool errors once a newer tool call succeeds so an old permission error
-        // cannot permanently bypass the guard dozens of steps later.
+                                                                                             
+                                                                     
         lastErrorText = undefined;
       }
 
       if (meta?.kind === 'verify') {
         if (message.attributes?.detached === true) {
-          // Background shell launch is an acknowledgement, not a completed verification result.
+                                                                                                
           continue;
         }
         lastVerifySeq = Math.max(lastVerifySeq, meta.seq);

@@ -3,7 +3,7 @@ import { createApp, h, nextTick, ref, type App } from 'vue';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppModel } from '@moonshot-ai/app-core/api';
 import type { ConversationStatus } from '@moonshot-ai/app-core/client/types';
-import type { QuickModelMenuAction } from '@moonshot-ai/app-core/quick-model-menu';
+import type { ModelSelectMenuAction } from '@moonshot-ai/app-core/model-select-menu';
 
 const clientState = vi.hoisted(() => ({
   activeSessionId: null as null | { value: string | null },
@@ -235,7 +235,7 @@ async function mountComposer(viewportWidth: number, viewportHeight: number): Pro
 }
 
 async function mountComposerWithNativeMenu(): Promise<{
-  dispatchModelAction: (action: QuickModelMenuAction) => void;
+  dispatchModelAction: (action: ModelSelectMenuAction) => void;
   closeMenu: (reason?: string) => void;
 }> {
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1200 });
@@ -244,7 +244,7 @@ async function mountComposerWithNativeMenu(): Promise<{
     import('../src/composer/Composer.vue'),
     import('../src/composer/nativeMenus'),
   ]);
-  let dispatchModelAction: (action: QuickModelMenuAction) => void = () => {};
+  let dispatchModelAction: (action: ModelSelectMenuAction) => void = () => {};
   let closeMenu: (reason?: string) => void = () => {};
   app = createApp({
     render: () => h(Composer, { ref: (el) => { composerInstance = el as typeof composerInstance; } }),
@@ -396,7 +396,7 @@ describe('Composer recent model menu', () => {
     await vi.waitFor(() => { expect(clientState.selectModel).toHaveBeenCalledWith('gpt-6-astra'); });
     expect(clientState.setThinking).toHaveBeenCalledWith('low');
     await vi.waitFor(() => { expect(clientState.saveModelSelection).toHaveBeenCalledWith('gpt-6-astra'); });
-    expect(host.querySelector('.model-dropdown')?.classList.contains('composer-menu-pop-leave-active')).toBe(true);
+    expect(host.querySelector('.model-dropdown')?.classList.contains('ui-menu-pop-leave-active')).toBe(true);
   });
 
   it('saves the current model and effort as the default when only the effort is picked', async () => {
@@ -448,7 +448,7 @@ describe('Composer recent model menu', () => {
     host.querySelector<HTMLElement>('.mqm')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     await nextTick();
 
-    expect(host.querySelector('.model-dropdown')?.classList.contains('composer-menu-pop-leave-active')).toBe(true);
+    expect(host.querySelector('.model-dropdown')?.classList.contains('ui-menu-pop-leave-active')).toBe(true);
     expect(clientState.selectModel).not.toHaveBeenCalled();
     expect(clientState.setThinking).not.toHaveBeenCalled();
     expect(clientState.saveModelSelection).not.toHaveBeenCalled();
@@ -469,7 +469,7 @@ describe('Composer recent model menu', () => {
     await nextTick();
     await nextTick();
 
-    expect(host.querySelector('.model-dropdown')?.classList.contains('composer-menu-pop-leave-active')).toBe(true);
+    expect(host.querySelector('.model-dropdown')?.classList.contains('ui-menu-pop-leave-active')).toBe(true);
     expect(clientState.selectModel).not.toHaveBeenCalled();
     expect(clientState.setThinking).not.toHaveBeenCalled();
   });

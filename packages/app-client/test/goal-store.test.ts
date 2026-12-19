@@ -93,6 +93,21 @@ describe('goalStore applyGoalDiff', () => {
   });
 });
 
+describe('goalStore session reset', () => {
+  it('clears only the target session goal and version', () => {
+    const store = goalStore();
+    store.applyGoalFrame('s1', makeGoal('active'));
+    store.applyGoalFrame('s2', makeGoal('paused'));
+
+    store.$resetSession('s1');
+
+    expect(store.goalBySession.s1).toBeUndefined();
+    expect(store.goalVersionBySession.s1).toBeUndefined();
+    expect(store.goalBySession.s2?.status).toBe('paused');
+    expect(store.goalVersionBySession.s2).toBe(1);
+  });
+});
+
 describe('goalStore createGoalObjective', () => {
   it('writes the objective and clears the plan and staged goal modes', async () => {
     modeStore().planModeBySession = { s1: true };

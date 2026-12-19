@@ -124,11 +124,11 @@ const HARD_TOOL_BLOCKER_PATTERNS: readonly { readonly re: RegExp; readonly label
   { re: /\bcommand not found\b|\bis not recognized as an internal or external command\b/i, label: 'missing_tool' },
 ];
 
-/**
- * Only treats genuine external blockers or explicit decision requests as valid stop gates.
- * Progress-report lists ("未完成", "剩余", "未跑验证") and bare polite tails ("要我继续吗？")
- * are intentionally NOT treated as blockers.
- */
+   
+                                                                                           
+                                                                               
+                                             
+   
 const EXPLICIT_DECISION_BLOCKER_PATTERNS: readonly { readonly re: RegExp; readonly label: string }[] = [
   { re: /请(?:你)?(?:先)?(?:确认|拍板|选择|决定).{0,80}(?:方案|选项|还是|A|B|方向|哪一种|哪个)/s, label: 'user_decision_required' },
   { re: /需要(?:你|用户)(?:提供|确认|授权|登录|配置|决定)/, label: 'user_input_required' },

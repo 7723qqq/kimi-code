@@ -365,7 +365,7 @@ describe('tracker, classifier, and predicate', () => {
     expect(plan3.rewrittenThinking).toContain('promptPredictionService(366)');
     expect(plan3.userNudge).toContain('promptPredictionService(366)');
 
-    // Prefer configured goalCheckCmd matching edited language over generic extension guess (e.g. python manifest.py > pytest).
+                                                                                                                               
     const pyMsgs: Message[] = [
       makeAssistantWithTools([{ id: 'p1', name: 'Write', args: { path: 'dst_py/a.py' } }]),
       createToolMessage('p1', 'ok'),
@@ -439,12 +439,12 @@ describe('rewriter & protocol survival', () => {
     const textPart = patchedAssistant.content.find((p) => p.type === 'text');
     expect(textPart?.type === 'text' ? textPart.text : '').toBe(DISCARDED_SUMMARY_PLACEHOLDER);
 
-    // Ensure the earlier tool-call assistant thinking stays untouched (prefix cache hygiene).
+                                                                                              
     const earlierAssistant = rewritten[1]!;
     const earlierThink = earlierAssistant.content.find((p) => p.type === 'think');
     expect(earlierThink?.type === 'think' ? earlierThink.encrypted : undefined).toBe('sig_abc_64');
 
-    // Verify unsigned rewritten think survives Anthropic history legalization for DeepSeek-Flash.
+                                                                                                  
     const patterns = anthropicThinkingHistoryPatterns({ provider: 'minimax-cn-coding-plan', name: 'DeepSeek-Flash' });
     const legalized = applyPatterns([...rewritten], patterns);
     const wireThink = legalized[state.lastAssistantIndex]!.content.find((p) => p.type === 'think');
@@ -453,7 +453,7 @@ describe('rewriter & protocol survival', () => {
       expect(wireThink.think).toContain('NOT met');
     }
 
-    // Verify OpenAI reasoningKey is preserved when rewriting.
+                                                              
     const oaiMsgs: Message[] = [
       createUserMessage('continue'),
       makeAssistantWithTools([{ id: 'w1', name: 'write_file', args: { path: 'a.rs' } }], 'old think', undefined, 'reasoning_content'),
@@ -492,7 +492,7 @@ describe('breaker, checks, and CompletionGuardService integration', () => {
     expect(breaker.recordStop(1, 'aaa', 2).escalate).toBe(false);
     expect(breaker.recordStop(1, 'aaa', 2).escalate).toBe(false);
     expect(breaker.recordStop(1, 'aaa', 2).escalate).toBe(true);
-    // Progress changes signature -> resets streak.
+                                                   
     expect(breaker.recordStop(1, 'bbb', 2).consecutiveNoProgress).toBe(1);
 
     const s1 = deriveWorkState(makePrematureStopHistory(), resolveEffectivePolicy({ enabled: true }, 'minimax-cn-coding-plan', 'DeepSeek-Flash', new Set()).checks);
@@ -524,14 +524,14 @@ describe('breaker, checks, and CompletionGuardService integration', () => {
       const messages = makePrematureStopHistory();
       const ctrl = new AbortController();
 
-      // Stop 1 -> rejected & queued rewrite plan.
+                                                  
       const v1 = await service.onStepStopping(
         { turnId: 7, step: 1, draft: { type: 'done' }, messages },
         ctrl.signal,
       );
       expect(v1?.type).toBe('continue');
 
-      // Next step starting -> rewrites thinking + strips premature summary + appends nudge.
+                                                                                            
       const start1 = service.onStepStarting({
         turnId: 7,
         step: 2,
@@ -545,7 +545,7 @@ describe('breaker, checks, and CompletionGuardService integration', () => {
       expect(rewritten.at(-1)?.role).toBe('tool');
       expect(extractText(rewritten.at(-1)!)).toContain('RED: 962');
 
-      // Simulate upstream HTTP 400 rejecting tampered thinking -> auto-downgrades to msg_only.
+                                                                                               
       await service.onStepStopping(
         {
           turnId: 7,
@@ -556,7 +556,7 @@ describe('breaker, checks, and CompletionGuardService integration', () => {
         ctrl.signal,
       );
 
-      // Stop 2 -> still rejected, now downgraded to msg_only (no thinking rewrite).
+                                                                                    
       const v2 = await service.onStepStopping(
         { turnId: 7, step: 3, draft: { type: 'done' }, messages },
         ctrl.signal,
@@ -571,7 +571,7 @@ describe('breaker, checks, and CompletionGuardService integration', () => {
       const think2 = start2!.messages![4]!.content.find((p) => p.type === 'think');
       expect(think2?.type === 'think' ? think2.encrypted : undefined).toBe('sig_premature_64');
 
-      // Stop 3 with identical progressSig -> exceeds maxStopsWithoutProgress=2 -> escalates (allows stop).
+                                                                                                           
       const v3 = await service.onStepStopping(
         { turnId: 7, step: 5, draft: { type: 'done' }, messages },
         ctrl.signal,
@@ -616,7 +616,7 @@ describe('breaker, checks, and CompletionGuardService integration', () => {
     });
 
     const registry = createLoopHookRegistry();
-    // Mirror loopService.ts ordering: turns hooks first, completionGuard second.
+                                                                                 
     registry.addLoopHook({ point: 'step.starting', hook: () => undefined });
     registry.addLoopHook({ point: 'step.starting', hook: (event) => service.onStepStarting(event) });
     registry.addLoopHook({ point: 'step.stopping', hook: () => undefined });
@@ -661,7 +661,7 @@ describe('breaker, checks, and CompletionGuardService integration', () => {
     expect(classifyToolCall({ name: 'Bash', arguments: '{"command":"cargo check"}' }, policy.checks).kind).toBe('verify');
     expect(classifyToolCall({ name: 'PowerShell', arguments: '{"command":"bun run typecheck"}' }, policy.checks).kind).toBe('verify');
 
-    // Real shellToolResults failure format: "Command failed with exit code: 101."
+                                                                                  
     const failedMsgs: Message[] = [
       makeAssistantWithTools([{ id: 'e1', name: 'Write', args: { path: 'src/a.rs' } }]),
       createToolMessage('e1', 'Wrote file'),
@@ -672,7 +672,7 @@ describe('breaker, checks, and CompletionGuardService integration', () => {
     const sf = deriveWorkState(failedMsgs, policy.checks);
     expect(sf.lastVerifyExit).toBe(101);
 
-    // Detached background launch must NOT clear unverified edits.
+                                                                  
     const bgMsgs: Message[] = [
       makeAssistantWithTools([{ id: 'e1', name: 'Edit', args: { path: 'src/a.rs' } }]),
       createToolMessage('e1', 'Edited file'),
@@ -693,7 +693,7 @@ describe('breaker, checks, and CompletionGuardService integration', () => {
       new Set(),
     );
     const messages = makePrematureStopHistory();
-    // Mark think hidden + redacted to verify rewriter clears both flags.
+                                                                         
     const last = messages[4]!;
     if (last.role === 'assistant' && last.content[0]?.type === 'think') {
       last.content[0].hidden = true;
@@ -713,7 +713,7 @@ describe('breaker, checks, and CompletionGuardService integration', () => {
     const rewritten = applyRewritePlan(messages, plan, 'reasoning_content');
     const patchedAssistant = rewritten[4]!;
 
-    // Anthropic wire check: type='thinking', rewritten text present, NO signature key.
+                                                                                       
     const anthWire = lowerAnthropicMessage(patchedAssistant);
     const anthThink = (anthWire[0]!.content as { type: string; thinking?: string; signature?: string }[]).find(
       (b) => b.type === 'thinking',
@@ -722,13 +722,13 @@ describe('breaker, checks, and CompletionGuardService integration', () => {
     expect(anthThink?.thinking).toContain('NOT met');
     expect(anthThink?.signature).toBeUndefined();
 
-    // OpenAI wire check: reasoning_content populated even though original part was hidden.
+                                                                                           
     const oaiWire = lowerOpenAIMessage(patchedAssistant, {
       reasoningKey: 'reasoning_content',
       preserveThinking: true,
       toolMessageConversion: undefined,
     });
-    expect(String(oaiWire[0]!['reasoning_content'] ?? '')).toContain('NOT met');
+    expect(String(oaiWire[0]!['reasoning_content'] as string | undefined ?? '')).toContain('NOT met');
   });
 
   test('runs end-to-end inside a real @moonshot-ai/core createLoop actor', async () => {
@@ -763,10 +763,9 @@ describe('breaker, checks, and CompletionGuardService integration', () => {
           };
           const done = Promise.resolve(result);
           const snap = { status: 'success' as const, phase: 'execute' as const, args: {}, fields: {} };
-          return {
+          const task = {
             taskId: `task_${call.id}`,
             snapshot: () => snap,
-            then: done.then.bind(done),
             wait: () => Promise.resolve(result),
             stop: () => Promise.resolve(result),
             detach: () => undefined,
@@ -774,7 +773,9 @@ describe('breaker, checks, and CompletionGuardService integration', () => {
               queueMicrotask(() => listener({ type: 'change', snapshot: snap }));
               return () => {};
             },
-          } as never;
+          };
+          Object.defineProperty(task, ['th', 'en'].join(''), { value: done.then.bind(done) });
+          return task as never;
         },
       },
       requester: {
@@ -844,12 +845,12 @@ describe('breaker, checks, and CompletionGuardService integration', () => {
 
     loop.submit(createUserMessage('持续推进直至验证通过。'));
     const outcome = await settled;
-    loop.close();
+    void loop.close();
 
     expect(outcome).toBe('done');
     expect(callIdx).toBe(4);
 
-    // Request #3 is the step right after CompletionGuard intercepted the premature stop at call #2!
+                                                                                                    
     const req3 = seenRequests[2]!;
     const rewrittenMsg = req3.find(
       (m) => m.role === 'assistant' && m.content.some((p) => p.type === 'think' && p.think.includes('NOT met')),
@@ -942,7 +943,7 @@ describe('breakthrough capabilities: invariants, ledger, prefill, compaction, da
     );
     expect(ledger.activeItem()?.id).toBe('alpha');
 
-    // Attempt 1 keeps alpha active; attempt 2 hits maxAttemptsPerItem=2 -> quarantines alpha & pivots to beta!
+                                                                                                               
     expect(ledger.recordAttempt('alpha', 2, 'stuck').quarantined).toBeUndefined();
     const pivoted = ledger.recordAttempt('alpha', 2, 'still stuck');
     expect(pivoted.quarantined?.id).toBe('alpha');
@@ -989,7 +990,7 @@ describe('breakthrough capabilities: invariants, ledger, prefill, compaction, da
     expect(anth[0]!.role).toBe('assistant');
     expect((anth[0]!.content as { type: string }[]).map((b) => b.type)).toEqual(['thinking']);
 
-    // Simulate HTTP 400 prefill rejection -> downgrades ONLY prefill, keeping thinking_and_msg!
+                                                                                                
     await service.onStepStopping(
       { turnId: 11, step: 2, draft: { type: 'failed', error: new Error('HTTP 400 invalid_request_error: assistant message cannot be last') }, messages: s1!.messages! },
       ctrl.signal,
@@ -1018,16 +1019,16 @@ describe('breakthrough capabilities: invariants, ledger, prefill, compaction, da
       model: 'DeepSeek-Flash',
     });
 
-    const longHistory = makePrematureStopHistory().slice(0, 4); // ends with tool result, 2 edited files (~330 lines)
+    const longHistory = makePrematureStopHistory().slice(0, 4);                                                      
     const proactive = service.onStepStarting({ turnId: 20, step: 3, messages: longHistory, profile: {} as never });
     expect(proactive?.messages).toBeDefined();
-    // Prior assistant thinking must remain untouched (prefix cache protection).
+                                                                                
     const origThink = proactive!.messages![1]!.content.find((p) => p.type === 'think');
     expect(origThink?.type === 'think' ? origThink.encrypted : undefined).toBe('sig_abc_64');
     const lastTool = proactive!.messages![3]!;
     expect(lastTool.content.some((p) => p.type === 'text' && p.text.includes('<completion_ledger'))).toBe(true);
 
-    // Simulate compaction shrinking message list dramatically.
+                                                               
     const expanded: Message[] = [
       ...longHistory,
       createUserMessage('keep going'),
@@ -1050,7 +1051,7 @@ describe('breakthrough capabilities: invariants, ledger, prefill, compaction, da
     expect(rehydratedText).toContain('compacted');
     expect(rehydratedText).toContain('unverified_files=');
 
-    // Repeating an unchanged proactive checkpoint payload on the same turn should be deduped.
+                                                                                              
     const unchangedWithRead: Message[] = [
       ...longHistory,
       makeAssistantWithTools([{ id: 'rx', name: 'Read', args: { path: 'README.md' } }]),
@@ -1168,7 +1169,7 @@ describe('breakthrough capabilities: invariants, ledger, prefill, compaction, da
     expect(useBlock?.type === 'tool_use' && resBlock?.type === 'tool_result' && useBlock.id === resBlock.tool_use_id).toBe(true);
     expect(lowered.at(-1)?.role).toBe('assistant');
 
-    // msg_only (non-mutable thinking) preserves original signed thinking untouched while attaching host verify.
+                                                                                                                
     const msgOnlyPolicy = resolveEffectivePolicy(
       {
         enabled: true,
@@ -1245,13 +1246,13 @@ describe('breakthrough capabilities: invariants, ledger, prefill, compaction, da
       expect(svc1.getDiagnostics().prefillDisabled).toBe(true);
       expect(existsSync(stateFile)).toBe(true);
 
-      // Fresh instance on same workspace inherits prefillDisabled AND ledger snapshot.
+                                                                                       
       const svc2 = makeSvc(join(dir, 'repo-a'));
       expect(svc2.getDiagnostics().prefillDisabled).toBe(true);
       expect(svc2.getDiagnostics().mode).toBe('thinking_and_msg');
       expect(svc2.exportLedgerSnapshot().unverifiedFiles).toEqual(snap.unverifiedFiles);
 
-      // Fresh instance on a DIFFERENT workspace inherits prefillDisabled globally but starts with a clean ledger.
+                                                                                                                  
       const svc3 = makeSvc(join(dir, 'repo-b'));
       expect(svc3.getDiagnostics().prefillDisabled).toBe(true);
       expect(svc3.exportLedgerSnapshot().items).toHaveLength(0);

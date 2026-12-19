@@ -1,4 +1,5 @@
 import { describe } from 'bun:test';
+import { acceptanceProblems } from '@moonshot-ai/testkit/model';
 
 import {
   kimiAnthropicProtocol,
@@ -24,17 +25,17 @@ import {
 } from './fixtures/transport';
 
 describe('Kimi OpenAI fixtures', () => {
-  runEncodeFixtures(kimiOpenAIProtocol, kimiOpenAIEncodeFixtures);
+  runEncodeFixtures(kimiOpenAIProtocol, kimiOpenAIEncodeFixtures, (request) => acceptanceProblems('openai', request.params, { dialect: 'kimi' }));
   runDecodeFixtures(kimiOpenAIProtocol, kimiOpenAIDecodeFixtures);
   runTransportFixtures(kimiOpenAIProtocol, kimiOpenAITransportFixtures);
 });
 
 describe('Kimi Responses fixtures', () => {
-  runEncodeFixtures(kimiResponsesProtocol, kimiResponsesEncodeFixtures);
+  runEncodeFixtures(kimiResponsesProtocol, kimiResponsesEncodeFixtures, (request) => acceptanceProblems('openai-responses', request.params));
   runTransportFixtures(kimiResponsesProtocol, kimiResponsesTransportFixtures);
 });
 
 describe('Kimi Anthropic fixtures', () => {
-  runEncodeFixtures(kimiAnthropicProtocol, kimiAnthropicEncodeFixtures);
+  runEncodeFixtures(kimiAnthropicProtocol, kimiAnthropicEncodeFixtures, (request) => acceptanceProblems('anthropic', request.params));
   runTransportFixtures(kimiAnthropicProtocol, kimiAnthropicTransportFixtures);
 });

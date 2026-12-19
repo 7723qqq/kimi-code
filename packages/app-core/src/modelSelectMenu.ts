@@ -1,25 +1,37 @@
 import type { AppModel } from './api/types';
 
-export interface QuickModelMenuProvider {
+export interface ModelSelectMenuProvider {
   id: string;
   label: string;
 }
 
-export interface QuickModelMenuPayload {
+export interface ModelSelectMenuOption {
+  id: string;
+  label: string;
+  description?: string;
+  value?: string;
+  selected?: boolean;
+  disabled?: boolean;
+  placement: 'top' | 'actions';
+}
+
+export interface ModelSelectMenuPayload {
   models: AppModel[];
   recentModels: AppModel[];
   providerModels: AppModel[];
-  providers: QuickModelMenuProvider[];
+  providers: ModelSelectMenuProvider[];
   activeProvider: string;
   activeProviderLabel: string;
   currentModelId?: string;
   currentEffort?: string;
   defaultModelId?: string;
   effortDescriptions?: Record<string, string>;
+  options?: ModelSelectMenuOption[];
 }
 
-export type QuickModelMenuAction =
+export type ModelSelectMenuAction =
   | { type: 'select-model'; modelId: string; effort?: string; fromSearch?: boolean }
   | { type: 'select-effort'; effort: string }
   | { type: 'select-provider'; providerId: string }
+  | { type: 'select-option'; optionId: string }
   | { type: 'set-default-model'; modelId: string };

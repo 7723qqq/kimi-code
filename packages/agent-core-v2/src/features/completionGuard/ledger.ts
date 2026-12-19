@@ -29,9 +29,9 @@ function normalizeItemId(raw: string): string {
     .toLowerCase();
 }
 
-/**
- * Parses structured task items strictly from real `goalCheck` output (`unported:`, `- name: FAIL/unported`).
- */
+   
+                                                                                                             
+   
 export function parseGoalCheckItems(goalCheck: GoalCheckResult | undefined): string[] {
   if (goalCheck === undefined) return [];
   const text = `${goalCheck.stdoutTail}\n${goalCheck.stderrTail}`;
@@ -63,11 +63,11 @@ export function parseGoalCheckItems(goalCheck: GoalCheckResult | undefined): str
   return found;
 }
 
-/**
- * Persistent execution ledger tracking per-item attempts, quarantining stuck items
- * so the agent pivots to unblocked work instead of stalling the whole run, and
- * serializing a compact snapshot that survives context compaction.
- */
+   
+                                                                                   
+                                                                               
+                                                                   
+   
 export class ExecutionLedger {
   private readonly items = new Map<string, LedgerItem>();
   private activeItemId: string | undefined;

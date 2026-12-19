@@ -11,7 +11,7 @@ import {
   buildCompactionElisionText,
   isSkillActivationPart,
   isUserPromptSubmitHookPart,
-  selectLegacyCompactionUserMessages,
+  replaceMessageText,
   truncateTextToTokens,
   truncateTextToTokensFromEnd,
 } from '#/llm-adapter/contract/compaction';
@@ -100,7 +100,7 @@ export const defaultCompactionRetention: CompactionRetentionStrategy = {
 const legacyUnversionedRetention: CompactionRetentionStrategy = {
   id: 'legacy-unversioned',
   retain(input) {
-    const selection = selectLegacyCompactionUserMessages(
+    const selection = selectLegacyTruncatedUserMessages(
       collectCompactableUserMessages(input.history.slice(0, input.compactedCount)),
       COMPACT_USER_MESSAGE_MAX_TOKENS,
       COMPACT_USER_MESSAGE_HEAD_TOKENS,
@@ -564,6 +564,64 @@ function extractText(content: readonly ContentPart[]): string {
     if (part.type === 'text') text += part.text;
   }
   return text;
+}
+
+function selectLegacyTruncatedUserMessages(
+  messages: readonly ContextMessage[],
+  maxTokens: number,
+  headTokens: number,
+  estimateMessage: (message: ContextMessage) => number,
+): CompactionUserSelection<ContextMessage> {
+  const totalTokens = sumTokens(messages, estimateMessage);
+  if (totalTokens <= maxTokens) {
+    return { head: [], tail: [...messages], elided: false, omittedTokens: 0 };
+  }
+
+  const headBudget = Math.min(Math.max(headTokens, 0), maxTokens);
+  const tailBudget = maxTokens - headBudget;
+  const tail: ContextMessage[] = [];
+  let tailRemaining = tailBudget;
+  let headEndExclusive = messages.length;
+  let tailBoundaryDroppedPrefix: ContextMessage | null = null;
+  for (let i = messages.length - 1; i >= 0 && tailRemaining > 0; i -= 1) {
+    const message = messages[i]!;
+    const tokens = estimateMessage(message);
+    if (tokens <= tailRemaining) {
+      tail.push(message);
+      tailRemaining -= tokens;
+      headEndExclusive = i;
+      continue;
+    }
+    const fullText = extractText(message.content);
+    const keptSuffix = truncateTextToTokensFromEnd(fullText, tailRemaining);
+    tail.push(replaceMessageText(message, keptSuffix));
+    headEndExclusive = i;
+    const droppedPrefix = fullText.slice(0, fullText.length - keptSuffix.length);
+    if (droppedPrefix.length > 0) {
+      tailBoundaryDroppedPrefix = replaceMessageText(message, droppedPrefix);
+    }
+    break;
+  }
+  tail.reverse();
+
+  const headCandidates = messages.slice(0, headEndExclusive);
+  if (tailBoundaryDroppedPrefix !== null) headCandidates.push(tailBoundaryDroppedPrefix);
+  const head: ContextMessage[] = [];
+  let headRemaining = headBudget;
+  for (const message of headCandidates) {
+    if (headRemaining <= 0) break;
+    const tokens = estimateMessage(message);
+    if (tokens <= headRemaining) {
+      head.push(message);
+      headRemaining -= tokens;
+      continue;
+    }
+    head.push(replaceMessageText(message, truncateTextToTokens(extractText(message.content), headRemaining)));
+    break;
+  }
+
+  const keptTokens = sumTokens(head, estimateMessage) + sumTokens(tail, estimateMessage);
+  return { head, tail, elided: true, omittedTokens: Math.max(0, totalTokens - keptTokens) };
 }
 
 export function collectCompactableUserMessages<T extends ContextMessage>(messages: readonly T[]): T[] {

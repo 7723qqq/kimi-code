@@ -2240,6 +2240,92 @@
                           "type": "boolean"
                         },
                         "background": {},
+                        "completion_guard": {
+                          "additionalProperties": {},
+                          "properties": {
+                            "audit_log": {
+                              "type": "string"
+                            },
+                            "checks": {
+                              "additionalProperties": {},
+                              "propertyNames": {
+                                "type": "string"
+                              },
+                              "type": "object"
+                            },
+                            "detect_blind_write": {
+                              "type": "boolean"
+                            },
+                            "enabled": {
+                              "type": "boolean"
+                            },
+                            "inject_host_verify_result": {
+                              "type": "boolean"
+                            },
+                            "max_attempts_per_item": {
+                              "maximum": 10,
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "max_stops_without_progress": {
+                              "maximum": 20,
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "mode": {
+                              "enum": [
+                                "off",
+                                "observe",
+                                "msg_only",
+                                "thinking_only",
+                                "thinking_and_msg",
+                                "prefill_thinking"
+                              ],
+                              "type": "string"
+                            },
+                            "proactive_checkpoints": {
+                              "type": "boolean"
+                            },
+                            "proactive_edit_threshold": {
+                              "maximum": 50,
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "proactive_line_threshold": {
+                              "maximum": 5000,
+                              "minimum": 20,
+                              "type": "integer"
+                            },
+                            "providers": {
+                              "additionalProperties": {
+                                "additionalProperties": {},
+                                "propertyNames": {
+                                  "type": "string"
+                                },
+                                "type": "object"
+                              },
+                              "propertyNames": {
+                                "type": "string"
+                              },
+                              "type": "object"
+                            },
+                            "rehydrate_after_compaction": {
+                              "type": "boolean"
+                            },
+                            "repeat_action_threshold": {
+                              "maximum": 10,
+                              "minimum": 2,
+                              "type": "integer"
+                            },
+                            "state_file": {
+                              "type": "string"
+                            },
+                            "strip_premature_text": {
+                              "type": "boolean"
+                            }
+                          },
+                          "type": "object"
+                        },
                         "default_model": {
                           "type": "string"
                         },

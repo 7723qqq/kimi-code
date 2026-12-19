@@ -473,7 +473,7 @@ function rewriteAssistantContent(
   fallbackReasoningKey: string | undefined,
 ): ContentPart[] {
   if (plan.usePrefillOnly && plan.rewrittenThinking !== undefined) {
-    // Trailing assistant thinking prefill: zero premature text, zero signature, zero user nudge boundary.
+                                                                                                          
     const prefill: ThinkPart = {
       type: 'think',
       think: plan.rewrittenThinking,
@@ -505,7 +505,7 @@ function rewriteAssistantContent(
         ...part,
         think: plan.rewrittenThinking,
       };
-      // Always clear stale signatures, redaction, and hidden flags so wire lowerers emit the rewritten thinking.
+                                                                                                                 
       delete updated.encrypted;
       delete updated.redacted;
       delete updated.hidden;
@@ -617,7 +617,7 @@ export function applyRewritePlan(
     };
     out[idx] = updatedAssistant;
     if (plan.usePrefillOnly && idx < out.length - 1) {
-      // Ensure prefill assistant message is strictly the trailing message in context.
+                                                                                      
       out.splice(idx + 1);
     }
   }
@@ -638,11 +638,11 @@ export function applyRewritePlan(
   return out;
 }
 
-/**
- * Appends a compact inline `<completion_ledger .../>` tag (plus optional proactive invariant note)
- * strictly onto the latest `tool` result message, leaving every prior `thinking` block untouched
- * so prefix caching stays intact during normal execution turns.
- */
+   
+                                                                                                   
+                                                                                                 
+                                                                
+   
 export function injectInlineLedgerIntoLastTool(
   messages: readonly Message[],
   inlineTag: string,

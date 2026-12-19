@@ -182,7 +182,7 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
     const { provider, model } = this.resolveModelIdentity();
     const initialPolicy = this.resolvePolicy(provider, model);
     if (this.ensureStateLoaded(initialPolicy) !== undefined) {
-      // Re-resolve after hydrating persisted downgrade/prefill flags.
+                                                                      
     }
     const policy = this.resolvePolicy(provider, model);
     if (!policy.active) return undefined;
@@ -191,7 +191,7 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
     const state = deriveWorkState(event.messages, policy.checks);
     this.lastSeenMessageCount = Math.max(this.lastSeenMessageCount, state.messageCount);
 
-    // Record follow-up telemetry and handle automatic endpoint capability downgrades.
+                                                                                      
     const previousApplied = this.lastAppliedByTurn.get(event.turnId);
     if (previousApplied !== undefined && event.step >= previousApplied.injectedAtStep) {
       this.lastAppliedByTurn.delete(event.turnId);
@@ -278,7 +278,7 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
       }
     }
 
-    // Only guard normal completion stops (`end_turn` / no tool calls).
+                                                                       
     if (event.draft.type !== 'done') return undefined;
 
     if (this.pendingPlans.has(event.turnId)) {
@@ -380,8 +380,8 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
       return undefined;
     }
 
-    // Per-item quarantine: if the active item stalled, isolate it and pivot to the next unblocked item
-    // instead of aborting the whole long-horizon run.
+                                                                                                       
+                                                      
     let quarantinedItemId: string | undefined;
     let activeItemLabel = this.ledger.activeItem()?.label;
     if (
@@ -550,7 +550,7 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
       return undefined;
     }
 
-    // Path 1: Pending stop-intercept rewrite plan (takes priority).
+                                                                    
     const plan = this.pendingPlans.get(event.turnId);
     if (plan !== undefined) {
       this.pendingPlans.delete(event.turnId);
@@ -577,7 +577,7 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
 
     const state = deriveWorkState(event.messages, policy.checks);
 
-    // Path 2: Compaction survival — re-inject compact ledger tag if history shrank mid-run.
+                                                                                            
     const compacted =
       policy.rehydrateAfterCompaction &&
       this.lastSeenMessageCount > 4 &&
@@ -585,7 +585,7 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
     this.lastSeenMessageCount = event.messages.length;
 
     if (compacted) {
-      // Do NOT overwrite the ledger with compacted `state`, which may have dropped earlier Write calls.
+                                                                                                        
       const tag = this.ledger.formatInlineTag();
       if (tag !== '<completion_ledger />') {
         const patched = injectInlineLedgerIntoLastTool(
@@ -611,7 +611,7 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
       }
     }
 
-    // Path 3: Proactive in-flight checkpoints (tail tool_result ONLY — preserves prefix cache!).
+                                                                                                 
     if (!policy.proactiveCheckpoints) return undefined;
 
     const lastProactiveSeq = this.lastProactiveSeqByTurn.get(event.turnId) ?? -1;

@@ -175,6 +175,27 @@ GET /api/v1/config response 200.data.advisor: object closed optional
 GET /api/v1/config response 200.data.attachment: any optional
 GET /api/v1/config response 200.data.auto_session_title: boolean optional
 GET /api/v1/config response 200.data.background: any optional
+GET /api/v1/config response 200.data.completion_guard.audit_log: string optional
+GET /api/v1/config response 200.data.completion_guard.checks: object optional
+GET /api/v1/config response 200.data.completion_guard.checks{*}: any optional
+GET /api/v1/config response 200.data.completion_guard.detect_blind_write: boolean optional
+GET /api/v1/config response 200.data.completion_guard.enabled: boolean optional
+GET /api/v1/config response 200.data.completion_guard.inject_host_verify_result: boolean optional
+GET /api/v1/config response 200.data.completion_guard.max_attempts_per_item: integer minimum=1 maximum=10 optional
+GET /api/v1/config response 200.data.completion_guard.max_stops_without_progress: integer minimum=1 maximum=20 optional
+GET /api/v1/config response 200.data.completion_guard.mode: enum "msg_only"|"observe"|"off"|"prefill_thinking"|"thinking_and_msg"|"thinking_only" optional
+GET /api/v1/config response 200.data.completion_guard.proactive_checkpoints: boolean optional
+GET /api/v1/config response 200.data.completion_guard.proactive_edit_threshold: integer minimum=1 maximum=50 optional
+GET /api/v1/config response 200.data.completion_guard.proactive_line_threshold: integer minimum=20 maximum=5000 optional
+GET /api/v1/config response 200.data.completion_guard.providers: object optional
+GET /api/v1/config response 200.data.completion_guard.providers{*}: object optional
+GET /api/v1/config response 200.data.completion_guard.providers{*}{*}: any optional
+GET /api/v1/config response 200.data.completion_guard.rehydrate_after_compaction: boolean optional
+GET /api/v1/config response 200.data.completion_guard.repeat_action_threshold: integer minimum=2 maximum=10 optional
+GET /api/v1/config response 200.data.completion_guard.state_file: string optional
+GET /api/v1/config response 200.data.completion_guard.strip_premature_text: boolean optional
+GET /api/v1/config response 200.data.completion_guard: object optional
+GET /api/v1/config response 200.data.completion_guard{*}: any optional
 GET /api/v1/config response 200.data.default_model: string optional
 GET /api/v1/config response 200.data.default_permission_mode: string optional
 GET /api/v1/config response 200.data.default_plan_mode: boolean optional
@@ -2888,6 +2909,27 @@ POST /api/v1/config request.attachment: any optional
 POST /api/v1/config request.auto_session_title: boolean optional
 POST /api/v1/config request.background: any optional
 POST /api/v1/config request.builtin_product_skills: any optional
+POST /api/v1/config request.completion_guard.audit_log: string optional
+POST /api/v1/config request.completion_guard.checks: object optional
+POST /api/v1/config request.completion_guard.checks{*}: any optional
+POST /api/v1/config request.completion_guard.detect_blind_write: boolean optional
+POST /api/v1/config request.completion_guard.enabled: boolean optional
+POST /api/v1/config request.completion_guard.inject_host_verify_result: boolean optional
+POST /api/v1/config request.completion_guard.max_attempts_per_item: integer minimum=1 maximum=10 optional
+POST /api/v1/config request.completion_guard.max_stops_without_progress: integer minimum=1 maximum=20 optional
+POST /api/v1/config request.completion_guard.mode: enum "msg_only"|"observe"|"off"|"prefill_thinking"|"thinking_and_msg"|"thinking_only" optional
+POST /api/v1/config request.completion_guard.proactive_checkpoints: boolean optional
+POST /api/v1/config request.completion_guard.proactive_edit_threshold: integer minimum=1 maximum=50 optional
+POST /api/v1/config request.completion_guard.proactive_line_threshold: integer minimum=20 maximum=5000 optional
+POST /api/v1/config request.completion_guard.providers: object optional
+POST /api/v1/config request.completion_guard.providers{*}: object optional
+POST /api/v1/config request.completion_guard.providers{*}{*}: any optional
+POST /api/v1/config request.completion_guard.rehydrate_after_compaction: boolean optional
+POST /api/v1/config request.completion_guard.repeat_action_threshold: integer minimum=2 maximum=10 optional
+POST /api/v1/config request.completion_guard.state_file: string optional
+POST /api/v1/config request.completion_guard.strip_premature_text: boolean optional
+POST /api/v1/config request.completion_guard: object optional
+POST /api/v1/config request.completion_guard{*}: any optional
 POST /api/v1/config request.cron: any optional
 POST /api/v1/config request.database: any optional
 POST /api/v1/config request.default_model: string optional
@@ -2961,6 +3003,27 @@ POST /api/v1/config response 200<code=0>.data.advisor: object closed optional
 POST /api/v1/config response 200<code=0>.data.attachment: any optional
 POST /api/v1/config response 200<code=0>.data.auto_session_title: boolean optional
 POST /api/v1/config response 200<code=0>.data.background: any optional
+POST /api/v1/config response 200<code=0>.data.completion_guard.audit_log: string optional
+POST /api/v1/config response 200<code=0>.data.completion_guard.checks: object optional
+POST /api/v1/config response 200<code=0>.data.completion_guard.checks{*}: any optional
+POST /api/v1/config response 200<code=0>.data.completion_guard.detect_blind_write: boolean optional
+POST /api/v1/config response 200<code=0>.data.completion_guard.enabled: boolean optional
+POST /api/v1/config response 200<code=0>.data.completion_guard.inject_host_verify_result: boolean optional
+POST /api/v1/config response 200<code=0>.data.completion_guard.max_attempts_per_item: integer minimum=1 maximum=10 optional
+POST /api/v1/config response 200<code=0>.data.completion_guard.max_stops_without_progress: integer minimum=1 maximum=20 optional
+POST /api/v1/config response 200<code=0>.data.completion_guard.mode: enum "msg_only"|"observe"|"off"|"prefill_thinking"|"thinking_and_msg"|"thinking_only" optional
+POST /api/v1/config response 200<code=0>.data.completion_guard.proactive_checkpoints: boolean optional
+POST /api/v1/config response 200<code=0>.data.completion_guard.proactive_edit_threshold: integer minimum=1 maximum=50 optional
+POST /api/v1/config response 200<code=0>.data.completion_guard.proactive_line_threshold: integer minimum=20 maximum=5000 optional
+POST /api/v1/config response 200<code=0>.data.completion_guard.providers: object optional
+POST /api/v1/config response 200<code=0>.data.completion_guard.providers{*}: object optional
+POST /api/v1/config response 200<code=0>.data.completion_guard.providers{*}{*}: any optional
+POST /api/v1/config response 200<code=0>.data.completion_guard.rehydrate_after_compaction: boolean optional
+POST /api/v1/config response 200<code=0>.data.completion_guard.repeat_action_threshold: integer minimum=2 maximum=10 optional
+POST /api/v1/config response 200<code=0>.data.completion_guard.state_file: string optional
+POST /api/v1/config response 200<code=0>.data.completion_guard.strip_premature_text: boolean optional
+POST /api/v1/config response 200<code=0>.data.completion_guard: object optional
+POST /api/v1/config response 200<code=0>.data.completion_guard{*}: any optional
 POST /api/v1/config response 200<code=0>.data.default_model: string optional
 POST /api/v1/config response 200<code=0>.data.default_permission_mode: string optional
 POST /api/v1/config response 200<code=0>.data.default_plan_mode: boolean optional
@@ -3880,6 +3943,36 @@ POST /api/v1/providers/{tail} response 200<code=40001>: shape a642160a
 POST /api/v1/providers/{tail} response 200<code=40412>: shape 76b31cc5
 POST /api/v1/providers/{tail}: operation
 POST /api/v1/providers: operation
+POST /api/v1/providers:fetch_models request.api_key: string maxLength=16384 optional
+POST /api/v1/providers:fetch_models request.base_url: string minLength=1 maxLength=4096
+POST /api/v1/providers:fetch_models request.headers: object optional
+POST /api/v1/providers:fetch_models request.headers{*}: string maxLength=16384 optional
+POST /api/v1/providers:fetch_models request.provider_id: string pattern="^[\\p{L}\\p{N}][\\p{L}\\p{N}\\-_ ]*$" optional
+POST /api/v1/providers:fetch_models request.timeout_ms: integer minimum=1 maximum=30000 optional
+POST /api/v1/providers:fetch_models request.type: enum "anthropic"|"bedrock"|"google-genai"|"kimi"|"openai"|"openai_responses"|"vertexai"
+POST /api/v1/providers:fetch_models request: object closed
+POST /api/v1/providers:fetch_models response 200: oneOf
+POST /api/v1/providers:fetch_models response 200<code=0>.code: enum 0
+POST /api/v1/providers:fetch_models response 200<code=0>.data: oneOf
+POST /api/v1/providers:fetch_models response 200<code=0>.data<#0>.models: array
+POST /api/v1/providers:fetch_models response 200<code=0>.data<#0>.models[].id: string minLength=1
+POST /api/v1/providers:fetch_models response 200<code=0>.data<#0>.models[].owned_by: string optional
+POST /api/v1/providers:fetch_models response 200<code=0>.data<#0>.models[]: object closed
+POST /api/v1/providers:fetch_models response 200<code=0>.data<#0>.ok: enum true
+POST /api/v1/providers:fetch_models response 200<code=0>.data<#0>: object closed
+POST /api/v1/providers:fetch_models response 200<code=0>.data<#1>.detail: string optional
+POST /api/v1/providers:fetch_models response 200<code=0>.data<#1>.kind: enum "auth"|"http"|"network"|"not_found"|"parse"|"timeout"|"too_large"
+POST /api/v1/providers:fetch_models response 200<code=0>.data<#1>.ok: enum false
+POST /api/v1/providers:fetch_models response 200<code=0>.data<#1>.status: integer minimum=-9007199254740991 maximum=9007199254740991 optional
+POST /api/v1/providers:fetch_models response 200<code=0>.data<#1>: object closed
+POST /api/v1/providers:fetch_models response 200<code=0>.details: any optional
+POST /api/v1/providers:fetch_models response 200<code=0>.msg: string
+POST /api/v1/providers:fetch_models response 200<code=0>.request_id: string
+POST /api/v1/providers:fetch_models response 200<code=0>: object closed
+POST /api/v1/providers:fetch_models response 200<code=40001>: shape a642160a
+POST /api/v1/providers:fetch_models response 200<code=40003>: shape 7d120d0e
+POST /api/v1/providers:fetch_models response 200<code=40412>: shape 76b31cc5
+POST /api/v1/providers:fetch_models: operation
 POST /api/v1/providers{action} param path:action: string minLength=1
 POST /api/v1/providers{action} request.api_key: string optional
 POST /api/v1/providers{action} request.base_url: string optional
@@ -6367,6 +6460,27 @@ ws server message session_event.payload<event.config.changed>.config.advisor: ob
 ws server message session_event.payload<event.config.changed>.config.attachment: any optional
 ws server message session_event.payload<event.config.changed>.config.auto_session_title: boolean optional
 ws server message session_event.payload<event.config.changed>.config.background: any optional
+ws server message session_event.payload<event.config.changed>.config.completion_guard.audit_log: string optional
+ws server message session_event.payload<event.config.changed>.config.completion_guard.checks: object optional
+ws server message session_event.payload<event.config.changed>.config.completion_guard.checks{*}: any optional
+ws server message session_event.payload<event.config.changed>.config.completion_guard.detect_blind_write: boolean optional
+ws server message session_event.payload<event.config.changed>.config.completion_guard.enabled: boolean optional
+ws server message session_event.payload<event.config.changed>.config.completion_guard.inject_host_verify_result: boolean optional
+ws server message session_event.payload<event.config.changed>.config.completion_guard.max_attempts_per_item: integer minimum=1 maximum=10 optional
+ws server message session_event.payload<event.config.changed>.config.completion_guard.max_stops_without_progress: integer minimum=1 maximum=20 optional
+ws server message session_event.payload<event.config.changed>.config.completion_guard.mode: enum "msg_only"|"observe"|"off"|"prefill_thinking"|"thinking_and_msg"|"thinking_only" optional
+ws server message session_event.payload<event.config.changed>.config.completion_guard.proactive_checkpoints: boolean optional
+ws server message session_event.payload<event.config.changed>.config.completion_guard.proactive_edit_threshold: integer minimum=1 maximum=50 optional
+ws server message session_event.payload<event.config.changed>.config.completion_guard.proactive_line_threshold: integer minimum=20 maximum=5000 optional
+ws server message session_event.payload<event.config.changed>.config.completion_guard.providers: object optional
+ws server message session_event.payload<event.config.changed>.config.completion_guard.providers{*}: object optional
+ws server message session_event.payload<event.config.changed>.config.completion_guard.providers{*}{*}: any optional
+ws server message session_event.payload<event.config.changed>.config.completion_guard.rehydrate_after_compaction: boolean optional
+ws server message session_event.payload<event.config.changed>.config.completion_guard.repeat_action_threshold: integer minimum=2 maximum=10 optional
+ws server message session_event.payload<event.config.changed>.config.completion_guard.state_file: string optional
+ws server message session_event.payload<event.config.changed>.config.completion_guard.strip_premature_text: boolean optional
+ws server message session_event.payload<event.config.changed>.config.completion_guard: object optional
+ws server message session_event.payload<event.config.changed>.config.completion_guard{*}: any optional
 ws server message session_event.payload<event.config.changed>.config.default_model: string optional
 ws server message session_event.payload<event.config.changed>.config.default_permission_mode: string optional
 ws server message session_event.payload<event.config.changed>.config.default_plan_mode: boolean optional

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { acceptanceProblems } from '@moonshot-ai/testkit/model';
 import { APIError } from 'openai';
 
 import {
@@ -42,7 +43,7 @@ import { openAIResponsesEncodeFixtures } from './fixtures/encode';
 import { openAIResponsesTransportFixtures } from './fixtures/transport';
 
 describe('OpenAI Responses encode fixtures', () => {
-  runEncodeFixtures(openAIResponsesProtocol, openAIResponsesEncodeFixtures);
+  runEncodeFixtures(openAIResponsesProtocol, openAIResponsesEncodeFixtures, (request) => acceptanceProblems('openai-responses', request.params));
 });
 
 describe('OpenAI Responses decode fixtures', () => {

@@ -27,10 +27,10 @@ export interface InvariantCheckOptions {
   readonly redCount?: number;
 }
 
-/**
- * Checks whether assistant prose claims verification succeeded while objective
- * trajectory state contradicts it (unverified edits, failed verify, or red > 0).
- */
+   
+                                                                               
+                                                                                 
+   
 export function detectHallucinatedPass(
   state: WorkState,
   redCount: number | undefined,

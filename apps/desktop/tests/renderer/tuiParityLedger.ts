@@ -564,27 +564,27 @@ const DIALOG_EQUIVALENTS: Readonly<Record<string, DialogEquivalent>> = {
     ),
   },
   'model-selector': {
-    desktopChange: 'packages/app-components/src/composer/ModelQuickMenu.vue',
+    desktopChange: 'packages/app-components/src/composer/ModelSelectMenu.vue',
     evidence: dialogEvidence(
-      'packages/app-components/test/modelQuickMenu.test.ts',
+      'packages/app-components/test/modelSelectMenu.test.ts',
       'renders recent models as two-line rows and repeats the current provider group as single-line rows',
-      'cd packages/app-components && bun --bun vitest run --configLoader native --environment jsdom test/modelQuickMenu.test.ts',
+      'cd packages/app-components && bun --bun vitest run --configLoader native --environment jsdom test/modelSelectMenu.test.ts',
     ),
   },
   'tabbed-model-selector': {
-    desktopChange: 'packages/app-components/src/composer/ModelQuickMenu.vue',
+    desktopChange: 'packages/app-components/src/composer/ModelSelectMenu.vue',
     evidence: dialogEvidence(
-      'packages/app-components/test/modelQuickMenu.test.ts',
+      'packages/app-components/test/modelSelectMenu.test.ts',
       'renders recent models as two-line rows and repeats the current provider group as single-line rows',
-      'cd packages/app-components && bun --bun vitest run --configLoader native --environment jsdom test/modelQuickMenu.test.ts',
+      'cd packages/app-components && bun --bun vitest run --configLoader native --environment jsdom test/modelSelectMenu.test.ts',
     ),
   },
   'effort-selector': {
-    desktopChange: 'packages/app-components/src/composer/ModelQuickMenu.vue',
+    desktopChange: 'packages/app-components/src/composer/ModelSelectMenu.vue',
     evidence: dialogEvidence(
-      'packages/app-components/test/modelQuickMenu.test.ts',
+      'packages/app-components/test/modelSelectMenu.test.ts',
       'keeps the thinking submenu open after choosing an effort and moves the highlight to it',
-      'cd packages/app-components && bun --bun vitest run --configLoader native --environment jsdom test/modelQuickMenu.test.ts',
+      'cd packages/app-components && bun --bun vitest run --configLoader native --environment jsdom test/modelSelectMenu.test.ts',
     ),
   },
   'provider-manager': {

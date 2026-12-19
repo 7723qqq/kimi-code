@@ -71,7 +71,6 @@ import { modelSwitchConfirmStore } from '../stores/modelSwitchConfirm';
 import { effortSwitchStore } from '../stores/effortSwitch';
 import { ackPlanPending, foldDaemonPlanMode } from '@moonshot-ai/app-core/lib';
 import {
-  draftAttachmentsStorageKey,
   draftSnapshotStorageKey,
   draftStorageKey,
   composerSessionScope,
@@ -86,7 +85,6 @@ import {
   STORAGE_KEYS,
   UI_PREFERENCE_KEYS,
 } from '@moonshot-ai/app-core/lib';
-import { discardStashedEditorState } from '@moonshot-ai/app-composer/runtime';
 import { liveComposerEditorFor } from '@moonshot-ai/app-composer/runtime';
 import { createPromptPrediction } from './promptPrediction';
 import { sessionTasksToAppTasks, subagentDisplayName } from '@moonshot-ai/app-core/client';
@@ -2603,6 +2601,15 @@ function saveModelSelection(modelId: string): Promise<boolean> {
   return configStore().updateConfig(thinking === undefined ? { defaultModel: modelId } : { defaultModel: modelId, thinking });
 }
 
+async function applySelectModel(modelId: string): Promise<boolean> {
+  const hostId = chatHostId();
+  const switched = await modelProvider.setModel(modelId);
+  if (switched && hostId === undefined && modelId !== modelsStore().defaultModel) {
+    void configStore().updateConfig({ defaultModel: modelId });
+  }
+  return switched;
+}
+
 function matchedModelSwitchRuleForActiveSession(
   modelId: string,
 ): { rule: ModelSwitchRule; fromDisplay: string; toDisplay: string; sessionType: 'old' | 'new' } | undefined {
@@ -2633,20 +2640,6 @@ function matchedModelSwitchRuleForActiveSession(
   };
 }
 
-function migrateSessionDraftToNewSession(sid: string | null | undefined): void {
-  if (sid === null || sid === undefined) return;
-  const text = safeGetString(draftStorageKey(sid));
-  if (text !== null) safeSetString(draftStorageKey(undefined), text);
-  else safeRemove(draftStorageKey(undefined));
-  const snapshot = safeGetJson(draftSnapshotStorageKey(sid));
-  if (snapshot !== null) safeSetJson(draftSnapshotStorageKey(undefined), snapshot);
-  else safeRemove(draftSnapshotStorageKey(undefined));
-  const attachments = safeGetJson(draftAttachmentsStorageKey(sid));
-  if (attachments !== null) safeSetJson(draftAttachmentsStorageKey(undefined), attachments);
-  else safeRemove(draftAttachmentsStorageKey(undefined));
-  discardStashedEditorState(composerSessionScope(undefined));
-}
-
 async function runModelSwitchAction(
   action: ModelSwitchAction,
   modelId: string,
@@ -2660,16 +2653,11 @@ async function runModelSwitchAction(
       return false;
     case 'continue':
       if (isSuperseded()) return false;
-      return modelProvider.setModel(modelId);
-    case 'new':
-      if (isSuperseded()) return false;
-      migrateSessionDraftToNewSession(triggerSid);
-      sessionRoute.openDraft();
-      return modelProvider.setModel(modelId);
+      return applySelectModel(modelId);
     case 'compact': {
       if (triggerSid === null || triggerSid === undefined) {
         if (isSuperseded()) return false;
-        return modelProvider.setModel(modelId);
+        return applySelectModel(modelId);
       }
       const sid = triggerSid;
       if (isSuperseded()) return false;
@@ -2696,7 +2684,7 @@ async function runModelSwitchAction(
         if (outcome === 'completed') {
           const session = rawState.sessions.find((s) => s.id === sid);
           if (session === undefined || session.model !== fromModel) return false;
-          if (rawState.activeSessionId === sid) return await modelProvider.setModel(modelId);
+          if (rawState.activeSessionId === sid) return await applySelectModel(modelId);
           await modelProvider.setSessionModel(sid, modelId);
           return false;
         }
@@ -2729,7 +2717,7 @@ async function selectModel(modelId: string): Promise<boolean> {
     }
   }
   const matched = matchedModelSwitchRuleForActiveSession(modelId);
-  if (matched === undefined) return modelProvider.setModel(modelId);
+  if (matched === undefined) return applySelectModel(modelId);
   const action = await modelSwitchConfirmStore().requestConfirm({
     fromModel: matched.fromDisplay,
     toModel: matched.toDisplay,
@@ -4263,6 +4251,7 @@ export function useKimiWebClient() {
     loadCatalogProviders: modelProvider.loadCatalogProviders,
     importCatalogProvider: modelProvider.importCatalogProvider,
     importCustomRegistry: modelProvider.importCustomRegistry,
+    fetchProviderModels: modelProvider.fetchProviderModels,
 
     modelsReady,
     presetCatalogProviders,

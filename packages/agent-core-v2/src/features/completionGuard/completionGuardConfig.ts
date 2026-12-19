@@ -128,13 +128,13 @@ export const DEFAULT_PROACTIVE_EDIT_THRESHOLD = 4;
 export const DEFAULT_PROACTIVE_LINE_THRESHOLD = 250;
 export const DEFAULT_REPEAT_ACTION_THRESHOLD = 2;
 
-/**
- * Built-in defaults informed by empirical live replay + prefill probes:
- * - minimax-cn-coding-plan/DeepSeek-Flash accepts unsigned rewritten thinking & trailing prefill (HTTP 200)
- *   and responds strongly to V5.1 completion-predicate steering while resisting reverse injection.
- * - LongCat accepts rewritten thinking & trailing thinking prefill (HTTP 200, signature="erased"),
- *   kept conservatively at msg_only unless opted in.
- */
+   
+                                                                        
+                                                                                                            
+                                                                                                   
+                                                                                                   
+                                                     
+   
 export const DEFAULT_PROVIDER_POLICIES: Readonly<Record<string, ProviderGuardPolicy>> = {
   'minimax-cn-coding-plan': {
     thinkingMutable: true,

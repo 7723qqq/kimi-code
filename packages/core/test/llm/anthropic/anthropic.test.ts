@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { acceptanceProblems } from '@moonshot-ai/testkit/model';
 
 import { getAnthropicModelCapability } from '#/llm/builtin/protocol/anthropic/capability';
 import { anthropicProtocol } from '#/llm/builtin/protocol/anthropic/index';
@@ -15,7 +16,7 @@ import { anthropicEncodeFixtures } from './fixtures/encode';
 import { anthropicTransportFixtures } from './fixtures/transport';
 
 describe('Anthropic encode fixtures', () => {
-  runEncodeFixtures(anthropicProtocol, anthropicEncodeFixtures);
+  runEncodeFixtures(anthropicProtocol, anthropicEncodeFixtures, (request) => acceptanceProblems('anthropic', request.params));
 });
 
 describe('Anthropic decode fixtures', () => {

@@ -20,7 +20,7 @@ export interface ModelSwitchConfirmConfig {
   rules: ModelSwitchRule[];
 }
 
-export type ModelSwitchAction = 'new' | 'compact' | 'continue' | 'cancel';
+export type ModelSwitchAction = 'compact' | 'continue' | 'cancel';
 
 function parseIdList(raw: unknown): string | string[] | undefined {
   if (typeof raw === 'string') return raw;
@@ -46,16 +46,16 @@ function parseRule(raw: unknown): ModelSwitchRule | undefined {
   const record = raw as Record<string, unknown>;
   const from = parseIdList(record['from']);
   const to = parseIdList(record['to']);
+  const sessionType = record['session_type'];
   if (from === undefined || to === undefined) return undefined;
-  const rawSessionType = record['session_type'];
-  if (rawSessionType !== undefined && rawSessionType !== 'old' && rawSessionType !== 'new' && rawSessionType !== 'all') return undefined;
+  if (sessionType !== 'old' && sessionType !== 'new' && sessionType !== 'all') return undefined;
   const hint = parseModelSwitchLocalizedString(record['hint']);
   const warning = parseModelSwitchLocalizedString(record['warning']);
   if (hint === null || warning === null) return undefined;
   return {
     from,
     to,
-    session_type: rawSessionType ?? 'all',
+    session_type: sessionType,
     hint: hint ?? undefined,
     warning: warning ?? undefined,
   };
@@ -79,7 +79,7 @@ export function matchModelSwitchRule(
   config: ModelSwitchConfirmConfig | undefined,
   fromModelId: string,
   toModelId: string,
-  sessionType?: Exclude<ModelSwitchSessionType, 'all'>,
+  sessionType: Exclude<ModelSwitchSessionType, 'all'>,
 ): ModelSwitchRule | undefined {
   if (config?.enable !== true) return undefined;
   const includesModel = (candidates: string | string[], modelId: string): boolean => {
@@ -87,7 +87,7 @@ export function matchModelSwitchRule(
     return Array.isArray(candidates) ? candidates.includes(modelId) : candidates === modelId;
   };
   for (const rule of config.rules) {
-    if (sessionType !== undefined && rule.session_type !== 'all' && rule.session_type !== sessionType) continue;
+    if (rule.session_type !== 'all' && rule.session_type !== sessionType) continue;
     if (includesModel(rule.from, fromModelId) && includesModel(rule.to, toModelId)) return rule;
   }
   return undefined;

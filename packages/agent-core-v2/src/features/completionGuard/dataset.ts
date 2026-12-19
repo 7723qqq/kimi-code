@@ -1,9 +1,9 @@
 import type { GuardAuditEvent, ViolationCode } from './types';
 
-/**
- * Ready-to-train SFT / DPO preference pair derived strictly from real runtime
- * intercept -> recovery audit events (closing the runtime -> training loop).
- */
+   
+                                                                              
+                                                                             
+   
 export interface CompletionPreferencePair {
   readonly ts: string;
   readonly agentId: string;
@@ -27,7 +27,7 @@ export interface CompletionPreferencePair {
 }
 
 export interface ExportPreferenceOptions {
-  /** Only include pairs where the follow-up step actually invoked at least one tool. */
+                                                                                        
   readonly requireToolCall?: boolean;
 }
 

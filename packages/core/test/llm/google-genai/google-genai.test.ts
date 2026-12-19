@@ -1,5 +1,6 @@
 import { ApiError } from '@google/genai';
 import { describe, expect, it } from 'bun:test';
+import { acceptanceProblems } from '@moonshot-ai/testkit/model';
 
 import { googleGenAIProtocol } from '#/llm/builtin/protocol/google-genai/index';
 import type { LlmFetch } from '#/llm/endpoint';
@@ -17,7 +18,11 @@ import { googleGenAIEncodeFixtures } from './fixtures/encode';
 import { googleGenAITransportFixtures } from './fixtures/transport';
 
 describe('Google GenAI encode fixtures', () => {
-  runEncodeFixtures(googleGenAIProtocol, googleGenAIEncodeFixtures);
+  runEncodeFixtures(googleGenAIProtocol, googleGenAIEncodeFixtures, (request) => acceptanceProblems('google', {
+    contents: request.params.contents,
+    tools: request.params.config?.tools,
+    systemInstruction: request.params.config?.systemInstruction,
+  }));
 });
 
 describe('Google GenAI decode fixtures', () => {

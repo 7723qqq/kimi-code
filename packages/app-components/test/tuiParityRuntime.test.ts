@@ -69,7 +69,7 @@ const GROUPS: readonly Disposition[] = [
   {
     ids: ['controllers/model-migration.ts'],
     evidence: {
-      file: 'packages/app-components/test/modelQuickMenu.test.ts',
+      file: 'packages/app-components/test/modelSelectMenu.test.ts',
       testName: 'renders recent models as two-line rows and repeats the current provider group as single-line rows',
     },
   },

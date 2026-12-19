@@ -43,7 +43,7 @@ export async function runGoalCheck(
     };
   }
 
-  return await new Promise<GoalCheckResult>((resolve) => {
+  return new Promise<GoalCheckResult>((resolve) => {
     let stdout = '';
     let stderr = '';
     let settled = false;
@@ -68,7 +68,7 @@ export async function runGoalCheck(
       try {
         child.kill();
       } catch {
-        // Ignore already-exited processes.
+                                           
       }
     };
 
