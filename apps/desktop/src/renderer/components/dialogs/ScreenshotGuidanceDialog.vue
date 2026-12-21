@@ -1,16 +1,61 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { Button, Dialog } from '@moonshot-ai/app-ui';
 import type { ScreenshotGuidance, ScreenshotGuidanceAction, ScreenshotGuidanceBridge } from '../../../shared/screenshot-guidance';
-import { screenshotGuidanceCopy } from './screenshot-guidance-copy';
 
+const { t, locale } = useI18n();
 const guide = ref<ScreenshotGuidance | null>(null);
 const restartConfirmation = ref(false);
 const helpOpen = ref(false);
 const hidden = ref(false);
 const actionFailed = ref(false);
 const busy = ref(false);
-const s = computed(() => screenshotGuidanceCopy[guide.value?.locale ?? 'en']);
+watch(
+  () => guide.value?.locale,
+  (value) => {
+    if (value !== undefined) locale.value = value;
+  },
+  { immediate: true },
+);
+const s = computed(() => ({
+  permissionTitle: t('screenshot.guidance.permissionTitle'),
+  captureTitle: t('screenshot.guidance.captureTitle'),
+  readyTitle: t('screenshot.guidance.readyTitle'),
+  helpTitle: t('screenshot.guidance.helpTitle'),
+  permissionBefore: t('screenshot.guidance.permissionBefore'),
+  requestBefore: t('screenshot.guidance.requestBefore'),
+  permissionAfter: t('screenshot.guidance.permissionAfter'),
+  captureDescription: t('screenshot.guidance.captureDescription'),
+  restricted: t('screenshot.guidance.restricted'),
+  settingsPath: t('screenshot.guidance.settingsPath'),
+  olderSettings: t('screenshot.guidance.olderSettings'),
+  addApp: t('screenshot.guidance.addApp'),
+  reveal: t('screenshot.guidance.reveal'),
+  macRecovery: t('screenshot.guidance.macRecovery'),
+  windowsRecovery: t('screenshot.guidance.windowsRecovery'),
+  windowsFallback: t('screenshot.guidance.windowsFallback'),
+  windowsHelp: t('screenshot.guidance.windowsHelp'),
+  linuxRecovery: t('screenshot.guidance.linuxRecovery'),
+  checking: t('screenshot.guidance.checking'),
+  ready: t('screenshot.guidance.ready'),
+  blocked: t('screenshot.guidance.blocked'),
+  unavailable: t('screenshot.guidance.unavailable'),
+  settingsFailed: t('screenshot.guidance.settingsFailed'),
+  actionFailed: t('screenshot.guidance.actionFailed'),
+  settings: t('screenshot.guidance.settings'),
+  request: t('screenshot.guidance.request'),
+  check: t('screenshot.guidance.check'),
+  retry: t('screenshot.guidance.retry'),
+  continue: t('screenshot.guidance.continue'),
+  close: t('screenshot.guidance.close'),
+  help: t('screenshot.guidance.help'),
+  restart: t('screenshot.guidance.restart'),
+  restartTitle: t('screenshot.guidance.restartTitle'),
+  restartDescription: t('screenshot.guidance.restartDescription'),
+  restartConfirm: t('screenshot.guidance.restartConfirm'),
+  back: t('screenshot.guidance.back'),
+}));
 const mac = computed(() => guide.value?.platform === 'darwin');
 const restricted = computed(() => guide.value?.kind === 'restricted');
 const checking = computed(() => guide.value?.phase === 'checking');

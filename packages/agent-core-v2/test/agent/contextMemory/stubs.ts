@@ -3,22 +3,47 @@ import {
   buildContextCompactionShape,
   defaultCompactionRetention,
   type CompactionRetentionStrategy,
+  type ContextCompactionShape,
+  type ContextCompactionShapeInput,
 } from '#/agent/contextMemory/compactionHandoff';
-import { ContextSpliced } from '#/agent/contextMemory/contextEvents';
+import { ContextApplyCompaction, ContextSpliced } from '#/agent/contextMemory/contextEvents';
 import {
   IAgentContextMemoryService,
   type ContextCompactionInput,
   type ContextCompactionResult,
 } from '#/agent/contextMemory/contextMemory';
 import { computeUndoCut, type UndoCut } from '#/agent/contextMemory/contextOps';
+import { historyEntryFromContext } from '#/agent/loop/history';
+import type { IAgentLoopService } from '#/agent/loop/loop';
 import type { LoopRecordedEvent } from '#/agent/contextMemory/loopEventFold';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { IEventBus, type ISessionEventBus } from '#/app/event/eventBus';
 import { EventBusService } from '#/app/event/eventBusService';
 import { IWireService } from '#/wire/wire';
+import type { IEventDispatcher } from '#/state/eventDispatcher';
 
 import { stubAgentWire } from '../../wire/stubs';
 import { stubAgentContext } from '../agentContext/stubs';
+
+export function appendContext(loop: IAgentLoopService, ...messages: readonly ContextMessage[]): void {
+  loop.remind(...messages.map(historyEntryFromContext));
+  loop.flushReminders();
+}
+
+export function compactContext(
+  loop: IAgentLoopService,
+  input: ContextCompactionShapeInput,
+  effects?: { readonly dispatcher: IEventDispatcher },
+): Omit<ContextCompactionShape, 'messages'> {
+  const shape = buildContextCompactionShape(loop.history(), input);
+  const { messages: _messages, ...result } = shape;
+  void _messages;
+  loop.replaceHistory(shape.messages.map(historyEntryFromContext), 'compaction', () => {
+    if (effects === undefined) return;
+    void effects.dispatcher.dispatch(new ContextApplyCompaction({ agentId: 'main', ...result }));
+  });
+  return result;
+}
 
 export interface StubContextMemory extends IAgentContextMemoryService {
   readonly messages: readonly ContextMessage[];

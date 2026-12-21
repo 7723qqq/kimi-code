@@ -3,11 +3,9 @@ import { describe, expect, it } from 'bun:test';
 import {
   initialState,
   InterruptedPromptCommand,
-  McpToolsCommand,
   PermissionCommand,
   PlanModeCommand,
   PromptCommand,
-  RestartCommand,
   SELECT_CALL,
   UndoCommand,
   UndoResubmitCommand,
@@ -18,7 +16,6 @@ import { runSequence, type SequenceConfig } from './runner';
 
 const PLAIN: SequenceConfig = { provider: 'kimi', images: false, thinking: false, smallWindow: false, toolLoading: false, hooks: false };
 const LOADING: SequenceConfig = { ...PLAIN, toolLoading: true };
-const THINKING: SequenceConfig = { ...PLAIN, thinking: true };
 const ANSWER: ReplyPlan = { toolSteps: [], thinking: false, answers: [] };
 const ONE_CALL: ReplyPlan = { toolSteps: [['text+noNote']], thinking: false, answers: [] };
 const SELECT: ReplyPlan = { toolSteps: [[SELECT_CALL]], thinking: false, answers: [] };
@@ -76,19 +73,6 @@ const SENTINELS: Readonly<Record<string, readonly Sentinel[]>> = {
         runSequence(LOADING, initialState(LOADING), [new PromptCommand(ANSWER), new PromptCommand(SELECT), new UndoResubmitCommand()], {
           knownBugs: 'checked',
         }),
-    },
-  ],
-  '091': [
-    {
-      symptom: 'the agent resumed after undoing the turn that settled the tool list sends other tools',
-      shows: /resumed from the wire breaks the prompt cache that the live agent keeps: tools\[/,
-      run: () =>
-        runSequence(
-          THINKING,
-          initialState(THINKING),
-          [new McpToolsCommand('add'), new PromptCommand(ANSWER), new UndoCommand(), new RestartCommand()],
-          { knownBugs: 'checked' },
-        ),
     },
   ],
   '097': [

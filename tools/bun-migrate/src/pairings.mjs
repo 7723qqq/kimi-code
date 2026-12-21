@@ -410,9 +410,9 @@ export const PAIRINGS = [
     bunExpression: 'Bun.zstdCompressSync',
     effect: SPEED,
     summary:
-      'zstdCompressSync(data) -> Bun.zstdCompressSync(data), measured 1.4x-8.3x faster from 100 KB down to 16 B, and the frames are byte-identical',
+      'zstdCompressSync(data) -> Bun.zstdCompressSync(data), measured 1.4x-8.3x faster from 100 KB down to 16 B; frames are interoperable but not guaranteed byte-identical (Bun 1.5 diverges on some payloads)',
     condition:
-      'no options argument. Verified across 25 payloads from 1 B to 32 MB (random, repetitive, text, JSON) that node and Bun emit the same frame bytes, and that each runtime decodes the other output',
+      'no options argument. Verified: each runtime decodes the other output, but byte identity is not guaranteed — Bun 1.5.0 matched empty, 1 B and several small text payloads while differing on 32 KB zeros and 4 KB pseudo-random data',
     check(site) {
       if (argCount(site.call) !== 1)
         return 'zstd options are passed, and Bun.zstdCompressSync takes its own options shape';
@@ -448,7 +448,7 @@ export const PAIRINGS = [
     bunExpression: 'Bun.gzipSync',
     effect: SPEED,
     summary:
-      'gzipSync(data) -> Buffer.from(Bun.gzipSync(data)), 3x-40x faster from 1 MB down to 16 B; the wrapping keeps the Buffer return type Node has (Bun returns Uint8Array), and the stream decodes in either runtime but is not byte-identical to one Node produced',
+      'gzipSync(data) -> Buffer.from(Bun.gzipSync(data)), faster across 16 B to 1 MB (margin narrowed in Bun 1.5; about 1.4x on the test payload); the wrapping keeps the Buffer return type Node has (Bun returns Uint8Array), and the stream decodes in either runtime but is not byte-identical to one Node produced',
     condition:
       'no options argument. Verified: both produce the same 1f8b-prefixed stream that the other runtime can gunzip; the result is wrapped in Buffer so .toString(encoding), .equals and other Buffer methods keep working',
     check(site) {
@@ -514,9 +514,9 @@ export const PAIRINGS = [
     bunExpression: 'Bun.deflateSync',
     effect: REPORT_ONLY,
     summary:
-      'Bun.deflateSync is raw deflate, but its bytes diverge from deflateRawSync above a few hundred bytes',
+      'Bun.deflateSync is raw deflate, but its bytes are not guaranteed to match deflateRawSync (Bun 1.5 diverges even on small repetitive payloads)',
     condition:
-      'never applied: format matches, output bytes do not. Verified identical at 13 bytes, different at 1800 and 10000 bytes because the two pick different block boundaries and match strategies',
+      'never applied: format matches, output bytes are not guaranteed to match. Verified identical for empty, 1-byte and some short text payloads, but different for repeated x at 5, 200, 1800 and 10000 bytes; both streams inflate correctly',
     check() {
       return 'byte-level divergence on larger payloads: a caller that hashes, stores or compares the compressed output would see a different value, even though both streams inflate correctly';
     },
@@ -573,10 +573,12 @@ export const PAIRINGS = [
     exportName: 'writeFileSync',
     bunExpression: 'Bun.write',
     effect: REPORT_ONLY,
-    summary: 'writeFileSync -> Bun.write is async',
-    condition: 'never applied: Bun.write returns a promise',
+    summary:
+      'writeFileSync -> Bun.write still returns a promise (Bun 1.5 makes small writes visible synchronously, but timing is not a contract)',
+    condition:
+      'never applied: Bun.write returns a promise, so replacing a sync call can change control flow even when small payloads happen to land before the next read',
     check() {
-      return 'Bun.write is asynchronous, so replacing a sync call would change control flow';
+      return 'Bun.write returns a promise, so replacing a sync call would change control flow and timing';
     },
     build() {},
   },

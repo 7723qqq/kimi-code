@@ -889,7 +889,7 @@ describe('handleWorkspaceCommand', () => {
     let commandSettled = false;
     const commandPromise = handleWorkspaceCommand(host).then(() => {
       commandSettled = true;
-      return undefined;
+      return;
     });
 
     await waitForAssertion(() => {
@@ -931,7 +931,7 @@ describe('handleWorkspaceCommand', () => {
     let commandSettled = false;
     const commandPromise = handleWorkspaceCommand(host).then(() => {
       commandSettled = true;
-      return undefined;
+      return;
     });
 
     await waitForAssertion(() => {

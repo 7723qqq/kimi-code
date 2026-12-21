@@ -1,6 +1,6 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSession, KimiEventHandlers, KimiWebApi } from '@moonshot-ai/app-core/api';
-import { DaemonApiError } from '@moonshot-ai/app-core/api';
+import type { DaemonApiError } from '@moonshot-ai/app-core/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { browserReferenceNode, composerSchema, createComposerSnapshot, docToText } from '@moonshot-ai/app-composer/model';
 import type { BrowserCapture } from '@moonshot-ai/app-core/browser-reference';
@@ -337,7 +337,7 @@ describe('ensureChatReady — the §2.3 decision flow', () => {
     }));
 
     const ready = client.ensureChatReady();
-    await vi.waitFor(() => expect(clientApiMock.getUserInfo).toHaveBeenCalled());
+    await vi.waitFor(() =>{  expect(clientApiMock.getUserInfo).toHaveBeenCalled(); });
     resolveUserInfo({
       kind: 'ok',
       userInfo: { userId: 'u', nickname: 'n', status: 'active', region: 'global', userLevel: 30, userLevelName: 'Vivace', domain: 1, domainName: 'd' },
@@ -737,7 +737,7 @@ describe('send-failure → verdict channel (§2.2)', () => {
     const submit = vi.fn(async () => ({ promptId: 'prompt-snapshot', userMessageId: 'prompt-snapshot', status: 'running' as const }));
     clientApiMock.submitPrompt = submit;
     const envelope = f.client.createPromptEnvelope({ text: 'model text', snapshot });
-    snapshot.doc.content[0]!.content[0]!.text = 'later edit';
+    snapshot.doc.content[0].content[0].text = 'later edit';
     await expect(f.client.sendPrompt(envelope)).resolves.toBe('ok');
     expect(submit).toHaveBeenCalledWith('s1', expect.objectContaining({
       metadata: { kimi_code_composer: expected, display_text: '[literal](example.md)' },
@@ -840,29 +840,29 @@ describe('send-failure → verdict channel (§2.2)', () => {
     clientApiMock.submitPrompt = vi.fn(async (_sid: string, body: (typeof bodies)[number]) => {
       bodies.push(body);
       const echo = { promptId: body.promptId!, userMessageId: body.promptId! };
-      if (bodies.length === 1) return new Promise((resolve) => { resolveFirst = () => resolve(echo); });
+      if (bodies.length === 1) return new Promise((resolve) => { resolveFirst = () =>{  resolve(echo); }; });
       return { ...echo, status: 'queued' };
     });
     clientApiMock.steerPrompt = clientApiMock.submitPrompt;
     clientApiMock.steerPrompts = vi.fn(async (_sid: string, promptIds: string[]) => ({ steered: true, promptIds }));
 
     const first = f.client.sendPrompt(f.client.createPromptEnvelope({ text: 'first' }));
-    await vi.waitFor(() => expect(bodies).toHaveLength(1));
+    await vi.waitFor(() =>{  expect(bodies).toHaveLength(1); });
     resolveFirst();
     await first;
-    await vi.waitFor(() => expect(f.client.activity.value).toBe('running'));
+    await vi.waitFor(() =>{  expect(f.client.activity.value).toBe('running'); });
 
     await f.client.steerPromptDirect(f.client.createPromptEnvelope({ text, attachments, snapshot }));
-    await vi.waitFor(() => expect(bodies).toHaveLength(2));
+    await vi.waitFor(() =>{  expect(bodies).toHaveLength(2); });
     expect(clientApiMock.steerPrompts).not.toHaveBeenCalled();
-    const carried = bodies[1]!;
+    const carried = bodies[1];
     expect(carried.content.map((part) => part.text ?? '').join('\n')).toContain('<browser_references version="1">');
     expect(carried.content.some((part) => part.type === 'image')).toBe(true);
     expect(carried.metadata).toMatchObject({ kimi_code_composer: { browserReferences: [{ id: 'ref-a' }] } });
 
     await f.client.steerPromptDirect(f.client.createPromptEnvelope({ text, attachments }));
-    await vi.waitFor(() => expect(bodies).toHaveLength(3));
-    const dropped = bodies[2]!;
+    await vi.waitFor(() =>{  expect(bodies).toHaveLength(3); });
+    const dropped = bodies[2];
     expect(dropped.content.map((part) => part.text ?? '').join('\n')).not.toContain('<browser_references');
     expect(dropped.metadata?.['kimi_code_composer']).toBeUndefined();
   });
@@ -883,14 +883,14 @@ describe('send-failure → verdict channel (§2.2)', () => {
       submitCall += 1;
       if (submitCall === 1) {
         return new Promise((resolve) => {
-          resolveSubmit = () => resolve({ promptId: input.promptId!, userMessageId: input.promptId! });
+          resolveSubmit = () =>{  resolve({ promptId: input.promptId!, userMessageId: input.promptId! }); };
         });
       }
       throw authError(f, 40113);
     });
 
     const first = f.client.sendPrompt(f.client.createPromptEnvelope({ text: 'first' }));
-    await vi.waitFor(() => expect(f.client.activity.value).toBe('running'));
+    await vi.waitFor(() =>{  expect(f.client.activity.value).toBe('running'); });
 
     await expect(f.client.steerPrompt(f.client.createPromptEnvelope({ text: 'steer note' }))).resolves.toBe('rejected');
 
@@ -1107,11 +1107,11 @@ describe('the just-opened cold session model window', () => {
     sessions.setSessions([session('s1', '')]);
 
     void client.selectSession('s1');
-    await vi.waitFor(() => expect(eventHandlers).toBeDefined());
+    await vi.waitFor(() =>{  expect(eventHandlers).toBeDefined(); });
     expect(client.chatGateVerdict.value).toBe('ok');
 
     emitMainAgentState('s1');
-    await vi.waitFor(() => expect(client.chatGateVerdict.value).toBe('pick-model'));
+    await vi.waitFor(() =>{  expect(client.chatGateVerdict.value).toBe('pick-model'); });
   });
 
   it('ensureChatReady waits for the first agent frame before judging the resolution chain', async () => {
@@ -1122,7 +1122,7 @@ describe('the just-opened cold session model window', () => {
     sessions.setSessions([session('s1', '')]);
 
     void client.selectSession('s1');
-    await vi.waitFor(() => expect(eventHandlers).toBeDefined());
+    await vi.waitFor(() =>{  expect(eventHandlers).toBeDefined(); });
     let settled = false;
     const gate = client.ensureChatReady().then((v) => {
       settled = true;
@@ -1144,9 +1144,9 @@ describe('the just-opened cold session model window', () => {
     sessions.setSessions([session('s1', '')]);
 
     void client.selectSession('s1');
-    await vi.waitFor(() => expect(eventHandlers).toBeDefined());
+    await vi.waitFor(() =>{  expect(eventHandlers).toBeDefined(); });
     emitMainAgentState('s1');
-    await vi.waitFor(() => expect(client.chatGateVerdict.value).toBe('pick-model'));
+    await vi.waitFor(() =>{  expect(client.chatGateVerdict.value).toBe('pick-model'); });
 
     sessions.setActiveSessionId(undefined);
     expect(client.chatGateVerdict.value).toBe('ok');
@@ -1177,7 +1177,7 @@ describe('the just-opened cold session model window', () => {
 
     await expect(f.client.sendPrompt(f.client.createPromptEnvelope({ text: 'first' }))).resolves.toBe('rejected');
     await expect(f.client.sendPrompt(f.client.createPromptEnvelope({ text: 'second' }))).resolves.toBe('rejected');
-    await vi.waitFor(() => expect(f.client.sendFailureVerdict.value).toEqual({ verdict: 'login', sessionId: 's1' }));
+    await vi.waitFor(() =>{  expect(f.client.sendFailureVerdict.value).toEqual({ verdict: 'login', sessionId: 's1' }); });
     resolveModels([MODEL]);
     await new Promise((r) => setTimeout(r, 20));
     expect(f.client.sendFailureVerdict.value).toEqual({ verdict: 'login', sessionId: 's1' });
@@ -1206,10 +1206,10 @@ describe('the just-opened cold session model window', () => {
 
     await expect(f.client.sendPrompt(f.client.createPromptEnvelope({ text: 'first' }))).resolves.toBe('rejected');
     await expect(f.client.sendPrompt(f.client.createPromptEnvelope({ text: 'second' }))).resolves.toBe('rejected');
-    await vi.waitFor(() => expect(f.client.warnings.value.length).toBeGreaterThan(0));
+    await vi.waitFor(() =>{  expect(f.client.warnings.value.length).toBeGreaterThan(0); });
     expect(f.client.sendFailureVerdict.value).toBeNull();
     resolveModels([MODEL]);
-    await vi.waitFor(() => expect(f.client.sendFailureVerdict.value).toEqual({ verdict: 'pick-model', sessionId: 's1' }));
+    await vi.waitFor(() =>{  expect(f.client.sendFailureVerdict.value).toEqual({ verdict: 'pick-model', sessionId: 's1' }); });
   });
 
   it('ensureChatReady keys its flight by the originating session', async () => {
@@ -1218,7 +1218,7 @@ describe('the just-opened cold session model window', () => {
     f.models.setModels([MODEL]);
     f.sessions.setSessions([session('s1', ''), session('s2', '')]);
     void f.client.selectSession('s1');
-    await vi.waitFor(() => expect(eventHandlers).toBeDefined());
+    await vi.waitFor(() =>{  expect(eventHandlers).toBeDefined(); });
     clientApiMock.getConfig = vi.fn(async () => ({ providers: {}, defaultModel: null }));
     clientApiMock.getAuth = vi.fn(async () => ({ modelsReady: true, providersCount: 1, managedProvider: null }));
 
@@ -1228,7 +1228,7 @@ describe('the just-opened cold session model window', () => {
     emitMainAgentState('s2', 'openai/gpt-4o');
     const raced = await Promise.race([
       gateB.then(() => 'settled' as const),
-      new Promise((resolve) => setTimeout(() => resolve('pending'), 200)),
+      new Promise((resolve) => setTimeout(() =>{  resolve('pending'); }, 200)),
     ]);
     expect(raced).toBe('settled');
     await expect(gateB).resolves.toBe('ok');

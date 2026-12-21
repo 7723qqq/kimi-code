@@ -16,7 +16,9 @@ function run(command, args) {
 
 if (process.platform === 'darwin') {
   const target = `${process.arch === 'arm64' ? 'arm64' : 'x86_64'}-apple-macosx12.0`;
-  const nodeInclude = join(dirname(await realpath(process.execPath)), '..', 'include', 'node');
+  const nodeInclude =
+  process.env.NODE_INCLUDE_DIR ??
+  join(dirname(await realpath(process.execPath)), '..', 'include', 'node');
   run('xcrun', [
     'clang++', '-std=c++17', '-O2', '-fobjc-arc', '-bundle', '-undefined', 'dynamic_lookup',
     '-target', target, '-DNAPI_VERSION=8', '-I', nodeInclude, '-framework', 'AppKit',

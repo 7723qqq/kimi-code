@@ -8,7 +8,7 @@ import {
 } from '@moonshot-ai/core/llm/message';
 import { abortedToolOutput } from '../../utils/abort';
 import { errorText } from '@moonshot-ai/core/llm/protocol/errors';
-import type { ToolDetachAck, ToolResult } from '#/tool/types';
+import type { ToolDetachAck, ToolResult } from '@moonshot-ai/core/tool/types';
 import type { AsyncToolOutcome, Cause, ToolCallOutcome } from '../contract/outcome';
 
 export function toolOutcomeMessage(

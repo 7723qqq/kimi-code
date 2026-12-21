@@ -8,7 +8,7 @@ import type {
   UserMessage,
   UserMessageAttributes,
 } from '@moonshot-ai/core/llm/message';
-import { emptyUsage } from '@moonshot-ai/core/llm/usage';
+import { emptyUsage, toPublicUsage } from '@moonshot-ai/core/llm/usage';
 
 export const EMPTY_LOOP_PROMPT: UserMessage = { role: 'user', content: [] };
 
@@ -53,7 +53,9 @@ function historyEntryFromContextWithOptions(
       const attributes = compactAttributes<AssistantMessageAttributes>({
         ...base,
         messageId: entry.providerMessageId,
-        usage: entry.usage ?? (entry.partial === true ? undefined : emptyUsage()),
+        usage: entry.usage === undefined
+          ? (entry.partial === true ? undefined : emptyUsage())
+          : toPublicUsage(entry.usage),
       });
       return {
         role: 'assistant',
@@ -68,7 +70,7 @@ function historyEntryFromContextWithOptions(
         isError: entry.isError === true ? true : undefined,
       });
       let content = entry.content;
-      if (preserveToolNotes && entry.note !== undefined) {
+      if (preserveToolNotes && entry.note !== undefined && entry.note.length > 0) {
         content = [...content, { type: 'text', text: entry.note }];
       }
       return {
@@ -118,7 +120,7 @@ export function contextFromHistoryEntry(
   let content = entry.content;
   if (entry.role === 'tool' && note !== undefined) {
     const last = content.at(-1);
-    if (last?.type === 'text' && last.text === note) {
+    if (last?.type === 'text' && last.text === note && (note.length > 0 || content.length > 1)) {
       content = content.slice(0, -1);
     } else if (note.length > 0 && last?.type === 'text' && last.text.endsWith(`\n${note}`)) {
       const text = last.text.slice(0, -(note.length + 1));
@@ -133,7 +135,7 @@ export function contextFromHistoryEntry(
       id: attributes?.promptId ?? legacy.id,
       origin: attributes?.origin ?? legacy.origin,
       providerMessageId: attributes?.messageId ?? legacy.providerMessageId,
-      usage: attributes?.usage,
+      usage: attributes?.usage === undefined ? undefined : toPublicUsage(attributes.usage),
       isError: attributes?.isError ?? legacy.isError,
       partial: attributes?.partial ?? legacy.partial,
       llmTiming: attributes?.llmTiming ?? legacy.llmTiming,

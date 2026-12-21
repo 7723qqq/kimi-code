@@ -39,11 +39,15 @@ export class PermissionModeInjection extends Service {
     this.states.set(permissionModeLastModeKey, value);
   }
 
-  private reminder({ injectedPositions }: ContextInjectionContext): string | undefined {
+  private reminder({ injectedPositions, isNewTurn }: ContextInjectionContext): string | undefined {
     const currentMode = this.permissionMode.mode;
     const previousMode = this.lastMode;
     if (currentMode === previousMode) {
-      if (currentMode === 'unrestricted') return UNRESTRICTED_MODE_ENTER_REMINDER;
+      if (currentMode === 'unrestricted') {
+        return isNewTurn || injectedPositions.length === 0
+          ? UNRESTRICTED_MODE_ENTER_REMINDER
+          : undefined;
+      }
       if (injectedPositions.length > 0 || currentMode !== 'auto') return undefined;
       return AUTO_MODE_ENTER_REMINDER;
     }

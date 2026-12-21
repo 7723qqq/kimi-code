@@ -75,6 +75,7 @@ interface PendingCallMeta {
   readonly cmd: string | undefined;
   readonly seq: number;
   readonly estimatedLines: number;
+  readonly isEdit: boolean;
 }
 
 export function deriveWorkState(
@@ -83,6 +84,7 @@ export function deriveWorkState(
 ): WorkState {
   let seq = 0;
   const editedFiles = new Set<string>();
+  const allEditedFiles = new Set<string>();
   const readFiles = new Set<string>();
   const readStems = new Set<string>();
   const blindWrites = new Set<string>();
@@ -134,6 +136,8 @@ export function deriveWorkState(
         const classified = classifyToolCall(call, checks);
         const args = parseJsonObject(call.arguments);
         const nameLower = call.name.toLowerCase();
+        const shellEdits = classified.shellEdits;
+        const isEdit = classified.kind === 'edit' || shellEdits !== undefined;
 
         if (checks.readToolNames.has(nameLower)) {
           const readPath = extractEditedPath(args);
@@ -141,7 +145,7 @@ export function deriveWorkState(
             readFiles.add(readPath);
             readStems.add(stemOfPath(readPath));
           }
-        } else if (checks.shellToolNames.has(nameLower)) {
+        } else if (checks.shellToolNames.has(nameLower) && shellEdits === undefined) {
           const cmd = extractShellCommand(args);
           if (cmd !== undefined) {
             for (const p of collectShellReadPaths(cmd)) {
@@ -152,28 +156,50 @@ export function deriveWorkState(
         }
 
         const sig = normalizeActionSignature(call.name, call.arguments);
-        if (classified.kind === 'edit') {
+        if (isEdit) {
           lastEditSeq = seq;
-          const target = classified.target ?? `<edited:${call.name}>`;
-          editedFiles.add(target);
-          const est = estimateEditedLines(call.arguments);
+          const targets =
+            shellEdits !== undefined && shellEdits.targets.length > 0
+              ? [...shellEdits.targets]
+              : [classified.target ?? `<edited:${call.name}>`];
+          const est =
+            shellEdits !== undefined
+              ? shellEdits.estimatedLines
+              : estimateEditedLines(call.arguments);
           unverifiedLines += est;
-          if (classified.target !== undefined) {
-            const stem = stemOfPath(classified.target);
-            if (!readFiles.has(classified.target) && !readStems.has(stem)) {
-              blindWrites.add(classified.target);
+          for (const target of targets) {
+            editedFiles.add(target);
+            allEditedFiles.add(target);
+            if (target.startsWith('<')) continue;
+            const stem = stemOfPath(target);
+            if (!readFiles.has(target) && !readStems.has(stem)) {
+              blindWrites.add(target);
             } else {
-              blindWrites.delete(classified.target);
+              blindWrites.delete(target);
             }
           }
-          callsById.set(call.id, { kind: classified.kind, target: classified.target, cmd: classified.cmd, seq, estimatedLines: est });
+          callsById.set(call.id, {
+            kind: classified.kind,
+            target: targets[0],
+            cmd: classified.cmd,
+            seq,
+            estimatedLines: est,
+            isEdit: true,
+          });
         } else {
           const prev = actionCountsSinceEdit.get(sig);
           actionCountsSinceEdit.set(sig, {
             toolName: call.name,
             count: (prev?.count ?? 0) + 1,
           });
-          callsById.set(call.id, { kind: classified.kind, target: classified.target, cmd: classified.cmd, seq, estimatedLines: 0 });
+          callsById.set(call.id, {
+            kind: classified.kind,
+            target: classified.target,
+            cmd: classified.cmd,
+            seq,
+            estimatedLines: 0,
+            isEdit: false,
+          });
         }
       }
       continue;
@@ -187,7 +213,7 @@ export function deriveWorkState(
       const isFailure =
         message.attributes?.isError === true || (exitCode !== undefined && exitCode !== 0);
 
-      if (meta?.kind === 'edit') {
+      if (meta?.isEdit) {
         const reportedLines = parseWroteLines(text);
         if (reportedLines !== undefined && reportedLines > meta.estimatedLines) {
           unverifiedLines += reportedLines - meta.estimatedLines;
@@ -229,7 +255,10 @@ export function deriveWorkState(
         } else if (message.attributes?.isError === true) {
           lastVerifyExit = 1;
         } else {
-          const hasFailureText = /\b(FAIL(?:ED)?|ERROR\[E\d+\]|AssertionError|Traceback)\b/.test(text);
+          const hasFailureText =
+            /^(?:FAIL\s|FAILED\b|\(fail\)\s|ERROR\[E\d+\]:|AssertionError:|Traceback \(most recent call last\):)/m.test(
+              text,
+            ) || /^\s*[1-9]\d*\s+(?:fail|failed|failures?)\b/im.test(text);
           lastVerifyExit = hasFailureText ? 1 : 0;
           if (!hasFailureText) {
             editedFiles.clear();
@@ -254,6 +283,7 @@ export function deriveWorkState(
     seq,
     messageCount: messages.length,
     editedFiles: [...editedFiles],
+    allEditedFiles: [...allEditedFiles],
     readFiles: [...readFiles],
     blindWrites: [...blindWrites],
     unverifiedLines,

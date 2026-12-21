@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import type { ExtensionConfig } from 'shared/types';
 
+import { t } from '@/i18n';
 import { bridge, Events } from '@/services';
 import { requiresManagedProviderLogin, useSettingsStore } from '@/stores';
 
@@ -198,7 +199,7 @@ export function useAppInit(): AppInitState {
         if (!cancelled) {
           setState({
             status: 'runtime-error',
-            errorMessage: error instanceof Error ? error.message : 'Failed to initialize',
+            errorMessage: error instanceof Error ? error.message : t('errors.failedToInitialize'),
             modelsCount: 0,
           });
         }

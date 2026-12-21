@@ -5,13 +5,18 @@ import { type ConfigSectionChangedEvent, IConfigService } from '#/app/config/con
 import { describeUnknownError } from '#/app/config/configPure';
 import { deepEqual } from '#/app/config/sectionDiff';
 import { IModelService, type ModelsSection } from '#/llm-adapter/model/model';
-import { IProviderService, type ProvidersSection } from '#/llm-adapter/provider/provider';
+import {
+  IProviderService,
+  type ProviderRegistriesSection,
+  type ProvidersSection,
+} from '#/llm-adapter/provider/provider';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 import {
   DEFAULT_MODEL_SECTION,
   DEFAULT_PROVIDER_SECTION,
   MODELS_SECTION,
+  PROVIDER_REGISTRIES_SECTION,
   PROVIDERS_SECTION,
 } from './configSection';
 import type { IKosongConfigService } from './kosongConfig';
@@ -47,12 +52,16 @@ export class KosongConfigService extends Disposable implements IKosongConfigServ
 
   private async initialize(): Promise<void> {
     await this.config.ready;
+    const initialRegistries =
+      this.config.get<ProviderRegistriesSection>(PROVIDER_REGISTRIES_SECTION) ?? {};
     const initialProviders = this.config.get<ProvidersSection>(PROVIDERS_SECTION) ?? {};
     const initialDefaultProvider = this.config.get<string>(DEFAULT_PROVIDER_SECTION);
     const initialModels = this.config.get<ModelsSection>(MODELS_SECTION) ?? {};
     const initialDefaultModel = this.config.get<string>(DEFAULT_MODEL_SECTION);
+    this.providers.loadProviderRegistries?.(initialRegistries);
     this.providers.loadAll(initialProviders, initialDefaultProvider);
     this.models.loadAll(initialModels, initialDefaultModel);
+    this.providerCatalog?.loadProviderRegistries(initialRegistries);
     this.providerCatalog?.loadProviderConfigs(initialProviders, initialDefaultProvider);
     this.providerCatalog?.loadModelRecords(initialModels, initialDefaultModel);
     this._register(this.config.onDidSectionChange((e) => this.onConfigSectionChanged(e)));
@@ -111,6 +120,12 @@ export class KosongConfigService extends Disposable implements IKosongConfigServ
           this.providers.getDefaultProvider(),
         );
         break;
+      case PROVIDER_REGISTRIES_SECTION: {
+        const registries = (e.value as ProviderRegistriesSection | undefined) ?? {};
+        this.providers.loadProviderRegistries?.(registries);
+        this.providerCatalog?.loadProviderRegistries(registries);
+        break;
+      }
       case MODELS_SECTION:
         this.models.loadAll(
           (e.value as ModelsSection | undefined) ?? {},

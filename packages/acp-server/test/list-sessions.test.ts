@@ -22,12 +22,12 @@ function summary(id: string, cwd: string | undefined): SessionSummary {
 function makeServer(
   pages: ReadonlyMap<string, { items: SessionSummary[]; nextCursor?: string }>,
   authed: boolean,
-): { server: AcpServer; queries: Array<{ after?: string }> } {
-  const queries: Array<{ after?: string }> = [];
+): { server: AcpServer; queries: Array<{ after?: string; visibility?: string }> } {
+  const queries: Array<{ after?: string; visibility?: string }> = [];
   const klient = {
     global: {
       sessions: {
-        list: async (query: { after?: string } = {}) => {
+        list: async (query: { after?: string; visibility?: string } = {}) => {
           queries.push(query);
           const page = pages.get(query.after ?? '');
           if (page === undefined) throw new Error(`unexpected cursor: ${String(query.after)}`);
@@ -74,7 +74,10 @@ describe('AcpServer.listSessions', () => {
 
     expect(result.sessions.map((s) => s.sessionId)).toEqual(['ses_a', 'ses_c']);
     expect(result.nextCursor ?? null).toBeNull();
-    expect(queries).toEqual([{}, { after: 'ses_b' }]);
+    expect(queries).toEqual([
+      { visibility: 'acp' },
+      { after: 'ses_b', visibility: 'acp' },
+    ]);
   });
 
   it('forwards the request cursor when no cwd filter is active', async () => {
@@ -86,6 +89,6 @@ describe('AcpServer.listSessions', () => {
     const result = await server.listSessions({ cursor: 'ses_b' });
 
     expect(result.sessions.map((s) => s.sessionId)).toEqual(['ses_c']);
-    expect(queries).toEqual([{ after: 'ses_b' }]);
+    expect(queries).toEqual([{ after: 'ses_b', visibility: 'acp' }]);
   });
 });

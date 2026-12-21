@@ -1,7 +1,7 @@
-import type { ResolvedEndpoint } from '#/llm/endpoint';
+import type { ResolvedEndpoint } from '@moonshot-ai/core/llm/endpoint';
 import type { MediaKind, Message, ToolDescription } from '@moonshot-ai/core/llm/message';
-import type { LlmPolicy } from '#/llm/policy/policy';
-import type { Protocol, ProtocolName } from '#/llm/protocol/protocol';
+import type { LlmPolicy } from '@moonshot-ai/core/llm/policy/policy';
+import type { Protocol, ProtocolName } from '@moonshot-ai/core/llm/protocol/protocol';
 
 export type LlmFetch = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 

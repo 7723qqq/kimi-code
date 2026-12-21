@@ -1,28 +1,33 @@
 import type { SessionMode } from '@agentclientprotocol/sdk';
 import type { PermissionMode } from '@moonshot-ai/agent-core-v2';
+import { t } from '@moonshot-ai/kimi-i18n';
 
-export const ACP_MODES = [
-  {
-    id: 'default',
-    name: 'Default',
-    description: 'Manual approvals; tools execute normally.',
-  },
-  {
-    id: 'plan',
-    name: 'Plan',
-    description: 'Read-only planning; no tool execution.',
-  },
-  {
-    id: 'auto',
-    name: 'Auto',
-    description: 'Run unattended, including sensitive operations, while honoring explicit deny rules.',
-  },
-  {
-    id: 'yolo',
-    name: 'YOLO',
-    description: 'Approve routine operations automatically. Sensitive actions can still require confirmation.',
-  },
-] as const satisfies readonly SessionMode[];
+export function acpModes(): readonly SessionMode[] {
+  return [
+    {
+      id: 'default',
+      name: t('acp.modes.default.name'),
+      description: t('acp.modes.default.description'),
+    },
+    {
+      id: 'plan',
+      name: t('acp.modes.plan.name'),
+      description: t('acp.modes.plan.description'),
+    },
+    {
+      id: 'auto',
+      name: t('acp.modes.auto.name'),
+      description: t('acp.modes.auto.description'),
+    },
+    {
+      id: 'yolo',
+      name: t('acp.modes.yolo.name'),
+      description: t('acp.modes.yolo.description'),
+    },
+  ];
+}
+
+export const ACP_MODES = acpModes();
 
 export const DEFAULT_MODE_ID = 'default' as const;
 

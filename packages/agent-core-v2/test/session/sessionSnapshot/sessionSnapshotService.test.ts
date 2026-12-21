@@ -57,8 +57,8 @@ function stubServices(ix: TestInstantiationService, locks: ISessionLockService):
   });
   ix.stub(IProjectService, {
     _serviceBrand: undefined,
-    get: async () => undefined,
-    addVisibleClients: async () => undefined,
+    get: async () => {},
+    addVisibleClients: async () => {},
   } as unknown as IProjectService);
   ix.set(ISessionStateService, new SyncDescriptor(SessionStateService));
   ix.set(IFileSystemStorageService, new SyncDescriptor(InMemoryStorageService));
@@ -127,7 +127,7 @@ describe('SessionSnapshotService', () => {
 
     const first = snapshots.initializeOnce('organizationInstructions', initializer);
     const second = snapshots.initializeOnce('organizationInstructions', initializer);
-    await waitForAssertion(() => expect(initializer).toHaveBeenCalledTimes(1));
+    await waitForAssertion(() =>{  expect(initializer).toHaveBeenCalledTimes(1); });
     release.resolve();
 
     await expect(Promise.all([first, second])).resolves.toEqual(['ORGANIZATION', 'ORGANIZATION']);

@@ -41,7 +41,7 @@ export class SessionSnapshotService extends Disposable implements ISessionSnapsh
     initializer: () => Promise<InitializedSnapshotValue<K>>,
   ): Promise<InitializedSnapshotValue<K>> {
     const run = this.queue.then(() => this.doInitializeOnce(key, initializer));
-    this.queue = run.then(() => undefined, () => undefined);
+    this.queue = run.then(() => {}, () => {});
     return run;
   }
 

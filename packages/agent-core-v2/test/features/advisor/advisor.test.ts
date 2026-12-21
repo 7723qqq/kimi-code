@@ -369,10 +369,13 @@ describe('AgentAdvisorService, AdvisorTool, and AdvisorInjection', () => {
           role: 'assistant',
           content: [{ type: 'text', text: '1. Requirements: looks good.' }],
           toolCalls: [],
+          attributes: {
+            usage: { inputOther: 100, output: 25, inputCacheRead: 0, inputCacheCreation: 0 },
+          },
         },
         usage: { inputOther: 100, output: 25, inputCacheRead: 0, inputCacheCreation: 0 },
         finish: { finishReason: 'completed', rawFinishReason: 'stop' },
-      });
+      } as never);
 
     ix.stub(IEventBus, eventBus);
     ix.stub(ILogService, {
@@ -822,6 +825,38 @@ describe('AgentAdvisorService, AdvisorTool, and AdvisorInjection', () => {
     expect(text).toContain('Active modes: plan, swarm');
     expect(text).toContain('Active plan: bright-fox (/repo/.plans/bright-fox.md, non-empty)');
     expect(text).toContain('Active spec: api-v2 (stage=plan, dir=/repo/specs/api-v2, missing=tasks.md)');
-    expect(text).toContain('Goal (active): Ship cross-module communication [tokens 1500/5000, turns 2/10]');
+    expect(text).toContain('Goal (active): Ship cross-module communication');
+    expect(text).not.toMatch(/tokens 1500\/5000/);
+  });
+
+  it('returns limit_reached when exceeding the per-turn advisor consultation cap', async () => {
+    createService();
+    const tool = ix.get(IAdvisorTool);
+    const exec = requireRunnable(await tool.resolveExecution({}));
+
+    for (let i = 0; i < 6; i += 1) {
+      const result = await exec.execute({
+        turnId: 42,
+        toolCallId: `c-${String(i)}`,
+        signal: new AbortController().signal,
+      });
+      expect(result.isError).toBeUndefined();
+    }
+
+    const setFields: Array<Readonly<Record<string, unknown>>> = [];
+    const seventh = await exec.execute({
+      turnId: 42,
+      toolCallId: 'c-6',
+      signal: new AbortController().signal,
+      set: (fields) => {
+        setFields.push(fields);
+      },
+    });
+    expect(seventh.isError).toBe(true);
+    expect(setFields[0]).toMatchObject({
+      advisor: {
+        outcome: 'limit_reached',
+      },
+    });
   });
 });

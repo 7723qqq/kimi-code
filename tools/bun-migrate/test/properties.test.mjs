@@ -133,14 +133,16 @@ describe('property: hmac agrees on arbitrary keys and payloads', () => {
 });
 
 describe('property: decompression agrees on arbitrary compressed payloads', () => {
-  const PAYLOADS = [
-    '',
-    'a',
-    'repeated '.repeat(200),
-    '中文 unicode 🚀',
-    'x'.repeat(10000),
-    JSON.stringify({ nested: { array: [1, 2, 3], text: 'value' } }),
+  const PAYLOAD_CASES = [
+    ['', true],
+    ['a', true],
+    ['repeated '.repeat(200), false],
+    ['中文 unicode 🚀', true],
+    ['x'.repeat(10000), false],
+    [JSON.stringify({ nested: { array: [1, 2, 3], text: 'value' } }), true],
   ];
+  const PAYLOADS = PAYLOAD_CASES.map(([payload]) => payload);
+  const BYTE_IDENTICAL = new Map(PAYLOAD_CASES);
 
   for (const payload of PAYLOADS) {
     it(`gunzip round trip for ${payload.length} bytes`, () => {
@@ -185,7 +187,7 @@ describe('property: decompression agrees on arbitrary compressed payloads', () =
       expect(migrated.value).toBe(original.value);
     });
 
-    it(`raw deflate bytes diverge past the zlib block threshold for ${payload.length} bytes`, () => {
+    it(`raw deflate bytes ${BYTE_IDENTICAL.get(payload) ? 'agree' : 'diverge'} for ${payload.length} bytes`, () => {
       if (!nodeAvailable)
         throw new Error(
           'node must be on PATH: a differential case that skips reports a pass it did not earn',
@@ -202,7 +204,7 @@ describe('property: decompression agrees on arbitrary compressed payloads', () =
       );
       expect(original.ok).toBe(true);
       expect(migrated.ok).toBe(true);
-      if (payload.length <= 200) {
+      if (BYTE_IDENTICAL.get(payload)) {
         expect(migrated.value).toBe(original.value);
       } else {
         expect(migrated.value).not.toBe(original.value);
@@ -210,7 +212,7 @@ describe('property: decompression agrees on arbitrary compressed payloads', () =
     });
   }
 
-  it('places the measured divergence boundary at 500 bytes', () => {
+  it('narrows the repeated-x divergence boundary to 5 bytes on Bun 1.5', () => {
     if (!nodeAvailable)
       throw new Error(
         'node must be on PATH: a differential case that skips reports a pass it did not earn',
@@ -230,8 +232,8 @@ describe('property: decompression agrees on arbitrary compressed payloads', () =
       }
       return result.value;
     };
-    expect(hex('bun', 200)).toBe(hex('node', 200));
-    expect(hex('bun', 500)).not.toBe(hex('node', 500));
+    expect(hex('bun', 1)).toBe(hex('node', 1));
+    expect(hex('bun', 5)).not.toBe(hex('node', 5));
   });
 });
 

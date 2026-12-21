@@ -34,7 +34,7 @@ const mediaLabels = computed(() => ({
   video: t('composer.attachmentVideo'),
 }));
 
-const panelApi = inject(panelApiKey, undefined);
+const panelApi = inject(panelApiKey);
 provide(
   panelApiKey,
   panelApi && {
@@ -103,7 +103,7 @@ const transcriptTurns = computed(() => {
 
 const promptAttachments = computed(() => {
   const prompt = promptText.value;
-  if (prompt === undefined) return undefined;
+  if (prompt === undefined) return;
   return props.turns.find((turn) => turn.role === 'user' && turn.text === prompt)?.inlineAttachments;
 });
 
@@ -199,8 +199,8 @@ const showOutputState = computed(() => outputLoading.value || showEmptyOutput.va
 
 provide(PinScrollKey, (el: HTMLElement, ms?: number) => panelScroll.hold(el, ms));
 
-const modelDisplay = inject(ModelDisplayKey, undefined);
-const subagentEffort = inject(SubagentEffortKey, undefined);
+const modelDisplay = inject(ModelDisplayKey);
+const subagentEffort = inject(SubagentEffortKey);
 const typeLabel = computed(() => {
   const type = props.member.subagentType?.trim();
   return type ? type.charAt(0).toUpperCase() + type.slice(1) : undefined;

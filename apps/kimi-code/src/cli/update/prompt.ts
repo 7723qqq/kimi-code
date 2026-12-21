@@ -127,7 +127,7 @@ function renderInstallPrompt(
         ? t('tui.statusMessages.updatePromptSwitchNewer')
         : t('tui.statusMessages.updatePromptNewer', { name: PRODUCT_NAME }),
     ),
-    `\u001b]8;;${CHANGELOG_URL}\u001b\\${changelogText}\u001b]8;;\u001b\\`,
+    `\u001B]8;;${CHANGELOG_URL}\u001B\\${changelogText}\u001B]8;;\u001B\\`,
     '',
     ...(channelSwitch === null
       ? []

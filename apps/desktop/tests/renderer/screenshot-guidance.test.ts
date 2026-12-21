@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { createApp, nextTick, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import ScreenshotGuidanceDialog from '../../src/renderer/components/dialogs/ScreenshotGuidanceDialog.vue';
 import type { ScreenshotGuidance } from '../../src/shared/screenshot-guidance';
 
@@ -40,6 +41,7 @@ beforeEach(async () => {
   host = document.createElement('div');
   document.body.append(host);
   app = createApp(ScreenshotGuidanceDialog);
+  app.use(createKimiI18n({ locale: 'en' }));
   app.mount(host);
   await flush();
 });
@@ -156,6 +158,7 @@ describe('screenshot guidance', () => {
     let resolve!: (guide: ScreenshotGuidance) => void;
     getGuide.mockReturnValue(new Promise<ScreenshotGuidance>((done) => { resolve = done; }));
     app = createApp(ScreenshotGuidanceDialog);
+    app.use(createKimiI18n({ locale: 'zh' }));
     app.mount(host);
     receive({ ...initial, phase: 'ready' });
     resolve(initial);

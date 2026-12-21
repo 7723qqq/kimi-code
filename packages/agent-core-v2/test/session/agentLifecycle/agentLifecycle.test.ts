@@ -32,7 +32,7 @@ function ensureToolSelectKey(handle: IAgentScopeHandle): void {
 import { SyncDescriptor } from '#/_base/di/descriptors';
 import { Disposable, DisposableStore, toDisposable } from '#/_base/di/lifecycle';
 import { IInstantiationService } from '#/_base/di/instantiation';
-import { InstantiationService } from '#/_base/di/instantiationService';
+import type { InstantiationService } from '#/_base/di/instantiationService';
 import { LifecycleScope } from '#/app/scopes';
 import { type IAgentScopeHandle, type ISessionScopeHandle } from '#/_base/di/scope';
 import { TestInstantiationService } from '#/_base/di/test';
@@ -233,7 +233,7 @@ function recordingAppendLog(initial: readonly WireRecord[] = []): {
     acquire: () => ({ dispose: () => {} }),
     drainRetirements: () => Promise.resolve(),
     externallyModified: () => false,
-    bindWriteGuard: () => ({ dispose: () => undefined }),
+    bindWriteGuard: () => ({ dispose: () => {} }),
   };
   return {
     appended,
@@ -280,7 +280,7 @@ describe('AgentLifecycleService', () => {
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
     ix.stub(IBlobStore, new BlobStoreService(new InMemoryStorageService()));
     ix.set(ISessionMediaStore, new SyncDescriptor(SessionMediaStoreService));
-    registerAgent = jest.fn<ISessionMetadata['registerAgent']>().mockResolvedValue(undefined);
+    registerAgent = jest.fn<ISessionMetadata['registerAgent']>().mockResolvedValue();
     atomicDocs = new Map();
     ix.stub(ISessionContext, {
       _serviceBrand: undefined,
@@ -304,7 +304,7 @@ describe('AgentLifecycleService', () => {
     ix.stub(IEnvironmentService, {
       onDidChange: () => ({ dispose: () => {} }),
       _serviceBrand: undefined,
-      current: () => undefined,
+      current: () => {},
       inspect: (binding) => new FakeEnvironment({ ...binding, generation: `${binding.environmentId}-one` }),
       acquire: (binding) => ({
         environment: new FakeEnvironment({ ...binding, generation: `${binding.environmentId}-one` }),
@@ -329,7 +329,7 @@ describe('AgentLifecycleService', () => {
     ix.stub(IProjectInstanceManager, {
       _serviceBrand: undefined,
       onDidChange: () => ({ dispose: () => {} }),
-      get: () => undefined,
+      get: () => {},
     });
     let sessionMeta: SessionMeta = { id: 'sess_test', createdAt: 0, updatedAt: 0, archived: false };
     ix.stub(ISessionMetadata, {
@@ -354,7 +354,7 @@ describe('AgentLifecycleService', () => {
       _serviceBrand: undefined,
       homeDir: '/tmp/kimi-agentLifecycle-home',
       cwd: '/tmp/kimi-agentLifecycle-home',
-      getEnv: () => undefined,
+      getEnv: () => {},
     } as unknown as IBootstrapService);
     ix.stub(IFlagService, {
       _serviceBrand: undefined,
@@ -372,7 +372,7 @@ describe('AgentLifecycleService', () => {
     ix.stub(IConfigService, {
       ready: Promise.resolve(),
       assertValid: () => {},
-      get: (() => undefined) as IConfigService['get'],
+      get: (() => {}) as IConfigService['get'],
       onDidSectionChange: (() => ({ dispose: () => {} })) as IConfigService['onDidSectionChange'],
     } as unknown as IConfigService);
     const atomicDocsStore: IAtomicDocumentStore = {
@@ -400,7 +400,7 @@ describe('AgentLifecycleService', () => {
     ix.stub(IAgentToolRegistryService, {
       _serviceBrand: undefined,
       register: () => ({ dispose: () => {} }),
-      resolve: () => undefined,
+      resolve: () => {},
       list: () => [],
     } as unknown as IAgentToolRegistryService);
     beforeExecuteListeners = 0;
@@ -515,7 +515,7 @@ describe('AgentLifecycleService', () => {
     ix.stub(ISessionAgentProfileCatalog, {
       _serviceBrand: undefined,
       ready: Promise.resolve(),
-      get: () => undefined,
+      get: () => {},
       getDefault: () => {
         throw new Error('catalog resolution is not expected');
       },
@@ -718,7 +718,7 @@ describe('AgentLifecycleService', () => {
     agentScope!.anchorKernelEntry(() => {
       gateEntered();
       return new Promise<void>((resolve) => {
-        releaseDrain = () => resolve(undefined);
+        releaseDrain = () =>{  resolve(); };
       });
     }, 'test-async-disposer');
     const unhandled: unknown[] = [];
@@ -733,8 +733,8 @@ describe('AgentLifecycleService', () => {
       expect(seen).toEqual(['delivered']);
       releaseDrain();
       await removal;
-      expect(() =>
-        bus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.resumed', turnId: 2, step: 1 } }), main),
+      expect(() =>{ 
+        bus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.resumed', turnId: 2, step: 1 } }), main); },
       ).toThrow("Agent event 'core.loop.event' has no active lifecycle context");
       expect(unhandled).toEqual([]);
     } finally {
@@ -908,7 +908,7 @@ describe('AgentLifecycleService', () => {
     loopSettled.mockImplementationOnce(() => {
       markDrainStarted();
       return new Promise<LoopRunResult | undefined>((resolve) => {
-        releaseDrain = () => resolve(undefined);
+        releaseDrain = () => { resolve(undefined); };
       });
     });
     const svc = ix.get(IAgentLifecycleService);
@@ -1817,7 +1817,7 @@ describe('AgentLifecycleService', () => {
         binding: { profile: 'coder', model: 'kimi-test' },
         labels: { parentAgentId: 'main' },
       })
-      .catch(() => undefined);
+      .catch(() => {});
 
     expect(registerAgent).toHaveBeenCalledWith(
       'child',
@@ -1954,7 +1954,7 @@ describe('AgentLifecycleService', () => {
       id: 'late-environment',
       events: [],
       undoable: false,
-      transition: () => undefined,
+      transition: () => {},
       getState: () => ({}),
       commit: () => {},
     });

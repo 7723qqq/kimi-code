@@ -40,7 +40,9 @@ export class GitControlPathAccessAskPermissionPolicyService implements Permissio
       const directGitAccess = accesses.find((fileAccess) =>
         hasGitPathComponent(fileAccess.path, cwd, pathClass),
       );
-      if (directGitAccess !== undefined) return { kind: 'ask' };
+      if (directGitAccess !== undefined) {
+        return { kind: 'ask', reason: { git_control_path: directGitAccess.path } };
+      }
 
       if (fs === undefined) return undefined;
       const marker = await findGitWorkTree(fs, cwd);
@@ -48,7 +50,9 @@ export class GitControlPathAccessAskPermissionPolicyService implements Permissio
       const access = accesses.find((fileAccess) =>
         isGitControlPath(fileAccess.path, marker, pathClass),
       );
-      return access === undefined ? undefined : { kind: 'ask' };
+      return access === undefined
+        ? undefined
+        : { kind: 'ask', reason: { git_control_path: access.path } };
     } finally {
       lease.dispose();
     }

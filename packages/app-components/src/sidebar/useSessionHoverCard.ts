@@ -28,7 +28,8 @@ export function useSessionHoverCard() {
   function place(): void {
     if (anchor === null) return;
     const maxWidth = Math.min(CARD_WIDTH, window.innerWidth - 2 * VIEWPORT_MARGIN);
-    const width = cardEl.value?.offsetWidth || maxWidth;
+    const measuredWidth = cardEl.value?.offsetWidth;
+    const width = measuredWidth ? measuredWidth : maxWidth;
     const height = cardEl.value?.offsetHeight ?? 0;
     const left = Math.max(
       VIEWPORT_MARGIN,

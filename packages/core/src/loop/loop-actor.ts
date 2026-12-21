@@ -1,12 +1,13 @@
 import { v4 as randomUUID } from 'uuid';
+import { mergeInPlace } from '@moonshot-ai/core/llm/message';
 import type { AssistantMessage, ContentPart, Message, ToolDescription, UserMessage } from '@moonshot-ai/core/llm/message';
 import type { LlmOutcome } from '@moonshot-ai/core/llm/response';
 import { createPolicyRegistry, type PolicyRegistry } from '@moonshot-ai/core/llm/policy/registry';
-import { isToolDetachAck } from '#/tool/tool-executor';
-import type { ToolExecutionResponse, ToolResult } from '#/tool/types';
-import { createAbortScope, withAbort, type AbortScope } from '#/utils/abort';
-import { log } from '#/utils/log';
-import { waitEvent, type WaitOpts } from '#/utils/wait';
+import { isToolDetachAck } from '@moonshot-ai/core/tool/tool-executor';
+import type { ToolExecutionResponse, ToolResult } from '@moonshot-ai/core/tool/types';
+import { createAbortScope, withAbort, type AbortScope } from '@moonshot-ai/core/utils/abort';
+import { log } from '@moonshot-ai/core/utils/log';
+import { waitEvent, type WaitOpts } from '@moonshot-ai/core/utils/wait';
 import type { CreateLoopOptions, Loop, LoopToolContext, LoopToolExecutor } from './create-loop';
 import type { LoopCommand, LoopInput, UnfinishedTurn } from './contract/command';
 import { llmMessageTiming, type LoopAck, type LoopEmitted, type TurnContinuation } from './contract/emitted';
@@ -16,14 +17,14 @@ import type { Inbox, QueuedItem, RemindMessage } from './contract/inbox';
 import { CLOSED, CRASHED, STEERED, convergeTurnOutcome, type AsyncToolOutcome, type StepOutcome, type TurnOutcome } from './contract/outcome';
 import type { LoopProfile } from './contract/profile';
 import { isMessage, isObject } from './guards';
-import { isPromiseLike } from '#/hook/result';
+import { isPromiseLike } from '@moonshot-ai/core/hook/result';
 import {
   hookFailedEvent,
   hookFailureMessage,
   hookFailureReports,
   runtimeFailure,
   type HookFailureReport,
-} from '#/hook/loop/failure';
+} from '@moonshot-ai/core/hook/loop/failure';
 import {
   runMessageAppending,
   runStepEnding as runStepEndingHooks,
@@ -35,7 +36,7 @@ import {
   type StepStartingRun,
   type ToolBatchStartingRun,
   type TurnStartingRun,
-} from '#/hook/loop/run';
+} from '@moonshot-ai/core/hook/loop/run';
 import {
   isFullLoopRequester,
   pairedRequestMessages,
@@ -81,8 +82,8 @@ interface Deferred<T> {
 }
 
 function deferred<T>(): Deferred<T> {
-  let resolve: (value: T) => void = () => undefined;
-  let reject: (error: unknown) => void = () => undefined;
+  let resolve: (value: T) => void = () => {};
+  let reject: (error: unknown) => void = () => {};
   const promise = new Promise<T>((yes, no) => {
     resolve = yes;
     reject = no;
@@ -366,6 +367,7 @@ class LoopActor implements Loop {
   private readonly decorateTurnRequester?: CreateLoopOptions['decorateTurnRequester'];
   private readonly completionFactory?: CreateLoopOptions['completionMessage'];
   private readonly shouldQueueTaskNotification?: CreateLoopOptions['shouldQueueTaskNotification'];
+  private readonly hasRunningBackgroundTasks?: CreateLoopOptions['hasRunningBackgroundTasks'];
   private readonly llmObserver?: CreateLoopOptions['llmObserver'];
   private readonly abortGraceMs: number;
   private readonly onListenerError?: CreateLoopOptions['onListenerError'];
@@ -418,6 +420,7 @@ class LoopActor implements Loop {
     this.decorateTurnRequester = options.decorateTurnRequester;
     this.completionFactory = options.completionMessage;
     this.shouldQueueTaskNotification = options.shouldQueueTaskNotification;
+    this.hasRunningBackgroundTasks = options.hasRunningBackgroundTasks;
     this.llmObserver = options.llmObserver;
     this.abortGraceMs = options.abortGraceMs ?? 2_500;
     this.onListenerError = options.onListenerError;
@@ -460,7 +463,7 @@ class LoopActor implements Loop {
       nextTurnId,
       danglingToolCallIds,
       completionPending: this.hasPendingCompletions,
-      ...(current === undefined ? {} : { turn: { id: current.id, trigger: current.trigger, step: current.step, bypassMaxSteps: current.bypassMaxSteps } }),
+      ...(current === undefined ? {} : { turn: { id: current.id, trigger: current.trigger, step: current.step, bypassMaxSteps: current.bypassMaxSteps, ...('bypassStep' in current && current.bypassStep !== undefined ? { bypassStep: current.bypassStep } : {}) } }),
       calls: Array.from(this.tools.values(), (slot) => ({
         toolCall: slot.toolCall,
         turnId: slot.turnId,
@@ -631,6 +634,7 @@ class LoopActor implements Loop {
   }
 
   private get hasActiveBackgroundTasks(): boolean {
+    if (this.hasRunningBackgroundTasks?.() === true) return true;
     for (const slot of this.tools.values()) {
       if (slot.detached && !slot.done) return true;
     }
@@ -1673,7 +1677,7 @@ class LoopActor implements Loop {
       return;
     }
     if (this.finishSteeredStep(turn, step)) return;
-    if (this.deferForRequest(turn, step, () => this.afterStepStarting(turn, step))) return;
+    if (this.deferForRequest(turn, step, () =>{  this.afterStepStarting(turn, step); })) return;
     this.appendReminders(turn, step);
     if (this.turnRequester === undefined || this.profile === undefined) {
       this.fail(turn, this.requesterError ?? new Error('loop has no requester'));
@@ -1716,7 +1720,7 @@ class LoopActor implements Loop {
   private startRequest(turn: LiveTurn, step: StepState): void {
     if (!this.isCurrentStep(turn, step, 'requesting')) return;
     if (this.finishSteeredStep(turn, step)) return;
-    if (this.deferForRequest(turn, step, () => this.startRequest(turn, step))) return;
+    if (this.deferForRequest(turn, step, () =>{  this.startRequest(turn, step); })) return;
     const requester = this.turnRequester;
     const profile = this.profile;
     if (requester === undefined || profile === undefined) {
@@ -1749,15 +1753,15 @@ class LoopActor implements Loop {
       if (event.part.type === 'function' || event.part.type === 'tool_call_part') {
         step.toolCallStreaming = true;
       } else {
-        const part = event.part as ContentPart;
+        const part = event.part;
         if (step.partialMessage === undefined || step.partialMessage === null) {
-          const content = [part];
+          const content = [structuredClone(part)];
           step.partialContent = content;
           step.partialMessage = { role: 'assistant', content, toolCalls: [], attributes: { partial: true } };
         } else if (step.partialContent !== undefined) {
-          step.partialContent.push(part);
+          appendPartialPart(step.partialContent, part);
         } else {
-          const content = [...step.partialMessage.content, part];
+          const content = appendPartialPart([...step.partialMessage.content], part);
           step.partialContent = content;
           step.partialMessage = { ...step.partialMessage, content };
         }
@@ -2289,7 +2293,7 @@ class LoopActor implements Loop {
 
   private finishStep(turn: LiveTurn, step: StepState): void {
     if (!this.isCurrentStep(turn, step)) return;
-    if (step.outcome?.type === 'continue' && this.deferForCompletion(() => this.finishStep(turn, step))) return;
+    if (step.outcome?.type === 'continue' && this.deferForCompletion(() =>{  this.finishStep(turn, step); })) return;
     this.finalizeStep(turn, step);
     this.post({ type: 'step.finished', turn, step });
   }
@@ -2373,7 +2377,8 @@ class LoopActor implements Loop {
       this.appendPendingReminders(turn);
     }
     if (turn.cancelledBeforeStart !== true) {
-      const continuation = this.resolveContinuation(this.held);
+      const held = outcome.type === 'aborted' && turn.continueAfterAbort === true ? false : this.held;
+      const continuation = this.resolveContinuation(held);
       this.record(
         continuation === undefined
           ? { type: 'turn.ended', turnId: turn.id, outcome, requestId: this.requestId }
@@ -2397,6 +2402,7 @@ class LoopActor implements Loop {
     ) {
       this.held = false;
     }
+    this.drainEvents();
     this.schedule();
   }
 
@@ -2445,7 +2451,7 @@ class LoopActor implements Loop {
   private continueTurn(force: boolean): void {
     if (this.resetting || this.phase !== 'idle') return;
     if (!this.schedulingAllowed()) return;
-    if (this.deferForCompletion(() => this.continueTurn(force))) return;
+    if (this.deferForCompletion(() =>{  this.continueTurn(force); })) return;
     const unfinished = this.durable.unfinished;
     if (unfinished !== undefined && isResumable(this.durable)) {
       this.settleUnfinished({ type: 'continue', cause: CRASHED });
@@ -2746,6 +2752,13 @@ function commandError(command: LoopCommand): string | undefined {
     default:
       return undefined;
   }
+}
+
+function appendPartialPart(content: ContentPart[], part: ContentPart): ContentPart[] {
+  const last = content.at(-1);
+  if (last !== undefined && mergeInPlace(last, part)) return content;
+  content.push(structuredClone(part));
+  return content;
 }
 
 function meaningfulPart(part: ContentPart): boolean {

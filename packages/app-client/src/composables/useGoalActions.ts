@@ -75,10 +75,10 @@ export function useGoalActions({ t, promptPipeline }: UseGoalActionsOptions) {
         modeStore().towerModeBySession = { ...modeStore().towerModeBySession, [sessionId]: false };
         modeStore().saveTowerModeToStorage();
       }
-    } catch (err) {
-      pushOperationFailure('createGoal', err, {
+    } catch (error) {
+      pushOperationFailure('createGoal', error, {
         sessionId,
-        message: goalErrorMessage(t, err),
+        message: goalErrorMessage(t, error),
       });
       return false;
     }
@@ -104,10 +104,10 @@ export function useGoalActions({ t, promptPipeline }: UseGoalActionsOptions) {
           modeStore().saveTowerModeToStorage();
         }
       })
-      .catch((err: unknown) => {
-        pushOperationFailure('controlGoal', err, {
+      .catch((error: unknown) => {
+        pushOperationFailure('controlGoal', error, {
           sessionId: sid,
-          message: goalErrorMessage(t, err),
+          message: goalErrorMessage(t, error),
         });
       });
   }
@@ -119,10 +119,10 @@ export function useGoalActions({ t, promptPipeline }: UseGoalActionsOptions) {
     if (!trimmed || trimmed.length > GOAL_OBJECTIVE_MAX_LENGTH) return false;
     try {
       await getKimiWebApi().updateSession(sid, { goalControl: 'edit', goalObjective: trimmed });
-    } catch (err) {
-      pushOperationFailure('editGoal', err, {
+    } catch (error) {
+      pushOperationFailure('editGoal', error, {
         sessionId: sid,
-        message: goalErrorMessage(t, err, GOAL_EDIT_ERROR_KEYS),
+        message: goalErrorMessage(t, error, GOAL_EDIT_ERROR_KEYS),
       });
       return false;
     }
@@ -172,8 +172,8 @@ export function useGoalActions({ t, promptPipeline }: UseGoalActionsOptions) {
       try {
         sid = (await promptPipeline.createDraftSession(wsId)) ?? undefined;
         createdId = sid ?? null;
-      } catch (err) {
-        pushOperationFailure('createGoal', err);
+      } catch (error) {
+        pushOperationFailure('createGoal', error);
         return { sessionId: null, promptRejected: false };
       }
       if (!sid) return { sessionId: null, promptRejected: false };

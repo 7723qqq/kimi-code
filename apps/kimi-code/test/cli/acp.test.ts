@@ -17,7 +17,7 @@ import { Command } from 'commander';
 import { restoreEnvs } from '#test/helpers/stubs';
 
 void mock.module('@moonshot-ai/acp-server', () => ({
-  runAcpServer: mock(async () => undefined),
+  runAcpServer: mock(async () => {}),
 }));
 
 import { runAcpServer } from '@moonshot-ai/acp-server';
@@ -47,8 +47,7 @@ describe('kimi acp', () => {
     }) as never);
     stderrSpy = spyOn(process.stderr, 'write').mockImplementation(() => true);
     finalizeSpy = spyOn(await import('#/cli/headless-exit'), 'finalizeHeadlessRun').mockResolvedValue(
-      undefined,
-    );
+      );
   });
 
   afterEach(() => {
@@ -262,7 +261,7 @@ describe('kimi acp', () => {
       const started = serveUntil('never');
       const program = new Command('kimi').exitOverride();
       registerAcpCommand(program);
-      void program.parseAsync(['node', 'kimi', 'acp']).catch(() => undefined);
+      void program.parseAsync(['node', 'kimi', 'acp']).catch(() => {});
       await started;
 
       ownHandler('SIGTERM')('SIGTERM');
@@ -281,7 +280,7 @@ describe('kimi acp', () => {
         const started = serveUntil('never');
         const program = new Command('kimi').exitOverride();
         registerAcpCommand(program);
-        void program.parseAsync(['node', 'kimi', 'acp']).catch(() => undefined);
+        void program.parseAsync(['node', 'kimi', 'acp']).catch(() => {});
         await started;
 
         ownHandler('SIGTERM')('SIGTERM');

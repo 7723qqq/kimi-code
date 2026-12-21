@@ -70,10 +70,6 @@ import type {
   TaskStarted,
   TaskTerminated,
   TaskWaitDelivered,
-  TokenCountingMeasured,
-  TokenCountingRebased,
-  TokenCountingTruncated,
-  TokenCountingTurnRecorded,
   ToolsRegisterUserTool,
   ToolsSettled,
   ToolsUnregisterUserTool,
@@ -101,6 +97,7 @@ import type {
 import type { EnvironmentSetBinding } from '@moonshot-ai/agent-core-v2/agent/environmentBinding/environmentBindingOps';
 import type { TurnCancel, TurnEnded, TurnPrompt, TurnSteer } from '@moonshot-ai/agent-core-v2/contract';
 import type { TurnStepInterruptedPayload, TurnStepRetryingPayload } from '@moonshot-ai/agent-core-v2/contract';
+import type { SpecRunBlocked, SpecRunCancelled, SpecRunCompleted, SpecPreflightReviewed, SpecRunRecovered, SpecRunResumed, SpecRunStarted, SpecRunSubmitted, SpecRunTurnStarted, SpecRunVerificationErrored, SpecRunVerified } from '@moonshot-ai/agent-core-v2/features/spec/run/specRunOps';
 import type { UsageRecord } from '@moonshot-ai/agent-core-v2/contract';
 import type {
   HelloWorldModeEnter,
@@ -127,9 +124,34 @@ export interface ContextUpdateTokenCountRecord {
   readonly time?: number;
 }
 
-/** Fork durable record: micro-compaction truncates the context prefix. Emitted
- *  by the v2 engine
- *  (`agent-core-v2/src/agent/microCompaction/microCompactionOps.ts`). */
+interface TokenCountingSizeRecord {
+  readonly agentId: string;
+  readonly length: number;
+  readonly tokens: number;
+  readonly time?: number;
+}
+
+export interface TokenCountingMeasuredRecord extends TokenCountingSizeRecord {
+  readonly type: 'token_counting.measured';
+}
+
+export interface TokenCountingTruncatedRecord extends TokenCountingSizeRecord {
+  readonly type: 'token_counting.truncated';
+}
+
+export interface TokenCountingRebasedRecord extends TokenCountingSizeRecord {
+  readonly type: 'token_counting.rebased';
+  readonly measured: boolean;
+}
+
+export interface TokenCountingTurnRecordedRecord extends TokenCountingSizeRecord {
+  readonly type: 'token_counting.turn_recorded';
+  readonly turnId: number;
+}
+
+/* Fork durable record: micro-compaction truncates the context prefix. Emitted
+ * by the v2 engine
+ * (`agent-core-v2/src/agent/microCompaction/microCompactionOps.ts`). */
 export interface MicroCompactionApplyRecord {
   readonly type: 'micro_compaction.apply';
   readonly cutoff: number;
@@ -262,13 +284,24 @@ export type AgentRecord =
   | WireRecordOf<'spec_mode.enter', SpecModeEnter>
   | WireRecordOf<'spec_mode.exit', SpecModeExit>
   | WireRecordOf<'spec.revision', SpecRevision>
+  | WireRecordOf<'spec_run.blocked', SpecRunBlocked>
+  | WireRecordOf<'spec_run.cancelled', SpecRunCancelled>
+  | WireRecordOf<'spec_run.completed', SpecRunCompleted>
+  | WireRecordOf<'spec_run.preflight', SpecPreflightReviewed>
+  | WireRecordOf<'spec_run.recovered', SpecRunRecovered>
+  | WireRecordOf<'spec_run.resumed', SpecRunResumed>
+  | WireRecordOf<'spec_run.started', SpecRunStarted>
+  | WireRecordOf<'spec_run.submitted', SpecRunSubmitted>
+  | WireRecordOf<'spec_run.turn_started', SpecRunTurnStarted>
+  | WireRecordOf<'spec_run.verification_errored', SpecRunVerificationErrored>
+  | WireRecordOf<'spec_run.verified', SpecRunVerified>
   | WireRecordOf<'task.started', TaskStarted>
   | WireRecordOf<'task.terminated', TaskTerminated>
   | WireRecordOf<'task.waitDelivered', TaskWaitDelivered>
-  | WireRecordOf<'token_counting.measured', TokenCountingMeasured>
-  | WireRecordOf<'token_counting.rebased', TokenCountingRebased>
-  | WireRecordOf<'token_counting.truncated', TokenCountingTruncated>
-  | WireRecordOf<'token_counting.turn_recorded', TokenCountingTurnRecorded>
+  | TokenCountingMeasuredRecord
+  | TokenCountingRebasedRecord
+  | TokenCountingTruncatedRecord
+  | TokenCountingTurnRecordedRecord
   | WireRecordOf<'tool_select.initialized', ToolSelectInitialized>
   | WireRecordOf<'tool_select.tools_changed', ToolSelectToolsChanged>
   | WireRecordOf<'tools.register_user_tool', ToolsRegisterUserTool>

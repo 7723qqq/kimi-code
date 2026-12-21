@@ -1,0 +1,49 @@
+pub mod browser;
+#[path = "browser-overlay/mod.rs"]
+pub mod browser_overlay;
+pub mod chat;
+pub mod dialogs;
+pub mod feedback;
+pub mod mobile;
+pub mod onboarding;
+pub mod panel;
+pub mod settings;
+pub mod terminal;
+#[path = "BusinessMembershipRevokedDialog.rs"]
+pub mod business_membership_revoked_dialog;
+#[path = "ForcedUpgradeDialog.rs"]
+pub mod forced_upgrade_dialog;
+#[path = "Sidebar.rs"]
+pub mod sidebar;
+#[path = "UpdateDialog.rs"]
+pub mod update_dialog;
+
+#[path = "DesktopRoot.rs"]
+pub mod desktop_root;
+#[path = "DesktopRenderState.rs"]
+pub mod desktop_render_state;
+#[path = "DesktopEvents.rs"]
+pub mod desktop_events;
+#[path = "SidebarRows.rs"]
+pub mod sidebar_rows;
+#[path = "ConversationTurns.rs"]
+pub mod conversation_turns;
+#[path = "RenderMainPrep.rs"]
+pub mod render_main_prep;
+#[path = "RenderPrepared.rs"]
+pub mod render_prepared;
+
+pub use render_prepared::{ChatPrepared, MainPrepared};
+pub use render_prepared as RenderPrepared;
+pub use panel::*;
+pub use onboarding::*;
+pub use sidebar_rows::tab_btn;
+pub mod DebugMenu;
+pub mod PrPreviewModal;
+#[path = "remote-control/mod.rs"]
+pub mod remote_control;
+pub mod ServerAuthDialog;
+pub mod UpdateIndicator;
+pub mod UserMenu;
+pub mod UserMenuWorkspaceItem;
+pub mod window;

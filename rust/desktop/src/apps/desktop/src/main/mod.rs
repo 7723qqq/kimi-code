@@ -1,0 +1,13 @@
+pub mod app;
+pub mod browser;
+pub mod diagnostics;
+pub mod home;
+pub mod ipc;
+pub mod release;
+pub mod screenshot;
+pub mod selftest;
+pub mod server;
+pub mod shell;
+pub mod system;
+pub mod terminal;
+pub mod window;

@@ -6,7 +6,11 @@
  * core payloads into these shapes for panel components.
  */
 
-import type { QuestionAnswerMethod } from '@moonshot-ai/kimi-code-sdk';
+import type {
+  ApprovalPolicyReason,
+  CommandApprovalSummary,
+  QuestionAnswerMethod,
+} from '@moonshot-ai/kimi-code-sdk';
 
 // ── Display blocks (approval panel) ──────────────────────────────────
 
@@ -32,6 +36,8 @@ export interface ShellDisplayBlock {
   cwd?: string | undefined;
   description?: string | undefined;
   danger?: string | undefined;
+  summary?: CommandApprovalSummary | undefined;
+  approval_reason?: ApprovalPolicyReason | undefined;
 }
 
 export interface FileOpDisplayBlock {

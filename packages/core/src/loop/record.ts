@@ -1,5 +1,5 @@
 import type { Message, UserMessage } from '@moonshot-ai/core/llm/message';
-import type { Event, Projection } from '#/store/projection';
+import type { Event, Projection } from '@moonshot-ai/core/store/projection';
 import type { UnfinishedTurn } from './contract/command';
 import type { LoopEmitted } from './contract/emitted';
 import type { LoopProfile } from './contract/profile';

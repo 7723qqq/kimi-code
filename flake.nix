@@ -46,32 +46,32 @@
             Pin a newer nixpkgs revision or update minNodeVersion in flake.nix.
           '';
 
-      # The packaging pipeline requires Bun >= 1.4 while nixpkgs-25.11 ships
+      # The packaging pipeline requires Bun >= 1.5 while nixpkgs-25.11 ships
       # 1.3.x, so pin the upstream release directly. Same prebuilt-archive
       # derivation shape as nixpkgs' bun package, with the version and source
       # swapped. Hashes are the official sha256 digests published on the
       # GitHub release (SRI form).
-      bunVersion = "1.4.5";
+      bunVersion = "1.5.0";
       bunSources = {
         "aarch64-darwin" = {
           url = "bun-darwin-aarch64.zip";
           sourceRoot = "bun-darwin-aarch64";
-          hash = "sha256-tda8LhPK8U5XyJZh6J79Bz/xYWW0G/5DiCYWQQYJzRA=";
+          hash = "sha256-8ZTCyXwYzzseVbW+hrzG8x2PthThltomaYbfRAJ+bmc=";
         };
         "x86_64-darwin" = {
           url = "bun-darwin-x64-baseline.zip";
           sourceRoot = "bun-darwin-x64-baseline";
-          hash = "sha256-+wEhc5p+gOdRG2v+TSEWQitIuhigE6yt7wxCU0jpWJE=";
+          hash = "sha256-SmgMZ8JTTq1GRUbvMvVBp03mVZeQ/5h24CnpN9DfxOw=";
         };
         "aarch64-linux" = {
           url = "bun-linux-aarch64.zip";
           sourceRoot = null;
-          hash = "sha256-GGVqO/DqVkH1eWrkITt1JVV5pwoP3tLzN5M3hVaM34Q=";
+          hash = "sha256-JPAjC8twdHz0iSAZeiK6TgV9Z2NjgaOnZLanf3Bi8Vk=";
         };
         "x86_64-linux" = {
           url = "bun-linux-x64.zip";
           sourceRoot = null;
-          hash = "sha256-lFWbO1KJlaSUUvnyQEzsdPLv19BuCgAKjNIUsCw2Zus=";
+          hash = "sha256-qIJw1DASw90L9B8Zd691OFHDg7F5yImuHbqCLENTO44=";
         };
       };
 

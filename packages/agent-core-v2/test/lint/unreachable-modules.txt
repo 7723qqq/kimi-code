@@ -84,3 +84,13 @@ src/human/llm/protocol/patterns.ts  upstream-dead  re-exported only by human/ind
 src/human/llm/protocol/rewrite.ts  upstream-dead  re-exported only by human/index.ts and pinned by human/test/llm/rewrite.test.ts
 src/human/llm/requester/bases/tool-result-text.ts  upstream-dead  re-exported only by human/index.ts and read by the retired pattern helper
 src/tool/args-validator.ts  test-only  argument validators pinned only by the tool tests
+
+src/_base/utils/fileLock.ts  fork-dead  lock-file helper added during the minidb removal; no product or test module imports it now
+src/_base/utils/sqliteKv.ts  fork-dead  sqlite key-value helper added during the minidb removal; no product or test module imports it now
+src/_base/utils/tokenize.ts  fork-dead  text tokenizer added during the minidb removal; no product or test module imports it now
+src/app/llmProtocol/usage.ts  fork-dead  native-build bridge re-exporting the core usage contract; product modules import the core path directly
+src/features/completionGuard/index.ts  fork-dead  completion-guard barrel; product entry points export the individual modules directly
+src/features/completionGuard/deltaRedFilter.ts  fork-dead  exported only by the completion-guard barrel
+src/features/completionGuard/diffCoverageGate.ts  fork-dead  exported only by the completion-guard barrel
+src/features/completionGuard/evalMetrics.ts  fork-dead  exported only by the completion-guard barrel
+src/features/completionGuard/needsHumanGate.ts  fork-dead  exported only by the completion-guard barrel

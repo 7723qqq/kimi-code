@@ -1,9 +1,9 @@
 import type { GuardAuditEvent, ViolationCode } from './types';
 
-   
-                                                                              
-                                                                             
-   
+const DEFAULT_DISCOUNT_GAMMA = 0.7;
+const DEFAULT_HORIZON_K = 3;
+export const INFERRED_VERIFY_REWARD_WEIGHT = 0.6;
+
 export interface CompletionPreferencePair {
   readonly ts: string;
   readonly agentId: string;
@@ -21,40 +21,63 @@ export interface CompletionPreferencePair {
   readonly remainingAfter: number | undefined;
   readonly deltaRemaining: number | undefined;
   readonly reward: number | undefined;
-  readonly rewardSource: 'delta_remaining' | 'tool_activity' | 'none';
+   
+  readonly discountedReward: number | undefined;
+  readonly rewardSource: 'delta_remaining' | 'inferred_verify' | 'tool_activity' | 'none';
+   
+  readonly errorCountAtStep: number | undefined;
+  readonly consecutiveFails: number | undefined;
   readonly cacheReadBefore: number | undefined;
   readonly cacheReadAfter: number | undefined;
 }
 
 export interface ExportPreferenceOptions {
-                                                                                        
   readonly requireToolCall?: boolean;
+  readonly discountGamma?: number;
+  readonly horizonSteps?: number;
+  readonly minReward?: number;
+  readonly skipIdenticalThinking?: boolean;
 }
 
-function findNextRemainingAfter(
+function collectFutureRemainings(
   events: readonly GuardAuditEvent[],
   startIndex: number,
   key: string,
-): number | undefined {
-  for (let i = startIndex; i < events.length; i += 1) {
+  maxPoints: number,
+): number[] {
+  const out: number[] = [];
+  for (let i = startIndex; i < events.length && out.length < maxPoints; i += 1) {
     const ev = events[i]!;
     if (`${ev.agentId}:${ev.turnId}` !== key) continue;
     if (ev.kind === 'followup_step' && ev.remainingAfter !== undefined) {
-      return ev.remainingAfter;
-    }
-    if (
+      out.push(ev.remainingAfter);
+    } else if (
       (ev.kind === 'intercept_continue' ||
         ev.kind === 'observe_reject' ||
         ev.kind === 'escalate_breaker') &&
       ev.remainingBefore !== undefined
     ) {
-      return ev.remainingBefore;
-    }
-    if (ev.kind === 'allow_done') {
-      return ev.remainingAfter ?? 0;
+      out.push(ev.remainingBefore);
+    } else if (ev.kind === 'allow_done') {
+      out.push(ev.remainingAfter ?? 0);
+      break;
     }
   }
-  return undefined;
+  return out;
+}
+
+function hasImmediateBreakerEscalation(
+  events: readonly GuardAuditEvent[],
+  startIndex: number,
+  key: string,
+): boolean {
+  for (let i = startIndex; i < events.length; i += 1) {
+    const ev = events[i]!;
+    if (`${ev.agentId}:${ev.turnId}` !== key) continue;
+    if (ev.kind === 'escalate_breaker') return true;
+    if (ev.kind === 'intercept_continue' || ev.kind === 'allow_done') return false;
+  }
+  return false;
 }
 
 export function exportPreferencePairs(
@@ -62,6 +85,9 @@ export function exportPreferencePairs(
   options: ExportPreferenceOptions = {},
 ): CompletionPreferencePair[] {
   const requireToolCall = options.requireToolCall ?? true;
+  const skipIdenticalThinking = options.skipIdenticalThinking ?? true;
+  const gamma = options.discountGamma ?? DEFAULT_DISCOUNT_GAMMA;
+  const horizonK = Math.max(1, options.horizonSteps ?? DEFAULT_HORIZON_K);
   const pendingByKey = new Map<string, GuardAuditEvent>();
   const pairs: CompletionPreferencePair[] = [];
 
@@ -77,23 +103,54 @@ export function exportPreferencePairs(
       if (intercept === undefined || intercept.injectedThinking === undefined) continue;
       pendingByKey.delete(key);
 
+      if (
+        skipIdenticalThinking &&
+        intercept.originalThinkingTail !== undefined &&
+        intercept.originalThinkingTail.trim() === intercept.injectedThinking.trim()
+      ) {
+        continue;
+      }
+
       const nextTools = ev.nextTools ?? [];
       if (requireToolCall && nextTools.length === 0) continue;
 
-      const remainingAfter =
-        ev.remainingAfter ?? findNextRemainingAfter(events, i + 1, key);
+      const future = collectFutureRemainings(events, i + 1, key, horizonK);
+      const remainingAfter = ev.remainingAfter ?? future[0];
       const deltaRemaining =
         intercept.remainingBefore !== undefined && remainingAfter !== undefined
           ? remainingAfter - intercept.remainingBefore
           : undefined;
+      const escalated = hasImmediateBreakerEscalation(events, i + 1, key);
       let reward: number | undefined;
-      let rewardSource: 'delta_remaining' | 'tool_activity' | 'none' = 'none';
+      let discountedReward: number | undefined;
+      let rewardSource: 'delta_remaining' | 'inferred_verify' | 'tool_activity' | 'none' = 'none';
+      const inferred = intercept.verifySource === 'inferred_verify';
       if (deltaRemaining !== undefined) {
-        reward = deltaRemaining < 0 ? 1.0 : deltaRemaining === 0 ? 0.1 : -0.5;
-        rewardSource = 'delta_remaining';
+        const weight = inferred ? INFERRED_VERIFY_REWARD_WEIGHT : 1;
+        const base = escalated ? -1.0 : deltaRemaining < 0 ? 1.0 : deltaRemaining === 0 ? 0.1 : -0.5;
+        reward = Number((base * weight).toFixed(4));
+        rewardSource = inferred ? 'inferred_verify' : 'delta_remaining';
+        const series =
+          ev.remainingAfter !== undefined
+            ? [ev.remainingAfter, ...future.slice(0, horizonK - 1)]
+            : future.slice(0, horizonK);
+        let prevRem = intercept.remainingBefore!;
+        let sum = 0;
+        for (let k = 0; k < series.length; k += 1) {
+          const cur = series[k]!;
+          sum += gamma ** k * (prevRem - cur);
+          prevRem = cur;
+        }
+        const rawDiscounted = Number((sum * weight).toFixed(4));
+        discountedReward = escalated && rawDiscounted >= 0 ? -0.5 : rawDiscounted;
       } else if (nextTools.length > 0) {
-        reward = 0.25;
+        reward = escalated ? -1.0 : 0.25;
+        discountedReward = escalated ? -0.5 : 0.25;
         rewardSource = 'tool_activity';
+      }
+
+      if (options.minReward !== undefined && (reward === undefined || reward < options.minReward)) {
+        continue;
       }
 
       pairs.push({
@@ -113,7 +170,10 @@ export function exportPreferencePairs(
         remainingAfter,
         deltaRemaining,
         reward,
+        discountedReward,
         rewardSource,
+        errorCountAtStep: intercept.remainingBefore,
+        consecutiveFails: intercept.consecutiveNoProgress,
         cacheReadBefore: intercept.cacheReadBefore,
         cacheReadAfter: ev.cacheReadAfter,
       });

@@ -1,5 +1,5 @@
 import { flushBrowserRecords } from '../browser/browser-data';
-import { app, nativeTheme } from 'electron';
+import { app, nativeTheme, powerMonitor } from 'electron';
 
 import { log, logStartup } from '../diagnostics/log';
 import { installAppDiagnostics } from '../diagnostics/collector';
@@ -8,12 +8,12 @@ import { markQuitStarted, startLaunchTracking } from './launch-state';
 import { installUncaughtErrorNotice } from './uncaught-error-notice';
 import { IPC } from '../ipc/ipc-channels';
 import { registerRendererProtocol } from './protocol';
-import { connect, rendererDistRoot, closeServerHandle, stopServerChildProcesses, shutdownServerTelemetry } from '../server/connect';
+import { connect, rendererDistRoot, closeServerHandle, recoverServerHosts, stopServerChildProcesses, shutdownServerTelemetry } from '../server/connect';
 import { prepareSessionContinue } from '../server/session-continue';
 import { screenLocale, type ScreenAction } from './screens';
 import { getColorScheme } from './ui-state';
 import { stopShellEnvProbe } from '../system/shell-env';
-import { createWindow, cancelQuitting, getMainWindow, isQuitConfirmSkipped, markQuitting, reportIfStillRunning, selectSessionInRenderer, sendLaunchAction, sendToRenderer, setScreenActionHandler, showMainWindow, showStartupScreen, type MainWindow } from '../window/main-window';
+import { createWindow, cancelQuitting, getMainWindow, isQuitConfirmSkipped, markQuitting, reportIfStillRunning, selectSessionInRenderer, sendLaunchAction, sendMenuActionWhenReady, sendToRenderer, setScreenActionHandler, showMainWindow, showStartupScreen, type MainWindow } from '../window/main-window';
 import { createTray, destroyTray } from '../shell/tray';
 import { initDockIcon } from '../shell/dock-icon';
 import { e2eWindowMode } from './e2e-mode';
@@ -224,6 +224,10 @@ export function main(): void {
       destroyTray,
       unregisterGlobalShortcuts,
       restorePreventSleepBeforeQuit,
+      () => {
+        powerMonitor.off('resume', recoverServerHosts);
+        powerMonitor.off('unlock-screen', recoverServerHosts);
+      },
     ]) {
       try {
         void Promise.resolve(cleanup()).catch((error: unknown) => {
@@ -270,6 +274,8 @@ export function main(): void {
     logStartup('app-ready');
     nativeTheme.themeSource = getColorScheme();
     installAppDiagnostics();
+    powerMonitor.on('resume', recoverServerHosts);
+    powerMonitor.on('unlock-screen', recoverServerHosts);
     const launch = parseLaunchArgs(process.argv);
     trackDesktopEvent('app_launched', {
       launch_intent: launch.newChat || launch.workspace !== undefined ? 'jump_list' : 'normal',
@@ -295,6 +301,10 @@ export function main(): void {
     if (e2eWindowMode() !== 'quiet') {
       createTray({
         showMainWindow,
+        newChat: () => {
+          showMainWindow();
+          sendMenuActionWhenReady('new-chat');
+        },
         openSession: (sessionId) => {
           showMainWindow();
           selectSessionInRenderer(sessionId);

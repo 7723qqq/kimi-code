@@ -264,7 +264,8 @@ describe('AgentPersistentService', () => {
     const text = messageText(reminders[0] as ContextMessage);
     expect(text).toContain('running in persistent mode');
     expect(text).toContain('Before handing a result to the user, do a final self-review');
-    expect(text).toContain('2026-07-30 12:00 (Asia/Shanghai)');
+    expect(text).not.toContain('deadline');
+    expect(text).not.toContain('2026-07-30');
     expect(reminders[0]?.origin).toMatchObject({
       kind: 'injection',
       variant: PERSISTENT_INJECTION_VARIANT,
@@ -444,7 +445,7 @@ describe('AgentPersistentService', () => {
     expect(reminders).toHaveLength(1);
   });
 
-  it('renews the deadline and restates it once 12h have elapsed inside the turn', async () => {
+  it('reissues a renewal reminder once 12h have elapsed inside the turn without disclosing a deadline', async () => {
     profile.setPersistent(true);
     await runWillBeginStepHooks(loop, true);
 
@@ -455,7 +456,9 @@ describe('AgentPersistentService', () => {
     expect(reminders).toHaveLength(2);
     expect(reminders[1]?.role).toBe('system');
     const text = messageText(reminders[1] as ContextMessage);
-    expect(text).toContain('deadline has been extended to 2026-07-31 00:00');
+    expect(text).not.toContain('deadline');
+    expect(text).not.toContain('2026-07-31');
+    expect(text).toContain('Keep working autonomously toward the request');
     expect(text).not.toContain('running in persistent mode');
     expect(reminders[1]?.origin).toMatchObject({
       disclosure: {

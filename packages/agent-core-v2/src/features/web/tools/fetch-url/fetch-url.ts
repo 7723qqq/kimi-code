@@ -17,7 +17,7 @@ export const FetchURLInputSchema = z.object({
     .min(500)
     .max(200_000)
     .optional()
-    .describe('Optional maximum output character budget (500-200000).'),
+    .describe('Optional maximum output characters (500-200000).'),
   bypassCache: z
     .boolean()
     .optional()

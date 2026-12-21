@@ -7,7 +7,7 @@ void mock.module('@moonshot-ai/agent-core-v2', () => {
 it('loads without the agent-core-v2 root entry, so callers that only need errors, logging, config or catalogs skip the engine', async () => {
   const lite = await import('#/lite');
   expect(lite.ErrorCodes.CONFIG_INVALID).toBe('config.invalid');
-  expect(lite.resolveKimiHome).toBeTypeOf('function');
+  expect(typeof lite.resolveKimiHome).toBe('function');
 });
 
 it('registers no config sections or scoped services, so loading it before the engine root does not move them in the engine registration order', async () => {

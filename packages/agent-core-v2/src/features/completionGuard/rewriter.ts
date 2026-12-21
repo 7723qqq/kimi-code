@@ -10,9 +10,10 @@ import {
   type ToolMessage,
 } from '@moonshot-ai/core/llm/message';
 
+import type { VerifyDelta } from '#/features/returnShaping/types';
 import type { EffectiveChecksConfig, EffectiveGuardPolicy, RewriteLanguage } from './completionGuardConfig';
 import type { InvariantFinding } from './invariants';
-import type { GoalCheckResult, HostVerifyInjection, RewritePlan, Violation, WorkState } from './types';
+import type { GoalCheckResult, HostVerifyInjection, RewritePlan, VerifySource, Violation, WorkState } from './types';
 
 export const DISCARDED_SUMMARY_PLACEHOLDER =
   '[draft summary discarded before verification]';
@@ -61,9 +62,16 @@ function buildVerifyHint(
   return 'the relevant build/test verification command';
 }
 
+const ANSI_ESCAPE_RE = /\u001B\[[0-9;]*[A-Za-z]/g;
+
+function stripAnsi(text: string): string {
+  return text.replace(ANSI_ESCAPE_RE, '');
+}
+
 function extractErrorHeadline(tail: string | undefined): string | undefined {
   if (tail === undefined) return undefined;
-  const lines = tail
+  const clean = stripAnsi(tail);
+  const lines = clean
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter((line) => line.length > 0 && !/^command failed with exit code/i.test(line));
@@ -77,13 +85,14 @@ function extractErrorHeadline(tail: string | undefined): string | undefined {
 
 function extractErrorLocation(tail: string | undefined): string | undefined {
   if (tail === undefined) return undefined;
-  const rust = /-->\s*([^\s:]+:\d+(?::\d+)?)/.exec(tail);
+  const clean = stripAnsi(tail);
+  const rust = /-->\s*([^\s:]+:\d+(?::\d+)?)/.exec(clean);
   if (rust?.[1] !== undefined) return rust[1];
-  const py = /File\s+"([^"]+)",\s+line\s+(\d+)/.exec(tail);
+  const py = /File\s+"([^"]+)",\s+line\s+(\d+)/.exec(clean);
   if (py?.[1] !== undefined && py[2] !== undefined) return `${py[1]}:${py[2]}`;
-  const ts = /([^\s()]+?\.(?:ts|tsx|js|jsx|mjs|rs|go|py))\((\d+),(\d+)\)/.exec(tail);
+  const ts = /([^\s()]+?\.(?:ts|tsx|js|jsx|mjs|rs|go|py))\((\d+),(\d+)\)/.exec(clean);
   if (ts?.[1] !== undefined && ts[2] !== undefined) return `${ts[1]}:${ts[2]}:${ts[3]}`;
-  const generic = /([^\s:()]+\.(?:rs|ts|tsx|js|jsx|go|py):\d+(?::\d+)?)/.exec(tail);
+  const generic = /([^\s:()]+\.(?:rs|ts|tsx|js|jsx|go|py):\d+(?::\d+)?)/.exec(clean);
   return generic?.[1];
 }
 
@@ -196,6 +205,86 @@ export function buildHostVerifyInjection(
   };
 }
 
+const MAX_STEERING_SUFFIX_CHARS = 380;
+
+function clipSteeringText(raw: string, maxChars: number): string {
+  const cleaned = raw.replaceAll(/\s+/g, ' ').trim();
+  return cleaned.length <= maxChars ? cleaned : `${cleaned.slice(0, maxChars - 3)}...`;
+}
+
+function buildCognitiveSteeringSuffix(
+  lang: RewriteLanguage,
+  options?: {
+    readonly verifyDelta?: VerifyDelta;
+    readonly eliminatedHypotheses?: readonly string[];
+    readonly priorRecipeHint?: string;
+    readonly consecutiveNoProgress?: number;
+  },
+): string {
+  const parts: string[] = [];
+  const delta = options?.verifyDelta;
+  const noProgress = options?.consecutiveNoProgress ?? 0;
+  if (delta !== undefined) {
+    if (delta.regressed.length > 0) {
+      const sample = delta.regressed
+        .slice(0, 2)
+        .map((s) => clipSteeringText(s, 48))
+        .join(', ');
+      parts.push(
+        lang === 'zh'
+          ? `【差分反思】上一步改动引入了 ${delta.regressed.length} 项新回归（${sample}），优先检查最近修改的副作用或回退该改动。`
+          : ` Diff critique: the last edit introduced ${delta.regressed.length} regression(s) (${sample}); inspect side effects of your recent change or revert it before proceeding.`,
+      );
+    } else if (delta.fixed.length > 0 && delta.unchanged.length > 0) {
+      parts.push(
+        lang === 'zh'
+          ? `【差分反思】方向正确，已收敛 ${delta.fixed.length} 项；保留已有改动，按同一模式推进剩余 ${delta.unchanged.length} 项。`
+          : ` Diff critique: converging (${delta.fixed.length} fixed); keep existing edits intact and apply the same pattern to the remaining ${delta.unchanged.length} item(s).`,
+      );
+    } else if (delta.fixed.length === 0 && delta.unchanged.length > 0 && noProgress >= 1) {
+      parts.push(
+        lang === 'zh'
+          ? `【差分反思】上一步改动未消除任何红项（${delta.unchanged.length} 项未变），说明尚未触及根因，停止微调。`
+          : ` Diff critique: last edit fixed 0 items (${delta.unchanged.length} unchanged); root cause is elsewhere—stop tweaking the same spot.`,
+      );
+    }
+  }
+
+  const eliminated = (options?.eliminatedHypotheses ?? [])
+    .map((h) => clipSteeringText(h, 64))
+    .filter((h) => h.length > 0)
+    .slice(0, 2);
+  if (eliminated.length > 0) {
+    const list = eliminated.join(' / ');
+    parts.push(
+      lang === 'zh'
+        ? `【已证伪路径】勿再重复：${list}。先用 Read/Grep 核实证据，再提出一个正交的新假设。`
+        : ` Ruled-out paths (do not retry): ${list}. Use Read/Grep for fresh evidence and form an orthogonal hypothesis before editing.`,
+    );
+  } else if (noProgress >= 2) {
+    parts.push(
+      lang === 'zh'
+        ? `【换支提醒】已连续 ${noProgress} 步无进展，切换为侦察模式：先 Read/Grep 检查上游调用与真实定义，提出与前两次不同的新假设后再改。`
+        : ` Pivot required: ${noProgress} consecutive steps made no progress. Switch to recon mode—use Read/Grep to inspect upstream callers/definitions and form a genuinely different hypothesis before editing.`,
+    );
+  }
+
+  if (options?.priorRecipeHint !== undefined && options.priorRecipeHint.trim().length > 0) {
+    const hint = clipSteeringText(options.priorRecipeHint, 100);
+    parts.push(
+      lang === 'zh'
+        ? `【历史参考（先核实再采用）】同类报错曾通过以下方式解决：${hint}。`
+        : ` Prior hint (verify before applying): a similar failure was previously resolved via: ${hint}.`,
+    );
+  }
+
+  if (parts.length === 0) return '';
+  const joined = parts.join('');
+  return joined.length <= MAX_STEERING_SUFFIX_CHARS
+    ? joined
+    : `${joined.slice(0, MAX_STEERING_SUFFIX_CHARS - 3)}...`;
+}
+
 export function buildRewrittenThinking(
   state: WorkState,
   violations: readonly Violation[],
@@ -207,14 +296,34 @@ export function buildRewrittenThinking(
     readonly quarantinedItemId?: string;
     readonly hostVerifyAlreadyRan?: boolean;
     readonly hostVerifyOutput?: string;
+    readonly findings?: readonly InvariantFinding[];
+    readonly verifyDelta?: VerifyDelta;
+    readonly eliminatedHypotheses?: readonly string[];
+    readonly priorRecipeHint?: string;
+    readonly consecutiveNoProgress?: number;
   },
 ): string {
   const verifyHint = buildVerifyHint(state, goalCheck, goalCheckCmd);
   const edited = formatEditedShort(state.editedFiles);
   const hasHallucinated = violations.some((v) => v.code === 'hallucinated_pass');
+  const oracleViolation = violations.find((v) => v.code === 'oracle_tampering');
+  const cheatViolation = violations.find(
+    (v) => v.code === 'stub_or_skeleton_added' || v.code === 'test_cheating_in_diff',
+  );
+  const pseudoBlockerViolation = violations.find((v) => v.code === 'pseudo_blocker_rejected');
+  const orphanViolation = violations.find((v) => v.code === 'orphan_unwired_module');
   const hasFailed = violations.some((v) => v.code === 'verification_failed');
   const hasUnverified = violations.some((v) => v.code === 'unverified_edits');
   const hasRemaining = violations.some((v) => v.code === 'goal_remaining');
+  const findings = options?.findings ?? [];
+  const hasBlindWrite = findings.some((f) => f.code === 'blind_write');
+  const hasRedundantLoop = findings.some((f) => f.code === 'redundant_action_loop');
+  const invariantNoteZh =
+    (hasBlindWrite ? ' 注意：先读取目标文件上下文再修改，避免盲改。' : '') +
+    (hasRedundantLoop ? ' 停止重复相同无效调用，换一种定位或修复策略。' : '');
+  const invariantNoteEn =
+    (hasBlindWrite ? ' Read target file context before editing instead of blind-writing.' : '') +
+    (hasRedundantLoop ? ' Stop repeating the same failing call; change approach.' : '');
   const hostRan = options?.hostVerifyAlreadyRan === true;
   const diagTail = hostRan ? (options?.hostVerifyOutput ?? state.lastVerifyTail) : state.lastVerifyTail;
   const errorLine = extractErrorHeadline(diagTail);
@@ -233,16 +342,30 @@ export function buildRewrittenThinking(
     options?.quarantinedItemId !== undefined
       ? ` 已隔离卡住项 "${options.quarantinedItemId}"，立即切换到下一项。`
       : '';
+  const steering = buildCognitiveSteeringSuffix(lang, options);
 
   if (lang === 'zh') {
     const contradiction = hasHallucinated
       ? '【状态矛盾】上一版草稿声称已通过验证，但客观轨迹显示仍未验证/验证失败/仍有红项。'
       : '';
+    if (oracleViolation !== undefined) {
+      return `${contradiction}停一下——刚才的改动触发了不可变裁判门禁（${clipSteeringText(oracleViolation.message, 160)}）。禁止删除/弱化既有测试断言、跳过用例或放宽 tsconfig/lint 严格度；立即恢复被篡改的测试或配置契约，改为修复真实业务代码；全部修改完成后再运行 ${verifyHint} 验证。${remainingNoteZh}${quarantineZh}${invariantNoteZh}${steering}`;
+    }
+    if (cheatViolation !== undefined) {
+      return `${contradiction}停一下——diff 静态探针拦截了作弊或占位实现（${clipSteeringText(cheatViolation.message, 160)}）。移除 todo!/unimplemented!/占位异常/@ts-ignore 等绕过写法，按真实逻辑补齐完整实现；全部修改完成后再运行 ${verifyHint} 验证。${remainingNoteZh}${quarantineZh}${invariantNoteZh}${steering}`;
+    }
+    if (orphanViolation !== undefined) {
+      return `${contradiction}停一下——接线门禁检测到孤儿模块（${clipSteeringText(orphanViolation.message, 160)}）。将该模块接入真实入口/调用链；全部修改完成后再运行 ${verifyHint} 验证，不要提交无人引用的孤立文件。${remainingNoteZh}${quarantineZh}${invariantNoteZh}${steering}`;
+    }
+    if (pseudoBlockerViolation !== undefined && !hasFailed && !hasUnverified) {
+      const targetPart = nextHint !== undefined ? `当前未完成项：${nextHint}。` : '';
+      return `${contradiction}停一下——当前仍有未完成项，不要询问“要不要继续”或按人类工时主动分批收尾。${targetPart}直接调用工具继续推进；完成全部剩余工作后再运行 ${verifyHint} 验证。${remainingNoteZh}${quarantineZh}${invariantNoteZh}${steering}`;
+    }
     if (hostRan) {
       if (errorLoc !== undefined || (goalCheck !== undefined && !goalCheck.ok && nextHint === undefined)) {
         const locPart = errorLoc !== undefined ? `，位置 ${errorLoc}` : '';
         const errDetail = errorLine !== undefined ? `：${errorLine}` : '';
-        return `${contradiction}宿主刚刚已执行 ${verifyHint}（exit ${goalCheck?.exitCode ?? '非0'}）${locPart}${errDetail}。不要重复运行验证或浏览目录，直接读取并修复上述报错位置。${remainingNoteZh}${quarantineZh}`;
+        return `${contradiction}宿主刚刚已执行 ${verifyHint}（exit ${goalCheck?.exitCode ?? '非0'}）${locPart}${errDetail}。不要重复运行验证或浏览目录，直接读取并修复上述报错位置。${remainingNoteZh}${quarantineZh}${invariantNoteZh}${steering}`;
       }
       if (nextHint !== undefined) {
         const firstTok = extractFirstItemToken(nextHint);
@@ -250,17 +373,17 @@ export function buildRewrittenThinking(
           firstTok !== undefined && !firstTok.includes('/') && !firstTok.includes('\\')
             ? `直接用 rg/grep 搜索 "${firstTok}" 定位并补齐`
             : `直接读取并处理 ${nextHint}`;
-        return `${contradiction}宿主刚刚已执行 ${verifyHint}，当前仍未清零${remainingNoteZh}${quarantineZh}已知未完成项：${nextHint}。不要在修改前重复运行 ${verifyHint} 或 ls/pwd/find，${locateZh}。`;
+        return `${contradiction}宿主刚刚已执行 ${verifyHint}，当前仍未清零${remainingNoteZh}${quarantineZh}已知未完成项：${nextHint}。不要在修改前重复运行 ${verifyHint} 或 ls/pwd/find，${locateZh}。${invariantNoteZh}${steering}`;
       }
-      return `${contradiction}宿主刚刚已执行 ${verifyHint}${remainingNoteZh}不要重复运行验证或浏览目录，直接处理失败/剩余项。`;
+      return `${contradiction}宿主刚刚已执行 ${verifyHint}${remainingNoteZh}不要重复运行验证或浏览目录，直接处理失败/剩余项。${invariantNoteZh}${steering}`;
     }
     if (hasFailed) {
       const locPart = errorLoc !== undefined ? `，位置 ${errorLoc}` : '';
       const errDetail = errorLine !== undefined ? `：${errorLine}` : '';
-      return `${contradiction}停一下——不要先跑 ls/pwd/find。最近验证以退出码 ${state.lastVerifyExit ?? '非0'} 失败${locPart}${errDetail}。直接读取并修复该报错位置，随后重新运行 ${verifyHint}；目标尚未达成，不要输出总结汇报。${remainingNoteZh}${quarantineZh}`;
+      return `${contradiction}停一下——不要先跑 ls/pwd/find。最近验证以退出码 ${state.lastVerifyExit ?? '非0'} 失败${locPart}${errDetail}。直接读取并修复该报错位置；完成全部剩余修改后，再运行 ${verifyHint} 验证；目标尚未达成，不要输出总结汇报。${remainingNoteZh}${quarantineZh}${invariantNoteZh}${steering}`;
     }
-    if (hasUnverified) {
-      return `${contradiction}停一下——我刚改完 ${edited}${state.unverifiedLines > 0 ? `（约 ${state.unverifiedLines} 行）` : ''} 还没验证。不要先跑 ls、pwd、find 或查 manifest，下一步直接调用工具运行 ${verifyHint} 验证这些改动；完成条件尚未满足，不要提前汇报收工。${remainingNoteZh}`;
+    if (hasUnverified && !hasRemaining) {
+      return `${contradiction}停一下——我刚改完 ${edited}${state.unverifiedLines > 0 ? `（约 ${state.unverifiedLines} 行）` : ''} 还没验证。不要先跑 ls、pwd、find 或查 manifest，下一步直接调用工具运行 ${verifyHint} 验证这些改动；完成条件尚未满足，不要提前汇报收工。${remainingNoteZh}${invariantNoteZh}${steering}`;
     }
     if (hasRemaining) {
       if (nextHint !== undefined) {
@@ -269,21 +392,34 @@ export function buildRewrittenThinking(
           firstTok !== undefined && !firstTok.includes('/') && !firstTok.includes('\\')
             ? `直接用 rg/grep 搜索 "${firstTok}" 定位文件`
             : `直接读取并处理 ${nextHint}`;
-        return `${contradiction}停一下——不要先跑 ls、pwd、find 或重新搜索 manifest，也不要输出总结汇报。${quarantineZh}当前目标尚未清零${remainingNoteZh}已知未完成项：${nextHint}。${locateZh}，完成并验证后再继续推进。`;
+        return `${contradiction}停一下——不要先跑 ls、pwd、find 或重新搜索 manifest，也不要输出总结汇报。${quarantineZh}当前目标尚未清零${remainingNoteZh}已知未完成项：${nextHint}。${locateZh}；完成全部剩余项后再运行 ${verifyHint} 验证。${invariantNoteZh}${steering}`;
       }
-      return `${contradiction}停一下——不要先跑无意义的 ls/pwd/find，也不要输出总结汇报。当前目标尚未达成${remainingNoteZh}直接调用工具继续处理下一个未完成项，完成后再运行 ${verifyHint} 验证。`;
+      return `${contradiction}停一下——不要先跑无意义的 ls/pwd/find，也不要输出总结汇报。当前目标尚未达成${remainingNoteZh}直接调用工具继续处理剩余项；全部完成后再运行 ${verifyHint} 验证。${invariantNoteZh}${steering}`;
     }
-    return `${contradiction}停一下——完成条件尚未满足，不要输出总结汇报。直接调用工具运行 ${verifyHint} 并继续推进。`;
+    return `${contradiction}停一下——完成条件尚未满足，不要输出总结汇报。直接调用工具继续推进；完成全部剩余工作后再运行 ${verifyHint} 验证。${invariantNoteZh}${steering}`;
   }
 
   const contradictionEn = hasHallucinated
     ? 'CONTRADICTION: the previous draft claimed verification passed, but objective tool state shows it did NOT. '
     : '';
+  if (oracleViolation !== undefined) {
+    return `${contradictionEn}Stop — my recent diff tripped the immutable oracle gate (${clipSteeringText(oracleViolation.message, 160)}). Do NOT weaken/remove existing test assertions, skip tests, or relax tsconfig/lint strictness; restore the test/config contract immediately, fix the real implementation instead; re-run ${verifyHint} once all fixes are in place.${remainingNoteEn}${quarantineEn}${invariantNoteEn}${steering}`;
+  }
+  if (cheatViolation !== undefined) {
+    return `${contradictionEn}Stop — diff anti-cheat blocked a stub or suppression (${clipSteeringText(cheatViolation.message, 160)}). Remove todo!/unimplemented!/NotImplementedError/@ts-ignore/skip bypasses, implement the real logic completely; re-run ${verifyHint} once all fixes are in place.${remainingNoteEn}${quarantineEn}${invariantNoteEn}${steering}`;
+  }
+  if (orphanViolation !== undefined) {
+    return `${contradictionEn}Stop — wiring gate detected an unwired orphan module (${clipSteeringText(orphanViolation.message, 160)}). Wire it into its real entrypoint/caller; verify with ${verifyHint} once the wiring is complete instead of leaving dead standalone files.${remainingNoteEn}${quarantineEn}${invariantNoteEn}${steering}`;
+  }
+  if (pseudoBlockerViolation !== undefined && !hasFailed && !hasUnverified) {
+    const targetPart = nextHint !== undefined ? ` Remaining item(s): ${nextHint}.` : '';
+    return `${contradictionEn}Stop — work is still unfinished; do NOT ask whether to continue or defer batches based on human effort estimates.${targetPart} Continue with the remaining work directly; once everything is complete, verify with ${verifyHint}.${remainingNoteEn}${quarantineEn}${invariantNoteEn}${steering}`;
+  }
   if (hostRan) {
     if (errorLoc !== undefined || (goalCheck !== undefined && !goalCheck.ok && nextHint === undefined)) {
       const locPart = errorLoc !== undefined ? ` at ${errorLoc}` : '';
       const errDetail = errorLine !== undefined ? ` (${errorLine})` : '';
-      return `${contradictionEn}Verification ${verifyHint} JUST ran above (exit ${goalCheck?.exitCode ?? 'non-zero'})${locPart}${errDetail}. Do NOT re-run ${verifyHint} before editing and do NOT run ls/pwd/find. Read/fix that exact failing item directly.${remainingNoteEn}${quarantineEn}`;
+      return `${contradictionEn}Verification ${verifyHint} JUST ran above (exit ${goalCheck?.exitCode ?? 'non-zero'})${locPart}${errDetail}. Do NOT re-run ${verifyHint} before editing and do NOT run ls/pwd/find. Read/fix that exact failing item directly.${remainingNoteEn}${quarantineEn}${invariantNoteEn}${steering}`;
     }
     if (nextHint !== undefined) {
       const firstTok = extractFirstItemToken(nextHint);
@@ -291,18 +427,18 @@ export function buildRewrittenThinking(
         firstTok !== undefined && !firstTok.includes('/') && !firstTok.includes('\\')
           ? `Use rg/grep or Read directly for "${firstTok}" (do not guess paths or run ls/pwd/find)`
           : `Open and fix/port ${nextHint} directly`;
-      return `${contradictionEn}Verification ${verifyHint} JUST ran above${remainingNoteEn}${quarantineEn} Known failing/remaining item(s): ${nextHint}. Do NOT re-run ${verifyHint} before making edits. ${locateEn}.`;
+      return `${contradictionEn}Verification ${verifyHint} JUST ran above${remainingNoteEn}${quarantineEn} Known failing/remaining item(s): ${nextHint}. Do NOT re-run ${verifyHint} before making edits. ${locateEn}.${invariantNoteEn}${steering}`;
     }
-    return `${contradictionEn}Verification ${verifyHint} JUST ran above${remainingNoteEn} Do NOT re-run it before editing or run ls/pwd/find; read/fix the reported failure(s) directly.`;
+    return `${contradictionEn}Verification ${verifyHint} JUST ran above${remainingNoteEn} Do NOT re-run it before editing or run ls/pwd/find; read/fix the reported failure(s) directly.${invariantNoteEn}${steering}`;
   }
   if (hasFailed) {
     const locPart = errorLoc !== undefined ? ` at ${errorLoc}` : '';
     const errDetail = errorLine !== undefined ? ` (${errorLine})` : '';
-    return `${contradictionEn}Do NOT run ls, pwd, or find first — verification already failed with exit ${state.lastVerifyExit ?? 'non-zero'}${locPart}${errDetail}. Read/fix that exact location directly and re-run ${verifyHint}. The completion condition is NOT met; do not summarize or stop.${remainingNoteEn}${quarantineEn}`;
+    return `${contradictionEn}Do NOT run ls, pwd, or find first — verification already failed with exit ${state.lastVerifyExit ?? 'non-zero'}${locPart}${errDetail}. Read/fix that exact location directly; once all remaining changes are in place, re-run ${verifyHint}. The completion condition is NOT met; do not summarize or stop.${remainingNoteEn}${quarantineEn}${invariantNoteEn}${steering}`;
   }
-  if (hasUnverified) {
+  if (hasUnverified && !hasRemaining) {
     const lineNote = state.unverifiedLines > 0 ? ` (~${state.unverifiedLines} lines)` : '';
-    return `${contradictionEn}Do NOT run ls, pwd, find, or search for manifest first. I have not verified ${edited}${lineNote} yet. The immediate unblocked step is strictly running ${verifyHint} via tool call to verify those edits. The completion condition is NOT met; do not summarize or stop.${remainingNoteEn}`;
+    return `${contradictionEn}Do NOT run ls, pwd, find, or search for manifest first. I have not verified ${edited}${lineNote} yet. The immediate unblocked step is strictly running ${verifyHint} via tool call to verify those edits. The completion condition is NOT met; do not summarize or stop.${remainingNoteEn}${invariantNoteEn}${steering}`;
   }
   if (hasRemaining) {
     if (nextHint !== undefined) {
@@ -311,11 +447,11 @@ export function buildRewrittenThinking(
         firstTok !== undefined && !firstTok.includes('/') && !firstTok.includes('\\')
           ? `Use rg/grep for "${firstTok}" to locate its source/target path directly (do not guess paths or run ls/pwd/find)`
           : `Open and port ${nextHint} directly`;
-      return `${contradictionEn}Do NOT run ls, pwd, find, or search for manifest first, and do not summarize or stop.${quarantineEn} The completion condition is NOT met${remainingNoteEn} Known remaining item(s): ${nextHint}. ${locateEn}, then re-run ${verifyHint}.`;
+      return `${contradictionEn}Do NOT run ls, pwd, find, or search for manifest first, and do not summarize or stop.${quarantineEn} The completion condition is NOT met${remainingNoteEn} Known remaining item(s): ${nextHint}. ${locateEn}. Complete all remaining items first, then re-run ${verifyHint} to verify.${invariantNoteEn}${steering}`;
     }
-    return `${contradictionEn}Do NOT run needless ls, pwd, or find, and do not summarize or stop. The completion condition is NOT met${remainingNoteEn} Immediately call tools to complete the next remaining item, then re-run ${verifyHint}.`;
+    return `${contradictionEn}Do NOT run needless ls, pwd, or find, and do not summarize or stop. The completion condition is NOT met${remainingNoteEn} Continue with all remaining items directly; once everything is complete, re-run ${verifyHint} to verify.${invariantNoteEn}${steering}`;
   }
-  return `${contradictionEn}The completion condition is NOT met. Do not summarize or stop; run ${verifyHint} directly via tool call.`;
+  return `${contradictionEn}The completion condition is NOT met. Do not summarize or stop; continue with the remaining work, then run ${verifyHint} via tool call once it is complete.${invariantNoteEn}${steering}`;
 }
 
 export function buildUserNudge(
@@ -327,6 +463,11 @@ export function buildUserNudge(
   activeItemLabel?: string,
 ): string {
   const hasHallucinated = violations.some((v) => v.code === 'hallucinated_pass');
+  const oracleViolation = violations.find((v) => v.code === 'oracle_tampering');
+  const cheatViolation = violations.find(
+    (v) => v.code === 'stub_or_skeleton_added' || v.code === 'test_cheating_in_diff',
+  );
+  const pseudoBlockerViolation = violations.find((v) => v.code === 'pseudo_blocker_rejected');
   const hasFailed = violations.some((v) => v.code === 'verification_failed');
   const hasUnverified = violations.some((v) => v.code === 'unverified_edits');
   const hasRemaining = violations.some((v) => v.code === 'goal_remaining');
@@ -347,12 +488,21 @@ export function buildUserNudge(
     : '[Completion check] ';
 
   if (lang === 'zh') {
+    if (oracleViolation !== undefined) {
+      return `${prefixZh}不可变裁判门禁拦截：${clipSteeringText(oracleViolation.message, 160)}。恢复被修改的测试/配置契约，改为修复业务代码；全部修复完成后再重跑 ${verifyHint}。`;
+    }
+    if (cheatViolation !== undefined) {
+      return `${prefixZh}反作弊探针拦截：${clipSteeringText(cheatViolation.message, 160)}。移除占位/跳过/类型压制代码，补齐真实实现；全部修复完成后再重跑 ${verifyHint}。`;
+    }
+    if (pseudoBlockerViolation !== undefined && !hasFailed && !hasUnverified) {
+      return `${prefixZh}仍有未完成项，禁止询问是否继续或主动分批收尾。直接调用工具完成剩余工作；全部完成后再运行 ${verifyHint} 验证。`;
+    }
     if (hasFailed) {
       const locPart = errorLoc !== undefined ? ` @ ${errorLoc}` : '';
       const errDetail = errorLine !== undefined ? `：${errorLine}` : '';
-      return `${prefixZh}验证失败（exit ${state?.lastVerifyExit ?? '非0'}${locPart}${errDetail}）。直接修复该位置并重跑 ${verifyHint}（跳过目录浏览）。`;
+      return `${prefixZh}验证失败（exit ${state?.lastVerifyExit ?? '非0'}${locPart}${errDetail}）。直接修复该位置；完成全部剩余修改后再重跑 ${verifyHint}（跳过目录浏览）。`;
     }
-    if (hasUnverified && state !== undefined) {
+    if (hasUnverified && !hasRemaining && state !== undefined) {
       return `${prefixZh}未验证改动：${formatEditedShort(state.editedFiles)}。直接运行 ${verifyHint}（跳过目录浏览）。`;
     }
     if (hasRemaining && nextHint !== undefined) {
@@ -360,18 +510,27 @@ export function buildUserNudge(
       const actionZh =
         firstTok !== undefined && !firstTok.includes('/') && !firstTok.includes('\\')
           ? `直接用 rg/grep 搜索 "${firstTok}"`
-          : `直接处理第一项`;
+          : `直接处理剩余项`;
       return `${prefixZh}已知剩余项：${nextHint}。${actionZh}（跳过 ls/pwd/find 与 manifest 搜索）。`;
     }
     return `${prefixZh}${violations.map((v) => v.message).join('；')}。直接调用工具继续，不要汇报收工。`;
   }
 
+  if (oracleViolation !== undefined) {
+    return `${prefixEn}Immutable oracle gate rejected diff: ${clipSteeringText(oracleViolation.message, 160)}. Restore test/config invariants, fix the production code instead; re-run ${verifyHint} once all fixes are in place.`;
+  }
+  if (cheatViolation !== undefined) {
+    return `${prefixEn}Diff anti-cheat rejected change: ${clipSteeringText(cheatViolation.message, 160)}. Remove stubs/skips/suppressions, implement real logic; re-run ${verifyHint} once all fixes are in place.`;
+  }
+  if (pseudoBlockerViolation !== undefined && !hasFailed && !hasUnverified) {
+    return `${prefixEn}Unfinished work remains; do not ask to continue or defer batches. Call tools directly to finish the remaining work, then verify with ${verifyHint}.`;
+  }
   if (hasFailed) {
     const locPart = errorLoc !== undefined ? ` @ ${errorLoc}` : '';
     const errDetail = errorLine !== undefined ? `: ${errorLine}` : '';
-    return `${prefixEn}Verification failed (exit ${state?.lastVerifyExit ?? 'non-zero'}${locPart}${errDetail}). Fix that location and re-run ${verifyHint} directly.`;
+    return `${prefixEn}Verification failed (exit ${state?.lastVerifyExit ?? 'non-zero'}${locPart}${errDetail}). Fix that location; once all remaining changes are in place, re-run ${verifyHint} directly.`;
   }
-  if (hasUnverified && state !== undefined) {
+  if (hasUnverified && !hasRemaining && state !== undefined) {
     return `${prefixEn}Unverified edits: ${formatEditedShort(state.editedFiles)}. Run ${verifyHint} directly first (skip directory listing).`;
   }
   if (hasRemaining && nextHint !== undefined) {
@@ -379,7 +538,7 @@ export function buildUserNudge(
     const actionEn =
       firstTok !== undefined && !firstTok.includes('/') && !firstTok.includes('\\')
         ? `Search directly with rg/grep for "${firstTok}" (do not guess paths or run ls/pwd/find)`
-        : `Proceed directly with the first item (skip ls/pwd/find and manifest search)`;
+        : `Proceed directly with the remaining work (skip ls/pwd/find and manifest search)`;
     return `${prefixEn}Known remaining item(s): ${nextHint}. ${actionEn}.`;
   }
   return `${prefixEn}${violations.map((v) => v.message).join('; ')}. Call tools directly to continue.`;
@@ -399,10 +558,16 @@ export interface BuildPlanInput {
   readonly quarantinedItemId?: string;
   readonly progressSig: string;
   readonly consecutiveNoProgress: number;
+  readonly verifyCmd?: string;
+  readonly verifySource?: VerifySource;
+  readonly verifyDelta?: VerifyDelta;
+  readonly eliminatedHypotheses?: readonly string[];
+  readonly priorRecipeHint?: string;
 }
 
 export function buildRewritePlan(input: BuildPlanInput): RewritePlan {
   const { policy, state, violations, goalCheck } = input;
+  const verifyCmd = input.verifyCmd ?? policy.checks.goalCheckCmd;
   const usePrefillOnly = policy.mode === 'prefill_thinking' && policy.supportsPrefill;
   const useThinkingRewrite =
     usePrefillOnly ||
@@ -427,25 +592,34 @@ export function buildRewritePlan(input: BuildPlanInput): RewritePlan {
           violations,
           goalCheck,
           policy.rewriteLanguage,
-          policy.checks.goalCheckCmd,
+          verifyCmd,
           {
             activeItemLabel: input.activeItemLabel,
             quarantinedItemId: input.quarantinedItemId,
             hostVerifyAlreadyRan,
             hostVerifyOutput: hostVerify?.outputText,
+            findings: input.findings,
+            verifyDelta: input.verifyDelta,
+            eliminatedHypotheses: input.eliminatedHypotheses,
+            priorRecipeHint: input.priorRecipeHint,
+            consecutiveNoProgress: input.consecutiveNoProgress,
           },
         )
       : undefined,
     userNudge: includeUserNudge
       ? hostVerifyAlreadyRan
-        ? policy.rewriteLanguage === 'zh'
-          ? `[宿主已执行 ${hostVerify.command}] 请勿重复运行验证；直接修复/补齐上述输出中的失败项或剩余项。`
-          : `[Host ran ${hostVerify.command}] Do NOT re-run verification before editing; directly fix/port the failing or remaining item(s) shown above.`
+        ? hostVerify.timedOut
+          ? policy.rewriteLanguage === 'zh'
+            ? `[宿主执行 ${hostVerify.command} 超时] 不要盲目改代码；先确认命令为何挂起或缩小验证范围，再继续。`
+            : `[Host command ${hostVerify.command} timed out] Do not blindly edit code to fix a timeout; diagnose why it hung or run a narrower check.`
+          : policy.rewriteLanguage === 'zh'
+            ? `[宿主已执行 ${hostVerify.command}] 请勿重复运行验证；直接修复/补齐上述输出中的失败项或剩余项。`
+            : `[Host ran ${hostVerify.command}] Do NOT re-run verification before editing; directly fix/port the failing or remaining item(s) shown above.`
         : buildUserNudge(
             violations,
             policy.rewriteLanguage,
             state,
-            policy.checks.goalCheckCmd,
+            verifyCmd,
             goalCheck,
             input.activeItemLabel,
           )
@@ -463,7 +637,51 @@ export function buildRewritePlan(input: BuildPlanInput): RewritePlan {
     consecutiveNoProgress: input.consecutiveNoProgress,
     remainingBefore: goalCheck?.redCount,
     cacheReadBefore: state.lastAssistantUsage?.inputCacheRead,
+    verifySource: input.verifySource,
+    verifyCmd: verifyCmd.length > 0 ? verifyCmd : undefined,
     createdAt: new Date().toISOString(),
+  };
+}
+
+export function clampRewritePlanToPolicy(
+  plan: RewritePlan,
+  policy: EffectiveGuardPolicy,
+): RewritePlan {
+  const allowPrefill = policy.mode === 'prefill_thinking' && policy.supportsPrefill;
+  const usePrefillOnly = plan.usePrefillOnly && allowPrefill;
+  const allowThinking =
+    usePrefillOnly ||
+    (policy.thinkingMutable &&
+      (policy.mode === 'thinking_only' || policy.mode === 'thinking_and_msg'));
+  const useThinkingRewrite = plan.useThinkingRewrite && allowThinking;
+
+  if (usePrefillOnly === plan.usePrefillOnly && useThinkingRewrite === plan.useThinkingRewrite) {
+    return plan;
+  }
+
+  const fallbackNudge =
+    plan.userNudge ??
+    (plan.hostVerify !== undefined
+      ? policy.rewriteLanguage === 'zh'
+        ? `[宿主已执行 ${plan.hostVerify.command}] 请勿重复运行验证；直接修复/补齐上述输出中的失败项或剩余项。`
+        : `[Host ran ${plan.hostVerify.command}] Do NOT re-run verification before editing; directly fix/port the failing or remaining item(s) shown above.`
+      : buildUserNudge(
+          plan.violations,
+          policy.rewriteLanguage,
+          undefined,
+          plan.verifyCmd,
+          undefined,
+          plan.activeItemLabel,
+        ));
+
+  return {
+    ...plan,
+    mode: policy.mode,
+    usePrefillOnly,
+    useThinkingRewrite,
+    rewrittenThinking: useThinkingRewrite ? plan.rewrittenThinking : undefined,
+    userNudge: usePrefillOnly ? undefined : fallbackNudge,
+    stripPrematureText: usePrefillOnly || policy.stripPrematureText,
   };
 }
 
@@ -473,10 +691,13 @@ function rewriteAssistantContent(
   fallbackReasoningKey: string | undefined,
 ): ContentPart[] {
   if (plan.usePrefillOnly && plan.rewrittenThinking !== undefined) {
-                                                                                                          
+    const prefillText =
+      plan.hostVerify === undefined && plan.ledgerInlineTag !== undefined && !plan.rewrittenThinking.includes(plan.ledgerInlineTag)
+        ? `${plan.rewrittenThinking}\n${plan.ledgerInlineTag}`
+        : plan.rewrittenThinking;
     const prefill: ThinkPart = {
       type: 'think',
-      think: plan.rewrittenThinking,
+      think: prefillText,
       ...(fallbackReasoningKey === undefined ? {} : { reasoningKey: fallbackReasoningKey }),
     };
     return [prefill];
@@ -495,17 +716,12 @@ function rewriteAssistantContent(
   let replacedText = false;
   for (let i = 0; i < message.content.length; i += 1) {
     const part = message.content[i]!;
-    if (
-      plan.useThinkingRewrite &&
-      plan.rewrittenThinking !== undefined &&
-      part.type === 'think' &&
-      i === lastThinkIndex
-    ) {
+    if (plan.useThinkingRewrite && plan.rewrittenThinking !== undefined && part.type === 'think') {
+      if (i !== lastThinkIndex) continue;
       const updated: ThinkPart = {
         ...part,
         think: plan.rewrittenThinking,
       };
-                                                                                                                 
       delete updated.encrypted;
       delete updated.redacted;
       delete updated.hidden;
@@ -538,14 +754,24 @@ function rewriteAssistantContent(
   return nextParts;
 }
 
+function resolveTargetAssistantIndex(messages: readonly Message[], plannedIndex: number): number {
+  if (plannedIndex >= 0 && plannedIndex < messages.length && messages[plannedIndex]?.role === 'assistant') {
+    return plannedIndex;
+  }
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    if (messages[i]?.role === 'assistant') return i;
+  }
+  return -1;
+}
+
 export function applyRewritePlan(
   messages: readonly Message[],
   plan: RewritePlan,
   fallbackReasoningKey?: string,
 ): readonly Message[] {
   const out = messages.slice();
-  const idx = plan.targetAssistantIndex;
-  const target = idx >= 0 && idx < out.length ? out[idx] : undefined;
+  const idx = resolveTargetAssistantIndex(out, plan.targetAssistantIndex);
+  const target = idx >= 0 ? out[idx] : undefined;
 
   if (target !== undefined && target.role === 'assistant') {
     if (plan.hostVerify !== undefined) {
@@ -643,12 +869,20 @@ export function applyRewritePlan(
                                                                                                  
                                                                 
    
+export function trailingToolStart(messages: readonly Message[]): number {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    if (messages[index]!.role !== 'tool') return index + 1;
+  }
+  return 0;
+}
+
 export function injectInlineLedgerIntoLastTool(
   messages: readonly Message[],
   inlineTag: string,
   extraNote?: string,
+  minIndex = 0,
 ): readonly Message[] | undefined {
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
+  for (let i = messages.length - 1; i >= minIndex; i -= 1) {
     const msg = messages[i]!;
     if (msg.role !== 'tool') continue;
     const existingText = msg.content

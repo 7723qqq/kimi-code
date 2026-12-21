@@ -6,13 +6,14 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
+import type {
+  TowerStore} from '#/features/tower/protocol/index';
 import {
   ensureWorktreeDependencies,
   GitError,
   MISSIONS_DIR,
   TOWER_NAME,
   TowerProtocolError,
-  TowerStore,
   WORKTREES_DIR,
   isReservedTowerAgentName,
   missionFileName,
@@ -39,17 +40,18 @@ import { subagentLabels } from '#/session/agentLifecycle/subagentMetadata';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import {
   resolveSubagentBinding,
-  resolveSubagentThinking,
   resolveSubagentTimeoutMs,
   wrapSubagentModelError,
 } from '#/session/subagent/configSection';
 import { emitAgentRunSpawned, mirrorAgentRun } from '#/session/subagent/mirrorAgentRun';
+import { trackSubagentSpawnFailed } from '#/session/subagent/secondaryModelTelemetry';
 import { ISessionSubagentService } from '#/session/subagent/subagent';
 
 import type { SubagentHandle } from '#/agent/tools/agent/subagent-task';
 
 import { newTowerStore, runningTowerAgentIds, TOWER_MAIN_AGENT_ONLY, TOWER_MODE_USER_ENABLED_ONLY } from './support';
 import { TowerSpawnInputSchema, type TowerSpawnInput } from '../schemas';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 import { IModelCatalog } from '#/llm-adapter/model/catalog';
 
 type SubagentBinding = ReturnType<typeof resolveSubagentBinding>;
@@ -90,13 +92,14 @@ async function reviewExcerpt(store: TowerStore, file: string): Promise<string> {
 
 function resolveSpawnBinding(
   config: IConfigService,
+  providerCatalog: IProviderCatalogService,
   args: TowerSpawnInput,
   own: { modelAlias: string; thinkingLevel: string },
 ): SubagentBinding {
   if (args.kind === 'reviewer' && args.model === undefined) {
     return { model: own.modelAlias, thinking: own.thinkingLevel, modelSource: 'inherited' };
   }
-  return resolveSubagentBinding(config, own, args.model);
+  return resolveSubagentBinding(config, providerCatalog, own, args.model);
 }
 
 async function findCompletionReport(
@@ -126,6 +129,7 @@ export class TowerSpawnOp implements ExecutableTool<TowerSpawnInput> {
     @IAgentLoopService private readonly profile: IAgentLoopService,
     @IConfigService private readonly config: IConfigService,
     @IModelCatalog private readonly modelCatalog: IModelCatalog,
+    @IProviderCatalogService private readonly providerCatalog: IProviderCatalogService,
     @IAgentToolExecutorService private readonly tasks: IAgentToolExecutorService,
   ) {
     this.callerAgentId = scopeContext.agentId;
@@ -260,11 +264,25 @@ export class TowerSpawnOp implements ExecutableTool<TowerSpawnInput> {
         binding =
           own.modelAlias === undefined
             ? undefined
-            : resolveSpawnBinding(this.config, args, {
+            : resolveSpawnBinding(this.config, this.providerCatalog, args, {
                 modelAlias: own.modelAlias,
                 thinkingLevel: own.thinkingLevel,
               });
       } catch (error) {
+        const requester = this.agentLifecycle.handleOf(this.callerAgentId);
+        if (requester !== undefined) {
+          trackSubagentSpawnFailed(
+            requester,
+            this.config,
+            this.providerCatalog,
+            {
+              profileName: TOWER_WORKER_PROFILE,
+              callerModel: own.modelAlias,
+              requestedModel: args.model,
+            },
+            error,
+          );
+        }
         return {
           output: error instanceof Error ? error.message : String(error),
           isError: true,
@@ -382,7 +400,7 @@ export class TowerSpawnOp implements ExecutableTool<TowerSpawnInput> {
             );
           } catch (error) {
             controller.abort(error);
-            await this.agentLifecycle.remove(createdContext).catch(() => undefined);
+            await this.agentLifecycle.remove(createdContext).catch(() => {});
             await store
               .markAgentDied(
                 createdAgentId,
@@ -391,8 +409,8 @@ export class TowerSpawnOp implements ExecutableTool<TowerSpawnInput> {
                 this.sessionContext.sessionId,
               )
               .then(
-                () => undefined,
-                () => undefined,
+                () => {},
+                () => {},
               );
             throw error;
           }
@@ -419,8 +437,8 @@ export class TowerSpawnOp implements ExecutableTool<TowerSpawnInput> {
               await store
                 .markAgentDied(createdAgentId, 'failed', message, this.sessionContext.sessionId)
                 .then(
-                  () => undefined,
-                  () => undefined,
+                  () => {},
+                  () => {},
                 );
               return { output: `tower spawn failed: ${message}`, isError: true };
             } finally {
@@ -494,8 +512,8 @@ export class TowerSpawnOp implements ExecutableTool<TowerSpawnInput> {
               await store
                 .markAgentDied(handle.agentId, status, stopReason, this.sessionContext.sessionId)
                 .then(
-                  () => undefined,
-                  () => undefined,
+                  () => {},
+                  () => {},
                 );
               return { output: stopReason, isError: true };
             },
@@ -566,12 +584,12 @@ export class TowerSpawnOp implements ExecutableTool<TowerSpawnInput> {
 
   private async createWorker(binding: SubagentBinding | undefined): Promise<AgentContext> {
     try {
-      const model = binding === undefined ? undefined : this.modelCatalog.get(binding.model);
+      if (binding !== undefined) this.modelCatalog.get(binding.model);
       const createdContext = await this.agentLifecycle.create({
         binding: {
           profile: TOWER_WORKER_PROFILE,
           model: binding?.model,
-          thinking: resolveSubagentThinking(this.config, model, binding?.thinking),
+          thinking: binding?.thinking,
         },
         labels: subagentLabels(this.callerAgentId),
       });
@@ -581,6 +599,22 @@ export class TowerSpawnOp implements ExecutableTool<TowerSpawnInput> {
         .setMode('auto');
       return createdContext;
     } catch (error) {
+      if (binding !== undefined) {
+        const requester = this.agentLifecycle.handleOf(this.callerAgentId);
+        if (requester !== undefined) {
+          trackSubagentSpawnFailed(
+            requester,
+            this.config,
+            this.providerCatalog,
+            {
+              profileName: TOWER_WORKER_PROFILE,
+              callerModel: this.profile.data().modelAlias,
+              boundModel: binding.model,
+            },
+            error,
+          );
+        }
+      }
       throw binding === undefined
         ? error
         : wrapSubagentModelError(error, binding.model, this.profile.data().modelAlias);
@@ -625,7 +659,7 @@ export class TowerSpawnOp implements ExecutableTool<TowerSpawnInput> {
       },
     });
     const completion = mirrored.then((r) => ({ result: r.summary, usage: r.usage }));
-    void completion.catch(() => undefined);
+    void completion.catch(() => {});
     return {
       agentId,
       profileName: TOWER_WORKER_PROFILE,

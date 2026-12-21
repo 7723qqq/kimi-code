@@ -1,4 +1,16 @@
-import type { HardRule } from '../types';
+import type { CodeAction, HardRule } from '../types';
+
+const VALID_CODE_ACTIONS: ReadonlySet<string> = new Set<CodeAction>([
+  'block_write',
+  'block_recall',
+  'pin',
+  'supersede',
+  'block_embed',
+]);
+
+function isCodeAction(value: unknown): value is CodeAction {
+  return typeof value === 'string' && VALID_CODE_ACTIONS.has(value);
+}
 
 export function toHardRule(value: unknown): HardRule | undefined {
   if (typeof value !== 'object' || value === null) return undefined;
@@ -7,14 +19,14 @@ export function toHardRule(value: unknown): HardRule | undefined {
   const pattern = record['pattern'];
   const action = record['action'];
   if (typeof id !== 'string' || typeof pattern !== 'string') return undefined;
-  if (typeof action !== 'string') return undefined;
+  if (!isCodeAction(action)) return undefined;
   const scope = record['scope'];
   const reason = record['reason'];
   return {
     id,
     pattern,
     regex: record['regex'] === true,
-    action: action as HardRule['action'],
+    action,
     scope: scope === 'recall' || scope === 'atom' ? scope : 'note',
     reason: typeof reason === 'string' ? reason : id,
   };

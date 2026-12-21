@@ -7,6 +7,7 @@ import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { LifecycleScope } from '#/app/scopes';
 import type { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import type { ISessionContext } from '#/session/sessionContext/sessionContext';
+import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 import type { ISessionSubagentService } from '#/session/subagent/subagent';
 
 import {
@@ -103,10 +104,12 @@ export class WorkflowService extends Disposable implements IWorkflowService {
     input: WorkflowStartInput,
     entry: WorkflowRunEntry,
   ): Promise<void> {
+    const callerHandle = input.lifecycle.handleOf?.(input.callerAgentId);
     const deps: WorkflowRuntimeDeps = {
       lifecycle: input.lifecycle,
       subagents: input.subagents,
       sessionContext: input.sessionContext,
+      sessionMetadata: callerHandle?.accessor.get(ISessionMetadata),
       log: this.log,
       callerAgentId: input.callerAgentId,
       workspaceRoot: input.sessionContext.cwd,

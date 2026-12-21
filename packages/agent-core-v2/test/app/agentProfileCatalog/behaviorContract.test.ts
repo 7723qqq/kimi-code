@@ -28,6 +28,14 @@ it('requires carrying the whole request to completion instead of a first slice',
   expect(clause.full).toContain('Never shrink scope');
 });
 
+it('forbids artificial rounds or batches that defer the rest of the task', () => {
+  const clause = behaviorContractClause('act_and_verify');
+  expect(clause.full).toContain('Do not split an authorized task into artificial rounds or batches');
+  expect(clause.full).toContain('round- or batch-numbered progress logs');
+  expect(clause.full).toContain('batch independent reads, edits, and checks into the same turn');
+  expect(clause.full).toContain('never treat a round or batch boundary as a stopping point');
+});
+
 it('does not replace execution with feasibility debate or self-selected scope reduction', () => {
   const clause = behaviorContractClause('act_and_verify');
   expect(clause.full).toContain('Do not turn an execution request into a feasibility debate');

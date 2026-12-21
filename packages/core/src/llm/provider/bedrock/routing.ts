@@ -1,7 +1,7 @@
-import { type ModelCapability } from '#/llm/capability';
-import { getAnthropicModelCapability } from '#/llm/requester/bases/anthropic/capability';
-import { getOpenAILegacyModelCapability } from '#/llm/requester/bases/openai/capability';
-import { getOpenAIResponsesModelCapability } from '#/llm/requester/bases/openai-responses/capability';
+import { type ModelCapability } from '@moonshot-ai/core/llm/capability';
+import { getAnthropicModelCapability } from '@moonshot-ai/core/llm/requester/bases/anthropic/capability';
+import { getOpenAILegacyModelCapability } from '@moonshot-ai/core/llm/requester/bases/openai/capability';
+import { getOpenAIResponsesModelCapability } from '@moonshot-ai/core/llm/requester/bases/openai-responses/capability';
 
 export type BedrockWireProtocol = 'anthropic' | 'openai' | 'openai_responses';
 

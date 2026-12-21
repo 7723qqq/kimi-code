@@ -86,6 +86,53 @@ test('reads a reply from the side lane', async ({ model }) => {
 
 空用户消息如果插在两个工具结果之间，错误还会指出哪个工具调用仍在等待结果。[空消息与工具结果顺序回归](../test/protocols.test.ts#L57)
 
+## 检查 prompt 缓存前缀
+
+服务端只能复用请求开头那段与之前请求完全相同的内容。假模型按服务端缓存的顺序把每个请求切成段（模型、思考参数与结构化输出的 schema，system，tools，messages），记在 `model.promptCache()` 里：每个请求复用了多少估算 token、复用自哪个请求、主通道和压缩请求比上一个主请求在哪一段变了。这项检查默认开启，没有声明过的断点会让 `verify()` 失败，`checkPromptCache: false` 可以关掉。创建模型时传 `reportCachedTokens: true`，没写 usage 的步骤会把复用的 token 作为缓存读数报给客户端。
+
+```ts
+import { say } from '@moonshot-ai/testkit/model';
+import { modelFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
+import OpenAI from 'openai';
+import { expect, test as base } from 'vitest';
+
+const test = base.extend<ModelFixtures>(modelFixtures({ reportCachedTokens: true }));
+
+test('reuses the first request as the cached prefix of the second', async ({ model }) => {
+  model.script(say('first'), say('second'));
+  const client = new OpenAI({ apiKey: 'test-key', baseURL: 'http://example.test/v1', fetch: model.fetch, maxRetries: 0 });
+  const tools = [{ type: 'function' as const, function: { name: 'Read', parameters: { type: 'object' } } }];
+  const history = [{ role: 'user' as const, content: 'Read notes.txt.' }];
+
+  await client.chat.completions.create({ model: 'testkit-model', messages: history, tools, prompt_cache_key: 'session-1' });
+  const second = await client.chat.completions.create({
+    model: 'testkit-model',
+    messages: [...history, { role: 'assistant', content: 'first' }, { role: 'user', content: 'And then?' }],
+    tools,
+    prompt_cache_key: 'session-1',
+  });
+
+  expect(model.promptCache()[1]).toMatchObject({ baseline: 0, reusedFrom: 0 });
+  expect(second.usage?.prompt_tokens_details?.cached_tokens).toBe(model.promptCache()[1]?.reusedTokens);
+});
+```
+
+第二个请求改了 tools、system 或者更早的消息时，夹具收尾的 `verify()` 会报出第一处不同，例如 `tools[1] Bash is missing`，并给出复用了多少 token。产品有意改写前缀时（撤销、清空上下文、媒体恢复），在触发它的请求之前用 `model.expectCacheBreak('撤销改写了上一轮回答', { at: 'history' })` 写明原因：声明只解释它之后到达的请求，声明了却没有后续请求断开同样会失败。撤销这类只该丢掉最后一段历史的操作，再加上 `keepsBefore: '被撤回的提示词'`，断点早于这条消息就会失败。创建模型时传 `requirePromptCacheKey: true`，不带缓存键的主请求也会失败（Google 协议没有键，除外）。换模型不用声明，每个模型各有一份缓存；被服务端拒绝的请求也不参与比较；子 agent 的压缩请求只压缩它自己的历史，不和主 agent 比较。子 agent 开新回合的请求（`/btw` 这类分叉、恢复后的子 agent 的下一回合）和产出它历史里最后一段回复的请求比较：分叉要完整延续给出它开头那段回答的主请求，恢复的子 agent 要延续它自己最后作答的那一步；那段回复出自另一个模型时不比较，找不到发过这段历史的请求时（例如产品重建了历史），和共享历史最长的请求比较；连第一条历史都没有请求共享时，和模型参数、system、tools 都相同的最近一个请求比较，所以重建改了第一条消息（例如子 agent 的任务）也会报出来。压缩请求在上一个主请求历史之后续接最新一条 Assistant 回复（含其已闭合的工具结果）和摘要指令，只要模型参数、system、tools 和之前的所有 parts 都逐字节不变就算延续前缀；因超长收缩而丢弃开头消息的重试需要显式声明 `history` 断点。压缩请求生效后的第一个主请求可以换一段新历史，但模型参数、system 和 tools 仍不能变，这条只在 `kimi` provider 类型下自动识别。完整规则见 [README](../README.md#prompt-cache)。[规则用例](../test/prompt-cache.test.ts) · [经过真实引擎](../../../tests/scenarios/providers.test.ts)
+
+`historyFeatures(messages)` 把一个请求历史里的每一项归成种类，例如 `user: text`、`reminder: Today's date is`、`assistant: thinking`、`assistant: call Bash`、`assistant: parallel calls`、`tool result: Bash in several text parts`。新 E2E 用它统计哪些种类在重启、重载或切换会话之后被账本比较过。[用例](../test/model.test.ts)
+
+`requestCost(request)` 量一个请求有多大：整个请求体的字节数，以及按协议拆出的系统提示词、工具定义、消息三段各自的字节数和条数（OpenAI 的 system、developer 消息和 Responses 的 `instructions` 算系统提示词，Google 的工具按 `functionDeclarations` 一个个算）。KAP 场景用它和入库的基线比较，挡住发给模型的内容悄悄变大。[用例](../test/model.test.ts)（注：`tests/scenarios/request-cost.test.ts` 与 `requestCost` 当前仓库未包含，待核对或补回。）
+
+## 检查客户端是否依赖整齐的分块
+
+默认每个步骤按完整的 SSE 事件写出。真实 provider 和网络会把字节流切在任意位置，包括多字节字符和 JSON 的中间。创建模型时传 `chunking: { seed, maxBytes }`（例如 `createFakeModel({ chunking: { seed: 7, maxBytes: 3 } })`，KAP 场景用 `scenarioFixtures({ modelOptions: { chunking } })`），回复和 JSON 响应体会被切成 1 到 `maxBytes` 字节的小块逐块写出。挂起点仍落在原来的位置，流内错误仍整块写出。同一个种子每次切法相同，失败可以复现。
+
+Google SDK 只把「单独一次读到的错误 JSON」识别为流中错误。进程内 `model.fetch` 每次写入都是单独一块，所以结果确定；经回环 HTTP 时，网络可能把错误和前面的数据合到一次读取里，SDK 就认不出这个错误。需要稳定断言 Google 流中错误时，走进程内 `fetch`（引擎进程内测试就是这样接入的），或者改用流开始前的 `httpError`。[官方 SDK 对照](../test/protocols.test.ts) · [经过真实引擎](../../../tests/scenarios/providers.test.ts)
+
+## 在引擎进程内接入假模型
+
+agent-core-v2 的集成测试不起服务端，用 harness 的 `testkitAgentFixtures()` 取得 `{ agent, model }`。它把 `model.fetch` 注入引擎真实的 provider 请求链：步骤、命名挂起点、通道、请求记录和 `verify()` 都与其他层相同，请求会经过真实的协议编码和解析。harness 默认的 provider 是 `kimi`，所以子 agent 和压缩请求会自动进入各自的通道。没有拿到模型的 agent 一旦发出请求，请求会直接失败，用例结束时也会报错并提示改用 testkit 模型。[引擎用例](../../agent-core-v2/test/integration/conversation/testkit-model.test.ts) · [harness 夹具](../../agent-core-v2/test/harness/testkit.ts)
+
 ## 在桌面端接入假模型
 
 在 Playwright 测试进程中用 `await startFakeModel({ apiKey })` 启动模型服务，Electron 内嵌的 KAP 会通过回环 HTTP 访问它。用 `writeKimiConfig` 把 provider 配置写入桌面夹具的 `KIMI_CODE_HOME`。现有 `app` 夹具已启动应用时，写入 `join(scratch, 'home')` 后调用 `await app.relaunch()` 让内嵌 KAP 读取配置。[桌面应用夹具](../../../apps/desktop/e2e/fixtures/app.ts)

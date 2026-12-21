@@ -373,7 +373,7 @@ describe('Markdown file path links with resolveFilePath', () => {
 
   it.each([
     ['nothing can open sessions', undefined],
-    ['the host has session opening switched off', () => undefined],
+    ['the host has session opening switched off', () => {}],
   ])('renders a session link as an inert session pill when %s', async (_name, resolveOpenSessionLink) => {
     const link = await renderSessionLink(resolveOpenSessionLink);
     expect(link.hasAttribute('href')).toBe(false);

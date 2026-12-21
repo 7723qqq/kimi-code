@@ -5,9 +5,13 @@ import type { IAgentScopeHandle } from '#/_base/di/scope';
 import { Event } from '#/_base/event';
 import { userCancellationReason } from '#/_base/utils/abort';
 import type { Turn } from '#/agent/loop/loop';
+import { IAgentProfileService } from '#/agent/profile/profile';
 import type { Event2 } from '#/app/event/event2';
 import { LifecycleScope } from '#/app/scopes';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
+import { Error2, ErrorCodes } from '#/errors';
+import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
 import { createHooks } from '#/hooks';
 import { APIProviderRateLimitError } from '#/llm-adapter/contract/errors';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
@@ -46,7 +50,7 @@ function createMirrorFixture(contextTokens?: number): MirrorFixture {
       get: (id: unknown) => {
         if (id === (IAgentScopeContext as unknown)) return { agentContext: {} };
         if (id === (ISessionTokenCountingService as unknown)) return { statusSize: () => contextTokens };
-        return undefined;
+        return;
       },
     },
   };
@@ -84,7 +88,7 @@ function createMirrorFixture(contextTokens?: number): MirrorFixture {
       accessor: {
         get: ((id: unknown) => services.get(id)) as IAgentScopeHandle['accessor']['get'],
       },
-      dispose: () => undefined,
+      dispose: () => {},
     },
     dispatched,
     stopped,
@@ -166,9 +170,9 @@ describe('mirrorAgentRun', () => {
     const controller = new AbortController();
     const blocked = new Error('blocked by PreToolUse hook');
     const completion = new Promise<AgentRunCompletion>((_resolve, reject) => {
-      controller.signal.addEventListener('abort', () => reject(controller.signal.reason as Error), { once: true });
+      controller.signal.addEventListener('abort', () =>{  reject(controller.signal.reason as Error); }, { once: true });
     });
-    completion.catch(() => undefined);
+    completion.catch(() => {});
     fixture.startHook.register('block', () => {
       throw blocked;
     });
@@ -176,7 +180,7 @@ describe('mirrorAgentRun', () => {
       profileName: 'coder',
       prompt: 'Investigate',
       signal: controller.signal,
-      cancel: (reason) => controller.abort(reason),
+      cancel: (reason) =>{  controller.abort(reason); },
     };
 
     expect(await rejection(mirrorAgentRun(fixture.requester, runHandle(completion), options))).toBe(blocked);
@@ -193,9 +197,9 @@ describe('mirrorAgentRun', () => {
     const controller = new AbortController();
     const reason = userCancellationReason();
     const completion = new Promise<AgentRunCompletion>((_resolve, reject) => {
-      controller.signal.addEventListener('abort', () => reject(controller.signal.reason as Error), { once: true });
+      controller.signal.addEventListener('abort', () =>{  reject(controller.signal.reason as Error); }, { once: true });
     });
-    completion.catch(() => undefined);
+    completion.catch(() => {});
     controller.abort(reason);
 
     expect(
@@ -204,7 +208,7 @@ describe('mirrorAgentRun', () => {
           profileName: 'coder',
           prompt: 'Investigate',
           signal: controller.signal,
-          cancel: (next) => controller.abort(next),
+          cancel: (next) =>{  controller.abort(next); },
         }),
       ),
     ).toBe(reason);
@@ -222,14 +226,14 @@ describe('mirrorAgentRun', () => {
     fixture.startHook.register('gate', () => gate);
     const reason = userCancellationReason();
     const completion = new Promise<AgentRunCompletion>((_resolve, reject) => {
-      controller.signal.addEventListener('abort', () => reject(controller.signal.reason as Error), { once: true });
+      controller.signal.addEventListener('abort', () =>{  reject(controller.signal.reason as Error); }, { once: true });
     });
-    completion.catch(() => undefined);
+    completion.catch(() => {});
     const mirrored = mirrorAgentRun(fixture.requester, runHandle(completion), {
       profileName: 'coder',
       prompt: 'Investigate',
       signal: controller.signal,
-      cancel: (next) => controller.abort(next),
+      cancel: (next) =>{  controller.abort(next); },
     });
     await waitForAssertion(() => {
       expect(fixture.dispatched.some((event) => event.type === SubagentStarted.type)).toBe(true);
@@ -249,7 +253,7 @@ describe('mirrorAgentRun', () => {
     const fixture = createMirrorFixture();
     const rateLimited = new APIProviderRateLimitError('rate limited', 'req-1', null, null, { statusCode: 429 });
     const failing = Promise.reject(rateLimited);
-    failing.catch(() => undefined);
+    failing.catch(() => {});
 
     expect(
       await rejection(
@@ -270,7 +274,7 @@ describe('mirrorAgentRun', () => {
     const terminalized: Array<{ readonly agentId: string; readonly event: Event2 }> = [];
     const failure = new Error('child crashed');
     const failing = Promise.reject(failure);
-    failing.catch(() => undefined);
+    failing.catch(() => {});
 
     expect(
       await rejection(
@@ -288,5 +292,107 @@ describe('mirrorAgentRun', () => {
     expect(terminalized).toHaveLength(1);
     expect(terminalized[0]!.agentId).toBe('agent-child');
     expect(terminalized[0]!.event).toMatchObject({ type: 'subagent.failed', error: 'child crashed' });
+  });
+
+  it('tracks subagent_finished with usage on failed and cancelled runs from session usage', async () => {
+    const records: Array<{ event: string; properties: unknown }> = [];
+    const usage = {
+      total: { inputOther: 80, inputCacheRead: 20, inputCacheCreation: 5, output: 12 },
+    };
+    const child = {
+      accessor: {
+        get: (id: unknown) => {
+          if (id === (IAgentScopeContext as unknown)) return { agentContext: {} };
+          if (id === (IAgentProfileService as unknown)) {
+            return {
+              data: () => ({ modelAlias: 'provider/fast' }),
+              getEffectiveThinkingLevel: () => 'high',
+            };
+          }
+          if (id === (ISessionUsageService as unknown)) return { status: () => usage };
+          return undefined;
+        },
+      },
+    };
+    const fixture = createMirrorFixture();
+    const services = new Map<unknown, unknown>([
+      [
+        IAgentLifecycleService,
+        {
+          handleOf: () => child,
+        },
+      ],
+      [
+        ITelemetryService,
+        {
+          ...noopTelemetryService,
+          track2: (event: string, properties: unknown) => records.push({ event, properties }),
+        },
+      ],
+    ]);
+    const requester: IAgentScopeHandle = {
+      id: 'main',
+      kind: LifecycleScope.Agent,
+      accessor: {
+        get: ((id: unknown) =>
+          services.get(id) ?? fixture.requester.accessor.get(id as never)) as IAgentScopeHandle['accessor']['get'],
+      },
+      dispose: () => {},
+    };
+
+    const failure = new Error2(ErrorCodes.PROVIDER_RATE_LIMIT, '429 slow down');
+    await expect(
+      mirrorAgentRun(requester, runHandle(Promise.reject(failure)), {
+        profileName: 'coder',
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toBe(failure);
+
+    const reason = userCancellationReason();
+    const controller = new AbortController();
+    controller.abort(reason);
+    await expect(
+      mirrorAgentRun(requester, runHandle(Promise.reject(reason)), {
+        profileName: 'coder',
+        signal: controller.signal,
+      }),
+    ).rejects.toBe(reason);
+
+    expect(records).toEqual([
+      {
+        event: 'subagent_finished',
+        properties: {
+          subagent_name: 'coder',
+          agent_id: 'agent-child',
+          parent_agent_id: 'main',
+          model: 'provider/fast',
+          thinking_effort: 'high',
+          outcome: 'failed',
+          duration_ms: expect.any(Number),
+          error_code: 'provider.rate_limit',
+          input_tokens: 105,
+          input_cache_read: 20,
+          input_cache_creation: 5,
+          output_tokens: 12,
+        },
+      },
+      {
+        event: 'subagent_finished',
+        properties: {
+          subagent_name: 'coder',
+          agent_id: 'agent-child',
+          parent_agent_id: 'main',
+          model: 'provider/fast',
+          thinking_effort: 'high',
+          outcome: 'cancelled',
+          duration_ms: expect.any(Number),
+          input_tokens: 105,
+          input_cache_read: 20,
+          input_cache_creation: 5,
+          output_tokens: 12,
+        },
+      },
+    ]);
+    expect(JSON.stringify(records)).not.toContain('slow down');
   });
 });

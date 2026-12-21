@@ -877,7 +877,7 @@ describe('feed switching (resolveFeedUrl)', () => {
     let releaseScheduled!: () => void;
     updater.checkForUpdates
       .mockImplementationOnce(
-        () => new Promise<void>((resolve) => { releaseScheduled = () => resolve(); }),
+        () => new Promise<void>((resolve) => { releaseScheduled = () =>{  resolve(); }; }),
       )
       .mockResolvedValue(undefined);
 

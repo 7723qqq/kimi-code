@@ -460,7 +460,7 @@ export function pendingMediaIngestions(
   if (pendings.length === 0) return undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   return Promise.race([
-    Promise.allSettled(pendings).then(() => undefined),
+    Promise.allSettled(pendings).then(() => {}),
     new Promise<void>((resolve) => {
       timer = setTimeout(resolve, timeoutMs);
     }),
@@ -950,7 +950,7 @@ export async function makeSessionExtractionResendable(
 ): Promise<ExtractionResult> {
   const uploads = await Promise.all(
     extraction.imageSnapshots.map(async (snapshot, index) => {
-      if (snapshot.original === undefined) return undefined;
+      if (snapshot.original === undefined) return;
       const ref = await session.attachFile(snapshot.original.bytes, {
         name: `original.${imageExtensionForMime(snapshot.original.mime)}`,
         mimeType: snapshot.original.mime,

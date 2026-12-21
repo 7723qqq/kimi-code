@@ -76,6 +76,7 @@ export * from './sessionEmoji';
 export * from './sessionRecency';
 export * from './sessionRoute';
 export * from './sessionWorktree';
+export * from './sessionStats';
 export * from './shortcutKeys';
 export * from './shellDanger';
 export * from './slashCommands';

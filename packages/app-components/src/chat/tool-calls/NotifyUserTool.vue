@@ -13,7 +13,7 @@ import ToolDisclosure from './ToolDisclosure.vue';
 const props = withDefaults(defineProps<{ tool: ToolCall; mobile?: boolean; resolveFilePath?: (path: string) => { path: string; assumed: boolean } | null; resolveImage?: (src: string) => Promise<string> }>(), { mobile: false, resolveFilePath: undefined, resolveImage: undefined });
 
 const { t } = useI18n();
-const panelApi = inject(panelApiKey, undefined);
+const panelApi = inject(panelApiKey);
 
 const update = computed(() => parseNotifyUserArgs(props.tool.arg));
 const title = computed(() => update.value.title || t('tools.notifyUser.posting'));
@@ -25,8 +25,8 @@ const time = computed(() => {
 });
 
 const openStateKey = computed(() => `tool:${props.tool.id}:open`);
-const historyState = inject(HistoryStateKey, undefined);
-const latestNotifyToolCallId = inject(LatestNotifyToolCallIdKey, undefined);
+const historyState = inject(HistoryStateKey);
+const latestNotifyToolCallId = inject(LatestNotifyToolCallIdKey);
 const isLatest = computed(() => latestNotifyToolCallId?.value === props.tool.id);
 const userChoice = ref<boolean | undefined>(
   historyState?.has(openStateKey.value) ? (historyState.get(openStateKey.value) as boolean) : undefined,

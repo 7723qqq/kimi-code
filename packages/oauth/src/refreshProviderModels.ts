@@ -4,10 +4,10 @@ import {
   fetchCustomRegistry,
   isReservedProviderId,
   oauthManagedProviderMessage,
-  readCustomRegistrySource,
+  providerRegistryIdOf,
   removeCustomRegistryProvider,
   reservedProviderIdMessage,
-  type CustomRegistrySource,
+  resolveProviderRegistryApiKey,
 } from './custom-registry';
 import {
   applyManagedApiKeyProviderModels,
@@ -53,6 +53,7 @@ export interface RefreshProviderHost {
    * runtime decides (`node` under Node, `Bun/<version>` under Bun).
    */
   readonly userAgent?: string;
+  readonly staticProviderIds?: ReadonlySet<string>;
 }
 
 export interface ProviderChange {
@@ -118,7 +119,7 @@ interface ProviderView {
   readonly apiKey?: string;
   readonly apiKeyEnv?: unknown;
   readonly oauth?: ManagedKimiOAuthRef;
-  readonly source?: unknown;
+  readonly registry?: unknown;
   readonly env?: unknown;
 }
 
@@ -178,37 +179,6 @@ function readModel(
   const model = config.models?.[alias];
   if (model === undefined) return undefined;
   return model as ManagedKimiModelAlias;
-}
-
-function customRegistrySourceKey(source: CustomRegistrySource): string {
-  return JSON.stringify([source.url]);
-}
-
-function customRegistrySourceCredentialKey(source: CustomRegistrySource): string {
-  return JSON.stringify([source.url, source.apiKey]);
-}
-
-async function fetchCustomRegistryFromSources(
-  sources: readonly CustomRegistrySource[],
-  userAgent?: string,
-): Promise<{
-  readonly entries: Awaited<ReturnType<typeof fetchCustomRegistry>>;
-  readonly source: CustomRegistrySource;
-}> {
-  let lastError: unknown;
-  for (const source of sources) {
-    try {
-      return {
-        entries: await fetchCustomRegistry(source, { userAgent }),
-        source,
-      };
-    } catch (error) {
-      lastError = error;
-    }
-  }
-  if (lastError instanceof Error) throw lastError;
-  if (typeof lastError === 'string') throw new Error(lastError);
-  throw new Error('No custom registry sources configured.');
 }
 
 function collectModelIdsForAliases(
@@ -589,7 +559,7 @@ export async function refreshProviderModels(
   const openPlatformIds = Object.keys(config.providers).filter((id) => {
     if (!isOpenPlatformId(id)) return false;
     const provider = readProvider(config, id);
-    return provider !== undefined && readCustomRegistrySource(provider) === undefined;
+    return provider !== undefined && providerRegistryIdOf(provider) === undefined;
   });
   for (const providerId of openPlatformIds) {
     if (targetId !== undefined && targetId !== providerId) continue;
@@ -689,6 +659,7 @@ export async function refreshProviderModels(
     const provider = readProvider(config, providerId);
     if (provider === undefined) continue;
     if (provider.type !== 'kimi') continue;
+    if (providerRegistryIdOf(provider) !== undefined) continue;
     const earlyDeclared = declaredProviderCredential(provider, providerId);
     if (earlyDeclared.kind === 'conflict') {
       if (providerId !== KIMI_CODE_PROVIDER_NAME || provider.oauth === undefined) {
@@ -697,7 +668,6 @@ export async function refreshProviderModels(
       continue;
     }
     if (provider.oauth !== undefined) continue;
-    if (readCustomRegistrySource(provider) !== undefined) continue;
     if (!isManagedKimiCodeBaseUrl(provider.baseUrl)) continue;
 
     try {
@@ -769,86 +739,52 @@ export async function refreshProviderModels(
     }
   }
 
-  // ---------------------------------------------------------------------------
-  // 3. Custom Registry providers (grouped by URL, with API-key candidates)
-  // ---------------------------------------------------------------------------
-  const customSources = new Map<
-    string,
-    {
-      readonly sources: CustomRegistrySource[];
-      readonly sourceKeys: Set<string>;
-      readonly providerIds: string[];
-    }
-  >();
-  for (const providerId of Object.keys(config.providers)) {
-    const provider = readProvider(config, providerId);
-    if (provider === undefined) continue;
-    if (provider.oauth !== undefined) continue;
-    const source = readCustomRegistrySource(provider);
-    if (source === undefined) continue;
-    const key = customRegistrySourceKey(source);
-    const sourceKey = customRegistrySourceCredentialKey(source);
-    const entry = customSources.get(key);
-    if (entry !== undefined) {
-      if (!entry.sourceKeys.has(sourceKey)) {
-        entry.sources.push(source);
-        entry.sourceKeys.add(sourceKey);
-      }
-      entry.providerIds.push(providerId);
-    } else {
-      customSources.set(key, {
-        sources: [source],
-        sourceKeys: new Set([sourceKey]),
-        providerIds: [providerId],
-      });
-    }
-  }
-
-  for (const { sources, providerIds } of customSources.values()) {
-    // When scoped to a single provider, only refresh the registry group it
-    // belongs to and only apply the target entry (siblings under the same URL
-    // are left untouched).
+  for (const [registryId, registry] of Object.entries(config.providerRegistries ?? {})) {
+    const providerIds = Object.keys(config.providers).filter((providerId) => {
+      const provider = readProvider(config, providerId);
+      return (
+        provider !== undefined &&
+        provider.oauth === undefined &&
+        providerRegistryIdOf(provider) === registryId
+      );
+    });
     if (targetId !== undefined && !providerIds.includes(targetId)) continue;
     try {
-      const { entries, source } = await fetchCustomRegistryFromSources(sources, host.userAgent);
+      const url = registry.url;
+      const entries = await fetchCustomRegistry(
+        { url, apiKey: resolveProviderRegistryApiKey(registryId, registry) },
+        { userAgent: host.userAgent },
+      );
       if (Object.keys(entries).length === 0) {
-        throw new Error(`Custom registry at ${source.url} contained no usable providers.`);
+        throw new Error(`Custom registry at ${url} contained no usable providers.`);
       }
       config = await rebaseSelectionAfterFetch(host, config);
-      // Build the whole batch on one clone so that several changed providers
-      // from the same source do not overwrite each other's aliases, and so the
-      // config we compare is exactly the config we persist.
       const next = structuredClone(config);
-      const changedProviders: Array<{
-        readonly providerId: string;
-        readonly providerName: string;
-        readonly added: number;
-        readonly removed: number;
-      }> = [];
+      const target = { id: registryId, registry };
+      const changedProviders: ProviderChange[] = [];
       const providersToRemoveBeforeSet = new Set<string>();
       let hasUnreportedConfigChange = false;
       const remoteEntries = Object.values(entries);
       const remoteEntriesByProviderId = new Map(remoteEntries.map((entry) => [entry.id, entry]));
       const providerIdsToSync = new Set(providerIds);
-      const rejectedProviderIds = new Set<string>();
-      // Only pull in newly-appeared providers from the registry when running an
-      // unscoped refresh; a scoped refresh must not add siblings.
       if (targetId === undefined) {
         for (const entry of remoteEntries) {
+          if (providerIdsToSync.has(entry.id)) continue;
+          if (registry.exclude?.includes(entry.id) === true) continue;
+          if (host.staticProviderIds?.has(entry.id) === true) continue;
           if (isReservedProviderId(entry.id)) {
-            rejectedProviderIds.add(entry.id);
-            failed.push({
-              provider: entry.id,
-              reason: reservedProviderIdMessage(entry.id),
-            });
+            failed.push({ provider: entry.id, reason: reservedProviderIdMessage(entry.id) });
             continue;
           }
           const existing = readProvider(config, entry.id);
           if (existing?.oauth !== undefined) {
-            rejectedProviderIds.add(entry.id);
+            failed.push({ provider: entry.id, reason: oauthManagedProviderMessage(entry.id) });
+            continue;
+          }
+          if (existing !== undefined) {
             failed.push({
               provider: entry.id,
-              reason: oauthManagedProviderMessage(entry.id),
+              reason: `Custom registry at ${url} lists provider "${entry.id}", which is already configured outside provider registry "${registryId}"; it was left unchanged.`,
             });
             continue;
           }
@@ -857,17 +793,9 @@ export async function refreshProviderModels(
       }
 
       for (const providerId of providerIdsToSync) {
-        if (rejectedProviderIds.has(providerId)) continue;
         if (targetId !== undefined && providerId !== targetId) continue;
         const entry = remoteEntriesByProviderId.get(providerId);
         if (entry === undefined) {
-          if (isReservedProviderId(providerId)) {
-            failed.push({
-              provider: providerId,
-              reason: reservedProviderIdMessage(providerId),
-            });
-            continue;
-          }
           const oldIds = collectModelIdsForAliases(config, providerAliasKeys(config, providerId));
           removeCustomRegistryProvider(next, providerId);
           changedProviders.push({
@@ -881,21 +809,16 @@ export async function refreshProviderModels(
         }
 
         const existingProvider = readProvider(config, providerId);
-        if (existingProvider?.oauth !== undefined) {
-          failed.push({
-            provider: providerId,
-            reason: oauthManagedProviderMessage(providerId),
-          });
-          continue;
-        }
-        const declared = declaredProviderCredential(existingProvider ?? {}, providerId);
-        if (declared.kind === 'conflict') {
-          failed.push({ provider: providerId, reason: declared.message });
-          continue;
+        if (existingProvider !== undefined) {
+          const declared = declaredProviderCredential(existingProvider, providerId, registry);
+          if (declared.kind === 'conflict') {
+            failed.push({ provider: providerId, reason: declared.message });
+            continue;
+          }
         }
         const existed = existingProvider !== undefined;
         try {
-          applyCustomRegistryProvider(next, entry, source);
+          applyCustomRegistryProvider(next, entry, target);
         } catch (error) {
           failed.push({
             provider: providerId,
@@ -956,14 +879,7 @@ export async function refreshProviderModels(
           thinking: next.thinking,
         });
         retiredDefault = retired ?? retiredDefault;
-        for (const change of changedProviders) {
-          changed.push({
-            providerId: change.providerId,
-            providerName: change.providerName,
-            added: change.added,
-            removed: change.removed,
-          });
-        }
+        changed.push(...changedProviders);
       }
     } catch (error) {
       const reportedIds = targetId !== undefined ? [targetId] : providerIds;

@@ -217,7 +217,9 @@ export class KimiAuthFacade {
         const deadline = timeoutOutcome(LOGOUT_TELEMETRY_FLUSH_TIMEOUT_MS, null);
         try {
           await Promise.race([telemetry.flush(), deadline]);
-        } catch {} finally {
+        } catch (error) {
+          console.warn('[auth] telemetry flush failed during logout', error);
+        } finally {
           deadline.clear();
         }
       }

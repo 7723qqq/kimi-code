@@ -63,5 +63,8 @@ export function shouldRetry(
 }
 
 function isDeterministicFailure(error: LlmErrorMessage): boolean {
-  return error.kind === 'syntax' || error.kind === 'abort' || error.kind === 'context_overflow';
+  if (error.kind === 'syntax' || error.kind === 'abort' || error.kind === 'context_overflow') {
+    return true;
+  }
+  return error.kind === 'empty_response' && error.finishReason === 'filtered';
 }

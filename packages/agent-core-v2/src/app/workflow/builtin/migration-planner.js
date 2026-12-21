@@ -7,11 +7,9 @@ export const meta = {
   phases: ['Inventory', 'Diff', 'Map', 'Plan'],
 };
 
-// ── Tunables ──────────────────────────────────────────────────────
 const MAX_FILES = 20;
 const MAX_LINES = 200;
 
-// ── Structured output shapes ──────────────────────────────────────
 const INVENTORY_SHAPE = {
   type: 'object',
   properties: {
@@ -132,7 +130,6 @@ function truncate(content, maxLines) {
   return lines.slice(0, maxLines).join('\n') + `\n// ... [${lines.length - maxLines} more lines]`;
 }
 
-// ── Main ──────────────────────────────────────────────────────────
 const input =
   typeof args === 'string'
     ? {
@@ -153,10 +150,8 @@ if (depTargets.length === 0) {
   };
 }
 
-// Phase 1: Inventory
 phase('Inventory');
 
-// Read current dependency manifests
 let pkgContent = '';
 try {
   pkgContent = await readFile('package.json');
@@ -182,7 +177,6 @@ const inventory = await agent(
 if (!inventory) return { error: 'Inventory analysis failed.' };
 log(`Deps to migrate: ${inventory.deps.length} | Risk: ${inventory.risk_level}`);
 
-// Attempt to find source files that use these dependencies
 let candidateFiles;
 try {
   candidateFiles = await glob(globPattern);
@@ -209,7 +203,6 @@ for (const p of relevantFiles) {
 }
 const codeBlock = sources.map((s) => `--- ${s.path} ---\n${s.content}`).join('\n\n');
 
-// Phase 2: Identify breaking changes
 phase('Diff');
 const breakingChanges = await agent(
   `You are a migration expert. Identify breaking changes between current and target versions.\n\nMigration targets:\n${JSON.stringify(inventory.deps, null, 2)}\n\nSource code using these dependencies:\n${codeBlock}\n\nFor each dependency, identify specific breaking changes, the code pattern to search for, how to update it, and which files are affected.`,
@@ -218,14 +211,12 @@ const breakingChanges = await agent(
 const breakingList = Array.isArray(breakingChanges) ? breakingChanges : breakingChanges || [];
 log(`Breaking changes identified: ${breakingList.length}`);
 
-// Phase 3: Code change map
 phase('Map');
 const migrationMap = await agent(
   `You are a migration engineer. Map concrete code changes needed for each file.\n\nMigration targets:\n${JSON.stringify(inventory.deps, null, 2)}\n\nBreaking changes:\n${JSON.stringify(breakingList, null, 2)}\n\nSource code:\n${codeBlock}\n\nFor each source file, list specific line changes: original code, replacement code, and reason. Mark files that need no changes.`,
   { schema: MIGRATION_MAP_SHAPE, label: 'migration-engineer', phase: 'Map' },
 );
 
-// Phase 4: Migration plan
 phase('Plan');
 const migrationPlan = await agent(
   `You are a migration planner. Create a detailed phased migration plan.\n\nScope: ${inventory.migration_scope}\nRisk: ${inventory.risk_level}\n\nTargets:\n${JSON.stringify(inventory.deps, null, 2)}\n\nBreaking changes:\n${JSON.stringify(breakingList, null, 2)}\n\nCode changes:\n${JSON.stringify(migrationMap || {}, null, 2)}\n\nCreate a phased plan: Phase 1 = preparation (backup, test infra), Phase 2 = safe changes (deprecation-shielded), Phase 3 = breaking changes, Phase 4 = cleanup (remove shims). Include compatibility shims, test strategy, and precautions.`,

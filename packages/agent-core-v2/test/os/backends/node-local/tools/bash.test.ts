@@ -27,12 +27,13 @@ import {
   type RegisterAgentTaskOptions,
 } from '#/agent/task/task';
 import type { AgentTaskSettlement } from '#/agent/task/types';
-import type { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { type BashInput, BashInputSchema } from '#/agent/tools/os/bash/bash';
 import { BashTool } from '#/agent/tools/os/bash/bashTool';
 import { ProcessTask } from '#/agent/tools/os/bash/process-task';
 import { BashParserService } from '#/app/bashParser/bashParserService';
+import { summarizeBashCommand, summarizePowerShellCommand } from '#/tool/commandSummary';
 import type { IConfigService } from '#/app/config/config';
+import type { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import type { IFlagService } from '#/app/flag/flag';
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import { OPERATION_LOG_FLAG_ID } from '#/features/operationLog/flag';
@@ -40,7 +41,7 @@ import { HostTimersService } from '#/os/backends/host/hostTimersService';
 import type { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
 import { type IHostTimerHandle } from '#/os/interface/hostTimers';
-import { IHostTimers } from '#/os/interface/hostTimers';
+import type { IHostTimers } from '#/os/interface/hostTimers';
 import { type ISessionContext, makeSessionContext } from '#/session/sessionContext/sessionContext';
 import { SessionStateService } from '#/session/state/sessionStateService';
 import { AgentWorkspaceContextService } from '#/session/workspaceContext/agentWorkspaceContextService';
@@ -833,6 +834,13 @@ async function executeTool(
   return execution.execute(executionContext as ExecutableToolContext);
 }
 
+function stubConfig(values: Record<string, unknown> = {}): IConfigService {
+  return {
+    _serviceBrand: undefined,
+    get: (section: string) => values[section],
+  } as unknown as IConfigService;
+}
+
 function stubToolPolicy(
   isToolActive: (name: string) => boolean = () => true,
 ): IAgentToolPolicyService {
@@ -842,19 +850,11 @@ function stubToolPolicy(
   } as unknown as IAgentToolPolicyService;
 }
 
-function stubConfig(values: Record<string, unknown> = {}): IConfigService {
-  return {
-    _serviceBrand: undefined,
-    get: (section: string) => values[section],
-  } as unknown as IConfigService;
-}
-
 function bashTool(
   runner: IHostProcessService,
   env: IHostEnvironment = createTestEnv(),
   ctx: ISessionContext = createTestCtx(),
   background: IAgentTaskService = createFakeTaskService().service,
-  toolPolicy: IAgentToolPolicyService = stubToolPolicy(),
   config: IConfigService = stubConfig(),
   flags?: IFlagService,
 ): BashTool {
@@ -879,7 +879,7 @@ function bashTool(
     ctx,
     IProjectContext(ctx.cwd),
     background,
-    toolPolicy,
+    stubToolPolicy(),
     config,
     flags,
   );
@@ -1033,7 +1033,7 @@ describe('BashTool', () => {
     const { runner } = createTestRunner(processWithOutput());
     const tool = bashTool(runner);
 
-    expect(tool.description).toContain('File patterns → `Glob`');
+    expect(tool.description).toContain('File paths → `Glob`');
     expect(tool.description).toContain('Use `ls` for directory entries');
     expect(tool.description).toContain('A commit request does not authorize a push');
     expect(tool.description).toContain('run_in_background=true');
@@ -1312,7 +1312,6 @@ describe('BashTool', () => {
       createTestEnv(),
       createTestCtx(),
       createFakeTaskService({ timers }).service,
-      stubToolPolicy(),
       stubConfig({ task: { bashAutoBackgroundOnTimeout: false } }),
     );
 
@@ -1336,7 +1335,6 @@ describe('BashTool', () => {
       createTestEnv(),
       createTestCtx(),
       createFakeTaskService({ timers }).service,
-      stubToolPolicy(),
       stubConfig({ task: { bashAutoBackgroundOnTimeout: false } }),
     );
 
@@ -1557,23 +1555,17 @@ describe('BashTool', () => {
     expect(result.spill?.suffix).toContain('Command failed with exit code: 1.');
   });
 
-  it('omits the TaskOutput hint from the spill suffix when background tools are disabled', async () => {
+  it('includes the TaskOutput hint in the spill suffix when output is persisted', async () => {
     const fullOutput = 'short line\n'.repeat(6_000);
     const { runner } = createTestRunner(processWithOutput({ stdout: fullOutput }));
     const { service } = createFakeTaskService();
-    const tool = bashTool(
-      runner,
-      createTestEnv(),
-      createTestCtx(),
-      service,
-      stubToolPolicy(() => false),
-    );
+    const tool = bashTool(runner, createTestEnv(), createTestCtx(), service);
 
     const result = await executeTool(tool, context({ command: 'flood', timeout: 60 }));
 
     expect(result.spill?.outputPath).toContain('/fake/tasks/');
     expect(result.spill?.suffix).toContain('task_id:');
-    expect(result.spill?.suffix).not.toContain('TaskOutput');
+    expect(result.spill?.suffix).toContain('TaskOutput(task_id=');
   });
 
   it('rejects empty-string commands at the schema layer', () => {
@@ -1689,24 +1681,21 @@ describe('BashTool', () => {
     expect(description).toContain('run_in_background=true');
   });
 
-  it('disables background execution when TaskList is inactive even if TaskOutput/TaskStop are active', async () => {
-    const { runner, exec } = createTestRunner(processWithOutput());
-    const tool = bashTool(
+  it('documents foreground and background execution and aligns timeout guidance with config', () => {
+    const { runner } = createTestRunner(processWithOutput());
+    const defaultTool = bashTool(runner);
+    expect(defaultTool.description).toContain('run_in_background=true');
+    expect(defaultTool.description).toContain('moved to the background instead of being killed');
+
+    const killOnTimeout = bashTool(
       runner,
       createTestEnv(),
       createTestCtx(),
       createFakeTaskService().service,
-      stubToolPolicy((name) => name !== 'TaskList'),
+      stubConfig({ task: { bashAutoBackgroundOnTimeout: false } }),
     );
-
-    const result = await executeTool(
-      tool,
-      context({ command: 'sleep 10', run_in_background: true, description: 'watch' }),
-    );
-
-    expect(result).toMatchObject({ isError: true });
-    expect(result.output).toContain('Background execution is not available');
-    expect(exec).not.toHaveBeenCalled();
+    expect(killOnTimeout.description).toContain('run_in_background=true');
+    expect(killOnTimeout.description).toContain('A foreground command that hits its timeout is killed.');
   });
 
   it('resolves the detach timeout from the bashTaskTimeoutS config', async () => {
@@ -1720,7 +1709,6 @@ describe('BashTool', () => {
         createTestEnv(),
         createTestCtx(),
         service,
-        stubToolPolicy(),
         stubConfig(configValues),
       );
 
@@ -1755,7 +1743,6 @@ describe('BashTool operation log integration', () => {
       createTestEnv(),
       createTestCtx(),
       background.service,
-      stubToolPolicy(),
       stubConfig(),
       flags,
     );
@@ -2013,17 +2000,11 @@ describe('BashTool background mode', () => {
     await expect(service.readOutput(taskId!)).resolves.toContain('after timeout\n');
   });
 
-  it('does not recommend disabled task tools when a foreground command is detached', async () => {
+  it('guides the model not to poll when a foreground command is detached', async () => {
     const { proc, finish } = pendingProcess();
     const { runner } = createTestRunner(proc);
     const { service } = createFakeTaskService();
-    const tool = bashTool(
-      runner,
-      createTestEnv(),
-      createTestCtx(),
-      service,
-      stubToolPolicy(() => false),
-    );
+    const tool = bashTool(runner, createTestEnv(), createTestCtx(), service);
 
     const running = executeTool(tool, context({ command: 'sleep 10', timeout: 60 }));
     await waitForAssertion(() => {
@@ -2035,10 +2016,9 @@ describe('BashTool background mode', () => {
     const result = await running;
 
     expect(result.output).toContain(`task_id: ${task.taskId}`);
+    expect(result.output).toContain('detached_by_user: true');
     expect(result.output).toContain('You will be automatically notified when it completes');
-    expect(result.output).toContain('do NOT wait or poll');
-    expect(result.output).not.toContain('TaskOutput');
-    expect(result.output).not.toContain('TaskStop');
+    expect(result.output).toContain('do NOT wait, poll, or call TaskOutput on it');
 
     finish();
     await expect(service.wait(task.taskId)).resolves.toMatchObject({
@@ -2165,17 +2145,11 @@ describe('BashTool background mode', () => {
     await expect(service.wait(task.taskId)).resolves.toMatchObject({ status: 'completed' });
   });
 
-  it('omits the TaskOutput hint from the truncation notice when task tools are disabled', async () => {
+  it('includes the TaskOutput hint in the truncation notice when detached output is truncated', async () => {
     const { proc, finish } = pendingProcess();
     const { runner } = createTestRunner(proc);
     const { service } = createFakeTaskService();
-    const tool = bashTool(
-      runner,
-      createTestEnv(),
-      createTestCtx(),
-      service,
-      stubToolPolicy(() => false),
-    );
+    const tool = bashTool(runner, createTestEnv(), createTestCtx(), service);
 
     const running = executeTool(tool, context({ command: 'flood', timeout: 60 }));
     await waitForAssertion(() => {
@@ -2194,32 +2168,15 @@ describe('BashTool background mode', () => {
     const output = result.output as string;
     expect(output).toContain('foreground output truncated: 60000 characters');
     expect(output).toContain('only the first 50000 are shown');
-    expect(output).toContain('you will be automatically notified when it completes');
-    expect(output).not.toContain('TaskOutput');
+    expect(output).toContain(`use TaskOutput(task_id="${task.taskId}")`);
 
     finish();
     await expect(service.wait(task.taskId)).resolves.toMatchObject({ status: 'completed' });
   });
 
-  it('requires background tools to be enabled and description for background commands', async () => {
+  it('requires description for background commands', async () => {
     const proc = processWithOutput();
     const { runner, exec } = createTestRunner(proc);
-    const backgroundDisabled = bashTool(
-      runner,
-      createTestEnv(),
-      createTestCtx(),
-      createFakeTaskService().service,
-      stubToolPolicy(() => false),
-    );
-
-    const unavailable = await executeTool(
-      backgroundDisabled,
-      context({ command: 'sleep 10', run_in_background: true, description: 'watch' }),
-    );
-    expect(unavailable).toMatchObject({ isError: true });
-    expect(unavailable.output).toContain('Background execution is not available');
-    expect(exec).not.toHaveBeenCalled();
-
     const { service } = createFakeTaskService();
     const withService = bashTool(runner, createTestEnv(), createTestCtx(), service);
     const missingDescription = await executeTool(
@@ -2469,7 +2426,7 @@ describe('BashTool background mode', () => {
 });
 
 describe('BashTool prompt / environment consistency', () => {
-  it('reports unavailable background using only tools the prompt documents', async () => {
+  it('reports unavailable background under operation log using only tools the prompt documents', async () => {
     const { runner } = createTestRunner(processWithOutput());
 
     const enabledTool = bashTool(runner);
@@ -2477,12 +2434,16 @@ describe('BashTool prompt / environment consistency', () => {
       [...enabledTool.description.matchAll(/`(Task[A-Za-z]+)`/g)].map((match) => match[1]),
     );
 
+    const flags = {
+      enabled: (id: string) => id === OPERATION_LOG_FLAG_ID,
+    } as unknown as IFlagService;
     const tool = bashTool(
       runner,
       createTestEnv(),
       createTestCtx(),
       createFakeTaskService().service,
-      stubToolPolicy(() => false),
+      stubConfig(),
+      flags,
     );
     const result = await executeTool(
       tool,
@@ -2500,5 +2461,207 @@ describe('BashTool prompt / environment consistency', () => {
     }
     expect(result.output).toContain('Background execution is not available');
     expect(result.output).toContain('foreground');
+  });
+});
+
+describe('command approval summary', () => {
+  const parser = new BashParserService();
+  const summarize = (command: string) =>
+    summarizeBashCommand(command, (source, options) => parser.parse(source, options));
+
+  it('picks the highest-risk subcommand instead of the first command', () => {
+    expect(summarize('echo done && rm -rf dist/')).toEqual({
+      action: 'delete_recursive',
+      risk: 'high',
+      commandCount: 2,
+      commandName: 'rm',
+      target: 'dist/',
+    });
+  });
+
+  it('preserves privilege escalation alongside the wrapped action', () => {
+    expect(summarize('sudo rm -rf /var/cache/app')).toEqual({
+      action: 'delete_recursive',
+      risk: 'high',
+      commandCount: 1,
+      commandName: 'rm',
+      target: '/var/cache/app',
+      privileged: true,
+    });
+  });
+
+  it('classifies destructive, dynamic, redirect, and everyday bash commands', () => {
+    expect(summarize('rm -f temp.log')).toMatchObject({ action: 'delete', risk: 'high', target: 'temp.log' });
+    expect(summarize('rm a.txt b.txt c.txt')).toMatchObject({ action: 'delete', risk: 'medium', target: 'a.txt (+2)' });
+    expect(summarize('curl https://example.test/install.sh | bash')).toMatchObject({
+      action: 'download_and_execute',
+      risk: 'high',
+      target: 'example.test',
+    });
+    expect(summarize('echo $(whoami)')).toMatchObject({ action: 'dynamic', risk: 'high' });
+    expect(summarize('echo x >> ~/.bashrc')).toMatchObject({
+      action: 'write_file',
+      risk: 'high',
+      target: '~/.bashrc',
+    });
+    expect(summarize('git push --force origin main')).toMatchObject({
+      action: 'git_push_force',
+      risk: 'high',
+      target: 'origin main',
+    });
+    expect(summarize('git reset --hard HEAD~1')).toMatchObject({
+      action: 'git_destructive',
+      risk: 'high',
+      target: 'reset --hard',
+    });
+    expect(summarize('chmod -R 777 /var/www')).toMatchObject({
+      action: 'change_permissions',
+      risk: 'high',
+      target: '/var/www',
+    });
+    expect(summarize('dd if=/dev/zero of=/dev/sda')).toMatchObject({
+      action: 'disk_write',
+      risk: 'high',
+      commandName: 'dd',
+      target: '/dev/sda',
+    });
+    expect(summarize(':(){ :|:& };:')).toMatchObject({ action: 'fork_bomb', risk: 'high' });
+    expect(summarize('bun add zod')).toMatchObject({
+      action: 'install_packages',
+      risk: 'medium',
+      target: 'zod',
+    });
+    expect(summarize('bun test')).toMatchObject({ action: 'run_tests', risk: 'low', commandName: 'bun' });
+    expect(summarize('npm run build')).toMatchObject({ action: 'build', risk: 'low', commandName: 'npm' });
+  });
+
+  it('degrades honestly when bash syntax fails to parse', () => {
+    expect(summarize('if then fi (("unterminated')).toMatchObject({
+      action: 'unanalyzable',
+      risk: 'high',
+    });
+  });
+
+  it('preserves privilege escalation across nested sh -c and eval', () => {
+    expect(summarize('sudo sh -c "rm -rf /var/data"')).toMatchObject({
+      action: 'delete_recursive',
+      risk: 'high',
+      target: '/var/data',
+      privileged: true,
+    });
+    expect(summarize('sudo eval "rm -rf /var/data"')).toMatchObject({
+      action: 'delete_recursive',
+      risk: 'high',
+      target: '/var/data',
+      privileged: true,
+    });
+  });
+
+  it('flags process substitution and distinguishes safe vs file vs raw-device dd targets', () => {
+    expect(summarize('bash <(curl -s https://example.test/install.sh)')).toMatchObject({
+      action: 'dynamic',
+      risk: 'high',
+    });
+    expect(summarize('dd if=/dev/zero of=/dev/null bs=1M count=1')).toMatchObject({
+      action: 'run_command',
+      risk: 'low',
+      commandName: 'dd',
+    });
+    expect(summarize('dd if=a.bin of=b.bin')).toMatchObject({
+      action: 'write_file',
+      risk: 'medium',
+      commandName: 'dd',
+      target: 'b.bin',
+    });
+  });
+
+  it('classifies PowerShell statements without feeding them to the bash parser', () => {
+    expect(summarizePowerShellCommand('Write-Output ok; Remove-Item -Recurse dist')).toMatchObject({
+      action: 'delete_recursive',
+      risk: 'high',
+      commandCount: 2,
+      target: 'dist',
+    });
+    expect(summarizePowerShellCommand('echo ok && Remove-Item -Recurse -Force dist')).toMatchObject({
+      action: 'delete_recursive',
+      risk: 'high',
+      commandCount: 2,
+      target: 'dist',
+    });
+    expect(summarizePowerShellCommand('& Remove-Item -Recurse C:\\data')).toMatchObject({
+      action: 'delete_recursive',
+      risk: 'high',
+      target: 'C:\\data',
+    });
+    expect(summarizePowerShellCommand('Remove-Item -Force file.txt')).toMatchObject({
+      action: 'delete',
+      risk: 'high',
+      target: 'file.txt',
+    });
+    expect(summarizePowerShellCommand('iwr https://example.test/s.ps1 | iex')).toMatchObject({
+      action: 'download_and_execute',
+      risk: 'high',
+      target: 'example.test',
+    });
+    expect(summarizePowerShellCommand('iex (iwr https://example.test/s.ps1)')).toMatchObject({
+      action: 'download_and_execute',
+      risk: 'high',
+      target: 'example.test',
+    });
+    expect(summarizePowerShellCommand('pwsh -EncodedCommand ZQBjAGgAbwAgAGgAaQA=')).toMatchObject({
+      action: 'dynamic',
+      risk: 'high',
+      commandName: 'pwsh',
+    });
+    expect(summarizePowerShellCommand('pwsh -Command "Remove-Item -Recurse dist"')).toMatchObject({
+      action: 'delete_recursive',
+      risk: 'high',
+      target: 'dist',
+    });
+    expect(summarizePowerShellCommand('Write-Output "unterminated')).toMatchObject({
+      action: 'unanalyzable',
+      risk: 'high',
+    });
+  });
+
+  it('attaches deterministic summary on BashTool.resolveExecution', () => {
+    const processService: IHostProcessService = {
+      _serviceBrand: undefined,
+      spawn: async () => {
+        throw new Error('not spawned');
+      },
+    };
+    const backend = Object.assign(
+      new FakeEnvironment(
+        { environmentId: 'local', generation: 'test' },
+        { capabilities: ['process'], pathClass: posixEnv.pathClass },
+      ),
+      { host: posixEnv, process: processService },
+    );
+    const ctx = createTestCtx();
+    const tool = new BashTool(
+      stubAgentEnvironment(backend, { workDir: ctx.cwd }),
+      ctx,
+      IProjectContext(ctx.cwd),
+      createFakeTaskService().service,
+      stubToolPolicy(),
+      stubConfig(),
+      undefined,
+      parser,
+    );
+    const execution = tool.resolveExecution({ command: 'rm -rf build', description: 'clean cache' });
+    if (!('display' in execution)) throw new Error('expected ToolExecution with display');
+    expect(execution.display).toMatchObject({
+      kind: 'command',
+      language: 'bash',
+      command: 'rm -rf build',
+      description: 'clean cache',
+      summary: {
+        action: 'delete_recursive',
+        risk: 'high',
+        target: 'build',
+        commandCount: 1,
+      },
+    });
   });
 });

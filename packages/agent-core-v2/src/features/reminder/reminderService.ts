@@ -16,7 +16,7 @@ import type { ContextMessage } from '#/agent/contextMemory/types';
 import { IAgentLoopService, type BeforeStepContext } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IEventBus } from '#/app/event/eventBus';
-import { estimateTokensForMessages } from '#/human/llm/tokens';
+import { estimateMessagesTokens as estimateTokensForMessages } from '@moonshot-ai/core/llm/context-usage';
 import { toCoreMessage } from '#/human/message';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 
@@ -235,16 +235,22 @@ async function inject(
   runtime: AgentActorContext<null>,
   isNewTurn: boolean,
   signal: AbortSignal,
+  afterCompaction = false,
 ): Promise<void> {
-  const entries = [...actorContext(runtime).entries].sort(
+  const history = afterCompaction ? runtime.get(IAgentLoopService).history() : [];
+  const entries = [...actorContext(runtime).entries].toSorted(
     (left, right) =>
       (REMINDER_VARIANT_PRIORITY.get(left.variant) ?? 0) -
       (REMINDER_VARIANT_PRIORITY.get(right.variant) ?? 0),
   );
   if (entries.length === 0) return;
-  const estimatedTokens = estimateTokensForMessages(runtime.get(IAgentContextMemoryService).get());
-  for (const entry of entries)
-    await injectEntry(runtime, entry, isNewTurn, estimatedTokens, signal);
+  const estimatedTokens = estimateTokensForMessages(
+    runtime.get(IAgentContextMemoryService).get() as never,
+  );
+  for (const entry of entries) {
+    const rearm = isNewTurn && !(afterCompaction && survivedLatestCompaction(history, entry.variant));
+    await injectEntry(runtime, entry, rearm, estimatedTokens, signal);
+  }
 }
 
 const reminderEffects = fromCallback(
@@ -261,9 +267,14 @@ const reminderEffects = fromCallback(
       next: (context?: BeforeStepContext) => Promise<void>,
     ): Promise<void> => {
       const rearmed = takeCompactionRearm();
-      await inject(input.runtime, context.firstStepOfTurn || rearmed, context.signal);
+      await inject(
+        input.runtime,
+        context.firstStepOfTurn || rearmed,
+        context.signal,
+        rearmed && !context.firstStepOfTurn,
+      );
       await next();
-      if (takeCompactionRearm()) await inject(input.runtime, true, context.signal);
+      if (takeCompactionRearm()) await inject(input.runtime, true, context.signal, true);
     };
     let hook: IDisposable;
     try {
@@ -403,4 +414,10 @@ function findInjections(history: readonly ContextMessage[], variant: string): nu
       positions.push(index);
   });
   return positions;
+}
+
+function survivedLatestCompaction(history: readonly ContextMessage[], variant: string): boolean {
+  const summaryIndex = history.findLastIndex(isCompactionSummaryMessage);
+  if (summaryIndex < 0) return false;
+  return findInjections(history, variant).some((index) => index > summaryIndex);
 }

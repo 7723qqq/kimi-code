@@ -17,6 +17,13 @@ export interface ParsedFrontmatter {
 
 const FENCE = '---';
 
+function parseYamlText(text: string): unknown {
+  if (typeof Bun !== 'undefined' && typeof Bun.YAML?.parse === 'function') {
+    return Bun.YAML.parse(text);
+  }
+  return loadYaml(text);
+}
+
 export function parseFrontmatter(text: string): ParsedFrontmatter {
   const lines = text.split(/\r?\n/);
   if (lines[0]?.trim() !== FENCE) {
@@ -35,7 +42,7 @@ export function parseFrontmatter(text: string): ParsedFrontmatter {
   }
 
   try {
-    return { data: loadYaml(yamlText) ?? {}, body };
+    return { data: parseYamlText(yamlText) ?? {}, body };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     throw new FrontmatterError(message, error);

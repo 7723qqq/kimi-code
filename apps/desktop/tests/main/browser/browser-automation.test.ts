@@ -1448,6 +1448,23 @@ describe('page dialogs', () => {
     expect(onAnswer).toHaveBeenCalledExactlyOnceWith({ accept: true, files: [await realpath(join(root, 'outside', 'id.png'))], by: 'agent' });
   });
 
+  it('deduplicates repeated child upload approvals and reports WAITING_FOR_USER on user-only dialogs', async () => {
+    const host = createHost();
+    host.setSession(join(root, 'workspace'), 'yolo');
+    const { tab } = await controlledTab(host);
+    const outsideFile = join(root, 'outside', 'id.png');
+    const fileDialogId = openBrowserDialog({ browserId: tab.browserId, kind: 'file', origin: 'https://example.com', multiple: false, onAnswer: vi.fn() })!;
+    const first = await runBrowserAutomation({ ...base, operation: 'page.dialog.respond', tabId: tab.tabId, dialogId: fileDialogId, accept: true, files: [outsideFile] }, undefined, 'session-1');
+    const second = await runBrowserAutomation({ ...base, operation: 'page.dialog.respond', tabId: tab.tabId, dialogId: fileDialogId, accept: true, files: [outsideFile] }, undefined, 'session-1');
+    expect(first.error?.code).toBe('WAITING_FOR_USER');
+    expect(second.error?.code).toBe('WAITING_FOR_USER');
+    expect(listBrowserDialogs(tab.browserId).filter(dialog => dialog.kind === 'upload')).toHaveLength(1);
+
+    const userAlertId = openBrowserDialog({ browserId: tab.browserId, kind: 'alert', origin: 'https://example.com', userOnly: true, message: 'User only notice', onAnswer: vi.fn() })!;
+    const alertResp = await runBrowserAutomation({ ...base, operation: 'page.dialog.respond', tabId: tab.tabId, dialogId: userAlertId, accept: true }, undefined, 'session-1');
+    expect(alertResp.error?.code).toBe('WAITING_FOR_USER');
+  });
+
   it.skipIf(process.platform === 'win32')('quotes upload paths with control characters in the approval error', async () => {
     const host = createHost();
     host.setSession(join(root, 'workspace'), 'yolo');

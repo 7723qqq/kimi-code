@@ -76,7 +76,7 @@ afterEach(() => {
   offToast();
   resetWorktreeManageDialogs();
   worktreesStore().reset();
-  registerWorktreeSettingsOpener(() => undefined);
+  registerWorktreeSettingsOpener(() => {});
   resetKimiClientDeps();
   setProductTracker(noopProductTracker);
   vi.unstubAllGlobals();

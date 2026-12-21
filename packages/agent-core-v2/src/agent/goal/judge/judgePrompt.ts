@@ -91,7 +91,9 @@ export function buildJudgeVerificationPrompt(
   lines.push(
     '',
     'Output the verdict as the LAST thing you write, as a single JSON object:',
-    '{"ok": true, "reason": "..."} or {"ok": false, "reason": "..."}',
+    '{"ok": true, "reason": "..."} when the completion condition is verifiably met,',
+    '{"ok": false, "reason": "..."} when work remains or can still make progress, or',
+    '{"ok": false, "impossible": true, "reason": "..."} ONLY when concrete direct evidence proves the condition is genuinely impossible or blocked by an unresolvable external blocker (never for effort, size, or ordinary bugs).',
   );
   return lines.join('\n');
 }

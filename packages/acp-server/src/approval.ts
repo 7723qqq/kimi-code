@@ -19,6 +19,7 @@ import type {
   SessionApprovalResponse as ApprovalResponse,
 } from '@moonshot-ai/agent-core-v2';
 import { REVIEW_DECISION_LABELS, ReviewDecision } from '@moonshot-ai/agent-core-v2';
+import { t } from '@moonshot-ai/kimi-i18n';
 
 import { displayBlockToAcpContent } from './convert';
 import { acpToolCallId, toolCallLocations } from './events-map';
@@ -103,17 +104,17 @@ function reviewOptions(
           name: opt.label,
           kind: 'allow_once' as const,
         }))
-      : [{ optionId: ids.approve, name: 'Approve', kind: 'allow_once' as const }];
+      : [{ optionId: ids.approve, name: t('acp.approval.approve'), kind: 'allow_once' as const }];
   return [
     ...approveOptions,
     {
       optionId: ids.revise,
-      name: REVIEW_DECISION_LABELS[ReviewDecision.REVISE],
+      name: t('acp.approval.revise'),
       kind: 'reject_once' as const,
     },
     {
       optionId: ids.rejectAndExit,
-      name: REVIEW_DECISION_LABELS[ReviewDecision.REJECT_AND_EXIT],
+      name: t('acp.approval.rejectAndExit'),
       kind: 'reject_once' as const,
     },
   ];
@@ -127,15 +128,29 @@ function reviewOptions(
  * allow-once is the primary action, allow-always the secondary, and reject the
  * terminal/dangerous action that should be hardest to click by accident.
  */
-const CANONICAL_OPTIONS: readonly PermissionOption[] = [
-  { optionId: APPROVE_ONCE_OPTION_ID, name: 'Approve once', kind: 'allow_once' },
-  {
-    optionId: APPROVE_ALWAYS_OPTION_ID,
-    name: 'Approve for this session',
-    kind: 'allow_always',
-  },
-  { optionId: REJECT_OPTION_ID, name: 'Reject', kind: 'reject_once' },
-];
+function canonicalOptions(): readonly PermissionOption[] {
+  return [
+    {
+      optionId: APPROVE_ONCE_OPTION_ID,
+      name: t('acp.approval.approveOnce'),
+      kind: 'allow_once',
+    },
+    {
+      optionId: APPROVE_ALWAYS_OPTION_ID,
+      name: t('acp.approval.approveAlways'),
+      kind: 'allow_always',
+    },
+    { optionId: REJECT_OPTION_ID, name: t('acp.approval.reject'), kind: 'reject_once' },
+  ];
+}
+
+const CANONICAL_SELECTED_LABELS: Readonly<Record<string, string>> = {
+  [APPROVE_ONCE_OPTION_ID]: 'Approve once',
+  approve: 'Approve once',
+  [APPROVE_ALWAYS_OPTION_ID]: 'Approve for this session',
+  approve_for_session: 'Approve for this session',
+  [REJECT_OPTION_ID]: REVIEW_DECISION_LABELS[ReviewDecision.REJECT],
+};
 
 /**
  * Build the {@link PermissionOption}[] surfaced to the ACP client for an
@@ -167,7 +182,7 @@ export function approvalRequestToPermissionOptions(
       rejectAndExit: SPEC_REJECT_AND_EXIT_OPTION_ID,
     });
   }
-  return CANONICAL_OPTIONS;
+  return canonicalOptions();
 }
 
 /**
@@ -298,12 +313,15 @@ export function buildPermissionToolCallUpdate(req: ApprovalRequest): ToolCallUpd
   if (display.kind === 'command') {
     content.push({ type: 'content', content: { type: 'text', text: display.command } });
     if (display.cwd !== undefined) {
-      content.push({ type: 'content', content: { type: 'text', text: `Working directory\n${display.cwd}` } });
+      content.push({
+        type: 'content',
+        content: { type: 'text', text: t('acp.approval.workingDirectory', { cwd: display.cwd }) },
+      });
     }
   }
   content.push({
     type: 'content',
-    content: { type: 'text', text: `Requesting approval to ${req.action}` },
+    content: { type: 'text', text: t('acp.approval.requestingApproval', { action: req.action }) },
   });
   const locations = toolCallLocations(req.toolName, undefined, display);
   return {
@@ -339,5 +357,8 @@ export function attachSelectedLabel(
   }
   const matched = options.find((o) => o.optionId === outcome.optionId);
   if (!matched) return approval;
-  return { ...approval, selectedLabel: matched.name };
+  return {
+    ...approval,
+    selectedLabel: CANONICAL_SELECTED_LABELS[outcome.optionId] ?? matched.name,
+  };
 }

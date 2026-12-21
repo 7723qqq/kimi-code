@@ -10,6 +10,8 @@ import {
 } from './completionGuardConfig';
 
 export {
+  ACTIVATION_TIERS,
+  ActivationTierSchema,
   CompletionGuardChecksSchema,
   CompletionGuardConfigSchema,
   CompletionGuardModeSchema,
@@ -32,6 +34,7 @@ export {
   resolveEffectivePolicy,
 } from './completionGuardConfig';
 export type {
+  ActivationTier,
   CompletionGuardChecks,
   CompletionGuardConfig,
   CompletionGuardMode,

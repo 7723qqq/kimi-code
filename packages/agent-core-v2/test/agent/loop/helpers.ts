@@ -74,13 +74,13 @@ export function makeEchoTool(): EchoTool {
 }
 
 export interface GatedTool extends ExecutableTool<Record<string, never>> {
-  readonly started: Deferred<void>;
+  readonly started: Deferred;
   readonly calls: Array<{ readonly id: string; readonly turnId: number }>;
   release(): void;
 }
 
 export function makeGatedTool(): GatedTool {
-  const started = deferred<void>();
+  const started = deferred();
   const calls: Array<{ readonly id: string; readonly turnId: number }> = [];
   let release!: () => void;
   const gate = new Promise<void>((resolve) => {
@@ -100,7 +100,7 @@ export function makeGatedTool(): GatedTool {
       },
     }),
   };
-  return Object.assign(tool, { started, calls, release: () => release() });
+  return Object.assign(tool, { started, calls, release: () =>{  release(); } });
 }
 
 export function registerTool(ctx: TestAgentContext, tool: ExecutableTool): void {

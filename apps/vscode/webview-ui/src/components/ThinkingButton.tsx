@@ -8,6 +8,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { t } from '@/i18n';
 import { cn } from '@/lib/utils';
 
 interface ThinkingButtonProps {
@@ -69,7 +70,7 @@ export function ThinkingButton({
               {button}
             </DropdownMenuTrigger>
           </TooltipTrigger>
-          <TooltipContent>Thinking effort: {label(effort)}</TooltipContent>
+          <TooltipContent>{t('thinking.effortTooltip', { effort: label(effort) })}</TooltipContent>
         </Tooltip>
         <DropdownMenuContent align="start">
           {options.map((option) => (
@@ -94,10 +95,10 @@ export function ThinkingButton({
 
   const tooltip =
     mode === 'always'
-      ? 'Thinking is always enabled for this model'
+      ? t('thinking.alwaysEnabled')
       : active
-        ? 'Thinking enabled'
-        : 'Enable thinking';
+        ? t('thinking.enabled')
+        : t('thinking.enable');
   return (
     <Tooltip>
       <TooltipTrigger asChild>{button}</TooltipTrigger>

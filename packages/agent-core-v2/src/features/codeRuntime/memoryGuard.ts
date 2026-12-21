@@ -242,6 +242,7 @@ function createDarwinGuard(pid: number, capBytes: number, kill: () => void): Mem
       const proc = Bun.spawn({ cmd: ['ps', '-axo', 'pid=,pgid=,rss='], stdout: 'pipe', stderr: 'ignore', stdin: 'ignore' });
       const out = await new Response(proc.stdout).text();
       await proc.exited;
+      if (disposed || hit) return;
       const rss = darwinRssBytes(out, pid);
       if (rss > capBytes) {
         hit = true;

@@ -335,30 +335,30 @@ describe('same-name skill variants', () => {
     expect(items.map((item) => item.name)).toEqual(['/skill:review', '/skill:review']);
     expect(items.map((item) => item.skillPath)).toEqual(variants.map((skill) => skill.path));
     expect(items.map((item) => item.workspaceLabel)).toEqual(['A', 'B']);
-    expect(matchSlashItem(items, '/skill:review')?.skillPath).toBe(variants[0]!.path);
-    expect(skillIdentity(variants[0]!)).not.toBe(skillIdentity(variants[1]!));
-    expect(skillRefMatches(variants[1]!, { name: 'review', path: variants[1]!.path })).toBe(true);
-    expect(skillRefMatches(variants[0]!, { name: 'review' })).toBe(true);
+    expect(matchSlashItem(items, '/skill:review')?.skillPath).toBe(variants[0].path);
+    expect(skillIdentity(variants[0])).not.toBe(skillIdentity(variants[1]));
+    expect(skillRefMatches(variants[1], { name: 'review', path: variants[1].path })).toBe(true);
+    expect(skillRefMatches(variants[0], { name: 'review' })).toBe(true);
   });
 
   it('keeps the default variant first when descriptions score differently', () => {
     const ordered = [
-      { ...variants[0]!, description: 'Primary documentation' },
-      { ...variants[1]!, description: 'skill:review' },
+      { ...variants[0], description: 'Primary documentation' },
+      { ...variants[1], description: 'skill:review' },
     ];
 
     const matches = filterCommandMatches('/skill:review', buildSlashItems(ordered));
 
     expect(matches.map((match) => match.item.skillPath)).toEqual([
-      variants[0]!.path,
-      variants[1]!.path,
+      variants[0].path,
+      variants[1].path,
     ]);
   });
 
   it('keeps the default variant first when another name shares the rank', () => {
     const ordered = [
-      { ...variants[0]!, description: 'primary' },
-      { ...variants[1]!, description: 'review' },
+      { ...variants[0], description: 'primary' },
+      { ...variants[1], description: 'review' },
       { name: 'reviewer', description: 'review', path: '/work/C/reviewer/SKILL.md', workspaceDir: '/work/C' },
     ];
 
@@ -367,8 +367,8 @@ describe('same-name skill variants', () => {
     );
 
     expect(matches.map((match) => match.item.skillPath)).toEqual([
-      variants[0]!.path,
-      variants[1]!.path,
+      variants[0].path,
+      variants[1].path,
       '/work/C/reviewer/SKILL.md',
     ]);
   });
@@ -386,7 +386,7 @@ describe('same-name skill variants', () => {
     expect(skillDirectoryName('/work/project/')).toBe('project');
     expect(skillDirectoryName('C:\\work\\project\\')).toBe('project');
     expect(skillDirectoryName('/')).toBe('/');
-    expect(skillDirectoryName(undefined)).toBeUndefined();
+    expect(skillDirectoryName()).toBeUndefined();
   });
 });
 
@@ -397,7 +397,7 @@ describe('skill source labels', () => {
     expect(skillSourceKind('extra')).toBe('global');
     expect(skillSourceKind('plugin')).toBe('plugin');
     expect(skillSourceKind('builtin')).toBe('builtin');
-    expect(skillSourceKind(undefined)).toBeUndefined();
+    expect(skillSourceKind()).toBeUndefined();
 
     const items = buildSlashItems([
       { name: 'global-skill', description: 'Global', source: 'user' },

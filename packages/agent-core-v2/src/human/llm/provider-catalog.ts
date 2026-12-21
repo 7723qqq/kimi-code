@@ -63,6 +63,7 @@ export interface CatalogProviderInfo {
   readonly env?: Readonly<Record<string, string>>;
   readonly modelSource?: 'static' | 'discover' | 'oauth-catalog';
   readonly source?: Readonly<Record<string, unknown>>;
+  readonly registry?: string;
   readonly toolMessageConversion?: ToolMessageConversion;
 }
 

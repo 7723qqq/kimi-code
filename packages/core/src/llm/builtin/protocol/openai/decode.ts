@@ -15,12 +15,12 @@ import {
 } from 'openai';
 import { v4 as randomUUID } from 'uuid';
 
-import { headersToRecord, parseRetryAfterMs } from '#/llm/protocol/kit/http';
+import { headersToRecord, parseRetryAfterMs } from '@moonshot-ai/core/llm/protocol/kit/http';
 import {
   toReasoningDetailsElement,
   type ReasoningDetailsElement,
-} from '#/llm/protocol/kit/reasoning-details';
-import type { DecodeSink, Decoder } from '#/llm/protocol/protocol';
+} from '@moonshot-ai/core/llm/protocol/kit/reasoning-details';
+import type { DecodeSink, Decoder } from '@moonshot-ai/core/llm/protocol/protocol';
 import {
   isTransientHttpStatus,
   toLlmStatusErrorMessage,
@@ -28,7 +28,7 @@ import {
   isUnreachableConnection,
   sanitizeTransportErrorMessage,
   toLlmTransportErrorMessage,
-} from '#/llm/protocol/rules/status';
+} from '@moonshot-ai/core/llm/protocol/rules/status';
 
 
 export type RawUsage = {
@@ -297,7 +297,7 @@ export function createDecoder(
       return [];
     }
     const streamIndex = toolCall.index;
-    const extras = toolCall.extras !== undefined && toolCall.extras !== null ? toolCall.extras : undefined;
+    const extras = toolCall.extras ?? undefined;
     const functionName = toolCall.function?.name;
     const functionArguments = toolCall.function?.arguments;
     const hasConcreteName = typeof functionName === 'string' && functionName.length > 0;

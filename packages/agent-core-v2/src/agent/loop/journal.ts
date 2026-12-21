@@ -30,8 +30,8 @@ import {
   type LoopRecordedEvent,
 } from '#/agent/contextMemory/loopEventFold';
 import type { AssistantMessage, Message, ToolDescription, UserMessage } from '@moonshot-ai/core/llm/message';
+import { toPublicUsage } from '@moonshot-ai/core/llm/usage';
 
-import { usageFromCore } from '#/human/llm/usage';
 
 import { CoreLoopEvent, turnOutcomeReason } from './coreLoopEvent';
 import { contextFromHistoryEntry, historyFromContextPreservingToolNotes } from './history';
@@ -504,7 +504,7 @@ export class LoopJournal implements IDisposable {
           turnId: String(event.turnId),
           step: event.step,
           finishReason: stepFinishReason(event.outcome, assistant),
-          usage: usageFromCore(assistant?.attributes?.usage),
+          usage: assistant?.attributes?.usage === undefined ? undefined : toPublicUsage(assistant.attributes.usage),
           llmFirstTokenLatencyMs: event.timing?.firstTokenLatencyMs ?? event.llmTiming?.llmFirstTokenLatencyMs,
           llmStreamDurationMs: event.timing?.streamDurationMs ?? event.llmTiming?.llmStreamDurationMs,
           llmRequestBuildMs: event.timing?.requestBuildMs,

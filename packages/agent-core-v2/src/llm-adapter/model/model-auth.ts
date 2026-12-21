@@ -18,7 +18,7 @@ import {
 
 import { CONFIG_INVALID_ERROR_CODE } from '../contract/errors';
 import { ProtocolSchema, type Protocol } from '../protocol/protocol';
-import type { IProviderService, ProviderConfig, ProvidersSection } from '../provider/provider';
+import type { IProviderService, ProviderConfig, ProviderRegistryConfig, ProvidersSection } from '../provider/provider';
 import { explainProviderEndpoint, getProviderDefinition } from '../provider/provider-definition';
 import type { IModelService, ModelRecord, ModelsSection } from './model';
 import type { ResolvedModelAuthMaterial } from './model.types';
@@ -31,6 +31,7 @@ export function resolveModelAuthMaterial(args: {
   readonly model: ModelRecord;
   readonly provider: ProviderConfig | undefined;
   readonly providerName: string;
+  readonly registry?: ProviderRegistryConfig | undefined;
 }): ResolvedModelAuthMaterial {
   const modelApiKey = nonEmpty(args.model.apiKey);
   if (modelApiKey !== undefined && args.model.oauth !== undefined) {
@@ -56,7 +57,7 @@ export function resolveModelAuthMaterial(args: {
     providerAuthType === undefined
       ? {}
       : explainProviderEndpoint(providerAuthType, args.provider?.env ?? {}, args.providerName);
-  const declared = declaredProviderCredential(args.provider ?? {}, args.providerName);
+  const declared = declaredProviderCredential(args.provider ?? {}, args.providerName, args.registry);
   if (declared.kind === 'conflict') {
     throw new Error2(CONFIG_INVALID_ERROR_CODE, declared.message);
   }

@@ -610,12 +610,15 @@ describe('KimiTUI startup', () => {
   });
 
   it('completes remote @ mentions through the live session', async () => {
-    const suggestFiles = mock(async () => ({
-      items: [{ path: 'src/app.ts', name: 'app.ts', kind: 'file', matchPositions: [0] }],
-      truncated: false,
-    }));
+    const suggestFilesStream = mock(async function* () {
+      yield {
+        phase: 'final' as const,
+        items: [{ path: 'src/app.ts', name: 'app.ts', kind: 'file' as const, matchPositions: [0] }],
+        truncated: false,
+      };
+    });
     const session = makeSession();
-    const harness = makeHarness(session, { suggestFiles });
+    const harness = makeHarness(session, { suggestFilesStream });
     const driver = makeDriver(harness, makeStartupInput({ model: 'k2' }));
     await driver.init();
     await driver.setSession(session);
@@ -633,10 +636,12 @@ describe('KimiTUI startup', () => {
       signal: new AbortController().signal,
     });
 
-    expect(suggestFiles).toHaveBeenCalledWith(driver.state.appState.workDir, {
+    expect(suggestFilesStream).toHaveBeenCalledWith(driver.state.appState.workDir, {
       query: 'app',
+      limit: 20,
       sessionId: session.id,
       followGitignore: false,
+      signal: expect.any(AbortSignal),
     });
     expect(result?.items[0]).toMatchObject({ value: '@src/app.ts' });
   });

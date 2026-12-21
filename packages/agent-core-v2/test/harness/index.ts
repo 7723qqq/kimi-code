@@ -65,3 +65,5 @@ export {
   type RpcSnapshotEntry,
   type WireSnapshotEntry,
 } from './snapshots';
+
+export { useTestkitModel, useTestkitModels, testkitRequester } from './testkit';

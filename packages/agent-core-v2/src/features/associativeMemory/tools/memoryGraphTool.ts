@@ -240,7 +240,7 @@ export class MemoryGraphTool implements IMemoryGraphTool {
       maxTokens: undefined,
       includeHistory: false,
       scope: args.scope,
-      reinforce: true,
+      reinforce: false,
     });
     if (explained.trace.length === 0 && explained.dropped.length === 0) {
       return { output: t('toolsV2.memoryGraph.noTrace') };

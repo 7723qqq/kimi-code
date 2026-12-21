@@ -26,6 +26,37 @@ export default {
   },
   thinking: {
     thinking: 'Thinking',
+    effortTooltip: 'Thinking effort: {{effort}}',
+    alwaysEnabled: 'Thinking is always enabled for this model',
+    enabled: 'Thinking enabled',
+    enable: 'Enable thinking',
+  },
+  compaction: {
+    compacting: 'Compacting context…',
+    compacted: 'Context compacted',
+  },
+  planMode: {
+    activeTooltip: 'Plan mode active (click to exit)',
+    enterTooltip: 'Enter plan mode',
+  },
+  streamingConfirm: {
+    defaultDescription: 'The current conversation is still generating a response. This action will truncate the output. Are you sure you want to continue?',
+    continue: 'Continue',
+  },
+  media: {
+    failedProcess: 'Failed to process media file',
+    failedPick: 'Failed to pick media',
+    maxFiles: 'Maximum {{count}} media files allowed',
+    unsupportedFormat: 'Unsupported format. Use PNG, JPEG, GIF, WebP, HEIC, MP4, WebM or MOV',
+    fileTooLarge: 'File exceeds {{mb}}MB limit',
+    totalTooLarge: 'Total media size exceeds {{mb}}MB limit',
+  },
+  errors: {
+    failedToInitialize: 'Failed to initialize',
+    bridgeTimeout: 'Bridge {{method}} timed out',
+    connectionTimeout: 'Connection timed out.',
+    unableToSend: 'Unable to send the message.',
+    saveModelSettingsFailed: 'Failed to save model settings: {{detail}}',
   },
   header: {
     session: 'Session',
@@ -85,6 +116,9 @@ export default {
     deleteTitle: 'Delete MCP Server?',
     deleteBody: 'This will remove "{{name}}" from your configuration. This action cannot be undone.',
     deleting: 'Deleting…',
+    recommendedPlaywright: 'Browser automation and web scraping with headless Chrome',
+    recommendedContext7: 'Up-to-date documentation for any library directly in your prompt',
+    recommendedGithub: 'Repository management, file operations, and GitHub API integration',
   },
   filePicker: {
     selectMedia: 'Select images or videos…',
@@ -147,6 +181,12 @@ export default {
   inputArea: {
     exitPlanMode: 'Exit Plan Mode',
     addFilesOrMedia: 'Add files or media',
+    noModels: 'No models available',
+    followUpPlaceholder: 'Add a follow-up…',
+    placeholder: 'Ask Kimi Code… (/ commands · @ files · Alt+K code)',
+    switchCacheNote: 'Note: Switching models or thinking effort invalidates the existing prompt cache. Start a new conversation to avoid extra token costs.',
+    exitPlanConfirm: 'The agent is still working. Exiting plan mode now will affect the current turn. Are you sure you want to exit plan mode immediately?',
+    exitPlanNow: 'Exit Now',
   },
   displayBlocks: {
     shellCommand: 'Shell Command',
@@ -156,6 +196,10 @@ export default {
   },
   approval: {
     respondFailed: 'Could not send your answer: {{detail}}',
+    allowAction: 'Allow this {{action}}?',
+    yes: 'Yes',
+    yesForSession: 'Yes, for this session',
+    no: 'No',
   },
   fileChanges: {
     undoAllConfirm: 'Undo changes in {{count}} file(s)? Their current contents are saved first.',
@@ -176,6 +220,17 @@ export default {
     unableToKeep: 'Unable to keep changes: {{detail}}',
     fileCount: '{{count}} file',
     filesCount: '{{count}} files',
+  },
+  toolRenderers: {
+    todoUpdated: 'Todo list updated',
+    written: '✓ Written',
+    replaced: '✓ Replaced successfully',
+    subagentTask: 'subagent task',
+    updateTodos: 'Update Todos',
+    inDirectory: 'in {{directory}}',
+    commandFallback: 'command',
+    fileFallback: 'file',
+    patternFallback: 'pattern',
   },
   common: {
     retry: 'Retry',

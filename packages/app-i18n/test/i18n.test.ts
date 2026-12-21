@@ -99,6 +99,13 @@ describe('createKimiI18n', () => {
     expect(i18n.global.t('account.unnamedWorkspace')).toBe('未设置');
   });
 
+  it('uses unified optional-first feedback contact placeholder in en and zh', () => {
+    const i18n = createKimiI18n({ locale: 'en' });
+    expect(i18n.global.t('feedback.contactPlaceholder')).toBe('(Optional) Email address for follow-up');
+    i18n.global.locale.value = 'zh';
+    expect(i18n.global.t('feedback.contactPlaceholder')).toBe('（选填）输入邮箱，便于我们跟进');
+  });
+
   it('falls back to English for an unsupported locale', () => {
     const i18n = createKimiI18n({ locale: 'en' });
     i18n.global.locale.value = 'fr';

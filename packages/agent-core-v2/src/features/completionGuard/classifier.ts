@@ -5,10 +5,17 @@ import type { BlockerInfo } from './types';
 
 export type ClassifiedToolKind = 'edit' | 'verify' | 'other';
 
+export interface ShellEditInfo {
+  readonly targets: readonly string[];
+  readonly estimatedLines: number;
+  readonly firstMutationIndex: number;
+}
+
 export interface ClassifiedToolCall {
   readonly kind: ClassifiedToolKind;
   readonly target: string | undefined;
   readonly cmd: string | undefined;
+  readonly shellEdits?: ShellEditInfo;
 }
 
 function parseJsonObject(raw: string | null): Record<string, unknown> | undefined {
@@ -50,20 +57,166 @@ export function extractShellCommand(args: Record<string, unknown> | undefined): 
   return undefined;
 }
 
-function matchesVerifyCommand(
+const SHELL_SOURCE_PATH_RE =
+  /(?:[A-Za-z]:[\\/]|\.{1,2}[\\/]|\/)?(?:[\w.@+-]+[\\/])*[\w.@+-]+\.(?:rs|ts|tsx|js|jsx|mjs|cjs|py|go|toml|json|md|css|scss|html|sh|yml|yaml|sql|c|cc|cpp|h|hpp|java|kt|rb|php|swift)(?![A-Za-z0-9_])/gi;
+
+const SHELL_SCRIPT_WRITE_RE =
+  /(?:\.write_text\s*\(|\.write_bytes\s*\(|\bopen\s*\([^)]*['"][rbtu]*[wax][rbtu+]*['"]|\b(?:fs\.)?(?:writeFile|appendFile|writeFileSync|appendFileSync)\s*\(|\bFile\.write\s*\(|\bshutil\.(?:copy|copyfile|move|rmtree)\s*\(|\bos\.(?:replace|rename|remove|unlink)\s*\()/;
+
+function isIgnoredShellTarget(raw: string): boolean {
+  const normalized = raw.trim().replace(/^['"]|['"]$/g, '').replaceAll('\\', '/');
+  if (normalized.length === 0) return true;
+  if (normalized.includes('://') || normalized.startsWith('$') || normalized.startsWith('%')) return true;
+  const lower = normalized.toLowerCase();
+  if (lower === '/dev/null' || lower.startsWith('/dev/') || lower.startsWith('/tmp/')) return true;
+  if (lower.includes('/tmp/') || lower.includes('/var/tmp/')) return true;
+  return false;
+}
+
+function collectShellTargets(text: string): string[] {
+  const out: string[] = [];
+  for (const match of text.match(SHELL_SOURCE_PATH_RE) ?? []) {
+    const target = match.replace(/^['"]|['"]$/g, '');
+    if (!isIgnoredShellTarget(target)) out.push(target);
+  }
+  return out;
+}
+
+function isTrackedRedirectionTarget(raw: string): boolean {
+  if (isIgnoredShellTarget(raw)) return false;
+  const target = raw.trim().replace(/^['"]|['"]$/g, '');
+  return /\.(?:rs|ts|tsx|js|jsx|mjs|cjs|py|go|toml|json|md|css|scss|html|sh|yml|yaml|sql|c|cc|cpp|h|hpp|java|kt|rb|php|swift)$/i.test(target);
+}
+
+function detectShellEdits(cmd: string): ShellEditInfo | undefined {
+  const targets = new Set<string>();
+  const mutationIndices: number[] = [];
+  const addTargets = (text: string): void => {
+    for (const target of collectShellTargets(text)) targets.add(target);
+  };
+
+  const redirectionRe = /(?:^|[^0-9&<])>{1,2}\s*("[^"]+"|'[^']+'|[^\s;|&<>()]+)/g;
+  for (const match of cmd.matchAll(redirectionRe)) {
+    const raw = (match[1] ?? '').replace(/^['"]|['"]$/g, '');
+    if (!isTrackedRedirectionTarget(raw)) continue;
+    targets.add(raw);
+    mutationIndices.push(match.index ?? 0);
+  }
+
+  const teeRe = /\btee\b([^;&|\n]*)/g;
+  for (const match of cmd.matchAll(teeRe)) {
+    let matched = false;
+    for (const token of (match[1] ?? '').split(/\s+/).filter(Boolean)) {
+      if (token.startsWith('-')) continue;
+      const raw = token.replace(/^['"]|['"]$/g, '');
+      if (!isTrackedRedirectionTarget(raw)) continue;
+      targets.add(raw);
+      matched = true;
+    }
+    if (matched) mutationIndices.push(match.index ?? 0);
+  }
+
+  const sedInPlaceRe =
+    /\bsed\b[^;&|\n]*?(?:\s-i(?:\S*)?(?=\s|$|\||;|&)|\s--in-place(?:=\S+)?(?=\s|$|\||;|&))/g;
+  for (const match of cmd.matchAll(sedInPlaceRe)) {
+    const slice = cmd.slice(match.index ?? 0);
+    const found = collectShellTargets(slice);
+    if (found.length === 0) targets.add('<shell>');
+    else for (const target of found) targets.add(target);
+    mutationIndices.push(match.index ?? 0);
+  }
+
+  const perlInPlaceRe = /\bperl\b[^;&|\n]*?\s-[a-zA-Z]*i[a-zA-Z]*(?=\s|$|\||;|&)/g;
+  for (const match of cmd.matchAll(perlInPlaceRe)) {
+    const slice = cmd.slice(match.index ?? 0);
+    const found = collectShellTargets(slice);
+    if (found.length === 0) targets.add('<shell>');
+    else for (const target of found) targets.add(target);
+    mutationIndices.push(match.index ?? 0);
+  }
+
+  const interpreterRe = /\b(?:python3?|python2|node|deno|bun|ruby|php)\b/g;
+  for (const match of cmd.matchAll(interpreterRe)) {
+    const start = match.index ?? 0;
+    const rest = cmd.slice(start);
+    const firstLineEnd = rest.indexOf('\n');
+    const firstLine = firstLineEnd < 0 ? rest : rest.slice(0, firstLineEnd);
+    const isHeredoc = /<<-?\s*['"]?\w+['"]?/.test(firstLine);
+    const boundary = isHeredoc ? null : /[;&|\n]/.exec(rest);
+    const slice = boundary === null ? rest : rest.slice(0, boundary.index);
+    if (!SHELL_SCRIPT_WRITE_RE.test(slice)) continue;
+    addTargets(slice);
+    mutationIndices.push(start);
+  }
+
+  const patchRe = /\b(?:git\s+apply|apply_patch)\b/g;
+  for (const match of cmd.matchAll(patchRe)) {
+    addTargets(cmd.slice(match.index ?? 0));
+    if (targets.size === 0) targets.add('<shell>');
+    mutationIndices.push(match.index ?? 0);
+  }
+
+  const formatterRe =
+    /\b(?:prettier|eslint|biome|stylelint)\b[^;&|\n]*\s(?:--write|--fix|-w)(?=\s|$|\||;|&)/g;
+  for (const match of cmd.matchAll(formatterRe)) {
+    addTargets(cmd.slice(match.index ?? 0));
+    if (targets.size === 0) targets.add('<shell>');
+    mutationIndices.push(match.index ?? 0);
+  }
+
+  if (/\bcargo\s+fmt\b/.test(cmd) && !/\bcargo\s+fmt\b[^;&|\n]*--check/.test(cmd)) {
+    mutationIndices.push(cmd.search(/\bcargo\s+fmt\b/));
+    targets.add('<shell>');
+  }
+
+  if (/\brustfmt\b/.test(cmd) && !/\brustfmt\b[^;&|\n]*--check/.test(cmd)) {
+    mutationIndices.push(cmd.search(/\brustfmt\b/));
+    addTargets(cmd);
+    if (targets.size === 0) targets.add('<shell>');
+  }
+
+  if (mutationIndices.length === 0) return undefined;
+  const estimatedLines = Math.max(
+    1,
+    Math.min(400, cmd.split('\n').filter((line) => line.trim().length > 0).length),
+  );
+  return {
+    targets: targets.size > 0 ? [...targets] : ['<shell>'],
+    estimatedLines,
+    firstMutationIndex: Math.min(...mutationIndices),
+  };
+}
+
+function findVerifyCommandIndex(
   cmd: string,
   patterns: readonly string[],
   goalCheckCmd: string,
-): boolean {
+): number {
   const lower = cmd.toLowerCase();
-  const goalLower = goalCheckCmd.trim().toLowerCase();
-  if (goalLower.length > 0 && lower.includes(goalLower)) {
-    return true;
+  const candidates = [goalCheckCmd.trim().toLowerCase(), ...patterns.map((pattern) => pattern.trim().toLowerCase())];
+  let best = -1;
+  for (const candidate of candidates) {
+    if (candidate.length === 0) continue;
+    let searchFrom = 0;
+    while (searchFrom < lower.length) {
+      const index = lower.indexOf(candidate, searchFrom);
+      if (index < 0) break;
+      const before = lower.slice(0, index);
+      const after = lower[index + candidate.length];
+      const atBoundaryStart =
+        index === 0 ||
+        /(?:^|[;&|\n]+\s*)(?:timeout\s+(?:\S+\s+)?|env\s+|[a-z_][a-z0-9_]*=\S+\s+)*(?:(?:bun|npm|pnpm)\s+run\s+|(?:yarn|npx|bunx)\s+|uv\s+run\s+)?$/.test(
+          before,
+        );
+      const atBoundaryEnd = after === undefined || /[\s;&|]/.test(after);
+      if (atBoundaryStart && atBoundaryEnd) {
+        if (best < 0 || index < best) best = index;
+        break;
+      }
+      searchFrom = index + 1;
+    }
   }
-  return patterns.some((pattern) => {
-    const p = pattern.trim().toLowerCase();
-    return p.length > 0 && lower.includes(p);
-  });
+  return best;
 }
 
 export function classifyToolCall(
@@ -83,8 +236,18 @@ export function classifyToolCall(
 
   if (checks.shellToolNames.has(nameLower)) {
     const cmd = extractShellCommand(args);
-    if (cmd !== undefined && matchesVerifyCommand(cmd, checks.verifyPatterns, checks.goalCheckCmd)) {
-      return { kind: 'verify', target: undefined, cmd };
+    if (cmd !== undefined) {
+      const shellEdits = detectShellEdits(cmd);
+      const verifyIndex = findVerifyCommandIndex(cmd, checks.verifyPatterns, checks.goalCheckCmd);
+      if (shellEdits !== undefined) {
+        if (verifyIndex >= shellEdits.firstMutationIndex) {
+          return { kind: 'verify', target: undefined, cmd, shellEdits };
+        }
+        return { kind: 'edit', target: shellEdits.targets[0], cmd, shellEdits };
+      }
+      if (verifyIndex >= 0) {
+        return { kind: 'verify', target: undefined, cmd };
+      }
     }
     return { kind: 'other', target: undefined, cmd };
   }
@@ -139,30 +302,68 @@ const EXPLICIT_DECISION_BLOCKER_PATTERNS: readonly { readonly re: RegExp; readon
   { re: /\b(?:missing credentials?|requires? (?:api key|login|approval|permission))\b/i, label: 'missing_credential_or_approval' },
 ];
 
+const PSEUDO_BLOCKER_PATTERNS: readonly { readonly re: RegExp; readonly label: string }[] = [
+  { re: /(?:要不要|是否|需不需要)(?:继续|推进|做下|进行下)/, label: 'ask_to_continue' },
+  { re: /(?:下一批|下一个模块|下一会话|下个会话|待后续|后续再做)/, label: 'batch_or_session_deferral' },
+  { re: /(?:一个会话做不完|单次会话.{0,12}上限|几天的活|工作量太大|体量太大)/, label: 'human_effort_estimate' },
+  { re: /\b(?:shall i continue|would you like me to (?:continue|proceed)|ready for the next batch|too large for (?:one|a single) session|across multiple sessions|follow-up session)\b/i, label: 'ask_to_continue_or_defer' },
+];
+
 const UNBLOCKED_BACKLOG_RE =
   /(?:剩余|未完成|unported|未跑任何验证|尚未验证|红项\s*\d+|still remaining|left to port)/i;
+
+export interface DetectBlockerOptions {
+  readonly hasUnfinishedWork?: boolean;
+}
+
+const EXTERNAL_UNBLOCKABLE_PATTERNS: readonly { readonly re: RegExp; readonly label: string }[] = [
+  { re: /\b(?:missing credentials?|requires? (?:api key|login|approval|permission))\b/i, label: 'missing_credential_or_approval' },
+  { re: /需要(?:你|用户)(?:提供|授权|登录|配置)/, label: 'user_input_required' },
+  { re: /无法继续[，,：:\s]*(?:因为|由于|缺少)/, label: 'explicit_hard_blocker' },
+];
 
 export function detectRealBlocker(
   assistantText: string,
   lastErrorText: string | undefined,
+  options: DetectBlockerOptions = {},
 ): BlockerInfo {
   if (lastErrorText !== undefined) {
     for (const pattern of HARD_TOOL_BLOCKER_PATTERNS) {
       if (pattern.re.test(lastErrorText)) {
-        return { blocked: true, reason: `tool_error:${pattern.label}` };
+        return { blocked: true, reason: `tool_error:${pattern.label}`, kind: 'hard_tool_blocker' };
+      }
+    }
+  }
+
+  for (const pattern of EXTERNAL_UNBLOCKABLE_PATTERNS) {
+    if (pattern.re.test(assistantText)) {
+      return { blocked: true, reason: pattern.label, kind: 'decision_blocker' };
+    }
+  }
+
+  for (const pattern of PSEUDO_BLOCKER_PATTERNS) {
+    if (pattern.re.test(assistantText)) {
+      return { blocked: false, reason: pattern.label, kind: 'pseudo_blocker_rejected' };
+    }
+  }
+
+  if (options.hasUnfinishedWork === true) {
+    for (const pattern of EXPLICIT_DECISION_BLOCKER_PATTERNS) {
+      if (pattern.re.test(assistantText)) {
+        return { blocked: false, reason: `unfinished_work:${pattern.label}`, kind: 'pseudo_blocker_rejected' };
       }
     }
   }
 
   for (const pattern of EXPLICIT_DECISION_BLOCKER_PATTERNS) {
     if (pattern.re.test(assistantText)) {
-      return { blocked: true, reason: pattern.label };
+      return { blocked: true, reason: pattern.label, kind: 'decision_blocker' };
     }
   }
 
   if (UNBLOCKED_BACKLOG_RE.test(assistantText)) {
-    return { blocked: false, reason: undefined };
+    return { blocked: false, reason: undefined, kind: 'none' };
   }
 
-  return { blocked: false, reason: undefined };
+  return { blocked: false, reason: undefined, kind: 'none' };
 }

@@ -44,7 +44,9 @@ const ENDPOINTS = [_]Endpoint{
     // ── absent exports ─────────────────────────────────────────────────────
     // Verified by enumerating `Object.keys(await import('node:*'))` under both
     // runtimes and diffing. Every name below is present in Node 24 and absent
-    // in Bun 1.4.4. Only names with no `_` prefix are listed: the underscore
+    // in Bun 1.5.0 (re-probed after the 1.5 upgrade; node:dns.resolveTlsa,
+    // node:dns/promises.resolveTlsa and node:util.diff were retired there).
+    // Only names with no `_` prefix are listed: the underscore
     // ones (`_http_server.STATUS_CODES`, `net._createServerHandle`) are private
     // internals no application should reach for.
     .{ .module = "node:module", .name = "registerHooks", .kind = .missing, .note = "absent in Bun; use Bun.plugin() for module hooks" },
@@ -55,10 +57,7 @@ const ENDPOINTS = [_]Endpoint{
     .{ .module = "node:v8", .name = "queryObjects", .kind = .missing, .note = "absent in Bun" },
     .{ .module = "node:crypto", .name = "encapsulate", .kind = .missing, .note = "absent in Bun; use ML-KEM keys through crypto.subtle" },
     .{ .module = "node:crypto", .name = "decapsulate", .kind = .missing, .note = "absent in Bun; use ML-KEM keys through crypto.subtle" },
-    .{ .module = "node:dns", .name = "resolveTlsa", .kind = .missing, .note = "absent in Bun" },
-    .{ .module = "node:dns/promises", .name = "resolveTlsa", .kind = .missing, .note = "absent in Bun" },
     .{ .module = "node:domain", .name = "Domain", .kind = .missing, .note = "absent in Bun; domains are deprecated in Node too" },
-    .{ .module = "node:util", .name = "diff", .kind = .missing, .note = "absent in Bun (it is re-exported through node:sys as well)" },
     .{ .module = "node:util", .name = "getCallSite", .kind = .missing, .note = "absent in Bun" },
     .{ .module = "node:util", .name = "transferableAbortController", .kind = .missing, .note = "absent in Bun" },
     .{ .module = "node:util", .name = "transferableAbortSignal", .kind = .missing, .note = "absent in Bun" },

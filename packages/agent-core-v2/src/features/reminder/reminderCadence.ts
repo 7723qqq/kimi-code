@@ -20,7 +20,7 @@ export function resolveReminderCadence(input: ReminderCadenceInput): ReminderCad
   let newTurns = 0;
   for (let i = lastInjectedAt + 1; i < history.length; i++) {
     const message = history[i];
-    if (message?.role === 'assistant') newTurns += 1;
+    if (message?.role === 'assistant' && (message.toolCalls?.length ?? 0) === 0) newTurns += 1;
     if (
       message?.role === 'user' &&
       message.origin?.kind !== 'injection' &&

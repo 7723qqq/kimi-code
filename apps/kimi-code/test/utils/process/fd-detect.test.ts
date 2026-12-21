@@ -115,7 +115,7 @@ describe('detectFdPath', () => {
     const detected = detectFdPath({
       binDir: () => binDir,
       platform: 'win32',
-      resolveCommandPath: () => undefined,
+      resolveCommandPath: () => {},
       spawnSync: () => ({ status: 0 }),
     });
 

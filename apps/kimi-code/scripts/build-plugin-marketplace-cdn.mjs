@@ -1,11 +1,7 @@
 #!/usr/bin/env bun
-import { createHash } from 'node:crypto';
-import { createReadStream, createWriteStream } from 'node:fs';
 import { cp, mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
-
-import yazl from 'yazl';
 
 import { readPluginManifestVersion } from './plugin-manifest-version.mjs';
 
@@ -130,40 +126,36 @@ async function materializeEntrySource(source, pluginsRoot, outDir) {
 }
 
 async function fileSha256(file) {
-  const hash = createHash('sha256');
-  const stream = createReadStream(file);
-  for await (const chunk of stream) hash.update(chunk);
+  const hash = new Bun.CryptoHasher('sha256');
+  const reader = Bun.file(file).stream().getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    hash.update(value);
+  }
   return hash.digest('hex');
 }
 
 async function zipDirectory(sourceRoot, outputFile) {
   await mkdir(dirname(outputFile), { recursive: true });
-  const zipfile = new yazl.ZipFile();
-  const output = createWriteStream(outputFile);
-  const done = new Promise((resolveDone, rejectDone) => {
-    output.on('close', resolveDone);
-    output.on('error', rejectDone);
-    zipfile.outputStream.on('error', rejectDone);
-  });
-  zipfile.outputStream.pipe(output);
-  await addDirectoryToZip(zipfile, sourceRoot, basename(sourceRoot));
-  zipfile.end();
-  await done;
+  const entries = {};
+  await addDirectoryToZip(entries, sourceRoot, sourceRoot, basename(sourceRoot));
+  await Bun.Archive.write(outputFile, entries, { format: 'zip' });
 }
 
-async function addDirectoryToZip(zipfile, root, zipRoot) {
-  const entries = await readdir(root, { withFileTypes: true });
-  entries.sort((a, b) => a.name.localeCompare(b.name));
-  for (const entry of entries) {
+async function addDirectoryToZip(entries, root, baseRoot, zipRoot) {
+  const dirEntries = await readdir(root, { withFileTypes: true });
+  dirEntries.sort((a, b) => a.name.localeCompare(b.name));
+  for (const entry of dirEntries) {
     if (entry.isDirectory() && SKIP_DIRS.has(entry.name)) continue;
     if (entry.isFile() && SKIP_FILES.has(entry.name)) continue;
 
     const absolutePath = resolve(root, entry.name);
-    const zipPath = `${zipRoot}/${relative(root, absolutePath).replaceAll(sep, '/')}`;
     if (entry.isDirectory()) {
-      await addDirectoryToZip(zipfile, absolutePath, zipPath);
+      await addDirectoryToZip(entries, absolutePath, baseRoot, zipRoot);
     } else if (entry.isFile()) {
-      zipfile.addFile(absolutePath, zipPath);
+      const relativePath = relative(baseRoot, absolutePath).replaceAll(sep, '/');
+      entries[`${zipRoot}/${relativePath}`] = Bun.file(absolutePath);
     }
   }
 }

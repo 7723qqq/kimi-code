@@ -1,7 +1,7 @@
 import { getTokenProvider } from '@aws/bedrock-token-generator';
 
 import { errorStatusCode } from '@moonshot-ai/core/llm/errors';
-import type { LlmCredential, LlmCredentialProvider } from '#/llm/requester/requester';
+import type { LlmCredential, LlmCredentialProvider } from '@moonshot-ai/core/llm/requester/requester';
 
 export interface BedrockTokenProviderOptions {
   readonly region?: string;

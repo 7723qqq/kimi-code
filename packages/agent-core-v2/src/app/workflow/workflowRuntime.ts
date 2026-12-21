@@ -5,16 +5,19 @@ import { join, resolve, isAbsolute } from 'pathe';
 
 import type { ILogService } from '#/_base/log/log';
 import { IAgentProfileService } from '#/agent/profile/profile';
+import type { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 import type { WebSearchProvider } from '#/features/web/tools/web-search/web-search';
 import type { IHostTimerHandle, IHostTimers } from '#/os/interface/hostTimers';
 import type { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import type { ISessionContext } from '#/session/sessionContext/sessionContext';
 import type { ISessionSubagentService } from '#/session/subagent/subagent';
 
+import { assertSubagentDepthAllowed } from '#/session/agentLifecycle/subagentMetadata';
 import { WORKFLOW_SANDBOX_WORKER_SOURCE } from './workflowSandboxWorker';
 import type { WorkflowRunEntry, AgentOpts } from './workflowTypes';
 
 const MAX_CONCURRENT = Math.min(16, 2 * (navigator?.hardwareConcurrency ?? 4));
+const MAX_TOTAL_WORKFLOW_AGENTS = 128;
 
 const GLOB_WALK_IGNORED_DIRS = new Set(['node_modules', '.git']);
 const MAX_GLOB_WALK_DEPTH = 8;
@@ -88,6 +91,7 @@ export interface WorkflowRuntimeDeps {
   readonly lifecycle: IAgentLifecycleService;
   readonly subagents: ISessionSubagentService;
   readonly sessionContext: ISessionContext;
+  readonly sessionMetadata?: ISessionMetadata;
   readonly log: ILogService;
   readonly callerAgentId: string;
   readonly workspaceRoot: string;
@@ -117,8 +121,18 @@ export async function executeWorkflow(opts: WorkflowRunOptions): Promise<unknown
 
   const agentHook = async (prompt: string, agentOpts?: AgentOpts): Promise<unknown> => {
     if (typeof prompt !== 'string' || prompt.length === 0) return null;
+    if (entry.agentCount >= MAX_TOTAL_WORKFLOW_AGENTS) {
+      deps.log.warn('workflow.agent.limitExceeded', {
+        runId: entry.runId,
+        maxAgents: MAX_TOTAL_WORKFLOW_AGENTS,
+      });
+      throw new Error(`Workflow exceeded maximum agent spawn limit (${String(MAX_TOTAL_WORKFLOW_AGENTS)}).`);
+    }
     const release = await sem.acquire();
     try {
+      if (entry.agentCount >= MAX_TOTAL_WORKFLOW_AGENTS) {
+        throw new Error(`Workflow exceeded maximum agent spawn limit (${String(MAX_TOTAL_WORKFLOW_AGENTS)}).`);
+      }
       entry.agentCount++;
       const result = await spawnAgent(prompt, agentOpts ?? {}, deps, entry);
       return result;
@@ -373,6 +387,11 @@ async function spawnAgent(
   }
 
   const callerHandle = deps.lifecycle.handleOf(deps.callerAgentId);
+  const parentMeta =
+    deps.sessionMetadata === undefined
+      ? undefined
+      : (await deps.sessionMetadata.read()).agents?.[callerAgentId];
+  const nextDepth = assertSubagentDepthAllowed(parentMeta);
   const callerData = callerHandle?.accessor.get(IAgentProfileService).data();
   const modelAlias = opts.model ?? callerData?.modelAlias;
   if (modelAlias === undefined) {
@@ -387,6 +406,7 @@ async function spawnAgent(
     },
     labels: {
       parentAgentId: callerAgentId,
+      subagentDepth: String(nextDepth),
       workflowRunId: entry.runId,
       ...(opts.label ? { workflowLabel: opts.label } : {}),
     },

@@ -1,6 +1,6 @@
-import { googleGenAIProtocol } from '#/llm/builtin/protocol/google-genai/index';
-import { googleAIPlanProtocol } from '#/llm/builtin/protocol/google-ai-plan/index';
-import { createRequester } from '#/llm/requester';
+import { googleGenAIProtocol } from '@moonshot-ai/core/llm/builtin/protocol/google-genai/index';
+import { googleAIPlanProtocol } from '@moonshot-ai/core/llm/builtin/protocol/google-ai-plan/index';
+import { createRequester } from '@moonshot-ai/core/llm/requester';
 
 export const googleGenAIRequester = createRequester().with({
   protocol: { base: googleGenAIProtocol },

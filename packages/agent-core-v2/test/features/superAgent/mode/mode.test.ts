@@ -421,7 +421,7 @@ describe('AgentSuperAgentModeService', () => {
     dispatchRead([]);
     expect(vetoes).toHaveLength(1);
     expect(vetoes[0]?.isError).toBe(true);
-    expect(vetoes[0]?.output).toContain('Coordinator read/poll budget (6 rounds) exceeded');
+    expect(vetoes[0]?.output).toContain('Too many read/poll rounds in this turn');
 
     await mode.exit();
     expect(beforeExecuteHooks).toEqual([]);

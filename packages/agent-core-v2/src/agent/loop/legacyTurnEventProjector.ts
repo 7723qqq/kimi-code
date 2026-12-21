@@ -2,8 +2,12 @@ import type { AssistantMessage, UserMessage } from '@moonshot-ai/core/llm/messag
 import type { CacheBreakObservation } from '#/features/usage/agent/cacheBreak';
 import type { CacheObservation } from '#/features/usage/agent/cacheObservation';
 import type { FinishReason, LlmTiming } from '@moonshot-ai/core/llm/response';
-import { emptyUsage, mergeUsagePatch, type TokenUsage } from '@moonshot-ai/core/llm/usage';
-import { emptyUsage as emptyHumanUsage, usageFromCore } from '#human/llm/usage';
+import {
+  emptyUsage,
+  mergeUsagePatch,
+  toPublicUsage,
+  type TokenUsage,
+} from '@moonshot-ai/core/llm/usage';
 import type { LoopEmitted, StepOutcome, TurnTrigger } from '@moonshot-ai/core/loop/index';
 
 import type { IDisposable } from '#/_base/di/lifecycle';
@@ -79,7 +83,6 @@ export function subscribeLegacyTurnEvents(
   let current: StepStreamState | undefined;
   let retryPending = false;
   let lastStep: { readonly number: number; readonly outcome: StepOutcome } | undefined;
-  const streamToolIds = new Map<number | string | undefined, string>();
 
   const initialTurn = options.snapshot?.()?.turn;
   if (initialTurn !== undefined) {
@@ -148,7 +151,7 @@ export function subscribeLegacyTurnEvents(
       turnId: activeTurnId,
       step: step.number,
       stepId: step.uuid,
-      usage: usageFromCore(step.usage ?? emptyUsage()) ?? emptyHumanUsage(),
+      usage: step.usage ?? emptyUsage(),
       cache: step.cache,
       cacheBreak: step.cacheBreak,
       finishReason: normalized,
@@ -268,7 +271,6 @@ export function subscribeLegacyTurnEvents(
             });
             return;
           case 'function':
-            streamToolIds.set(part._streamIndex, part.id);
             options.onEvent({
               type: 'tool.call.delta',
               time: envelope.time,
@@ -280,7 +282,7 @@ export function subscribeLegacyTurnEvents(
             });
             return;
           case 'tool_call_part': {
-            const toolCallId = streamToolIds.get(part.index);
+            const toolCallId = part.toolCallId;
             if (toolCallId === undefined) return;
             options.onEvent({
               type: 'tool.call.delta',
@@ -301,7 +303,7 @@ export function subscribeLegacyTurnEvents(
       }
       case 'llm.delta.usage': {
         if (activeTurnId !== event.turnId || current === undefined) return;
-        current.usage = mergeUsagePatch(current.usage, event.usage);
+        current.usage = toPublicUsage(mergeUsagePatch(current.usage, event.usage));
         return;
       }
       case 'llm.delta.finish': {
@@ -312,13 +314,15 @@ export function subscribeLegacyTurnEvents(
       }
       case 'llm.ended': {
         if (activeTurnId !== event.turnId || current === undefined) return;
-        if (event.outcome.type === 'done') current.timing = event.outcome.timing;
+        if (event.outcome.type === 'done') {
+          current.timing = event.outcome.timing;
+          current.usage = toPublicUsage(event.outcome.usage);
+        }
         current.cache = envelope.cache;
         current.cacheBreak = envelope.cacheBreak;
         return;
       }
       case 'llm.retry': {
-        streamToolIds.clear();
         if (activeTurnId !== event.turnId) return;
         if (current?.uuid !== undefined) {
           options.onEvent({
@@ -359,7 +363,6 @@ export function subscribeLegacyTurnEvents(
         return;
       }
       case 'step.ended': {
-        streamToolIds.clear();
         retryPending = false;
         if (activeTurnId !== event.turnId) return;
         current = undefined;
@@ -380,7 +383,6 @@ export function subscribeLegacyTurnEvents(
       case 'turn.ended': {
         turnMessage = undefined;
         turnTrigger = undefined;
-        streamToolIds.clear();
         retryPending = false;
         current = undefined;
         stepIds.clear();

@@ -1,0 +1,11 @@
+//! Port of `packages/app-composer/src/public.ts`.
+#![allow(dead_code, unused_imports, non_snake_case, non_upper_case_globals)]
+
+pub const TS_SOURCE: &str = "packages/app-composer/src/public.ts";
+pub const TS_LINES: usize = 17;
+
+pub use super::runtime::createEditor::*;
+pub use super::runtime::editorRegistry::*;
+pub use super::runtime::contracts::*;
+pub use super::transcript::ComposerText::*;
+pub use super::transcript::mentionTooltip::*;

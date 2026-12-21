@@ -224,7 +224,7 @@ export function registerWorkspaceFsRoutes(app: WorkspaceFsRouteHost, core: Scope
           ?.trim()
           .toLowerCase();
         if (mediaType !== 'text/plain' || req.body.includes('\0')) {
-          return fail(ErrorCode.VALIDATION_FAILED, 'Expected a text/plain UTF-8 file');
+           fail(ErrorCode.VALIDATION_FAILED, 'Expected a text/plain UTF-8 file');; return;
         }
         try {
           reply.send(
@@ -233,15 +233,15 @@ export function registerWorkspaceFsRoutes(app: WorkspaceFsRouteHost, core: Scope
               req.id,
             ),
           );
-        } catch (err) {
-          const code = (err as NodeJS.ErrnoException).code;
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException).code;
           if (code === 'ENOENT') {
-            return fail(ErrorCode.FS_CONTENT_CHANGED, 'File is no longer present');
+             fail(ErrorCode.FS_CONTENT_CHANGED, 'File is no longer present');; return;
           }
           if (code === 'EACCES' || code === 'EPERM' || code === 'ELOOP') {
-            return fail(ErrorCode.FS_WRITE_NOT_ALLOWED, 'Writing this file is not allowed');
+             fail(ErrorCode.FS_WRITE_NOT_ALLOWED, 'Writing this file is not allowed');; return;
           }
-          throw err;
+          throw error;
         }
       },
     );
@@ -299,7 +299,7 @@ interface FsContentRequest {
 function localFsSource(core: Scope): EnvironmentReadStreamSource {
   return {
     hostFs: core.accessor.get(IHostFileSystem),
-    lease: { track: (resource) => resource, dispose: () => undefined },
+    lease: { track: (resource) => resource, dispose: () => {} },
   };
 }
 
@@ -411,14 +411,14 @@ async function handleFsContent(
       const stream = createEnvironmentReadStream(source, abs, range.start, range.length);
       streaming = true;
       stream.on('error', onStreamError(stream));
-      return reply.send(stream) as unknown as void;
+      return reply.send(stream) as void;
     }
 
     reply.code(200).header('content-length', String(st.size));
     const stream = createEnvironmentReadStream(source, abs, 0, st.size);
     streaming = true;
     stream.on('error', onStreamError(stream));
-    return reply.send(stream) as unknown as void;
+    return reply.send(stream) as void;
   } finally {
     if (!streaming) source.lease.dispose();
   }

@@ -44,7 +44,7 @@ import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
 import type { ToolUpdate } from '#/tool/toolContract';
 import type { ThinkingEffort } from '#human/llm/thinking';
-import { usageFromCore, type TokenUsage } from '#human/llm/usage';
+import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 
 import {
   ADVISOR_BUDGET_SAFETY_DENOMINATOR,
@@ -67,6 +67,9 @@ import { serializeAdvisorTranscript } from './advisorTranscript';
 
 const ASK_USER_TOOL_NAME = 'AskUserQuestion';
 export const ADVISOR_MAX_RETRY_ATTEMPTS = 3;
+export const ADVISOR_MAX_CALLS_PER_TURN = 6;
+export const ADVISOR_LIMIT_TEXT =
+  'The per-turn advisor consultation limit has been reached. Continue using primary-source evidence and your own judgement rather than calling advisor again this turn.';
 export const ADVISOR_UNAVAILABLE_TEXT =
   'The advisor model selected for this session is currently unavailable. Continue with your own judgement.';
 export const ADVISOR_OVERFLOW_TEXT =
@@ -84,6 +87,7 @@ export class AgentAdvisorService extends Disposable implements IAdvisorService {
 
   private readonly advisorTool = new AdvisorTool(this);
   private toolRegistration: ToolRegistration | undefined;
+  private readonly consultsByTurn = new Map<string, number>();
 
   constructor(
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
@@ -182,6 +186,23 @@ export class AgentAdvisorService extends Disposable implements IAdvisorService {
         durationMs: Math.max(0, Date.now() - startedAtMs),
       };
     }
+    if (input.turnId !== undefined) {
+      const turnKey = String(input.turnId);
+      const priorCalls = this.consultsByTurn.get(turnKey) ?? 0;
+      if (priorCalls >= ADVISOR_MAX_CALLS_PER_TURN) {
+        return {
+          outcome: 'limit_reached',
+          text: ADVISOR_LIMIT_TEXT,
+          modelAlias: alias,
+          durationMs: 0,
+        };
+      }
+      this.consultsByTurn.set(turnKey, priorCalls + 1);
+      if (this.consultsByTurn.size > 64) {
+        const oldest = this.consultsByTurn.keys().next().value;
+        if (oldest !== undefined) this.consultsByTurn.delete(oldest);
+      }
+    }
 
     const preview = this.loopService.previewRequestContent();
     const canAskUser =
@@ -234,7 +255,7 @@ export class AgentAdvisorService extends Disposable implements IAdvisorService {
         { signal: deadline.signal },
       );
 
-      const normalizedUsage = usageFromCore(outcome.usage);
+      const normalizedUsage = outcome.usage;
       await this.recordUsage(resolved.model.id, input.turnId, normalizedUsage);
 
       const advice = extractText(outcome.message).trim();
@@ -263,7 +284,7 @@ export class AgentAdvisorService extends Disposable implements IAdvisorService {
           normalizedUsage === undefined
             ? undefined
             : normalizedUsage.inputOther +
-              normalizedUsage.inputCacheRead +
+              (normalizedUsage.inputCacheRead ?? 0) +
               normalizedUsage.inputCacheCreation,
         outputTokens: normalizedUsage?.output,
         omittedMessages: transcript.omittedMessages,
@@ -335,24 +356,26 @@ export class AgentAdvisorService extends Disposable implements IAdvisorService {
         const planSummary = plan.content.trim().length > 0 ? 'non-empty' : 'empty';
         lines.push(`Active plan: ${plan.id} (${plan.path ?? 'in-memory'}, ${planSummary})`);
       }
-    } catch {}
+    } catch (error) {
+      this.logger.warn('[advisor] failed to read active plan status', { error });
+    }
     try {
       const spec = await this.tryGetService(IAgentSpecService)?.status();
       if (spec !== undefined && spec !== null) {
         const missing = spec.missing.length > 0 ? spec.missing.join(', ') : 'none';
         lines.push(`Active spec: ${spec.id} (stage=${spec.stage}, dir=${spec.dir}, missing=${missing})`);
       }
-    } catch {}
+    } catch (error) {
+      this.logger.warn('[advisor] failed to read active spec status', { error });
+    }
     try {
       const goal = this.tryGetService(IAgentGoalService)?.getGoal().goal;
       if (goal !== undefined && goal !== null) {
-        const tokenCap = goal.budget.tokenBudget === null ? 'unlimited' : String(goal.budget.tokenBudget);
-        const turnCap = goal.budget.turnBudget === null ? 'unlimited' : String(goal.budget.turnBudget);
-        lines.push(
-          `Goal (${goal.status}): ${goal.objective} [tokens ${goal.budget.inputTokensUsed + goal.budget.outputTokensUsed}/${tokenCap}, turns ${goal.turnsUsed}/${turnCap}]`,
-        );
+        lines.push(`Goal (${goal.status}): ${goal.objective}`);
       }
-    } catch {}
+    } catch (error) {
+      this.logger.warn('[advisor] failed to read active goal status', { error });
+    }
     return lines.length > 0 ? lines.join('\n') : undefined;
   }
 

@@ -146,10 +146,10 @@ export function mountSurveyTurnCounter(dispatcher: IEventDispatcher): MountedSur
         : countOf(state.history);
     },
     recovery() {
-      if (attachment.phase !== 'attached' || dispatcher.restorePhase !== 'ready') return undefined;
+      if (attachment.phase !== 'attached' || dispatcher.restorePhase !== 'ready') return;
       const userTurnCount = countOf(state.history);
       const evaluation = state.history.evaluation;
-      if (userTurnCount === undefined || evaluation === undefined) return undefined;
+      if (userTurnCount === undefined || evaluation === undefined) return;
       return {
         userTurnCount,
         firstPromptAt: state.history.firstPromptAt,

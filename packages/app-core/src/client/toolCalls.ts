@@ -1,6 +1,16 @@
 import type { AppApprovalRequest, AppTask } from '../api/types';
 import { detectShellDanger } from '../lib/shellDanger';
-import type { AgentMember, ApprovalBlock, DiffViewLine, ToolMedia } from './types';
+import type {
+  AgentMember,
+  ApprovalBlock,
+  ApprovalPolicyReason,
+  ApprovalPolicyReasonKind,
+  CommandApprovalSummary,
+  CommandIntentAction,
+  CommandRiskLevel,
+  DiffViewLine,
+  ToolMedia,
+} from './types';
 import { buildDiffLines, buildVerbatimDiffLines, buildWholeFileDiffLines } from './diffLines';
 import { normalizeToolName } from '../lib/normalizeToolName';
 import { BROWSER_TOOL_NAME } from '../lib/browserToolName';
@@ -322,6 +332,151 @@ export function toAgentMember(task: AppTask, recoveredCommand?: string): AgentMe
   };
 }
 
+const COMMAND_INTENT_ACTIONS = new Set<CommandIntentAction>([
+  'fork_bomb',
+  'disk_write',
+  'system_power',
+  'download_and_execute',
+  'delete_recursive',
+  'git_destructive',
+  'git_push_force',
+  'privilege_escalate',
+  'dynamic',
+  'unanalyzable',
+  'change_permissions',
+  'change_owner',
+  'write_file',
+  'delete',
+  'move',
+  'git_push',
+  'git_commit',
+  'install_packages',
+  'download',
+  'run_script',
+  'copy',
+  'build',
+  'run_tests',
+  'run_command',
+]);
+
+const COMMAND_RISK_LEVELS = new Set<CommandRiskLevel>(['high', 'medium', 'low']);
+
+const APPROVAL_REASON_KINDS = new Set<ApprovalPolicyReasonKind>([
+  'dangerous_command',
+  'unanalyzable_command',
+  'read_only_rejected',
+  'sensitive_file',
+  'git_control_path',
+  'guardian',
+  'user_rule',
+  'fallback',
+]);
+
+function parseCommandSummary(value: unknown): CommandApprovalSummary | undefined {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  const action = record['action'];
+  const risk = record['risk'];
+  const commandCount = record['commandCount'];
+  if (
+    typeof action !== 'string' ||
+    !COMMAND_INTENT_ACTIONS.has(action as CommandIntentAction) ||
+    typeof risk !== 'string' ||
+    !COMMAND_RISK_LEVELS.has(risk as CommandRiskLevel) ||
+    typeof commandCount !== 'number' ||
+    !Number.isFinite(commandCount) ||
+    commandCount < 0
+  ) {
+    return undefined;
+  }
+  return {
+    action: action as CommandIntentAction,
+    risk: risk as CommandRiskLevel,
+    commandCount,
+    target: typeof record['target'] === 'string' ? record['target'] : undefined,
+    commandName: typeof record['commandName'] === 'string' ? record['commandName'] : undefined,
+    privileged: record['privileged'] === true ? true : undefined,
+  };
+}
+
+function parseApprovalReason(value: unknown): ApprovalPolicyReason | undefined {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  const kind = record['kind'];
+  if (typeof kind !== 'string' || !APPROVAL_REASON_KINDS.has(kind as ApprovalPolicyReasonKind)) {
+    return undefined;
+  }
+  return {
+    kind: kind as ApprovalPolicyReasonKind,
+    detail: typeof record['detail'] === 'string' ? record['detail'] : undefined,
+  };
+}
+
+function dangerFromSummary(summary: CommandApprovalSummary, command: string): string | undefined {
+  if (summary.risk !== 'high') return undefined;
+  switch (summary.action) {
+    case 'delete_recursive':
+      return 'rm -rf';
+    case 'delete':
+      if (
+        summary.privileged === true &&
+        !/(?:^|\s)(?:-[a-zA-Z]*f[a-zA-Z]*|--force|-f(?:o(?:r(?:c(?:e)?)?)?)?|\/f)(?:\s|$)/i.test(
+          command,
+        )
+      ) {
+        return 'sudo';
+      }
+      return 'rm -f';
+    case 'disk_write':
+      return summary.commandName === 'dd'
+        ? 'dd of=…'
+        : summary.commandName?.startsWith('mkfs')
+          ? 'mkfs'
+          : '> /dev/…';
+    case 'fork_bomb':
+      return 'fork bomb';
+    case 'git_push_force':
+      return 'git push --force';
+    case 'git_destructive':
+      return summary.target ?? 'git reset --hard';
+    case 'change_permissions':
+      if (summary.privileged === true && !/\b(?:0?777|a\+rwx)\b/i.test(command)) {
+        return 'sudo';
+      }
+      return 'chmod 777';
+    case 'change_owner':
+      if (summary.privileged === true && !/(?:^|\s)(?:-[a-zA-Z]*R|--recursive)(?:\s|$)/.test(command)) {
+        return 'sudo';
+      }
+      return 'chown -R';
+    case 'download_and_execute':
+      return 'curl | sh';
+    case 'system_power':
+      return 'shutdown / reboot';
+    case 'privilege_escalate':
+      return 'sudo';
+    case 'dynamic':
+      return '$(…)';
+    case 'unanalyzable':
+      return 'unanalyzable';
+    case 'write_file':
+      if (
+        summary.privileged === true &&
+        !(
+          summary.target !== undefined &&
+          /(?:^|[/\\])(?:\.(?:bashrc|zshrc|profile|bash_profile|bash_login|zprofile)|authorized_keys|(?:microsoft\.powershell_)?profile\.ps1)$|^\$profile$/i.test(
+            summary.target,
+          )
+        )
+      ) {
+        return 'sudo';
+      }
+      return summary.target ?? 'write';
+    default:
+      return summary.privileged === true ? 'sudo' : undefined;
+  }
+}
+
 export function buildApprovalBlock(a: AppApprovalRequest): ApprovalBlock {
   const d = (a.display ?? {}) as Record<string, unknown>;
   const kind = typeof d['kind'] === 'string' ? d['kind'] : '';
@@ -362,11 +517,22 @@ export function buildApprovalBlock(a: AppApprovalRequest): ApprovalBlock {
 
   if (kind === 'shell' || kind === 'command') {
     const command = typeof d['command'] === 'string' ? d['command'] : a.action;
+    const summary = parseCommandSummary(d['summary']);
+    const approvalReason = parseApprovalReason(d['approvalReason']);
     return {
       kind: 'shell',
       command,
       cwd: typeof d['cwd'] === 'string' ? d['cwd'] : undefined,
-      danger: typeof d['danger'] === 'string' ? d['danger'] : detectShellDanger(command),
+      language: typeof d['language'] === 'string' ? d['language'] : undefined,
+      description: typeof d['description'] === 'string' ? d['description'] : undefined,
+      summary,
+      approvalReason,
+      danger:
+        typeof d['danger'] === 'string'
+          ? d['danger']
+          : summary !== undefined
+            ? dangerFromSummary(summary, command)
+            : detectShellDanger(command),
     };
   }
 

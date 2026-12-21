@@ -429,7 +429,7 @@ export class SessionReplayRenderer {
         const stderr = (extractBashTag(text, 'bash-stderr') ?? '').trim();
         // Replayed `!` output is a finished card: mount the same component the
         // live view uses, already finished, so the ctrl+o toggle reaches it.
-        const output = new ShellRunComponent(() => this.host.state.ui.requestRender());
+        const output = new ShellRunComponent(() =>{  this.host.state.ui.requestRender(); });
         output.finish(stdout, stderr, message.origin.isError);
         // Inherit the current ctrl+o state, same as the live card — the global
         // toggle only reaches components that exist when it fires.

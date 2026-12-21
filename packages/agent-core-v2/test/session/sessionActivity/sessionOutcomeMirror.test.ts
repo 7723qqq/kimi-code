@@ -208,12 +208,12 @@ describe('SessionOutcomeMirror (Session scope)', () => {
     host.dispose();
   });
 
-  const emit = (event: LoopEmitted, target = lifecycle) =>
-    target.bus.publish(new CoreLoopEvent({ agentId: 'main', event }));
-  const started = (turnId = 1, target = lifecycle) =>
-    emit({ type: 'step.started', turnId, step: 1, stepId: `step-${turnId}-1` }, target);
-  const ended = (outcome: TurnOutcome, turnId = 1, target = lifecycle) =>
-    emit({ type: 'turn.ended', turnId, outcome }, target);
+  const emit = (event: LoopEmitted, target = lifecycle) =>{ 
+    target.bus.publish(new CoreLoopEvent({ agentId: 'main', event })); };
+  const started = (turnId = 1, target = lifecycle) =>{ 
+    emit({ type: 'step.started', turnId, step: 1, stepId: `step-${turnId}-1` }, target); };
+  const ended = (outcome: TurnOutcome, turnId = 1, target = lifecycle) =>{ 
+    emit({ type: 'turn.ended', turnId, outcome }, target); };
 
   it('persists completed/failed/user-cancelled, never programmatic aborts', async () => {
     lifecycle.addMain();

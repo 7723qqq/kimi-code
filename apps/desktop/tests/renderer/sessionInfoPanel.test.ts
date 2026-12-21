@@ -24,6 +24,16 @@ import chatDockSource from '../../src/renderer/components/chat/ChatDock.vue?raw'
 import chatPaneSource from '../../../../packages/app-components/src/chat/ChatPane.vue?raw';
 import composerSource from '../../../../packages/app-components/src/composer/Composer.vue?raw';
 import turnFoldSource from '../../../../packages/app-components/src/chat/TurnFold.vue?raw';
+import { readFileSync as readMarkdownWideTableStyle } from 'node:fs';
+import { dirname as markdownStyleDirname, resolve as resolveMarkdownStyle } from 'node:path';
+import { fileURLToPath as markdownStyleFileUrl } from 'node:url';
+const markdownWideTableStyle = readMarkdownWideTableStyle(
+  resolveMarkdownStyle(
+    markdownStyleDirname(markdownStyleFileUrl(import.meta.url)),
+    '../../../../packages/app-components/src/chat/markdown-wide-table.css',
+  ),
+  'utf8',
+);
 
 const store = vi.hoisted(() => ({
   rows: vi.fn(),
@@ -279,7 +289,7 @@ describe('SessionInfoPanel', () => {
     expect(store.foldersForSession).toHaveBeenCalledWith('s1');
     expect(store.observe).toHaveBeenCalledWith('s1', folders);
     expect(el.querySelector('.session-info')?.classList.contains('is-floating')).toBe(true);
-    expect([...el.querySelectorAll('[data-folder]')].map(node => node.getAttribute('data-folder'))).toEqual(['/repo/a', '/repo/b']);
+    expect([...el.querySelectorAll<HTMLElement>('[data-folder]')].map(node => node.dataset.folder)).toEqual(['/repo/a', '/repo/b']);
     app!.unmount();
     expect(store.unobserve).toHaveBeenCalledWith('s1');
   });
@@ -383,7 +393,7 @@ describe('SessionInfoPanel', () => {
     const el = mount(SessionInfoPanel, { sessionId: 's1', mode: 'sidebar' });
     await nextTick();
 
-    expect([...el.querySelectorAll('[data-folder]')].map(node => node.getAttribute('data-folder'))).toEqual(['/repo/a', '/repo/b']);
+    expect([...el.querySelectorAll<HTMLElement>('[data-folder]')].map(node => node.dataset.folder)).toEqual(['/repo/a', '/repo/b']);
     el.querySelector<HTMLButtonElement>('[data-folder="/repo/b"] .sif-heading')!.click();
     await nextTick();
     expect(el.querySelector('[data-folder="/repo/b"]')?.textContent).toContain('非 Git 目录');
@@ -846,8 +856,10 @@ describe('Wide table session info layout', () => {
     { name: 'ChatPane', source: chatPaneSource },
     { name: 'TurnFold', source: turnFoldSource },
   ])('keeps the expanded minimum width within its maximum in $name', ({ source }) => {
-    expect(source).toContain('min-width: min(100%, var(--md-table-wide-width));');
+    expect(source).toContain('<style scoped src="./markdown-wide-table.css"></style>');
     expect(source).not.toContain('--chat-table-inline-reserve');
+    expect(markdownWideTableStyle).toContain('min-width: min(100%, var(--md-table-wide-width));');
+    expect(markdownWideTableStyle).not.toContain('--chat-table-inline-reserve');
   });
 
   it('lets expanded tables and their actions escape the open fold clip boundary', () => {

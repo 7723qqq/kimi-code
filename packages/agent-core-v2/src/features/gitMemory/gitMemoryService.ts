@@ -317,7 +317,14 @@ export class GitMemoryService extends Disposable implements IGitMemoryService {
     const normalized = path.replaceAll('\\', '/');
     if (this.indexLoader.repoRoot.length > 0) {
       const root = this.indexLoader.repoRoot.replaceAll('\\', '/').replace(/\/$/, '');
-      if (normalized.startsWith(`${root}/`)) return normalized.slice(root.length + 1);
+      const prefix = `${root}/`;
+      if (normalized.startsWith(prefix)) return normalized.slice(prefix.length);
+      if (
+        process.platform === 'win32' &&
+        normalized.toLowerCase().startsWith(prefix.toLowerCase())
+      ) {
+        return normalized.slice(prefix.length);
+      }
     }
     const relative = normalized.replace(/^\.\//, '');
     if (this.indexLoader.pathPrefix.length === 0) return relative;

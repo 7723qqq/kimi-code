@@ -1,51 +1,57 @@
-import { beforeEach, describe, expect, it, jest } from 'bun:test';
+import { beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import { setCapabilities } from '@moonshot-ai/pi-tui';
 
-import * as actualRemoteControl from '#/cli/sub/web/remote-control';
-import * as actualWebRun from '#/cli/sub/web/run';
-import * as actualWebShared from '#/cli/sub/web/shared';
 import type { SlashCommandHost } from '#/tui/commands/dispatch';
-import { findBuiltInSlashCommand, resolveSlashCommandAvailability } from '#/tui/commands/index';
-import { handleRemoteControlCommand, handleWebCommand, webSessionUrl } from '#/tui/commands/web';
-import * as actualOpenUrl from '#/utils/open-url';
-import * as actualPaths from '#/utils/paths';
 import { renderTerminalQr } from '#/utils/remote-control-qr';
 
 import { readAs } from '../../helpers/readAs';
 
-const mocks = (() => ({
+const actualRemoteControl = { ...(await import('#/cli/sub/web/remote-control')) };
+const actualWebRun = { ...(await import('#/cli/sub/web/run')) };
+const actualWebShared = { ...(await import('#/cli/sub/web/shared')) };
+const actualOpenUrl = { ...(await import('#/utils/open-url')) };
+const actualPaths = { ...(await import('#/utils/paths')) };
+
+const mocks = {
   startServerForeground: jest.fn(),
   startRemoteControl: jest.fn(),
   tryResolveServerToken: jest.fn(),
   getDataDir: jest.fn(() => '/tmp/kimi-home'),
   openUrl: jest.fn(),
-}))();
+};
 
-jest.mock('#/cli/sub/web/remote-control', () => ({
+void mock.module('#/cli/sub/web/remote-control', () => ({
   ...actualRemoteControl,
   startRemoteControl: mocks.startRemoteControl,
 }));
 
-jest.mock('#/cli/sub/web/run', () => ({
+void mock.module('#/cli/sub/web/run', () => ({
   ...actualWebRun,
   startServerForeground: mocks.startServerForeground,
 }));
 
-jest.mock('#/cli/sub/web/shared', () => ({
+void mock.module('#/cli/sub/web/shared', () => ({
   ...actualWebShared,
   tryResolveServerToken: mocks.tryResolveServerToken,
 }));
 
-jest.mock('#/utils/open-url', () => ({
+void mock.module('#/utils/open-url', () => ({
   ...actualOpenUrl,
   openUrl: mocks.openUrl,
 }));
 
-jest.mock('#/utils/paths', () => ({
+void mock.module('#/utils/paths', () => ({
   ...actualPaths,
   getDataDir: mocks.getDataDir,
 }));
+
+const { findBuiltInSlashCommand, resolveSlashCommandAvailability } = await import(
+  '#/tui/commands/index'
+);
+const { handleRemoteControlCommand, handleWebCommand, webSessionUrl } = await import(
+  '#/tui/commands/web'
+);
 
 const indentedQr = (url: string): string =>
   renderTerminalQr(url).trimEnd().replaceAll(/^/gm, '    ');

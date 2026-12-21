@@ -687,3 +687,68 @@ describe('ApprovalPanelComponent — what the panel does not draw', () => {
     expect(bodyLines(6).join('\n')).toContain('1 more change not shown');
   });
 });
+
+describe('ApprovalPanelComponent — semantic shell titles and demoted intent', () => {
+  it('uses deterministic command summary for headerText while demoting model description to Intent', () => {
+    const panel = new ApprovalPanelComponent(
+      {
+        data: {
+          id: 'a-shell',
+          tool_call_id: 't-shell',
+          tool_name: 'Bash',
+          action: 'Running: sudo rm -rf dist/',
+          description: 'clean build artifacts',
+          display: [
+            {
+              type: 'shell',
+              language: 'bash',
+              command: 'echo hi && sudo rm -rf dist/',
+              cwd: '/repo',
+              description: 'clean build artifacts',
+              danger: 'recursive delete',
+              summary: {
+                action: 'delete_recursive',
+                risk: 'high',
+                target: 'dist/',
+                commandCount: 2,
+                commandName: 'rm',
+                privileged: true,
+              },
+              approval_reason: {
+                kind: 'dangerous_command',
+                detail: 'rm -rf',
+              },
+            },
+          ],
+          choices: [{ label: 'Approve', response: 'approved' }],
+        },
+      },
+      () => {},
+    );
+    panel.focused = true;
+    expect(panel.headerText()).toBe('Elevated: Delete dist/ recursively? (2 commands)');
+    const rendered = strip(panel.render(100).join('\n'));
+    expect(rendered).toContain('Elevated: Delete dist/ recursively? (2 commands)');
+    expect(rendered).toContain('Reason: matched dangerous rule (rm -rf)');
+    expect(rendered).toContain('$ echo hi && sudo rm -rf dist/');
+    expect(rendered).toContain('Intent: clean build artifacts');
+  });
+
+  it('uses a PowerShell fallback header when no summary is present', () => {
+    const panel = new ApprovalPanelComponent(
+      {
+        data: {
+          id: 'a-ps',
+          tool_call_id: 't-ps',
+          tool_name: 'PowerShell',
+          action: 'Running: Get-ChildItem',
+          description: '',
+          display: [{ type: 'shell', language: 'powershell', command: 'Get-ChildItem' }],
+          choices: [{ label: 'Approve', response: 'approved' }],
+        },
+      },
+      () => {},
+    );
+    expect(panel.headerText()).toBe('Run this PowerShell command?');
+  });
+});

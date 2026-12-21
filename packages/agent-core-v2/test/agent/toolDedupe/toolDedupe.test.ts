@@ -1511,7 +1511,9 @@ async function rejectedBashAgent(
       expect(r5!.result.output as string).toContain(ABAB_REMINDER_TEXT_1.trim());
       expect(r6!.result.output as string).toContain(makeAbabReminderText2(4).trim());
       expect(r7!.result.output as string).toContain(makeAbabReminderText2(5).trim());
-      expect(r8!.result.output as string).toContain(makeAbabReminderText2(6).trim());
+      expect(r8!.result.output as string).toContain(
+        'The same alternating A/B tool-call cycle persisted for 6 checks in a row, so this turn is being ended now.',
+      );
       expect(r8!.result.stopTurn).toBe(true);
       expect(r8!.result.stopTurnReason).toBe('repeat_breaker');
     });

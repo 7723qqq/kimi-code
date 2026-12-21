@@ -20,7 +20,7 @@ import {
 import type { CatalogModel, CatalogProviderInfo } from '#human/llm/provider-catalog';
 import { createBedrockTokenProvider } from '#human/llm/provider/bedrock/credentials';
 import type { LlmCredentialProvider } from '#human/llm/requester/requester';
-import type { TokenUsage } from '#human/llm/usage';
+import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 
 import {
   isUnknownCapability,
@@ -298,7 +298,18 @@ export class ModelCatalog extends Disposable implements IModelCatalog {
     globalDefaultModel: string | undefined,
   ): Promise<ProviderCatalogItem> {
     const credential = await this.resolveCredential(providerId, provider);
-    return toProtocolProvider(providerId, provider, models, globalDefaultModel, credential);
+    const registry = this.providers.getProviderRegistry?.(provider.registry);
+    if (provider.registry === undefined || registry === undefined) {
+      return toProtocolProvider(providerId, provider, models, globalDefaultModel, credential);
+    }
+    return toProtocolProvider(
+      providerId,
+      { ...provider, apiKeyEnv: registry.apiKeyEnv },
+      models,
+      globalDefaultModel,
+      credential,
+      { id: provider.registry, url: registry.url, excluded: [...(registry.exclude ?? [])] },
+    );
   }
 
   private async resolveCredential(
@@ -358,6 +369,7 @@ export class ModelCatalog extends Disposable implements IModelCatalog {
       model,
       provider: providerConfig,
       providerName,
+      registry: this.providers.getProviderRegistry?.(providerConfig?.registry),
     });
     const credentialProvider = this.buildCredentialProvider(providerName, auth);
 

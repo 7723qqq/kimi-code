@@ -12,6 +12,7 @@ import {
   type ToolKind,
 } from '@agentclientprotocol/sdk';
 
+import { t } from '@moonshot-ai/kimi-i18n';
 import { isDaemonFileUrl } from '@moonshot-ai/agent-core-v2';
 import type {
   ToolCallDeltaEvent,
@@ -33,11 +34,13 @@ import type { AcpStopReason } from './types';
 export function assistantDeltaToSessionUpdate(
   sessionId: string,
   event: AssistantDeltaEvent,
+  messageId?: string,
 ): SessionNotification {
   return {
     sessionId,
     update: {
       sessionUpdate: 'agent_message_chunk',
+      ...(messageId !== undefined ? { messageId } : {}),
       content: { type: 'text', text: event.delta },
     },
   };
@@ -69,7 +72,7 @@ export function answerForTurnEnd(reason: TurnEndReason, error?: TurnEndError): T
       return {
         error: new RequestError(
           INTERNAL_ERROR,
-          error?.message ?? 'The turn failed.',
+          error?.message ?? t('acp.turn.failed'),
           error === undefined ? undefined : { code: error.code },
         ),
       };
@@ -105,9 +108,11 @@ export function retryingToSessionUpdate(
   sessionId: string,
   event: RetryProgress,
 ): SessionNotification {
-  const title = `Model request failed; retrying (attempt ${event.nextAttempt})`;
+  const title = t('acp.retry.title', { attempt: event.nextAttempt });
   const delay =
-    event.delayMs <= 0 ? 'immediately' : `in ${Math.ceil(event.delayMs / 1000)}s`;
+    event.delayMs <= 0
+      ? t('acp.retry.immediately')
+      : t('acp.retry.inSeconds', { seconds: Math.ceil(event.delayMs / 1000) });
   const message = event.errorMessage.replaceAll(/\s+/g, ' ').trim();
   const detail = [
     delay,
@@ -368,11 +373,13 @@ export function liveToolOutputToSessionUpdate(
 export function thinkingDeltaToSessionUpdate(
   sessionId: string,
   event: ThinkingDeltaEvent,
+  messageId?: string,
 ): SessionNotification {
   return {
     sessionId,
     update: {
       sessionUpdate: 'agent_thought_chunk',
+      ...(messageId !== undefined ? { messageId } : {}),
       content: { type: 'text', text: event.delta },
     },
   };

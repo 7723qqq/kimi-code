@@ -1,11 +1,11 @@
 import type { Message } from '@moonshot-ai/core/llm/message';
-import { sanitizeToolCallId } from '#/llm/protocol/kit/ids';
+import { sanitizeToolCallId } from '@moonshot-ai/core/llm/protocol/kit/ids';
 import {
   legalizeToolCallIds,
   type ToolCallIdPolicy,
-} from '#/llm/protocol/rules/tool-call-ids';
+} from '@moonshot-ai/core/llm/protocol/rules/tool-call-ids';
 
-export { sanitizeToolCallId } from '#/llm/protocol/kit/ids';
+export { sanitizeToolCallId } from '@moonshot-ai/core/llm/protocol/kit/ids';
 
 export function sanitizeOpenAIResponsesCallId(id: string, maxLength?: number): string {
   const [callId] = id.split('|', 1);

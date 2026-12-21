@@ -5,14 +5,14 @@
  * error reporting, and delegation to the session export implementation.
  */
 
-import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import * as realOAuth from '@moonshot-ai/kimi-code-oauth';
-import * as realSdk from '@moonshot-ai/kimi-code-sdk';
-import * as realSdkLite from '@moonshot-ai/kimi-code-sdk/lite';
+import type {
+  createKimiDeviceId as createKimiDeviceIdFn,
+} from '@moonshot-ai/kimi-code-oauth';
 import type {
   ExportSessionInput,
   ExportSessionManifest,
@@ -21,7 +21,6 @@ import type {
 } from '@moonshot-ai/kimi-code-sdk';
 import { Command } from 'commander';
 
-import { handleExport, registerExportCommand } from '#/cli/sub/export';
 import type { ExportDeps } from '#/cli/sub/export';
 import { resetKimiRegionCache } from '#/utils/region';
 
@@ -29,9 +28,13 @@ import { setEnv, restoreEnvs } from '../helpers/stubs';
 
 let tmp: string;
 
-type CreateKimiDeviceId = typeof realOAuth.createKimiDeviceId;
+type CreateKimiDeviceId = typeof createKimiDeviceIdFn;
 
-const mocks = (() => ({
+const realOAuth = { ...(await import('@moonshot-ai/kimi-code-oauth')) };
+const realSdk = { ...(await import('@moonshot-ai/kimi-code-sdk')) };
+const realSdkLite = { ...(await import('@moonshot-ai/kimi-code-sdk/lite')) };
+
+const mocks = {
   kimiHarnessConstructor: jest.fn(),
   harnessEnsureConfigFile: jest.fn(),
   harnessGetConfig: jest.fn(async () => ({
@@ -52,9 +55,9 @@ const mocks = (() => ({
   withTelemetryContext: jest.fn(),
   resolveKimiHome: jest.fn((homeDir?: string) => homeDir ?? '/tmp/kimi-export-home'),
   harnessCreatesDeviceIdOnConstruction: false,
-}))();
+};
 
-jest.mock('@moonshot-ai/kimi-code-sdk', () => {
+void mock.module('@moonshot-ai/kimi-code-sdk', () => {
   const createFakeHarness = (options: { readonly homeDir?: string } | undefined) => {
     const homeDir = options?.homeDir ?? '/tmp/kimi-export-home';
     if (mocks.harnessCreatesDeviceIdOnConstruction) {
@@ -81,18 +84,18 @@ jest.mock('@moonshot-ai/kimi-code-sdk', () => {
   };
 });
 
-jest.mock('@moonshot-ai/kimi-code-sdk/lite', () => ({
+void mock.module('@moonshot-ai/kimi-code-sdk/lite', () => ({
   ...realSdkLite,
   resolveKimiHome: mocks.resolveKimiHome,
 }));
 
-jest.mock('@moonshot-ai/kimi-code-oauth', () => ({
+void mock.module('@moonshot-ai/kimi-code-oauth', () => ({
   ...realOAuth,
   createKimiDeviceId: mocks.createKimiDeviceId,
   KIMI_CODE_PROVIDER_NAME: 'kimi-code',
 }));
 
-jest.mock('@moonshot-ai/kimi-telemetry', () => ({
+void mock.module('@moonshot-ai/kimi-telemetry', () => ({
   initializeTelemetry: mocks.initializeTelemetry,
   shutdownTelemetry: mocks.shutdownTelemetry,
   flushTelemetry: mocks.flushTelemetry,
@@ -100,6 +103,8 @@ jest.mock('@moonshot-ai/kimi-telemetry', () => ({
   setTelemetryContext: mocks.setTelemetryContext,
   withTelemetryContext: mocks.withTelemetryContext,
 }));
+
+const { handleExport, registerExportCommand } = await import('#/cli/sub/export');
 
 beforeEach(() => {
   // Pin region to cn: the telemetry endpoint assertion must not follow the
@@ -546,7 +551,7 @@ describe('kimi export', () => {
     const output = join(tmp, 'telemetry-first-launch.zip');
     mocks.harnessCreatesDeviceIdOnConstruction = true;
     const createdHomes = new Set<string>();
-    mocks.createKimiDeviceId.mockImplementation((homeDir, options) => {
+    mocks.createKimiDeviceId.mockImplementation((homeDir: string, options?: Parameters<CreateKimiDeviceId>[1]) => {
       const deviceId = `device-for-${homeDir}`;
       if (!createdHomes.has(homeDir)) {
         createdHomes.add(homeDir);

@@ -6,7 +6,7 @@ import { Markdown } from '@moonshot-ai/app-markdown';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
 import type { SessionPlan } from '@moonshot-ai/app-core/api';
-import type {  } from '@moonshot-ai/app-core/client/types';
+
 import { createCwdAssumedResolver } from '../turnFilePathIndex';
 
 const props = defineProps<{
@@ -16,7 +16,7 @@ const props = defineProps<{
 
 const { t } = useI18n();
 
-const panelApi = inject(panelApiKey, undefined);
+const panelApi = inject(panelApiKey);
 
 const client = useKimiWebClient();
 const assumedFilePathResolver = computed(() => createCwdAssumedResolver(client.status.value.cwd));

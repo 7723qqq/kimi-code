@@ -31,6 +31,8 @@ export class AssociativeMemoryStore {
   private readonly notes = new Map<string, NoteRecord>();
   private readonly coocs = new Map<string, Cooccurrence>();
   private readonly procedures = new Map<string, Procedure>();
+  private txDepth = 0;
+  private txUndo: Array<() => void> = [];
 
   private constructor(
     readonly scopeKey: string,
@@ -195,7 +197,58 @@ export class AssociativeMemoryStore {
     };
   }
 
+  private recordMapUndo<T>(map: Map<string, T>, key: string): void {
+    if (this.txDepth === 0) return;
+    if (map.has(key)) {
+      const prev = map.get(key) as T;
+      this.txUndo.push(() => {
+        map.set(key, prev);
+      });
+    } else {
+      this.txUndo.push(() => {
+        map.delete(key);
+      });
+    }
+  }
+
+  private recordEdgeIndexAddUndo(from: string, id: string): void {
+    if (this.txDepth === 0) return;
+    const ids = this.bySource.get(from);
+    if (ids !== undefined && ids.has(id)) return;
+    if (ids === undefined) {
+      this.txUndo.push(() => {
+        this.bySource.delete(from);
+      });
+    } else {
+      this.txUndo.push(() => {
+        ids.delete(id);
+      });
+    }
+  }
+
+  private recordEdgeIndexDeleteUndo(from: string, id: string): void {
+    if (this.txDepth === 0) return;
+    const ids = this.bySource.get(from);
+    if (ids === undefined || !ids.has(id)) return;
+    this.txUndo.push(() => {
+      let target = this.bySource.get(from);
+      if (target === undefined) {
+        target = new Set();
+        this.bySource.set(from, target);
+      }
+      target.add(id);
+    });
+  }
+
+  private replayUndoTo(mark: number): void {
+    while (this.txUndo.length > mark) {
+      const undo = this.txUndo.pop()!;
+      undo();
+    }
+  }
+
   putNote(note: NoteRecord): Promise<void> {
+    this.recordMapUndo(this.notes, note.id);
     this.notes.set(note.id, note);
     this.putKv(`${NOTE_PREFIX}${note.id}`, note);
     return Promise.resolve();
@@ -206,6 +259,7 @@ export class AssociativeMemoryStore {
   }
 
   putAtom(atom: Atom): Promise<void> {
+    this.recordMapUndo(this.atoms, atom.id);
     this.atoms.set(atom.id, atom);
     const persisted: Record<string, unknown> = { ...atom };
     delete persisted['text'];
@@ -214,12 +268,20 @@ export class AssociativeMemoryStore {
   }
 
   putConcept(concept: Concept): Promise<void> {
+    this.recordMapUndo(this.concepts, concept.id);
     this.concepts.set(concept.id, concept);
     this.putKv(`${CONCEPT_PREFIX}${concept.id}`, concept);
     return Promise.resolve();
   }
 
   putEdge(edge: Edge): Promise<void> {
+    const prev = this.edges.get(edge.id);
+    this.recordMapUndo(this.edges, edge.id);
+    if (prev !== undefined && prev.from !== edge.from) {
+      this.recordEdgeIndexDeleteUndo(prev.from, prev.id);
+      this.bySource.get(prev.from)?.delete(prev.id);
+    }
+    this.recordEdgeIndexAddUndo(edge.from, edge.id);
     this.edges.set(edge.id, edge);
     this.indexEdge(edge);
     this.putKv(`${EDGE_PREFIX}${edge.id}`, edge);
@@ -227,18 +289,21 @@ export class AssociativeMemoryStore {
   }
 
   putCooccurrence(cooc: Cooccurrence): Promise<void> {
+    this.recordMapUndo(this.coocs, cooc.key);
     this.coocs.set(cooc.key, cooc);
     this.putKv(`${COOC_PREFIX}${cooc.key}`, cooc);
     return Promise.resolve();
   }
 
   putProcedure(procedure: Procedure): Promise<void> {
+    this.recordMapUndo(this.procedures, procedure.id);
     this.procedures.set(procedure.id, procedure);
     this.putKv(`${PROCEDURE_PREFIX}${procedure.id}`, procedure);
     return Promise.resolve();
   }
 
   deleteAtom(id: string): Promise<void> {
+    this.recordMapUndo(this.atoms, id);
     this.atoms.delete(id);
     this.delKv(`${ATOM_PREFIX}${id}`);
     return Promise.resolve();
@@ -246,56 +311,105 @@ export class AssociativeMemoryStore {
 
   deleteEdge(id: string): Promise<void> {
     const existing = this.edges.get(id);
-    if (existing !== undefined) this.bySource.get(existing.from)?.delete(id);
+    this.recordMapUndo(this.edges, id);
+    if (existing !== undefined) {
+      this.recordEdgeIndexDeleteUndo(existing.from, id);
+      this.bySource.get(existing.from)?.delete(id);
+    }
     this.edges.delete(id);
     this.delKv(`${EDGE_PREFIX}${id}`);
     return Promise.resolve();
   }
 
   deleteNote(id: string): Promise<void> {
+    this.recordMapUndo(this.notes, id);
     this.notes.delete(id);
     this.delKv(`${NOTE_PREFIX}${id}`);
     return Promise.resolve();
   }
 
   deleteConcept(id: string): Promise<void> {
+    this.recordMapUndo(this.concepts, id);
     this.concepts.delete(id);
     this.delKv(`${CONCEPT_PREFIX}${id}`);
     return Promise.resolve();
   }
 
   deleteCooccurrence(key: string): Promise<void> {
+    this.recordMapUndo(this.coocs, key);
     this.coocs.delete(key);
     this.delKv(`${COOC_PREFIX}${key}`);
     return Promise.resolve();
   }
 
   deleteProcedure(id: string): Promise<void> {
+    this.recordMapUndo(this.procedures, id);
     this.procedures.delete(id);
     this.delKv(`${PROCEDURE_PREFIX}${id}`);
     return Promise.resolve();
   }
 
-  clearGraph(): Promise<void> {
+  runInTransaction(fn: () => void): void {
     const db = this.requireDb();
-    db.exec('BEGIN IMMEDIATE');
+    const isOuter = this.txDepth === 0;
+    const savepoint = `am_sp_${String(this.txDepth)}`;
+    const mark = this.txUndo.length;
+    db.exec(isOuter ? 'BEGIN IMMEDIATE' : `SAVEPOINT ${savepoint}`);
+    this.txDepth += 1;
     try {
-      const del = db.prepare('DELETE FROM kv WHERE key = ?');
-      for (const key of this.atoms.keys()) del.run(`${ATOM_PREFIX}${key}`);
-      for (const key of this.concepts.keys()) del.run(`${CONCEPT_PREFIX}${key}`);
-      for (const key of this.edges.keys()) del.run(`${EDGE_PREFIX}${key}`);
-      for (const key of this.coocs.keys()) del.run(`${COOC_PREFIX}${key}`);
-      for (const key of this.procedures.keys()) del.run(`${PROCEDURE_PREFIX}${key}`);
-      db.exec('COMMIT');
+      fn();
+      db.exec(isOuter ? 'COMMIT' : `RELEASE SAVEPOINT ${savepoint}`);
     } catch (error) {
-      db.exec('ROLLBACK');
+      try {
+        if (isOuter) {
+          db.exec('ROLLBACK');
+        } else {
+          db.exec(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+          db.exec(`RELEASE SAVEPOINT ${savepoint}`);
+        }
+      } catch (rollbackError) {
+        console.warn('[associative-memory] rollback failed', rollbackError);
+      }
+      this.replayUndoTo(mark);
       throw error;
+    } finally {
+      this.txDepth -= 1;
+      if (this.txDepth === 0) this.txUndo = [];
     }
-    this.atoms.clear();
-    this.concepts.clear();
-    this.edges.clear();
-    this.coocs.clear();
-    this.procedures.clear();
+  }
+
+  clearGraph(): Promise<void> {
+    this.runInTransaction(() => {
+      const del = this.requireDb().prepare('DELETE FROM kv WHERE key = ?');
+      for (const key of this.atoms.keys()) {
+        del.run(`${ATOM_PREFIX}${key}`);
+        this.recordMapUndo(this.atoms, key);
+      }
+      for (const key of this.concepts.keys()) {
+        del.run(`${CONCEPT_PREFIX}${key}`);
+        this.recordMapUndo(this.concepts, key);
+      }
+      for (const key of this.edges.keys()) {
+        const edge = this.edges.get(key);
+        del.run(`${EDGE_PREFIX}${key}`);
+        this.recordMapUndo(this.edges, key);
+        if (edge !== undefined) this.recordEdgeIndexDeleteUndo(edge.from, key);
+      }
+      for (const key of this.coocs.keys()) {
+        del.run(`${COOC_PREFIX}${key}`);
+        this.recordMapUndo(this.coocs, key);
+      }
+      for (const key of this.procedures.keys()) {
+        del.run(`${PROCEDURE_PREFIX}${key}`);
+        this.recordMapUndo(this.procedures, key);
+      }
+      this.atoms.clear();
+      this.concepts.clear();
+      this.edges.clear();
+      this.bySource.clear();
+      this.coocs.clear();
+      this.procedures.clear();
+    });
     return Promise.resolve();
   }
 

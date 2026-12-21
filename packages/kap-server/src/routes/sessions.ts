@@ -11,6 +11,8 @@ import {
   IAgentLifecycleService,
   IAgentLoopService,
   IAgentPluginService,
+  IAgentShellCommandService,
+  IAgentSuperAgentModeService,
   IAgentTaskService,
   IAgentTowerService,
   IAtomicDocumentStore,
@@ -106,6 +108,12 @@ import {
   moveSessionRequestSchema,
   optimizePromptSessionRequestSchema,
   optimizePromptSessionResponseSchema,
+  shellCommandSessionRequestSchema,
+  shellCommandSessionResponseSchema,
+  cancelShellCommandSessionRequestSchema,
+  cancelShellCommandSessionResponseSchema,
+  superAgentModeSessionRequestSchema,
+  superAgentModeSessionResponseSchema,
   predictPromptRequestSchema,
   predictPromptResponseSchema,
   sessionAbortResponseSchema,
@@ -231,6 +239,9 @@ const sessionActionRequestSchema = z.preprocess(
       page_size: z.number().int().min(1).max(100).optional(),
       text: z.string().optional(),
       recent_turns: z.array(z.string()).optional(),
+      command: z.string().min(1).optional(),
+      command_id: z.string().min(1).optional(),
+      enabled: z.boolean().optional(),
       prediction_id: z.string().min(1).optional(),
       expected_turn_id: z.number().int().nonnegative().optional(),
       reason: cancelPromptPredictionRequestSchema.shape.reason,
@@ -677,6 +688,9 @@ export function registerSessionsRoutes(
           sessionContinueResponseSchema,
           startBtwSessionResponseSchema,
           optimizePromptSessionResponseSchema,
+          shellCommandSessionResponseSchema,
+          cancelShellCommandSessionResponseSchema,
+          superAgentModeSessionResponseSchema,
           predictPromptResponseSchema,
           cancelPromptPredictionResponseSchema,
           clearPlanSessionResponseSchema,
@@ -1230,6 +1244,9 @@ type SessionAction =
   | 'continue'
   | 'btw'
   | 'optimize'
+  | 'shell'
+  | 'cancel-shell'
+  | 'superagent-mode'
   | 'predict-prompt'
   | 'cancel-prompt-prediction'
   | 'clear-plan'
@@ -1273,6 +1290,15 @@ const sessionActions: ActionTable<SessionAction, SessionActionExtra> = {
   continue: { handle: continueSessionAction },
   btw: { handle: btwSessionAction },
   optimize: { body: optimizePromptSessionRequestSchema, handle: optimizePromptSessionAction },
+  shell: { body: shellCommandSessionRequestSchema, handle: shellCommandSessionAction },
+  'cancel-shell': {
+    body: cancelShellCommandSessionRequestSchema,
+    handle: cancelShellCommandSessionAction,
+  },
+  'superagent-mode': {
+    body: superAgentModeSessionRequestSchema,
+    handle: superAgentModeSessionAction,
+  },
   'predict-prompt': {
     body: predictPromptRequestSchema,
     handle: predictPromptAction,
@@ -1899,6 +1925,68 @@ async function optimizePromptSessionAction(
   } finally {
     raw?.off('close', onClose);
   }
+}
+
+async function shellCommandSessionAction(
+  ctx: SessionActionCtx<z.infer<typeof shellCommandSessionRequestSchema>>,
+): Promise<void> {
+  const { core, req, reply, id, body } = ctx;
+  const agent = await resolveMainAgent(core, id);
+  const result = await agent.accessor.get(IAgentShellCommandService).run({
+    command: body.command,
+    commandId: body.command_id,
+  });
+  requestLog(req)?.info({ session_id: id, action: 'shell' }, 'session action completed');
+  reply.send(
+    okEnvelope(
+      {
+        stdout: result.stdout,
+        stderr: result.stderr,
+        is_error: result.isError,
+        backgrounded: result.backgrounded,
+      },
+      req.id,
+    ),
+  );
+}
+
+async function cancelShellCommandSessionAction(
+  ctx: SessionActionCtx<z.infer<typeof cancelShellCommandSessionRequestSchema>>,
+): Promise<void> {
+  const { core, req, reply, id, body } = ctx;
+  const agent = await resolveMainAgent(core, id);
+  agent.accessor.get(IAgentShellCommandService).cancel(body.command_id);
+  requestLog(req)?.info({ session_id: id, action: 'cancel-shell' }, 'session action completed');
+  reply.send(okEnvelope({ cancelled: true as const }, req.id));
+}
+
+async function superAgentModeSessionAction(
+  ctx: SessionActionCtx<z.infer<typeof superAgentModeSessionRequestSchema>>,
+): Promise<void> {
+  const { core, req, reply, id, body } = ctx;
+  const agent = await resolveMainAgent(core, id);
+  const mode = agent.accessor.get(IAgentSuperAgentModeService);
+  if (body.enabled === undefined) {
+    reply.send(okEnvelope({ enabled: mode.isActive }, req.id));
+    return;
+  }
+  let reason: string | undefined;
+  if (body.enabled) {
+    const result = await mode.enter();
+    reason = result.reason;
+  } else {
+    await mode.exit();
+  }
+  requestLog(req)?.info({ session_id: id, action: 'superagent-mode' }, 'session action completed');
+  reply.send(
+    okEnvelope(
+      {
+        enabled: mode.isActive,
+        ...(reason === undefined ? {} : { reason }),
+      },
+      req.id,
+    ),
+  );
 }
 
 async function clearPlanSessionAction(ctx: SessionActionCtx): Promise<void> {

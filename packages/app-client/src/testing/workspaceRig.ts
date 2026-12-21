@@ -67,7 +67,7 @@ export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDe
     markSessionStatusSettled: deps.markSessionStatusSettled,
     appendSession: deps.appendSession,
     setActiveSessionId: deps.setActiveSessionId,
-    writeSessionUrl: (sessionId, mode) => sessionRoute.writeSessionUrl(sessionId, mode),
+    writeSessionUrl: (sessionId, mode) =>{  sessionRoute.writeSessionUrl(sessionId, mode); },
     setMainView: (view) => {
       rawState.mainView = view;
     },

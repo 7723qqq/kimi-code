@@ -8,10 +8,11 @@
 # commented "# field: type" lines describe the remaining schema fields.
 # Values resolve as: default -> config.toml -> env overlay -> memory.
 
-# Index (47 sections · 3 overlay(s))
+# Index (49 sections · 3 overlay(s))
 #   advisor                  (unresolved)
 #   background               src/agent/task/configSection.ts
 #   builtinProductSkills     src/features/skill/catalog/configSection.ts
+#   completionGuard          src/features/completionGuard/completionGuardConfigSection.ts
 #   cron                     src/features/cron/configSection.ts
 #   database                 src/persistence/configSection.ts
 #   defaultPermissionMode    src/agent/permissionMode/configSection.ts
@@ -38,6 +39,7 @@
 #   operationLog             src/features/operationLog/configSection.ts
 #   permission               src/agent/permissionRules/configSection.ts
 #   promptOptimizer          src/features/promptOptimizer/configSection.ts
+#   providerRegistries       src/features/providerCatalog/config/configSection.ts
 #   providers                src/features/providerCatalog/config/configSection.ts
 #   read                     src/agent/tools/os/read/configSection.ts
 #   sandbox                  src/workspace/sandbox/sandbox.ts
@@ -108,6 +110,50 @@
 # ##########################################################################
 
 builtin_product_skills = true
+
+# ##########################################################################
+# completionGuard (config.toml: completion_guard)
+#   owner: src/features/completionGuard/completionGuardConfigSection.ts
+#   scope: core
+#   hooks: custom fromToml · custom toToml · stripEnv
+#   env:
+#     enabled <- KIMI_COMPLETION_GUARD_ENABLED (custom parse)
+#     mode <- KIMI_COMPLETION_GUARD_MODE (custom parse)
+# ##########################################################################
+
+[completion_guard]
+# enabled: boolean
+# mode: "off" | "observe" | "msg_only" | "thinking_only" | "thinking_and_msg" | "prefill_thinking"
+# activation_tier: "off" | "auto_light" | "queue_driven"
+# immutable_oracle: boolean
+# diff_anti_cheat: boolean
+# quarantine_breaker: boolean
+# required_tool_choice: boolean
+# thinking_shaping: boolean
+# max_stops_without_progress: integer
+# max_attempts_per_item: integer
+# strip_premature_text: boolean
+# proactive_checkpoints: boolean
+# proactive_edit_threshold: integer
+# proactive_line_threshold: integer
+# detect_blind_write: boolean
+# repeat_action_threshold: integer
+# rehydrate_after_compaction: boolean
+# inject_host_verify_result: boolean
+# refiner_enabled: boolean
+# refiner_model: string
+# audit_log: string
+# state_file: string
+
+# [completion_guard.checks]
+  # verify_patterns: string[]
+  # edit_tool_names: string[]
+  # read_tool_names: string[]
+  # shell_tool_names: string[]
+  # goal_check_cmd: string
+  # goal_red_regex: string
+  # goal_check_timeout_ms: integer
+# providers: record<string, object>
 
 # ##########################################################################
 # cron
@@ -312,6 +358,7 @@ extra_skill_dirs = []
 #   env:
 #     max_steps_per_turn <- KIMI_LOOP_MAX_STEPS_PER_TURN (custom parse)
 #     max_attempts_per_step <- KIMI_LOOP_MAX_ATTEMPTS_PER_STEP (custom parse; deprecated fallback KIMI_LOOP_MAX_RETRIES_PER_STEP)
+#     compaction_trigger_ratio <- KIMI_LOOP_COMPACTION_TRIGGER_RATIO (custom parse)
 # ##########################################################################
 
 [loop_control]
@@ -481,6 +528,22 @@ timeout_ms = 180000
 # effort: string
 
 # ##########################################################################
+# providerRegistries (config.toml: provider_registries)
+#   owner: src/features/providerCatalog/config/configSection.ts
+#   scope: core
+#   hooks: custom fromToml · custom toToml
+# ##########################################################################
+
+[provider_registries]
+
+# one [provider_registries."<name>"] table per entry:
+# [provider_registries."<name>"]
+  # url: string
+  # api_key: string
+  # api_key_env: string
+  # exclude: string[]
+
+# ##########################################################################
 # providers
 #   owner: src/features/providerCatalog/config/configSection.ts
 #   scope: core
@@ -510,7 +573,7 @@ timeout_ms = 180000
     # key: string
     # oauth_host: string
   # env: record<string, string>
-  # source: record<string, any>
+  # registry: string
   # tool_message_conversion: "extract_text" | "keep_parts"
 
 # ##########################################################################
@@ -536,13 +599,14 @@ mode = "off"
 # secondaryModel (config.toml: secondary_model)
 #   owner: src/session/subagent/configSection.ts
 #   scope: core
+#   hooks: custom merge · custom fromToml · custom toToml
 # ##########################################################################
 
 [secondary_model]
-# default_model: string
-# models: record<string, string>
-# model: string
-# default_effort: string
+# models: record<string, string | object>
+# follow_main: boolean
+# providers: string[]
+# rule: string
 
 # ##########################################################################
 # services

@@ -364,8 +364,8 @@ describe('removeDirectory', () => {
     const held = await holdPathDeepIn(home);
     try {
       const error: unknown = await removeDirectory(home.root).then(
-        () => undefined,
-        (caught: unknown) => caught,
+        () => {},
+        (error: unknown) => error,
       );
       expect(String(error)).toContain(home.root);
     } finally {
@@ -490,7 +490,7 @@ describe('wait helpers', () => {
     );
     await expect(settled).resolves.toBe(1);
     expect(unsubscribed).toBe(1);
-    const timedOut = waitForEvent<number>(() => () => undefined, { timeoutMs: 10, describe: () => 'nothing' });
+    const timedOut = waitForEvent<number>(() => () => {}, { timeoutMs: 10, describe: () => 'nothing' });
     await expect(timedOut).rejects.toBeInstanceOf(WaitTimeoutError);
   });
 
@@ -546,7 +546,7 @@ describe('network guard', () => {
     const args = ['test', 'test-fixtures/test/network-guard.test.ts', '--timeout', '10000'];
     const probe = spawn(process.execPath, args, { cwd: resolve(import.meta.dirname, '..') });
     const [stdout, stderr, [code]] = await Promise.all([text(probe.stdout), text(probe.stderr), once(probe, 'close')]);
-    const output = `${stdout}\n${stderr}`.replace(/\x1b\[[0-9;]*m/g, '');
+    const output = `${stdout}\n${stderr}`.replaceAll(/\x1B\[[0-9;]*m/g, '');
     expect(code).toBe(1);
     expect(output).toContain(
       'The test tried to reach 1 non-loopback address(es); tests must stay offline:\n- blocked.example.test:443',
@@ -573,7 +573,7 @@ describe('network guard', () => {
     } finally {
       guard.uninstall();
       for (const socket of sockets) socket.destroy();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await new Promise<void>((resolve) => server.close(() =>{  resolve(); }));
     }
   });
 });

@@ -60,9 +60,10 @@ import {
 
 import type { AcpClient } from './acp-client';
 import type { AcpTerminalCreatedEvent, IAcpConnection } from './acp-fs';
+import { t } from '@moonshot-ai/kimi-i18n';
 import {
   ACP_BUILTIN_SLASH_COMMAND_NAMES,
-  ACP_BUILTIN_SLASH_COMMANDS,
+  acpBuiltinSlashCommands,
   type AcpBuiltinSlashCommandName,
   runBuiltinSlashCommand,
 } from './builtin-commands';
@@ -97,7 +98,7 @@ import { AcpInteractionBridge } from './interaction-bridge';
 import { LiveToolOutput } from './live-output';
 import { log } from './log';
 import { projectModelCatalog } from './model-catalog';
-import { ACP_MODES, type AcpModeId, acpModeToToggles, DEFAULT_MODE_ID } from './modes';
+import { acpModes, type AcpModeId, acpModeToToggles, DEFAULT_MODE_ID } from './modes';
 import { projectHistoryToSessionUpdates } from './replay';
 import { buildAcpSkillSlashCommands, detectSlashIntent } from './slash';
 
@@ -173,14 +174,14 @@ export function mapPromptLaunchError(error: unknown, sessionId: string): Request
     log.warn('acp: prompt rejected because the session was updated elsewhere', { sessionId });
     return RequestError.invalidRequest(
       { code },
-      'Session was updated by another client. Close and reopen the session, then retry.',
+      t('acp.session.staleSession'),
     );
   }
   log.error('acp: prompt launch failed', {
     sessionId,
     error: error instanceof Error ? { message: error.message, stack: error.stack } : String(error),
   });
-  return RequestError.internalError(undefined, 'session prompt failed');
+  return RequestError.internalError(undefined, t('acp.session.promptFailed'));
 }
 
 /** Per-turn settlement state for one in-flight `session/prompt`. */
@@ -202,6 +203,7 @@ interface ResolvedCommands {
  */
 type EarlyDispatch =
   | { readonly kind: 'turnEvent'; readonly turnId: number; readonly dispatch: () => void }
+  | { readonly kind: 'agentStartedTurnEvent'; readonly dispatch: () => void }
   | { readonly kind: 'interaction'; readonly dispatch: () => void };
 
 interface TurnDriver {
@@ -261,7 +263,7 @@ export class AcpSession {
    * driver: its events are streamed, a new editor prompt is rejected as busy
    * while it runs, and its end clears this id instead of settling a driver.
    */
-  private agentStartedTurnId: number | undefined;
+  private readonly agentStartedTurnIds = new Set<number>();
   /**
    * Abort markers of prompts still in their pre-turn image-compression phase
    * (no turn launched yet, so `agent.cancel` has nothing to cancel).
@@ -270,12 +272,8 @@ export class AcpSession {
    * a turn the client already asked to stop.
    */
   private readonly pendingPromptAborts = new Set<{ aborted: boolean }>();
-  /** Session-level agent-event subscriptions, torn down by `dispose()`. */
   private readonly subscriptions: IDisposable[] = [];
-  private readonly streamToolIds = new Map<
-    number,
-    Map<number, Map<number | string | undefined, string>>
-  >();
+  private readonly streamAttempts = new Map<string, number>();
   /**
    * Streaming-args accumulators for in-flight tool calls, keyed by the ACP
    * wire toolCallId. An entry's existence doubles as "the wire `tool_call`
@@ -380,7 +378,7 @@ export class AcpSession {
         if (mode !== undefined && mode !== this.currentModeId) void this.publishMode(mode);
       }),
       events.on('turn.started', ({ turnId, origin }) => {
-        if (isAgentStartedOrigin(origin)) this.agentStartedTurnId = turnId;
+        if (isAgentStartedOrigin(origin)) this.agentStartedTurnIds.add(turnId);
       }),
       events.on('turn.step.retrying', (event) => {
         this.dispatchTurnEvent(event.turnId, () => {
@@ -422,12 +420,10 @@ export class AcpSession {
         this.onCompactionCompleted(event);
       }),
       events.on('compaction.cancelled', () => {
-        this.emitLocalChunk('Compaction cancelled.');
+        this.emitLocalChunk(t('acp.session.compactionCancelled'));
       }),
       events.on('compaction.blocked', () => {
-        this.emitLocalChunk(
-          'Compaction is blocked by the current turn; retry when the turn is idle.',
-        );
+        this.emitLocalChunk(t('acp.session.compactionBlocked'));
       }),
     );
     try {
@@ -443,17 +439,20 @@ export class AcpSession {
         }),
         onCoreLoopEvent(bus, 'llm.retry', (event) => {
           this.dispatchTurnEvent(event.turnId, () => {
-            this.streamToolIds.get(event.turnId)?.delete(event.step);
+            const key = `${event.turnId}:${event.step}`;
+            this.streamAttempts.set(key, (this.streamAttempts.get(key) ?? 0) + 1);
           });
         }),
         onCoreLoopEvent(bus, 'step.ended', (event) => {
           this.dispatchTurnEvent(event.turnId, () => {
-            this.streamToolIds.get(event.turnId)?.delete(event.step);
+            this.streamAttempts.delete(`${event.turnId}:${event.step}`);
           });
         }),
         onCoreLoopEvent(bus, 'turn.ended', (event) => {
           this.dispatchTurnEvent(event.turnId, () => {
-            this.streamToolIds.delete(event.turnId);
+            for (const key of this.streamAttempts.keys()) {
+              if (key.startsWith(`${event.turnId}:`)) this.streamAttempts.delete(key);
+            }
           });
         }),
       );
@@ -533,7 +532,7 @@ export class AcpSession {
     this.terminalsAwaitingCall.length = 0;
     this.interactionBridge.dispose();
     this.liveOutput.dispose();
-    this.streamToolIds.clear();
+    this.streamAttempts.clear();
     for (const subscription of this.subscriptions.splice(0)) {
       subscription.dispose();
     }
@@ -594,7 +593,7 @@ export class AcpSession {
     const commands: AvailableCommand[] = [];
     const names = new Set<string>();
     for (const command of [
-      ...ACP_BUILTIN_SLASH_COMMANDS,
+      ...acpBuiltinSlashCommands(),
       ...skillSnapshot.commands,
       ...hostSnapshot.commands,
     ]) {
@@ -696,7 +695,7 @@ export class AcpSession {
         sessionUpdate: 'agent_message_chunk',
         content: {
           type: 'text',
-          text: `Unknown ACP command: /${name}. Use /help to see available commands.`,
+          text: t('acp.session.unknownCommand', { name }),
         },
       },
     });
@@ -785,16 +784,16 @@ export class AcpSession {
    * rather than queue behind it.
    */
   private assertNoActiveTurn(): void {
-    if (this.agentStartedTurnId !== undefined) {
+    if (this.agentStartedTurnIds.size > 0) {
       throw RequestError.invalidRequest(
         { code: TURN_AGENT_BUSY_CODE },
-        'another turn is already in progress',
+        t('acp.session.turnInProgress'),
       );
     }
     if (this.driver !== undefined && !this.driver.settled) {
       throw RequestError.invalidRequest(
         { code: TURN_AGENT_BUSY_CODE },
-        'another turn is already in progress',
+        t('acp.session.turnInProgress'),
       );
     }
   }
@@ -859,7 +858,7 @@ export class AcpSession {
           // behind them. Arrival order is load-bearing: a tool call must be
           // shown before the editor is asked about it.
           for (const early of driver.early.splice(0)) {
-            if (early.kind === 'interaction' || early.turnId === driver.turnId) early.dispatch();
+            if (early.kind !== 'turnEvent' || early.turnId === driver.turnId) early.dispatch();
           }
         },
         (error) => {
@@ -879,11 +878,15 @@ export class AcpSession {
    * turn or the driver has settled.
    */
   private dispatchTurnEvent(turnId: number, dispatch: () => void): void {
-    if (this.agentStartedTurnId === turnId) {
+    const driver = this.driver;
+    if (this.agentStartedTurnIds.has(turnId)) {
+      if (driver !== undefined && !driver.settled && driver.turnId === undefined && driver.early.length > 0) {
+        driver.early.push({ kind: 'agentStartedTurnEvent', dispatch });
+        return;
+      }
       dispatch();
       return;
     }
-    const driver = this.driver;
     if (driver === undefined || driver.settled) return;
     if (driver.turnId === undefined) {
       driver.early.push({ kind: 'turnEvent', turnId, dispatch });
@@ -934,27 +937,37 @@ export class AcpSession {
   }
 
   private onStreamPart(event: Extract<LoopEmitted, { type: 'llm.delta.part' }>): void {
-    const { turnId, block, part } = event;
+    const { turnId, step, block, part } = event;
+    const attempt = this.streamAttempts.get(`${turnId}:${step}`) ?? 0;
+    const suffix = attempt === 0 ? '' : `_${attempt}`;
     if (part.type === 'text') {
       this.emit(
-        assistantDeltaToSessionUpdate(this.sessionId, {
-          type: 'assistant.delta',
-          turnId,
-          delta: part.text,
-          block,
-        }),
+        assistantDeltaToSessionUpdate(
+          this.sessionId,
+          {
+            type: 'assistant.delta',
+            turnId,
+            delta: part.text,
+            block,
+          },
+          `msg_${turnId}_${step}${suffix}`,
+        ),
       );
       return;
     }
     if (part.type === 'think') {
       if (part.hidden === true) return;
       this.emit(
-        thinkingDeltaToSessionUpdate(this.sessionId, {
-          type: 'thinking.delta',
-          turnId,
-          delta: part.think,
-          block,
-        }),
+        thinkingDeltaToSessionUpdate(
+          this.sessionId,
+          {
+            type: 'thinking.delta',
+            turnId,
+            delta: part.think,
+            block,
+          },
+          `thought_${turnId}_${step}${suffix}_${block ?? 0}`,
+        ),
       );
       return;
     }
@@ -965,14 +978,8 @@ export class AcpSession {
   private streamToolCallDelta(
     event: Extract<LoopEmitted, { type: 'llm.delta.part' }>,
   ): AgentEventPayloads['tool.call.delta'] | undefined {
-    const { turnId, step, part } = event;
+    const { turnId, part } = event;
     if (part.type === 'function') {
-      const steps =
-        this.streamToolIds.get(turnId) ?? new Map<number, Map<number | string | undefined, string>>();
-      const ids = steps.get(step) ?? new Map<number | string | undefined, string>();
-      ids.set(part._streamIndex, part.id);
-      steps.set(step, ids);
-      this.streamToolIds.set(turnId, steps);
       return {
         type: 'tool.call.delta',
         turnId,
@@ -981,13 +988,11 @@ export class AcpSession {
         argumentsPart: part.arguments ?? undefined,
       };
     }
-    if (part.type !== 'tool_call_part') return undefined;
-    const toolCallId = this.streamToolIds.get(turnId)?.get(step)?.get(part.index);
-    if (toolCallId === undefined) return undefined;
+    if (part.type !== 'tool_call_part' || part.toolCallId === undefined) return undefined;
     return {
       type: 'tool.call.delta',
       turnId,
-      toolCallId,
+      toolCallId: part.toolCallId,
       argumentsPart: part.argumentsPart ?? undefined,
     };
   }
@@ -1240,8 +1245,8 @@ export class AcpSession {
     if (event.trigger !== 'auto') return;
     this.emitLocalChunk(
       event.instruction === undefined
-        ? 'Compacting conversation context…'
-        : `Compacting conversation context with instruction: ${event.instruction}`,
+        ? t('acp.session.compacting')
+        : t('acp.session.compactingWithInstruction', { instruction: event.instruction }),
     );
   }
 
@@ -1264,8 +1269,7 @@ export class AcpSession {
   private onTurnEnded(event: AgentEventPayloads['turn.ended']): void {
     this.terminalsAwaitingCall.length = 0;
     this.forgetTurnToolCalls(event.turnId);
-    if (event.turnId === this.agentStartedTurnId) {
-      this.agentStartedTurnId = undefined;
+    if (this.agentStartedTurnIds.delete(event.turnId)) {
       void this.emitUsageUpdate();
       return;
     }
@@ -1359,7 +1363,7 @@ export class AcpSession {
     driver.cancelRequested = true;
     const turnId = driver.turnId;
     if (turnId === undefined) {
-      if (this.agentStartedTurnId !== undefined) return;
+      if (this.agentStartedTurnIds.size > 0) return;
       void this.agent.cancel().catch((error) => {
         log.warn('acp: cancel (unaddressed) failed', {
           sessionId: this.sessionId,
@@ -1397,7 +1401,7 @@ export class AcpSession {
    * taxonomy the `mode` config-option arm projects.
    */
   modeState(): SessionModeState {
-    return { currentModeId: this.currentModeId, availableModes: [...ACP_MODES] };
+    return { currentModeId: this.currentModeId, availableModes: [...acpModes()] };
   }
 
   /**
@@ -1527,10 +1531,12 @@ function formatCompactionCompleted(result: {
   readonly tokensAfter: number;
 }): string {
   return [
-    'Compaction completed.',
-    `- Messages compacted: ${result.compactedCount.toLocaleString('en-US')}`,
-    `- Tokens before: ${result.tokensBefore.toLocaleString('en-US')}`,
-    `- Tokens after: ${result.tokensAfter.toLocaleString('en-US')}`,
+    t('acp.session.compactionCompleted'),
+    t('acp.session.compactedMessages', {
+      count: result.compactedCount.toLocaleString('en-US'),
+    }),
+    t('acp.session.tokensBefore', { count: result.tokensBefore.toLocaleString('en-US') }),
+    t('acp.session.tokensAfter', { count: result.tokensAfter.toLocaleString('en-US') }),
   ].join('\n');
 }
 

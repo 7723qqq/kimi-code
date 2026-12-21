@@ -68,7 +68,7 @@ async function loadBranches(info: WorkspaceGitBranches): Promise<void> {
 
 beforeEach(() => {
   vi.stubGlobal('localStorage', memoryStorage());
-  vi.stubGlobal('ResizeObserver', class { observe() { return undefined; } disconnect() { return undefined; } unobserve() { return undefined; } });
+  vi.stubGlobal('ResizeObserver', class { observe() { return; } disconnect() { return; } unobserve() { return; } });
   for (const mock of Object.values(api)) mock.mockReset();
   api.getWorkspaceGitBranches.mockResolvedValue(repo);
   api.listWorktrees.mockResolvedValue({ items: [], totalSizeBytes: 0 });
@@ -133,7 +133,7 @@ describe('CreateEnvironmentPicker', () => {
     option('worktree').click();
     await settle();
     expect(environment().preferred).toBe('worktree');
-    await vi.waitFor(() => expect(menu()).toBeNull());
+    await vi.waitFor(() =>{  expect(menu()).toBeNull(); });
     expect(chip().getAttribute('aria-label')).toBe(chipName('worktree'));
     expect(chip().getAttribute('aria-expanded')).toBe('false');
     expect(document.activeElement).toBe(chip());
@@ -194,7 +194,7 @@ describe('CreateEnvironmentPicker', () => {
     expect(openedCalls()).toHaveLength(1);
 
     press(menu()!, 'Escape');
-    await vi.waitFor(() => expect(menu()).toBeNull());
+    await vi.waitFor(() =>{  expect(menu()).toBeNull(); });
     expect(openedCalls()).toHaveLength(1);
 
     chip().click();
@@ -211,7 +211,7 @@ describe('CreateEnvironmentPicker', () => {
     ]);
 
     pointerDown(document.body);
-    await vi.waitFor(() => expect(menu()).toBeNull());
+    await vi.waitFor(() =>{  expect(menu()).toBeNull(); });
     expect(openedCalls()).toHaveLength(2);
 
     chip().click();
@@ -338,7 +338,7 @@ describe('CreateEnvironmentPicker', () => {
     press(menu()!, 'Enter');
     await settle();
     expect(environment().preferred).toBe('worktree');
-    await vi.waitFor(() => expect(menu()).toBeNull());
+    await vi.waitFor(() =>{  expect(menu()).toBeNull(); });
     expect(document.activeElement).toBe(chip());
 
     chip().click();
@@ -346,7 +346,7 @@ describe('CreateEnvironmentPicker', () => {
     expect(document.activeElement).toBe(menu());
     press(menu()!, 'Escape');
     await nextTick();
-    await vi.waitFor(() => expect(menu()).toBeNull());
+    await vi.waitFor(() =>{  expect(menu()).toBeNull(); });
     expect(document.activeElement).toBe(chip());
     expect(environment().preferred).toBe('worktree');
   });
@@ -357,7 +357,7 @@ describe('CreateEnvironmentPicker', () => {
     registerWorktreeSettingsOpener(openSettings);
     await mountOpen();
     option('worktree').click();
-    await vi.waitFor(() => expect(toasts).toHaveLength(1));
+    await vi.waitFor(() =>{  expect(toasts).toHaveLength(1); });
 
     expect(toasts[0]).toMatchObject({
       layout: 'bar',
@@ -551,14 +551,14 @@ describe('CreateSourceBranchPicker', () => {
     await mountOpen();
     press(document.body, 'Escape');
     await nextTick();
-    await vi.waitFor(() => expect(panel()).toBeNull());
+    await vi.waitFor(() =>{  expect(panel()).toBeNull(); });
     expect(document.activeElement).toBe(chip());
 
     chip().click();
     await settle();
     pointerDown(document.body);
     await nextTick();
-    await vi.waitFor(() => expect(panel()).toBeNull());
+    await vi.waitFor(() =>{  expect(panel()).toBeNull(); });
 
     chip().click();
     await settle();
@@ -568,7 +568,7 @@ describe('CreateSourceBranchPicker', () => {
     pointerDown(chip());
     chip().click();
     await nextTick();
-    await vi.waitFor(() => expect(panel()).toBeNull());
+    await vi.waitFor(() =>{  expect(panel()).toBeNull(); });
     expect(chip().getAttribute('aria-expanded')).toBe('false');
   });
 

@@ -3,6 +3,7 @@ import { Service } from '#/_base/di/service';
 import { ILogService } from '#/_base/log/log';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { LoopErrors } from '#/agent/loop/errors';
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { loopUserEntry } from '#/agent/loop/userEntry';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -74,6 +75,14 @@ export class AgentSpecRunService extends Service implements IAgentSpecRunService
         if (envelope.event.type !== 'turn.ended') return;
         this.pending = false;
         this.pendingToken += 1;
+        const outcome = envelope.event.outcome;
+        const isMaxSteps =
+          outcome.type === 'failed' &&
+          typeof outcome.error === 'object' &&
+          outcome.error !== null &&
+          (outcome.error as { readonly code?: unknown }).code ===
+            LoopErrors.codes.LOOP_MAX_STEPS_EXCEEDED;
+        if (outcome.type !== 'done' && !isMaxSteps) return;
         this.ensureContinuation();
       }),
     );
@@ -352,7 +361,7 @@ export class AgentSpecRunService extends Service implements IAgentSpecRunService
 }
 
 function taskIds(tasks: string): readonly string[] {
-  return [...tasks.matchAll(/^###\s+(T[0-9][\w.-]*)\b/gm)]
+  return [...tasks.matchAll(/^#{2,4}\s+(T[0-9][\w.-]*)\b/gm)]
     .map((match) => match[1])
     .filter((id): id is string => id !== undefined);
 }

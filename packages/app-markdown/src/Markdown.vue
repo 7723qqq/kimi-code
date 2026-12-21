@@ -7,7 +7,7 @@ setCustomComponents('kimi-markdown', { image: MarkdownImage });
 </script>
 
 <script setup lang="ts">
-import { computed, inject, nextTick, onBeforeUnmount, onMounted, provide, reactive, ref, shallowRef, watch } from 'vue';
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, provide, reactive, ref, shallowRef, watch, watchEffect } from 'vue';
 import { useKimiI18n } from '@moonshot-ai/app-i18n';
 import { MarkdownRender, disableMermaid, enableKatex, enableMermaid, languageMap } from 'markstream-vue';
 import { ensureMarkdownWorkers } from './lib/markdownWorkers';
@@ -91,7 +91,7 @@ ensureMarkdownWorkers();
 
 const { t } = useKimiI18n();
 
-const injectedResolveImage = inject(ResolveImageKey, undefined);
+const injectedResolveImage = inject(ResolveImageKey);
 const resolveImageFn = computed(() => {
   const fn = props.resolveImage ?? injectedResolveImage;
   return fn === undefined ? undefined : async (src: string) => {
@@ -100,12 +100,12 @@ const resolveImageFn = computed(() => {
     return resolved === decoded && decoded !== src ? fn(src) : resolved;
   };
 });
-const openSidebarBrowserUrl = inject(OpenSidebarBrowserUrlKey, undefined);
-const resolveOpenLocalHtmlFile = inject(OpenLocalHtmlFileKey, undefined);
-const openFileLink = inject(OpenFileLinkKey, undefined);
-const resolveOpenSessionLink = inject(OpenSessionLinkKey, undefined);
-const pinScroll = inject(PinScrollKey, undefined);
-const transcriptScroll = inject(TranscriptScrollKey, undefined);
+const openSidebarBrowserUrl = inject(OpenSidebarBrowserUrlKey);
+const resolveOpenLocalHtmlFile = inject(OpenLocalHtmlFileKey);
+const openFileLink = inject(OpenFileLinkKey);
+const resolveOpenSessionLink = inject(OpenSessionLinkKey);
+const pinScroll = inject(PinScrollKey);
+const transcriptScroll = inject(TranscriptScrollKey);
 const mdRef = ref<HTMLElement | null>(null);
 const props = withDefaults(
   defineProps<{
@@ -127,9 +127,9 @@ function openFileTarget(target: FilePreviewRequest): void {
   else openFileLink(target, open);
 }
 
-const historyState = inject(HistoryStateKey, undefined);
+const historyState = inject(HistoryStateKey);
 const historyKey = `markdown:${props.stateKey ?? 'body'}`;
-const imageCache = historyState ? inject(HistoryImageCacheKey, undefined) : undefined;
+const imageCache = historyState ? inject(HistoryImageCacheKey) : undefined;
 const imageStateKey = `${historyKey}:image-key`;
 const imageKey = imageCache ? (historyState?.get(imageStateKey) ?? {}) as object : undefined;
 if (imageKey) historyState!.set(imageStateKey, imageKey);
@@ -217,6 +217,12 @@ watch(
     if (streaming) streamed.value = true;
   },
 );
+watchEffect(() => {
+  if (!props.streaming && streamed.value) {
+    streamed.value = false;
+    void nextTick(() => transcriptScroll?.sync());
+  }
+});
 
 function onRenderFinal(): void {
   if (!streamed.value) return;
@@ -339,7 +345,7 @@ function localImagePath(src: string): string | undefined {
   return isAbsoluteLocalPath(path) || !/^[a-z][a-z\d+.-]*:/i.test(path) ? path : undefined;
 }
 
-const openMarkdownImage = inject(OpenMarkdownImageKey, undefined);
+const openMarkdownImage = inject(OpenMarkdownImageKey);
 provide(
   OpenMarkdownImageKey,
   openMarkdownImage &&

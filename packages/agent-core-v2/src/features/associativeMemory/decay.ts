@@ -44,9 +44,12 @@ export function applyDecay(
 export function applySleepDownscale(
   edges: readonly Edge[],
   params: AssociativeMemoryParams,
+  pinnedIds: ReadonlySet<string> = new Set(),
 ): Edge[] {
   return edges.map((edge) =>
-    edge.kind === 'hebbian' ? { ...edge, weight: edge.weight * params.sleepDownscale } : edge,
+    edge.kind === 'hebbian' && !pinnedIds.has(edge.from) && !pinnedIds.has(edge.to)
+      ? { ...edge, weight: edge.weight * params.sleepDownscale }
+      : edge,
   );
 }
 

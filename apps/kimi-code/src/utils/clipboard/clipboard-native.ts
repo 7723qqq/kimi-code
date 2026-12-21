@@ -23,6 +23,7 @@ export interface ClipboardModule {
   setText?(text: string): Promise<void>;
   hasImage(): boolean;
   getImageBinary(): Promise<Array<number>>;
+  getBitmap?(): Promise<Uint8Array | null | undefined>;
 }
 
 export interface ClipboardNativeDeps {
@@ -74,4 +75,15 @@ export function loadClipboardModule(
   }
 }
 
-export const clipboard: ClipboardModule | null = loadClipboardModule();
+const nativeClipboard = loadClipboardModule();
+
+export const clipboard: ClipboardModule | null =
+  nativeClipboard !== null && process.platform === 'win32'
+    ? {
+        ...nativeClipboard,
+        async getBitmap() {
+          const { getNativeClipboard } = await import('@moonshot-ai/pi-tui');
+          return getNativeClipboard()?.getImage();
+        },
+      }
+    : nativeClipboard;

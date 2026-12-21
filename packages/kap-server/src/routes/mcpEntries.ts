@@ -296,13 +296,7 @@ function sendMappedError(reply: { send(payload: unknown): unknown }, requestId: 
   if (error.code === ErrorCodes.MCP_SERVER_CONFLICT) {
     reply.send(
       errEnvelope(ErrorCode.MCP_SERVER_CONFLICT, error.message, requestId, {
-        conflicts: conflictsOf(error.details).map((conflict) => ({
-          name: conflict.name,
-          source: conflict.source,
-          scope: conflict.scope,
-          ...(conflict.configPath === undefined ? {} : { config_path: conflict.configPath }),
-          ...(conflict.projectId === undefined ? {} : { project_id: conflict.projectId }),
-        })),
+        conflicts: conflictsOf(error.details).map((conflict) => (Object.assign({name:conflict.name,source:conflict.source,scope:conflict.scope}, conflict.configPath===undefined?{}:{config_path:conflict.configPath}, conflict.projectId===undefined?{}:{project_id:conflict.projectId}))),
       }),
     );
     return;

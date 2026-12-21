@@ -165,7 +165,7 @@ async function awaitCapabilitySettle(id: string): Promise<AppCapabilityStatus | 
 async function settleFromServerEvent(id: string): Promise<void> {
   const status = await getKimiWebApi()
     .getCapability(id)
-    .catch(() => undefined);
+    .catch(() => {});
   if (status !== undefined) await applySettled(id, status);
 }
 
@@ -881,7 +881,10 @@ async function requestCapabilityPermissions(
 }
 
 export function usePlugins(options: { locale?: MaybeRefOrGetter<string> } = {}) {
-  const locale = () => toValue(options.locale) || 'en';
+  const locale = () => {
+    const value = toValue(options.locale);
+    return value ? value : 'en';
+  };
   const rows = computed<PluginViewModel[]>(() => {
     const currentLocale = locale();
     const entriesByCapability = new Map(

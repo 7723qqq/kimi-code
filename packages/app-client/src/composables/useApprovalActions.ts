@@ -33,14 +33,14 @@ export function useApprovalActions() {
       };
       await getKimiWebApi().respondApproval(sid, approvalId, fullResponse);
       approvals.removePendingApproval(sid, approvalId);
-    } catch (err) {
-      if (isAlreadyResolvedError(err)) {
+    } catch (error) {
+      if (isAlreadyResolvedError(error)) {
         approvals.removePendingApproval(sid, approvalId);
       } else {
         if (approvals.actionGeneration(sid) === generation) {
           approvals.clearApprovalAnswered(sid, approvalId);
         }
-        pushOperationFailure('respondApproval', err, { sessionId: sid });
+        pushOperationFailure('respondApproval', error, { sessionId: sid });
       }
     } finally {
       if (approvals.actionGeneration(sid) === generation) {
@@ -60,11 +60,11 @@ export function useApprovalActions() {
     try {
       await getKimiWebApi().respondQuestion(sid, questionId, response);
       approvals.removePendingQuestion(sid, questionId);
-    } catch (err) {
-      if (isAlreadyResolvedError(err)) {
+    } catch (error) {
+      if (isAlreadyResolvedError(error)) {
         approvals.removePendingQuestion(sid, questionId);
       } else {
-        pushOperationFailure('respondQuestion', err, { sessionId: sid });
+        pushOperationFailure('respondQuestion', error, { sessionId: sid });
       }
     } finally {
       if (approvals.actionGeneration(sid) === generation) {
@@ -81,11 +81,11 @@ export function useApprovalActions() {
     try {
       await getKimiWebApi().dismissQuestion(sid, questionId);
       approvals.removePendingQuestion(sid, questionId);
-    } catch (err) {
-      if (isAlreadyResolvedError(err)) {
+    } catch (error) {
+      if (isAlreadyResolvedError(error)) {
         approvals.removePendingQuestion(sid, questionId);
       } else {
-        pushOperationFailure('dismissQuestion', err, { sessionId: sid });
+        pushOperationFailure('dismissQuestion', error, { sessionId: sid });
       }
     } finally {
       if (approvals.actionGeneration(sid) === generation) {

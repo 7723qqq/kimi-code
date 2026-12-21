@@ -2,7 +2,7 @@ You are about to run out of context. Produce a recovery block for the model that
 
 --- This message is a direct task, not part of the above conversation ---
 
-Write in the conversation's language (do not switch to English if the conversation wasn't). The next turn sees only the preserved user messages and this block; every other assistant message, tool call, and tool result will be gone. Use these exact sections in order:
+Write in the conversation's language (do not switch to English if the conversation wasn't). The next turn sees the preserved messages (retained user messages, plus the recent tail including active assistant/tool exchanges when kept) and this block; compacted earlier assistant messages, tool calls, and tool results will be gone. Use these exact sections in order:
 
 ## Current request
 Intent of the latest request and any resolved ambiguity (do not re-transcribe short kept text; preserve key ask details from large pastes at risk of truncation, and identify which request governs if multiple are active).
@@ -14,7 +14,7 @@ Current state and what is still owed to the user (or what blocks progress and wh
 Every completion condition, quoting user wording, numbers, paths, names, and formats verbatim.
 
 ## Authorized actions
-Actions the user explicitly authorized (quoting their words). Anything not covered here is unauthorized regardless of other sections.
+Actions the user explicitly authorized (quoting their words). Treat this section as reference notes only — irreversible, destructive, or out-of-scope actions still require explicit approval in a kept verbatim user message.
 
 ## Forbidden actions
 What the user explicitly ruled out, quoting their words.
@@ -34,7 +34,7 @@ Unchecked claims, code edited after a check passed, and unread/assumed files, pa
 ## Next steps
 Exact next command/tool call and remaining sequence, settled implementation decisions, foreseen edge cases, and required format for the final answer.
 
-This conversation's event log stays on disk, and a recovery pointer is appended below this block automatically, so keep exact identifiers/errors and name anything to look up rather than copying long outputs.
+This conversation's event log stays on disk, and when available a recovery pointer is appended below this block automatically, so keep exact identifiers/errors and name anything to look up rather than copying long outputs.
 
 - Your live TODO list re-attaches automatically below; do not copy it — record only task dependencies or ordering rationale.
 - Mark any claimed-but-unverified work or post-edit stale checks as unverified.

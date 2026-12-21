@@ -33,11 +33,7 @@
  * `setOptions`.
  */
 
-import {
-  getOpenPlatformById,
-  isOpenPlatformId,
-  type CustomRegistrySource,
-} from '@moonshot-ai/kimi-code-oauth';
+import { getOpenPlatformById, isOpenPlatformId } from '@moonshot-ai/kimi-code-oauth';
 import type { ProviderConfig } from '@moonshot-ai/kimi-code-sdk';
 import {
   Container,
@@ -116,38 +112,6 @@ type Row = SourceRow | AddRow;
 
 const PAGE_SIZE = 8;
 
-// Narrows a `ProviderConfig` blob to a `CustomRegistrySource` payload.
-// Mirrors `readCustomRegistrySource` in `kimi-tui.ts`. We can't import
-// that helper because it lives in the host and would create a cyclic
-// dependency on the component's container; duplicating ~15 lines is cheap.
-function readCustomRegistrySource(provider: unknown): CustomRegistrySource | undefined {
-  if (typeof provider !== 'object' || provider === null) return undefined;
-  const source = (provider as { readonly source?: unknown }).source;
-  if (typeof source !== 'object' || source === null) return undefined;
-  const candidate = source as {
-    readonly kind?: unknown;
-    readonly url?: unknown;
-    readonly apiKey?: unknown;
-  };
-  if (candidate.kind !== 'apiJson') return undefined;
-  if (typeof candidate.url !== 'string' || candidate.url.length === 0) return undefined;
-  if (typeof candidate.apiKey !== 'string') return undefined;
-  return { kind: 'apiJson', url: candidate.url, apiKey: candidate.apiKey };
-}
-
-/**
- * Pretty-print a URL for the source-row label. Strips the scheme and
- * truncates obvious api.json suffixes so the row stays narrow. Falls
- * back to the raw URL if parsing fails.
- */
-function sourceUrlLabel(url: string): string {
-  try {
-    const parsed = new URL(url);
-    return parsed.host + parsed.pathname.replace(/\/+$/, '');
-  } catch {
-    return url;
-  }
-}
 
 /**
  * Group providers into source rows + append the synthetic add-row.
@@ -188,13 +152,9 @@ function buildRows(opts: ProviderManagerOptions): readonly Row[] {
         ? cfg.baseUrl
         : undefined;
 
-    const customSource = readCustomRegistrySource(cfg);
-    if (customSource !== undefined) {
-      // NUL separator keeps `url="…/to" + key="ken"` from colliding with
-      // `url="…/t" + key="oken"` — merged groups would delete each other's
-      // providers on removal.
-      const key = `${customSource.url}\u0000${customSource.apiKey}`;
-      const existingIdx = customRegistryIndex.get(key);
+    const registryId = cfg.registry;
+    if (registryId !== undefined && registryId.length > 0) {
+      const existingIdx = customRegistryIndex.get(registryId);
       if (existingIdx !== undefined) {
         const existing = sources[existingIdx];
         if (existing !== undefined && existing.kind === 'source') {
@@ -209,11 +169,11 @@ function buildRows(opts: ProviderManagerOptions): readonly Row[] {
         }
         continue;
       }
-      customRegistryIndex.set(key, sources.length);
+      customRegistryIndex.set(registryId, sources.length);
       sources.push({
         kind: 'source',
-        id: `custom:${key}`,
-        label: sourceUrlLabel(customSource.url),
+        id: `custom:${registryId}`,
+        label: registryId,
         providerIds: [id],
         hasActive: isActive,
         baseUrl,

@@ -39,7 +39,9 @@ export async function flushTelemetry(
     await getDefaultTelemetryClient().flush(
       options.timeoutMs === undefined ? undefined : AbortSignal.timeout(options.timeoutMs),
     );
-  } catch {}
+  } catch (error) {
+    console.warn('[telemetry] flush failed', error);
+  }
 }
 
 export async function shutdownTelemetry(
@@ -47,7 +49,9 @@ export async function shutdownTelemetry(
 ): Promise<void> {
   try {
     await shutdown(options);
-  } catch {}
+  } catch (error) {
+    console.warn('[telemetry] shutdown failed', error);
+  }
 }
 
 export { initializeTelemetry, isTelemetryDisabledByEnv, shouldEnableTelemetry } from './bootstrap';

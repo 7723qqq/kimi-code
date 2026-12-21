@@ -58,7 +58,9 @@ export function useWorkspaceLoader() {
         void listUnseenWorkspaces(sessions.sessions);
       }
       store.setFsHome(home.home || null, home.recentRoots);
-    } catch {}
+    } catch (error) {
+      logWarn('[kimi-code] loading workspace state failed', error);
+    }
   }
 
   function observeUnseenWorkspaces(): () => void {

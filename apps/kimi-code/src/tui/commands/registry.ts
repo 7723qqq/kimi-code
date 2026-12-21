@@ -520,12 +520,14 @@ export const BUILTIN_SLASH_COMMANDS = [
     priority: 80,
     argumentHint: '[status|pause|resume|cancel|replace|next] | <objective>',
     completeArgs: goalArgumentCompletions,
-    // status / pause / cancel are always available; creation, replacement, and
-    // resume start (or restart) a turn and so are idle-only.
     availability: (args) => {
       const trimmed = args.trim();
       if (trimmed === 'next' || trimmed.startsWith('next ')) return 'always';
-      return trimmed === '' || trimmed === 'status' || trimmed === 'pause' || trimmed === 'cancel'
+      return trimmed === '' ||
+        trimmed === 'status' ||
+        trimmed === 'pause' ||
+        trimmed === 'resume' ||
+        trimmed === 'cancel'
         ? 'always'
         : 'idle-only';
     },

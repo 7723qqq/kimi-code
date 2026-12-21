@@ -1,9 +1,9 @@
-import type { HookFailure } from '#/hook/result';
+import type { HookFailure } from '@moonshot-ai/core/hook/result';
 import { createUserMessage, type UserMessage } from '@moonshot-ai/core/llm/message';
-import { errorText } from '#/llm/protocol/errors';
-import type { HookFailedEvent } from '#/loop/contract/emitted';
-import type { HookPoint as LoopHookPoint, ToolHookPoint } from '#/loop/contract/hook';
-import type { Cause } from '#/loop/contract/outcome';
+import { errorText } from '@moonshot-ai/core/llm/protocol/errors';
+import type { HookFailedEvent } from '@moonshot-ai/core/loop/contract/emitted';
+import type { HookPoint as LoopHookPoint, ToolHookPoint } from '@moonshot-ai/core/loop/contract/hook';
+import type { Cause } from '@moonshot-ai/core/loop/contract/outcome';
 
 type HookPoint = LoopHookPoint | ToolHookPoint;
 

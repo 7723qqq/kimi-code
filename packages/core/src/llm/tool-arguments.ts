@@ -1,5 +1,5 @@
-import type { ToolCall } from '#/llm/message';
-import { formatToolArgumentsIssue } from '#/tool/args';
+import type { ToolCall } from '@moonshot-ai/core/llm/message';
+import { formatToolArgumentsIssue } from '@moonshot-ai/core/tool/args';
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);

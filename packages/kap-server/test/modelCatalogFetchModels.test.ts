@@ -37,7 +37,7 @@ async function listen(handler: UpstreamHandler): Promise<{ server: Server; url: 
 function closeServer(server: Server): Promise<void> {
   return new Promise((resolve) => {
     server.closeAllConnections();
-    server.close(() => resolve());
+    server.close(() =>{  resolve(); });
   });
 }
 
@@ -302,8 +302,8 @@ describe('POST /api/v1/providers:fetch_models', () => {
   it('maps upstream 401, 404, and 500 responses without leaking the API key', async () => {
     await boot();
     const url = await upstream((req, res) => {
-      if (req.url?.startsWith('/auth')) return json(res, 401, { error: 'bad key' });
-      if (req.url?.startsWith('/missing')) return json(res, 404, { error: 'gone' });
+      if (req.url?.startsWith('/auth')) {  json(res, 401, { error: 'bad key' });; return; }
+      if (req.url?.startsWith('/missing')) {  json(res, 404, { error: 'gone' });; return; }
       res.writeHead(500, { 'content-type': 'text/plain' });
       res.end('upstream rejected credential sk-super-secret-key');
     });
@@ -451,7 +451,7 @@ describe('POST /api/v1/providers:fetch_models', () => {
       status: 200,
       detail: `Model list response exceeded the ${FETCH_MODELS_MAX_BODY_BYTES} byte limit`,
     });
-    await waitForAssertion(() => expect(sawAbort).toBe(true));
+    await waitForAssertion(() =>{  expect(sawAbort).toBe(true); });
   });
 
   it('follows same-origin redirects and strips credentials on cross-origin redirects', async () => {

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test } from 'bun:test';
 
 import { countOptouts, formatReport, isCheckedFile, OPTOUTS } from './cache-check-optouts.mjs';
 import { compareCounts } from './ratchet.mjs';

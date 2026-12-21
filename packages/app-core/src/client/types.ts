@@ -164,9 +164,70 @@ export interface DiffViewLine {
   newNo?: number;
 }
 
+export type CommandIntentAction =
+  | 'fork_bomb'
+  | 'disk_write'
+  | 'system_power'
+  | 'download_and_execute'
+  | 'delete_recursive'
+  | 'git_destructive'
+  | 'git_push_force'
+  | 'privilege_escalate'
+  | 'dynamic'
+  | 'unanalyzable'
+  | 'change_permissions'
+  | 'change_owner'
+  | 'write_file'
+  | 'delete'
+  | 'move'
+  | 'git_push'
+  | 'git_commit'
+  | 'install_packages'
+  | 'download'
+  | 'run_script'
+  | 'copy'
+  | 'build'
+  | 'run_tests'
+  | 'run_command';
+
+export type CommandRiskLevel = 'high' | 'medium' | 'low';
+
+export interface CommandApprovalSummary {
+  action: CommandIntentAction;
+  target?: string;
+  commandCount: number;
+  risk: CommandRiskLevel;
+  commandName?: string;
+  privileged?: boolean;
+}
+
+export type ApprovalPolicyReasonKind =
+  | 'dangerous_command'
+  | 'unanalyzable_command'
+  | 'read_only_rejected'
+  | 'sensitive_file'
+  | 'git_control_path'
+  | 'guardian'
+  | 'user_rule'
+  | 'fallback';
+
+export interface ApprovalPolicyReason {
+  kind: ApprovalPolicyReasonKind;
+  detail?: string;
+}
+
 export type ApprovalBlock =
   | { kind: 'diff'; path: string; diff: DiffViewLine[] }
-  | { kind: 'shell'; command: string; cwd?: string; danger?: string }
+  | {
+      kind: 'shell';
+      command: string;
+      cwd?: string;
+      danger?: string;
+      language?: string;
+      description?: string;
+      summary?: CommandApprovalSummary;
+      approvalReason?: ApprovalPolicyReason;
+    }
   | { kind: 'file'; path: string; content: string; language?: string }
   | { kind: 'fileop'; op: string; path: string; detail?: string; tool?: string }
   | { kind: 'url'; method?: string; url: string }

@@ -1,6 +1,6 @@
-import type { LoopHooks, StepContinuingEvent } from '#/loop/contract/hook';
-import { MAX_STEPS_REASON } from '#/loop/contract/outcome';
-import type { BlockingHookRegistration } from '#/hook/registry';
+import type { LoopHooks, StepContinuingEvent } from '@moonshot-ai/core/loop/contract/hook';
+import { MAX_STEPS_REASON } from '@moonshot-ai/core/loop/contract/outcome';
+import type { BlockingHookRegistration } from '@moonshot-ai/core/hook/registry';
 
 export function createMaxStepsHook(
   getMaxSteps: () => number | undefined,

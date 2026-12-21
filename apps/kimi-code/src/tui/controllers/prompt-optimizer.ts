@@ -134,6 +134,8 @@ export class PromptOptimizerController {
       controller.abort();
     };
     host.setEditorOptimizing(true);
+    let retryOverrides: { timeoutMs?: number } | undefined;
+    let shouldRetry = false;
     try {
       const recentTurns = await this.recentTurns(session);
       const optimized = await session.optimizePrompt(draft, {
@@ -170,15 +172,28 @@ export class PromptOptimizerController {
       if (errorCodeOf(error) === 'prompt_optimizer.timeout') {
         // The failure is a budget, not a bug. The next move is the user's:
         // try the same wait again, try a longer one, or give up.
-        await this.timeoutChoices(draft, overrides);
-        return;
+        this.cancel = undefined;
+        host.promptOptimizerActivity.clear();
+        host.setEditorOptimizing(false);
+        const choice = await this.timeoutChoices();
+        if (choice === 'retry') {
+          shouldRetry = true;
+          retryOverrides = overrides;
+        } else if (choice === 'extended') {
+          shouldRetry = true;
+          retryOverrides = { timeoutMs: EXTENDED_TIMEOUT_MS };
+        }
+      } else {
+        host.showError(t('tui.dialogs.promptOptimize.failed', { error: formatErrorMessage(error) }));
       }
-      host.showError(t('tui.dialogs.promptOptimize.failed', { error: formatErrorMessage(error) }));
     } finally {
       this.cancel = undefined;
       host.promptOptimizerActivity.clear();
       host.setEditorOptimizing(false);
       this.inFlight = false;
+    }
+    if (shouldRetry) {
+      void this.optimize(retryOverrides);
     }
   }
 
@@ -189,9 +204,22 @@ export class PromptOptimizerController {
    * the next attempt's budget is. Retry keeps the default, the extended option
    * re-runs with five minutes, and cancel returns the user to their draft.
    */
-  private timeoutChoices(draft: string, overrides?: { timeoutMs?: number }): Promise<void> {
+  private timeoutChoices(): Promise<'retry' | 'extended' | 'cancel'> {
     const { host } = this;
+    const clearDialog = (): void => {
+      if (host.state.activeDialog === 'prompt-optimize') {
+        host.state.activeDialog = null;
+      }
+    };
     return new Promise((resolve) => {
+      let settled = false;
+      const finish = (choice: 'retry' | 'extended' | 'cancel', restore: boolean): void => {
+        if (settled) return;
+        settled = true;
+        clearDialog();
+        if (restore) host.restoreEditor();
+        resolve(choice);
+      };
       host.state.activeDialog = 'prompt-optimize';
       host.mountEditorReplacement(
         new ChoicePickerComponent({
@@ -216,17 +244,18 @@ export class PromptOptimizerController {
             },
           ],
           onSelect: (value) => {
-            host.restoreEditor();
-            resolve();
-            if (value === 'retry') void this.optimize(overrides);
-            if (value === 'extended') void this.optimize({ timeoutMs: EXTENDED_TIMEOUT_MS });
+            const choice =
+              value === 'retry' || value === 'extended' ? value : 'cancel';
+            finish(choice, true);
           },
           onCancel: () => {
-            host.restoreEditor();
-            resolve();
+            finish('cancel', true);
             host.track('prompt_optimize_timeout_cancelled');
           },
         }),
+        () => {
+          finish('cancel', false);
+        },
       );
     });
   }

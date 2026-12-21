@@ -507,7 +507,7 @@ describe('server /api/v1/mcp', () => {
         seenSignal = options?.signal;
         reached = true;
         await new Promise<void>((resolve) => {
-          options?.signal?.addEventListener('abort', () => resolve(), { once: true });
+          options?.signal?.addEventListener('abort', () =>{  resolve(); }, { once: true });
         });
       };
       await boot(stub);
@@ -519,12 +519,12 @@ describe('server /api/v1/mcp', () => {
         body: JSON.stringify({ flowId: 'flow-1' }),
         signal: controller.signal,
       });
-      await waitForAssertion(() => expect(reached).toBe(true));
+      await waitForAssertion(() =>{  expect(reached).toBe(true); });
 
       controller.abort();
 
       await expect(pending).rejects.toThrow();
-      await waitForAssertion(() => expect(seenSignal?.aborted).toBe(true));
+      await waitForAssertion(() =>{  expect(seenSignal?.aborted).toBe(true); });
     });
   });
 });

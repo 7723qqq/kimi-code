@@ -13,6 +13,7 @@ export const GOAL_EXIT_CODES = {
   complete: 0,
   blocked: 3,
   paused: 6,
+  incomplete: 4,
 } as const;
 
 export function goalExitCode(status: string | undefined): number {
@@ -21,6 +22,10 @@ export function goalExitCode(status: string | undefined): number {
       return GOAL_EXIT_CODES.blocked;
     case 'paused':
       return GOAL_EXIT_CODES.paused;
+    case 'budget_limited':
+    case 'usage_limited':
+    case 'active':
+      return GOAL_EXIT_CODES.incomplete;
     default:
       return GOAL_EXIT_CODES.complete;
   }

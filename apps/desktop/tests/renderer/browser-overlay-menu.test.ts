@@ -111,7 +111,7 @@ describe('browser overlay menu renderer adapter', () => {
       { focusReturn },
     );
     closedListener?.({ menuId: lastMenuId(), reason: 'escape' });
-    await vi.waitFor(() => expect(focus).toHaveBeenCalledOnce());
+    await vi.waitFor(() =>{  expect(focus).toHaveBeenCalledOnce(); });
     scope.stop();
   });
 

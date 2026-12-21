@@ -39,6 +39,7 @@ import '@moonshot-ai/agent-core-v2/session/subagent/configSection';
 import '@moonshot-ai/agent-core-v2/agent/llmRequester/configSection';
 import '@moonshot-ai/agent-core-v2/agent/tools/github/configSection';
 import '@moonshot-ai/agent-core-v2/features/advisor/configSection';
+import '@moonshot-ai/agent-core-v2/features/completionGuard/completionGuardConfigSection';
 import '@moonshot-ai/agent-core-v2/features/draftReview/configSection';
 import '@moonshot-ai/agent-core-v2/features/lsp/configSection';
 import '@moonshot-ai/agent-core-v2/features/operationLog/configSection';

@@ -8,7 +8,7 @@ import {
   type UsageModelState,
   type UsageRecordScope,
 } from '#/features/usage/agent/usageOps';
-import { addUsage, type TokenUsage } from '#human/llm/usage';
+import { addUsage, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { AgentModel, defineAgentModel, type AgentModelContext } from '#/state/agentModel';
 
 export interface UsageRecordInput {

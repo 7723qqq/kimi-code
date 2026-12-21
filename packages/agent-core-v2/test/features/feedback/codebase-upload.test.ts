@@ -1,4 +1,4 @@
-/* oxlint-disable jest/no-conditional-in-test, typescript/no-confusing-void-expression, eslint/require-await, typescript/require-await, unicorn/catch-error-name -- ported upstream suite; the fork's frozen test rules differ. */
+/* oxlint-disable jest/no-conditional-in-test, eslint/require-await, typescript/require-await, unicorn/catch-error-name -- ported upstream suite; the fork's frozen test rules differ. */
 import { afterEach, describe, expect, it, mock } from 'bun:test';
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';

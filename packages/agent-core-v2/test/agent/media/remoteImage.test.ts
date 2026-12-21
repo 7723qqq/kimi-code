@@ -108,7 +108,7 @@ describe('fetchRemoteImage', () => {
       binaryResponse(Buffer.from('<!DOCTYPE html><html><body>login</body></html>'), { 'content-type': 'text/html' }),
     );
 
-    const error = await fetchRemoteImage('https://media.example.test/view', { fetchImpl: fetchImpl as unknown as typeof fetch }).catch((e: unknown) => e);
+    const error = await fetchRemoteImage('https://media.example.test/view', { fetchImpl: fetchImpl as unknown as typeof fetch }).catch((error: unknown) => error);
     expect(error).toBeInstanceOf(RemoteImageFetchError);
     expect((error as RemoteImageFetchError).invalidContent).toBe(true);
     expect((error as Error).message).toContain('not an image');
@@ -117,7 +117,7 @@ describe('fetchRemoteImage', () => {
   it('rejects an empty body as non-image content', async () => {
     const fetchImpl = mock().mockResolvedValue(new Response(null, { status: 200 }));
 
-    const error = await fetchRemoteImage('https://media.example.test/empty', { fetchImpl: fetchImpl as unknown as typeof fetch }).catch((e: unknown) => e);
+    const error = await fetchRemoteImage('https://media.example.test/empty', { fetchImpl: fetchImpl as unknown as typeof fetch }).catch((error: unknown) => error);
     expect(error).toBeInstanceOf(RemoteImageFetchError);
     expect((error as RemoteImageFetchError).invalidContent).toBe(true);
   });

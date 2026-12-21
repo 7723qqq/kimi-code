@@ -122,7 +122,7 @@ export function useSessionInfo() {
         const request = store.beginStatusRequest(sessionId);
         const batch = await api
           .getGitStatusBatch(sessionId, { roots, includePullRequest: false, includeUntracked: true }, options)
-          .finally(() => store.endStatusRequest(sessionId, request));
+          .finally(() =>{  store.endStatusRequest(sessionId, request); });
         let staleOutput: string | null = null;
         for (const folder of folders) {
           if (!store.isFolderLoadCurrent(sessionId, generation, folder.path, options)) return;
@@ -211,12 +211,12 @@ export function useSessionInfo() {
       tasks.push(refreshContext(sessionId, options));
     }
     if (!store.observedFolders(sessionId)) {
-      return tasks.length > 0 ? Promise.all(tasks).then(() => undefined) : Promise.resolve();
+      return tasks.length > 0 ? Promise.all(tasks).then(() => {}) : Promise.resolve();
     }
     const queued = store.folderQueuedRefreshBySession.get(sessionId);
     if (queued) {
       tasks.push(queued);
-      return Promise.all(tasks).then(() => undefined);
+      return Promise.all(tasks).then(() => {});
     }
     const existing = store.folderInFlightBySession.get(sessionId);
     if (existing) {
@@ -229,10 +229,10 @@ export function useSessionInfo() {
       const pending = existing.then(reloadQueued, reloadQueued);
       store.folderQueuedRefreshBySession.set(sessionId, pending);
       tasks.push(pending);
-      return Promise.all(tasks).then(() => undefined);
+      return Promise.all(tasks).then(() => {});
     }
     tasks.push(load(sessionId, store.nextFolderGeneration(sessionId), options));
-    return Promise.all(tasks).then(() => undefined);
+    return Promise.all(tasks).then(() => {});
   }
 
   function loadContext(sessionId: string, generation: number, options?: ReadRequestOptions): Promise<void> {

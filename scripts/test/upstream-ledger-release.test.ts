@@ -350,14 +350,14 @@ describe('a release row verdict and probe', () => {
     expect(() =>
       setLedgerVerdict(rows, releaseFirst, 'ported', {
         evidence: 'the port',
-        checkClosure: (row) => assertLedgerClosure(row, () => files, new Set()),
+        checkClosure: (row) =>{  assertLedgerClosure(row, () => files, new Set()); },
       }, '2026-12-03'),
     ).toThrow('src/release-only.ts');
     expect(rows[0]?.verdict).toBe('pending');
 
     setLedgerVerdict(rows, releaseFirst, 'ported', {
       evidence: 'the port',
-      checkClosure: (row) => assertLedgerClosure(row, () => files, new Set(['src/release-only.ts'])),
+      checkClosure: (row) =>{  assertLedgerClosure(row, () => files, new Set(['src/release-only.ts'])); },
     }, '2026-12-03');
     expect(rows[0]?.verdict).toBe('ported');
   });

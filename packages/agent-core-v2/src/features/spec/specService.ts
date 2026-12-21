@@ -616,7 +616,7 @@ export class AgentSpecService extends Service implements IAgentSpecService {
           return {
             veto: denyToolExecution(
               this.toolApproval.formatDenyMessage(
-                'Shell tools are not available on the main agent during a ledger-v1 spec-goal run. Delegate test execution to the verifier or a worker.',
+                'Shell tools are not available on the main agent during a ledger-v1 spec-goal run. Delegate test execution to the verifier.',
               ),
             ),
           };

@@ -715,6 +715,56 @@ describe('AgentToolSelectService gate', () => {
   });
 });
 
+describe('AgentToolSelectService disclosure pin', () => {
+  type RequestTool = NonNullable<Parameters<IAgentToolSelectService['requestTools']>[0]>[number];
+  const baseTools: readonly RequestTool[] = [
+    { name: 'select_tools', description: 'select', parameters: {} },
+    { name: 'deferred_tool', description: 'deferred', parameters: {}, deferred: true },
+  ];
+
+  it('pins the first disclosure decision per model key and keeps request tools on it', () => {
+    const { sut } = createHarness();
+    expect(sut.enabled()).toBe(true);
+    expect(
+      sut.pinDisclosureForRequest(
+        'provider:model-a:alias',
+        makeCapabilities({ tool_use: true, dynamically_loaded_tools: false }),
+      ),
+    ).toBe(false);
+    expect(sut.enabled()).toBe(false);
+    const pinnedOff = sut.requestTools(baseTools);
+    expect(pinnedOff.map((tool) => tool.name)).not.toContain('select_tools');
+    expect(pinnedOff.map((tool) => tool.name)).toContain('deferred_tool');
+
+    capabilities = makeCapabilities({ tool_use: true, dynamically_loaded_tools: true });
+    expect(sut.pinDisclosureForRequest('provider:model-a:alias', capabilities)).toBe(false);
+    expect(sut.enabled()).toBe(false);
+    expect(sut.requestTools(baseTools).map((tool) => tool.name)).not.toContain('select_tools');
+  });
+
+  it('re-pins when the model key changes and can pin disclosure on', () => {
+    capabilities = makeCapabilities({ tool_use: true, dynamically_loaded_tools: false });
+    const { sut } = createHarness();
+    expect(sut.enabled()).toBe(false);
+    expect(sut.pinDisclosureForRequest('provider:model-a:alias', capabilities)).toBe(false);
+    expect(sut.pinDisclosureForRequest('provider:model-b:alias', capabilities)).toBe(false);
+    expect(sut.pinDisclosureForRequest('provider:model-c:alias', makeCapabilities({ tool_use: true, dynamically_loaded_tools: true }))).toBe(true);
+    expect(sut.enabled()).toBe(true);
+    const pinnedOn = sut.requestTools(baseTools);
+    expect(pinnedOn.map((tool) => tool.name)).toContain('select_tools');
+    expect(pinnedOn.map((tool) => tool.name)).not.toContain('deferred_tool');
+  });
+
+  it('keeps a pinned-on disclosure after the same model loses the capability', () => {
+    const { sut } = createHarness();
+    expect(sut.pinDisclosureForRequest('provider:model-a:alias', capabilities)).toBe(true);
+    capabilities = makeCapabilities({ tool_use: true, dynamically_loaded_tools: false });
+    expect(sut.pinDisclosureForRequest('provider:model-a:alias', capabilities)).toBe(true);
+    expect(sut.enabled()).toBe(true);
+    expect(sut.requestTools(baseTools).map((tool) => tool.name)).toContain('select_tools');
+  });
+});
+
 describe('AgentToolSelectService S0 baseline (gate closed)', () => {
   beforeEach(() => {
     capabilities = makeCapabilities({ tool_use: true, dynamically_loaded_tools: false });
@@ -1223,12 +1273,8 @@ describe('AgentToolSelectService view shaping (gate open)', () => {
     expect(
       restoredWire.params.messages.some(
         (message) =>
-          Array.isArray(message.content) &&
-          message.content.some(
-            (part) =>
-              part.type === 'text' &&
-              part.text.includes(`<tools_removed>\nCreateGoal\n${MCP_BETA}\n</tools_removed>`),
-          ),
+          typeof message.content === 'string' &&
+          message.content.includes(`<tools_removed>\nCreateGoal\n${MCP_BETA}\n</tools_removed>`),
       ),
     ).toBe(true);
     expect(restored.contextMemory.get().at(-1)).toBe(persistedDelta);

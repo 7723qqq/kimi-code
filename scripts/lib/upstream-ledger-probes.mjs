@@ -784,7 +784,7 @@ export function setLedgerVerdict(rows, sha, verdict, options, today) {
   }
   if (isClosedVerdict(verdict)) {
     if (typeof options.checkClosure !== 'function') {
-      throw new Error(`${verdict} requires current checkout evidence`);
+      throw new TypeError(`${verdict} requires current checkout evidence`);
     }
     const candidate = { ...row, verdict, evidence, approved_by: approvedBy ?? '-' };
     assertNewApproval(row, candidate, options.approvalHistory ?? rows);

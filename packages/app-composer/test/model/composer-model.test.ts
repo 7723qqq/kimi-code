@@ -200,7 +200,7 @@ describe('composerTextDoc — mentions', () => {
     ]);
     const refs = collectSkillMentions(doc);
     expect(refs).toHaveLength(1);
-    expect(refs[0]!.name).toBe('goal');
+    expect(refs[0].name).toBe('goal');
     expect(docToText(doc)).toBe('use [a.ts](a.ts) and [goal](kimi-code://skill/goal) now');
   });
 
@@ -548,12 +548,15 @@ describe('composerTextDoc — mention revival (textToDoc reviveMentions)', () =>
     expect(doc.firstChild?.firstChild?.attrs).toEqual({ kind: 'file', name: 'a]b.ts', path: 'x(1)' });
   });
 
-  it('leaves malformed or non-local links as literal text', () => {
-    for (const bad of ['[a.ts] (src/a.ts)', '[a.ts](', '[](x)', '[x]()', '[x](https://a.b/c)', '[站点](//example.com/path)', '[server](ftp://host/path)', '[open](vscode://file/x)']) {
+  it('leaves malformed or non-http links as literal text and revives http links', () => {
+    for (const bad of ['[a.ts] (src/a.ts)', '[a.ts](', '[](x)', '[x]()', '[站点](//example.com/path)', '[server](ftp://host/path)', '[open](vscode://file/x)']) {
       const doc = textToDoc(bad, { reviveMentions: true });
       expect(doc.firstChild?.firstChild?.isText).toBe(true);
       expect(docToText(doc)).toBe(bad);
     }
+    const httpDoc = textToDoc('[x](https://a.b/c)', { reviveMentions: true });
+    expect(httpDoc.firstChild?.firstChild?.type.name).toBe('link');
+    expect(docToText(httpDoc)).toBe('[x](https://a.b/c)');
   });
 
   it('revives pills on the paste path too (copy-paste round-trips)', () => {
@@ -577,8 +580,8 @@ describe('composerTextDoc — mention revival (textToDoc reviveMentions)', () =>
     }
     const matches = parseMentionLinks('\\![a.ts](src/a.ts)');
     expect(matches).toHaveLength(1);
-    expect(matches[0]!.start).toBe(2);
-    expect(matches[0]!.attrs.name).toBe('a.ts');
+    expect(matches[0].start).toBe(2);
+    expect(matches[0].attrs.name).toBe('a.ts');
   });
 
   it('takes a revived skill’s identity from the link TARGET, not the label', () => {
@@ -672,8 +675,8 @@ describe('composerTextDoc — mention revival (textToDoc reviveMentions)', () =>
     for (const path of ['docs/a%20b.md', 'a%2Fb.md']) {
       const attrs = { kind: 'file', name: path.split('/').pop()!, path } as const;
       const wire = serializeMention(attrs);
-      expect(wire).toBe(`[${attrs.name.replace(/%/g, '%25')}](${path.replace(/%/g, '%25')})`);
-      expect(parseMentionLinks(wire)).toEqual([{ start: 0, end: wire.length, attrs, rawDest: path.replace(/%/g, '%25') }]);
+      expect(wire).toBe(`[${attrs.name.replaceAll(/%/g, '%25')}](${path.replaceAll(/%/g, '%25')})`);
+      expect(parseMentionLinks(wire)).toEqual([{ start: 0, end: wire.length, attrs, rawDest: path.replaceAll(/%/g, '%25') }]);
       const doc = textToDoc(wire, { reviveMentions: true });
       expect(doc.firstChild?.firstChild?.attrs).toEqual(attrs);
       expect(docToText(doc)).toBe(wire);
@@ -740,8 +743,8 @@ describe('composerTextDoc — parseMentionLinks (message-side pillify)', () => {
     const text = 'a [x.ts](src/x.ts) b [dir](dir/) c [goal](kimi-code://skill/goal)';
     const matches = parseMentionLinks(text);
     expect(matches.map((m) => m.attrs.kind)).toEqual(['file', 'folder', 'skill']);
-    expect(text.slice(matches[0]!.start, matches[0]!.end)).toBe('[x.ts](src/x.ts)');
-    expect(text.slice(matches[2]!.start, matches[2]!.end)).toBe('[goal](kimi-code://skill/goal)');
+    expect(text.slice(matches[0].start, matches[0].end)).toBe('[x.ts](src/x.ts)');
+    expect(text.slice(matches[2].start, matches[2].end)).toBe('[goal](kimi-code://skill/goal)');
   });
 
   it('skips non-mention bracket text', () => {
@@ -753,8 +756,8 @@ describe('composerTextDoc — parseMentionLinks (message-side pillify)', () => {
     expect(matches).toEqual([
       { start: 0, end: 18, attrs: { kind: 'file', name: '文档', path: 'my file.md' }, rawDest: 'my%20file.md' },
     ]);
-    const wire = serializeMention(matches[0]!.attrs);
-    expect(parseMentionLinks(wire)[0]!.attrs).toEqual(matches[0]!.attrs);
+    const wire = serializeMention(matches[0].attrs);
+    expect(parseMentionLinks(wire)[0].attrs).toEqual(matches[0].attrs);
   });
 
   it('exposes the raw destination exactly as written (angle brackets stripped, escapes intact)', () => {
@@ -779,8 +782,8 @@ describe('composerTextDoc — parseMentionLinks (message-side pillify)', () => {
     const text = 'prefix [unfinished [README](README.md)';
     const matches = parseMentionLinks(text);
     expect(matches).toHaveLength(1);
-    expect(matches[0]!.attrs).toEqual({ kind: 'file', name: 'README', path: 'README.md' });
-    expect(text.slice(matches[0]!.start, matches[0]!.end)).toBe('[README](README.md)');
+    expect(matches[0].attrs).toEqual({ kind: 'file', name: 'README', path: 'README.md' });
+    expect(text.slice(matches[0].start, matches[0].end)).toBe('[README](README.md)');
     const doc = textToDoc(text, { reviveMentions: true });
     expect(doc.firstChild?.firstChild?.isText).toBe(true);
     expect(docToText(doc)).toBe(text);
@@ -791,8 +794,8 @@ describe('composerTextDoc — parseMentionLinks (message-side pillify)', () => {
     const text = `pre ${brackets}[a.ts](src/a.ts) mid ${'[k](<'.repeat(800)} tail`;
     const matches = parseMentionLinks(text);
     expect(matches).toHaveLength(1);
-    expect(matches[0]!.attrs).toEqual({ kind: 'file', name: 'a.ts', path: 'src/a.ts' });
-    expect(text.slice(matches[0]!.start, matches[0]!.end)).toBe('[a.ts](src/a.ts)');
+    expect(matches[0].attrs).toEqual({ kind: 'file', name: 'a.ts', path: 'src/a.ts' });
+    expect(text.slice(matches[0].start, matches[0].end)).toBe('[a.ts](src/a.ts)');
     expect(parseMentionLinks('[x]('.repeat(1500))).toEqual([]);
     expect(parseMentionLinks('['.repeat(5000))).toEqual([]);
   });
@@ -817,28 +820,28 @@ describe('composerTextDoc — parseMentionLinks (message-side pillify)', () => {
     for (const text of ['`[a](b)`', '```\n[a](b)\n```', '    [a](b)']) {
       const matches = parseMentionLinks(text);
       expect(matches).toHaveLength(1);
-      expect(matches[0]!.attrs).toEqual({ kind: 'file', name: 'a', path: 'b' });
+      expect(matches[0].attrs).toEqual({ kind: 'file', name: 'a', path: 'b' });
     }
     const doc = textToDoc('see `[a](b)` end', { reviveMentions: true });
     expect(doc.firstChild?.child(1).type.name).toBe('mention');
     expect(docToText(doc)).toBe('see `[a](b)` end');
     const matches = parseMentionLinks('`x` [a](b)');
     expect(matches).toHaveLength(1);
-    expect(matches[0]!.start).toBe(4);
+    expect(matches[0].start).toBe(4);
   });
 
   it('reports mention ranges as UTF-16 offsets into the original text (emoji/CJK)', () => {
     const text = '🍱看 [x](a/b.txt) 和 [发布](kimi-code://skill/deploy)';
     const matches = parseMentionLinks(text);
     expect(matches).toHaveLength(2);
-    expect(matches[0]!.start).toBe(4);
-    expect(text.slice(matches[0]!.start, matches[0]!.end)).toBe('[x](a/b.txt)');
-    expect(matches[0]!.attrs).toEqual({ kind: 'file', name: 'x', path: 'a/b.txt' });
-    expect(text.slice(matches[1]!.start, matches[1]!.end)).toBe('[发布](kimi-code://skill/deploy)');
-    expect(matches[1]!.attrs).toEqual({ kind: 'skill', name: 'deploy', path: '' });
+    expect(matches[0].start).toBe(4);
+    expect(text.slice(matches[0].start, matches[0].end)).toBe('[x](a/b.txt)');
+    expect(matches[0].attrs).toEqual({ kind: 'file', name: 'x', path: 'a/b.txt' });
+    expect(text.slice(matches[1].start, matches[1].end)).toBe('[发布](kimi-code://skill/deploy)');
+    expect(matches[1].attrs).toEqual({ kind: 'skill', name: 'deploy', path: '' });
     const crlf = parseMentionLinks('a\r\n[x](y)');
     expect(crlf).toHaveLength(1);
-    expect(crlf[0]!.start).toBe(3);
+    expect(crlf[0].start).toBe(3);
   });
 });
 

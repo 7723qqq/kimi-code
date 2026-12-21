@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
+import { Service } from '#/_base/di/service';
+import { Emitter, type Event } from '#/_base/event';
 import { userCancellationReason } from '#/_base/utils/abort';
 import { escapeXml } from '#/_base/utils/xml-escape';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
@@ -72,9 +74,12 @@ export const shellCommandTasksKey = defineState<Map<string, string>>(
   () => new Map(),
 );
 
-export class AgentShellCommandService implements IAgentShellCommandService {
+export class AgentShellCommandService extends Service implements IAgentShellCommandService {
   declare readonly _serviceBrand: undefined;
   private readonly shellCommandControllers = new Map<string, AbortController>();
+  private foregroundRuns = 0;
+  private readonly _onDidFinishForegroundCommand = this._register(new Emitter<void>());
+  readonly onDidFinishForegroundCommand: Event<void> = this._onDidFinishForegroundCommand.event;
 
   constructor(
     @IAgentToolRegistryService private readonly toolRegistry: IAgentToolRegistryService,
@@ -86,6 +91,7 @@ export class AgentShellCommandService implements IAgentShellCommandService {
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @IAgentToolResultTruncationService private readonly truncation: IAgentToolResultTruncationService,
   ) {
+    super();
     this.states.contributeState(shellCommandTasksKey);
   }
 
@@ -107,6 +113,7 @@ export class AgentShellCommandService implements IAgentShellCommandService {
     let isError = false;
     let backgrounded = false;
     try {
+      this.foregroundRuns += 1;
       const bash = this.ensureBashTool();
       const execution = await bash.resolveExecution({
         command: input.command,
@@ -229,11 +236,17 @@ export class AgentShellCommandService implements IAgentShellCommandService {
         is_error: isError,
         backgrounded,
       });
+      this.foregroundRuns -= 1;
+      this._onDidFinishForegroundCommand.fire();
     }
   }
 
   cancel(commandId: string): void {
     this.shellCommandControllers.get(commandId)?.abort(userCancellationReason());
+  }
+
+  hasForegroundCommand(): boolean {
+    return this.foregroundRuns > 0;
   }
 
   private ensureBashTool() {

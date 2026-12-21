@@ -17,29 +17,30 @@ export const PACKAGE_REPLACEMENTS = [
     package: 'yaml',
     bun: 'Bun.YAML',
     effect: 'speed',
-    verified: ['parse', 'stringify'],
-    summary: 'yaml.parse/stringify -> Bun.YAML.parse/stringify, verified on a nested document',
+    verified: ['parse'],
+    summary: 'yaml.parse -> Bun.YAML.parse, verified equal on a nested document',
     caveats:
-      'Bun.YAML.parse does not accept the options object yaml.parse takes (custom schemas, revivers)',
+      'Bun.YAML.parse does not accept the options object yaml.parse takes (custom schemas, revivers); Bun.YAML.stringify emits flow style instead of yaml.stringify block style, so stringify output is not byte-compatible and is not auto-rewritten',
   },
   {
     package: 'js-yaml',
     bun: 'Bun.YAML',
     effect: 'speed',
-    verified: ['load', 'dump'],
-    memberAliases: { load: 'parse', dump: 'stringify' },
-    summary:
-      'js-yaml load/dump -> Bun.YAML.parse/stringify, verified equal output for a nested document',
+    verified: ['load'],
+    memberAliases: { load: 'parse' },
+    summary: 'js-yaml load -> Bun.YAML.parse, verified equal output for a nested document',
     caveats:
-      'load maps to parse and dump to stringify; js-yaml schemas and type definitions have no equivalent',
+      'load maps to parse; js-yaml schemas and type definitions have no equivalent; dump maps to Bun.YAML.stringify, which emits flow style instead of block style, so dump is not auto-rewritten',
   },
   {
     package: 'smol-toml',
     bun: 'Bun.TOML',
-    effect: 'speed',
+    effect: 'report-only',
     verified: ['parse', 'stringify'],
-    summary: 'smol-toml parse/stringify -> Bun.TOML.parse/stringify, verified equal output',
-    caveats: 'no options object on either side, so the swap is direct',
+    summary:
+      'smol-toml parse/stringify overlap with Bun.TOML for plain strings, numbers and arrays, but differ on dates, formatting and error types',
+    caveats:
+      'measured: a TOML datetime parses to a smol-toml TomlDate and to Temporal.Instant/Temporal.PlainDate in Bun.TOML, stringify writes [ "a", "b" ] where smol-toml writes ["a", "b"], and Bun throws a SyntaxError with line/column properties rather than TomlError, so callers with error branches or formatting snapshots cannot swap directly',
   },
   {
     package: 'json5',
@@ -133,6 +134,65 @@ export const PACKAGE_REPLACEMENTS = [
     summary: 'he.encode uses hexadecimal entities throughout, which does not match Bun.escapeHTML',
     caveats:
       'measured: he.encode emits &#x3C; / &#x26; / &#x22; where Bun.escapeHTML emits &lt; / &amp; / &quot;, so every escaped character differs. he also decodes and handles named entities, which Bun.escapeHTML does not',
+  },
+  {
+    package: 'diff',
+    bun: 'Bun.diff',
+    effect: 'report-only',
+    verified: ['diffArrays', 'diffLines'],
+    summary:
+      'Bun.diff covers arrays, lines, words, chars, hunks and patches, but its options and result shapes are not drop-in compatible with the diff package',
+    caveats:
+      'measured: Bun.diff.arrays has arity 2 and no timeout option (diff.diffArrays returns undefined when {timeout: 0} elapses), array result key order differs, and line-ending/hunk grouping differs; packages/app-core is a browser package, so it cannot call Bun.diff at all',
+  },
+  {
+    package: 'jsonc-parser',
+    bun: 'Bun.JSONC',
+    effect: 'report-only',
+    verified: ['parse'],
+    summary:
+      'Bun.JSONC.parse returns the same JS value for comments and trailing commas, but has no AST or edit API',
+    caveats:
+      'jsonc-parser exposes parseTree, findNodeAtLocation and modification edits used for JSONC writeback; Bun.JSONC only exposes parse, so AST-based edits cannot migrate',
+  },
+  {
+    package: 'tar',
+    bun: 'Bun.Archive',
+    effect: 'report-only',
+    verified: ['extract (single binary), create (fixtures)'],
+    summary:
+      'Bun.Archive replaces simple .tar.gz extraction and creation, but not streaming filtered extraction',
+    caveats:
+      'files() loads every entry into memory and exposes a Map rather than a streaming entry filter; no per-entry filter equivalent, mode must be applied explicitly (e.g. chmod 0o755), and Windows skips symlink entries; only single-entry binary extraction verified in binaryArchive.ts, while tests still use tar create',
+  },
+  {
+    package: 'yauzl',
+    bun: 'Bun.Archive',
+    effect: 'report-only',
+    verified: ['openReadStream (single binary), fromBuffer'],
+    summary:
+      'Bun.Archive can read zip entries for simple extraction, but lacks yauzl lazy streaming guards',
+    caveats:
+      'new Bun.Archive(bytes).files() reads all entries into memory, unlike yauzl lazyEntries streams; zip-bomb limits (entry count, per-entry and total bytes) and path-traversal checks in plugin archive.ts are caller-owned, so only the verified single-binary extraction in binaryArchive.ts migrated',
+  },
+  {
+    package: 'yazl',
+    bun: 'Bun.Archive',
+    effect: 'report-only',
+    verified: ['ZipFile.addFile/addBuffer/end (finite files)'],
+    summary: 'Bun.Archive.write produces zip archives and preserves executable mode via ArchiveEntryInit',
+    caveats:
+      'Bun.Archive builds the archive from an in-memory entry map instead of yazl lazy read streams, so large streaming exports (sessionExport, feedback packager, HTTP dev-server responses) cannot swap without changing memory and abort semantics; native packaging and marketplace build migrated where inputs are finite',
+  },
+  {
+    package: 'picomatch',
+    bun: 'Bun.Glob',
+    effect: 'report-only',
+    verified: ['isMatch (basic patterns)'],
+    summary:
+      'Bun.Glob matches basic globs, braces and extglobs, but its dotfile and negation semantics differ from picomatch',
+    caveats:
+      'measured: Bun.Glob.match("*") matches ".hidden" and "**/*.ts" matches ".hidden/a.ts" while picomatch returns false by default; tool permission and ignore rule patterns depend on picomatch defaults, so glob matching stays on picomatch',
   },
 ];
 

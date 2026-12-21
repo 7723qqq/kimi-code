@@ -1,5 +1,6 @@
 
 export { default as ErrorBoundary } from './ErrorBoundary.vue';
+export { default as PlatformLoginOptions } from './auth/PlatformLoginOptions.vue';
 export { default as AppToasts } from './AppToasts.vue';
 export * from './composer/browserReferences';
 export * from './chat/tool-calls/browserReceipts';
@@ -57,7 +58,7 @@ export { default as SelectionActionBubble } from './chat/SelectionActionBubble.v
 export { default as TableSelectionContextMenu } from './chat/TableSelectionContextMenu.vue';
 export { default as SideChatPanel } from './chat/SideChatPanel.vue';
 export { default as JumpToBottomPill } from './chat/JumpToBottomPill.vue';
-export { default as StatusGlyph } from './chat/StatusGlyph.vue';
+export { default as StatusGlyph, type StatusGlyphStatus } from './chat/StatusGlyph.vue';
 export { default as StatusPanel } from './chat/StatusPanel.vue';
 export { default as ThinkingBlock } from './chat/ThinkingBlock.vue';
 export { default as CompactionPanel } from './chat/CompactionPanel.vue';
@@ -104,6 +105,8 @@ export { default as ConfirmDialogHost } from './dialogs/ConfirmDialogHost.vue';
 export { default as CliSessionImportDialog, type CliSessionImportDialogTrack } from './dialogs/CliSessionImportDialog.vue';
 export type { ConfirmDialogCancelSource, ConfirmDialogRow, ConfirmDialogRowTone } from './dialogs/confirmDialogRow';
 export { default as PastedTextDialog } from './dialogs/PastedTextDialog.vue';
+export { default as LinkCardHost } from './composer/LinkCardHost.vue';
+export { mountLinkCard } from './composer/linkCard';
 export { openPastedTextDialog, usePastedTextStats } from './dialogs/pastedTextDialog';
 export { default as ModelSwitchConfirmDialog } from './dialogs/ModelSwitchConfirmDialog.vue';
 export { default as SearchSessionsDialog } from './dialogs/SearchSessionsDialog.vue';
@@ -151,7 +154,8 @@ export { default as PluginsPanel } from './settings/PluginsPanel.vue';
 export { default as HostsPanel } from './settings/HostsPanel.vue';
 export { default as WorktreesPanel } from './settings/WorktreesPanel.vue';
 export { default as WorktreeManageDialogHost } from './worktree/ManageDialogHost.vue';
-export { default as SecondaryModelPicker } from './settings/SecondaryModelPicker.vue';
+export { default as SecondaryModelSettings } from './settings/SecondaryModelSettings.vue';
+export { default as SingleModelEffortPicker } from './settings/SingleModelEffortPicker.vue';
 
 export * from './chatTurnRendering';
 export * from './chat/tool-calls/toolArgs';

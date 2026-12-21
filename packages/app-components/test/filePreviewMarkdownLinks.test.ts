@@ -13,7 +13,7 @@ vi.mock('@moonshot-ai/app-markdown', async () => {
   return {
     Markdown: {
       props: ['openFile'],
-      setup: () => ({ openImage: inject(OpenMarkdownImageKey, undefined) }),
+      setup: () => ({ openImage: inject(OpenMarkdownImageKey) }),
       template:
         '<button class="nested-link" @click="openFile({ path: \'~/rules.md\' })">rules</button>' +
         '<button class="nested-image" @click="openImage({ src: \'data:image/png;base64,\', path: \'images/chart.png\' })">chart</button>',
@@ -43,7 +43,7 @@ function mount(path: string, openFile: (target: { path: string }) => void, openI
   const file: FileData = { path, content: '[rules](~/rules.md)', encoding: 'utf-8', mime: 'text/markdown', isBinary: false, size: 18 };
   app = createApp({ render: () => h(FilePreview, { file, loading: false, openFile }) });
   app.use(createKimiI18n({ locale: 'en' }));
-  app.provide(OpenInServiceKey, undefined);
+  app.provide(OpenInServiceKey);
   app.provide(OpenMarkdownImageKey, openImage);
   app.mount(host);
   return host;
@@ -74,7 +74,7 @@ it('virtualizes large text previews instead of mounting every source row', async
   const file: FileData = { path: '/Users/test/docs/large.log', content, encoding: 'utf-8', mime: 'text/plain', isBinary: false, size: content.length };
   app = createApp({ render: () => h(FilePreview, { file, loading: false }) });
   app.use(createKimiI18n({ locale: 'en' }));
-  app.provide(OpenInServiceKey, undefined);
+  app.provide(OpenInServiceKey);
   app.mount(host);
   await nextTick();
 

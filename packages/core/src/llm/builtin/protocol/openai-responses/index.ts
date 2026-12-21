@@ -1,8 +1,8 @@
 import OpenAI from 'openai';
 
-import type { ResolvedEndpoint } from '#/llm/endpoint';
-import { headersToRecord, requestIdFromHeader } from '#/llm/protocol/kit/http';
-import { defineProtocol, type ToolMessageConversion } from '#/llm/protocol/protocol';
+import type { ResolvedEndpoint } from '@moonshot-ai/core/llm/endpoint';
+import { headersToRecord, requestIdFromHeader } from '@moonshot-ai/core/llm/protocol/kit/http';
+import { defineProtocol, type ToolMessageConversion } from '@moonshot-ai/core/llm/protocol/protocol';
 
 import { decodeError } from '../openai/decode';
 import {

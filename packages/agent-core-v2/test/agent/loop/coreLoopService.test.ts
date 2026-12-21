@@ -8,7 +8,8 @@ import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import type { LoopRecordedEvent } from '#/agent/contextMemory/loopEventFold';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { LOOP_CONTROL_SECTION } from '#/agent/loop/configSection';
-import { CoreLoopEvent, onCoreLoopEvent } from '#/agent/loop/coreLoopEvent';
+import { CoreLoopEvent, lastUserMessage, onCoreLoopEvent } from '#/agent/loop/coreLoopEvent';
+import { subscribeLegacyTurnEvents } from '#/agent/loop/legacyTurnEventProjector';
 import { LoopJournal, restoreLoopJournal } from '#/agent/loop/journal';
 import { IConfigService } from '#/app/config/config';
 import { IAgentConversationUndoService } from '#/agent/undo/undo';
@@ -16,23 +17,21 @@ import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle'
 import { ISessionRunGate } from '#/session/sessionActivity/sessionRunGate';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
-import { IAgentToolSelectService } from '#/agent/toolSelect/toolSelect';
+import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
 import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
 import { IAgentTaskService } from '#/agent/task/task';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
 import { IWireService } from '#/wire/wire';
 import { TOOLS_SECTION } from '#/agent/toolPolicy/configSection';
-import {
-  TurnStarted,
-  TurnStepCompleted,
-  TurnStepRetrying,
-  TurnStepStarted,
-  TurnStepStreamReset,
+import type {
+  TurnStepCompletedPayload,
+  TurnStepRetryingPayload,
+  TurnStepStartedPayload,
+  TurnStepStreamResetPayload,
 } from '#/agent/loop/turnEvents';
-import { TurnEnded } from '#/agent/loop/turnOps';
 import { PromptCompleted, PromptStarted, PromptSubmitted } from '#/agent/prompt/promptEvents';
 import type { ExecutableTool } from '#/tool/toolContract';
 import type { ProcessTaskInfo } from '#/agent/task/types';
@@ -144,7 +143,7 @@ describe('core LoopService integration', () => {
 
   it('runs text-only turns without rebinding initialized tools through the real RPC path', async () => {
     const loop = ctx.get(IAgentLoopService);
-    const baseline = ctx.get(IAgentToolSelectService).initialTools();
+    const baseline = loop.baselineTools();
     loop.update({ activeToolNames: [] });
     loop.update({ activeToolNames: ['Read'] });
     ctx.mockNextResponse({ type: 'think', think: 'reasoning' }, { type: 'text', text: 'answer' });
@@ -158,12 +157,22 @@ describe('core LoopService integration', () => {
     expect(JSON.stringify(ctx.llmCalls[0])).toContain('"Hello"');
     expect(ctx.allEvents).toContainEqual(
       expect.objectContaining({
-        event: 'turn.step.completed',
-        args: expect.objectContaining({ llmFirstTokenLatencyMs: expect.any(Number) }),
+        type: '[wire]',
+        event: 'context.append_loop_event',
+        args: expect.objectContaining({
+          event: expect.objectContaining({
+            type: 'step.end',
+            llmFirstTokenLatencyMs: expect.any(Number),
+          }),
+        }),
       }),
     );
     expect(ctx.allEvents).toContainEqual(
-      expect.objectContaining({ event: 'turn.ended', args: expect.objectContaining({ reason: 'completed' }) }),
+      expect.objectContaining({
+        type: '[wire]',
+        event: 'turn.ended',
+        args: expect.objectContaining({ reason: 'completed' }),
+      }),
     );
 
     loop.update({ activeToolNames: [] });
@@ -284,10 +293,14 @@ describe('core LoopService integration', () => {
   it('serializes queued prompts in FIFO order with one active turn', async () => {
     const loop = ctx.get(IAgentLoopService);
     const events: string[] = [];
-    const subscription = ctx.get(IEventBus).subscribe((event) => {
-      if (event instanceof TurnStarted || event instanceof TurnEnded) {
-        events.push(`${event.type}:${event.turnId}`);
-      }
+    const subscription = subscribeLegacyTurnEvents(ctx.get(IEventBus), {
+      agentId: 'main',
+      fallbackMessage: () => lastUserMessage(loop.rawHistory()),
+      onEvent: (event) => {
+        if (event.type === 'turn.started' || event.type === 'turn.ended') {
+          events.push(`${event.type}:${event.turnId}`);
+        }
+      },
     });
     ctx.mockNextResponse({ type: 'text', text: 'one' });
     ctx.mockNextResponse({ type: 'text', text: 'two' });
@@ -399,13 +412,20 @@ describe('core LoopService integration', () => {
 
     expect(ctx.llmCalls).toHaveLength(4);
     const bypassSteps = ctx.allEvents
-      .filter((event) => event.type === '[rpc]' && event.event === 'turn.step.started')
-      .map((event) => event.args as { turnId: number; step: number })
-      .filter((event) => event.turnId === 2)
+      .filter((event) => event.type === '[rpc]' && event.event === 'core.loop.event')
+      .map((event) => (event.args as CoreLoopEvent).event)
+      .filter(
+        (event): event is Extract<LoopEmitted, { type: 'step.started' }> =>
+          event.type === 'step.started' && event.turnId === 2,
+      )
       .map((event) => event.step);
     expect(bypassSteps).toEqual([1, 2]);
     expect(ctx.allEvents).toContainEqual(
-      expect.objectContaining({ event: 'turn.ended', args: expect.objectContaining({ turnId: 2, reason: 'completed' }) }),
+      expect.objectContaining({
+        type: '[wire]',
+        event: 'turn.ended',
+        args: expect.objectContaining({ turnId: 2, reason: 'completed' }),
+      }),
     );
   });
 
@@ -424,7 +444,7 @@ describe('core LoopService integration', () => {
     const lifecycle: string[] = [];
     const subscriptions = [
       ctx.get(IEventBus).subscribe(PromptCompleted, (event) => lifecycle.push(event.type)),
-      ctx.get(IEventBus).subscribe(TurnEnded, (event) => lifecycle.push(event.type)),
+      onCoreLoopEvent(ctx.get(IEventBus), 'turn.ended', (event) => lifecycle.push(event.type)),
     ];
     let handle: ReturnType<IAgentLoopService['promptHandle']>;
     await waitForAssertion(() => {
@@ -545,10 +565,11 @@ describe('core LoopService integration', () => {
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'third' }] });
     await ctx.untilTurnEnd();
 
-    const started = ctx.allEvents.filter(
-      (event) => event.type === '[rpc]' && event.event === 'turn.started',
-    );
-    expect(started.map((event) => (event.args as { turnId: number }).turnId)).toEqual([0, 1, 2]);
+    const started = ctx.allEvents
+      .filter((event) => event.type === '[rpc]' && event.event === 'core.loop.event')
+      .map((event) => (event.args as CoreLoopEvent).event)
+      .filter((event) => event.type === 'turn.started');
+    expect(started.map((event) => event.turnId)).toEqual([0, 1, 2]);
     expect(ctx.context.history().some((message) => message.content.some((part) => part.type === 'text' && part.text === 'second'))).toBe(false);
   });
 
@@ -557,7 +578,7 @@ describe('core LoopService integration', () => {
     ctx.appendExchange(2, 'old user two', 'old assistant two', 40);
     ctx.appendExchange(3, 'recent user three', 'recent assistant three', 120);
     const compacted = new Promise<void>((resolve) => {
-      ctx.emitter.once('full_compaction.complete', () => resolve());
+      ctx.emitter.once('full_compaction.complete', () =>{  resolve(); });
     });
     const completed = ctx.once('compaction.completed');
     ctx.mockNextResponse({ type: 'text', text: 'Compacted summary.' });
@@ -620,7 +641,7 @@ describe('core LoopService integration', () => {
         if (hookCtx.turnId === 0) {
           resolve();
           await new Promise<void>((done) => {
-            hookCtx.signal.addEventListener('abort', () => done(), { once: true });
+            hookCtx.signal.addEventListener('abort', () =>{  done(); }, { once: true });
           });
         }
         await next();
@@ -645,7 +666,7 @@ describe('core LoopService integration', () => {
 
   it('holds admissions during quiescence and drains them on release', async () => {
     const loop = ctx.get(IAgentLoopService);
-    const lease = loop.tryAcquireQuiescence();
+    const lease = loop.tryAcquireHold('quiescence');
     expect(lease).toBeDefined();
     const held = submitPromptTurn(loop, {
       message: { role: 'user', content: [{ type: 'text', text: 'held' }] },
@@ -674,13 +695,13 @@ describe('core LoopService integration', () => {
     expect(core.state.held).toBe(true);
     core.recordNotification(createUserMessage('parked-notify', { promptId: 'n_parked' }));
     expect(core.state.inbox.notify).toHaveLength(1);
-    const parkedHold = loop.tryAcquireQuiescence();
+    const parkedHold = loop.tryAcquireHold('quiescence');
     expect(parkedHold).toBeDefined();
     parkedHold!.dispose();
 
     ctx.mockNextResponse({ type: 'text', text: 'queued reply' });
     core.submit(createUserMessage('queued-normal', { promptId: 'p_queued' }));
-    expect(loop.tryAcquireQuiescence()).toBeUndefined();
+    expect(loop.tryAcquireHold('quiescence')).toBeUndefined();
     await loop.settled();
     expect(ctx.llmCalls.length).toBeGreaterThanOrEqual(1);
 
@@ -728,12 +749,19 @@ describe('core LoopService integration', () => {
     await resumed.rpc.prompt({ input: [{ type: 'text', text: 'fresh prompt' }] });
     await resumed.untilTurnEnd();
 
-    const started = resumed.allEvents.filter(
-      (event) => event.type === '[rpc]' && event.event === 'turn.started',
-    );
-    expect(started.map((event) => (event.args as { turnId: number }).turnId)).toEqual([1]);
+    const started = resumed.allEvents
+      .filter((event) => event.type === '[rpc]' && event.event === 'core.loop.event')
+      .map((event) => (event.args as CoreLoopEvent).event)
+      .filter((event) => event.type === 'turn.started');
+    expect(started.map((event) => event.turnId)).toEqual([1]);
     expect(resumed.allEvents).toContainEqual(
-      expect.objectContaining({ event: 'turn.ended', args: expect.objectContaining({ turnId: 1, reason: 'completed' }) }),
+      expect.objectContaining({
+        type: '[rpc]',
+        event: 'core.loop.event',
+        args: expect.objectContaining({
+          committed: expect.objectContaining({ turnId: 1, reason: 'completed' }),
+        }),
+      }),
     );
     await original.dispose();
   });
@@ -808,7 +836,7 @@ describe('core LoopService integration', () => {
     await subject.restorePersisted();
     try {
       const loop = subject.get(IAgentLoopService);
-      const lease = loop.tryAcquireQuiescence();
+      const lease = loop.tryAcquireHold('quiescence');
       const parked = loop.submit(loopUserEntry({
         message: { role: 'user', content: [{ type: 'text', text: 'parked' }] },
         meta: { tracked: true, promptId: 'parked' },
@@ -933,7 +961,7 @@ describe('core LoopService integration', () => {
           await subject.get(IAgentConversationUndoService).undo(1);
           expect(stop).not.toHaveBeenCalled();
           gate.resolve();
-          await waitForAssertion(() => expect(subject.llmCalls).toHaveLength(3));
+          await waitForAssertion(() =>{  expect(subject.llmCalls).toHaveLength(3); });
           expect(stop).not.toHaveBeenCalled();
           await loop.settled();
           await loop.close();
@@ -968,7 +996,7 @@ describe('core LoopService integration', () => {
           ]);
         }
         expect(toolExecutor.handlerForCall('process-call')).toBeUndefined();
-        expect(toolExecutor.handler(taskId!)).toBeUndefined();
+        expect(toolExecutor.handler(taskId)).toBeUndefined();
         expect(toolExecutor.handlers()).toEqual([]);
         const bookkeeping = toolExecutor as unknown as {
           readonly taskIdsByCall: Map<string, string[]>;
@@ -1104,9 +1132,9 @@ describe('loop lifecycle failure paths', () => {
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'one' }] });
     await ctx.untilTurnEnd();
 
-    const create = spyOn(catalog, 'createRequester').mockImplementation(() => {
+    const create = spyOn(catalog, 'createRequester').mockImplementation((() => {
       throw new Error('provider catalog unavailable');
-    });
+    }) as never);
     await ctx.get(IConfigService).set(LOOP_CONTROL_SECTION, { maxAttemptsPerStep: 3 });
     create.mockRestore();
 
@@ -1144,7 +1172,7 @@ describe('loop settled baseline tools', () => {
       agent.get(IAgentToolRegistryService).register(beta);
       await agent.restorePersisted();
       const loop = agent.get(IAgentLoopService);
-      await loop.start();
+      await loop.ready();
       const parentBaseline = structuredClone(loop.baselineTools());
 
       const childContext = await agent.get(IAgentLifecycleService).create({
@@ -1211,7 +1239,7 @@ describe('loop settled baseline tools', () => {
       agent.get(IAgentToolRegistryService).register(lookupV1);
       await agent.restorePersisted();
       const loop = agent.get(IAgentLoopService);
-      await loop.start();
+      await loop.ready();
       const baseline = structuredClone(loop.baselineTools());
 
       const beforeAnyTurn = await agent.persistedWireRecords();
@@ -1296,7 +1324,7 @@ describe('loop settled baseline tools', () => {
       agent.get(IAgentToolRegistryService).register(echo, { source: 'mcp' });
       await agent.restorePersisted();
       const loop = agent.get(IAgentLoopService);
-      await loop.start();
+      await loop.ready();
       const baseline = structuredClone(loop.baselineTools());
 
       agent.mockNextResponse({ type: 'text', text: 'seed' });
@@ -1476,7 +1504,8 @@ describe('loop settled baseline tools', () => {
       expect(stepObservation.wireJson).not.toContain('"step.begin"');
       const endedObservation = observed.find((entry) => entry.type === 'turn.ended')!;
       expect(endedObservation.journaledTypes).not.toContain('turn.ended');
-      expect(endedObservation.wireJson).not.toContain('"turn.ended"');
+      expect(endedObservation.wireJson).toContain('"turn.ended"');
+      expect(endedObservation.wireJson).not.toContain('"prompt.completed"');
 
       expect(turnStarted).toHaveLength(1);
       expect(turnStarted[0]!.message?.content).toEqual([{ type: 'text', text: 'hi core bus' }]);
@@ -1497,20 +1526,25 @@ describe('loop settled baseline tools', () => {
     }
   });
 
-  it('aligns retry stepId across core event, projection events, and wire journal retries', async () => {
+  it('unifies step.started stepId across projection and a single durable step pair across retries', async () => {
     const agent = createTestAgent();
     await agent.restorePersisted();
     const bus = agent.get(IEventBus);
     const coreSteps: Array<Extract<LoopEmitted, { type: 'step.started' }>> = [];
-    const projectionSteps: TurnStepStarted[] = [];
-    const resets: TurnStepStreamReset[] = [];
-    const retries: TurnStepRetrying[] = [];
-    const completed: TurnStepCompleted[] = [];
+    const projectionSteps: TurnStepStartedPayload[] = [];
+    const resets: TurnStepStreamResetPayload[] = [];
+    const retries: TurnStepRetryingPayload[] = [];
+    const completed: TurnStepCompletedPayload[] = [];
     onCoreLoopEvent(bus, 'step.started', (event) => coreSteps.push(event));
-    bus.subscribe(TurnStepStarted, (event) => projectionSteps.push(event));
-    bus.subscribe(TurnStepStreamReset, (event) => resets.push(event));
-    bus.subscribe(TurnStepRetrying, (event) => retries.push(event));
-    bus.subscribe(TurnStepCompleted, (event) => completed.push(event));
+    subscribeLegacyTurnEvents(bus, {
+      agentId: 'main',
+      onEvent: (event) => {
+        if (event.type === 'turn.step.started') projectionSteps.push(event);
+        if (event.type === 'turn.step.stream_reset') resets.push(event);
+        if (event.type === 'turn.step.retrying') retries.push(event);
+        if (event.type === 'turn.step.completed') completed.push(event);
+      },
+    });
     try {
       agent.mockNextProviderResponse({
         parts: [{ type: 'text', text: 'partial-429' }],
@@ -1540,19 +1574,11 @@ describe('loop settled baseline tools', () => {
       const ends = loopEvents.filter((event) => event.type === 'step.end');
       const parts = loopEvents.filter((event) => event.type === 'content.part');
 
-      expect(begins).toHaveLength(3);
-      expect(begins[0]!.uuid).toBe(stepId);
-      expect(begins[1]!.uuid).not.toBe(stepId);
-      expect(begins[2]!.uuid).not.toBe(stepId);
-      expect(new Set(begins.map((event) => event.uuid)).size).toBe(3);
-      expect(ends).toMatchObject([
-        { uuid: stepId, finishReason: 'error' },
-        { uuid: begins[1]!.uuid, finishReason: 'error' },
-        { uuid: begins[2]!.uuid, finishReason: 'end_turn' },
-      ]);
+      expect(begins).toMatchObject([{ uuid: stepId, turnId: '0', step: 1 }]);
+      expect(ends).toMatchObject([{ uuid: stepId, finishReason: 'end_turn' }]);
       expect(parts).toMatchObject([
         { stepUuid: stepId, part: { text: 'partial-429' } },
-        { stepUuid: begins[2]!.uuid, part: { text: 'recovered after retries' } },
+        { stepUuid: stepId, part: { text: 'recovered after retries' } },
       ]);
     } finally {
       await agent.dispose();

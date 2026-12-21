@@ -571,7 +571,7 @@ export function createGlobalFacade(
         call('capabilityService', 'listCapabilities', []) as Promise<readonly CapabilityStatus[]>,
       get: (id) => call('capabilityService', 'getCapability', [id]) as Promise<CapabilityStatus>,
       install: (id, options) =>
-        call('capabilityService', 'installCapability', [id, options]) as Promise<CapabilityStatus>,
+        call('capabilityService', 'installCapability', options === undefined ? [id] : [id, options]) as Promise<CapabilityStatus>,
     },
 
     hostFs: {

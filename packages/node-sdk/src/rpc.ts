@@ -77,6 +77,7 @@ import type {
   PromptSkillActivation,
   PromptSubmissionResult,
   RenameSessionInput,
+  ResumeGoalInput,
   ResumeSessionInput,
   ResumedSessionSummary,
   RefreshProviderModelsOptions,
@@ -90,6 +91,8 @@ import type {
   PluginCommandDef,
   SuggestFilesInput,
   SuggestFilesResult,
+  SuggestFilesStreamEvent,
+  SuggestFilesStreamInput,
   GitPullRequest,
   GitQueryInput,
   GitStatusSummary,
@@ -599,6 +602,15 @@ export abstract class SDKRpcClientBase {
     input: SuggestFilesInput,
   ): Promise<SuggestFilesResult | undefined>;
 
+  async *suggestFilesStream(
+    workDir: string,
+    input: SuggestFilesStreamInput,
+  ): AsyncGenerator<SuggestFilesStreamEvent> {
+    const result = await this.suggestFiles(workDir, input);
+    if (result === undefined || input.signal?.aborted) return;
+    yield { phase: 'final', ...result };
+  }
+
   abstract getGitStatus(workDir: string, input: GitQueryInput): Promise<GitStatusSummary | null>;
 
   abstract getGitPullRequest(workDir: string, input: GitQueryInput): Promise<GitPullRequest | null>;
@@ -671,7 +683,7 @@ export abstract class SDKRpcClientBase {
 
   abstract pauseGoal(input: SessionIdRpcInput): Promise<GoalSnapshot>;
 
-  abstract resumeGoal(input: SessionIdRpcInput): Promise<GoalSnapshot>;
+  abstract resumeGoal(input: SessionIdRpcInput & ResumeGoalInput): Promise<GoalSnapshot>;
 
   abstract cancelGoal(input: SessionIdRpcInput): Promise<GoalSnapshot>;
 

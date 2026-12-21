@@ -52,16 +52,6 @@ export const usageSchema = z.object({
 });
 export type Usage = z.infer<typeof usageSchema>;
 
-export const stepSummarySchema = z.object({
-  index: z.number().int().positive(),
-  outcome: conversationOutcomeSchema,
-  started_at: isoDateTimeSchema,
-  ended_at: isoDateTimeSchema.optional(),
-  finish_reason: z.string().optional(),
-  usage: usageSchema.optional(),
-});
-export type StepSummary = z.infer<typeof stepSummarySchema>;
-
 export const requestTimingSchema = z.object({
   first_token_ms: z.number().optional(),
   stream_ms: z.number().optional(),
@@ -70,8 +60,21 @@ export const requestTimingSchema = z.object({
   server_decode_ms: z.number().optional(),
   client_consume_ms: z.number().optional(),
   client_blocked_ms: z.number().optional(),
+  first_token_offset_ms: z.number().optional(),
+  last_token_offset_ms: z.number().optional(),
 });
 export type RequestTiming = z.infer<typeof requestTimingSchema>;
+
+export const stepSummarySchema = z.object({
+  index: z.number().int().positive(),
+  outcome: conversationOutcomeSchema,
+  started_at: isoDateTimeSchema,
+  ended_at: isoDateTimeSchema.optional(),
+  finish_reason: z.string().optional(),
+  usage: usageSchema.optional(),
+  timing: requestTimingSchema.optional(),
+});
+export type StepSummary = z.infer<typeof stepSummarySchema>;
 
 export const requestDebugSchema = z.object({
   finish_reason: z.string().optional(),

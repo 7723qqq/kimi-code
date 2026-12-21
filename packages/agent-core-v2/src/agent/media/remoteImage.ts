@@ -62,7 +62,7 @@ export async function fetchRemoteImage(
       });
       if (REDIRECT_STATUSES.has(response.status)) {
         const location = response.headers.get('location');
-        await response.body?.cancel().catch(() => undefined);
+        await response.body?.cancel().catch(() => {});
         if (location === null) {
           throw new RemoteImageFetchError(`HTTP ${String(response.status)} redirect missing Location`);
         }
@@ -73,7 +73,7 @@ export async function fetchRemoteImage(
         continue;
       }
       if (!response.ok) {
-        await response.body?.cancel().catch(() => undefined);
+        await response.body?.cancel().catch(() => {});
         throw new RemoteImageFetchError(`HTTP ${String(response.status)}`);
       }
       const bytes = await readBoundedBody(response, maxBytes);
@@ -113,7 +113,7 @@ async function readBoundedBody(response: Response, maxBytes: number): Promise<Bu
   if (contentLength !== null) {
     const declared = Number(contentLength);
     if (Number.isFinite(declared) && declared > maxBytes) {
-      await response.body?.cancel().catch(() => undefined);
+      await response.body?.cancel().catch(() => {});
       throw new RemoteImageFetchError(`image exceeds the ${limitText} limit`);
     }
   }
@@ -130,7 +130,7 @@ async function readBoundedBody(response: Response, maxBytes: number): Promise<Bu
       if (value === undefined || value.byteLength === 0) continue;
       total += value.byteLength;
       if (total > maxBytes) {
-        await reader.cancel().catch(() => undefined);
+        await reader.cancel().catch(() => {});
         throw new RemoteImageFetchError(`image exceeds the ${limitText} limit`);
       }
       chunks.push(value);

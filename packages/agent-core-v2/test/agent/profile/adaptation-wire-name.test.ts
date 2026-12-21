@@ -49,7 +49,8 @@ describe('model adaptation lookup follows the wire name', () => {
     expect(prompt).toContain('# Working contract');
     expect(prompt).toContain('# Model Adaptation: deepseek-v4-pro');
     expect(prompt).toContain('## Reasoning history');
-    expect(prompt).toContain('## Token budget');
+    expect(prompt).toContain('## Long context');
+    expect(prompt).not.toContain('## Token budget');
   });
 
   it('resolves the wire name and carries the adaptation for it', async () => {

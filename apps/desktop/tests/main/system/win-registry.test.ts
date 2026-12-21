@@ -20,6 +20,18 @@ describe('buildRegQueryCommand', () => {
       'chcp 65001>nul & reg.exe query HKLM\\SOFTWARE\\GitForWindows /v InstallPath',
     );
   });
+
+  it('rejects arguments containing cmd.exe shell metacharacters', () => {
+    for (const bad of [
+      'HKCU\\Software\\Foo & calc.exe',
+      'HKCU\\Software\\Foo" /v Bar',
+      'HKCU\\Software\\Foo|whoami',
+      'HKCU\\Software\\%COMSPEC%',
+      'HKCU\\Software\\Foo\ncalc.exe',
+    ]) {
+      expect(() => buildRegQueryCommand(['query', bad, '/ve'])).toThrow(/Unsafe registry query argument/);
+    }
+  });
 });
 
 describe('parseRegOutput', () => {

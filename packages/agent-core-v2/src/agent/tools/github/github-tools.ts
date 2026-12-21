@@ -170,7 +170,11 @@ function rateNotice(remaining: number | undefined): string {
   return `\n\n(GitHub rate limit remaining: ${String(remaining)}${warning})`;
 }
 
-export function makeGitHubToolCtor<Input extends z.ZodTypeAny>(
+function defineGitHubSpec<Input extends z.ZodType>(spec: GitHubToolSpec<Input>): GitHubToolSpec {
+  return spec;
+}
+
+export function makeGitHubToolCtor<Input extends z.ZodType>(
   spec: GitHubToolSpec<Input>,
 ): new (config: IConfigService) => GitHubToolBase {
   class GitHubAgentTool extends GitHubToolBase {
@@ -196,17 +200,16 @@ const normalizeRefPath = (value: string): string =>
 const normalizeBranchName = (value: string): string =>
   value.replace(/^\/+/, '').replace(/^refs\/heads\//, '');
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
-  {
+const GITHUB_SPEC_BASE: GitHubToolSpec[] = [
+  defineGitHubSpec({
     name: 'GitHubGetRepo',
     description: 'Get metadata for a repository (description, default branch, stars, visibility).',
     schema: z.object({ owner, repo }),
     method: 'GET',
     path: (a) => repoPath(a),
     subject: repoBase,
-  },
-  {
+  }),
+  defineGitHubSpec({
     name: 'GitHubListBranches',
     description: 'List branches in a repository.',
     schema: z.object({ owner, repo, perPage, page }),
@@ -214,8 +217,8 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
     path: (a) => `${repoPath(a)}/branches`,
     query: (a) => ({ per_page: a.perPage, page: a.page }),
     subject: repoBase,
-  },
-  {
+  }),
+  defineGitHubSpec({
     name: 'GitHubListCommits',
     description: 'List commits on a repository, optionally filtered by branch/sha or path.',
     schema: z.object({
@@ -230,8 +233,8 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
     path: (a) => `${repoPath(a)}/commits`,
     query: (a) => ({ sha: a.sha, path: a.path, per_page: a.perPage, page: a.page }),
     subject: repoBase,
-  },
-  {
+  }),
+  defineGitHubSpec({
     name: 'GitHubGetCommit',
     description: 'Get a single commit, including its diff stats and changed files.',
     schema: z.object({
@@ -242,8 +245,8 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
     method: 'GET',
     path: (a) => `${repoPath(a)}/commits/${encodeURIComponent(a.ref)}`,
     subject: repoBase,
-  },
-  {
+  }),
+  defineGitHubSpec({
     name: 'GitHubGetFileContents',
     description:
       'Get a file or directory listing. Text files are returned decoded to UTF-8 (truncated to `maxChars`); binary files return metadata only.',
@@ -273,8 +276,8 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
     },
     query: (a) => ({ ref: a.ref }),
     subject: repoBase,
-  },
-  {
+  }),
+  defineGitHubSpec({
     name: 'GitHubCreateOrUpdateFile',
     description:
       'Create or update a file. Provide plain-text `content` (encoded to base64 automatically). Pass `sha` when updating an existing file.',
@@ -300,9 +303,9 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
     }),
     mutating: true,
     subject: repoBase,
-  },
+  }),
 
-  {
+  defineGitHubSpec({
     name: 'GitHubGetRef',
     description:
       'Get a Git reference (branch or tag head). Returns the current SHA for ref names like `heads/main`.',
@@ -317,8 +320,8 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
     method: 'GET',
     path: (a) => `${repoPath(a)}/git/ref/${normalizeRefPath(a.ref)}`,
     subject: repoBase,
-  },
-  {
+  }),
+  defineGitHubSpec({
     name: 'GitHubCreateTree',
     description:
       'Create a Git tree from file entries. Pair with GitHubCreateCommit and GitHubUpdateRef to push commits via the API without a local clone.',
@@ -359,8 +362,8 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
     body: (a) => ({ base_tree: a.baseTree, tree: a.tree }),
     mutating: true,
     subject: repoBase,
-  },
-  {
+  }),
+  defineGitHubSpec({
     name: 'GitHubCreateCommit',
     description: 'Create a commit object for a tree SHA with parent commit SHAs.',
     schema: z.object({
@@ -375,8 +378,8 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
     body: (a) => ({ message: a.message, tree: a.tree, parents: a.parents }),
     mutating: true,
     subject: repoBase,
-  },
-  {
+  }),
+  defineGitHubSpec({
     name: 'GitHubUpdateRef',
     description:
       'Point a Git reference at a new commit SHA — the final step of pushing commits via the API.',
@@ -392,8 +395,8 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
     body: (a) => ({ sha: a.sha, force: a.force }),
     mutating: true,
     subject: repoBase,
-  },
-  {
+  }),
+  defineGitHubSpec({
     name: 'GitHubCreateBranch',
     description: 'Create a new branch pointing at an existing commit SHA.',
     schema: z.object({
@@ -407,9 +410,9 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
     body: (a) => ({ ref: `refs/heads/${normalizeBranchName(a.branch)}`, sha: a.sha }),
     mutating: true,
     subject: repoBase,
-  },
+  }),
 
-  {
+  defineGitHubSpec({
     name: 'GitHubListIssues',
     description:
       'List issues in a repository (excludes pull requests unless combined with search).',
@@ -425,16 +428,16 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
     path: (a) => `${repoPath(a)}/issues`,
     query: (a) => ({ state: a.state, labels: a.labels, per_page: a.perPage, page: a.page }),
     subject: repoBase,
-  },
-  {
+  }),
+  defineGitHubSpec({
     name: 'GitHubGetIssue',
     description: 'Get a single issue by number.',
     schema: z.object({ owner, repo, issueNumber: z.number().int().describe('Issue number.') }),
     method: 'GET',
     path: (a) => `${repoPath(a)}/issues/${String(a.issueNumber)}`,
     subject: repoBase,
-  },
-  {
+  }),
+  defineGitHubSpec({
     name: 'GitHubCreateIssue',
     description: 'Create a new issue.',
     schema: z.object({
@@ -450,8 +453,8 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
     body: (a) => ({ title: a.title, body: a.body, labels: a.labels, assignees: a.assignees }),
     mutating: true,
     subject: repoBase,
-  },
-  {
+  }),
+  defineGitHubSpec({
     name: 'GitHubUpdateIssue',
     description: 'Update an issue (title, body, state, labels, assignees).',
     schema: z.object({
@@ -475,8 +478,8 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
     }),
     mutating: true,
     subject: repoBase,
-  },
-  {
+  }),
+  defineGitHubSpec({
     name: 'GitHubAddIssueComment',
     description: 'Add a comment to an issue or pull request.',
     schema: z.object({
@@ -490,8 +493,8 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
     body: (a) => ({ body: a.body }),
     mutating: true,
     subject: repoBase,
-  },
-  {
+  }),
+  defineGitHubSpec({
     name: 'GitHubListIssueComments',
     description: 'List comments on an issue or pull request.',
     schema: z.object({
@@ -505,9 +508,9 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
     path: (a) => `${repoPath(a)}/issues/${String(a.issueNumber)}/comments`,
     query: (a) => ({ per_page: a.perPage, page: a.page }),
     subject: repoBase,
-  },
+  }),
 
-  {
+  defineGitHubSpec({
     name: 'GitHubListPRs',
     description: 'List pull requests in a repository.',
     schema: z.object({
@@ -529,8 +532,8 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
       page: a.page,
     }),
     subject: repoBase,
-  },
-  {
+  }),
+  defineGitHubSpec({
     name: 'GitHubGetPR',
     description: 'Get a single pull request by number.',
     schema: z.object({
@@ -541,8 +544,8 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
     method: 'GET',
     path: (a) => `${repoPath(a)}/pulls/${String(a.pullNumber)}`,
     subject: repoBase,
-  },
-  {
+  }),
+  defineGitHubSpec({
     name: 'GitHubGetPRDiff',
     description: 'Get the unified diff for a pull request.',
     schema: z.object({
@@ -554,8 +557,8 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
     path: (a) => `${repoPath(a)}/pulls/${String(a.pullNumber)}`,
     accept: 'application/vnd.github.diff',
     subject: repoBase,
-  },
-  {
+  }),
+  defineGitHubSpec({
     name: 'GitHubGetPRFiles',
     description: 'List the files changed in a pull request.',
     schema: z.object({
@@ -569,8 +572,8 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
     path: (a) => `${repoPath(a)}/pulls/${String(a.pullNumber)}/files`,
     query: (a) => ({ per_page: a.perPage, page: a.page }),
     subject: repoBase,
-  },
-  {
+  }),
+  defineGitHubSpec({
     name: 'GitHubCreatePR',
     description: 'Open a new pull request.',
     schema: z.object({
@@ -587,8 +590,8 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
     body: (a) => ({ title: a.title, head: a.head, base: a.base, body: a.body, draft: a.draft }),
     mutating: true,
     subject: repoBase,
-  },
-  {
+  }),
+  defineGitHubSpec({
     name: 'GitHubUpdatePR',
     description: 'Update a pull request (title, body, state, base branch).',
     schema: z.object({
@@ -605,8 +608,8 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
     body: (a) => ({ title: a.title, body: a.body, state: a.state, base: a.base }),
     mutating: true,
     subject: repoBase,
-  },
-  {
+  }),
+  defineGitHubSpec({
     name: 'GitHubMergePR',
     description: 'Merge a pull request.',
     schema: z.object({
@@ -621,8 +624,8 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
     body: (a) => ({ commit_title: a.commitTitle, merge_method: a.mergeMethod }),
     mutating: true,
     subject: repoBase,
-  },
-  {
+  }),
+  defineGitHubSpec({
     name: 'GitHubCreatePRReview',
     description: 'Submit a review on a pull request (APPROVE, REQUEST_CHANGES, or COMMENT).',
     schema: z.object({
@@ -637,8 +640,8 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
     body: (a) => ({ event: a.event, body: a.body }),
     mutating: true,
     subject: repoBase,
-  },
-  {
+  }),
+  defineGitHubSpec({
     name: 'GitHubListPRReviewComments',
     description: 'List review comments (inline code comments) on a pull request.',
     schema: z.object({
@@ -652,9 +655,9 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
     path: (a) => `${repoPath(a)}/pulls/${String(a.pullNumber)}/comments`,
     query: (a) => ({ per_page: a.perPage, page: a.page }),
     subject: repoBase,
-  },
+  }),
 
-  {
+  defineGitHubSpec({
     name: 'GitHubSearchCode',
     description:
       'Search code across GitHub. Use qualifiers like `repo:owner/name`, `path:`, `language:`.',
@@ -664,8 +667,8 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
     query: (a) => ({ q: a.q, per_page: a.perPage, page: a.page }),
     accept: 'application/vnd.github.text-match+json',
     subject: (a) => a.q,
-  },
-  {
+  }),
+  defineGitHubSpec({
     name: 'GitHubSearchRepos',
     description:
       'Search repositories. Supports qualifiers like `language:`, `stars:>100`, `user:`.',
@@ -679,8 +682,8 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
     path: () => '/search/repositories',
     query: (a) => ({ q: a.q, sort: a.sort, per_page: a.perPage, page: a.page }),
     subject: (a) => a.q,
-  },
-  {
+  }),
+  defineGitHubSpec({
     name: 'GitHubSearchIssues',
     description:
       'Search issues and pull requests. Supports qualifiers like `repo:`, `is:pr`, `author:`, `state:`.',
@@ -694,9 +697,9 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
     path: () => '/search/issues',
     query: (a) => ({ q: a.q, sort: a.sort, per_page: a.perPage, page: a.page }),
     subject: (a) => a.q,
-  },
+  }),
 
-  {
+  defineGitHubSpec({
     name: 'GitHubListWorkflowRuns',
     description: 'List GitHub Actions workflow runs for a repository.',
     schema: z.object({
@@ -714,8 +717,8 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
     path: (a) => `${repoPath(a)}/actions/runs`,
     query: (a) => ({ branch: a.branch, status: a.status, per_page: a.perPage, page: a.page }),
     subject: repoBase,
-  },
-  {
+  }),
+  defineGitHubSpec({
     name: 'GitHubGetRepoTree',
     description:
       'List a repository tree recursively (paths, types, sizes, SHAs) without cloning it.',
@@ -733,8 +736,8 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
     query: (a) => ({ recursive: a.recursive === false ? undefined : '1' }),
     shape: ({ body }) => projectTreeListing(body),
     subject: repoBase,
-  },
-  {
+  }),
+  defineGitHubSpec({
     name: 'GitHubListPRCommits',
     description: 'List the commits in a pull request.',
     schema: z.object({
@@ -748,8 +751,8 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
     path: (a) => `${repoPath(a)}/pulls/${String(a.pullNumber)}/commits`,
     query: (a) => ({ per_page: a.perPage, page: a.page }),
     subject: repoBase,
-  },
-  {
+  }),
+  defineGitHubSpec({
     name: 'GitHubGetCheckRuns',
     description: 'List CI check runs for a commit ref (status and conclusion per check).',
     schema: z.object({
@@ -763,8 +766,8 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
     path: (a) => `${repoPath(a)}/commits/${encodeURIComponent(a.ref)}/check-runs`,
     query: (a) => ({ per_page: a.perPage, page: a.page }),
     subject: repoBase,
-  },
-  {
+  }),
+  defineGitHubSpec({
     name: 'GitHubListWorkflowRunJobs',
     description: 'List the jobs of a GitHub Actions workflow run.',
     schema: z.object({
@@ -778,17 +781,17 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
     path: (a) => `${repoPath(a)}/actions/runs/${String(a.runId)}/jobs`,
     query: (a) => ({ per_page: a.perPage, page: a.page }),
     subject: repoBase,
-  },
-  {
+  }),
+  defineGitHubSpec({
     name: 'GitHubGetWorkflowRun',
     description: 'Get a single GitHub Actions workflow run.',
     schema: z.object({ owner, repo, runId: z.number().int().describe('Workflow run id.') }),
     method: 'GET',
     path: (a) => `${repoPath(a)}/actions/runs/${String(a.runId)}`,
     subject: repoBase,
-  },
+  }),
 
-  {
+  defineGitHubSpec({
     name: 'GitHubListReleases',
     description: 'List releases for a repository.',
     schema: z.object({ owner, repo, perPage, page }),
@@ -796,24 +799,24 @@ const GITHUB_SPEC_BASE: GitHubToolSpec<any>[] = [
     path: (a) => `${repoPath(a)}/releases`,
     query: (a) => ({ per_page: a.perPage, page: a.page }),
     subject: repoBase,
-  },
-  {
+  }),
+  defineGitHubSpec({
     name: 'GitHubGetLatestRelease',
     description: 'Get the latest published release for a repository.',
     schema: z.object({ owner, repo }),
     method: 'GET',
     path: (a) => `${repoPath(a)}/releases/latest`,
     subject: repoBase,
-  },
+  }),
 
-  {
+  defineGitHubSpec({
     name: 'GitHubGetMe',
     description: 'Get the authenticated user (verifies the configured token).',
     schema: z.object({}),
     method: 'GET',
     path: () => '/user',
     subject: () => 'me',
-  },
+  }),
 ];
 
 type GitHubSpecExtra = Pick<GitHubToolSpec, 'shape' | 'maxBytes'>;
@@ -861,16 +864,19 @@ const GITHUB_SPEC_EXTRAS: Readonly<Record<string, GitHubSpecExtra>> = {
   },
   GitHubGetLatestRelease: { shape: ({ body }) => shapeObject(body, projectRelease) },
   GitHubGetFileContents: {
-    shape: ({ body }, args) => projectFileContents(body, Number(args.maxChars ?? 40_000)),
+    shape: ({ body }, args: unknown) => {
+      const maxChars = (args as { readonly maxChars?: number }).maxChars ?? 40_000;
+      return projectFileContents(body, Number(maxChars));
+    },
   },
   GitHubGetMe: { shape: ({ body }) => shapeObject(body, projectUser) },
 };
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export const GITHUB_SPECS: GitHubToolSpec<any>[] = GITHUB_SPEC_BASE.map((spec) => {
+export const GITHUB_SPECS: GitHubToolSpec[] = [];
+for (const spec of GITHUB_SPEC_BASE) {
   const extra = GITHUB_SPEC_EXTRAS[spec.name];
-  return extra === undefined ? spec : { ...spec, ...extra };
-});
+  GITHUB_SPECS.push(extra === undefined ? spec : { ...spec, ...extra });
+}
 
 export const GITHUB_READONLY_TOOL_NAMES: readonly string[] = GITHUB_SPECS.filter(
   (spec) => spec.mutating !== true,

@@ -1,5 +1,7 @@
 import { heicTo } from 'heic-to/csp';
 
+import { t } from '@/i18n';
+
 import {
   IMAGE_CONFIG,
   VIDEO_CONFIG,
@@ -81,20 +83,20 @@ export interface MediaValidationError {
 
 export function validateMediaFile(file: File, currentCount: number): MediaValidationError | null {
   if (currentCount >= MEDIA_CONFIG.maxCount) {
-    return { type: 'count', message: `Maximum ${MEDIA_CONFIG.maxCount} media files allowed` };
+    return { type: 'count', message: t('media.maxFiles', { count: MEDIA_CONFIG.maxCount }) };
   }
 
   const mediaType = getMediaType(file);
   if (!mediaType) {
     return {
       type: 'format',
-      message: 'Unsupported format. Use PNG, JPEG, GIF, WebP, HEIC, MP4, WebM or MOV',
+      message: t('media.unsupportedFormat'),
     };
   }
 
   const maxSize = mediaType === 'image' ? IMAGE_CONFIG.maxSizeBytes : VIDEO_CONFIG.maxSizeBytes;
   if (file.size > maxSize) {
-    return { type: 'size', message: `File exceeds ${maxSize / (1024 * 1024)}MB limit` };
+    return { type: 'size', message: t('media.fileTooLarge', { mb: maxSize / (1024 * 1024) }) };
   }
 
   return null;
@@ -110,7 +112,7 @@ export function validateTotalSize(
   const totalSize = existingSize + newSize;
   if (totalSize > MEDIA_CONFIG.maxTotalBytes) {
     const maxMB = MEDIA_CONFIG.maxTotalBytes / (1024 * 1024);
-    return { type: 'total_size', message: `Total media size exceeds ${maxMB}MB limit` };
+    return { type: 'total_size', message: t('media.totalTooLarge', { mb: maxMB }) };
   }
   return null;
 }

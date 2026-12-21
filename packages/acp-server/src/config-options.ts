@@ -1,7 +1,8 @@
 import type { SessionConfigOption, SessionConfigSelectOption } from '@agentclientprotocol/sdk';
+import { t } from '@moonshot-ai/kimi-i18n';
 
 import type { AcpModelEntry } from './model-catalog';
-import { ACP_MODES, type AcpModeId } from './modes';
+import { acpModes, type AcpModeId } from './modes';
 
 export function buildModelOption(
   models: readonly AcpModelEntry[],
@@ -15,7 +16,7 @@ export function buildModelOption(
   return {
     type: 'select',
     id: 'model',
-    name: 'Model',
+    name: t('acp.config.model'),
     category: 'model',
     currentValue: currentBaseModelId,
     options,
@@ -37,7 +38,7 @@ export function buildThinkingOption(
   return {
     type: 'select',
     id: 'thinking',
-    name: 'Thinking',
+    name: t('acp.config.thinking'),
     category: 'thought_level',
     currentValue: currentLevel,
     options,
@@ -45,11 +46,30 @@ export function buildThinkingOption(
 }
 
 function thinkingOptionName(value: string): string {
-  return `Thinking ${value.charAt(0).toUpperCase()}${value.slice(1)}`;
+  switch (value) {
+    case 'off':
+      return t('acp.config.thinkingValues.off');
+    case 'on':
+      return t('acp.config.thinkingValues.on');
+    case 'low':
+      return t('acp.config.thinkingValues.low');
+    case 'medium':
+      return t('acp.config.thinkingValues.medium');
+    case 'high':
+      return t('acp.config.thinkingValues.high');
+    case 'xhigh':
+      return t('acp.config.thinkingValues.xhigh');
+    case 'max':
+      return t('acp.config.thinkingValues.max');
+    default:
+      return t('acp.config.thinkingFallback', {
+        level: `${value.charAt(0).toUpperCase()}${value.slice(1)}`,
+      });
+  }
 }
 
 export function buildModeOption(currentModeId: AcpModeId): SessionConfigOption {
-  const options: SessionConfigSelectOption[] = ACP_MODES.map((mode) => ({
+  const options: SessionConfigSelectOption[] = acpModes().map((mode) => ({
     value: mode.id,
     name: mode.name,
     description: mode.description,
@@ -57,7 +77,7 @@ export function buildModeOption(currentModeId: AcpModeId): SessionConfigOption {
   return {
     type: 'select',
     id: 'mode',
-    name: 'Mode',
+    name: t('acp.config.mode'),
     category: 'mode',
     currentValue: currentModeId,
     options,

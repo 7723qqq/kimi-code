@@ -26,6 +26,7 @@ import {
   type ToolCall,
 } from '#/llm/message';
 import { createLlmRequesterExecution, type LlmRunControl } from '#/llm/policy/policy';
+import { emptyUsage } from '@moonshot-ai/core/llm/usage';
 import { SyntaxRequestFormatError } from '#/llm/protocol/errors';
 import type { Protocol } from '#/llm/protocol/protocol';
 import type { LlmRequest } from '#/llm/request';
@@ -57,8 +58,21 @@ function fullRequester(generate: Generate, filled: LlmRequestPart = {}): FullLoo
   };
 }
 
-function done(text: string): LlmOutcome {
-  return { type: 'done', message: createAssistantMessage([{ type: 'text', text }]) };
+function done(
+  text: string,
+  extra: { finish?: Extract<LlmOutcome, { type: 'done' }>['finish']; toolCalls?: ToolCall[] } = {},
+): LlmOutcome {
+  const usage = emptyUsage();
+  return {
+    type: 'done',
+    message: createAssistantMessage(
+      text.length === 0 ? [] : [{ type: 'text', text }],
+      extra.toolCalls ?? [],
+      { usage },
+    ),
+    usage,
+    ...(extra.finish === undefined ? {} : { finish: extra.finish }),
+  };
 }
 
 function noticesOf(events: readonly LoopEmitted[]): LlmNotice[] {
@@ -382,12 +396,9 @@ describe('turn requester decoration', () => {
       seen.push({ base: 'first', request });
       firstCalls += 1;
       if (firstCalls === 1) {
-        return {
-          type: 'done',
-          message: createAssistantMessage([], [
-            { type: 'function', id: 'call-work', name: 'work', arguments: '{}' },
-          ]),
-        };
+        return done('', {
+          toolCalls: [{ type: 'function', id: 'call-work', name: 'work', arguments: '{}' }],
+        });
       }
       return done('first response');
     });
@@ -844,13 +855,12 @@ describe('loop request history pairing', () => {
 
   it('prunes unanswered calls from a failed parallel tool batch while keeping answered calls and durable records', async () => {
     const seen: LlmRequest[] = [];
-    const base = scriptedOutcomeRequester(seen, {
-      type: 'done',
-      message: createAssistantMessage([{ type: 'text', text: 'running batch' }], [
+    const base = scriptedOutcomeRequester(seen, done('running batch', {
+      toolCalls: [
         workCall('call_batch_ok', 'okTool'),
         workCall('call_batch_hook_failed', 'failTool'),
-      ]),
-    }, 'after failed batch');
+      ],
+    }), 'after failed batch');
     const tools = createRejectedBatchExecutor();
     const loop = createLoop({ requester: base, executor: tools });
     const emitted: LoopEmitted[] = [];
@@ -894,10 +904,9 @@ describe('loop request history pairing', () => {
 
   it('prunes open exchanges installed via setContext and preserves references for paired exchanges', async () => {
     const seen: LlmRequest[] = [];
-    const base = scriptedOutcomeRequester(seen, {
-      type: 'done',
-      message: createAssistantMessage([], [workCall('call_live_answered')]),
-    }, 'done');
+    const base = scriptedOutcomeRequester(seen, done('', {
+      toolCalls: [workCall('call_live_answered')],
+    }), 'done');
     const tools = createStaticExecutor('live ok');
     const seededOpen = createAssistantMessage([{ type: 'text', text: 'seeded open' }], [workCall('call_seed_open')]);
     const loop = createLoop({
@@ -1010,10 +1019,7 @@ describe('loop terminal outcome convergence', () => {
   it('converges step.starting and step.stopping turnOutcome at the turn boundary while preserving step.ended', async () => {
     const startingError = new Error('before step failed');
     const startingLoop = createLoop({
-      requester: fullRequester(() => ({
-        type: 'done',
-        message: createAssistantMessage([{ type: 'text', text: 'unreached' }]),
-      })),
+      requester: fullRequester(() => done('unreached')),
       executor,
       hook: {
         'step.starting': () => ({
@@ -1038,9 +1044,7 @@ describe('loop terminal outcome convergence', () => {
 
     const abortReason = new Error('after step aborted');
     const stoppingLoop = createLoop({
-      requester: fullRequester(() => ({
-        type: 'done',
-        message: createAssistantMessage([{ type: 'text', text: 'partial' }]),
+      requester: fullRequester(() => done('partial', {
         finish: { finishReason: 'filtered', rawFinishReason: 'content_filter' },
       })),
       executor,
@@ -1085,9 +1089,7 @@ describe('loop terminal outcome convergence', () => {
   });
 
   it('emits step.ended(done) and turn.ended(failed) for a filtered turn', async () => {
-    const base = fullRequester(() => ({
-      type: 'done',
-      message: createAssistantMessage([{ type: 'text', text: 'partial' }]),
+    const base = fullRequester(() => done('partial', {
       finish: { finishReason: 'filtered', rawFinishReason: 'content_filter' },
     }));
     const loop = createLoop({ requester: base, executor });
@@ -1106,9 +1108,7 @@ describe('loop terminal outcome convergence', () => {
   });
 
   it('keeps a step.stopping done verdict ahead of a filtered finish', async () => {
-    const base = fullRequester(() => ({
-      type: 'done',
-      message: createAssistantMessage([{ type: 'text', text: 'partial' }]),
+    const base = fullRequester(() => done('partial', {
       finish: { finishReason: 'filtered', rawFinishReason: 'content_filter' },
     }));
     const loop = createLoop({
@@ -1128,10 +1128,7 @@ describe('loop terminal outcome convergence', () => {
 
   it('emits step.ended(blocked) and turn.ended(failed) with the triggering maxSteps', async () => {
     const call: ToolCall = { type: 'function', id: 'call_1', name: 'work', arguments: '{}' };
-    const base = fullRequester(() => ({
-      type: 'done',
-      message: createAssistantMessage([], [call]),
-    }));
+    const base = fullRequester(() => done('', { toolCalls: [call] }));
     let currentMaxSteps: number | undefined = 1;
     const registry = createLoopHookRegistry();
     registry.addLoopHook(createMaxStepsHook(() => currentMaxSteps));
@@ -1187,10 +1184,10 @@ describe('loop starting-window retraction', () => {
       hook: {
         'turn.starting': async (event) => {
           const isFirst = event.pending.some((item) => item.kind !== 'remind' && item.message.attributes?.promptId === 'p_first');
-          if (!isFirst) return undefined;
+          if (!isFirst) return;
           entered.resolve(event.turnId);
           await release.promise;
-          return undefined;
+          return;
         },
       },
     });
@@ -1225,7 +1222,7 @@ describe('loop starting-window retraction', () => {
       const projection = loopProjection();
       const folded = events.reduce((state, event, seq) => {
         const record = toLoopRecord(event);
-        return record === undefined ? state : projection.reduce(state, { seq, time: 0, event: record as LoopRecord });
+        return record === undefined ? state : projection.reduce(state, { seq, time: 0, event: record });
       }, projection.initial());
       expect(folded.nextTurnId).toBe(1);
       expect(folded.messages).toEqual(loop.state.messages);
@@ -1261,7 +1258,7 @@ describe('loop starting-window retraction', () => {
     const base = fullRequester((request) => {
       requestIndex += 1;
       seen.push(request.content.messages.map((message) => extractText(message)));
-      if (requestIndex === 1) return { type: 'done', message: createAssistantMessage([], [call]) };
+      if (requestIndex === 1) return done('', { toolCalls: [call] });
       if (requestIndex === 2) return done('seed reply');
       return done('notify reply');
     });
@@ -1281,10 +1278,10 @@ describe('loop starting-window retraction', () => {
       hook: {
         'turn.starting': async (event) => {
           const isRetracted = event.pending.some((item) => item.kind !== 'remind' && item.message.attributes?.promptId === 'p_retract');
-          if (!isRetracted) return undefined;
+          if (!isRetracted) return;
           startingEntered.resolve();
           await startingRelease.promise;
-          return undefined;
+          return;
         },
       },
     });
@@ -1340,10 +1337,10 @@ describe('loop starting-window retraction', () => {
       executor,
       hook: {
         'message.appending': async (event) => {
-          if (event.turnId !== 0) return undefined;
+          if (event.turnId !== 0) return;
           appendEntered.resolve();
           await appendGate.promise;
-          return undefined;
+          return;
         },
       },
     });

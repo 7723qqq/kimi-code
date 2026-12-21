@@ -60,6 +60,7 @@ import { registerSuperAgentRoutes, resolveSuperAgentService } from './superagent
 import { registerToolsRoutes } from './tools';
 import { registerTranscriptRoutes } from './transcript';
 import { registerUiPreferencesRoutes } from './uiPreferences';
+import { registerUrlMetadataRoutes } from './urlMetadata';
 import type { UiPreferencesStore } from '../services/uiPreferences/uiPreferencesStore';
 import { registerConversationRoutes } from './conversation';
 import { registerWorkspaceFsRoutes } from './workspaceFs';
@@ -287,6 +288,7 @@ export async function registerApiV1Routes(
         apiV1 as unknown as Parameters<typeof registerUiPreferencesRoutes>[0],
         opts.uiPreferences,
       );
+      registerUrlMetadataRoutes(apiV1 as unknown as Parameters<typeof registerUrlMetadataRoutes>[0]);
       registerToolsRoutes(apiV1 as unknown as Parameters<typeof registerToolsRoutes>[0], core);
       registerSuperAgentRoutes(
         apiV1 as unknown as Parameters<typeof registerSuperAgentRoutes>[0],

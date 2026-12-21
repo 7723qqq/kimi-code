@@ -1,4 +1,4 @@
-import type { ResolvedEndpoint } from '#/llm/endpoint';
+import type { ResolvedEndpoint } from '@moonshot-ai/core/llm/endpoint';
 import type { StreamedMessagePart } from '@moonshot-ai/core/llm/message';
 import type {
   LlmRequestContent,

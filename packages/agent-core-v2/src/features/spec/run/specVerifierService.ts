@@ -391,7 +391,9 @@ function parseVerdict(text: string): RawVerdict {
       const parsed: unknown = JSON.parse(candidate);
       const verdict = normalizeVerdict(parsed);
       if (verdict !== undefined) return verdict;
-    } catch {}
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+    }
   }
   throw new Error(`Spec verifier returned no valid JSON verdict: ${trimmed.slice(0, 200)}`);
 }

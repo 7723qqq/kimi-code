@@ -424,7 +424,6 @@ export async function openSuperAgentDaemon(
     }
   }
   if (socket === undefined) return undefined;
-  lastSpawnAt.delete(endpoint);
 
   const key = await readHostKey(keyFile, wait);
   if (key === undefined) {
@@ -450,5 +449,6 @@ export async function openSuperAgentDaemon(
     return undefined;
   }
 
+  lastSpawnAt.delete(endpoint);
   return { client: createDaemonClient(connection), close: () => connection.close() };
 }

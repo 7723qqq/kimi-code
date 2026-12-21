@@ -1,0 +1,109 @@
+//! Port of packages/app-core/src/lib/fileTypeIcon.ts.
+#![allow(non_snake_case, non_upper_case_globals, dead_code, unused_imports, unused_variables)]
+
+const EXTENSION_ICONS: &[(&str, &str)] = &[
+    ("ts", "ft-typescript"), ("tsx", "ft-typescript"), ("mts", "ft-typescript"), ("cts", "ft-typescript"),
+    ("js", "ft-javascript"), ("jsx", "ft-javascript"), ("mjs", "ft-javascript"), ("cjs", "ft-javascript"),
+    ("vue", "ft-vue"), ("svelte", "ft-svelte"), ("astro", "ft-astro"), ("py", "ft-python"),
+    ("rb", "ft-ruby"), ("go", "ft-go"), ("rs", "ft-rust"), ("java", "ft-java"), ("jar", "ft-jar"),
+    ("kt", "ft-kotlin"), ("kts", "ft-kotlin"), ("scala", "ft-scala"), ("swift", "ft-swift"),
+    ("c", "ft-c"), ("h", "ft-h"), ("cpp", "ft-cpp"), ("cc", "ft-cpp"), ("cxx", "ft-cpp"),
+    ("hpp", "ft-cpp"), ("hxx", "ft-cpp"), ("cs", "ft-csharp"), ("php", "ft-php"),
+    ("sh", "ft-console"), ("bash", "ft-console"), ("zsh", "ft-console"), ("fish", "ft-console"),
+    ("ps1", "ft-powershell"), ("psm1", "ft-powershell"), ("bat", "ft-command"), ("cmd", "ft-command"),
+    ("sql", "ft-database"), ("graphql", "ft-graphql"), ("gql", "ft-graphql"), ("prisma", "ft-prisma"),
+    ("html", "ft-html"), ("htm", "ft-html"), ("xml", "ft-xml"), ("svg", "ft-svg"), ("css", "ft-css"),
+    ("scss", "ft-sass"), ("sass", "ft-sass"), ("less", "ft-less"), ("json", "ft-json"),
+    ("jsonc", "ft-json"), ("json5", "ft-json"), ("hjson", "ft-json"), ("yaml", "ft-yaml"),
+    ("yml", "ft-yaml"), ("toml", "ft-toml"), ("ini", "ft-editorconfig"), ("cfg", "ft-editorconfig"),
+    ("conf", "ft-editorconfig"), ("md", "ft-markdown"), ("markdown", "ft-markdown"), ("mdx", "ft-mdx"),
+    ("lua", "ft-lua"), ("r", "ft-r"), ("dart", "ft-dart"), ("zig", "ft-zig"), ("mk", "ft-makefile"),
+    ("cmake", "ft-cmake"), ("diff", "ft-diff"), ("patch", "ft-diff"), ("proto", "ft-proto"),
+    ("log", "ft-log"), ("pdf", "ft-pdf"), ("png", "ft-image"), ("jpg", "ft-image"),
+    ("jpeg", "ft-image"), ("gif", "ft-image"), ("webp", "ft-image"), ("bmp", "ft-image"),
+    ("ico", "ft-image"), ("avif", "ft-image"), ("heic", "ft-image"), ("tiff", "ft-image"),
+    ("mp3", "ft-audio"), ("wav", "ft-audio"), ("flac", "ft-audio"), ("aac", "ft-audio"),
+    ("ogg", "ft-audio"), ("m4a", "ft-audio"), ("mp4", "ft-video"), ("mov", "ft-video"),
+    ("mkv", "ft-video"), ("avi", "ft-video"), ("webm", "ft-video"), ("m4v", "ft-video"),
+    ("zip", "ft-zip"), ("tar", "ft-zip"), ("gz", "ft-zip"), ("tgz", "ft-zip"), ("bz2", "ft-zip"),
+    ("xz", "ft-zip"), ("rar", "ft-zip"), ("7z", "ft-zip"), ("woff", "ft-font"), ("woff2", "ft-font"),
+    ("ttf", "ft-font"), ("otf", "ft-font"), ("eot", "ft-font"), ("exe", "ft-exe"), ("dll", "ft-dll"),
+];
+
+const SPECIAL_FILENAMES: &[(&str, &str)] = &[
+    ("package.json", "ft-npm"),
+    ("package-lock.json", "ft-npm"),
+    ("pnpm-lock.yaml", "ft-pnpm"),
+    ("pnpm-workspace.yaml", "ft-pnpm"),
+    ("yarn.lock", "ft-yarn"),
+    ("makefile", "ft-makefile"),
+    ("gnumakefile", "ft-makefile"),
+    ("cmakelists.txt", "ft-cmake"),
+    (".gitignore", "ft-git"),
+    (".gitattributes", "ft-git"),
+    (".gitmodules", "ft-git"),
+    (".editorconfig", "ft-editorconfig"),
+];
+
+const PREFIX_ICONS: &[(&str, &str)] = &[
+    ("readme", "ft-readme"),
+    ("license", "ft-license"),
+    ("copying", "ft-license"),
+    ("dockerfile", "ft-docker"),
+    ("containerfile", "ft-docker"),
+    ("tsconfig", "ft-tsconfig"),
+    ("jsconfig", "ft-jsconfig"),
+    (".eslintrc", "ft-eslint"),
+    ("eslint.config.", "ft-eslint"),
+    (".prettierrc", "ft-prettier"),
+    ("prettier.config.", "ft-prettier"),
+    ("vite.config.", "ft-vite"),
+    ("vitest.config.", "ft-vitest"),
+    ("webpack.config.", "ft-webpack"),
+];
+
+pub fn fileTypeIcon(name: &str) -> String {
+    let base = name
+        .rsplit(|c| c == '/' || c == '\\')
+        .next()
+        .unwrap_or("")
+        .to_lowercase();
+    if base.is_empty() {
+        return "ft-file".to_string();
+    }
+    if let Some((_, icon)) = SPECIAL_FILENAMES.iter().find(|(n, _)| *n == base) {
+        return icon.to_string();
+    }
+    for (prefix, icon) in PREFIX_ICONS {
+        if base.starts_with(prefix) {
+            return icon.to_string();
+        }
+    }
+    let Some(dot) = base.rfind('.') else {
+        return "ft-file".to_string();
+    };
+    if dot == 0 {
+        return "ft-file".to_string();
+    }
+    let ext = &base[dot + 1..];
+    EXTENSION_ICONS
+        .iter()
+        .find(|(e, _)| *e == ext)
+        .map(|(_, icon)| icon.to_string())
+        .unwrap_or_else(|| "ft-file".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[core::prelude::v1::test]
+    fn resolves_icons_by_special_name_prefix_and_extension() {
+        assert_eq!(fileTypeIcon("a/b/package.json"), "ft-npm");
+        assert_eq!(fileTypeIcon("C:\\repo\\README.md"), "ft-readme");
+        assert_eq!(fileTypeIcon("main.rs"), "ft-rust");
+        assert_eq!(fileTypeIcon(".gitignore"), "ft-git");
+        assert_eq!(fileTypeIcon("unknown"), "ft-file");
+        assert_eq!(fileTypeIcon("foo."), "ft-file");
+    }
+}

@@ -20,6 +20,7 @@
 
 import type { Event } from '@moonshot-ai/kimi-code-sdk';
 
+import { t } from '#/i18n';
 import {
   MAX_SUBAGENT_ACTIVITY_STEPS,
   SUBAGENT_ARG_STRING_MAX_CHARS,
@@ -279,7 +280,7 @@ export class SubagentActivityStore {
         if (record === undefined || call === undefined) return;
         let output = serializeToolResultOutput(event.output);
         if (output.length > SUBAGENT_TOOL_OUTPUT_MAX_CHARS) {
-          output = `${output.slice(0, SUBAGENT_TOOL_OUTPUT_MAX_CHARS)}\n… [output truncated to ${String(SUBAGENT_TOOL_OUTPUT_MAX_CHARS)} chars]`;
+          output = `${output.slice(0, SUBAGENT_TOOL_OUTPUT_MAX_CHARS)}\n${t('tui.messages.subagentOutputTruncated', { count: SUBAGENT_TOOL_OUTPUT_MAX_CHARS })}`;
         }
         call.result = {
           tool_call_id: call.id,
@@ -298,7 +299,11 @@ export class SubagentActivityStore {
         const record = this.recordFor(event.agentId);
         this.retryingSteps.add(`${event.agentId}:${event.turnId}`);
         const step = this.currentStep(record);
-        step.retrying = `retrying · attempt ${String(event.nextAttempt)}/${String(event.maxAttempts)} (${event.errorName})`;
+        step.retrying = t('tui.messages.subagentRetrying', {
+          attempt: event.nextAttempt,
+          max: event.maxAttempts,
+          error: event.errorName,
+        });
         this.bump(record);
         return;
       }

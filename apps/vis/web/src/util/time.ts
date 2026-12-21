@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import type { AgentRecord } from '../types';
 
 export function parseTimestamp(value: string | number | undefined): number | null {
@@ -19,18 +20,18 @@ export function recordTime(record: AgentRecord): number | undefined {
 export function formatRelativeTime(epochMs: number): string {
   if (!epochMs || !Number.isFinite(epochMs)) return '—';
   const diff = Date.now() - epochMs;
-  if (diff < 0) return 'just now';
+  if (diff < 0) return t('time.justNow');
   const s = Math.floor(diff / 1000);
-  if (s < 60) return `${s}s ago`;
+  if (s < 60) return t('time.secondsAgo', { count: s });
   const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m ago`;
+  if (m < 60) return t('time.minutesAgo', { count: m });
   const h = Math.floor(m / 60);
-  if (h < 24) return `${h}h ago`;
+  if (h < 24) return t('time.hoursAgo', { count: h });
   const d = Math.floor(h / 24);
-  if (d < 30) return `${d}d ago`;
+  if (d < 30) return t('time.daysAgo', { count: d });
   const mo = Math.floor(d / 30);
-  if (mo < 12) return `${mo}mo ago`;
-  return `${Math.floor(mo / 12)}y ago`;
+  if (mo < 12) return t('time.monthsAgo', { count: mo });
+  return t('time.yearsAgo', { count: Math.floor(mo / 12) });
 }
 
 /** Format an epoch-ms timestamp as ISO-ish local time (YYYY-MM-DD HH:MM:SS). */

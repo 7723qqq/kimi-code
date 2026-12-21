@@ -216,13 +216,29 @@ export class GuardianService extends Disposable implements IAgentGuardianService
 }
 
 export function parseAssessment(text: string): ParsedGuardianAssessment | undefined {
-  const start = text.indexOf('{');
-  if (start < 0) return undefined;
-  let depth = 0;
+  let start = -1;
   let end = -1;
-  for (let i = start; i < text.length; i += 1) {
-    if (text[i] === '{') depth += 1;
-    else if (text[i] === '}') {
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (start < 0) {
+      if (ch === '{') {
+        start = i;
+        depth = 1;
+      }
+      continue;
+    }
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === '{') depth += 1;
+    else if (ch === '}') {
       depth -= 1;
       if (depth === 0) {
         end = i + 1;
@@ -230,7 +246,7 @@ export function parseAssessment(text: string): ParsedGuardianAssessment | undefi
       }
     }
   }
-  if (end < 0) return undefined;
+  if (start < 0 || end < 0) return undefined;
   try {
     const raw = JSON.parse(text.slice(start, end)) as Record<string, unknown>;
     const outcome = typeof raw['outcome'] === 'string' ? raw['outcome'].toLowerCase() : '';

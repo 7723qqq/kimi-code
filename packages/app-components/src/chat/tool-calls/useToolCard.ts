@@ -13,7 +13,7 @@ export interface ToolCardProps {
 }
 
 export function useToolCard(props: ToolCardProps, t: Translator) {
-  const panelApi = inject(panelApiKey, undefined);
+  const panelApi = inject(panelApiKey);
   const status = computed<ToolStatus>(() => props.tool.status);
   const kind = computed(() => normalizeToolName(props.tool.name));
   const args = computed(() => parseArgRecord(props.tool.arg));

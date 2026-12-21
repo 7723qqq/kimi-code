@@ -445,7 +445,7 @@ test('resumes a legacy session with root oneOf MCP tools for prompts, select_too
 test('refuses the built-in mock API on an agent driven by the testkit model', async () => {
   const { agent } = await testkitAgent();
   const refused = /belongs to the built-in harness model, but this agent uses the testkit model/;
-  expect(() => agent.mockNextResponse({ type: 'text', text: 'ignored' })).toThrow(refused);
+  expect(() =>{  agent.mockNextResponse({ type: 'text', text: 'ignored' }); }).toThrow(refused);
   expect(() => agent.llmCalls).toThrow(refused);
   expect(() => agent.lastLlmInput()).toThrow(refused);
   expect(() => agent.llmInputs()).toThrow(refused);
@@ -454,7 +454,7 @@ test('refuses the built-in mock API on an agent driven by the testkit model', as
 test('fails an engine test that leaves a scripted reply unused', async () => {
   const { model } = await testkitAgent();
   model.script(say('never requested'));
-  expect(() => model.verify()).toThrow(/lane "main" has 1 unused step\(s\)/);
+  expect(() =>{  model.verify(); }).toThrow(/lane "main" has 1 unused step\(s\)/);
 });
 
 test('fails an engine test that leaves a reached hold unreleased', async () => {
@@ -462,7 +462,7 @@ test('fails an engine test that leaves a reached hold unreleased', async () => {
   model.script(held('forgotten', say('late')));
   await agent.rpc.prompt({ input: [{ type: 'text', text: 'go' }] });
   await model.hold('forgotten').reached();
-  expect(() => model.verify()).toThrow(/hold "forgotten" was reached by request #0 but never released, failed, or cut/);
+  expect(() =>{  model.verify(); }).toThrow(/hold "forgotten" was reached by request #0 but never released, failed, or cut/);
 });
 
 
@@ -568,11 +568,15 @@ test('allows undo after stopping a turn whose background task just finished', as
 test('allows manual compaction after stopping a turn whose background task just finished and delivers the notice on the next prompt', async () => {
   await withStoppedTurnAfterBackgroundCompletion(async ({ agent, model }) => {
     const requestsBeforeCompact = model.requests('main').length;
-    model.script(say('Summary with the background start.'));
+    model.expectCacheBreak('manual compaction rewrites the stopped turn history', {
+      at: 'history',
+    });
+    model.lane('compaction').script(say('Summary with the background start.'));
     const compacted = agent.once('compaction.completed');
     await agent.rpc.beginCompaction({});
     await compacted;
-    expect(model.requests('main')).toHaveLength(requestsBeforeCompact + 1);
+    expect(model.requests('main')).toHaveLength(requestsBeforeCompact);
+    expect(model.requests('compaction')).toHaveLength(1);
 
     model.script(say('Acknowledged the background result.'));
     await agent.rpc.prompt({ input: [{ type: 'text', text: 'What happened?' }] });

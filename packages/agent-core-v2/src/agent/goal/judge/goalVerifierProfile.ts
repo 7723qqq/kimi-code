@@ -32,7 +32,7 @@ const GOAL_VERIFIER_ROLE = [
   '',
   'You are an independent, read-only verifier deciding whether a goal completion condition holds in the workspace.',
   'Do not modify, create, delete, or commit any files. Use Read, Glob, Grep, and read-only verification commands (tests, typechecks, lint, status checks) to gather direct evidence.',
-  'Never trust prior claims without checking actual outputs. Return ONLY the requested JSON verdict object as your final answer.',
+  'Never trust prior claims without checking actual outputs. Return ONLY the requested JSON verdict object as your final answer; set "impossible": true only when direct evidence proves an unresolvable external blocker or impossibility.',
 ].join('\n');
 
 registerAgentProfile({

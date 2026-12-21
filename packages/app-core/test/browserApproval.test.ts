@@ -37,3 +37,89 @@ it('keeps oversized approval diffs bounded on the synchronous path', () => {
   expect(block.diff).toHaveLength(1002);
   expect(block.diff.at(-1)?.text).toContain('more lines');
 });
+
+it('preserves structured shell summary, approvalReason, language, and description', () => {
+  const block = buildApprovalBlock({
+    ...request,
+    toolName: 'Bash',
+    action: 'Running: git push --force origin main',
+    display: {
+      kind: 'command',
+      command: 'git push --force origin main',
+      cwd: '/repo',
+      language: 'bash',
+      description: 'update remote branch',
+      summary: {
+        action: 'git_push_force',
+        risk: 'high',
+        target: 'origin main',
+        commandCount: 1,
+        commandName: 'git',
+      },
+      approvalReason: {
+        kind: 'dangerous_command',
+        detail: 'git push --force',
+      },
+    },
+  });
+  expect(block).toEqual({
+    kind: 'shell',
+    command: 'git push --force origin main',
+    cwd: '/repo',
+    language: 'bash',
+    description: 'update remote branch',
+    danger: 'git push --force',
+    summary: {
+      action: 'git_push_force',
+      risk: 'high',
+      target: 'origin main',
+      commandCount: 1,
+      commandName: 'git',
+      privileged: undefined,
+    },
+    approvalReason: {
+      kind: 'dangerous_command',
+      detail: 'git push --force',
+    },
+  });
+});
+
+it('reports sudo rather than chmod 777 or rm -f when sudo wraps a non-high-risk command', () => {
+  const chmodBlock = buildApprovalBlock({
+    ...request,
+    toolName: 'Bash',
+    action: 'Running: sudo chmod 644 config.json',
+    display: {
+      kind: 'command',
+      command: 'sudo chmod 644 config.json',
+      summary: {
+        action: 'change_permissions',
+        risk: 'high',
+        target: 'config.json',
+        commandCount: 1,
+        commandName: 'chmod',
+        privileged: true,
+      },
+    },
+  });
+  expect(chmodBlock).toMatchObject({ kind: 'shell', danger: 'sudo' });
+
+  const rmBlock = buildApprovalBlock({
+    ...request,
+    toolName: 'Bash',
+    action: 'Running: sudo rm old.log',
+    display: {
+      kind: 'command',
+      command: 'sudo rm old.log',
+      summary: {
+        action: 'delete',
+        risk: 'high',
+        target: 'old.log',
+        commandCount: 1,
+        commandName: 'rm',
+        privileged: true,
+      },
+    },
+  });
+  expect(rmBlock).toMatchObject({ kind: 'shell', danger: 'sudo' });
+});

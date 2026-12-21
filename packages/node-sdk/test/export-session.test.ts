@@ -28,7 +28,7 @@ const tempDirs: string[] = [];
 const openHarnesses: KimiHarness[] = [];
 
 /**
- * Windows keeps file handles (antivirus, fs watchers, lazy minidb flush) alive
+ * Windows keeps file handles (antivirus, fs watchers, lazy SQLite flush) alive
  * briefly after close, so a bare `rm` can fail with ENOTEMPTY/EBUSY/EPERM.
  * Retry briefly before giving up.
  */

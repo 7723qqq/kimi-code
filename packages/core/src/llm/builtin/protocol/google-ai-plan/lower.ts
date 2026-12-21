@@ -8,11 +8,11 @@ import type {
   LlmSampling,
   ThinkingRequestOptions,
 } from '@moonshot-ai/core/llm/request';
-import { mediaUrlOf } from '#/llm/protocol/kit/media';
-import { SyntaxRequestFormatError, ThinkingConfigError } from '#/llm/protocol/errors';
-import type { NativeModule, PipelineSpec } from '#/llm/protocol/pipeline';
-import type { MediaSupport } from '#/llm/protocol/rules/media';
-import type { LlmModule } from '#/llm/protocol/protocol';
+import { mediaUrlOf } from '@moonshot-ai/core/llm/protocol/kit/media';
+import { SyntaxRequestFormatError, ThinkingConfigError } from '@moonshot-ai/core/llm/protocol/errors';
+import type { NativeModule, PipelineSpec } from '@moonshot-ai/core/llm/protocol/pipeline';
+import type { MediaSupport } from '@moonshot-ai/core/llm/protocol/rules/media';
+import type { LlmModule } from '@moonshot-ai/core/llm/protocol/protocol';
 
 import type {
   GoogleAIPlanContent,

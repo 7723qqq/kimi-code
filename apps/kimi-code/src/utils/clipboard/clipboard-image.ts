@@ -40,6 +40,7 @@ import {
   type RunCommandOptions,
 } from './clipboard-common';
 import { clipboard, type ClipboardModule } from './clipboard-native';
+import { decodeRepeatedMaskBitmap } from './windows-bitmap';
 
 export interface ClipboardImage {
   kind: 'image';
@@ -457,6 +458,22 @@ async function readClipboardImageViaNative(
     return { kind: 'empty' };
   }
   if (!hasImage) return { kind: 'empty' };
+
+  if (clip.getBitmap) {
+    const formats = safeAvailableFormats(clip);
+    if (formats.includes('CF_DIBV5') && !formats.includes('PNG')) {
+      const bytes = await clip
+        .getBitmap()
+        .then(decodeRepeatedMaskBitmap)
+        .catch(() => undefined);
+      if (bytes) {
+        return {
+          kind: 'image',
+          image: { kind: 'image', bytes, mimeType: 'image/png' },
+        };
+      }
+    }
+  }
 
   try {
     const data = await clip.getImageBinary();

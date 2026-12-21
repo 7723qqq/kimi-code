@@ -161,4 +161,11 @@ describe('activate', () => {
     expect(result.items[0]?.conflictGroup).toBeDefined();
     expect(result.items[1]?.conflictGroup).toBe(result.items[0]?.conflictGroup);
   });
+
+  it('does not assign a conflict group to non-conflicting atoms', () => {
+    const a1 = atom('a1', ['hello']);
+    const result = activate(query('hello'), [a1], [], [], params(), 10);
+    expect(result.items.length).toBe(1);
+    expect(result.items[0]?.conflictGroup).toBeUndefined();
+  });
 });

@@ -10,7 +10,7 @@ import {
   sessionLinksSupported,
   splitSessionEmoji,
 } from '@moonshot-ai/app-core/lib';
-import { Badge, Icon, IconButton, Menu, MenuItem, Spinner, StatusDot, Tooltip, useImeComposition } from '@moonshot-ai/app-ui';
+import { Badge, Icon, IconButton, isImeKeyEvent, Menu, MenuItem, Spinner, StatusDot, Tooltip } from '@moonshot-ai/app-ui';
 import SessionEmojiPicker from './SessionEmojiPicker.vue';
 import WorkspaceIcon from './WorkspaceIcon.vue';
 import SessionHoverCard from './worktree/SessionHoverCard.vue';
@@ -268,7 +268,7 @@ function onPickerDocClick(e: MouseEvent): void {
 
 function onPickerKeydown(e: KeyboardEvent): void {
   if (e.key !== 'Escape') return;
-  if (pickerRef.value?.isComposingKeyEvent(e)) return;
+  if (pickerRef.value?.isImeKeyEvent(e)) return;
   e.preventDefault();
   e.stopPropagation();
   closePicker();
@@ -314,7 +314,6 @@ const renameWrapRef = ref<HTMLElement | null>(null);
 const generatingTitle = ref(false);
 let beforeGenTitle = '';
 let lastGenFilledTitle: string | null = null;
-const { handleCompositionStart, handleCompositionEnd, isComposingKeyEvent } = useImeComposition();
 async function startRename(): Promise<void> {
   closeMenu();
   closePicker();
@@ -342,12 +341,12 @@ function commitRename(): void {
   finishRename();
 }
 function onRenameEnter(e: KeyboardEvent): void {
-  if (isComposingKeyEvent(e)) return;
+  if (isImeKeyEvent(e)) return;
   if (generatingTitle.value) return;
   finishRename();
 }
 function onRenameEscape(e: KeyboardEvent): void {
-  if (isComposingKeyEvent(e)) return;
+  if (isImeKeyEvent(e)) return;
   cancelRename();
 }
 function cancelRename(): void {
@@ -546,8 +545,6 @@ function openPullRequest(): void {
                 :readonly="generatingTitle"
                 @keydown.enter.stop="onRenameEnter"
                 @keydown.esc.stop="onRenameEscape"
-                @compositionstart="handleCompositionStart"
-                @compositionend="handleCompositionEnd"
                 @blur="commitRename"
               />
               <span v-if="generatingTitle" class="gen-dots" aria-hidden="true"><i /><i /><i /></span>

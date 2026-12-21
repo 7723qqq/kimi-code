@@ -1,14 +1,14 @@
 import { hasPassthrough, readToolLifecycleMeta, type Message, type ToolDescription, type ContentPart } from '@moonshot-ai/core/llm/message';
-import { BASELINE_IMAGE_MIMES, type ProviderImagePolicy } from '#/llm/protocol/kit/media';
-import { requestIdFromHeader } from '#/llm/protocol/kit/http';
-import type { LlmErrorDiagnosticsInput } from '#/llm/protocol/protocol';
+import { BASELINE_IMAGE_MIMES, type ProviderImagePolicy } from '@moonshot-ai/core/llm/protocol/kit/media';
+import { requestIdFromHeader } from '@moonshot-ai/core/llm/protocol/kit/http';
+import type { LlmErrorDiagnosticsInput } from '@moonshot-ai/core/llm/protocol/protocol';
 import type { LlmModelSpec, ThinkingRequestOptions } from '@moonshot-ai/core/llm/request';
 import { llmStatusErrorMessage, type LlmRemoteErrorMessage } from '@moonshot-ai/core/llm/response';
 import {
   anthropicProtocol,
   CONTEXT_MANAGEMENT_BETA,
   lowerMessage as lowerAnthropicMessage,
-} from '#/llm/builtin/protocol/anthropic/index';
+} from '@moonshot-ai/core/llm/builtin/protocol/anthropic/index';
 import {
   lowerMessage as lowerOpenAIMessage,
   openAIModelLegality,
@@ -17,12 +17,12 @@ import {
   type OpenAINativeMessage,
   type OpenAINativeToolCall,
   type OpenAILowerContext,
-} from '#/llm/builtin/protocol/openai/index';
-import { openAIMediaConversionPatterns } from '#/llm/builtin/protocol/openai/media-conversion';
+} from '@moonshot-ai/core/llm/builtin/protocol/openai/index';
+import { openAIMediaConversionPatterns } from '@moonshot-ai/core/llm/builtin/protocol/openai/media-conversion';
 import {
   openAIResponsesModelLegality,
   openAIResponsesProtocol,
-} from '#/llm/builtin/protocol/openai-responses/index';
+} from '@moonshot-ai/core/llm/builtin/protocol/openai-responses/index';
 
 import { classifyKimiQuotaError } from './errors';
 import { normalizeKimiToolSchema } from './schema';

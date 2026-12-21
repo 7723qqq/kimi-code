@@ -250,7 +250,7 @@ it('does not add extra hints when toggling Tower in Lab', async () => {
 
   expect(hints()).toEqual([description]);
   towerSwitch.click();
-  await vi.waitFor(() => expect(towerSwitch.getAttribute('aria-checked')).toBe('true'));
+  await vi.waitFor(() =>{  expect(towerSwitch.getAttribute('aria-checked')).toBe('true'); });
   await flush();
   expect(hints()).toEqual([description]);
 }, 60_000);

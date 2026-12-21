@@ -1,6 +1,6 @@
-import { getAnthropicModelCapability } from '#/llm/builtin/protocol/anthropic/capability';
-import { getOpenAILegacyModelCapability } from '#/llm/builtin/protocol/openai/capability';
-import { getOpenAIResponsesModelCapability } from '#/llm/builtin/protocol/openai-responses/capability';
+import { getAnthropicModelCapability } from '@moonshot-ai/core/llm/builtin/protocol/anthropic/capability';
+import { getOpenAILegacyModelCapability } from '@moonshot-ai/core/llm/builtin/protocol/openai/capability';
+import { getOpenAIResponsesModelCapability } from '@moonshot-ai/core/llm/builtin/protocol/openai-responses/capability';
 import type { ModelCapability } from '@moonshot-ai/core/llm/request';
 
 export type BedrockWireProtocol = 'anthropic' | 'openai' | 'openai_responses';

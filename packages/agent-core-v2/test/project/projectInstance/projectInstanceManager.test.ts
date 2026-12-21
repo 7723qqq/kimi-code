@@ -72,9 +72,9 @@ function manager(
       return { ...value };
     }),
     touch: mock(async (id: string) => byId.get(id)),
-    update: async () => undefined,
-    setPrimary: async () => undefined,
-    addVisibleClients: async () => undefined,
+    update: async () => {},
+    setPrimary: async () => {},
+    addVisibleClients: async () => {},
     readProjectConfigDirs: async () => [],
     delete: async () => {},
     resolveImplicit: mock(async (root: string) => {
@@ -88,7 +88,7 @@ function manager(
     reviveImplicit: async () => {
       throw new Error('unused');
     },
-    projectDirAt: async () => undefined,
+    projectDirAt: async () => {},
     acceptsWorkDir: async () => false,
   };
   const args: unknown[] = [

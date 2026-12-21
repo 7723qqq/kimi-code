@@ -137,7 +137,7 @@ describe('bunny coordinator round budget', () => {
     expect(budget.beforeCall({ turnId: 1, step: 12, toolName: 'SuperAgentRead' }).round).toBe(2);
     const r3 = budget.beforeCall({ turnId: 1, step: 13, toolName: 'SuperAgentRead' });
     expect(r3.round).toBe(3);
-    expect(r3.reminder).toContain('Coordination round 3/6');
+    expect(r3.reminder).toContain('You are polling repeatedly');
 
     expect(budget.beforeCall({ turnId: 1, step: 14, toolName: 'SuperAgentRead' }).round).toBe(4);
     expect(budget.beforeCall({ turnId: 1, step: 15, toolName: 'SuperAgentRead' }).round).toBe(5);
@@ -145,7 +145,7 @@ describe('bunny coordinator round budget', () => {
 
     const blocked = budget.beforeCall({ turnId: 1, step: 17, toolName: 'SuperAgentRead' });
     expect(blocked.decision).toBe('block');
-    expect(blocked.blockReason).toContain('Coordinator read/poll budget (6 rounds) exceeded');
+    expect(blocked.blockReason).toContain('Too many read/poll rounds in this turn');
   });
 });
 

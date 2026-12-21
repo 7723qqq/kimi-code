@@ -77,7 +77,7 @@ describe('SpecModeInjection reminder variants', () => {
         hostFs: createFakeHostFs({
           mkdir: mock().mockResolvedValue(undefined),
           readText: (path: string) => readText(path),
-          writeText: mock(async () => undefined),
+          writeText: mock(async () => {}),
         }),
       }),
     );
@@ -135,7 +135,7 @@ describe('SpecModeInjection cadence', () => {
         hostFs: createFakeHostFs({
           mkdir: mock().mockResolvedValue(undefined),
           readText: (path: string) => readText(path),
-          writeText: mock(async () => undefined),
+          writeText: mock(async () => {}),
         }),
       }),
     );

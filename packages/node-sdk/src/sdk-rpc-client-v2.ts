@@ -144,10 +144,13 @@ import { SessionMcpService } from '@moonshot-ai/agent-core-v2';
 import { ITowerRateLimitService } from '@moonshot-ai/agent-core-v2';
 import { readTowerStatusSummary } from '@moonshot-ai/agent-core-v2/features/tower/sandbox/ops/statusReader';
 import { loadMcpServers } from '@moonshot-ai/agent-core-v2/app/mcpConfig/configLoader';
+import { IProjectLocalConfigService, WorkspaceFsService } from '@moonshot-ai/agent-core-v2';
+import type { FsSuggestRequest, FsSuggestResponse, FsSuggestStreamEvent } from '@moonshot-ai/agent-core-v2/project/projectFs/fs';
 import { ILogService } from '@moonshot-ai/agent-core-v2';
 import { IAppendLogStore } from '@moonshot-ai/agent-core-v2/persistence/interface/appendLogStore';
 import { ISessionLockService } from '@moonshot-ai/agent-core-v2';
-import { bootstrap, DEFAULT_AGENT_PROFILE_NAME, drainLogCloses, drainQueryStoreDisposals, drainSessionIndexMirror, ensureKimiHome, ensureMainAgent, getOrRestoreAgent, reloadOnStale, agentContextOf, IAgentChangeNotifierService, IAgentContextMemoryService, IAgentConversationUndoService, IAgentCronService, IAgentFullCompactionService, IAgentGoalService, IAgentPluginService, IAgentLifecycleService, IAgentEnvironmentBindingService, IAgentEnvironmentService, IAgentLoopService, IAgentPermissionModeService, IAgentPermissionRulesService, IAgentPluginCommandService, IAgentProfileService, IAgentSkillService, IAgentSwarmService, IAgentHelloWorldService, IAgentTaskService, ISessionTokenCountingService, IAgentToolPolicyService, IAgentToolRegistryService, type HostUiCapability, type PluginNodeRunner, IAgentTowerService, IBootstrapService, visibilityClientKind, IConfigService, IEventService, IFeedbackService, IFlagService, IHostEnvironment, IHostFileSystem, IImageLimitsService, IMcpManagementService, IMcpOAuthService, IModelService, IOAuthService, IProviderService, ISessionBtwService, ISessionContext, ISessionWorkdir, ISessionExportService, ISessionIndex, ISessionIndexMirror, ISessionInitService, ISessionManager, ISessionMcpHandle, ISessionMetadata, ISessionSkillCatalog, IAgentTodoService, ISessionWorkspaceContext, ITelemetryService, IProjectAliases, IProjectService, IProjectSessions, IProjectFsService, IWorktreeService, fsSuggestRequestSchema, ISessionActivityView, IProjectInstanceManager, IEnvironmentService, IEnvironmentDeclarationService, closeSessionById, followSessionLifecycles, getLiveSessionById, isError2, programForSession, setSessionArchived as applySessionArchive, environmentEntryInfo, snapshotAgentEnvironmentBinding, sessionWorktreeProperties, resumeSessionById, sessionDirOf, workspacePersistenceScope, logSeed, MAIN_AGENT_ID, missingConfiguredModelAlias, prepareSystemPromptContext, PRINT_MAX_TURNS_DEFAULT, PRINT_WAIT_CEILING_S_DEFAULT, ProfileError, ProfileErrors, Error2, resolveAgentTaskConfig, resolveConfigPath, resolveKimiHome, resolveLoggingConfig, resolvePrintBackgroundMode, summarizeSkill, towerEnterFailureMessage, parseCronExpression, type IAgentScopeHandle, type IDisposable, type ISessionScopeHandle, type McpManagedServer, Scope, type ServicesAccessor, ProjectInstance, type SessionSummary as CoreSessionSummary, type SessionSummary as V2SessionSummary, type ScopeSeed, IAgentModeMutexService, IAgentSuperAgentModeService, IAgentSpecService, type ClientKind, ISessionPromptOptimizerService, SPEC_REQUIRED_FILES } from '@moonshot-ai/agent-core-v2';
+import type { IProjectFsService, Scope, ProjectInstance} from '@moonshot-ai/agent-core-v2';
+import { bootstrap, DEFAULT_AGENT_PROFILE_NAME, drainLogCloses, drainQueryStoreDisposals, drainSessionIndexMirror, ensureKimiHome, ensureMainAgent, getOrRestoreAgent, reloadOnStale, agentContextOf, AgentStatusUpdated, ContextClear, IEventDispatcher, IAgentChangeNotifierService, IAgentContextMemoryService, IAgentConversationUndoService, IAgentCronService, IAgentFullCompactionService, IAgentGoalService, IAgentPluginService, IAgentLifecycleService, IAgentEnvironmentBindingService, IAgentEnvironmentService, IAgentLoopService, IAgentPermissionModeService, IAgentPermissionRulesService, IAgentPluginCommandService, IAgentProfileService, IAgentSkillService, IAgentSwarmService, IAgentHelloWorldService, IAgentTaskService, ISessionTokenCountingService, IAgentToolPolicyService, IAgentToolRegistryService, type HostUiCapability, type PluginNodeRunner, IAgentTowerService, IBootstrapService, visibilityClientKind, IConfigService, IEventService, IFeedbackService, IFlagService, IHostEnvironment, IHostFileSystem, IImageLimitsService, IMcpManagementService, IMcpOAuthService, IModelService, IOAuthService, IProviderService, ISessionBtwService, ISessionContext, ISessionWorkdir, ISessionExportService, ISessionIndex, ISessionIndexMirror, ISessionInitService, ISessionManager, ISessionMcpHandle, ISessionMetadata, ISessionSkillCatalog, IAgentTodoService, ISessionWorkspaceContext, ITelemetryService, IProjectAliases, IProjectService, IProjectSessions, IWorktreeService, fsSuggestRequestSchema, ISessionActivityView, IProjectInstanceManager, IEnvironmentService, IEnvironmentDeclarationService, closeSessionById, followSessionLifecycles, getLiveSessionById, isError2, programForSession, setSessionArchived as applySessionArchive, environmentEntryInfo, snapshotAgentEnvironmentBinding, sessionWorktreeProperties, resumeSessionById, sessionDirOf, workspacePersistenceScope, logSeed, MAIN_AGENT_ID, missingConfiguredModelAlias, prepareSystemPromptContext, PRINT_MAX_TURNS_DEFAULT, PRINT_WAIT_CEILING_S_DEFAULT, ProfileError, ProfileErrors, Error2, resolveAgentTaskConfig, resolveConfigPath, resolveKimiHome, resolveLoggingConfig, resolvePrintBackgroundMode, summarizeSkill, towerEnterFailureMessage, parseCronExpression, type IAgentScopeHandle, type IDisposable, type ISessionScopeHandle, type McpManagedServer, type ServicesAccessor, type SessionSummary as CoreSessionSummary, type SessionSummary as V2SessionSummary, type ScopeSeed, IAgentModeMutexService, IAgentSuperAgentModeService, IAgentSpecService, type ClientKind, ISessionPromptOptimizerService, SPEC_REQUIRED_FILES } from '@moonshot-ai/agent-core-v2';
 import { assertKimiHostIdentity, createKimiDefaultHeaders } from '@moonshot-ai/kimi-code-oauth';
 import type { FeedbackSubmitInput } from '@moonshot-ai/agent-core-v2/features/feedback/feedback';
 import {
@@ -244,6 +247,7 @@ import type {
   ListSessionsOptions,
   McpManagedServerInfo,
   McpServerConfig,
+  ResumeGoalInput,
   McpServerInfo,
   McpServerLocator,
   McpStartupMetrics,
@@ -271,6 +275,8 @@ import type {
   SkillSummary,
   SuggestFilesInput,
   SuggestFilesResult,
+  SuggestFilesStreamEvent,
+  SuggestFilesStreamInput,
   GitPullRequest,
   GitQueryInput,
   GitStatusSummary,
@@ -484,15 +490,15 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     this.app = app;
     notifyIdentityChanged = (change) => {
       const oauth = app.accessor.get(IOAuthService);
-      const notify = () => oauth.notifyIdentityChanged({
+      const notify = () =>{  oauth.notifyIdentityChanged({
         provider: change.providerName,
         kind: change.kind,
-      });
+      }); };
       if (change.kind === 'logged_out') {
         notify();
         return;
       }
-      void app.accessor.get(IConfigService).reload().catch(() => undefined).then(notify);
+      void app.accessor.get(IConfigService).reload().catch(() => {}).then(notify);
     };
     this.remoteEnvironmentProvider = app.accessor
       .get(IEnvironmentService)
@@ -513,7 +519,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       this.configReady,
       app.accessor.get(IModelService).ready,
       app.accessor.get(IProviderService).ready,
-    ]).then(() => undefined);
+    ]).then(() => {});
     this.appSubscriptions.push(
       // v1's stream carries `session.meta.updated` (the prompt metadata
       // path) — the one v1-visible fact the v2 engine publishes on the
@@ -767,6 +773,27 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     workDir: string,
     input: SuggestFilesInput,
   ): Promise<SuggestFilesResult | undefined> {
+    let final: SuggestFilesResult | undefined;
+    for await (const event of this.suggestFilesStream(workDir, input)) {
+      if (event.phase === 'final') {
+        final = { items: event.items, truncated: event.truncated };
+      }
+    }
+    return final;
+  }
+
+  override async *suggestFilesStream(
+    workDir: string,
+    input: SuggestFilesStreamInput,
+  ): AsyncGenerator<SuggestFilesStreamEvent> {
+    if (
+      input.additionalDirs !== undefined &&
+      (!Array.isArray(input.additionalDirs) ||
+        input.additionalDirs.length > 32 ||
+        input.additionalDirs.some((entry) => typeof entry !== 'string'))
+    ) {
+      throw new KimiError(ErrorCodes.REQUEST_INVALID, 'suggestFiles additionalDirs: invalid input');
+    }
     const parsed = fsSuggestRequestSchema.safeParse({
       query: input.query,
       limit: input.limit ?? 50,
@@ -782,9 +809,15 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
         `suggestFiles ${where}${issue?.message ?? 'invalid input'}`,
       );
     }
-    const suggest = async (fs: { suggest(input: typeof parsed.data): Promise<{ items: readonly { path: string; name: string; kind: 'file' | 'directory' | 'symlink'; match_positions: readonly number[] }[]; truncated: boolean }> }) => {
-      const result = await fs.suggest(parsed.data);
-      return {
+    const request: FsSuggestRequest = parsed.data;
+    const signal = input.signal;
+    const streamFs = async function* (
+      fs: {
+        suggest(req: FsSuggestRequest, signal?: AbortSignal): Promise<FsSuggestResponse>;
+        suggestStream?(req: FsSuggestRequest, signal?: AbortSignal): AsyncIterable<FsSuggestStreamEvent>;
+      },
+    ): AsyncGenerator<SuggestFilesStreamEvent> {
+      const toResult = (result: FsSuggestResponse): SuggestFilesResult => ({
         items: result.items.map((item) => ({
           path: item.path,
           name: item.name,
@@ -792,12 +825,52 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
           matchPositions: item.match_positions,
         })),
         truncated: result.truncated,
-      };
+      });
+      if (fs.suggestStream === undefined) {
+        const result = await fs.suggest(request, signal);
+        if (!signal?.aborted) yield { phase: 'final', ...toResult(result) };
+        return;
+      }
+      for await (const event of fs.suggestStream(request, signal)) {
+        if (signal?.aborted) return;
+        yield { phase: event.phase, ...toResult(event.response) };
+      }
     };
+
     if (input.sessionId !== undefined) {
-      return suggest(this.requireLiveSession(input.sessionId).accessor.get(ISessionWorkdir).fs);
+      yield* streamFs(this.requireLiveSession(input.sessionId).accessor.get(ISessionWorkdir).fs);
+      return;
     }
-    return this.withWorkspaceInstance('suggestFiles', workDir, (handler) => suggest(handler.program.fs));
+
+    const root = normalizeRequiredWorkDir('suggestFilesStream', workDir);
+    await assertUsableWorkDir(this.engineAccessor.get(IHostFileSystem), root);
+    const lease = await this.engineAccessor.get(IProjectInstanceManager).acquire({ root });
+    try {
+      const { instance } = lease;
+      const extraDirs = input.additionalDirs ?? [];
+      if (extraDirs.length === 0) {
+        yield* streamFs(instance.program.fs);
+        return;
+      }
+      await instance.program.dirs.ready;
+      const resolvedExtraDirs = await this.engineAccessor
+        .get(IProjectLocalConfigService)
+        .resolveAdditionalDirs(root, extraDirs);
+      const scopedFs = new WorkspaceFsService(
+        { workspaceId: instance.id, cwd: root },
+        {
+          primary: root,
+          additionalDirs: [...new Set([...instance.program.dirs.additionalDirs, ...resolvedExtraDirs])],
+        },
+        this.engineAccessor.get(IHostFileSystem),
+        this.engineAccessor.get(IEnvironmentService),
+        this.engineAccessor.get(ITelemetryService),
+        instance.program.git,
+      );
+      yield* streamFs(scopedFs);
+    } finally {
+      lease.dispose();
+    }
   }
 
   /**
@@ -1018,14 +1091,16 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    */
   override async removeProvider(providerId: string): Promise<KimiConfig> {
     await this.configReady;
-    const [providers, models, defaultModel, defaultProvider] = await Promise.all([
+    const [providers, providerRegistries, models, defaultModel, defaultProvider] = await Promise.all([
       this.klient.global.config.inspect<Record<string, unknown>>('providers'),
+      this.klient.global.config.inspect<Record<string, unknown>>('providerRegistries'),
       this.klient.global.config.inspect<Record<string, Record<string, unknown>>>('models'),
       this.klient.global.config.inspect<string>('defaultModel'),
       this.klient.global.config.inspect<string>('defaultProvider'),
     ]);
     const plan = planProviderRemoval({
       providers: providers.userValue,
+      providerRegistries: providerRegistries.userValue,
       models: models.userValue,
       defaultModel: defaultModel.userValue,
       defaultProvider: defaultProvider.userValue,
@@ -1035,6 +1110,9 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       providers: plan.providers,
       models: plan.models,
     };
+    if (plan.providerRegistries !== undefined) {
+      sections['providerRegistries'] = plan.providerRegistries;
+    }
     if (plan.clearDefaultModel) {
       sections['defaultModel'] = undefined;
     }
@@ -1200,8 +1278,8 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     const previous = this.sessionAccessQueues.get(sessionId) ?? Promise.resolve();
     const run = previous.then(work, work);
     const tail = run.then(
-      () => undefined,
-      () => undefined,
+      () => {},
+      () => {},
     );
     this.sessionAccessQueues.set(sessionId, tail);
     void tail.then(() => {
@@ -1436,7 +1514,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
           } catch {
             // Best-effort, same as v1: a subagent whose restore fails is left
             // out of the map (v1 logs a warning and continues with the rest).
-            return undefined;
+            return;
           }
         }),
       );
@@ -1513,11 +1591,11 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
         mode: agent.accessor.get(IAgentPermissionModeService).mode,
         rules: [...agent.accessor.get(IAgentPermissionRulesService).rules],
       } as ResumedAgentState['permission'],
-      plan: plan as ResumedAgentState['plan'],
+      plan: plan,
       swarmMode: agent.accessor.get(IAgentSwarmService).isActive,
       helloWorldMode: agent.accessor.get(IAgentHelloWorldService).isActive,
       helloWorldStage: agent.accessor.get(IAgentHelloWorldService).run?.stage,
-      usage: usage as ResumedAgentState['usage'],
+      usage: usage,
       tools: tools as ResumedAgentState['tools'],
       toolStore: folded.toolStore,
       background: background as readonly BackgroundTaskInfo[],
@@ -2658,7 +2736,17 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    */
   override async clearContext(input: SessionIdRpcInput): Promise<void> {
     const agent = await this.agentScope(input.sessionId);
-    agent.accessor.get(IAgentContextMemoryService).clear();
+    const loop = agent.accessor.get(IAgentLoopService);
+    if (loop.history().length === 0) return;
+    const accepted = loop.replaceHistory([], 'clear', () => {
+      void agent.accessor
+        .get(IEventDispatcher)
+        .dispatch(new ContextClear({ agentId: agentContextOf(agent).agentId }));
+      void agent.accessor
+        .get(IEventDispatcher)
+        .dispatch(new AgentStatusUpdated({ agentId: agentContextOf(agent).agentId, contextTokens: 0 }));
+    });
+    if (!accepted) throw new KimiError(ErrorCodes.INTERNAL, 'Loop rejected cleared history');
   }
 
   /**
@@ -3076,9 +3164,13 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     return agent.accessor.get(IAgentGoalService).pauseGoal();
   }
 
-  override async resumeGoal(input: SessionIdRpcInput): Promise<GoalSnapshot> {
+  override async resumeGoal(input: SessionIdRpcInput & ResumeGoalInput): Promise<GoalSnapshot> {
     const agent = await this.agentScope(input.sessionId);
-    return agent.accessor.get(IAgentGoalService).resumeGoal();
+    return agent.accessor.get(IAgentGoalService).resumeGoal({
+      reason: input.reason,
+      continueIfPaused: input.continueIfPaused,
+      continueIfBlocked: input.continueIfBlocked,
+    });
   }
 
   override async cancelGoal(input: SessionIdRpcInput): Promise<GoalSnapshot> {
@@ -3669,7 +3761,7 @@ function normalizeRequiredWorkDir(operation: string, workDir: string): string {
  * a workspace record the engine's `createOrTouch` would accept.
  */
 async function assertUsableWorkDir(fs: IHostFileSystem, workDir: string): Promise<void> {
-  const stat = await fs.stat(workDir).catch(() => undefined);
+  const stat = await fs.stat(workDir).catch(() => {});
   if (stat === undefined) {
     throw new KimiError(ErrorCodes.FS_PATH_NOT_FOUND, `workDir ${workDir} does not exist`);
   }

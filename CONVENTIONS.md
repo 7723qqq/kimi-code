@@ -14,7 +14,7 @@
 - Read before you edit: Grep and Glob locate code; Read the affected file region, callers, and tests before editing, and change existing files with `Edit` for the affected lines instead of rewriting the whole file.
 - Carry the request to completion. A plan, a first working item, a checked todo, or one narrow passing test is progress, not completion: re-read the original request and verify every explicit requirement; never shrink scope or accept a smaller result on the user's behalf.
 - Keep changes focused. Do not slip in unrelated refactors along the way.
-- Run the narrowest check while iterating; run package or repository gates at a coherent batch boundary and before final delivery, not after every edit. Repeating an identical tool call or failure is not progress — diagnose and change approach.
+- Finish the batch's changes before verifying: then run the narrowest check that can falsify the completed work. Run package or repository gates once the batch is complete and before final delivery, not after every edit. Repeating an identical tool call or failure is not progress — diagnose and change approach.
 - When committing, do not add any co-author attribution, and do not reveal the identity of the agent in commit messages, PR descriptions, or any explanatory text.
 - Push every commit to `origin` immediately after `git commit`. Never let local and remote diverge — applies to feature, fix, and experimental branches alike, so local work is never lost and the remote does not fall behind.
 
@@ -68,7 +68,7 @@
   - `import/no-cycle: error`, `import/no-self-import: error`
   - `unicorn/prefer-node-protocol: error`
   - `kimi/no-crypto-random-uuid: error` (custom jsPlugin rule)
-  - Deliberately off: `eslint/no-console`, `typescript/no-explicit-any`, `typescript/no-non-null-assertion`, `typescript/no-misused-promises`, `typescript/consistent-type-imports`
+  - Deliberately off in `.oxlintrc.json` (but note: `eslint/no-console`, `typescript/no-explicit-any`, `typescript/no-non-null-assertion`, and `typescript/consistent-type-imports` are still enforced/frozen per file by `.oxlintrc.ratchet.json` via `scripts/checks/ratchet.mjs` — do not remove `eslint-disable`/`oxlint-disable` directives for those rules without checking `ratchet.mjs`): `eslint/no-console`, `typescript/no-explicit-any`, `typescript/no-non-null-assertion`, `typescript/no-misused-promises`, `typescript/consistent-type-imports`
 - Test files get relaxed rules (no-explicit-any off, no-console off, test-globals overrides)
 - For full config with all overrides, see `.oxlintrc.json`
 - **Added-line anti-shell gate**: staged files and PR diffs run `scripts/checks/anti-shell.mjs`; what it rejects is described in `DEVELOP.md` (Quality Tooling).
@@ -171,7 +171,7 @@ metrics, with the commands above as the evidence.
 
 ## Testing Rules
 
-- **`bun:test`** for every TypeScript/JavaScript suite except `apps/desktop`, whose Vitest exception (config, `bun --bun vitest run --configLoader native`, `deps.interopDefault` off) is described in `DEVELOP.md` → Testing Instructions. Bun 1.4.5 is the runtime and runner for everything else.
+- **`bun:test`** for every TypeScript/JavaScript suite except `apps/desktop`, whose Vitest exception (config, `bun --bun vitest run --configLoader native`, `deps.interopDefault` off) is described in `DEVELOP.md` → Testing Instructions. Bun 1.5.0 is the runtime and runner for everything else.
 - Each package's `bunfig.toml` owns `[test] preload` and `pathIgnorePatterns`; heavy/e2e sets are opt-in through `--path-ignore-patterns`, which overrides the file.
 - Package `test` scripts run pooled by default (`--parallel` implies `--isolate`), so each test file still starts from a fresh global and module registry and one file's `mock.module` cannot leak into the next.
 - **Never hand `.resolves`/`.rejects` a promise that has not settled.** Bun settles these matchers eagerly: creating `expect(promise).resolves…` blocks until the promise settles, so when the settlement needs the event loop — I/O, a timer, the test's own continuation — the test deadlocks and hangs with no output at all, the per-test timeout included. This is a Bun/vitest divergence, not a style choice: vitest returns a lazy chain, Bun settles eagerly (oven-sh/bun#45714; fixed in canary, absent from Bun 1.4.4). Await the promise and assert on the value — `await promise`, or `expect(await promise).toBeUndefined()` — and keep the matcher only for a promise already settled at the call. `scripts/scan-test-residue.mjs` fails the build on the captured form (`captured-promise-matcher`); the inline awaited form is not statically detectable, so it is a review decision.

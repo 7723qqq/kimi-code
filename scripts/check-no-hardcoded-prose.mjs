@@ -102,12 +102,12 @@ const CAMEL_TOKEN_RE = /[a-z][A-Z]|[A-Z]{2,}[a-z]/;
 function looksLikeProse(text) {
   const trimmed = text.trim();
   if (trimmed.length < 4) return false;
-  if (/^[\u2500-\u257f\s·▸◆▶✓○●…]+$/u.test(trimmed)) return false;
+  if (/^[\u2500-\u257F\s·▸◆▶✓○●…]+$/u.test(trimmed)) return false;
   if (/^[a-z0-9@#./_%$-]+$/i.test(trimmed)) return false;
   if (/^[\w./-]+\s*[:=]\s*[\w./-]+$/.test(trimmed)) return false;
   if (/^[A-Z][A-Z0-9_]*$/.test(trimmed)) return false;
   if (/^https?:\/\//.test(trimmed)) return false;
-  const hasCjk = /[\u4e00-\u9fff]/.test(trimmed);
+  const hasCjk = /[\u4E00-\u9FFF]/.test(trimmed);
   if (!hasCjk) {
     if (DIRECTIVE_RE.test(trimmed)) return false;
     if (USAGE_SYNTAX_RE.test(trimmed)) return false;
@@ -118,7 +118,7 @@ function looksLikeProse(text) {
   }
   const words = trimmed
     .split(/\s+/)
-    .filter((word) => /^[A-Za-z\u4e00-\u9fff][A-Za-z\u4e00-\u9fff'’-]*[.,!?…:;]?$/.test(word));
+    .filter((word) => /^[A-Za-z\u4E00-\u9FFF][A-Za-z\u4E00-\u9FFF'’-]*[.,!?…:;]?$/.test(word));
   if (words.length < 2) {
     return /^[A-Z][a-z]+[.!?]$/.test(trimmed) || hasCjk;
   }
@@ -141,14 +141,14 @@ const NON_COPY_LINE_RE =
  */
 function stripNonStrings(source) {
   return source
-    .replace(/\/\*[\s\S]*?\*\//g, (match) => match.replace(/[^\n]/g, ' '))
-    .replace(/\/\/[^\n]*/g, (match) => match.replace(/[^\n]/g, ' '))
-    .replace(/\bfrom\s*(['"])(?:\\.|(?!\1)[^\\\n])*\1/g, (match) => match.replace(/[^\n]/g, ' '))
-    .replace(/\bimport\s*\(\s*(['"])(?:\\.|(?!\1)[^\\\n])*\1\s*\)/g, (match) =>
-      match.replace(/[^\n]/g, ' '),
+    .replaceAll(/\/\*[\s\S]*?\*\//g, (match) => match.replaceAll(/[^\n]/g, ' '))
+    .replaceAll(/\/\/[^\n]*/g, (match) => match.replaceAll(/[^\n]/g, ' '))
+    .replaceAll(/\bfrom\s*(['"])(?:\\.|(?!\1)[^\\\n])*\1/g, (match) => match.replaceAll(/[^\n]/g, ' '))
+    .replaceAll(/\bimport\s*\(\s*(['"])(?:\\.|(?!\1)[^\\\n])*\1\s*\)/g, (match) =>
+      match.replaceAll(/[^\n]/g, ' '),
     )
-    .replace(/\brequire\s*\(\s*(['"])(?:\\.|(?!\1)[^\\\n])*\1\s*\)/g, (match) =>
-      match.replace(/[^\n]/g, ' '),
+    .replaceAll(/\brequire\s*\(\s*(['"])(?:\\.|(?!\1)[^\\\n])*\1\s*\)/g, (match) =>
+      match.replaceAll(/[^\n]/g, ' '),
     );
 }
 
@@ -173,7 +173,7 @@ function matchStringLiterals(source) {
       out.push({ index: match.index, text: match[2] });
       continue;
     }
-    out.push({ index: match.index, text: match[3].replace(/\$\{[^{}]*\}/g, ' ') });
+    out.push({ index: match.index, text: match[3].replaceAll(/\$\{[^{}]*\}/g, ' ') });
     // A template's interpolations are code, but a string literal inside one is
     // still copy the user can see (`${label('Relay disconnected…')}`). The
     // template match consumes the whole literal, so those inner strings were
@@ -187,7 +187,7 @@ function matchStringLiterals(source) {
       }
     }
   }
-  return out.sort((a, b) => a.index - b.index);
+  return out.toSorted((a, b) => a.index - b.index);
 }
 
 function tCallRanges(source) {
@@ -214,10 +214,10 @@ function inRanges(index, ranges) {
  */
 function blankStringContents(source) {
   return source
-    .replace(/(['"])((?:\\.|(?!\1)[^\\\n])*)\1/g, (match, quote, inner) =>
-      quote + inner.replace(/[^\n]/g, ' ') + quote,
+    .replaceAll(/(['"])((?:\\.|(?!\1)[^\\\n])*)\1/g, (match, quote, inner) =>
+      quote + inner.replaceAll(/[^\n]/g, ' ') + quote,
     )
-    .replace(/`(?:\\.|[^\\`])*`/g, (match) => match.replace(/[^\n]/g, ' '));
+    .replaceAll(/`(?:\\.|[^\\`])*`/g, (match) => match.replaceAll(/[^\n]/g, ' '));
 }
 
 const JSX_CODE_CHARS_RE = /[;()=[\]|&+*]/;
@@ -236,14 +236,14 @@ function findJsxTextFindings(source, lineOf, lineText) {
   let match;
   while ((match = pattern.exec(scrubbed)) !== null) {
     if (scrubbed[match.index - 1] === '=') continue;
-    const text = match[1].replace(/\s+/g, ' ').trim();
-    if (!/[A-Za-z\u4e00-\u9fff]/.test(text)) continue;
+    const text = match[1].replaceAll(/\s+/g, ' ').trim();
+    if (!/[A-Za-z\u4E00-\u9FFF]/.test(text)) continue;
     if (JSX_CODE_CHARS_RE.test(text)) continue;
     const words = text.split(/\s+/).filter(Boolean);
     const looksLikeCopy =
       words.length >= 2 ||
       /^[A-Z][A-Za-z]+$/.test(words[0] ?? '') ||
-      /^[\u4e00-\u9fff]+$/.test(words[0] ?? '');
+      /^[\u4E00-\u9FFF]+$/.test(words[0] ?? '');
     if (!looksLikeCopy) continue;
     const line = lineOf(match.index);
     if (NON_COPY_LINE_RE.test(lineText[line - 1] ?? '')) continue;
@@ -368,12 +368,12 @@ function readBaseline() {
  * file is not news.
  */
 function digestOf(findings) {
-  const texts = findings.map((finding) => finding.text).sort();
+  const texts = findings.map((finding) => finding.text).toSorted();
   return createHash('sha256').update(texts.join('\n')).digest('hex').slice(0, 12);
 }
 
 function renderBaseline(counts) {
-  const entries = [...counts.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1));
+  const entries = [...counts.entries()].toSorted((a, b) => (a[0] < b[0] ? -1 : 1));
   return [
     '# Shrink-only ledger for scripts/check-no-hardcoded-prose.mjs.',
     '# One "path  count  digest" line per file: the number of accepted',
@@ -387,10 +387,10 @@ function renderBaseline(counts) {
   ].join('\n');
 }
 
-const args = process.argv.slice(2);
+const args = new Set(process.argv.slice(2));
 const { counts, details } = collectCounts();
 
-if (args.includes('--list')) {
+if (args.has('--list')) {
   for (const [path, found] of [...details.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
     for (const finding of found) {
       console.log(`${path}:${finding.line}  ${JSON.stringify(finding.text)}`);
@@ -399,7 +399,7 @@ if (args.includes('--list')) {
   process.exit(0);
 }
 
-if (args.includes('--print-counts')) {
+if (args.has('--print-counts')) {
   writeFileSync(BASELINE_PATH, renderBaseline(counts));
   let total = 0;
   for (const entry of counts.values()) total += entry.count;
@@ -428,7 +428,7 @@ for (const [path, entry] of [...counts.entries()].sort((a, b) => a[0].localeComp
   }
 }
 
-if (args.includes('--json')) {
+if (args.has('--json')) {
   console.log(JSON.stringify({ totals: { files: counts.size, literals: total } }, null, 2));
 }
 
@@ -463,7 +463,7 @@ if (swapped.length > 0) {
   process.exit(1);
 }
 
-if (stale.length > 0 && !args.includes('--quiet-stale')) {
+if (stale.length > 0 && !args.has('--quiet-stale')) {
   console.log(`check-no-hardcoded-prose: ${stale.length} ledger entr(ies) can be lowered.`);
   for (const entry of stale) {
     console.log(`  ${entry.path}: ${entry.count} (ledger says ${entry.allowed})`);

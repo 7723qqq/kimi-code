@@ -136,6 +136,15 @@ export function listBrowserDialogs(browserId?: string): BrowserPageDialog[] {
   return [...entries.values()].filter(entry => entry.answering === undefined && (browserId === undefined || entry.dialog.browserId === browserId)).map(project);
 }
 
+export function hasPendingChildUploadDialog(parentDialogId: string): boolean {
+  for (const entry of entries.values()) {
+    if (entry.parent === parentDialogId && entry.dialog.kind === 'upload' && entry.answering === undefined) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function answeringBrowserDialog(browserId: string): { dialogId: string; kind: BrowserPageDialogKind; by: BrowserDialogAnswerer } | undefined {
   for (const entry of entries.values()) {
     if (entry.dialog.browserId === browserId && entry.answering !== undefined && entry.dialog.kind !== 'download') return { dialogId: entry.dialog.dialogId, kind: entry.dialog.kind, by: entry.answering };

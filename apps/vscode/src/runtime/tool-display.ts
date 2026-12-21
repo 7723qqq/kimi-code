@@ -1,6 +1,7 @@
 import type { ToolInputDisplay } from '@moonshot-ai/kimi-code-sdk';
 
 import type { DisplayBlock } from '../../shared/legacy-sdk';
+import { t } from '../i18n';
 
 function toDisplayPath(input: string): string {
   return input.replaceAll('\\', '/');
@@ -13,9 +14,9 @@ export function describeToolDisplay(display: ToolInputDisplay): string {
     case 'file_io':
       return `${display.operation} ${display.path}`;
     case 'diff':
-      return `Edit ${display.path}`;
+      return t('toolDisplay.editPath', { path: display.path });
     case 'search':
-      return `Search for ${display.query}`;
+      return t('toolDisplay.searchFor', { query: display.query });
     case 'url_fetch':
       return display.url;
     case 'agent_call':
@@ -23,7 +24,7 @@ export function describeToolDisplay(display: ToolInputDisplay): string {
     case 'skill_call':
       return display.args ? `${display.skill_name} ${display.args}` : display.skill_name;
     case 'todo_list':
-      return 'Update the task list';
+      return t('toolDisplay.updateTaskList');
     case 'task':
       return display.description;
     case 'task_stop':
@@ -31,7 +32,7 @@ export function describeToolDisplay(display: ToolInputDisplay): string {
     case 'plan_review':
       return display.plan;
     case 'spec_review':
-      return `Spec for review in ${display.dir}`;
+      return t('toolDisplay.specForReview', { dir: display.dir });
     case 'goal_start':
       return display.objective;
     case 'generic':
@@ -41,7 +42,7 @@ export function describeToolDisplay(display: ToolInputDisplay): string {
       // rather than silently fall back.
       const _exhaustive: never = display;
       void _exhaustive;
-      return 'Tool call';
+      return t('toolDisplay.toolCall');
     }
   }
 }

@@ -1,7 +1,7 @@
 import type { Message, SystemMessage, ToolCall, UserMessage } from '@moonshot-ai/core/llm/message';
 import type { PolicyRegistry } from '@moonshot-ai/core/llm/policy/registry';
-import type { ToolExecutionHandler } from '#/tool/types';
-import type { WaitOpts } from '#/utils/wait';
+import type { ToolExecutionHandler } from '@moonshot-ai/core/tool/types';
+import type { WaitOpts } from '@moonshot-ai/core/utils/wait';
 import { createActorLoop } from './loop-actor';
 import type { LoopInput } from './contract/command';
 import type { LoopAck, LoopEmitted } from './contract/emitted';
@@ -41,6 +41,7 @@ export interface CreateLoopOptions {
   readonly abortGraceMs?: number;
   readonly completionMessage?: ToolCompletionFactory;
   readonly shouldQueueTaskNotification?: (taskId: string) => boolean;
+  readonly hasRunningBackgroundTasks?: () => boolean;
   readonly onListenerError?: (error: unknown, event: LoopEmitted | undefined) => void;
 }
 

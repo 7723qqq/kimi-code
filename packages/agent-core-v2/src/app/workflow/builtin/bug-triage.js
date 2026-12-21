@@ -7,12 +7,10 @@ export const meta = {
   phases: ['Parse', 'Search', 'Analyze', 'Fix', 'Report'],
 };
 
-// ── Tunables ──────────────────────────────────────────────────────
 const MAX_LOG_LINES = 400;
 const MAX_CODE_LINES = 200;
 const MAX_SUSPECT_FILES = 8;
 
-// ── Structured output shapes ──────────────────────────────────────
 const PARSE_SHAPE = {
   type: 'object',
   properties: {
@@ -77,7 +75,6 @@ const REPORT_SHAPE = {
   required: ['severity', 'confidence', 'summary', 'reproduction_steps'],
 };
 
-// ── Main ──────────────────────────────────────────────────────────
 const input = typeof args === 'string' ? { error: args } : args || {};
 const errorInput = input.error || '';
 let logContent = '';

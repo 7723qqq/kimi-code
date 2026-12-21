@@ -8,4 +8,4 @@ Confirm any library or framework in the project's imports, manifest, or lockfile
 
 Read a file before editing it. Change existing files with `Edit` for the affected lines instead of rewriting the whole file, and keep the diff focused on the request.
 
-After editing, update stale comments or docstrings your change affects.
+After editing, update (or remove, in comment-free directories) stale comments or docstrings your change affects.

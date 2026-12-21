@@ -12,6 +12,8 @@ import {
   type MigrationScope,
 } from '@moonshot-ai/migration-legacy';
 
+import { t } from '../i18n';
+
 const FULL_MIGRATION_SCOPE = {
   config: true,
   mcp: true,
@@ -63,8 +65,8 @@ export interface LegacyMigrationPromptModel {
   readonly kind: 'legacy-migration';
   readonly message: string;
   readonly actions: readonly [
-    { readonly id: 'now'; readonly label: 'Migrate Now' },
-    { readonly id: 'later'; readonly label: 'Later' },
+    { readonly id: 'now'; readonly label: string },
+    { readonly id: 'later'; readonly label: string },
   ];
   readonly sources: readonly LegacyMigrationSourcePreview[];
   readonly notices: LegacyMigrationNotices;
@@ -178,11 +180,10 @@ export class LegacyMigrationManager {
           ? null
           : {
               kind: 'legacy-migration',
-              message:
-                'Legacy Kimi data was found. Migrate config, MCP servers, history, skills, and sessions into Kimi Code? Your old data will be kept.',
+              message: t('migration.prompt'),
               actions: [
-                { id: 'now', label: 'Migrate Now' },
-                { id: 'later', label: 'Later' },
+                { id: 'now', label: t('migration.migrateNow') },
+                { id: 'later', label: t('migration.later') },
               ],
               sources,
               notices: inspection.notices,
@@ -266,7 +267,7 @@ export class LegacyMigrationManager {
         warnings.push({
           code: 'source-not-directory',
           sourceHome: candidate.sourceHome,
-          message: `Legacy migration source is not a directory: ${candidate.sourceHome}`,
+          message: t('migration.sourceNotDirectory', { path: candidate.sourceHome }),
         });
         continue;
       }
@@ -274,7 +275,7 @@ export class LegacyMigrationManager {
         warnings.push({
           code: 'source-unreadable',
           sourceHome: candidate.sourceHome,
-          message: `Legacy migration source cannot be read: ${candidate.sourceHome}`,
+          message: t('migration.sourceUnreadable', { path: candidate.sourceHome }),
         });
         continue;
       }
@@ -289,7 +290,7 @@ export class LegacyMigrationManager {
         warnings.push({
           code: 'detection-failed',
           sourceHome: candidate.sourceHome,
-          message: `Unable to inspect legacy data at ${candidate.sourceHome}: ${formatError(error)}`,
+          message: t('migration.inspectFailed', { path: candidate.sourceHome, detail: formatError(error) }),
         });
         continue;
       }
@@ -376,15 +377,14 @@ export class LegacyMigrationManager {
       } else if (this.workspaceRoot === null) {
         warnings.push({
           code: 'invalid-share-dir',
-          message:
-            'The legacy KIMI_SHARE_DIR is relative, but no workspace is open; this migration source was ignored.',
+          message: t('migration.relativeShareDirNoWorkspace'),
         });
       } else {
         sourceHome = resolve(this.workspaceRoot, shareDir.value);
         warnings.push({
           code: 'relative-share-dir',
           sourceHome,
-          message: `The legacy relative KIMI_SHARE_DIR was resolved against the workspace: ${sourceHome}`,
+          message: t('migration.relativeShareDirResolved', { path: sourceHome }),
         });
       }
 
@@ -392,7 +392,7 @@ export class LegacyMigrationManager {
         warnings.push({
           code: 'source-equals-target',
           sourceHome,
-          message: 'The legacy KIMI_SHARE_DIR resolves to the Kimi Code home and was ignored.',
+          message: t('migration.shareDirEqualsTarget'),
         });
       } else if (
         sourceHome !== undefined &&
@@ -421,7 +421,7 @@ function readLegacyShareDir(environmentVariables: unknown):
   ) {
     return {
       kind: 'invalid',
-      message: 'The legacy kimi.environmentVariables setting is invalid and was ignored.',
+      message: t('migration.invalidEnvironmentSettings'),
     };
   }
 
@@ -430,7 +430,7 @@ function readLegacyShareDir(environmentVariables: unknown):
   if (typeof value !== 'string' || value.trim().length === 0) {
     return {
       kind: 'invalid',
-      message: 'The legacy KIMI_SHARE_DIR must be a non-empty string and was ignored.',
+      message: t('migration.shareDirMustBeNonEmpty'),
     };
   }
   return { kind: 'value', value };
@@ -485,7 +485,7 @@ function failuresFromReport(
       code: 'legacy-config-unreadable',
       sourceHome: source.preview.sourceHome,
       item: 'config.toml',
-      message: 'The legacy config could not be read or parsed; review it manually.',
+      message: t('migration.configUnreadable'),
     });
   }
   if (report.summary.mcp.sourceUnreadable) {
@@ -493,7 +493,7 @@ function failuresFromReport(
       code: 'legacy-mcp-unreadable',
       sourceHome: source.preview.sourceHome,
       item: 'mcp.json',
-      message: 'The legacy mcp.json could not be parsed; review it manually.',
+      message: t('migration.mcpUnreadable'),
     });
   }
   failures.push(
@@ -572,7 +572,7 @@ function aggregateManualActions(
     for (const failure of source.failures) {
       if (failure.code === 'run-failed') {
         actions.push(
-          `Fix access to ${source.source.sourceHome} or the Kimi Code home, then run “Kimi Code: Migrate Legacy Data” again.`,
+          t('migration.fixAccess', { path: source.source.sourceHome }),
         );
       } else {
         actions.push(`${failure.message} Source: ${failure.item ?? source.source.sourceHome}`);
@@ -582,17 +582,17 @@ function aggregateManualActions(
     const summary = source.report?.summary;
     if (summary === undefined) continue;
     if (summary.config.wroteSiblingDueToConflict) {
-      actions.push('Review and merge config.migrated-from-kimi-cli.toml.');
+      actions.push(t('migration.reviewConfigSibling'));
     }
     if (summary.config.wroteTuiSibling) {
-      actions.push('Review and merge tui.migrated-from-kimi-cli.toml.');
+      actions.push(t('migration.reviewTuiSibling'));
     }
     if (summary.mcp.wroteSiblingDueToConflict) {
-      actions.push('Review and merge mcp.migrated-from-kimi-cli.json.');
+      actions.push(t('migration.reviewMcpSibling'));
     }
     if (summary.sessions.sessionsConflicts.length > 0) {
       actions.push(
-        `${summary.sessions.sessionsConflicts.length} legacy session(s) conflicted with existing target sessions and were kept unchanged.`,
+        t('migration.sessionsConflict', { count: summary.sessions.sessionsConflicts.length }),
       );
     }
   }
@@ -643,15 +643,22 @@ function runMessage(
   status: LegacyMigrationRunResult['status'],
   totals: LegacyMigrationTotals,
 ): string {
-  if (status === 'nothing-to-migrate') return 'No legacy Kimi data needs migration.';
+  if (status === 'nothing-to-migrate') return t('migration.nothingToMigrate');
   if (status === 'failed') {
-    return 'Legacy migration failed. Fix the reported path or data error, then retry from the command palette.';
+    return t('migration.failed');
   }
-  const migrated = `${totals.configFiles} config, ${totals.mcpServers} MCP server(s), ${totals.userHistoryEntries} history item(s), ${totals.skills} skill(s), ${totals.planFiles} plan file(s), and ${totals.sessions} session(s)`;
+  const migrated = t('migration.summaryCounts', {
+    config: totals.configFiles,
+    mcp: totals.mcpServers,
+    history: totals.userHistoryEntries,
+    skills: totals.skills,
+    plans: totals.planFiles,
+    sessions: totals.sessions,
+  });
   if (status === 'partial') {
-    return `Legacy migration completed with ${totals.failures} failure(s): ${migrated}. Review the details and retry from the command palette.`;
+    return t('migration.partial', { failures: totals.failures, summary: migrated });
   }
-  return `Legacy migration complete: ${migrated}. Old data was kept.`;
+  return t('migration.complete', { summary: migrated });
 }
 
 function formatError(error: unknown): string {

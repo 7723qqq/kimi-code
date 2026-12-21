@@ -2,7 +2,7 @@ import { createReadStream, statSync } from 'node:fs';
 import { mkdir, open, readdir, stat, unlink } from 'node:fs/promises';
 import { dirname, join } from 'pathe';
 
-import { atomicWrite, atomicWriteStream, syncDir } from '#/utils/fs';
+import { atomicWrite, atomicWriteStream, syncDir } from '@moonshot-ai/core/utils/fs';
 
 import type {
   Storage,

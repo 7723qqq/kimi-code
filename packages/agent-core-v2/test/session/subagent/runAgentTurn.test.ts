@@ -1062,7 +1062,7 @@ class EngineTestAppendLogStore implements IAppendLogStore {
   }
 
   acquire(): IDisposable {
-    return { dispose: () => undefined };
+    return { dispose: () => {} };
   }
 
   drainRetirements(): Promise<void> {
@@ -1074,12 +1074,12 @@ class EngineTestAppendLogStore implements IAppendLogStore {
   }
 
   bindWriteGuard(): IDisposable {
-    return { dispose: () => undefined };
+    return { dispose: () => {} };
   }
 }
 
 class EngineTestEnvironmentResolver implements EnvironmentResolver {
-  readonly onDidChange = () => ({ dispose: () => undefined });
+  readonly onDidChange = () => ({ dispose: () => {} });
   declare readonly _serviceBrand: undefined;
   private readonly environment: LocalEnvironment;
 
@@ -1096,14 +1096,14 @@ class EngineTestEnvironmentResolver implements EnvironmentResolver {
   }
 
   acquire(_binding: EnvironmentBinding, _required?: readonly EnvironmentCapability[]): EnvironmentLease {
-    return { environment: this.environment, track: (resource) => resource, dispose: () => undefined };
+    return { environment: this.environment, track: (resource) => resource, dispose: () => {} };
   }
 
   acquireWhenReady(_binding: EnvironmentBinding, _required?: readonly EnvironmentCapability[]): Promise<EnvironmentLease> {
     return Promise.resolve({
       environment: this.environment,
       track: (resource) => resource,
-      dispose: () => undefined,
+      dispose: () => {},
     });
   }
 }
@@ -1140,7 +1140,7 @@ describe('runAgentTurn engine lifecycle', () => {
         reg.defineDescriptor(IEnvironmentService, new SyncDescriptor(EngineTestEnvironmentResolver));
         reg.definePartialInstance(IProjectInstanceManager, {
           onDidChange: Event.None as Event<WorkspaceInstanceChange>,
-          get: () => undefined,
+          get: () => {},
         });
         reg.defineInstance(ISessionNotify, {
           _serviceBrand: undefined,
@@ -1362,9 +1362,9 @@ describe('runAgentTurn engine lifecycle', () => {
         profileName: 'coder',
         prompt: 'start a long background probe',
         signal: controller.signal,
-        cancel: (reason) => controller.abort(reason),
+        cancel: (reason) =>{  controller.abort(reason); },
       });
-      void mirrored.catch(() => undefined);
+      void mirrored.catch(() => {});
       await waitingBackground;
       await waitForAssertion(() => {
         expect(child.accessor.get(IAgentTaskService).list(true)).toHaveLength(1);

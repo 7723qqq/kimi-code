@@ -49,6 +49,8 @@ export default {
   promptFailedMessage: '消息未能开始处理，可能是钩子或附件出错。检查后重新发送',
   providerRefreshFailedMessage: '{provider}：{reason}',
   providerRefreshFailedTitle: '模型列表刷新失败',
+  modelMigrationRetiredTitle: '默认模型已停用',
+  modelMigrationRetiredMessage: '{from} 已停止作为默认模型，建议改用 {to}。',
   sendFailedTitle: '发送失败',
   sendFailedNoDefaultModelMessage: '默认模型未配置，请到设置中重新选择模型',
   modelUnavailable: {

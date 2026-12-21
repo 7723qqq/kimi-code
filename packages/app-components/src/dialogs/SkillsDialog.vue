@@ -22,7 +22,7 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
-const revealInFolder = inject(RevealInFolderKey, undefined);
+const revealInFolder = inject(RevealInFolderKey);
 const query = ref('');
 
 watch(

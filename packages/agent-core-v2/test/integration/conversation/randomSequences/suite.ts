@@ -92,7 +92,8 @@ function describeNightly(providers: Providers, suite: string, firstSeed: number)
   const places = { resultsDir: process.env[RESULTS_ENV] || undefined, summaryFile: process.env[SUMMARY_ENV] || undefined };
   it(
     `explore sequences from seed ${String(firstSeed)} for ${String(minutes)} minutes`,
-    async ({ task }) => {
+    async (context?: unknown) => {
+      const task = (context as { task: { file: { filepath: string } } }).task;
       const exploration: Exploration = { firstSeed, minutes, testFile: relative(process.cwd(), task.file.filepath), notes: [] };
       let outcome: NightlyOutcome = { suite, firstSeed, sequences: 0, minutes, errors: [], notes: exploration.notes };
       try {

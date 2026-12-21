@@ -81,8 +81,8 @@ export class GuiStoreService implements IGuiStoreService {
   private withLock(fn: () => Promise<void>): Promise<void> {
     const run = this.queue.then(fn);
     this.queue = run.then(
-      () => undefined,
-      () => undefined,
+      () => {},
+      () => {},
     );
     return run;
   }

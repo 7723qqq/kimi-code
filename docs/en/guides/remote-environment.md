@@ -17,8 +17,8 @@ The security boundaries are fixed:
 
 POSIX and Windows targets are supported. Windows targets require Git for Windows (Git Bash) and support SSH and custom command launchers, not Docker launchers.
 
-::: info Remote environments vs. Remote Control
-[Remote Control](./remote-control.md) is the opposite direction: it lets another device (like your phone) watch and steer sessions that run on **this** machine. A remote environment does the reverse — this machine's CLI drives tool execution on **another** machine or container.
+::: info
+Remote environments vs. Remote Control: [Remote Control](./remote-control.md) is the opposite direction: it lets another device (like your phone) watch and steer sessions that run on **this** machine. A remote environment does the reverse — this machine's CLI drives tool execution on **another** machine or container.
 :::
 
 ## Quick start

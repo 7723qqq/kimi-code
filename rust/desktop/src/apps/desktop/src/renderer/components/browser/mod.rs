@@ -1,0 +1,12 @@
+#[path = "BrowserSettingsTab.rs"]
+pub mod browser_settings_tab;
+#[path = "PanelBrowserTab.rs"]
+pub mod panel_browser_tab;
+pub mod BrowserAddressBar;
+pub mod BrowserControlSurface;
+pub mod BrowserDeviceToolbar;
+pub mod BrowserDownloadButton;
+pub mod BrowserSiteInfo;
+pub mod BrowserSitesPanel;
+pub mod BrowserUserAgentSettings;
+pub mod BrowserViewportResize;

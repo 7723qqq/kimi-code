@@ -31,7 +31,7 @@ async function readRecordedKinds(
 ): Promise<ImportableClientKind[]> {
   const hint = await docs
     .get<SessionImportHintDocument>(bootstrap.scope('cache'), SESSION_IMPORT_HINT_KEY)
-    .catch(() => undefined);
+    .catch(() => {});
   if (hint?.version !== HINT_VERSION || !Array.isArray(hint.client_kinds)) return [];
   return [...new Set(hint.client_kinds.filter(isImportableClientKind))];
 }

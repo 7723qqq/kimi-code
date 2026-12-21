@@ -31,6 +31,10 @@ import {
   type DomainUpdate,
   planConfigWriteback,
 } from '@moonshot-ai/agent-core-v2/app/config/tomlWriteback';
+import {
+  secondaryModelFromToml,
+  secondaryModelToToml,
+} from '@moonshot-ai/agent-core-v2/session/subagent/secondaryModelSchema';
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -62,7 +66,7 @@ import {
   type AdvisorConfig,
   type CompletionGuardConfig,
   type ProviderConfig,
-  type SecondaryModelConfig,
+  type ProviderRegistryConfig,
   type ServicesConfig,
   type SubagentConfig,
   type ThinkingConfig,
@@ -358,6 +362,8 @@ export function transformTomlData(data: Record<string, unknown>): Record<string,
 
     if (targetKey === 'providers' && isRecord(value)) {
       result[targetKey] = transformRecord(value, transformCredentialEntryData);
+    } else if (targetKey === 'providerRegistries' && isRecord(value)) {
+      result[targetKey] = transformRecord(value, transformPlainObject);
     } else if (targetKey === 'models' && isRecord(value)) {
       result[targetKey] = transformRecord(value, transformModelData);
     } else if (targetKey === 'thinking' && isRecord(value)) {
@@ -379,7 +385,7 @@ export function transformTomlData(data: Record<string, unknown>): Record<string,
     } else if (targetKey === 'subagent' && isPlainObject(value)) {
       result[targetKey] = transformPlainObject(value);
     } else if (targetKey === 'secondaryModel' && isRecord(value)) {
-      result[targetKey] = transformPlainObject(value);
+      result[targetKey] = secondaryModelFromToml(value);
     } else if (targetKey === 'promptOptimizer' && isRecord(value)) {
       result[targetKey] = transformPlainObject(value);
     } else if (targetKey === 'advisor' && isRecord(value)) {
@@ -517,6 +523,7 @@ export function configToTomlData(config: KimiConfig): Record<string, unknown> {
   }
 
   setRecordSection(out, 'providers', config.providers, providerToToml);
+  setRecordSection(out, 'provider_registries', config.providerRegistries, providerRegistryToToml);
   setRecordSection(out, 'models', config.models, modelToToml);
   setSection(out, 'thinking', config.thinking, thinkingToToml);
   setSection(out, 'services', config.services, servicesToToml);
@@ -529,7 +536,13 @@ export function configToTomlData(config: KimiConfig): Record<string, unknown> {
   );
   setSection(out, 'background', config.background, backgroundToToml);
   setSection(out, 'subagent', config.subagent, subagentToToml);
-  setSection(out, 'secondary_model', config.secondaryModel, secondaryModelToToml);
+  setSection(
+    out,
+    'secondary_model',
+    config.secondaryModel,
+    (secondaryModel, rawSecondaryModel) =>
+      secondaryModelToToml(secondaryModel, rawSecondaryModel) as Record<string, unknown>,
+  );
   setSection(out, 'prompt_optimizer', config.promptOptimizer, promptOptimizerToToml);
   setSection(out, 'advisor', config.advisor, advisorToToml);
   setSection(out, 'completion_guard', config.completionGuard, completionGuardToToml);
@@ -617,7 +630,24 @@ const PROVIDER_CREDENTIAL_FIELDS = [
   'apiKeyEnv',
   'searchUrl',
   'feedbackUrl',
+  'registry',
 ] as const;
+
+function providerRegistryToToml(
+  registry: ProviderRegistryConfig,
+  rawRegistry: unknown,
+): Record<string, unknown> {
+  const out = cloneRecord(rawRegistry);
+  for (const key of PROVIDER_REGISTRY_OPTIONAL_FIELDS) {
+    if (registry[key] === undefined) delete out[camelToSnake(key)];
+  }
+  for (const [key, value] of Object.entries(registry)) {
+    setDefined(out, camelToSnake(key), value);
+  }
+  return out;
+}
+
+const PROVIDER_REGISTRY_OPTIONAL_FIELDS = ['apiKey', 'apiKeyEnv', 'exclude'] as const;
 
 function modelToToml(model: ModelAlias, rawModel: unknown): Record<string, unknown> {
   const out = cloneRecord(rawModel);
@@ -717,16 +747,7 @@ function subagentToToml(subagent: SubagentConfig, rawSubagent: unknown): Record<
   return out;
 }
 
-function secondaryModelToToml(
-  secondaryModel: SecondaryModelConfig,
-  rawSecondaryModel: unknown,
-): Record<string, unknown> {
-  const out = cloneRecord(rawSecondaryModel);
-  for (const [key, value] of Object.entries(secondaryModel)) {
-    setDefined(out, camelToSnake(key), value);
-  }
-  return out;
-}
+
 
 function promptOptimizerToToml(
   promptOptimizer: PromptOptimizerConfig,

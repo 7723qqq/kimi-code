@@ -68,12 +68,7 @@ export function recipeOf(corpus: ReleasedCorpus): CorpusRecipe {
 }
 
 export function contextOf(messages: readonly ViewMessage[]): ContextMessage[] {
-  return messages.filter((message) => message.role !== 'system').map(({ role, text, calls, callId }) => ({
-    role,
-    text,
-    ...(calls.length === 0 ? {} : { calls }),
-    ...(callId === undefined ? {} : { callId }),
-  }));
+  return messages.filter((message) => message.role !== 'system').map(({ role, text, calls, callId }) => (Object.assign({role,text}, calls.length===0?{}:{calls}, callId===undefined?{}:{callId})));
 }
 
 export function sha256(text: string): string {

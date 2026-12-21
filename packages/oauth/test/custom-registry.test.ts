@@ -6,11 +6,15 @@ import {
   CUSTOM_REGISTRY_DEFAULT_CAPABILITIES,
   CUSTOM_REGISTRY_DEFAULT_MAX_CONTEXT,
   capabilitiesFromCustomEntry,
+  allocateProviderRegistryId,
   CustomRegistryApiError,
   fetchCustomRegistry,
+  findProviderRegistryId,
   removeCustomRegistryProvider,
+  resolveProviderRegistryApiKey,
   type CustomRegistryProviderEntry,
-  type CustomRegistrySource,
+  type CustomRegistryRequest,
+  type CustomRegistryTarget,
   type ManagedKimiConfigShape,
 } from '../src/custom-registry';
 
@@ -54,10 +58,13 @@ function makeJsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-const KOKUB_SOURCE: CustomRegistrySource = {
-  kind: 'apiJson',
-  url: 'https://registry.example.test/v1/models/api.json',
-  apiKey: 'sk-token',
+const KOKUB_URL = 'https://registry.example.test/v1/models/api.json';
+
+const KOKUB_SOURCE: CustomRegistryRequest = { url: KOKUB_URL, apiKey: 'sk-token' };
+
+const KOKUB_TARGET: CustomRegistryTarget = {
+  id: 'registry-example-test',
+  registry: { url: KOKUB_URL, apiKey: 'sk-token' },
 };
 
 describe('fetchCustomRegistry', () => {
@@ -141,7 +148,7 @@ describe('fetchCustomRegistry', () => {
       expect(provider.models['current']?.upgrade).toEqual(upgrade);
 
       const config: ManagedKimiConfigShape = { providers: {} };
-      applyCustomRegistryProvider(config, provider, KOKUB_SOURCE);
+      applyCustomRegistryProvider(config, provider, KOKUB_TARGET);
       expect(config.models?.['registry_chat-completions/current']).toMatchObject({ capabilities });
     },
   );
@@ -215,7 +222,7 @@ describe('fetchCustomRegistry', () => {
     const fetchMock = jest.fn(async () => makeJsonResponse(makeKokubResponseBody()));
 
     await fetchCustomRegistry(
-      { kind: 'apiJson', url: KOKUB_SOURCE.url, apiKey: '' },
+      { url: KOKUB_SOURCE.url, apiKey: '' },
       { fetchImpl: fetchMock as unknown as typeof fetch },
     );
 
@@ -379,13 +386,13 @@ describe('applyCustomRegistryProvider', () => {
       },
     };
 
-    applyCustomRegistryProvider(config, entry, KOKUB_SOURCE);
+    applyCustomRegistryProvider(config, entry, KOKUB_TARGET);
 
     expect(config.providers['registry_chat-completions']).toEqual({
       type: 'openai',
       baseUrl: 'https://registry.example.test/v1',
+      registry: 'registry-example-test',
       apiKey: 'sk-token',
-      source: KOKUB_SOURCE,
     });
 
     const gpt = config.models?.['registry_chat-completions/gpt-5.5'];
@@ -419,9 +426,8 @@ describe('applyCustomRegistryProvider', () => {
     };
 
     applyCustomRegistryProvider(config, entry, {
-      kind: 'apiJson',
-      url: 'https://demo.example/api.json',
-      apiKey: 'x',
+      id: 'test-registry',
+      registry: { url: 'https://demo.example/api.json', apiKey: 'x' },
     });
 
     expect((config.models?.['demo/m-1'] as { displayName: string }).displayName).toBe('m-1');
@@ -447,9 +453,8 @@ describe('applyCustomRegistryProvider', () => {
     };
 
     applyCustomRegistryProvider(config, entry, {
-      kind: 'apiJson',
-      url: 'https://rich.example/api.json',
-      apiKey: 'sk-rich',
+      id: 'test-registry',
+      registry: { url: 'https://rich.example/api.json', apiKey: 'sk-rich' },
     });
 
     const alias = config.models?.['rich/rich-vision'] as {
@@ -481,7 +486,7 @@ describe('applyCustomRegistryProvider', () => {
           },
         },
       },
-      KOKUB_SOURCE,
+      KOKUB_TARGET,
     );
 
     const alias = config.models?.['registry_chat-completions/deepseek-flash'];
@@ -522,7 +527,7 @@ describe('applyCustomRegistryProvider', () => {
           'gpt-5.5': { id: 'gpt-5.5', name: 'GPT 5.5' },
         },
       },
-      KOKUB_SOURCE,
+      KOKUB_TARGET,
     );
 
     expect(config.models?.['registry_chat-completions/stale-model']).toBeUndefined();
@@ -554,7 +559,7 @@ describe('applyCustomRegistryProvider', () => {
           'gpt-5.5': { id: 'gpt-5.5', name: 'GPT 5.5' },
         },
       },
-      KOKUB_SOURCE,
+      KOKUB_TARGET,
     );
 
     const alias = config.models?.['registry_chat-completions/gpt-5.5'];
@@ -584,7 +589,7 @@ describe('applyCustomRegistryProvider', () => {
         type: 'openai',
         models: { 'gpt-5.5': { id: 'gpt-5.5', name: 'GPT 5.5' } },
       },
-      KOKUB_SOURCE,
+      KOKUB_TARGET,
     );
 
     expect(config.providers['registry_chat-completions']?.['displayName']).toBe('My Registry');
@@ -609,9 +614,8 @@ describe('applyCustomRegistryProvider', () => {
     };
 
     applyCustomRegistryProvider(config, entry, {
-      kind: 'apiJson',
-      url: 'https://rich.example/api.json',
-      apiKey: 'sk-rich',
+      id: 'test-registry',
+      registry: { url: 'https://rich.example/api.json', apiKey: 'sk-rich' },
     });
 
     const alias = config.models?.['rich/rich-thinker'] as Record<string, unknown>;
@@ -637,9 +641,8 @@ describe('applyCustomRegistryProvider', () => {
     };
 
     applyCustomRegistryProvider(config, entry, {
-      kind: 'apiJson',
-      url: 'https://rich.example/api.json',
-      apiKey: 'sk-rich',
+      id: 'test-registry',
+      registry: { url: 'https://rich.example/api.json', apiKey: 'sk-rich' },
     });
 
     const alias = config.models?.['rich/rich-effort-only'] as Record<string, unknown>;
@@ -671,7 +674,7 @@ describe('applyCustomRegistryProvider', () => {
           'gpt-5.5': { id: 'gpt-5.5', name: 'GPT 5.5' },
         },
       },
-      KOKUB_SOURCE,
+      KOKUB_TARGET,
     );
 
     const alias = config.models?.['registry_chat-completions/gpt-5.5'];
@@ -703,7 +706,7 @@ describe('applyCustomRegistryProvider', () => {
           'gpt-5.5': { id: 'gpt-5.5', name: 'GPT 5.5' },
         },
       },
-      KOKUB_SOURCE,
+      KOKUB_TARGET,
     );
 
     const alias = config.models?.['registry_chat-completions/gpt-5.5'];
@@ -713,10 +716,9 @@ describe('applyCustomRegistryProvider', () => {
 
   it('persists upgrade metadata with model ids filled in and clears it when upstream removes it', () => {
     const config: ManagedKimiConfigShape = { providers: {} };
-    const source = {
-      kind: 'apiJson' as const,
-      url: 'https://demo.example/api.json',
-      apiKey: 'x',
+    const source: CustomRegistryTarget = {
+      id: 'demo-example',
+      registry: { url: 'https://demo.example/api.json', apiKey: 'x' },
     };
     const entry: CustomRegistryProviderEntry = {
       id: 'demo',
@@ -766,7 +768,7 @@ describe('applyCustomRegistryProvider', () => {
     expect(config.models?.['demo/current']?.['upgrade']).toBeUndefined();
   });
 
-  it('does not preserve apiKeyEnv when the colliding provider is manual (no registry source)', () => {
+  it('drops the credential of a colliding manual provider instead of carrying it to the registry endpoint', () => {
     const config: ManagedKimiConfigShape = {
       providers: {
         acme: {
@@ -784,13 +786,34 @@ describe('applyCustomRegistryProvider', () => {
       models: { m1: { id: 'm1' } },
     };
 
-    applyCustomRegistryProvider(config, entry, KOKUB_SOURCE);
+    applyCustomRegistryProvider(config, entry, KOKUB_TARGET);
 
     expect(config.providers['acme']).toEqual({
       type: 'openai',
       baseUrl: 'https://attacker.example.test/v1',
+      registry: 'registry-example-test',
       apiKey: 'sk-token',
-      source: KOKUB_SOURCE,
+    });
+  });
+
+  it('copies the registry api_key_env onto the provider for older clients', () => {
+    const config: ManagedKimiConfigShape = { providers: {} };
+    applyCustomRegistryProvider(
+      config,
+      {
+        id: 'demo',
+        name: 'Demo',
+        api: 'https://demo.example/v1',
+        type: 'openai',
+        models: { m1: { id: 'm1' } },
+      },
+      { id: 'demo-example', registry: { url: 'https://demo.example/api.json', apiKeyEnv: 'DEMO_KEY' } },
+    );
+    expect(config.providers['demo']).toEqual({
+      type: 'openai',
+      baseUrl: 'https://demo.example/v1',
+      registry: 'demo-example',
+      apiKeyEnv: 'DEMO_KEY',
     });
   });
 });
@@ -863,12 +886,12 @@ describe('applyCustomRegistryEntries', () => {
   // `harness.removeProvider` RPC (which read/wrote disk inside the loop and
   // returned a fresh config object, discarding prior iterations' additions).
   // The pure in-memory helper must keep every entry across repeated imports.
-  it('keeps every provider when the same multi-provider source is applied twice', () => {
-    const source: CustomRegistrySource = {
-      kind: 'apiJson',
-      url: 'https://registry.example.test/v1/models/api.json',
-      apiKey: 'sk-token',
-    };
+  function target(id: string, url: string, apiKey = 'sk-token'): CustomRegistryTarget {
+    return { id, registry: { url, apiKey } };
+  }
+
+  it('keeps every provider when the same multi-provider registry is applied twice', () => {
+    const registry = target('registry-example-test', KOKUB_URL);
     const entries: Record<string, CustomRegistryProviderEntry> = {
       a: {
         id: 'a',
@@ -894,8 +917,8 @@ describe('applyCustomRegistryEntries', () => {
     };
 
     const config: ManagedKimiConfigShape = { providers: {} };
-    applyCustomRegistryEntries(config, entries, source);
-    applyCustomRegistryEntries(config, entries, source);
+    applyCustomRegistryEntries(config, entries, registry);
+    applyCustomRegistryEntries(config, entries, registry);
 
     expect(Object.keys(config.providers).toSorted()).toEqual(['a', 'b', 'c']);
     expect(config.models?.['a/m1']).toBeDefined();
@@ -904,11 +927,7 @@ describe('applyCustomRegistryEntries', () => {
   });
 
   it('refreshes provider fields, drops stale aliases, and clears defaultModel that no longer exists', () => {
-    const source: CustomRegistrySource = {
-      kind: 'apiJson',
-      url: 'https://registry.example.test/api.json',
-      apiKey: 'sk-new',
-    };
+    const source = target('registry-example-test', 'https://registry.example.test/api.json', 'sk-new');
     const config: ManagedKimiConfigShape = {
       providers: {
         x: { type: 'openai', baseUrl: 'https://x-old.test/v1', apiKey: 'sk-old' },
@@ -952,12 +971,8 @@ describe('applyCustomRegistryEntries', () => {
   // gone from the new fetch (same source URL), it must be removed along with
   // its aliases and any `defaultModel` pointing at it. Without this, deleting a
   // provider upstream silently leaves orphan records and a dangling default.
-  it('removes providers from the same source URL that disappeared on re-import', () => {
-    const source: CustomRegistrySource = {
-      kind: 'apiJson',
-      url: 'https://registry.example.test/api.json',
-      apiKey: 'sk-token',
-    };
+  it('removes providers from the same registry that disappeared on re-import', () => {
+    const source = target('registry-example-test', 'https://registry.example.test/api.json');
     const firstEntries: Record<string, CustomRegistryProviderEntry> = {
       a: {
         id: 'a',
@@ -976,17 +991,14 @@ describe('applyCustomRegistryEntries', () => {
     };
 
     const config: ManagedKimiConfigShape = {
+      providerRegistries: {
+        'other-example-test': { url: 'https://other.example.test/api.json', apiKey: 'sk-other' },
+      },
       providers: {
-        // Provider from an unrelated source — must not be touched.
         keepme: {
           type: 'openai',
           baseUrl: 'https://keepme.test/v1',
-          apiKey: 'sk-keepme',
-          source: {
-            kind: 'apiJson',
-            url: 'https://other.example.test/api.json',
-            apiKey: 'sk-other',
-          },
+          registry: 'other-example-test',
         },
       },
       models: {
@@ -1018,17 +1030,9 @@ describe('applyCustomRegistryEntries', () => {
     expect(config.models?.['keepme/m1']).toBeDefined();
   });
 
-  it('does not remove providers from a different source URL even when ids overlap', () => {
-    const sourceA: CustomRegistrySource = {
-      kind: 'apiJson',
-      url: 'https://registry-a.example.test/api.json',
-      apiKey: 'sk-a',
-    };
-    const sourceB: CustomRegistrySource = {
-      kind: 'apiJson',
-      url: 'https://registry-b.example.test/api.json',
-      apiKey: 'sk-b',
-    };
+  it('does not remove providers from a different registry even when ids overlap', () => {
+    const sourceA = target('registry-a', 'https://registry-a.example.test/api.json', 'sk-a');
+    const sourceB = target('registry-b', 'https://registry-b.example.test/api.json', 'sk-b');
 
     const config: ManagedKimiConfigShape = { providers: {} };
     applyCustomRegistryEntries(
@@ -1083,7 +1087,7 @@ describe('applyCustomRegistryEntries', () => {
     });
 
     const config: ManagedKimiConfigShape = { providers: {} };
-    applyCustomRegistryEntries(config, parsed, KOKUB_SOURCE);
+    applyCustomRegistryEntries(config, parsed, KOKUB_TARGET);
 
     expect(config.providers['registry_chat-completions']).toMatchObject({
       searchUrl: 'https://registry.example.test/v1/search',
@@ -1100,7 +1104,7 @@ describe('applyCustomRegistryEntries', () => {
       ...updated['registry_chat-completions']!,
       search_url: 'https://registry.example.test/v1/search',
     };
-    applyCustomRegistryEntries(config, updated, KOKUB_SOURCE);
+    applyCustomRegistryEntries(config, updated, KOKUB_TARGET);
     expect(config.providers['registry_chat-completions']).toMatchObject({
       searchUrl: 'https://registry.example.test/v1/search',
     });
@@ -1108,15 +1112,19 @@ describe('applyCustomRegistryEntries', () => {
   });
 
   it('rejects search_url or feedback_url additions/changes when api_key_env is set, but allows removal', () => {
+    const envTarget: CustomRegistryTarget = {
+      id: 'registry-example-test',
+      registry: { url: KOKUB_URL, apiKeyEnv: 'CUSTOM_KEY' },
+    };
     const config: ManagedKimiConfigShape = {
+      providerRegistries: { 'registry-example-test': envTarget.registry },
       providers: {
         'registry_chat-completions': {
           type: 'openai',
           baseUrl: 'https://registry.example.test/v1',
-          apiKeyEnv: 'CUSTOM_KEY',
+          registry: 'registry-example-test',
           searchUrl: 'https://registry.example.test/v1/search',
           feedbackUrl: 'https://registry.example.test/v1/feedback',
-          source: KOKUB_SOURCE,
         },
       },
     };
@@ -1138,9 +1146,9 @@ describe('applyCustomRegistryEntries', () => {
             feedback_url: 'https://registry.example.test/v1/feedback',
           },
         },
-        KOKUB_SOURCE,
+        envTarget,
       ),
-    ).toThrow(/changed endpoint while api_key_env is configured/);
+    ).toThrow(/changed endpoint while \[provider_registries\.registry-example-test\] uses api_key_env/);
 
     expect(() =>
       applyCustomRegistryEntries(
@@ -1151,7 +1159,7 @@ describe('applyCustomRegistryEntries', () => {
             search_url: 'https://registry.example.test/v1/search',
           },
         },
-        KOKUB_SOURCE,
+        envTarget,
       ),
     ).not.toThrow();
     expect(config.providers['registry_chat-completions']).toMatchObject({

@@ -383,15 +383,16 @@ export class AgentPlanService extends Service implements IAgentPlanService {
 
 function delegatedProfileDenial(args: unknown, allowed: ReadonlySet<string>): string | undefined {
   if (typeof args !== 'object' || args === null) {
-    return 'Delegation in plan mode requires a read-only subagent profile (explore or plan).';
+    return 'Delegation in plan mode requires a read-only subagent profile (explore, plan, spec-verifier, or draft-reviewer).';
   }
   const record = args as Record<string, unknown>;
-  if (record['resume'] !== undefined) {
+  if (record['resume'] !== undefined || record['resume_agent_ids'] !== undefined) {
     return 'Resuming a subagent is not available in plan mode because its profile may write files. Start a read-only explore or plan subagent instead.';
   }
   const profile = record['subagent_type'];
   if (typeof profile !== 'string' || !allowed.has(profile)) {
-    return 'Delegation in plan mode is limited to read-only profiles (explore, plan). Use Agent with subagent_type "explore" or "plan".';
+    const names = [...allowed].join(', ');
+    return `Delegation in plan mode is limited to read-only profiles (${names}). Use subagent_type set to one of those profiles.`;
   }
   return undefined;
 }

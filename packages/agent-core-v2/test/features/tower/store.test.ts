@@ -3955,7 +3955,7 @@ describe('concurrent state writes', () => {
 
     const staleDuringCreate = hold(new TowerStore(repo));
     await staleDuringCreate.entered;
-    await expect(drive(impatient, async () => undefined)).rejects.toThrow(/tower state lock/);
+    await expect(drive(impatient, async () => {})).rejects.toThrow(/tower state lock/);
     await rm(lockPath, { force: true });
 
     const staleAfterWrite = hold(new TowerStore(repo));
@@ -4959,7 +4959,7 @@ describe('addWorktree branch ownership', () => {
     await store.addWorktree(mission!.worktree, mission!.branch, state.base);
 
     const retry = await store.addWorktree(mission!.worktree, mission!.branch, state.base).then(
-      () => undefined,
+      () => {},
       (error: unknown) => error,
     );
 

@@ -44,10 +44,10 @@ export class McpJsonFile extends Disposable {
   }
 
   mutate<T>(work: () => Promise<T>): Promise<T> {
-    const tail = this.mutationTail.catch(() => undefined).then(work);
+    const tail = this.mutationTail.catch(() => {}).then(work);
     this.mutationTail = tail.then(
-      () => undefined,
-      () => undefined,
+      () => {},
+      () => {},
     );
     return tail.then(async (result) => {
       if (!this.writePending) return result;

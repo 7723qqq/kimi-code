@@ -194,7 +194,7 @@ describe('google-genai conversation replay', () => {
     await generate('gemini-4-example', history);
 
     expect(capturedContents()[0]).toEqual([
-      { role: 'user', parts: [{ text: 'weather?' }] },
+      { role: 'user', parts: [{ text: 'weather?', thoughtSignature: undefined }] },
       {
         role: 'model',
         parts: [
@@ -210,7 +210,6 @@ describe('google-genai conversation replay', () => {
       {
         role: 'user',
         parts: [
-          { text: 'thanks' },
           {
             functionResponse: {
               id: 'call_weather',
@@ -219,6 +218,7 @@ describe('google-genai conversation replay', () => {
               parts: [{ inlineData: { mimeType: 'image/png', data: 'AAAA' } }],
             },
           },
+          { text: 'thanks', thoughtSignature: undefined },
         ],
       },
     ]);

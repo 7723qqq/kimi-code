@@ -1,0 +1,108 @@
+//! Ported from apps/desktop/src/main/diagnostics/telemetry-events.ts (344 lines).
+//! `DesktopEventName` is the key set of `DesktopEventPayloads`; every name is
+//! protocol data and must match the TS string exactly.
+#![allow(non_snake_case, non_upper_case_globals, dead_code, unused_imports, unused_variables)]
+
+/// Every desktop telemetry event name in TS declaration order.
+pub const DESKTOP_EVENT_NAMES: [&str; 88] = [
+    "embedded_renderer_load_result",
+    "app_launched",
+    "startup_timing",
+    "startup_connect_result",
+    "startup_failure_screen_shown",
+    "startup_web_assets_wait",
+    "app_crashed",
+    "white_screen_suspected",
+    "previous_launch_abnormal",
+    "renderer_crashed",
+    "update_status_changed",
+    "action_invoked",
+    "update_prompt_shown",
+    "update_prompt_action",
+    "cli_session_import_notice_shown",
+    "cli_session_import_notice_action",
+    "cli_session_import_dialog_opened",
+    "cli_session_import_completed",
+    "forced_upgrade_prompt_shown",
+    "forced_upgrade_action",
+    "forced_upgrade_state_changed",
+    "occupied_prompt_shown",
+    "occupied_choice",
+    "session_stale_shown",
+    "menu_action",
+    "tray_action",
+    "quit_confirmation",
+    "update_session_continue",
+    "global_shortcut_invoked",
+    "global_shortcut_register_failed",
+    "window_lifecycle",
+    "native_ipc_used",
+    "system_metrics",
+    "onboarding_step",
+    "onboarding_completed",
+    "onboarding_abandoned",
+    "oauth_login_step",
+    "shortcut_binding_changed",
+    "settings_changed",
+    "native_feature_used",
+    "approval_decision",
+    "session_menu_action",
+    "session_reload_result",
+    "session_emoji_changed",
+    "session_created",
+    "worktree_remove_finished",
+    "worktree_entry_selected",
+    "worktree_entry_selector_opened",
+    "worktree_manage_viewed",
+    "worktree_artifact_opened",
+    "attachment_added",
+    "ui_element_toggled",
+    "notification_shown",
+    "notification_clicked",
+    "search_opened",
+    "search_executed",
+    "logout",
+    "identity_switch",
+    "plan_usage_card_viewed",
+    "upgrade_clicked",
+    "telemetry_consent_changed",
+    "renderer_error",
+    "connection_lost",
+    "connection_restored",
+    "workspace_added",
+    "workspace_created",
+    "workspace_dir_added",
+    "workspace_dir_removed",
+    "workspace_removed",
+    "file_tree_root_switched",
+    "remote_control_action",
+    "session_busy_longtasks",
+    "session_open_timing",
+    "prediction_shown",
+    "prediction_accepted",
+    "prediction_submitted",
+    "webbridge_guide_show",
+    "webbridge_guide_click",
+    "webbridge_connect_result",
+    "cu_permission_click",
+    "cu_permission_result",
+    "feedback_submit_result",
+    "feedback_attachment_upload",
+    "global_feedback_dialog",
+    "reply_feedback_action",
+    "reply_feedback_popover_closed",
+    "browser_control_changed",
+    "browser_mcp_reconnect",
+];
+
+/// telemetry-events.ts: DesktopEventName membership.
+pub fn is_desktop_event_name(name: &str) -> bool {
+    DESKTOP_EVENT_NAMES.contains(&name)
+}
+
+pub fn telemetry_events_self_checks() -> Result<(), String> {
+    if DESKTOP_EVENT_NAMES.len() != 88 { return Err(format!("event count: {}", DESKTOP_EVENT_NAMES.len())); }
+    if !is_desktop_event_name("app_launched") || !is_desktop_event_name("session_created") { return Err("known names".into()); }
+    if is_desktop_event_name("app_launch") { return Err("unknown name".into()); }
+    Ok(())
+}

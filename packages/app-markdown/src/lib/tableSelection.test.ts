@@ -47,6 +47,7 @@ beforeEach(() => {
   document.body.appendChild(root);
   table = wrapper.querySelector('table')!;
   ensureTableSelection(wrapper, LABELS);
+  console.error('TBLSEL', JSON.stringify({ cells: wrapper.querySelectorAll('[data-md-table-cell]').length, state: (wrapper as any).__x, buttons: wrapper.querySelectorAll('button').length }));
 });
 
 afterEach(() => {

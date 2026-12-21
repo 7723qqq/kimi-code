@@ -450,8 +450,8 @@ export async function executeMediaRead(
 
     const note = buildMediaNote({
       kind: fileType.kind,
-      mimeType: fileType.mimeType,
-      byteSize: stat.size,
+      mimeType: fileType.kind === 'image' ? mediaMimeType : fileType.mimeType,
+      byteSize: fileType.kind === 'image' ? mediaBytes.byteLength : data.byteLength,
       dimensions,
       delivery,
     });

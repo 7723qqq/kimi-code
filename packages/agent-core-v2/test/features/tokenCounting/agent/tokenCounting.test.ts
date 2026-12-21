@@ -1,166 +1,43 @@
+import { say } from '@moonshot-ai/testkit/model';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 
-import type { TurnOutcome } from '@moonshot-ai/core/loop/index';
-import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
-import { IEventBus } from '#/app/event/eventBus';
+import { IAgentLoopService, WIRE_PROTOCOL_VERSION } from '#/index';
 import {
-  anchorsEqual,
-  normalizeAnchorLength,
-  TokenCountingMeasured,
-  TokenCountingRebased,
-  TokenCountingTruncated,
-  TokenCountingTurnRecorded,
-  type TokenAnchor,
-  type TokenCountingState,
-} from '#/features/tokenCounting/agent/tokenCountingOps';
-import { IAgentContextMemoryService, IAgentProfileService } from '#/index';
-import { IAgentToolSelectAnnouncementsService } from '#/features/toolSelect/toolSelectAnnouncements';
-import { estimateTokensForMessages } from '#/llm-adapter/contract/tokens';
-import { TokenCountingAgentModelDefinition } from '#/features/tokenCounting/session/tokenCountingAgentModel';
+  estimateMessagesTokens,
+  estimateTextTokens,
+} from '@moonshot-ai/core/llm/context-usage';
+import { grandTotal, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { IWireService } from '#/wire/wire';
-import type { TokenUsage } from '#human/llm/usage';
 
+import { appendContext, compactContext } from '../../../agent/contextMemory/stubs';
 import {
-  createTestAgent,
   InMemoryWireRecordPersistence,
+  createTestAgent,
   openTestAgent,
+  useTestkitModel,
   type TestAgentContext,
 } from '../../../harness';
 
 function totalOf(usage: TokenUsage | undefined): number {
-  if (usage === undefined) return 0;
-  return (
-    usage.inputOther +
-    usage.output +
-    (usage.inputCacheRead ?? 0) +
-    (usage.inputCacheCreation ?? 0)
-  );
+  return usage === undefined ? 0 : grandTotal(usage);
 }
 
-function tokenCountingState(ctx: TestAgentContext) {
-  return ctx.readModel(TokenCountingAgentModelDefinition, (model) => model._state());
-}
-
-function publishCoreTurnEnded(ctx: TestAgentContext, turnId: number, outcome: TurnOutcome): void {
-  const bus = ctx.get(IEventBus);
-  const agent = ctx.agentContext;
-  bus.publish(
-    new CoreLoopEvent({
-      agentId: 'main',
-      event: {
-        type: 'turn.started',
-        turnId,
-        trigger: 'normal',
-        message: { role: 'user', content: [{ type: 'text', text: 'prompt' }] },
-      },
-    }),
-    agent,
-  );
-  bus.publish(
-    new CoreLoopEvent({
-      agentId: 'main',
-      event: { type: 'step.started', turnId, step: 1, stepId: `step-${String(turnId)}` },
-    }),
-    agent,
-  );
-  bus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId, outcome } }), agent);
-}
-
-type ReferenceEvent = {
-  readonly kind: 'measured' | 'truncated' | 'rebased' | 'turn';
-  readonly length: number;
-  readonly tokens: number;
-  readonly measured?: boolean;
-};
-
-function referenceFold(events: readonly ReferenceEvent[]): TokenCountingState {
-  let anchors: readonly TokenAnchor[] = [];
-  let tokens = 0;
-  for (const event of events) {
-    const length = normalizeAnchorLength(event.length);
-    const clamped = Math.max(0, event.tokens);
-    let next: readonly TokenAnchor[];
-    switch (event.kind) {
-      case 'measured':
-        next = [
-          ...anchors.filter((anchor) => anchor.length < length),
-          { length, tokens: clamped, measured: true },
-        ];
-        break;
-      case 'truncated':
-        next = anchors.filter((anchor) => anchor.length <= length);
-        break;
-      case 'rebased':
-        next = [{ length, tokens: clamped, measured: event.measured ?? false }];
-        break;
-      case 'turn':
-        next = anchors.some((anchor) => anchor.length === length)
-          ? anchors
-          : [
-              ...anchors.filter((anchor) => anchor.length < length),
-              { length, tokens: clamped, measured: false },
-            ];
-        break;
-    }
-    if (!(tokens === clamped && anchorsEqual(anchors, next))) {
-      anchors = next;
-      tokens = clamped;
-    }
-  }
-  return { anchors, tokens };
-}
-
-async function dispatchReference(ctx: TestAgentContext, event: ReferenceEvent): Promise<void> {
-  switch (event.kind) {
-    case 'measured':
-      await ctx.dispatcher.dispatch(
-        new TokenCountingMeasured({ agentId: 'main', length: event.length, tokens: event.tokens }),
-      );
-      return;
-    case 'truncated':
-      await ctx.dispatcher.dispatch(
-        new TokenCountingTruncated({ agentId: 'main', length: event.length, tokens: event.tokens }),
-      );
-      return;
-    case 'rebased':
-      await ctx.dispatcher.dispatch(
-        new TokenCountingRebased({
-          agentId: 'main',
-          length: event.length,
-          tokens: event.tokens,
-          measured: event.measured ?? false,
-        }),
-      );
-      return;
-    case 'turn':
-      await ctx.dispatcher.dispatch(
-        new TokenCountingTurnRecorded({
-          agentId: 'main',
-          turnId: 1,
-          length: event.length,
-          tokens: event.tokens,
-        }),
-      );
-      return;
-  }
-}
-
-describe('Agent token counting', () => {
+describe('Agent token counting (stateless projection)', () => {
+  const model = useTestkitModel();
   let ctx: TestAgentContext;
-  let context: IAgentContextMemoryService;
+  let context: IAgentLoopService;
   let tokenCounting: TestAgentContext['tokenCounting'];
-  let profile: IAgentProfileService;
+  let profile: IAgentLoopService;
   let usage: TestAgentContext['usage'];
 
   beforeEach(async () => {
-    ctx = createTestAgent({ initialConfig: { experimental: { tool_select: false } } });
+    ctx = createTestAgent({ model: model() });
     await ctx.open();
-    context = ctx.get(IAgentContextMemoryService);
+    context = ctx.get(IAgentLoopService);
     tokenCounting = ctx.tokenCounting;
-    profile = ctx.get(IAgentProfileService);
+    profile = ctx.get(IAgentLoopService);
     usage = ctx.usage;
     await ctx.restorePersisted();
-    ctx.get(IAgentToolSelectAnnouncementsService).dispose();
   });
 
   afterEach(async () => {
@@ -174,169 +51,158 @@ describe('Agent token counting', () => {
   it('adopts the exchange totals as the measured context size after a turn', async () => {
     profile.update({ activeToolNames: [] });
 
-    ctx.mockNextResponse({ type: 'text', text: 'Hi there!' });
+    model().script(say('Hi there!'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'hi' }] });
     await ctx.untilTurnEnd();
 
     const exchangeTotal = totalOf(usage.status().total);
     expect(exchangeTotal).toBeGreaterThan(0);
-    expect(context.get()).toHaveLength(2);
-
-    expect(tokenCountingState(ctx)).toEqual({
-      anchors: [{ length: context.get().length, tokens: exchangeTotal, measured: true }],
-      tokens: exchangeTotal,
-    });
+    expect(context.history()).toHaveLength(3);
 
     const size = tokenCounting.get();
     expect(size.measured).toBe(exchangeTotal);
     expect(size.estimated).toBe(0);
     expect(size.size).toBe(exchangeTotal);
+    expect(tokenCounting.latestMeasured()).toBe(exchangeTotal);
     expect((await ctx.rpc.getContext({})).tokenCount).toBe(exchangeTotal);
   });
 
   it('repoints the measured size at the last exchange across turns', async () => {
     profile.update({ activeToolNames: [] });
 
-    ctx.mockNextResponse({ type: 'text', text: 'first' });
+    model().script(say('first'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'hi' }] });
     await ctx.untilTurnEnd();
 
-    ctx.mockNextResponse({ type: 'text', text: 'second reply, a longer one' });
+    model().script(say('second reply, a longer one'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'again' }] });
     await ctx.untilTurnEnd();
 
     const lastExchangeTotal = totalOf(usage.status().currentTurn);
     expect(lastExchangeTotal).toBeGreaterThan(0);
-    expect(context.get()).toHaveLength(4);
-
-    expect(tokenCountingState(ctx).anchors).toHaveLength(2);
-    expect(tokenCountingState(ctx).anchors[1]).toEqual({
-      length: context.get().length,
-      tokens: lastExchangeTotal,
-      measured: true,
-    });
+    expect(context.history()).toHaveLength(5);
     expect(tokenCounting.get().measured).toBe(lastExchangeTotal);
     expect((await ctx.rpc.getContext({})).tokenCount).toBe(lastExchangeTotal);
   });
 
   it('estimates the not-yet-measured tail instead of dropping it', () => {
+    ctx.appendTurnExchange('u1', 'a1', 1_000);
     ctx.appendUserMessage([{ type: 'text', text: 'hello world, not measured yet' }]);
 
     const size = tokenCounting.get();
-    expect(size.measured).toBe(0);
-    expect(size.estimated).toBeGreaterThan(0);
-    expect(size.size).toBe(size.estimated);
+    expect(size.measured).toBe(1_000);
+    expect(size.estimated).toBe(estimateMessagesTokens(context.history().slice(2) as never));
+    expect(size.size).toBe(1_000 + size.estimated);
   });
 
-  it('ignores a stored anchor that overshoots the live context', async () => {
-    ctx.appendUserMessage([{ type: 'text', text: 'only one message' }]);
-
-    await ctx.dispatcher.dispatch(
-      new TokenCountingMeasured({ agentId: 'main', length: 5, tokens: 1234 }),
-    );
-    const size = tokenCounting.get();
-    expect(size.measured).toBe(0);
-    expect(size.size).toBe(estimateTokensForMessages(context.get()));
-  });
-
-  it('restores the REAL size of the surviving prefix when undo truncates the ledger', async () => {
+  it('restores the size of the surviving prefix when undo truncates history', async () => {
     ctx.appendTurnExchange('u1', 'a1', 1_000);
     ctx.appendTurnExchange('u2', 'a2', 2_000);
     expect(tokenCounting.get()).toEqual({ size: 2_000, measured: 2_000, estimated: 0 });
 
     await ctx.undoHistory(1);
 
-    expect(context.get().map((m) => m.role)).toEqual(['user', 'assistant']);
+    expect(context.history().map((m) => m.role)).toEqual(['user', 'assistant']);
     expect(tokenCounting.get()).toEqual({ size: 1_000, measured: 1_000, estimated: 0 });
     expect(tokenCounting.latestMeasured()).toBe(1_000);
   });
 
-  it('rebases the ledger on compaction and blends in the measured summary tokens', () => {
+  it('estimates compacted history until the next assistant usage arrives', () => {
     ctx.appendTurnExchange('u1', 'a1', 1_000);
 
-    context.applyCompaction({
+    compactContext(context, {
       summary: 'summary of u1',
       compactedCount: 2,
       tokensBefore: 1_000,
-      summaryOutputTokens: 500,
-    });
+    }, { dispatcher: ctx.dispatcher });
 
-    const history = context.get();
-    const kept = estimateTokensForMessages(
-      history.filter((m) => m.origin?.kind !== 'compaction_summary'),
-    );
-    const expected = 500 + kept;
-    expect(tokenCountingState(ctx).anchors).toEqual([
-      { length: history.length, tokens: expected, measured: false },
-    ]);
-    expect(tokenCounting.get()).toEqual({ size: expected, measured: expected, estimated: 0 });
+    expect(tokenCounting.latestMeasured()).toBe(0);
+    const size = tokenCounting.get();
+    expect(size.measured).toBe(0);
+    expect(size.estimated).toBeGreaterThan(0);
+    expect(size.size).toBe(size.estimated);
   });
 
-  it('resets the ledger when the context is cleared', () => {
+  it('resets to zero when the context is cleared', () => {
     ctx.appendAssistantTextWithUsage(1, 'answer', 1_000);
     expect(tokenCounting.get().measured).toBe(1_000);
 
-    context.clear();
+    ctx.clearContext();
 
     expect(tokenCounting.get()).toEqual({ size: 0, measured: 0, estimated: 0 });
-    expect(tokenCountingState(ctx).anchors).toEqual([{ length: 0, tokens: 0, measured: true }]);
+    expect(tokenCounting.statusSize()).toBe(0);
   });
 
-  it('keeps estimates and anchors live for internal reads under the measured strategy', async () => {
-    const measured = await openTestAgent({
-      initialConfig: { tokenCounting: { strategy: 'measured' } },
-    });
+  it('keeps estimates and measured reads live under the measured strategy', async () => {
+    const measured = createTestAgent({ initialConfig: { tokenCounting: { strategy: 'measured' } } });
     try {
+      await measured.restorePersisted();
       const counting = measured.tokenCounting;
       expect(counting.strategy).toBe('measured');
-      expect(counting.estimateText('abcd')).toBeGreaterThan(0);
+      expect(counting.estimateText('abcd')).toBe(estimateTextTokens('abcd'));
 
       measured.appendUserMessage([{ type: 'text', text: 'hello world, not measured yet' }]);
-      const tailEstimate = estimateTokensForMessages(
-        measured.get(IAgentContextMemoryService).get(),
-      );
-      expect(tailEstimate).toBeGreaterThan(0);
+      const tailEstimate = estimateMessagesTokens(measured.get(IAgentLoopService).history() as never);
       expect(counting.get()).toEqual({ size: tailEstimate, measured: 0, estimated: tailEstimate });
+      expect(counting.statusSize()).toBe(0);
 
       measured.appendTurnExchange('u1', 'a1', 1_000);
+      measured.appendUserMessage([{ type: 'text', text: 'pending' }]);
       expect(counting.get().measured).toBe(1_000);
+      expect(counting.statusSize()).toBe(1_000);
+
+      appendContext(measured.get(IAgentLoopService), {
+        role: 'assistant',
+        content: [{ type: 'text', text: 'fallback without remote usage' }],
+        toolCalls: [],
+        usage: { inputOther: 2_000, output: 50, inputCacheCreation: 0, source: 'estimated' },
+      });
+      expect(counting.get().measured).toBe(2_050);
+      expect(counting.latestMeasured()).toBe(1_000);
+      expect(counting.statusSize()).toBe(1_000);
     } finally {
-      void measured.dispose();
+      await measured.dispose();
     }
   });
 
-  it('keeps anchors in internal reads under the estimated strategy', async () => {
-    const estimated = await openTestAgent({
+  it('keeps measured reads available while statusSize uses full estimation under the estimated strategy', async () => {
+    const estimated = createTestAgent({
       initialConfig: { tokenCounting: { strategy: 'estimated' } },
     });
     try {
+      await estimated.restorePersisted();
       const counting = estimated.tokenCounting;
       expect(counting.strategy).toBe('estimated');
 
-      estimated.appendTurnExchange('u1', 'a1', 1_000);
-      expect(counting.get()).toEqual({ size: 1_000, measured: 1_000, estimated: 0 });
+      estimated.appendTurnExchange('u1', 'a1', 1_000_000);
+      const history = estimated.get(IAgentLoopService).history();
+      expect(counting.get()).toEqual({ size: 1_000_000, measured: 1_000_000, estimated: 0 });
+      expect(counting.latestMeasured()).toBe(1_000_000);
+      expect(counting.statusSize()).toBe(estimateMessagesTokens(history as never));
     } finally {
-      void estimated.dispose();
+      await estimated.dispose();
     }
   });
 
-  it('keeps the measured size across a close → resume round trip', async () => {
+  it('keeps the measured size across a close → resume round trip without writing token_counting records', async () => {
     const persistence = new InMemoryWireRecordPersistence();
-    const live = await openTestAgent({ persistence });
+    const live = await openTestAgent({ persistence, autoStart: false });
     try {
+      await live.restorePersisted();
       live.appendTurnExchange('u1', 'a1', 1_000);
       live.appendTurnExchange('u2', 'a2', 2_000);
       const liveCounting = live.tokenCounting;
       expect(liveCounting.statusSize()).toBe(2_000);
       await live.get(IWireService).flush();
 
-      expect(persistence.records.map((record) => record.type)).toContain('token_counting.measured');
+      expect(
+        persistence.records.some((record) => record.type.startsWith('token_counting.')),
+      ).toBe(false);
 
       const resumed = createTestAgent({ persistence, autoConfigure: false });
       try {
         await resumed.restorePersisted();
         const resumedCounting = resumed.tokenCounting;
-        expect(tokenCountingState(resumed)).toEqual(tokenCountingState(live));
         expect(resumedCounting.latestMeasured()).toBe(2_000);
         expect(resumedCounting.statusSize()).toBe(liveCounting.statusSize());
       } finally {
@@ -347,281 +213,25 @@ describe('Agent token counting', () => {
     }
   });
 
-  it('statusSize reports the strategy-selected reading', async () => {
-    const measured = await openTestAgent({
-      initialConfig: { tokenCounting: { strategy: 'measured' } },
-    });
-    try {
-      const counting = measured.tokenCounting;
-      expect(counting.statusSize()).toBe(0);
-
-      measured.appendTurnExchange('u1', 'a1', 1_000);
-      measured.appendUserMessage([{ type: 'text', text: 'not measured yet' }]);
-      expect(counting.statusSize()).toBe(1_000);
-    } finally {
-      void measured.dispose();
-    }
-
-    const estimated = await openTestAgent({
-      initialConfig: { tokenCounting: { strategy: 'estimated' } },
-    });
-    try {
-      const counting = estimated.tokenCounting;
-      estimated.appendTurnExchange('u1', 'a1', 1_000_000);
-      const estimate = estimateTokensForMessages(estimated.get(IAgentContextMemoryService).get());
-      expect(counting.latestMeasured()).toBe(1_000_000);
-      expect(counting.statusSize()).toBe(estimate);
-    } finally {
-      void estimated.dispose();
-    }
-
-    ctx.appendTurnExchange('u1', 'a1', 1_000);
-    expect(tokenCounting.statusSize()).toBe(
-      Math.max(tokenCounting.get().size, tokenCounting.latestMeasured()),
-    );
-  });
-
-  it('journals the reported size as a durable record at every turn end', async () => {
+  it('ignores legacy token_counting wire records during cold restore', async () => {
     const persistence = new InMemoryWireRecordPersistence();
-    const live = await openTestAgent({ persistence });
+    persistence.records.push(
+      { type: 'metadata', protocol_version: WIRE_PROTOCOL_VERSION, created_at: 1 },
+      {
+        type: 'context.append_message',
+        message: { role: 'user', content: [{ type: 'text', text: 'legacy prompt' }] },
+      },
+      { type: 'token_counting.measured', agentId: 'main', length: 99, tokens: 999_999, time: 2 },
+      { type: 'token_counting.turn_recorded', agentId: 'main', length: 99, tokens: 999_999, turnId: 1, time: 3 },
+    );
+    const resumed = createTestAgent({ persistence, autoConfigure: false });
     try {
-      live.get(IAgentProfileService).update({ activeToolNames: [] });
-
-      live.mockNextResponse({ type: 'text', text: 'Hi there!' });
-      await live.rpc.prompt({ input: [{ type: 'text', text: 'hi' }] });
-      await live.untilTurnEnd();
-
-      const counting = live.tokenCounting;
-      const reported = counting.statusSize();
-      expect(reported).toBeGreaterThan(0);
-      await live.get(IWireService).flush();
-
-      const records = persistence.records.filter(
-        (record) => record.type === 'token_counting.turn_recorded',
-      );
-      expect(records).toHaveLength(1);
-      expect(records[0]).toMatchObject({
-        agentId: 'main',
-        length: live.get(IAgentContextMemoryService).get().length,
-        tokens: reported,
-      });
-      expect(tokenCountingState(live).anchors).toEqual([
-        { length: live.get(IAgentContextMemoryService).get().length, tokens: reported, measured: true },
-      ]);
+      await resumed.restorePersisted();
+      expect(resumed.tokenCounting.latestMeasured()).toBe(0);
+      expect(resumed.tokenCounting.get().measured).toBe(0);
+      expect(resumed.tokenCounting.get().estimated).toBeGreaterThan(0);
     } finally {
-      await live.dispose();
-    }
-  });
-
-  it('pins the reported size at turn end when no measured anchor covers it', async () => {
-    ctx.appendUserMessage([{ type: 'text', text: 'unmeasured tail' }]);
-    const expected = tokenCounting.statusSize();
-    expect(expected).toBeGreaterThan(0);
-    expect(tokenCountingState(ctx).anchors).toEqual([]);
-
-    publishCoreTurnEnded(ctx, 1, { type: 'done' });
-    await ctx.dispatcher.flush();
-
-    expect(tokenCountingState(ctx).anchors).toEqual([
-      { length: 1, tokens: expected, measured: false },
-    ]);
-    expect(tokenCounting.statusSize()).toBe(expected);
-  });
-
-  it('does not pin turn readings for gate-blocked or unannounced cancelled turns', async () => {
-    const bus = ctx.get(IEventBus);
-    const agent = ctx.agentContext;
-    ctx.appendUserMessage([{ type: 'text', text: 'unmeasured tail' }]);
-
-    bus.publish(
-      new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.started', turnId: 1, trigger: 'normal' } }),
-      agent,
-    );
-    bus.publish(
-      new CoreLoopEvent({
-        agentId: 'main',
-        event: {
-          type: 'turn.ended',
-          turnId: 1,
-          outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'prompt', reason: 'blocked' } },
-        },
-      }),
-      agent,
-    );
-    bus.publish(
-      new CoreLoopEvent({ agentId: 'main', event: { type: 'prompt.canceled', promptId: 'p2', canceled: true, startingTurnId: 2 } }),
-      agent,
-    );
-    bus.publish(
-      new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId: 2, outcome: { type: 'aborted' } } }),
-      agent,
-    );
-    await ctx.dispatcher.flush();
-
-    expect(tokenCountingState(ctx).anchors).toEqual([]);
-  });
-
-  it('drops the pinned turn reading on compaction', async () => {
-    ctx.appendUserMessage([{ type: 'text', text: 'unmeasured tail' }]);
-    publishCoreTurnEnded(ctx, 1, { type: 'done' });
-    await ctx.dispatcher.flush();
-    expect(tokenCountingState(ctx).anchors).toHaveLength(1);
-
-    context.applyCompaction({
-      summary: 'summary of the tail',
-      compactedCount: 1,
-      tokensBefore: 100,
-      summaryOutputTokens: 50,
-    });
-
-    const history = context.get();
-    const anchors = tokenCountingState(ctx).anchors;
-    expect(anchors).toHaveLength(1);
-    expect(anchors[0]).toEqual({
-      length: history.length,
-      tokens: tokenCounting.get().size,
-      measured: false,
-    });
-    expect(tokenCounting.statusSize()).toBe(tokenCounting.get().size);
-  });
-
-  it('dedups and replaces anchors by length across the four event kinds', async () => {
-    await dispatchReference(ctx, { kind: 'measured', length: 2, tokens: 100 });
-    await dispatchReference(ctx, { kind: 'measured', length: 4, tokens: 200 });
-    expect(tokenCountingState(ctx)).toEqual({
-      anchors: [
-        { length: 2, tokens: 100, measured: true },
-        { length: 4, tokens: 200, measured: true },
-      ],
-      tokens: 200,
-    });
-
-    await dispatchReference(ctx, { kind: 'turn', length: 6, tokens: 250 });
-    expect(tokenCountingState(ctx)).toEqual({
-      anchors: [
-        { length: 2, tokens: 100, measured: true },
-        { length: 4, tokens: 200, measured: true },
-        { length: 6, tokens: 250, measured: false },
-      ],
-      tokens: 250,
-    });
-
-    const pinned = tokenCountingState(ctx);
-    await dispatchReference(ctx, { kind: 'turn', length: 6, tokens: 250 });
-    expect(tokenCountingState(ctx)).toBe(pinned);
-
-    await dispatchReference(ctx, { kind: 'turn', length: 6, tokens: 260 });
-    expect(tokenCountingState(ctx)).toEqual({
-      anchors: [
-        { length: 2, tokens: 100, measured: true },
-        { length: 4, tokens: 200, measured: true },
-        { length: 6, tokens: 250, measured: false },
-      ],
-      tokens: 260,
-    });
-
-    await dispatchReference(ctx, { kind: 'measured', length: 4, tokens: 300 });
-    expect(tokenCountingState(ctx)).toEqual({
-      anchors: [
-        { length: 2, tokens: 100, measured: true },
-        { length: 4, tokens: 300, measured: true },
-      ],
-      tokens: 300,
-    });
-
-    await dispatchReference(ctx, { kind: 'truncated', length: 3, tokens: 150 });
-    expect(tokenCountingState(ctx)).toEqual({
-      anchors: [{ length: 2, tokens: 100, measured: true }],
-      tokens: 150,
-    });
-
-    const afterTruncate = tokenCountingState(ctx);
-    await dispatchReference(ctx, { kind: 'truncated', length: 3, tokens: 150 });
-    expect(tokenCountingState(ctx)).toBe(afterTruncate);
-
-    await dispatchReference(ctx, { kind: 'rebased', length: 1, tokens: 50, measured: false });
-    expect(tokenCountingState(ctx)).toEqual({
-      anchors: [{ length: 1, tokens: 50, measured: false }],
-      tokens: 50,
-    });
-
-    await dispatchReference(ctx, { kind: 'measured', length: 3.9, tokens: -10 });
-    expect(tokenCountingState(ctx)).toEqual({
-      anchors: [
-        { length: 1, tokens: 50, measured: false },
-        { length: 3, tokens: 0, measured: true },
-      ],
-      tokens: 0,
-    });
-
-    await dispatchReference(ctx, { kind: 'measured', length: -5, tokens: 10 });
-    expect(tokenCountingState(ctx)).toEqual({
-      anchors: [{ length: 0, tokens: 10, measured: true }],
-      tokens: 10,
-    });
-  });
-
-  it('grows the anchor ledger across many events matching a reference fold', async () => {
-    const events: ReferenceEvent[] = [];
-    for (let i = 1; i <= 240; i += 1) {
-      events.push({ kind: 'measured', length: i, tokens: i * 10 });
-      if (i % 5 === 0) events.push({ kind: 'turn', length: i, tokens: i * 10 });
-      if (i % 10 === 0) events.push({ kind: 'turn', length: i, tokens: i * 10 + 1 });
-      if (i % 50 === 0) {
-        events.push({ kind: 'truncated', length: Math.floor(i / 2), tokens: i });
-      }
-    }
-
-    for (const event of events) {
-      await dispatchReference(ctx, event);
-    }
-
-    const state = tokenCountingState(ctx);
-    expect(state).toEqual(referenceFold(events));
-    expect(state.anchors[0]).toEqual({ length: 1, tokens: 10, measured: true });
-    expect(state.anchors.at(-1)).toEqual({
-      length: 240,
-      tokens: 2_400,
-      measured: true,
-    });
-    expect(state.anchors.length).toBeGreaterThan(50);
-  });
-
-  it('restores a large anchor ledger from the wire byte-for-byte', async () => {
-    const persistence = new InMemoryWireRecordPersistence();
-    const live = await openTestAgent({ persistence });
-    try {
-      for (let i = 1; i <= 150; i += 1) {
-        await live.dispatcher.dispatch(
-          new TokenCountingMeasured({ agentId: 'main', length: i, tokens: i * 10 }),
-        );
-        if (i % 10 === 0) {
-          await live.dispatcher.dispatch(
-            new TokenCountingTurnRecorded({
-              agentId: 'main',
-              turnId: i,
-              length: i,
-              tokens: i * 10 + 1,
-            }),
-          );
-        }
-      }
-      const liveState = tokenCountingState(live);
-      expect(liveState.anchors).toHaveLength(150);
-      const liveCounting = live.tokenCounting;
-      await live.get(IWireService).flush();
-
-      const resumed = createTestAgent({ persistence, autoConfigure: false });
-      try {
-        await resumed.restorePersisted();
-        expect(tokenCountingState(resumed)).toEqual(liveState);
-        expect(resumed.tokenCounting.latestMeasured()).toBe(liveCounting.latestMeasured());
-        expect(resumed.tokenCounting.statusSize()).toBe(liveCounting.statusSize());
-      } finally {
-        await resumed.dispose();
-      }
-    } finally {
-      await live.dispose();
+      await resumed.dispose();
     }
   });
 });

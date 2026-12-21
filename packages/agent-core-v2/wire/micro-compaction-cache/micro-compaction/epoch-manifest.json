@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "updatedAt": "2026-12-21T18:25:48.462Z",
+  "sessionId": "session-hydrate",
+  "conversationRootHash": "bdbba61697b779a8",
+  "epochRevision": 2,
+  "frozenWatermarkIndex": 6,
+  "workspaceMutationEpoch": 1,
+  "prefixHashes": [
+    "8a979967ef7bc1cc",
+    "6a694b5038f3a577",
+    "79fbef76f5bf4906",
+    "a5b756d02a36bb27",
+    "148ef22d7572fe09",
+    "43be779270d3cd35"
+  ],
+  "frozenFactCards": [
+    {
+      "epochId": "mc_4",
+      "stepRange": [
+        1,
+        4
+      ],
+      "createdAtMutationEpoch": 1,
+      "backRef": {
+        "spillRefs": []
+      },
+      "verifiedChanges": [],
+      "eliminatedHypotheses": [],
+      "openFacts": {
+        "unverifiedFiles": [
+          "src/a.ts"
+        ],
+        "activeFails": [],
+        "quarantined": []
+      }
+    },
+    {
+      "epochId": "mc_6",
+      "stepRange": [
+        1,
+        6
+      ],
+      "createdAtMutationEpoch": 1,
+      "backRef": {
+        "spillRefs": []
+      },
+      "verifiedChanges": [],
+      "eliminatedHypotheses": [],
+      "openFacts": {
+        "unverifiedFiles": [
+          "src/a.ts"
+        ],
+        "activeFails": [],
+        "quarantined": []
+      }
+    }
+  ],
+  "foldedIndices": [
+    5
+  ],
+  "eligibleUnpinIndices": []
+}

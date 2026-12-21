@@ -1,8 +1,8 @@
 import { llmStatusErrorMessage } from '@moonshot-ai/core/llm/response';
 
-import type { LlmRecovery } from '#/llm/policy/recovery';
-import { resetLlmConnections } from '#/llm/transport/headers-timeout';
-import { log } from '#/utils/log';
+import type { LlmRecovery } from '@moonshot-ai/core/llm/policy/recovery';
+import { resetLlmConnections } from '@moonshot-ai/core/llm/transport/headers-timeout';
+import { log } from '@moonshot-ai/core/utils/log';
 
 export const TRANSPORT_RECOVERY_ID = 'transport';
 

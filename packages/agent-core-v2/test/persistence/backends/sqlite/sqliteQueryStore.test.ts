@@ -297,7 +297,7 @@ describe('SqliteQueryStore', () => {
       let beginAttempts = 0;
       (db as unknown as { exec: unknown }).exec = (sql: string) => {
         if (sql === 'BEGIN IMMEDIATE') beginAttempts += 1;
-        return realExec(sql);
+         realExec(sql);
       };
       const realPrepare = db.prepare.bind(db);
       let failReadOnce = true;
@@ -507,9 +507,9 @@ setTimeout(() => { db.exec('COMMIT'); db.close(); }, 50);
             () => {
               settled = true;
             },
-            (cause: unknown) => {
+            (error: unknown) => {
               settled = true;
-              failure = cause;
+              failure = error;
             },
           );
           if (busy) {

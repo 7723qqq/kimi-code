@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'pathe';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
 
 import {
   markSessionImportHint,
@@ -24,7 +24,7 @@ describe('sessionImportHint', () => {
   });
 
   afterEach(async () => {
-    vi.restoreAllMocks();
+    mock.restore();
     await rm(homeDir, { recursive: true, force: true });
   });
 
@@ -62,7 +62,7 @@ describe('sessionImportHint', () => {
   });
 
   it('writes the hint under cache and coalesces concurrent marks into a single write', async () => {
-    const setSpy = vi.spyOn(docs, 'set');
+    const setSpy = spyOn(docs, 'set');
     await Promise.all([
       markSessionImportHint(docs, bootstrap, 'cli', ['cli']),
       markSessionImportHint(docs, bootstrap, 'cli', ['cli']),
@@ -82,7 +82,7 @@ describe('sessionImportHint', () => {
     ['a session visible to every client', 'cli', ['desktop', 'cli', 'vscode', 'acp']],
     ['a session without visibility', 'cli', undefined],
   ] as const)('does not mark %s', async (_label, clientKind, visibility) => {
-    const setSpy = vi.spyOn(docs, 'set');
+    const setSpy = spyOn(docs, 'set');
     await markSessionImportHint(docs, bootstrap, clientKind, visibility);
 
     expect(setSpy).not.toHaveBeenCalled();
@@ -96,7 +96,7 @@ describe('sessionImportHint', () => {
     const before = (await stat(hintPath)).mtimeMs;
 
     const freshDocs = new JsonAtomicDocumentStore(new FileStorageService(homeDir));
-    const setSpy = vi.spyOn(freshDocs, 'set');
+    const setSpy = spyOn(freshDocs, 'set');
     await markSessionImportHint(freshDocs, bootstrap, 'cli', ['cli']);
     await markSessionImportHint(freshDocs, bootstrap, 'cli', ['cli']);
 
@@ -106,8 +106,7 @@ describe('sessionImportHint', () => {
 
   it('swallows write failures and allows a later attempt to retry', async () => {
     const originalSet = docs.set.bind(docs);
-    const setSpy = vi
-      .spyOn(docs, 'set')
+    const setSpy = spyOn(docs, 'set')
       .mockRejectedValueOnce(new Error('disk full'))
       .mockImplementationOnce(originalSet);
 

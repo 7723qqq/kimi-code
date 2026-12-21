@@ -71,6 +71,7 @@ export interface LegacyResultFinalization<T extends ExecutableToolResult = Execu
   readonly toolName: string;
   readonly toolCallId: string;
   readonly result: T;
+  readonly args?: unknown;
 }
 
 export type LegacyResultFinalizer = <T extends ExecutableToolResult>(
@@ -117,6 +118,7 @@ export class LegacyExecutableToolAdapter<Input = unknown>
       const result = await this.finalize(
         context.call.id,
         coerceLegacyResult(execution, this.name),
+        context.args,
       );
       return {
         type: 'synthetic',
@@ -175,7 +177,11 @@ export class LegacyExecutableToolAdapter<Input = unknown>
         prepared.onExecuted = undefined;
         onExecuted?.();
       }
-      const finalized = await this.finalize(context.call.id, coerceLegacyResult(result, this.name));
+      const finalized = await this.finalize(
+        context.call.id,
+        coerceLegacyResult(result, this.name),
+        context.args,
+      );
       prepared.result = finalized;
       return { ...legacyResult(finalized, this.name), durationMs: prepared.durationMs };
     } finally {
@@ -220,10 +226,11 @@ export class LegacyExecutableToolAdapter<Input = unknown>
   private async finalize(
     toolCallId: string,
     result: ExecutableToolResult,
+    args: unknown,
   ): Promise<ExecutableToolResult> {
     const finalized = this.finalizer === undefined
       ? result
-      : await this.finalizer({ toolName: this.name, toolCallId, result });
+      : await this.finalizer({ toolName: this.name, toolCallId, result, args });
     return normalizeLegacyResult(finalized);
   }
 

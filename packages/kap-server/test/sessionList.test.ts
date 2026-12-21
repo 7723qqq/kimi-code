@@ -197,7 +197,7 @@ const workspaceStub: IProjectService = {
   reviveImplicit: async () => {
     throw new Error('not used in these tests');
   },
-  projectDirAt: async () => undefined,
+  projectDirAt: async () => {},
   acceptsWorkDir: async () => false,
 };
 
@@ -440,7 +440,7 @@ describe('server /api/v1/sessions list', () => {
     expect(item?.cwd).toBe(slashPathOf(home as string));
 
     await rm(join(home as string, 'config.toml'), { force: true });
-    await (server as RunningServer).close();
+    await (server).close();
     await bootSeeded();
   });
 
@@ -844,7 +844,7 @@ describe('server /api/v1/sessions list', () => {
     let spawns = 0;
     let release: (() => void) | undefined;
     const released = new Promise<never>((_resolve, reject) => {
-      release = () => reject(new Error('released'));
+      release = () =>{  reject(new Error('released')); };
     });
     released.catch(() => {});
     const stalledProcess = {

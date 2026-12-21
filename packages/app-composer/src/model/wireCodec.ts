@@ -161,7 +161,7 @@ export function serializeQuote(attrs: QuoteAttrs): string {
 export function decodeQuoteAttrs(encoded: string): QuoteAttrs {
   const sourceAt = encoded.indexOf('?source=');
   const commentAt = encoded.indexOf('?comment=');
-  const firstParam = [sourceAt, commentAt].filter((i) => i >= 0).sort((a, b) => a - b)[0] ?? -1;
+  const firstParam = [sourceAt, commentAt].filter((i) => i >= 0).toSorted((a, b) => a - b)[0] ?? -1;
   const attrs: QuoteAttrs = { text: decodeURIComponentOrRaw(firstParam === -1 ? encoded : encoded.slice(0, firstParam)) };
   if (sourceAt >= 0) {
     const end = commentAt > sourceAt ? commentAt : encoded.length;

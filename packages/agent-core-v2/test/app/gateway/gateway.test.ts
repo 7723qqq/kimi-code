@@ -56,7 +56,7 @@ describe('RestGateway', () => {
         role: 'user',
         content: [...input.content],
         toolCalls: [],
-        origin: attributes.origin as PromptOrigin | undefined,
+        origin: attributes.origin,
       });
       return { id: 'p' };
     }) as StubLoop['submit'];
@@ -138,7 +138,7 @@ describe('RestGateway', () => {
     ix.stub(ILogService, stubLog());
     ix.set(IRestGateway, new SyncDescriptor(RestGateway));
   });
-  afterEach(() => disposables.dispose());
+  afterEach(() =>{  disposables.dispose(); });
 
   it('routes prompt to the agent prompt service', async () => {
     const gw = ix.get(IRestGateway);

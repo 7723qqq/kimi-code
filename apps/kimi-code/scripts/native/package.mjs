@@ -1,9 +1,6 @@
-import { createWriteStream } from 'node:fs';
-import { mkdir } from 'node:fs/promises';
 import { basename, resolve } from 'node:path';
-import { pipeline } from 'node:stream/promises';
 
-import { ZipFile } from 'yazl';
+import { mkdir } from 'node:fs/promises';
 
 import { fail } from './exec.mjs';
 import { executableName, nativeArtifactsDir, nativeBinPath, targetTriple } from './paths.mjs';
@@ -41,10 +38,11 @@ if (!(await Bun.file(sourceBinary).exists())) {
 
 await mkdir(artifactsDir, { recursive: true });
 
-const zip = new ZipFile();
-zip.addFile(sourceBinary, execName, { mode: 0o100755 });
-zip.end();
-await pipeline(zip.outputStream, createWriteStream(artifactPath));
+await Bun.Archive.write(
+  artifactPath,
+  { [execName]: { data: Bun.file(sourceBinary), mode: 0o755 } },
+  { format: 'zip' },
+);
 
 const digest = await sha256(artifactPath);
 await Bun.write(checksumPath, `${digest}  ${basename(artifactPath)}\n`, { createPath: false });

@@ -47,7 +47,7 @@ void mock.module('@moonshot-ai/kimi-telemetry', () => {
 
 void mock.module('#/utils/open-url', () => ({ openUrl: mock() }));
 
-const mockFinalizeHeadlessRun = mock(async () => undefined);
+const mockFinalizeHeadlessRun = mock(async () => {});
 void mock.module('#/cli/headless-exit', () => ({ finalizeHeadlessRun: mockFinalizeHeadlessRun }));
 
 import { createKimiHarness } from '@moonshot-ai/kimi-code-sdk';
@@ -148,7 +148,7 @@ describe('kimi login', () => {
     mockLogin.mockImplementation(
       (_providerName: string | undefined, options: { signal: AbortSignal }) =>
         new Promise((_resolve, reject) => {
-          options.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+          options.signal.addEventListener('abort', () =>{  reject(new Error('aborted')); }, { once: true });
           const handler = process.listeners('SIGINT').find((listener) => !before.includes(listener));
           pressCtrlC = () => handler?.('SIGINT');
         }),
@@ -157,7 +157,7 @@ describe('kimi login', () => {
     const program = new Command('kimi').exitOverride();
     registerLoginCommand(program);
     const parsing = program.parseAsync(['node', 'kimi', 'login']);
-    await waitForAssertion(() => expect(pressCtrlC).toBeDefined());
+    await waitForAssertion(() =>{  expect(pressCtrlC).toBeDefined(); });
     pressCtrlC?.();
     await parsing;
 

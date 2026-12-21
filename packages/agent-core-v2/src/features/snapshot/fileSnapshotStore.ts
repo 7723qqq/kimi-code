@@ -547,7 +547,7 @@ export class FileSnapshotStore implements ISnapshotStore {
           }
         }
         if (Date.now() > deadline)
-          throw new Error(`Timed out waiting for the snapshot lock: ${path}`);
+          throw new Error(`Timed out waiting for the snapshot lock: ${path}`, { cause: error });
         await Bun.sleep(LOCK_RETRY_MS);
       }
     }
@@ -557,7 +557,7 @@ export class FileSnapshotStore implements ISnapshotStore {
     process.once('exit', onExit);
     const heartbeat = setInterval(() => {
       const at = new Date();
-      void utimes(path, at, at).catch(() => undefined);
+      void utimes(path, at, at).catch(() => {});
     }, LOCK_HEARTBEAT_MS);
     heartbeat.unref();
     return async () => {
@@ -565,7 +565,7 @@ export class FileSnapshotStore implements ISnapshotStore {
       clearInterval(heartbeat);
       const owner = await Bun.file(path)
         .text()
-        .catch(() => undefined);
+        .catch(() => {});
       if (owner === token) await rm(path, { force: true });
     };
   }

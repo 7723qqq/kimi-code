@@ -10,10 +10,14 @@ import './style.css';
 const appearance = useAppearance();
 useFontPrefs();
 const i18n = createKimiI18n({ locale: detect() });
+document.title = i18n.global.t('common.browserOverlayTitle');
 window.addEventListener('storage', event => {
   if (event.key === 'kimi-web.color-scheme' && (event.newValue === 'light' || event.newValue === 'dark' || event.newValue === 'system')) appearance.setColorScheme(event.newValue);
   if (event.key === 'kimi-web.font-scale' && (event.newValue === 'small' || event.newValue === 'medium' || event.newValue === 'large' || event.newValue === 'xlarge')) appearance.setFontScale(event.newValue);
-  if (event.key === STORAGE_KEYS.locale) i18n.global.locale.value = detect();
+  if (event.key === STORAGE_KEYS.locale) {
+    i18n.global.locale.value = detect();
+    document.title = i18n.global.t('common.browserOverlayTitle');
+  }
 });
 
 const app = createApp(BrowserOverlayMenu);

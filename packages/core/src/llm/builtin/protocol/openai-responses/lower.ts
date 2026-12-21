@@ -2,14 +2,14 @@ import type OpenAI from 'openai';
 import { shake } from 'radashi';
 
 import { extractText, type ContentPart, type Message, type ToolDescription } from '@moonshot-ai/core/llm/message';
-import type { LlmRecovery } from '#/llm/policy/recovery';
+import type { LlmRecovery } from '@moonshot-ai/core/llm/policy/recovery';
 import type { LlmRequest, LlmSampling, ResponseFormat, ThinkingRequestOptions } from '@moonshot-ai/core/llm/request';
 import type { LlmErrorMessage } from '@moonshot-ai/core/llm/response';
-import { mediaUrlOf } from '#/llm/protocol/kit/media';
-import { withExtras } from '#/llm/protocol/kit/params';
-import type { NativeModule, PipelineSpec } from '#/llm/protocol/pipeline';
-import type { LlmModule } from '#/llm/protocol/protocol';
-import type { MediaSupport } from '#/llm/protocol/rules/media';
+import { mediaUrlOf } from '@moonshot-ai/core/llm/protocol/kit/media';
+import { withExtras } from '@moonshot-ai/core/llm/protocol/kit/params';
+import type { NativeModule, PipelineSpec } from '@moonshot-ai/core/llm/protocol/pipeline';
+import type { LlmModule } from '@moonshot-ai/core/llm/protocol/protocol';
+import type { MediaSupport } from '@moonshot-ai/core/llm/protocol/rules/media';
 import { resolveReasoningEffort } from '../openai/lower';
 
 import { sanitizeOpenAIResponsesCallId } from '../tool-call-id';

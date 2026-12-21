@@ -347,7 +347,7 @@ function createLegacyProtocolBase(
           if (key.toLowerCase() === target && value.length > 0) return value;
         }
       }
-      return undefined;
+      return;
     }),
     client: (resolvedEndpoint) => resolvedEndpoint,
     send: async () => {
@@ -537,7 +537,7 @@ export function withMockProvider(
         decodeError: (error, source) => {
           if (error instanceof Error && !(error instanceof ChatProviderError)) {
             const msg = llmMessageFromError(error);
-            if (msg !== undefined) return msg as LlmRemoteErrorMessage;
+            if (msg !== undefined) return msg;
             if (error.constructor === Error) {
               return { kind: 'provider', message: error.message, retryable: false };
             }
@@ -609,8 +609,8 @@ function mockProviderFetch(pending: Promise<PreparedAttempt>[]): typeof fetch {
       let resolvedError: unknown;
       try {
         resolvedError = await Promise.resolve(attempt.error);
-      } catch (caught) {
-        resolvedError = caught;
+      } catch (error) {
+        resolvedError = error;
       }
       if (resolvedError instanceof Error && DIRECT_UNRETRYABLE in resolvedError) {
         throw resolvedError;
@@ -716,7 +716,7 @@ function chunkedResponse(
           }
         }
         if (index < events.length) {
-          controller.enqueue(new TextEncoder().encode(events[index++]!));
+          controller.enqueue(new TextEncoder().encode(events[index++]));
           return;
         }
         if (attempt.httpError !== undefined) {
@@ -736,8 +736,8 @@ function chunkedResponse(
           let resolvedError: unknown;
           try {
             resolvedError = await Promise.resolve(attempt.error);
-          } catch (caught) {
-            resolvedError = caught;
+          } catch (error) {
+            resolvedError = error;
           }
           if (isSignalAborted()) {
             controller.error(signal?.reason);

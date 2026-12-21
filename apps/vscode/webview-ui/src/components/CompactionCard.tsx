@@ -1,6 +1,7 @@
 import { IconLoader2 } from '@tabler/icons-react';
 
 import { useChatStore } from '@/stores';
+import { t } from '@/i18n';
 
 export function CompactionCard() {
   const isCompacting = useChatStore((s) => s.isCompacting);
@@ -17,7 +18,7 @@ export function CompactionCard() {
         )}
         <div className="flex-1 min-w-0">
           <div className="text-xs font-medium text-foreground">
-            {isCompacting ? 'Compacting context…' : 'Context compacted'}
+            {isCompacting ? t('compaction.compacting') : t('compaction.compacted')}
           </div>
         </div>
       </div>

@@ -40,11 +40,11 @@ function ShortcutGuide() {
       </div>
       <div>
         <div className="font-medium text-foreground mb-1.5">{t('welcomeHint.proTipsTitle')}</div>
-        <div className="text-muted-foreground space-y-1">
-          <div>{t('welcomeHint.yoloTip')}</div>
-          <div>{t('welcomeHint.agentMdTip')}</div>
-          <div>{t('welcomeHint.thinkingTip')}</div>
-        </div>
+        <ul className="list-disc list-outside pl-4 text-muted-foreground space-y-1">
+          <li>{t('welcomeHint.yoloTip')}</li>
+          <li>{t('welcomeHint.agentMdTip')}</li>
+          <li>{t('welcomeHint.thinkingTip')}</li>
+        </ul>
       </div>
     </div>
   );

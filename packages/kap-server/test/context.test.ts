@@ -18,7 +18,7 @@ import {
   type ScopeSeed,
 } from '@moonshot-ai/agent-core-v2';
 import { historyEntryFromContext } from '@moonshot-ai/agent-core-v2/agent/loop/history';
-import { estimateTokens } from '@moonshot-ai/agent-core-v2/llm-adapter/contract/tokens';
+import { estimateTextTokens as estimateTokens } from '@moonshot-ai/core/llm/context-usage';
 import type { ToolCall } from '@moonshot-ai/core/llm/message';
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 
@@ -574,7 +574,7 @@ describe('context routes on restored sessions and dynamic tools', () => {
     const main = await seedMainAgent(sid);
     const before = await getJson<ContextItemsResponse>(`/api/v1/sessions/${sid}/context/items`);
     const measured = before.summary.tokens.used * 3;
-    main.accessor.get(ISessionTokenCountingService).rebase(agentContextOf(main), {
+    main.accessor.get(ISessionTokenCountingService).rebase?.(agentContextOf(main), {
       length: main.accessor.get(IAgentLoopService).history().length,
       tokens: measured,
       measured: true,

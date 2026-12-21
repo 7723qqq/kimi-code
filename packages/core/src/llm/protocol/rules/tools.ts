@@ -1,5 +1,5 @@
 import { readToolLifecycleMeta, type ToolDescription } from '@moonshot-ai/core/llm/message';
-import { log } from '#/utils/log';
+import { log } from '@moonshot-ai/core/utils/log';
 
 import type { PassContext } from '../pipeline';
 import type { LlmModule } from '../protocol';

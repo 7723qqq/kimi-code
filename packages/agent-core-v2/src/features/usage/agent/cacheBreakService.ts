@@ -4,7 +4,7 @@ import { CompactionCompleted } from '#/agent/fullCompaction/compactionOps';
 import { IEventBus } from '#/app/event/eventBus';
 import type { CacheBreakDetectedEvent } from '#/app/telemetry/events';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import type { TokenUsage } from '#human/llm/usage';
+import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 
 import type { IAgentCacheBreakService, CacheBreakCause, CacheBreakObservation, CacheBreakObserveInput, CacheBreakSnapshot } from './cacheBreak';
 

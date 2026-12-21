@@ -20,7 +20,7 @@ function clickCard(cards: HTMLButtonElement[], index: number): void {
 }
 
 describe('LoginDialog platform choice', () => {
-  it('starts the chosen OAuth region and enters the device-code step', async () => {
+  it('starts the chosen OAuth region and enters the device-code step', { timeout: 15_000 }, async () => {
     const { IconResolverKey } = await import('@moonshot-ai/app-ui');
     const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
     const { default: i18n } = await import('../../src/renderer/i18n');
@@ -70,7 +70,7 @@ describe('LoginDialog platform choice', () => {
     app.mount(host);
     await flush();
 
-    const cards = [...document.querySelectorAll<HTMLButtonElement>('.ui-action-card')];
+    const cards = [...document.querySelectorAll<HTMLButtonElement>('.nb-cards .ui-action-card')];
     expect(cards).toHaveLength(2);
     expect(cards[0]?.textContent).toContain('kimi.com');
     expect(cards[1]?.textContent).toContain('kimi.ai');

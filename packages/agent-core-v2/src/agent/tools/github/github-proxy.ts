@@ -149,7 +149,7 @@ export function createGitHubFetch(
       ) {
         return response;
       }
-      await response.body?.cancel().catch(() => undefined);
+      await response.body?.cancel().catch(() => {});
     } catch (error) {
       if ((init?.signal?.aborted ?? false) || !settings.fallback) throw error;
     }

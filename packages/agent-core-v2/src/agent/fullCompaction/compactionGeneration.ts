@@ -11,16 +11,17 @@ import type { LlmRequestModel } from '@moonshot-ai/core/llm/request';
 import { historyFromContextPreservingToolNotes } from '#/agent/loop/history';
 import { runOperationRequest } from '#/agent/loop/operationRequest';
 import { unwrapErrorCause } from '#/errors';
-import { usageFromCore } from '#human/llm/usage';
+
 
 import type { ContextMessage } from '#/agent/contextMemory/types';
+import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
+import { compactionRequestUsedTokens } from './compactionBudget';
 import {
   collectSummary,
   CompactionTruncatedError,
   planCompactionCut,
   shrinkCompactionHistoryAfterOverflow,
   snipLargeToolResults,
-  stripPriorCompactionScaffolding,
   type CompactionAttemptResult,
   type HistoryTokenProfile,
 } from './compactionUtils';
@@ -102,11 +103,19 @@ export async function generateCompactionSummary(
     setTrace,
   } = deps;
   let attempt: CompactionAttemptResult | undefined;
-  const preparedHistory = stripPriorCompactionScaffolding(history);
+  const preparedHistory = history;
   const cut = planCompactionCut(preparedHistory);
   const anchor = cut.anchorIndex >= 0 ? preparedHistory[cut.anchorIndex]! : undefined;
   const toolStubs = cut.toolStubs;
   let historyForModel: readonly ContextMessage[] = cut.summaryPrefix;
+  const anchorUsage: TokenUsage | undefined =
+    (anchor)?.usage ??
+    (anchor?.attributes?.['usage'] as TokenUsage | undefined);
+  const instructionTokens = tokenProfile.estimateMessage(createUserMessage(instruction));
+  const extendedToolResultTokens = toolStubs.reduce(
+    (sum, stub) => sum + tokenProfile.estimateMessage(stub),
+    0,
+  );
   let droppedCount = 0;
   let overflowShrinkCount = 0;
   let requestAttempts = 0;
@@ -116,18 +125,21 @@ export async function generateCompactionSummary(
     const activeToolStubs =
       anchor !== undefined && messagesToCompact.at(-1) === anchor ? toolStubs : [];
     const effectiveMaxTokens = getEffectiveMaxContextTokens();
-    const completionMargin =
-      effectiveMaxTokens > 0
-        ? Math.ceil(effectiveMaxTokens * COMPLETION_BUDGET_ESTIMATE_MARGIN_RATIO)
-        : 0;
+    const instructionMessage = createUserMessage(instruction);
     const rawMessages: Message[] = [
       ...messagesToCompact,
       ...activeToolStubs,
-      createUserMessage(instruction),
+      instructionMessage,
     ];
     const rawEstimatedTokens = tokenProfile.estimateRequest(rawMessages);
-    const rawUsedContextTokens =
-      effectiveMaxTokens > 0 ? rawEstimatedTokens + completionMargin : undefined;
+    const rawUsedContextTokens = compactionRequestUsedTokens({
+      anchorUsage,
+      extendedToolResultTokens,
+      instructionTokens,
+      estimatedRequestTokens: rawEstimatedTokens,
+      maxTokens: effectiveMaxTokens,
+      droppedCount,
+    });
     const shouldSnip = shouldSnipCompactionHistory({
       effectiveMaxTokens,
       usedContextTokens: rawUsedContextTokens,
@@ -138,11 +150,17 @@ export async function generateCompactionSummary(
     const messages: Message[] =
       compactedBody === messagesToCompact
         ? rawMessages
-        : [...compactedBody, ...activeToolStubs, createUserMessage(instruction)];
+        : [...compactedBody, ...activeToolStubs, instructionMessage];
     const estimatedCompactionRequestTokens =
       messages === rawMessages ? rawEstimatedTokens : tokenProfile.estimateRequest(messages);
-    const usedContextTokens =
-      effectiveMaxTokens > 0 ? estimatedCompactionRequestTokens + completionMargin : undefined;
+    const usedContextTokens = compactionRequestUsedTokens({
+      anchorUsage,
+      extendedToolResultTokens,
+      instructionTokens,
+      estimatedRequestTokens: estimatedCompactionRequestTokens,
+      maxTokens: effectiveMaxTokens,
+      droppedCount,
+    });
     const outputSqueezedByWindow =
       effectiveMaxTokens > 0 &&
       usedContextTokens !== undefined &&
@@ -168,11 +186,11 @@ export async function generateCompactionSummary(
               ...(cacheProbePending ? { promptCacheProbe: 'compaction' as const } : {}),
             },
           },
-          { signal, onRequestId: (requestId) => setTrace({ requestId }) },
+          { signal, onRequestId: (requestId) =>{  setTrace({ requestId }); } },
         );
         return {
           message: outcome.message,
-          usage: usageFromCore(outcome.usage),
+          usage: outcome.usage,
           traceId: outcome.requestId,
           providerFinishReason: outcome.finish?.finishReason ?? undefined,
         };

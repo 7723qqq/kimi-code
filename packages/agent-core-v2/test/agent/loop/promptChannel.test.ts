@@ -59,10 +59,10 @@ function createHarness(options: { readonly busy: boolean }): {
     loop,
     { agentId: 'main' } as IAgentScopeContext,
     metadata,
-    { publish: () => undefined } as unknown as IEventService,
+    { publish: () => {} } as unknown as IEventService,
     { sessionId: 'session-test' } as ISessionContext,
-    { track2: () => undefined } as unknown as ITelemetryService,
-    { warn: () => undefined } as unknown as ILogService,
+    { track2: () => {} } as unknown as ITelemetryService,
+    { warn: () => {} } as unknown as ILogService,
     { clientKind: undefined } as unknown as IBootstrapService,
   );
   return { channel, metadataTexts, submitted };

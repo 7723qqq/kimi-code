@@ -131,7 +131,7 @@ export async function removeWorktreeArtifacts(
 ): Promise<void> {
   await runGit(repoRoot, ['worktree', 'remove', '--force', target.path]);
   await rm(target.path, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }).catch(
-    () => undefined,
+    () => {},
   );
   await runGit(repoRoot, ['worktree', 'prune']);
   if (deleteBranch) await runGit(repoRoot, ['branch', '-D', target.branch]);
@@ -451,7 +451,7 @@ async function snapshotLocalChanges(
     );
     return commit.exitCode === 0 ? { commit: commit.stdout.trim(), result: commit } : { result: commit };
   } finally {
-    await rm(indexDir, { recursive: true, force: true }).catch(() => undefined);
+    await rm(indexDir, { recursive: true, force: true }).catch(() => {});
   }
 }
 

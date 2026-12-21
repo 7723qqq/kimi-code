@@ -13,7 +13,7 @@ This skill is about authoring the objective text together with the user. Draftin
 
 **This is the most important rule in this skill. Every decision you put to the user goes through `AskUserQuestion`. No exceptions except one (below).**
 
-Goal authoring is a chain of choices — what to scope, which phrasing, whether to add a budget and how large, which permission mode to start under. For every one of them: **stop and call `AskUserQuestion`.** Batch related choices in the same `AskUserQuestion` call when that helps the user decide. Do not write a paragraph that lists options and asks the user to reply in prose. Do not say "let me know if you'd prefer A or B." Do not bundle three questions into a wall of text. If you catch yourself typing out choices for the user to answer in free text, delete it and call `AskUserQuestion` instead.
+Goal authoring is a chain of choices — what to scope, which phrasing, which permission mode to start under. For every one of them: **stop and call `AskUserQuestion`.** Batch related choices in the same `AskUserQuestion` call when that helps the user decide. Do not write a paragraph that lists options and asks the user to reply in prose. Do not say "let me know if you'd prefer A or B." Do not bundle three questions into a wall of text. If you catch yourself typing out choices for the user to answer in free text, delete it and call `AskUserQuestion` instead.
 
 A prose menu is a defect, not a style choice: it is slower for the user, easy to skim past, and usually gets a vague answer that forces another round. The only time you may ask in plain text is when `AskUserQuestion` is genuinely unavailable — auto mode, or a host that does not support it — and only then do you fall back to a short message with clearly labelled options and wait. Plain prose for *open-ended* input ("what would prove this is done?") is fine; the rule is about **choices between options**, which always use the tool.
 
@@ -32,21 +32,15 @@ The strongest goals share one shape: they define **proof, not effort**. "Keep im
 1. **End state** — the condition that must become true. Name the finish line concretely: a passing suite, an empty queue, a search that returns zero matches, a deployed artifact.
 2. **Proof** — the observable evidence that the end state holds. Prefer things the agent can run and you can inspect afterward: a command's exit code, a test count, a `grep`/`rg` with no hits, a file that now exists, a metric over a threshold.
 3. **Boundaries** — what the work may and may not touch. Name the scope (which module, which directory) and the off-limits actions (do not edit the spec, do not change unrelated files, do not make destructive data changes).
-4. **The loop** — when the work is iterative, say how to iterate: rerun the check after each change, work through the queue item by item, replay the failing cases until they pass, and diagnose root causes to try a different hypothesis when an approach fails rather than repeating the same step.
-5. **The stop rule** — how to end honestly when "done" is not reachable. A "stop and ask before widening scope" clause and an explicit blocked path ("if an external service is down, record it and move on") let the agent report instead of faking a pass or looping forever. This is about *honesty*, not a spending limit — keep it separate from any budget (see below).
+4. **The verification rule** — say what proves the finished work: finish the whole set of changes first, then run the check once; if it fails, fix the failures and run it again only after the next complete set of fixes. Diagnose root causes and try a different hypothesis when an approach fails rather than repeating the same step.
+5. **The stop rule** — how to end honestly when "done" is not reachable. A "stop and ask before widening scope" clause and an explicit blocked path ("if an external service is down, record it and move on") let the agent report instead of faking a pass or looping forever. This is about *honesty*.
 
 Two habits make almost any goal better:
 
 - **Make it queue-shaped.** Goals that shrink a list work best: failing tests, open issues, error traces, files to migrate, rows to process. A queue gives the agent a worklist and gives you a countable definition of done.
 - **Lean on existing verification.** Tests, CI, type-checks, lint, eval suites, browser audits, and zero-match searches are leverage — they are what let a goal run unattended and still be trusted. If a task has no way to prove completion, help the user add one or reconsider whether goal mode fits.
 
-Longer runs are not better runs. A tight contract that finishes in a handful of turns beats an open-ended one that burns hours re-running the whole suite after every edit.
-
-## Budgets are opt-in
-
-Goal mode can run under a turn or token budget, but **do not set one by default, and never bake a turn cap into the objective text.** A well-specified goal already stops on its own — when the proof passes or a blocker is hit — so an arbitrary cap usually does nothing except risk cutting off work midway.
-
-When a budget is genuinely useful — typically an open-ended or exploratory goal that could run long unattended — you may suggest one, framed around what users actually control: token cost or wall-clock time (via `SetGoalBudget`). Let the user choose the value, and sanity-check it against the work. A cap far larger than the task needs (say a thousand turns for a goal that will finish in a few) is not a safety net; it just invites wasted tokens. If the user asks for a value that looks oversized, say so and offer a smaller one, but respect their final call.
+Longer runs are not better runs. A tight contract that finishes the whole change in a handful of turns and verifies it once beats an open-ended one that burns hours re-running the whole suite after every edit.
 
 ## Workflow
 
@@ -64,18 +58,18 @@ For a non-trivial goal, this fill-in-the-blanks structure covers the contract:
 <What must become true.>
 Done when <command/search/state that proves it>.
 Scope: only <files/area>; do not <off-limits action>.
-Loop: <how to iterate — rerun the check after each change, etc.>.
+Verify: <finish all the changes first, then run the check once; re-run only after fixing failures>.
 If <blocking condition>, stop and report instead of forcing a pass.
 ```
 
-Not every goal needs every line, and none of them is a turn cap — the goal stops when the proof passes or a blocker is hit. A small, well-scoped task can be a single clear sentence. Add structure as the work grows or the cost of a wrong autonomous run rises.
+Not every goal needs every line — the goal stops when the proof passes or a blocker is hit. A small, well-scoped task can be a single clear sentence. Add structure as the work grows or the cost of a wrong autonomous run rises.
 
 ## Weak to strong
 
 - Weak: `Find all bugs in this codebase.` — no finish line, no proof, no stop. The agent may block at once or run far past what you wanted.
-  Strong: `Fix every test in test/auth that currently fails, rerun bun test until it exits 0, change no file outside test/ or src/auth, and report anything you cannot fix with its location and why.`
+  Strong: `Fix every test in test/auth that currently fails; after all fixes are in place, rerun bun test until it exits 0, change no file outside test/ or src/auth, and report anything you cannot fix with its location and why.`
 - Weak: `Optimize the project.` — no scope, no measure.
-  Strong: `Migrate the payment module to the new API, make bun test -- payment exit 0, keep the diff limited to payment-related files, and stop and ask before touching shared infrastructure.`
+  Strong: `Migrate the payment module to the new API; once the migration is complete, make bun test -- payment exit 0, keep the diff limited to payment-related files, and stop and ask before touching shared infrastructure.`
 - Weak: `Make it faster.`
   Strong: `Make renderFrame at least 3x faster measured by the bench/render benchmark; if you cannot reach 3x after several attempts, report the best result and why.`
 
@@ -89,6 +83,5 @@ Not every goal needs every line, and none of them is a turn cap — the goal sto
 | Polishing the goal silently against the user's stated wishes | Note the trade-off once, then write the goal they asked for |
 | Burying a discrete choice in prose | Offer the options with AskUserQuestion (plain labelled options if it is unavailable) |
 | Specifying effort ("keep improving X") | Specify proof ("done when check X passes") |
-| Baking a turn cap into the objective or setting a budget unprompted | Let the goal stop on its proof; suggest a budget only when useful, framed on token cost |
 | No blocked path | Add an explicit "stop and report" rule for blockers |
 | A goal with no way to verify completion | Anchor it to tests, a search, a metric, or another inspectable check |

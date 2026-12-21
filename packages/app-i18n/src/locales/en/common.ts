@@ -9,4 +9,7 @@ export default {
   increase: 'Increase',
   errorBoundaryTitle: 'Something went wrong',
   errorBoundaryRetry: 'Try again',
+  mascotLabel: 'Kimi mascot',
+  browserControlTitle: 'Kimi Browser Control',
+  browserOverlayTitle: 'Kimi Browser Overlay',
 } as const;

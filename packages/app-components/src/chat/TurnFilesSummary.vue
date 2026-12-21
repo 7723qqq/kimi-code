@@ -21,7 +21,7 @@ const props = withDefaults(
   { interactive: true },
 );
 
-const panelApi = inject(panelApiKey, undefined);
+const panelApi = inject(panelApiKey);
 
 const { t } = useI18n();
 const interactive = computed(() => props.interactive !== false);
@@ -76,7 +76,7 @@ const moreLabel = computed(() =>
 function displayPath(path: string): string {
   const relative = props.cwd ? pathRelativeTo(path, props.cwd) : null;
   if (relative !== null) return relative || basename(path);
-  return path.replace(/\\/g, '/');
+  return path.replaceAll(/\\/g, '/');
 }
 
 function dirOf(path: string): string {

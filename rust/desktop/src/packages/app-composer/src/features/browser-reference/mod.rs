@@ -1,0 +1,10 @@
+#[path = "name.rs"]
+pub mod name;
+#[path = "time.rs"]
+pub mod time;
+pub use name::*;
+pub use time::*;
+pub mod index;
+pub mod inventory;
+pub mod pill;
+pub mod tooltip;

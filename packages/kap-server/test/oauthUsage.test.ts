@@ -57,7 +57,7 @@ describe('server-v2 GET /api/v1/oauth/usage', () => {
       startLogin: async () => {
         throw new Error('unused');
       },
-      getFlow: () => undefined,
+      getFlow: () => {},
       cancelLogin: async () => {
         throw new Error('unused');
       },
@@ -72,8 +72,8 @@ describe('server-v2 GET /api/v1/oauth/usage', () => {
       switchManagedWorkspace: () => Promise.resolve({ kind: 'error' as const, message: 'unused' }),
       onDidChangeIdentity: () => ({ dispose: () => {} }),
       notifyIdentityChanged: () => {},
-      resolveTokenProvider: () => undefined,
-      getCachedAccessToken: async () => undefined,
+      resolveTokenProvider: () => {},
+      getCachedAccessToken: async () => {},
       getRegion: () => 'mainland-cn',
       getRegionAsync: async () => 'mainland-cn',
     };
@@ -187,7 +187,7 @@ describe('server-v2 GET /api/v1/oauth/userinfo', () => {
       startLogin: async () => {
         throw new Error('unused');
       },
-      getFlow: () => undefined,
+      getFlow: () => {},
       cancelLogin: async () => {
         throw new Error('unused');
       },
@@ -202,8 +202,8 @@ describe('server-v2 GET /api/v1/oauth/userinfo', () => {
       switchManagedWorkspace: () => Promise.resolve({ kind: 'error' as const, message: 'unused' }),
       onDidChangeIdentity: () => ({ dispose: () => {} }),
       notifyIdentityChanged: () => {},
-      resolveTokenProvider: () => undefined,
-      getCachedAccessToken: async () => undefined,
+      resolveTokenProvider: () => {},
+      getCachedAccessToken: async () => {},
       getRegion: () => 'mainland-cn',
       getRegionAsync: async () => 'mainland-cn',
     };
@@ -317,7 +317,7 @@ describe('server-v2 /api/v1/oauth/workspaces and /switch', () => {
     return {
       _serviceBrand: undefined,
       startLogin: () => Promise.reject(new Error('unused')),
-      getFlow: () => undefined,
+      getFlow: () => {},
       cancelLogin: () => Promise.reject(new Error('unused')),
       logout: () => Promise.reject(new Error('unused')),
       status: () => Promise.resolve({ loggedIn: true }),
@@ -331,7 +331,7 @@ describe('server-v2 /api/v1/oauth/workspaces and /switch', () => {
           provider: 'managed:kimi-code',
           target: { kind: 'personal' as const },
         }),
-      resolveTokenProvider: () => undefined,
+      resolveTokenProvider: () => {},
       getCachedAccessToken: () => Promise.resolve(''),
       getRegion: () => 'mainland-cn',
       getRegionAsync: () => Promise.resolve('mainland-cn'),

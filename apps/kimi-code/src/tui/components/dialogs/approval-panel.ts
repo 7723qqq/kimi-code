@@ -19,12 +19,18 @@ import {
   wrapTextWithAnsi,
 } from '@moonshot-ai/pi-tui';
 
+import type {
+  ApprovalPolicyReason,
+  CommandApprovalSummary,
+} from '@moonshot-ai/kimi-code-sdk';
+
 import { t } from '#/i18n';
 import { DockSection, type DockLayout, type DockPart } from '#/tui/components/chrome/dock-section';
 import { highlightLinesWindow, langFromPath } from '#/tui/components/media/code-highlight';
 import { renderDiffLinesClustered } from '#/tui/components/media/diff-preview';
 import type {
   ApprovalPanelChoice,
+  ApprovalPanelData,
   DiffDisplayBlock,
   DisplayBlock,
   FileContentDisplayBlock,
@@ -99,6 +105,33 @@ function appendWrappedLine(
   }
 }
 
+function formatApprovalReason(reason: ApprovalPolicyReason): string | undefined {
+  switch (reason.kind) {
+    case 'dangerous_command':
+      return reason.detail !== undefined && reason.detail.length > 0
+        ? t('tui.approvalPanel.reasonDangerousDetail', { detail: reason.detail })
+        : t('tui.approvalPanel.reasonDangerous');
+    case 'unanalyzable_command':
+      return t('tui.approvalPanel.reasonUnanalyzable');
+    case 'sensitive_file':
+      return reason.detail !== undefined && reason.detail.length > 0
+        ? t('tui.approvalPanel.reasonSensitiveFileDetail', { path: reason.detail })
+        : t('tui.approvalPanel.reasonSensitiveFile');
+    case 'git_control_path':
+      return reason.detail !== undefined && reason.detail.length > 0
+        ? t('tui.approvalPanel.reasonGitControlDetail', { path: reason.detail })
+        : t('tui.approvalPanel.reasonGitControl');
+    case 'guardian':
+      return reason.detail !== undefined && reason.detail.length > 0
+        ? t('tui.approvalPanel.reasonGuardianDetail', { detail: reason.detail })
+        : t('tui.approvalPanel.reasonGuardian');
+    case 'user_rule':
+      return t('tui.approvalPanel.reasonUserRule');
+    default:
+      return undefined;
+  }
+}
+
 function renderShellDisplayBlock(
   block: Extract<DisplayBlock, { type: 'shell' }>,
   s: BlockStyles,
@@ -107,6 +140,12 @@ function renderShellDisplayBlock(
   const lines: string[] = [];
   if (block.cwd !== undefined && block.cwd.length > 0) {
     lines.push(s.dim(t('tui.approvalPanel.shellCwd', { dir: block.cwd })));
+  }
+  if (block.approval_reason !== undefined) {
+    const reasonText = formatApprovalReason(block.approval_reason);
+    if (reasonText !== undefined) {
+      lines.push(s.dim(t('tui.approvalPanel.shellReason', { reason: reasonText })));
+    }
   }
   if (block.danger !== undefined) {
     lines.push(s.errorBold(t('tui.approvalPanel.shellDangerous', { reason: block.danger })));
@@ -120,7 +159,7 @@ function renderShellDisplayBlock(
     appendWrappedLine(lines, prefix, '  ', s.strong(cmdLine), width);
   });
   if (block.description !== undefined && block.description.length > 0) {
-    lines.push(`  ${s.dim(block.description)}`);
+    lines.push(`  ${s.dim(t('tui.approvalPanel.shellIntent', { description: block.description }))}`);
   }
   return lines;
 }
@@ -225,10 +264,141 @@ function isDuplicateBriefBlock(block: DisplayBlock, description: string): boolea
   return normalizeApprovalText(blockLines.slice(1).join('\n')) === normalizedDescription;
 }
 
-function headerFor(toolName: string): string {
-  switch (toolName) {
+function formatCommandActionTitle(summary: CommandApprovalSummary): string {
+  const hasTarget = summary.target !== undefined && summary.target.length > 0;
+  const target = summary.target ?? '';
+  let label: string;
+  switch (summary.action) {
+    case 'delete_recursive':
+      label = hasTarget
+        ? t('tui.dialogs.approvalPanel.shellTitle.deleteRecursiveTarget', { target })
+        : t('tui.dialogs.approvalPanel.shellTitle.deleteRecursive');
+      break;
+    case 'delete':
+      label = hasTarget
+        ? t('tui.dialogs.approvalPanel.shellTitle.deleteTarget', { target })
+        : t('tui.dialogs.approvalPanel.shellTitle.delete');
+      break;
+    case 'move':
+      label = hasTarget
+        ? t('tui.dialogs.approvalPanel.shellTitle.moveTarget', { target })
+        : t('tui.dialogs.approvalPanel.shellTitle.move');
+      break;
+    case 'copy':
+      label = hasTarget
+        ? t('tui.dialogs.approvalPanel.shellTitle.copyTarget', { target })
+        : t('tui.dialogs.approvalPanel.shellTitle.copy');
+      break;
+    case 'write_file':
+      label = hasTarget
+        ? t('tui.dialogs.approvalPanel.shellTitle.writeFileTarget', { target })
+        : t('tui.dialogs.approvalPanel.shellTitle.writeFile');
+      break;
+    case 'change_permissions':
+      label = hasTarget
+        ? t('tui.dialogs.approvalPanel.shellTitle.changePermissionsTarget', { target })
+        : t('tui.dialogs.approvalPanel.shellTitle.changePermissions');
+      break;
+    case 'change_owner':
+      label = hasTarget
+        ? t('tui.dialogs.approvalPanel.shellTitle.changeOwnerTarget', { target })
+        : t('tui.dialogs.approvalPanel.shellTitle.changeOwner');
+      break;
+    case 'install_packages':
+      label = hasTarget
+        ? t('tui.dialogs.approvalPanel.shellTitle.installPackagesTarget', { target })
+        : t('tui.dialogs.approvalPanel.shellTitle.installPackages');
+      break;
+    case 'download_and_execute':
+      label = hasTarget
+        ? t('tui.dialogs.approvalPanel.shellTitle.downloadAndExecuteTarget', { target })
+        : t('tui.dialogs.approvalPanel.shellTitle.downloadAndExecute');
+      break;
+    case 'download':
+      label = hasTarget
+        ? t('tui.dialogs.approvalPanel.shellTitle.downloadTarget', { target })
+        : t('tui.dialogs.approvalPanel.shellTitle.download');
+      break;
+    case 'git_destructive':
+      label = hasTarget
+        ? t('tui.dialogs.approvalPanel.shellTitle.gitDestructiveTarget', { target })
+        : t('tui.dialogs.approvalPanel.shellTitle.gitDestructive');
+      break;
+    case 'git_push_force':
+      label = hasTarget
+        ? t('tui.dialogs.approvalPanel.shellTitle.gitPushForceTarget', { target })
+        : t('tui.dialogs.approvalPanel.shellTitle.gitPushForce');
+      break;
+    case 'git_push':
+      label = hasTarget
+        ? t('tui.dialogs.approvalPanel.shellTitle.gitPushTarget', { target })
+        : t('tui.dialogs.approvalPanel.shellTitle.gitPush');
+      break;
+    case 'git_commit':
+      label = t('tui.dialogs.approvalPanel.shellTitle.gitCommit');
+      break;
+    case 'system_power':
+      label = hasTarget
+        ? t('tui.dialogs.approvalPanel.shellTitle.systemPowerTarget', { target })
+        : t('tui.dialogs.approvalPanel.shellTitle.systemPower');
+      break;
+    case 'disk_write':
+      label = hasTarget
+        ? t('tui.dialogs.approvalPanel.shellTitle.diskWriteTarget', { target })
+        : t('tui.dialogs.approvalPanel.shellTitle.diskWrite');
+      break;
+    case 'fork_bomb':
+      label = t('tui.dialogs.approvalPanel.shellTitle.forkBomb');
+      break;
+    case 'privilege_escalate':
+      label = t('tui.dialogs.approvalPanel.shellTitle.privilegeEscalate');
+      break;
+    case 'run_tests':
+      label = t('tui.dialogs.approvalPanel.shellTitle.runTests');
+      break;
+    case 'build':
+      label = t('tui.dialogs.approvalPanel.shellTitle.build');
+      break;
+    case 'run_script':
+      label = hasTarget
+        ? t('tui.dialogs.approvalPanel.shellTitle.runScriptTarget', { target })
+        : t('tui.dialogs.approvalPanel.shellTitle.runScript');
+      break;
+    case 'dynamic':
+      label = t('tui.dialogs.approvalPanel.shellTitle.dynamic');
+      break;
+    case 'unanalyzable':
+      label = t('tui.dialogs.approvalPanel.shellTitle.unanalyzable');
+      break;
+    default:
+      label =
+        summary.commandName !== undefined && summary.commandName.length > 0
+          ? t('tui.dialogs.approvalPanel.shellTitle.runCommandNamed', { name: summary.commandName })
+          : t('tui.dialogs.approvalPanel.headerForBash');
+      break;
+  }
+  const privilegedLabel =
+    summary.privileged === true && summary.action !== 'privilege_escalate'
+      ? t('tui.dialogs.approvalPanel.shellTitle.privileged', { action: label })
+      : label;
+  return summary.commandCount > 1
+    ? t('tui.dialogs.approvalPanel.shellTitle.withCount', {
+        title: privilegedLabel,
+        count: summary.commandCount,
+      })
+    : privilegedLabel;
+}
+
+function headerFor(data: ApprovalPanelData): string {
+  const shellBlock = data.display.find((block) => block.type === 'shell');
+  if (shellBlock?.summary !== undefined) {
+    return formatCommandActionTitle(shellBlock.summary);
+  }
+  switch (data.tool_name) {
     case 'Bash':
       return t('tui.dialogs.approvalPanel.headerForBash');
+    case 'PowerShell':
+      return t('tui.dialogs.approvalPanel.headerForPowerShell');
     case 'Write':
       return t('tui.dialogs.approvalPanel.headerForWrite');
     case 'Edit':
@@ -238,7 +408,7 @@ function headerFor(toolName: string): string {
     case 'ExitPlanMode':
       return t('tui.dialogs.approvalPanel.headerForExitPlanMode');
     default:
-      return t('tui.dialogs.approvalPanel.headerForDefault', { toolName });
+      return t('tui.dialogs.approvalPanel.headerForDefault', { toolName: data.tool_name });
   }
 }
 
@@ -369,7 +539,7 @@ export class ApprovalPanelComponent extends DockSection implements Focusable {
    * the wording each tool went to the trouble of providing.
    */
   headerText(): string {
-    return headerFor(this.request.data.tool_name);
+    return headerFor(this.request.data);
   }
 
   /** Number of choices, for callers laying out the numbered summary. */
@@ -539,7 +709,7 @@ export class ApprovalPanelComponent extends DockSection implements Focusable {
     if (part === 'head') {
       return clipped([
         fade(
-          `  ${currentTheme.boldFg('borderFocus', '▶')} ${currentTheme.boldFg('borderFocus', headerFor(data.tool_name))}`,
+          `  ${currentTheme.boldFg('borderFocus', '▶')} ${currentTheme.boldFg('borderFocus', headerFor(data))}`,
         ),
       ]);
     }

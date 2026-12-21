@@ -21,10 +21,11 @@ const ROOT = resolve(__dirname, '..');
 // is checked against that rather than against packages/i18n.
 const SOURCES = [
   {
-    name: 'agent-core-v2 + kap-server + klient + kosong + remote-control',
+    name: 'agent-core-v2 + acp-server + kap-server + klient + kosong + remote-control',
     localeFile: 'packages/i18n/src/locales/en.ts',
     sourceDirs: [
       'packages/agent-core-v2/src',
+      'packages/acp-server/src',
       'packages/kap-server/src',
       'packages/klient/src',
       'packages/kosong/src',
@@ -41,6 +42,9 @@ const SOURCES = [
     localeFile: 'packages/app-i18n/src/locales/en.ts',
     sourceDirs: [
       'apps/desktop/src/renderer',
+      'apps/desktop/src/main',
+      'apps/desktop/src/backend',
+      'apps/desktop/src/shared',
       'packages/app-components/src',
       'packages/app-ui/src',
       'packages/app-markdown/src',

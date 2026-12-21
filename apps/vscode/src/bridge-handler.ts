@@ -13,6 +13,7 @@ import {
   type ShowLogsFn,
 } from './handlers';
 import { BaselineManager, type BaselineSession } from './managers/baseline.manager';
+import { t } from './i18n';
 import { FileManager } from './managers/file.manager';
 import { KimiRuntime } from './runtime/kimi-runtime';
 import type { SessionRuntime } from './runtime/session-runtime';
@@ -51,7 +52,7 @@ export class BridgeHandler {
         captureBaseline: (session, filePath, webviewIds) => {
           this.captureFileBaseline(session, filePath, webviewIds);
         },
-        log: (message, error) => this.logRuntimeError(message, error),
+        log: (message, error) =>{  this.logRuntimeError(message, error); },
         createHarness,
         onAuthChanged: async () => {
           await updateLoginContext(this.runtime.harness);
@@ -60,7 +61,7 @@ export class BridgeHandler {
       });
     } catch (error) {
       throw new Error(
-        `Failed to start the Kimi engine: ${error instanceof Error ? error.message : String(error)}.`,
+        `${t('bridge.engineStartFailed', { detail: error instanceof Error ? error.message : String(error) })}`,
         { cause: error },
       );
     }
@@ -116,14 +117,14 @@ export class BridgeHandler {
     const workspaceRoot = this.workspaceRoot;
     const workspaceRootUri = this.workspaceRootUri;
     if (workspaceRoot === null || workspaceRootUri === null)
-      throw new Error('No workspace folder open');
+      throw new Error(t('bridge.noWorkspace'));
     if (workDir !== null) {
       const workDirUri = workDirUriFromPath(workspaceRootUri, workspaceRoot, workDir);
       if (
         workDirUri === undefined ||
         !(await isWorkspacePathContained(workspaceRootUri, workDirUri))
       ) {
-        throw new Error('Working directory must be within the workspace');
+        throw new Error(t('bridge.workDirOutsideWorkspace'));
       }
     }
     if (workDir && workDir !== this.workspaceRoot) {
@@ -137,13 +138,13 @@ export class BridgeHandler {
 
   private requireWorkDir(webviewId: string): string {
     const workDir = this.getWorkDir(webviewId);
-    if (!workDir) throw new Error('No workspace folder open');
+    if (!workDir) throw new Error(t('bridge.noWorkspace'));
     return workDir;
   }
 
   private requireWorkDirUri(webviewId: string): vscode.Uri {
     const workDirUri = this.getWorkDirUri(webviewId);
-    if (!workDirUri) throw new Error('No workspace folder open');
+    if (!workDirUri) throw new Error(t('bridge.noWorkspace'));
     return workDirUri;
   }
 
@@ -168,9 +169,9 @@ export class BridgeHandler {
       baselineManager: this.baselineManager,
       runtime: this.runtime,
       harness: this.runtime.harness,
-      reloadWebview: () => this.reloadWebview(webviewId),
+      reloadWebview: () =>{  this.reloadWebview(webviewId); },
       showLogs: this.showLogs,
-      logError: (message, error) => this.logRuntimeError(message, error),
+      logError: (message, error) =>{  this.logRuntimeError(message, error); },
       getSession: () => this.runtime.getSessionForView(webviewId),
       getSessionId: () => this.fileManager.getSessionId(webviewId),
       getOrCreateSession: async (model, effort, sessionId) => {
@@ -196,7 +197,7 @@ export class BridgeHandler {
               this.logRuntimeError('Unable to close a rejected session', error);
             });
           }
-          throw new Error('The selected session belongs to a different working directory.');
+          throw new Error(t('runtime.sessionWorkDirMismatch'));
         }
         const runtime = await this.runtime.attachResumedSession(
           webviewId,
@@ -304,7 +305,7 @@ export class BridgeHandler {
   async getBaselineContent(sessionId: string, filePath: string): Promise<string> {
     const active = this.runtime.getSession(sessionId)?.summary;
     const summary = active ?? (await this.runtime.harness.listSessions({ sessionId }))[0];
-    if (summary === undefined) throw new Error('Session was not found.');
+    if (summary === undefined) throw new Error(t('bridge.sessionNotFound'));
     return this.baselineManager.getContent(baselineSummary(summary), filePath);
   }
 
@@ -330,7 +331,7 @@ function errorDetail(error: unknown): string {
   if (typeof error === 'number' || typeof error === 'bigint' || typeof error === 'boolean') {
     return String(error);
   }
-  return 'Unknown error';
+  return t('bridge.unknownError');
 }
 
 function baselineSession(runtime: SessionRuntime): BaselineSession {

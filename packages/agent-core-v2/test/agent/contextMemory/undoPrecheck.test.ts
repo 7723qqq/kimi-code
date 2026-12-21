@@ -170,3 +170,34 @@ describe('cutTurnUndo turn clock', () => {
     expect(result.cut).toMatchObject({ index: 8, line: 8 });
   });
 });
+
+describe('cutTurnUndo modern in-turn steers', () => {
+  function prompt(value: string, turnId: number): WireRecord {
+    return {
+      type: 'turn.prompt',
+      input: [text(value)],
+      origin: { kind: 'user' },
+      promptId: value,
+      turnId,
+      trigger: 'normal',
+    };
+  }
+
+  it('does not number modern in-turn steers as extra turns', () => {
+    const records: WireRecord[] = [
+      prompt('first', 0),
+      {
+        type: 'turn.steer',
+        input: [text('more')],
+        origin: { kind: 'user', inTurn: true },
+        turnId: 0,
+      },
+      { type: 'turn.ended', turnId: 0, reason: 'completed' },
+      prompt('second', 1),
+      { type: 'turn.ended', turnId: 1, reason: 'completed' },
+    ];
+    const result = cutTurnUndo(wireLinesOf(records), new Set(), 1);
+    expect(result.anchors.map((anchor) => anchor.turnId)).toEqual([0, 1]);
+    expect(result.cut).toMatchObject({ index: 3, line: 3 });
+  });
+});

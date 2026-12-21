@@ -55,10 +55,10 @@ export const ERROR_CASES = [
     label: 'abort a read with an aborted signal',
     expect: 'abort-error-class-identity',
   },
-  { group: 'dns', label: 'lookup an unresolvable host', expect: 'dns-error-name' },
+  { group: 'dns', label: 'lookup an unresolvable host', expect: null },
   { group: 'zlib', label: 'gunzip a non-gzip buffer', expect: null },
   { group: 'stream', label: 'emit error after end', expect: null },
-  { group: 'net', label: 'listen on an occupied port', expect: 'socket-errno-native' },
+  { group: 'net', label: 'listen on an occupied port', expect: null },
   { group: 'child_process', label: 'exec a missing binary', expect: null },
 ];
 
@@ -98,24 +98,6 @@ export const ERROR_GAPS = [
     workaround:
       'branch on err.name === "AbortError" || err.code === "ABORT_ERR", never on the class',
     severity: 'high',
-  },
-  {
-    key: 'dns-error-name',
-    observable: 'error.name and error.errno for a failed lookup',
-    node: 'name "Error", errno -3008',
-    bun: 'name "DNSException", errno 4',
-    breaks: 'a catch that branches on err.name, and any code that maps errno to a symbol',
-    workaround: 'branch on err.code === "ENOTFOUND"; treat name and errno as unstable',
-    severity: 'medium',
-  },
-  {
-    key: 'socket-errno-native',
-    observable: 'error.errno for a failed listen (EADDRINUSE)',
-    node: '-4091, a negative libuv-style number',
-    bun: '10048, the raw Windows WSA error code',
-    breaks: 'code that switches on errno, or logs it expecting one sign convention',
-    workaround: 'branch on err.code === "EADDRINUSE"; never compare errno numerically',
-    severity: 'medium',
   },
 ];
 

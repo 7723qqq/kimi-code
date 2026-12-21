@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, spyOn } from 'bun:test';
 
-import { CoreLoopEvent, coreTurnStart } from '#/agent/loop/coreLoopEvent';
+import type { CoreLoopEvent} from '#/agent/loop/coreLoopEvent';
+import { coreTurnStart } from '#/agent/loop/coreLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { InMemorySkillCatalog } from '#/features/skill/catalog/registry';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
@@ -177,7 +178,7 @@ describe('promptWithSkills', () => {
         event.type === '[rpc]' &&
         (event.event === 'skill.activated' ||
           (event.event === 'core.loop.event' &&
-            (event.args as unknown as CoreLoopEvent).event.type === 'turn.started')),
+            (event.args as CoreLoopEvent).event.type === 'turn.started')),
     );
     expect(
       events.map((event) => (event.event === 'core.loop.event' ? 'turn.started' : event.event)),
@@ -185,7 +186,7 @@ describe('promptWithSkills', () => {
     expect(
       events.slice(0, 2).map((event) => (event.args as { readonly skillName?: string }).skillName),
     ).toEqual(['review', 'security']);
-    const turnStarted = (events[2]?.args as unknown as CoreLoopEvent).event as Extract<
+    const turnStarted = (events[2]?.args as CoreLoopEvent).event as Extract<
       CoreLoopEvent['event'],
       { type: 'turn.started' }
     >;
@@ -242,7 +243,7 @@ describe('promptWithSkills', () => {
         event.type === '[rpc]' &&
         (event.event === 'skill.activated' ||
           (event.event === 'core.loop.event' &&
-            (event.args as unknown as CoreLoopEvent).event.type === 'turn.started')),
+            (event.args as CoreLoopEvent).event.type === 'turn.started')),
     );
     expect(
       events.map((event) => (event.event === 'core.loop.event' ? 'turn.started' : event.event)),
@@ -333,7 +334,7 @@ describe('promptWithSkills', () => {
         (event) =>
           event.type === '[rpc]' &&
           event.event === 'core.loop.event' &&
-          (event.args as unknown as CoreLoopEvent).event.type === 'turn.started',
+          (event.args as CoreLoopEvent).event.type === 'turn.started',
       );
       expect(started).toHaveLength(2);
     },

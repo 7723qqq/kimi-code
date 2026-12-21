@@ -1,7 +1,7 @@
 /**
  * Cache-control breakpoint placement for the Anthropic Messages wire format.
  *
- * The legacy kosong provider and the v2 requester both delegate here, so the
+ * The core provider and the v2 requester both delegate here, so the
  * two copies that used to drift are gone. Placement assumes the wire history
  * grows by `historyGap` messages between consecutive requests: the assistant
  * reply plus one merged user turn. The stable breakpoint therefore sits

@@ -16,10 +16,10 @@ import {
   truncateTextToTokensFromEnd,
 } from '#/llm-adapter/contract/compaction';
 import {
-  estimateTokens,
-  estimateTokensForMessage,
-  estimateTokensForMessages,
-} from '#/llm-adapter/contract/tokens';
+  estimateMessagesTokens,
+  estimateMessageTokens,
+  estimateTextTokens,
+} from '@moonshot-ai/core/llm/context-usage';
 
 import type { ContextMessage, PromptOrigin } from './types';
 
@@ -27,6 +27,7 @@ export { buildCompactionElisionText };
 
 export const COMPACT_USER_MESSAGE_MAX_TOKENS = 20_000;
 export const COMPACT_USER_MESSAGE_HEAD_TOKENS = 2_000;
+export const IN_FLIGHT_TURN_MAX_TOKENS = 20_000;
 export const COMPACTION_ELISION_VARIANT = 'compaction_elision';
 export const COMPACTION_SUFFIX_ELISION_VARIANT = 'compaction_suffix_elision';
 export const HEAD_TAIL_RETENTION_STRATEGY_ID = 'head-tail-v1';
@@ -43,8 +44,16 @@ export interface TokenEstimate {
   readonly messages: (messages: readonly ContextMessage[]) => number;
 }
 
+function estimateTokensForMessage(message: ContextMessage): number {
+  return estimateMessageTokens(message as never);
+}
+
+function estimateTokensForMessages(messages: readonly ContextMessage[]): number {
+  return estimateMessagesTokens(messages as never);
+}
+
 export const defaultTokenEstimate: TokenEstimate = {
-  text: estimateTokens,
+  text: estimateTextTokens,
   message: estimateTokensForMessage,
   messages: estimateTokensForMessages,
 };
@@ -178,7 +187,13 @@ function retainHeadTail(input: CompactionRetentionInput): CompactionRetentionRes
   );
   const latestFallbackBudget =
     suffix.length === 0
-      ? Math.max(0, TRUNCATION_NOTICE_SLACK_TOKENS - head.usedTokens - suffixSpan.usedTokens)
+      ? Math.max(
+          0,
+          TRUNCATION_NOTICE_SLACK_TOKENS -
+            unsummarized.usedTokens -
+            head.usedTokens -
+            suffixSpan.usedTokens,
+        )
       : 0;
   const tail = takeTrailingMessages(
     summarizedUsers.slice(head.messages.length),
@@ -424,6 +439,31 @@ function retainSuffixMessages(
   };
 }
 
+export function boundInFlightTurn(
+  messages: readonly ContextMessage[],
+  maxTokens: number,
+  estimate: TokenEstimate,
+): ContextMessage[] {
+  if (messages.length === 0) return [];
+  if (estimate.messages(messages) <= maxTokens) return [...messages];
+  if (!(maxTokens > 0)) return [];
+  const units = groupSuffixUnits(messages, estimate.messages);
+  const selected: (readonly ContextMessage[])[] = [];
+  let usedTokens = 0;
+  for (let index = units.length - 1; index >= 0; index--) {
+    const unit = units[index];
+    if (unit === undefined) continue;
+    if (unit.tokens > maxTokens - usedTokens) break;
+    selected.push(unit.messages);
+    usedTokens += unit.tokens;
+  }
+  selected.reverse();
+  const kept = selected.flat();
+  let start = 0;
+  while (start < kept.length && kept[start]?.role === 'tool') start += 1;
+  return kept.slice(start);
+}
+
 function groupSuffixUnits(
   suffix: readonly ContextMessage[],
   estimateMessages: (messages: readonly ContextMessage[]) => number,
@@ -547,7 +587,10 @@ export function truncatePendingUserMessage(
   let candidate = buildCandidate(textBudget);
   const candidateTokens = estimate.message(candidate);
   if (candidateTokens > maxTokens) {
-    candidate = buildCandidate(textBudget - (candidateTokens - maxTokens) - 1);
+    const retryBudget = textBudget - (candidateTokens - maxTokens) - 1;
+    if (retryBudget <= 0) return undefined;
+    candidate = buildCandidate(retryBudget);
+    if (estimate.message(candidate) > maxTokens) return undefined;
   }
   return candidate;
 }

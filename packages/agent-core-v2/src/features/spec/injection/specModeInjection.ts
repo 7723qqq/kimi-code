@@ -45,6 +45,7 @@ export class SpecModeInjection extends Service {
           if (data === null) {
             if (!this.states.get(specWasActiveKey)) return;
             this.states.set(specWasActiveKey, false);
+            if (run.phase === 'complete' || run.phase === 'blocked') return;
             return SPEC_MODE_EXIT_REMINDER;
           }
           const specDir = data.dir;
@@ -70,7 +71,7 @@ export class SpecModeInjection extends Service {
           if (cadence.variant === 'sparse') {
             return specModeReminder(SPEC_MODE_SPARSE_REMINDER, specDir, cadence.turnsSinceFull);
           }
-          return undefined;
+          return;
         },
       ),
     );

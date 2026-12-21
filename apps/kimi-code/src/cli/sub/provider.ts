@@ -60,7 +60,7 @@ function loadProviderWrite(): Promise<ProviderWriteModule> {
 }
 
 // The catalog helpers and the catalog fetcher ride the SDK catalog module
-// (kosong kernel); they load on dispatch so registering the command group
+// (core kernel); they load on dispatch so registering the command group
 // stays light. DEFAULT_CATALOG_URL is registration-time and comes from the
 // zero-dependency runtime module instead.
 type CatalogModule = typeof import('@moonshot-ai/kimi-code-sdk/catalog');
@@ -827,7 +827,7 @@ export async function handleProviderList(deps: ProviderDeps, opts: ListOptions):
   for (const id of providerIds) {
     const provider = config.providers[id]!;
     const aliases = modelsByProvider.get(id) ?? [];
-    const sourceLabel = providerSourceLabel(provider);
+    const sourceLabel = providerSourceLabel(provider, config.providerRegistries);
     deps.stdout.write(
       `${id}  type=${provider.type}  models=${String(aliases.length)}  source=${sourceLabel}\n`,
     );
@@ -1190,12 +1190,12 @@ function sanitizeProvidersForOutput(
   }
   return out;
 }
-function providerSourceLabel(provider: KimiConfig['providers'][string]): string {
-  const source = provider.source;
-  if (source !== undefined) {
-    if (source['kind'] === 'apiJson' && typeof source['url'] === 'string') {
-      return `apiJson(${source['url']})`;
-    }
+function providerSourceLabel(
+  provider: KimiConfig['providers'][string],
+  registries: KimiConfig['providerRegistries'],
+): string {
+  if (provider.registry !== undefined) {
+    return `apiJson(${registries?.[provider.registry]?.url ?? provider.registry})`;
   }
   if (provider.oauth !== undefined) return 'oauth';
   return 'inline';

@@ -69,6 +69,14 @@ export default defineConfig({
           priority: 90,
           test: /node_modules[\\/]zod[\\/]/,
         },
+        {
+          // replay.ts has no runtime imports; isolating it keeps the lite and
+          // sdk-rpc chunks out of a circular chunk import where the base class
+          // would be undefined when the subclass evaluates.
+          name: 'node-sdk-replay',
+          priority: 85,
+          test: /node-sdk[\\/]src[\\/]replay\.ts$/,
+        },
       ],
     },
   },

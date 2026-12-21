@@ -159,6 +159,7 @@ describe('UI preferences store', () => {
 
     savePinnedSessions(['offline']);
     await vi.waitFor(() => {
+      expect(api.patchUiPreferences).toHaveBeenCalledTimes(1);
       expect(uiPreferences.hasQueued()).toBe(true);
     });
 

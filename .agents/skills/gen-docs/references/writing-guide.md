@@ -184,7 +184,7 @@ Body…
 
 发布之前，确认下面这些值和文档其他部分一致：
 
-- **Base URL**：与 [Kimi 平台规则](../../../../docs/AGENTS.md#kimi-平台规则) 里的表格一致
+- **Base URL**：与 [Kimi 平台规则](../../../../docs/DEVELOP.md#kimi-platform-rules) 里的表格一致
 - **升级命令**：与对应语言的入门指南一致（[中文](../../../../docs/zh/guides/getting-started.md) / [English](../../../../docs/en/guides/getting-started.md)）
 - **模型 ID**：用 `kimi-for-coding`，不用带版本号的模型名
 - **登录命令**：`/login`，不是 `/setup`

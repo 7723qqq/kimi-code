@@ -1,7 +1,7 @@
 import { access, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'pathe';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 
 import '#/index';
 import type { Scope } from '#/_base/di/scope';
@@ -88,7 +88,7 @@ describe('session import hint lifecycle hooks', () => {
     await disposeApp();
     await rm(join(homeDir, 'cache', SESSION_IMPORT_HINT_KEY), { force: true });
 
-    const next = startApp(undefined);
+    const next = startApp();
     await next.fork({
       sourceSessionId: 'session-cli',
       newSessionId: 'session-cli-fork',
@@ -107,7 +107,7 @@ describe('session import hint lifecycle hooks', () => {
   );
 
   it('does not mark child sessions created by CLI', async () => {
-    const sessions = startApp(undefined);
+    const sessions = startApp();
     await sessions.create({ workDir, sessionId: 'session-parent', clientKind: 'desktop' });
     await sessions.createChild({
       sourceSessionId: 'session-parent',
@@ -118,9 +118,9 @@ describe('session import hint lifecycle hooks', () => {
   });
 
   it('does not mark when a CLI fork rolls back', async () => {
-    const sessions = startApp(undefined);
+    const sessions = startApp();
     await sessions.create({ workDir, sessionId: 'session-source', clientKind: 'desktop' });
-    vi.spyOn(app!.accessor.get(IProjectService), 'addVisibleClients').mockRejectedValueOnce(
+    spyOn(app!.accessor.get(IProjectService), 'addVisibleClients').mockRejectedValueOnce(
       new Error('projects.json write failed'),
     );
 

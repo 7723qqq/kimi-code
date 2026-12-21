@@ -31,11 +31,17 @@ export const GOOGLE_AI_PLAN_PROVIDER_ID = 'google-ai-plan';
 // (Apache-2.0), the same default GOOGLE_DEFAULT_CLIENT_ID falls back to, so
 // tokens obtained through this login flow refresh against their issuing
 // client instead of failing with a missing-client configuration error.
-export const GOOGLE_AI_PLAN_CLIENT_ID =
-  process.env['GOOGLE_AI_PLAN_CLIENT_ID'] ||
-  '681255809395-oo8ft2oprdrnp9e3aqf6av3hmdib135j.apps.googleusercontent.com';
-export const GOOGLE_AI_PLAN_CLIENT_SECRET =
-  process.env['GOOGLE_AI_PLAN_CLIENT_SECRET'] || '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';
+function configuredOr(value: string | undefined, fallback: string): string {
+  return value !== undefined && value !== '' ? value : fallback;
+}
+export const GOOGLE_AI_PLAN_CLIENT_ID = configuredOr(
+  process.env['GOOGLE_AI_PLAN_CLIENT_ID'],
+  '681255809395-oo8ft2oprdrnp9e3aqf6av3hmdib135j.apps.googleusercontent.com',
+);
+export const GOOGLE_AI_PLAN_CLIENT_SECRET = configuredOr(
+  process.env['GOOGLE_AI_PLAN_CLIENT_SECRET'],
+  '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',
+);
 export const GOOGLE_AI_PLAN_AUTH_ENDPOINT = 'https://accounts.google.com/o/oauth2/v2/auth';
 export const GOOGLE_AI_PLAN_TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token';
 export const GOOGLE_AI_PLAN_QUOTA_SCOPE =

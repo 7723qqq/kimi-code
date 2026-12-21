@@ -299,7 +299,7 @@ if (process.argv.some((arg) => arg.includes('--probe'))) process.stdout.write('x
         const pidfile = join(dir, 'pid');
         const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh, bootstrapTimeoutMs: 100 });
         try {
-          const pending = bridge.connect().then(() => undefined, (error: unknown) => error);
+          const pending = bridge.connect().then(() => {}, (error: unknown) => error);
           await waitForAssertion(
             () => {
               expect(readFileSync(pidfile, 'utf8').trim()).not.toBe('');
@@ -337,7 +337,7 @@ if (process.argv.some((arg) => arg.includes('--probe'))) process.stdout.write('x
         const pidfile = join(dir, 'pid');
         const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh, versionTimeoutMs: 100 });
         try {
-          const pending = bridge.probe().then(() => undefined, (error: unknown) => error);
+          const pending = bridge.probe().then(() => {}, (error: unknown) => error);
           await waitForAssertion(
             () => {
               expect(readFileSync(pidfile, 'utf8').trim()).not.toBe('');
@@ -925,7 +925,7 @@ done
             method: 'GET', path: '/held', headers: {}, timeoutMs: 10,
           });
           await expect(request).rejects.toThrow('host request timed out');
-          await waitForAssertion(() => expect(readFileSync(join(dir, 'cancel'), 'utf8')).toContain('"type":"http.cancel"'));
+          await waitForAssertion(() =>{  expect(readFileSync(join(dir, 'cancel'), 'utf8')).toContain('"type":"http.cancel"'); });
         } finally {
           bridge.dispose();
         }
@@ -1017,7 +1017,7 @@ describe('host WebSocket backpressure', () => {
     try {
       await new Promise<void>((resolve) => ws.once('open', resolve));
       ws.send(JSON.stringify({ type: 'subscribe', request_id: 'r1', session_id: 's-hidden' }));
-      await waitForAssertion(() => expect(sent).toHaveLength(1));
+      await waitForAssertion(() =>{  expect(sent).toHaveLength(1); });
 
       push(JSON.stringify({
         type: 'event.session.created',
@@ -1045,7 +1045,7 @@ describe('host WebSocket backpressure', () => {
         payload: { sessionId: 's-hidden', visibility: ['cli'] },
       }));
 
-      await waitForAssertion(() => expect(frames).toHaveLength(2));
+      await waitForAssertion(() =>{  expect(frames).toHaveLength(2); });
       expect(frames).toEqual([
         {
           type: 'event.session.created',
@@ -1073,7 +1073,7 @@ describe('host WebSocket backpressure', () => {
     expect(stream.destroyed).toBe(false);
     for (let frame = 0; frame < 3; frame += 1) rpc.write({ type: 'http.res', body });
     expect(stream.destroyed).toBe(true);
-    await waitForAssertion(() => expect(onClose).toHaveBeenCalledWith(expect.objectContaining({ name: 'RpcBackpressureError' })));
+    await waitForAssertion(() =>{  expect(onClose).toHaveBeenCalledWith(expect.objectContaining({ name: 'RpcBackpressureError' })); });
   });
 });
 
@@ -1126,7 +1126,7 @@ describe('host management routes', () => {
       homeDir: home,
       logLevel: 'silent',
     });
-    const probe = spyOn(SshKapBridge.prototype, 'probe').mockResolvedValue(undefined);
+    const probe = spyOn(SshKapBridge.prototype, 'probe').mockResolvedValue();
     const request = (method: string, path: string, body?: unknown) => fetch(`http://127.0.0.1:${server.port}${path}`, {
       method,
       headers: { authorization: `Bearer ${server.authTokenService.getToken()}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
@@ -1208,7 +1208,7 @@ void serve();
         try {
           const session = await bridge.connect();
           await expect(session.request({ method: 'GET', path: '/api/v1/healthz', headers: {} })).rejects.toBeInstanceOf(HostRequestError);
-          await waitForAssertion(() => expect(bridge.session).toBeUndefined());
+          await waitForAssertion(() =>{  expect(bridge.session).toBeUndefined(); });
           const listWorkspaces = () => get('/api/v1/workspaces?hosts=include');
           const listSessions = () => get('/api/v1/sessions?hosts=include');
           const first = await Promise.all([listWorkspaces(), listSessions()]);
@@ -1279,9 +1279,9 @@ describe('host HTTP proxy', () => {
     try {
       await new Promise<void>((resolve) => socket.once('connect', resolve));
       socket.write('POST /api/v1/hosts/dev/proxy/api/v1/sessions/s1/messages HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 1\r\nConnection: close\r\n\r\nx');
-      await waitForAssertion(() => expect(sessionRequest).toBeDefined());
+      await waitForAssertion(() =>{  expect(sessionRequest).toBeDefined(); });
       socket.destroy();
-      await waitForAssertion(() => expect(sessionRequest.signal?.aborted).toBe(true));
+      await waitForAssertion(() =>{  expect(sessionRequest.signal?.aborted).toBe(true); });
     } finally {
       socket.destroy();
       await app.close();
@@ -1581,7 +1581,7 @@ describe('stdio rpc transport', () => {
       await requestStarted;
       client.send({ type: 'http.cancel', id: 'cancel' });
       client.send({ type: 'http.req', id: 'next', method: 'GET', path: '/next', headers: {} });
-      await waitForAssertion(() => expect(client.frames.some((frame) => frame['id'] === 'next')).toBe(true));
+      await waitForAssertion(() =>{  expect(client.frames.some((frame) => frame['id'] === 'next')).toBe(true); });
       await sleep(150);
       expect(client.frames.some((frame) => frame['id'] === 'cancel')).toBe(false);
     } finally {
@@ -1629,7 +1629,7 @@ describe('stdio rpc transport', () => {
     attachRpcStream(stream, { app, wssV1 });
     try {
       stream.push(`${JSON.stringify({ type: 'ws.open', id: 'live', path: '/api/v1/ws' })}\n`);
-      await waitForAssertion(() => expect(connected).toBeDefined());
+      await waitForAssertion(() =>{  expect(connected).toBeDefined(); });
       for (let message = 0; message < 100; message += 1) connected.send('x'.repeat(1024));
       expect(connected.bufferedAmount).toBe(0);
       hold = true;
@@ -1660,7 +1660,7 @@ describe('stdio rpc transport', () => {
       });
       attachRpcStream(stream, { app, wssV1 });
       stream.push(`${JSON.stringify({ type: 'ws.open', id: 'slow', path: '/api/v1/ws' })}\n`);
-      await waitForAssertion(() => expect(connected).toBeDefined());
+      await waitForAssertion(() =>{  expect(connected).toBeDefined(); });
       stream.emit('drain');
       connected.send('first');
       stream.emit('drain');

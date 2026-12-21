@@ -1,7 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 import { partialEvidence } from './test-infra/shard-progress.mjs';
@@ -141,7 +140,7 @@ function groupedCases(results, markOf) {
 }
 
 function marker(earlier) {
-  if (earlier.every(night => night.missing === true)) return () => undefined;
+  if (earlier.every(night => night.missing === true)) return () => {};
   const indexes = earlier.map(nightIndex);
   return (result, failure) => crossNight(indexes, result, failure);
 }
@@ -258,7 +257,11 @@ function caseSection(results, fullResults, history) {
   if (groups.length === 0) return [];
   const failures = results.flatMap(result => result.failures);
   const lines = caseLines(groups, fullResults);
-  const reran = failures.length > 0 && (results.some(result => result.rerun !== undefined) || failures.some(failure => failure.repeats !== undefined));
+  let reran = false;
+  if (failures.length > 0) {
+    if (results.some(result => result.rerun !== undefined)) reran = true;
+    else if (failures.some(failure => failure.repeats !== undefined)) reran = true;
+  }
   const header = [...(reran ? [verdictLine(failures)] : []), ...crossNightLine(results, markOf, earlier)];
   return [heading(failures.length > 0 ? `没通过的用例（${failures.length} 条）` : '用例以外的错误'), plain([...header, ...lines])];
 }
@@ -280,7 +283,7 @@ function partSection(run, part, jobs, results, candidates, history) {
 }
 
 export function failureCard({ run, jobs, results, triage, rehearsal = false, candidates, history = [], scorecardLine }) {
-  if (!somethingFailed(jobs, results)) return undefined;
+  if (!somethingFailed(jobs, results)) return;
   const readable = results.filter(result => result.unreadable === undefined);
   const unreadable = results.filter(result => result.unreadable !== undefined);
   const elements = [plain([`${run.head_branch}@${run.head_sha.slice(0, 9)} · ${EVENTS[run.event] ?? run.event}`, ...(scorecardLine === undefined ? [] : [scorecardLine])])];
@@ -413,7 +416,7 @@ export async function notify({ runId, runUrl, resultsDir, resultsDownloadFailed 
     const results = [...readResults(resultsDir), ...(resultsDownloadFailed ? [{ unreadable: '下载 e2e-results-* artifact 失败' }] : [])];
     const record = nightRecord({ run, jobs, results });
     const partial = await interruptedShards({ jobs, github, catalog, run });
-    if (partial.length) record.interruptedShards = partial;
+    if (partial.length > 0) record.interruptedShards = partial;
     const { history, problems } = await earlierNights(loadHistory, run);
     const map = mapForRun ? mapForRun(run.head_sha) : featureMap;
     const scores = scorecard({ record, history, metricDocuments: metrics.documents, problems: [...metrics.problems, ...problems], featureMap: map, catalog });
@@ -471,7 +474,10 @@ async function main() {
   const triage = triageValue === undefined || triageValue === '' ? undefined : triageUser(triageValue);
   const github = githubClient({ token: settings.GH_TOKEN, repo: settings.GITHUB_REPOSITORY, apiUrl: process.env.GITHUB_API_URL });
   const post = dryRun
-    ? async card => console.log(JSON.stringify(card, null, 2))
+    ? card => {
+        console.log(JSON.stringify(card, null, 2));
+        return Promise.resolve();
+      }
     : card => send({ webhook: settings.FEISHU_E2E_WEBHOOK, secret: settings.FEISHU_E2E_SECRET, card });
   const runUrl = `${process.env.GITHUB_SERVER_URL ?? 'https://github.com'}/${settings.GITHUB_REPOSITORY}/actions/runs/${settings.GITHUB_RUN_ID}`;
   const rehearsal = values.rehearsal;
@@ -507,4 +513,4 @@ async function main() {
   else console.log(dryRun ? 'Printed the Feishu card above instead of sending it (--dry-run).' : 'Posted the failed jobs and cases to Feishu.');
 }
 
-if (process.argv[1] !== undefined && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) await main();
+if (process.argv[1] !== undefined && realpathSync(process.argv[1]) === realpathSync(import.meta.filename)) await main();

@@ -47,9 +47,6 @@ interface InputAreaProps {
   onAuthAction?: () => void;
 }
 
-const SWITCH_CACHE_NOTE =
-  'Note: Switching models or thinking effort invalidates the existing prompt cache. Start a new conversation to avoid extra token costs.';
-
 function adjustHeight(textarea: HTMLTextAreaElement | null) {
   if (!textarea) return;
   textarea.style.height = 'auto';
@@ -57,6 +54,7 @@ function adjustHeight(textarea: HTMLTextAreaElement | null) {
 }
 
 export function InputArea({ onAuthAction }: InputAreaProps) {
+  const switchCacheNote = t('inputArea.switchCacheNote');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const [text, setText] = useState('');
@@ -136,7 +134,7 @@ export function InputArea({ onAuthAction }: InputAreaProps) {
   const showProviderGroups = modelGroups.length > 1;
   const currentModelLabel =
     currentModelConfig === undefined
-      ? 'No models available'
+      ? t('inputArea.noModels')
       : showProviderGroups
         ? `${currentModelConfig.name} · ${providerDisplayName(currentModelConfig.provider, currentModelConfig.provider_name)}`
         : currentModelConfig.name;
@@ -451,8 +449,8 @@ export function InputArea({ onAuthAction }: InputAreaProps) {
             onPaste={handlePaste}
             placeholder={
               isStreaming
-                ? 'Add a follow-up…'
-                : 'Ask Kimi Code… (/ commands · @ files · Alt+K code)'
+                ? t('inputArea.followUpPlaceholder')
+                : t('inputArea.placeholder')
             }
             className={cn(
               'w-full min-h-12 max-h-35 px-2.5 py-1.5 text-xs leading-relaxed',
@@ -481,7 +479,7 @@ export function InputArea({ onAuthAction }: InputAreaProps) {
                             has no room for both. */}
                         <span className="flex min-w-0 items-center text-xs">
                           <span className="truncate">
-                            {currentModelConfig?.name ?? 'No models available'}
+                            {currentModelConfig?.name ?? t('inputArea.noModels')}
                           </span>
                           {currentModelConfig !== undefined && showProviderGroups && (
                             <span className="shrink-[3] truncate text-muted-foreground max-[520px]:hidden">
@@ -523,7 +521,7 @@ export function InputArea({ onAuthAction }: InputAreaProps) {
                     <>
                       <DropdownMenuSeparator />
                       <div className="px-3 py-1.5 text-[10px] leading-snug whitespace-normal text-muted-foreground">
-                        {SWITCH_CACHE_NOTE}
+                        {switchCacheNote}
                       </div>
                     </>
                   )}
@@ -536,7 +534,7 @@ export function InputArea({ onAuthAction }: InputAreaProps) {
                 efforts={currentModelConfig?.support_efforts}
                 alwaysOn={currentModelConfig?.capabilities.includes('always_thinking')}
                 disabled={isStreaming || isSwitchingWorkspace}
-                cacheNote={hasConversationHistory ? SWITCH_CACHE_NOTE : undefined}
+                cacheNote={hasConversationHistory ? switchCacheNote : undefined}
                 onToggle={toggleThinking}
                 onSelectEffort={selectThinkingEffort}
               />
@@ -583,8 +581,8 @@ export function InputArea({ onAuthAction }: InputAreaProps) {
         open={showPlanModeConfirm}
         onOpenChange={setShowPlanModeConfirm}
         title={t('inputArea.exitPlanMode')}
-        description="The agent is still working. Exiting plan mode now will affect the current turn. Are you sure you want to exit plan mode immediately?"
-        confirmLabel="Exit Now"
+        description={t('inputArea.exitPlanConfirm')}
+        confirmLabel={t('inputArea.exitPlanNow')}
         onConfirm={handleConfirmExitPlanMode}
       />
     </div>

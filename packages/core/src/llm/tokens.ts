@@ -1,5 +1,5 @@
 import type { ContentPart, ToolCall, ToolDescription } from '@moonshot-ai/core/llm/message';
-import type { ImageTokenPricing } from '#/llm/modelFamily';
+import type { ImageTokenPricing } from '@moonshot-ai/core/llm/modelFamily';
 
 export interface EstimableMessage {
   readonly role: string;

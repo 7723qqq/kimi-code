@@ -35,8 +35,12 @@ import {
 import { apiRequestId, type LLMRequestTrace } from '#/agent/loop/requestObservation';
 import type { FinishReason, LlmTiming } from '@moonshot-ai/core/llm/response';
 import type { ThinkingEffort } from '@moonshot-ai/core/llm/request';
-import { type TokenUsage } from '@moonshot-ai/core/llm/usage';
-import { emptyUsage as emptyHumanUsage, usageFromCore } from '#human/llm/usage';
+import {
+  emptyUsage,
+  mergeUsagePatch,
+  toPublicUsage,
+  type TokenUsage,
+} from '@moonshot-ai/core/llm/usage';
 import type { AssistantMessage, Message, UserMessage } from '@moonshot-ai/core/llm/message';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { ContextSpliced } from '#/agent/contextMemory/contextEvents';
@@ -333,7 +337,7 @@ export class AgentTurnProjection {
         step: step.number,
         firstStepOfTurn: step.number === 1,
         signal: step.signal,
-        usage: usageFromCore(step.usage) ?? emptyHumanUsage(),
+        usage: step.usage ?? emptyUsage(),
         finishReason,
         tools: step.tools,
         stopTurn: step.tools.some((tool) => tool.result?.stopTurn === true),
@@ -566,12 +570,15 @@ export class AgentTurnProjection {
             ? outcome.rawError
             : undefined;
         const step = this.active?.current;
-        if (step !== undefined && outcome.type === 'done') step.timing = outcome.timing;
+        if (step !== undefined && outcome.type === 'done') {
+          step.timing = outcome.timing;
+          step.usage = toPublicUsage(outcome.usage);
+        }
         return;
       }
       case 'llm.delta.usage': {
         const step = this.active?.current;
-        if (step !== undefined) step.usage = mergeUsage(step.usage, event.usage);
+        if (step !== undefined) step.usage = toPublicUsage(mergeUsagePatch(step.usage, event.usage));
         return;
       }
       case 'llm.delta.finish': {
@@ -873,7 +880,6 @@ export class AgentTurnProjection {
       active.steps,
       active.streamPartCount,
       active.current?.pendingToolIds.size ?? 0,
-      active.retry?.nextAttempt ?? 0,
     ].join(':');
     const watch = { timer: undefined as unknown as NodeJS.Timeout, signature: signatureOf(), since: Date.now(), lastWarnAt: 0 };
     watch.timer = setInterval(() => {
@@ -926,13 +932,4 @@ function createStepState(number: number, signal: AbortSignal, uuid: string = ran
 
 function signalReason(signal: AbortSignal): unknown {
   return signal.reason as unknown;
-}
-
-function mergeUsage(base: TokenUsage | undefined, patch: Partial<TokenUsage>): TokenUsage {
-  return {
-    inputOther: patch.inputOther ?? base?.inputOther ?? 0,
-    output: patch.output ?? base?.output ?? 0,
-    inputCacheRead: patch.inputCacheRead ?? base?.inputCacheRead,
-    inputCacheCreation: patch.inputCacheCreation ?? base?.inputCacheCreation ?? 0,
-  };
 }

@@ -83,7 +83,7 @@ vi.mock('../../src/renderer/composables/useNativeTerminal', () => ({
   useNativeTerminal: () => ({
     open: ref(true),
     tabs: ref([{ id: 'tab-theme-1', status: 'running', exitCode: null }]),
-    panelTabOf: () => undefined,
+    panelTabOf: () => {},
     write: vi.fn(),
     resize: vi.fn(),
     onOutput: () => () => {},

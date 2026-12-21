@@ -60,7 +60,7 @@ afterEach(() => {
 describe('worktree list', () => {
   it('asks for fresh sizes only on an explicit refresh', async () => {
     const store = await loadedStore();
-    expect(api.listWorktrees).toHaveBeenLastCalledWith(undefined);
+    expect(api.listWorktrees).toHaveBeenLastCalledWith();
 
     const pending = Promise.withResolvers<WorktreeList>();
     api.listWorktrees.mockReturnValueOnce(pending.promise);
@@ -91,7 +91,7 @@ describe('worktree list', () => {
 
     await vi.advanceTimersByTimeAsync(WORKTREE_SIZE_BACKFILL_DELAY_MS);
     expect(api.listWorktrees).toHaveBeenCalledTimes(2);
-    expect(api.listWorktrees).toHaveBeenLastCalledWith(undefined);
+    expect(api.listWorktrees).toHaveBeenLastCalledWith();
 
     await vi.advanceTimersByTimeAsync(WORKTREE_SIZE_BACKFILL_DELAY_MS * (WORKTREE_SIZE_BACKFILL_MAX_ATTEMPTS + 3));
     expect(api.listWorktrees).toHaveBeenCalledTimes(1 + WORKTREE_SIZE_BACKFILL_MAX_ATTEMPTS);

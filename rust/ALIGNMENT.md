@@ -1,53 +1,326 @@
-# Rust desktop alignment ledger
+## 2026-12-21: Rust 模块完成度登记（按模块/文件记录）
 
-Baseline: `packages/kap-server/src/routes/*.ts` (173 route path literals) and
-the TS daemon client surface (`packages/app-core/src/api/daemon/client.ts`, 178
-async methods), versus `rust/desktop`, re-audited 2026-12-13 against the
-post-2.10.0 tree. Every row is done or N/A with a written justification based
-on actual TS desktop usage. A line-by-line audit of the Settings dialog
-(TS `SettingsDialog.vue` and its panels/composables versus the Rust
-`settings_*` sections) was completed and all discrepancies it found (wrong
-defaults/domains, wire shapes, field names, missing gating) were fixed; the
-fixes are called out inline below. The 2026-12-13 pass closed the gaps left
-by upstream changes after the first audit (goal judge frames, #5091 session
-worktrees, #5774 session references, client-configs) and fixed two dead
-endpoints the upstream tree had removed (`POST /search`, session
-environments listing) plus a live bug: plugin marketplace install/preview
-sent snake_case keys to strict camelCase kap schemas.
+> 只记录「这个模块/这个文件」的完成状态。同一模块多次修改时以最新一次为准。
 
-## Core conversation
+### 最近补全的模块（按要求未运行编译测试，均为未编译验证的新代码）
 
-| Feature | Status |
+| 模块 / 文件 | 状态 | 说明 |
+|---|---|---|
+| `packages/app-client/src/client/useMcpAuthorization.rs` | 已补全 | MCP 授权流程状态机：共享 flow、opened-flow 记账、refresh 代际、取消/重置/插件授权 |
+| `packages/app-client/src/composables/useFilePreview.rs` | 已补全 | 媒体 MIME、二进制嗅探、绝对路径归一、client/相对路径、预览路径校验、加载状态规则 |
+| `packages/app-client/src/composables/useWorktreeManageDialogs.rs` | 已补全 | 删除批次显示/结算/重试/关闭守卫 |
+| `packages/app-client/src/composables/usePlugins.rs` | 部分补全 | 错误分类/文案、目录身份与版本调和、能力错误清理、本地启用回滚、locale 解析 |
+| `packages/app-client/src/composables/usePanelTabs.rs` | 部分补全 | 预览宽度夹紧、会话宽度、tab id/key、浏览器 tab 分桶、移动排序、快照恢复去重、停靠上限 |
+| `packages/app-client/src/composables/useWorkspaceFiles.rs` | 部分补全 | PR 归一/相等、图片过大判定、有界图片 Blob LRU、suggest 回退策略 |
+| `packages/app-client/src/client/useSessionAdmin.rs` | 部分补全 | 本地日边界、列表/ids 查询构造、过滤键、选择状态机 |
+| `apps/desktop/src/backend/browser/browser-tool-schema.rs` | 已补全 | JSON-schema 的 merge/flatten 投影 |
+| `packages/app-core/src/client/diffFullTexts.rs` | 已补全 | hunk 头解析、旧文本重建、大小/行数上限 |
+| `packages/app-core/src/client/parseDiff.rs` | 已补全 | 统一 diff 解析（行号推进、hunk 重置、元数据/`\ No newline` 跳过） |
+| `packages/app-client/src/client/useSideChat.rs` | 部分补全 | pending close 持久化、target 列表与序号、父会话查找、pending 消息去重、submitting、草稿语义、运行/错误推导 |
+| `packages/app-client/src/client/submitRetry.rs` | 已补全 | 网络错误重试循环（500ms→1500ms，最多两次） |
+| `packages/app-client/src/client/promptPrediction.rs` | 已补全 | 预测状态机：每 session/source 仅一次、pending/latest 槽、停靠、accept 路由、提交 edited |
+| `packages/app-client/src/client/turnFileHistory.rs` | 已补全 | 信号代际归属、结算回调、条目上限、内容字节预算、按会话清理 |
+| `packages/app-client/src/client/useModelProviderState.rs` | 部分补全 | 模型查找/规范 id、当前模型、thinking 解析、切换回退、标签、刷新失败去重 |
+| `packages/app-client/src/client/sessionActions.rs` | 部分补全 | compact 路由、reload 合并与结果分类、导出守卫、undo 失败分类、fork 守卫 |
+| `packages/app-core/src/lib/modelThinking.rs` | 已补全 | 修正默认 effort 的支持性校验；补齐 levelDeclaredBy、thinkingLevelFromConfig、thinkingLevelForModelSwitch、mark/ackThinkingPending、effectiveThinkingLevel、thinkingLevelToConfig/ToPersist、isThinkingOn |
+| `packages/app-client/src/composables/useMentionMenu.rs` | 已补全 | 补上 TS 的 searchSeq 中止语义（新搜索使旧结果失效） |
+
+### 此前本会话补全的模块（同一工作树）
+
+| 模块 / 文件 | 状态 |
 |---|---|
-| Sessions list/create/open/rename/archive/restore/fork | done |
-| Session delete (`:delete`, two-step confirm) | done |
-| Batch archive/restore (`/sessions:archive|:restore` with per-item results parsed) | done |
-| Move session (`:move {work_dir}`, via worktree list in session menu) | done |
-| Turns page + WS subscribe + reducer fold (1245 cases) | done |
-| Older-page pagination (`before_ordinal`) | done |
-| Prompt submit (text + attachments), random prompt_id | done |
-| Approvals/questions interactions (+ feedback reject) | done |
-| Cancel session (`:cancel`) | done |
-| Queued prompts list + steer (`prompts:steer`) / abort item | done |
-| Direct steer on send (`POST /steer`, 转向 button while running; also when runningSendMode=steer) | done |
-| Abort current prompt (`prompts/{id}:abort` -> `:cancel` fallback) | done |
-| Undo turn (`:undo`) + opener text & attachment refill; `/undo [n]` selects nth undoable turn from the end | done |
-| Compact session (`:compact`, context panel + slash; queued while running, flushed on turn end) | done |
-| Title generate (`title/generate`, after first prompt of a new session); `/title` view/set | done |
-| Multi-agent subscribe/demux + agent tabs (frame `agent_id`) | done |
-| SideChat (`:btw` side agent, own WS view; multiple side agents per session with tab switching/new/close; per-session keep-alive snapshots across session switches; send carries model/thinking/permission/plan/swarm and clears only on backend ack (draft survives failures); two-step close with reliable backend close; stop button; failed-turn retry; `/btw` bare toggles the panel, `/btw <text>` with no session creates one) | done |
-| Goal frame display + goal queue CRUD/move (context panel) | done |
-| Goal set via profile `{goal_objective, plan_mode:false}` then prompt (`/goal` task form); pause/resume/cancel/replace/next/next manage subcommands | done |
-| Goal judge frames (`goal` frame `judge`: phase started/completed, mode checkin/completion, path subagent/transcript, ok/impossible/reason — validated like `toAppGoalJudge`) | done — verifying line (incl. independent-verification variant) in the dock goal capsule and context panel; rejected checkin shown with reason; cleared on goal end/session switch |
-| Spec mode toggle (`spec_mode` profile), status (context panel), resume (`/spec::resume`) | done |
-| Hello-world mode toggle/task form (`hello_world_mode` object), status (context panel), stage/next/waive | done |
-| Session worktree create flow (#5091): new-session environment picker (local/worktree, git/branches availability incl. not-a-repo/failed states), source-branch picker with persisted per-workspace source + use-remote prefs and include-local-changes gating, `worktree` setup request on session create (`source_branch`/`include_local_changes`/`use_remote`) | done — branch choice cycles via chip (TS popover picker); disk-usage reminder toast not ported |
-| Session worktree setup surface: progress block anchored after the first user turn (step labels incl. timedOut, commands-ran meta, included-changes note, expand/collapse), decision cards (fetch failed/timeout, conflict incl. files, disk full, create failed, stopped) and invalid cards (missing/branch-gone, recreate running/failed/stopped) with retry/create-from-local/create-from-remote/use-local/recreate/stop/manage/view-output actions (`/sessions/{id}/worktree:{retry,cancel,use_local,recreate}`), held-prompt state via setup status, sidebar environment tags (worktree/setting-up/invalid), send blocked while invalid, session cwd = worktree path | done — recreate progress shows the recreate run's own steps (TS replays the remembered original run); held first prompt is not rendered optimistically (server holds it until release) |
-| Session delete with worktree: `:delete {remove_worktree, delete_branch}` options in the confirm bar (inspect risk counts via `/worktrees:inspect`, other-session warning, delete-branch toggle default off), directory-kept outcome surfaced when `worktree.outcome=failed`; workspace create via `/worktrees:lookup` existing-project prompt (switch/create-anyway/cancel) | done |
-| Tower mode toggle, status (fetch + status line), teardown prompt, `{tower_mode, tower_base}` | done |
-| Swarm mode toggle + `/swarm <task>` (persisted via profile, prompt fields) | done |
-| Todo/usage/context frames | done |
-| Context item detail (`GET /sessions/{id}/context/items/{id}` parts + raw JSON, click row in context panel) | done |
+| `packages/app-composer/src/features/link/url.rs` | 已补全（新建） |
+| `packages/app-composer/src/model/snapshot.rs` | 已补全 |
+| `packages/app-composer/src/model/transactions.rs` | 已补全 |
+| `packages/app-composer/src/model/inlineLinks.rs` | 已补全 |
+| `packages/app-composer/src/model/schema.rs` | 已补全 |
+| `packages/app-composer/src/runtime/plugins.rs` | 已补全 |
+| `packages/app-composer/src/runtime/contracts.rs` | 已补全 |
+| `packages/app-composer/src/features/browser-reference/inventory.rs` | 已补全 |
+| `packages/app-composer/src/features/mention/skillActivation.rs` | 已补全 |
+| `packages/app-client/src/lib/composerMessageSnapshot.rs` | 已补全 |
+| `packages/app-client/src/lib/undoChoices.rs` | 已补全 |
+| `packages/app-client/src/lib/browserReferenceSubmission.rs` | 已补全 |
+| `packages/app-client/src/lib/quoteSelection.rs` | 已补全（纯函数子集） |
+| `packages/app-client/src/lib/chatGate.rs` | 已补全（前置） |
+| `packages/app-client/src/stores/files.rs` | 已补全（diff 状态机） |
+| `packages/app-client/src/stores/uiPreferences.rs` | 已补全 |
+| `packages/app-client/src/stores/config.rs` | 已补全 |
+| `packages/app-client/src/stores/auth.rs` | 已补全 |
+| `packages/app-client/src/stores/approvals.rs` | 已补全 |
+| `packages/app-client/src/stores/goalQueue.rs` | 已补全 |
+| `packages/app-client/src/composables/useFileDiffs.rs` | 已补全 |
+| `packages/app-client/src/composables/useSelectionQuoteBubble.rs` | 已补全 |
+| `packages/app-client/src/composables/useWorkspaceTrustActions.rs` | 已补全 |
+| `packages/app-client/src/composables/usePanelScroll.rs` | 已补全 |
+| `packages/app-client/src/composables/usePrPreview.rs` | 已补全 |
+| `packages/app-client/src/composables/useComposerDraft.rs` | 已补全 |
+| `packages/app-client/src/composables/useAttachmentUpload.rs` | 已补全 |
+| `packages/app-client/src/composables/useWorkspaceActions.rs` | 已补全 |
+| `packages/app-client/src/composables/useAppDialogs.rs` | 已补全 |
+| `packages/app-client/src/composables/useSlashMenu.rs` | 已补全 |
+| `packages/app-client/src/composables/usePanelTabDrag.rs` | 已补全 |
+| `packages/app-client/src/composables/useConversations.rs` | 已补全（会话池） |
+| `packages/app-client/src/composables/useGoalActions.rs` | 已补全 |
+| `packages/app-client/src/client/sessionSelection.rs` | 已补全 |
+| `packages/app-client/src/client/boot.rs` | 已补全（启动步骤追踪状态机） |
+| `packages/app-client/src/client/sessionRoute.rs` | 已补全（路由决策） |
+| `packages/app-client/src/stores/sessionList.rs` | 已补全（tombstone 与列表合并） |
+| `packages/app-client/src/stores/sessionRating.rs` | 已补全 |
+| `packages/app-core/src/client/conversationToTurns.rs` | 已补全（投影器辅助层） |
+| `packages/app-core/src/lib/transcriptStability.rs` | 已补全 |
+| `packages/app-core/src/lib/transcriptScroll/scrollController.rs` | 已补全（滚动决策 + 适配器逻辑） |
+| `packages/app-core/src/lib/storage.rs` | 已补全（草稿键辅助） |
+| `packages/app-core/src/modelThinking.rs` | 已补全（见上表） |
+| `apps/desktop/src/renderer/composables/useRuntimeEnvironment.rs` | 已补全 |
+| `apps/desktop/src/renderer/composables/useTranscriptScroll.rs` | 已补全 |
+| `apps/desktop/src/renderer/lib/browserOverlayMenu.rs` | 已补全 |
+| `apps/desktop/src/renderer/lib/nativeBrowser.rs` | 已补全 |
+| `apps/desktop/src/renderer/lib/keymap.rs` | 已补全（绑定解析） |
+| `apps/desktop/src/renderer/main.rs` | 已补全（启动纯推导） |
+| `apps/desktop/src/backend/entry.rs` | 已补全（纯辅助） |
+| `apps/desktop/src/backend/browser/browser-host-contract.rs` | 已补全 |
+| `apps/desktop/src/backend/browser/browser-host.rs` | 已补全（kept-session） |
+| `apps/desktop/src/main/server/connect.rs` | 已补全（token 脱敏、失败阶段） |
+| `apps/desktop/src/main/screenshot/screenshot-native.rs` | 已补全（isPixelRect/placementMonitor） |
+| `apps/desktop/src/main/screenshot/screenshot-capture-stream.rs` | 已补全（纯决策） |
+| `apps/desktop/src/main/screenshot/screenshot-diagnostics.rs` | 已补全（sameRect/edgeDifference） |
+| `apps/desktop/src/main/screenshot/screenshot-overlay-preload.rs` | 已补全（有效载荷/颜色校验） |
+| `apps/desktop/src/main/screenshot/types.rs` | 已补全（工具枚举、输出结果） |
+| `apps/desktop/src/main/browser/browser-user-agent-sync.rs` | 已补全（串行队列） |
+| `apps/desktop/src/main/browser/browser-wait.rs` | 已补全（纯判定） |
+| `apps/desktop/src/renderer/capture-host/capture-host.rs` | 已补全（流注册表） |
+| `apps/desktop/src/shared/browser-overlay.rs` | 已补全（消息校验器） |
+| `apps/desktop/src/main/ipc/handlers/releaseIpc.rs` | 已补全（输入规则） |
+| `apps/desktop/src/main/ipc/handlers/windowShellIpc.rs` | 已补全（输入判定） |
+| `apps/desktop/src/main/ipc/handlers/systemTerminalIpc.rs` | 已补全（输入规则） |
+| `packages/app-ui/src/index.rs` | 已补全（barrel） |
+| `packages/app-core/src/api/index.rs` | 已补全（barrel） |
+| `packages/app-components/src/index.rs` | 已补全（barrel） |
+| `packages/i18n/src/index.rs` | 已补全（barrel） |
+| `packages/app-i18n/src/app.rs`、`browser.rs` | 已补全（module 别名重导出） |
+| `packages/app-client/src/testing/worktreeFixtures.rs` | 已补全 |
+| `packages/app-client/src/stores/files.rs`（测试锁） | 已补全 |
+
+### 验证状态
+
+- 全量 `cargo test -p kimi-desktop` 最后一次可复现的绿灯：1141 passed / 0 failed；`cargo check --workspace` exit 0。
+- 用户要求「只补、不跑编译测试」之后的改动均未编译验证。同一工作树还有并行写入者改动，
+  收敛后应统一编译一次，以消除拼写/类型错误。
+
+## 2026-12-21: Rust 模块文档审计与整理
+
+- 审计范围：`rust/desktop/src` 下全部 1496 个 `.rs` 模块的模块级文档。
+- 发现并修复的违规：
+  - 386 个文件带通用样板头「Structured Rust twin … Function bodies are tracked via
+    TS_FUNCTIONS」——它宣称函数体仅由导出表跟踪，与许多文件已有的真实实现相矛盾。
+    统一改为既有的 `//! Port of `<TS path>`.` 形式；仍是纯声明镜像（无函数）的文件保留
+    `(N lines)` 行数标注，已有真实实现的不再标行数。
+  - 32 个文件只有泛化占位「Ported from the corresponding TypeScript module…」。26 个改为真实
+    TS 源路径；6 个对应源文件已不在 TS 树中（markdownEscape、httpHelpers、goalJudge、
+    htmlEscape、turnLines、GoalNotice.vue），如实注明「former … (no longer present in the TS tree)」。
+  - 2 个过期行数（quit-confirm 391→413、ipc-channels 234→241）已更正。
+  - `main.rs` 补上 crate 级文档（GPUI 前端 + TS 镜像的模块布局）。
+- 保留：目录 `mod.rs` 仅列出子模块，按 Rust 惯例不需要模块文档。
+- 验证：全树不再出现样板头或泛化占位（grep 0 命中）；改动仅涉及注释行，
+  `cargo check` 中除并行写入者正在编辑的 `toolCalls.rs` 外无任何错误。
+  全量 `cargo test` 最后一次可复现的绿灯为 1141 passed / 0 failed
+  （在文档审计之前），随后并行改动使树短暂不可编译，待其收敛后应复跑。
+
+## 2026-12-21: 测试隔离修复（全局 product tracker 串行化）
+
+- 根因：`backend/diagnostics/{telemetry,inbox,track}` 的测试持有 `track::test_lock`，
+  而 `app-client` 的 `useUpdateStatus` 与 `contracts` 测试直接 `set_product_tracker` 修改同一进程级全局
+  状态，并行运行时相互覆盖，表现为随机的单测失败（且每次不同的测试）。
+- 修复：`app-client/src/contracts.rs` 新增 `product_tracker_test_lock()`（cfg(test) 共享互斥锁），
+  `track::test_lock()` 委托到同一把锁；`useUpdateStatus` 与 `contracts` 中会替换 tracker 的测试
+  在测试体开头获取该锁。
+- 验证：连续 3 次 `cargo test -p kimi-desktop` 均 1141 passed / 0 failed（修复前每次随机 1-3 个失败）。
+
+## 历史记录（旧格式，已合并）
+
+早先的记录按「第 N 批」编号。这些批次覆盖的内容已按模块归入上方的「Rust 模块完成度登记」，
+不再以批次编号记录。保留要点：
+
+- composer 模型层：link/url、snapshot、transactions、inlineLinks、schema、plugins、documentCodec。
+- app-client 层：composerMessageSnapshot、undoChoices、skillActivation、slashCommands、files store、
+  useFileDiffs、quoteSelection、uiPreferences、useComposerDraft、useSelectionQuoteBubble、
+  useWorkspaceTrustActions、usePanelScroll、usePrPreview、useConversations 等。
+- desktop 主进程：screenshot 系列、browser overlay/UA 同步、backend entry、browser-host、
+  release/window shell/system terminal IPC、connect。
+- 全量套件在当时的验证中为绿；之后的改动见各模块条目与「验证状态」。
+
+## 2026-12-20: 严格 TS 路径镜像补齐（1325/1325 文件路径全覆盖）
+
+- 新增 `rust/tools/mirror_port.py`：严格按 TS 源路径一对一映射，绝不摊平或改名：
+  `apps/desktop/src/<rest>.ts|vue` → `rust/desktop/src/apps/desktop/src/<rest>.rs`；
+  `packages/<pkg>/src/<rest>.ts` → `rust/desktop/src/packages/<pkg>/src/<rest>.rs`
+  （覆盖 apps/desktop/{renderer,main,backend,shared} 及 app-client、app-core、
+  app-components、app-ui、app-composer、app-markdown、app-i18n、i18n-shared、
+  i18n、product、transcript 共 15 个 TS 源码区）。`check` 列出缺失，`generate`
+  生成缺失文件并按目录自动维护 `mod.rs`（保留 TS 原文件名大小写/连字符，
+  用 `#[path]` 声明；`en.ts` 与 `en/` 同名冲突时文件用 `en_file`）。
+- 结果：1325 个 TS 源文件全部有对应 Rust 路径（missing=0），新增 891 个文件并接入模块树；
+  `packages/mod.rs` 补齐 i18n、i18n-shared、product、transcript 四个包目录。
+- 内容状态：
+  - 100 个 locale 文件（app-i18n `locales/**` 96 + i18n 包 locales/index 等）为真实数据移植：
+    `locale_tree()` 返回与 TS default export 一致的嵌套 JSON，`locale_entries()` 为点号展平键值。
+  - 真实逻辑移植（带单测）：`backend/auth.rs`、`backend/diagnostics/{track,inbox}.rs`、
+    `renderer/api/{config,devBackend,bootstrap,index,types}.rs`。
+  - 其余 780 个新镜像文件为「符号面镜像」：记录 TS 源路径/行数及导出符号表，
+    完整逻辑仍待逐文件按 TS 实现补齐（未标记为已移植）。
+- 验证：`cargo check -p kimi-desktop` 通过；`cargo test -p kimi-desktop` 通过 494 passed, 0 failed
+  （修复 `browserReference` 单测与 TS `removedBrowserCaptureBindings` 语义不一致的断言）。
+
+## 2026-12-20: app-core 纯逻辑补齐 + Composer/Settings 组件拆分 + 0 警告收口
+
+- 补齐并加单测的 app-core TS 对应模块（文件名保持一致，`lib/mod.rs` / `client/mod.rs` 以 snake_case 模块名导出）：
+  - `lib/browserReference.rs`：BrowserReference / BrowserCapture / Target / Rect / Locator / Viewport / Screenshot 解析校验、`browser_capture_binding_id`、`removed_browser_capture_bindings`、`is_browser_reference_id`。
+  - `lib/modelSelectMenu.rs`：Provider / Option / Payload 类型与 `ModelSelectMenuAction` 序列化。
+  - `lib/nativeMenu.rs`：`NativeMenuItem` / `NativeMenuChoice` 全变体类型。
+  - `lib/rootKey.rs`、`lib/pinnedSessions.rs`、`lib/workspaceOrder.rs`、`lib/fileTypeIcon.rs`、`lib/sessionStats.rs`、`lib/planUsage.rs`、`lib/mergeWorkspaces.rs`、`lib/toolText.rs`、`lib/activitySummary.rs`、`lib/providerForm.rs`、`lib/providerPresets.rs` 等此前批次模块继续保留并纳入全量测试。
+  - `client/applyRecordDiff.rs`、`client/workspaceFolders.rs`、`client/collectTurnImages.rs`、`client/noticeFormat.rs`、`client/rowMemo.rs`。
+- Composer 巨型文件按 TS 组件边界拆分并补齐真实功能：
+  - `MentionMenu.rs`（mention 菜单）、`ModelSelectMenu.rs`（模型菜单）、`SlashMenu.rs` 内新增 `composer_slash_menu_el`（slash 菜单渲染）、`PromptOptimizeDialog.rs`（running / review / timeout 三态审查对话框，接受/放弃/重试/取消，接入 `optimize_draft` 与 `BackendMsg::OptimizedPrompt` / 新增 `BackendMsg::OptimizeFailed`）。
+  - 新增 `SessionStatsBar.rs`：由 `view.turns` 经 app-core `computeSessionStats` 实时计算轮次/步数/LLM 耗时/工具耗时/首 token 平均/速度/缓存命中/输入输出/上下文占比并渲染在 composer 下方。
+- Settings 组件按 TS 文件补齐：
+  - `PlanUsageCard.rs`（套餐用量卡片、额度行/重置时间/占比进度条/月度拆分/免费升级卡片，接入 settings account 页并替换中文硬编码）。
+  - `LanguageSwitcher.rs`（可复用语言切换器；提供 `apply_ui_locale` 统一写 ui_locale + save_ui_state + `/api/v1/locale`，接入 settings 与用户菜单）。
+  - `DockIconPicker.rs`（Dock 图标选择、持久化到 desktop-ui-state.json 的 `dock_icon_choice`，macOS 设置页可见）。
+  - `RuntimeEnvironmentDialog.rs`（`format_runtime_environment_overrides` / `parse_draft_overrides_preview` / `same_runtime_overrides` 纯逻辑移植与单测）。
+- i18n 补齐：`commands.optimize.*` 全套 review/timeout 文案、`settings.planUsage.*`、`settings.appIcon*`、`login.upgradeNow`、`composer.stats*` / `composer.sessionStatsAria`，同时删除 24 条重复的 unreachable i18n match 分支。
+- 警告清理：`cargo check -p kimi-desktop --message-format=short` 从 83 warnings 清零到 **0 warnings**（修复 unused mut、unnecessary parentheses、deprecated `on_scroll_wheel`/`ScrollWheelEvent` → `on_scroll`/`ScrollEvent`、unused must_use、never-read assignments、glob re-export lint 显式 allow）。
+- 验证：`cargo check -p kimi-desktop` 通过（0 warnings）；`cargo test -p kimi-desktop --quiet` 通过 **55 passed, 0 failed**。
+
+## 2026-12-20: 严格 TS 镜像目录收口（helpers / 顶层错位目录清零）
+
+- `rust/desktop/src` 顶层现在只保留 `main.rs`、`prelude.rs`、`apps/`、`packages/`；
+  已删除顶层遗留的 `composables/`、`lib/`、`ui/` 以及整个 `helpers/` 兜底目录。
+- 目录严格按 TS 包边界镜像：
+  - `apps/desktop/src/main/{app,browser,diagnostics,home,ipc,release,screenshot,selftest,server,shell,system,terminal,window}`
+  - `apps/desktop/src/renderer/{app,components,composables,inspector,lib,screenshot}`
+  - `apps/desktop/src/shared/{browser,browser-annotation,browser-data,browser-overlay,browser-overlay-model,browser-user-agent,runtime-environment}`
+  - `packages/{app-core,app-client,app-components,app-composer,app-i18n,app-markdown,app-ui}/src/**`
+- 共享浏览器模块已从 `main/browser/` 归位到 `shared/`：
+  `address.rs→shared/browser.rs`、`capture.rs→shared/browser-data.rs`、
+  `menu.rs→shared/browser-overlay-model.rs`、`overlay.rs→shared/browser-overlay.rs`；
+  `annotation.rs→main/browser/browser-annotation-script.rs`。
+- `helpers/render.rs`（7252 行）已按渲染阶段拆为：
+  `renderer/components/{DesktopRenderState,DesktopRoot,DesktopEvents,SidebarRows,ConversationTurns,RenderMainPrep,RenderPrepared}.rs`；
+  事件处理保持 `Desktop` 关联函数形态（`this: &mut Self`），侧栏 tab 按钮提取为
+  `SidebarRows::tab_btn`，补齐 `BrandLogo.rs` 与 `theme_is_dark`。
+- 修复批量迁移遗留问题：`runtime-environment` / `home` / `useFontPrefs` 的重复定义与错误归属；
+  `tray.rs` 重复合并、`updater.rs` 重复结构体与重复测试模块、`taskNotification.rs` /
+  `nativeOpenIn.rs` / `browser-control.rs` 重复定义；`browser-host-bridge`、`hk_ffi` 重复导出；
+  `RenderPrepared` 类型可见性与 `components` 模块再导出；`warnings.rs` 旧 `crate::runtime` 引用。
+- 单测：`uiPreferences` 与 `updater` 单测模块改为显式 `super::{...}` 导入（避免 `gpui_kit::*`
+  在 `cfg(test)` 下把 GPUI 的 `test` 宏带入作用域导致 `#[test]` 递归展开）。
+- 验证：`cargo check -p kimi-desktop` 通过；`cargo test -p kimi-desktop` 通过（16 passed, 0 failed）。
+
+
+## 2026-12-20: TS-mirrored file split + canonical dedupe
+
+- `helpers/desktop_struct.rs` / `helpers/desktop_impl.rs` (45 521 lines) were
+  split by feature into TS-mirrored modules (496 `Desktop` methods):
+  `renderer/App.rs`, `renderer/components/**`, `renderer/inspector/**`,
+  `renderer/screenshot/**`, `renderer/lib/**`, `renderer/composables/**`,
+  `settings/**`, `chat/**`, `composer/**`, `dialogs/**`, `worktree/**`,
+  `stores/**`, `mobile/**`, `client/**`, `lib/**`, `main/browser/**`.
+- Main-process modules moved to `main/{app,diagnostics,browser,release,server,shell,system,window,screenshot,ipc}`
+  with exact TS basenames (hyphenated names kept via `#[path]`).
+- `api/*` consolidated to `api/daemon/{http,client,ws}.rs` (HTTP transport,
+  daemon client calls, websocket) + `api/{hostRouting,pathEncoding}.rs`;
+  `main/browser/browser-host-bridge.rs` and `client/taskNotification.rs`,
+  `lib/modelThinking.rs`, `main/server/backend-process.rs`,
+  `main/screenshot/screenshot-frame.rs` / `screenshot-output.rs`.
+- Removed 333 exact-duplicate helper function bodies against canonical
+  modules (lib/api/browser/telemetry/updater/etc.) and wired helpers'
+  re-exports; `helpers/ui_prefs.rs` now re-exports `lib/uiPreferences`.
+- Verified: `cargo check --workspace` 0 errors; `cargo build -p kimi-desktop`
+  green; built-in REST selftest `SELFTEST PASS`.
+- Remaining next pass: `helpers/render.rs` (7 252 lines, single `impl Render`
+  body) still needs splitting; remaining 38 `helpers/*.rs` shards (tray,
+  shortcuts, terminal_*, file_panel, panels, fonts, permissions, queue,
+  selftest, upgrade guard, etc.) still need their TS file names/paths;
+  `UI` files such as App.rs 6.5k / SettingsDialog 5.2k / Composer 3.6k can be
+  further decomposed along component boundaries.
+
+## 2026-12-19 (second pass): helpers.rs fully decomposed, main/* modules ported
+
+`rust/desktop/src/helpers.rs` (88 254 lines) was replaced by
+`rust/desktop/src/helpers/` — 65 files, one per TS area, with the same
+`crate::helpers::*` surface (mod.rs re-exports every child and keeps the
+shared prelude). The largest remaining files are
+`helpers/desktop_impl.rs` (20 240 lines) and `helpers/render.rs`
+(12 497 lines), both of which are single `impl Desktop` / `impl Render for
+Desktop` blocks that cannot be split without rewriting the impl headers.
+
+New `main/*` modules ported this pass (TS file ↔ Rust module, self-check):
+
+| TS | Rust | Check |
+|---|---|---|
+| `app/atomic-json.ts` | `app/atomic_json.rs` | `atomic_json_self_checks` |
+| `app/deep-link.ts` | `app/deep_link.rs` | `deep_link_self_checks` |
+| `app/e2e-mode.ts` | `app/e2e_mode.rs` | `e2e_mode_self_checks` |
+| `app/identity.ts` | `app/identity.rs` | `identity_self_checks` |
+| `app/permissions.ts` | `app/permissions.rs` | `permissions_self_checks` |
+| `app/protocol.ts` | `app/protocol.rs` | `protocol_self_checks` |
+| `app/quit-confirm.ts` | `app/quit_confirm.rs` | `quit_confirm_self_checks` |
+| `app/relaunch.ts` | `app/relaunch.rs` | `relaunch_self_checks` |
+| `app/screens.ts` | `app/screens.rs` | `screens_self_checks` |
+| `app/single-instance.ts` | `app/single_instance.rs` | `single_instance_self_checks` |
+| `app/uncaught-error-notice.ts` | `app/uncaught_error_notice.rs` | `uncaught_error_notice_self_checks` |
+| `diagnostics/incidents.ts` | `diagnostics/incidents.rs` | `incidents_self_checks` |
+| `diagnostics/log-retention.ts` | `diagnostics/log_retention.rs` | `log_retention_self_checks` |
+| `diagnostics/renderer-log.ts` | `diagnostics/renderer_log.rs` | `renderer_log_self_checks` |
+| `diagnostics/startup-milestones.ts` | `diagnostics/startup_milestones.rs` | `startup_milestones_self_checks` |
+| `diagnostics/telemetry-events.ts` | `diagnostics/telemetry_events.rs` | `telemetry_events_self_checks` (88 names) |
+| `diagnostics/trace.ts` | `diagnostics/trace.rs` | `trace_self_checks` |
+| `release/canary.ts` | `release/canary.rs` | `canary_self_checks` |
+| `release/configuredChannel.ts` | `release/configured_channel.rs` | `configured_channel_self_checks` |
+| `release/release-channel.ts` | `release/release_channel.rs` | `release_channel_self_checks` |
+| `release/stable-settings-import.ts` | `release/stable_settings_import.rs` | `stable_settings_import_self_checks` |
+| `server/connect-target.ts` | `server/connect_target.rs` | `connect_target_self_checks` |
+| `server/feedback-proxy.ts` | `server/feedback_proxy.rs` | `feedback_proxy_self_checks` |
+| `server/region.ts` | `server/region.rs` | `region_self_checks` |
+| `server/server-auth.ts` | `server/server_auth.rs` | `server_auth_self_checks` |
+| `server/session-continue.ts` | `server/session_continue.rs` | `session_continue_self_checks` |
+| `shell/dock-icon.ts` | `shell/dock_icon.rs` | `dock_icon_self_checks` |
+| `shell/external-links.ts` | `shell/external_links.rs` | `external_links_self_checks` |
+| `shell/jump-list.ts` | `shell/jump_list.rs` | `jump_list_self_checks` |
+| `shell/shortcuts.ts` | `shell/shortcuts.rs` | `shortcuts_self_checks` |
+| `screenshot/screenshot-source.ts` | `screenshot/screenshot_source.rs` | `screenshot_source_self_checks` |
+| `screenshot/screenshot-windows.ts` | `screenshot/screenshot_windows.rs` | `screenshot_windows_self_checks` |
+| `system/msys2.ts` | `system/msys2.rs` | `msys2_self_checks` |
+| `system/provider-models-fetch.ts` | `system/provider_models_fetch.rs` | `provider_models_fetch_self_checks` |
+| `window/window-corners.ts` | `window/window_corners.rs` | `window_corners_self_checks` |
+| `window/window-lifecycle.ts` | `window/window_lifecycle.rs` | `window_lifecycle_self_checks` |
+| `window/white-screen-watchdog.ts` | `window/white_screen_watchdog.rs` | `white_screen_watchdog_self_checks` |
+| `browser/browser-activity.ts` | `browser/activity.rs` | `activity_self_checks` |
+| `browser/browser-agent-downloads.ts` | `browser/agent_downloads.rs` | `agent_downloads_self_checks` |
+| `browser/browser-element-semantics.ts` | `browser/element_semantics.rs` | `element_semantics_self_checks` |
+| `browser/browser-favicon.ts` | `browser/favicon.rs` | `favicon_self_checks` |
+| `browser/browser-file-read-guard.ts` | `browser/file_read_guard.rs` | `file_read_guard_self_checks` |
+| `browser/browser-read-cache.ts` | `browser/read_cache.rs` | `read_cache_self_checks` |
+| `browser/browser-tool-output.ts` | `browser/tool_output.rs` | `tool_output_self_checks` |
+| `browser/browser-upload-policy.ts` | `browser/upload_policy.rs` | `upload_policy_self_checks` |
+| `browser/local-pages-policy.ts` | `browser/local_pages_policy.rs` | `local_pages_policy_self_checks` |
+| `browser/browser-system-permissions.ts` | `browser/system_permissions.rs` | `system_permissions_self_checks` |
+| `ipc/ipc-channels.ts` | `ipc/ipc_channels.rs` | `ipc_channels_self_checks` (196 channels) |
+
+Notes on parity:
+
+- `browser/system-permissions.ts` returns `[]` on Linux; the Rust port keeps
+  the same platform gate.
+- `diagnostics/track.ts` stays in `helpers/telemetry.rs`
+  (`track_desktop_event`, 200-event queue, replay-on-impl); only the runtime
+  locale slot lives in `diagnostics/mod.rs`.
+- `shell/shortcuts.ts` binding helpers already lived in `window/mod.rs`;
+  `shell/shortcuts.rs` carries the defaults table only, to keep one definition
+  per symbol.
+- `app/lifecycle.ts` is Electron bootstrap wiring with no Rust counterpart to
+  port (the Rust `main()` already owns the startup order).
+) | done |
 | Session-scoped MCP servers (list/detail tools/reconnect in context panel) | done |
 | Session warnings (context panel) | done |
 | Session operations undo/redo/restore (`/operations:restore {target_id}`) | done |
@@ -1228,7 +1501,8 @@ Round-6 multi-host REST slice (this round):
   which the path-only Http rewrite cannot express. (3) Workspace->
   host routing (createSession/listSessions by workspaceHost,
   hostRouting.ts:662-717) and /workspaces hosts=include are not
-  carried; Rust create stays local. (4) Remote-session local-only
+  carried; Rust create stays local. — closed later, see
+  "Multi-host workspace routing" below. (4) Remote-session local-only
   actions (openFile/revealFile/openInApp, TS localSession rejection
   hostRouting.ts:415) are not gated in Rust.
 - Verification: cargo check --workspace in rust/ hit only sibling
@@ -1496,3 +1770,329 @@ either as caller-side ListOffset math or accepted deviations. Not
 landed this round: the migration cannot be GUI-verified under the
 no-launch constraint, and a compile-green but scroll-broken swap was
 judged worse than the working full render.
+
+
+## Multi-host workspace routing (2026-12-19)
+
+Closed round-6 gap (3) above. The WS half of gap (1) was already landed in
+the same working tree: `ws_host_path` dials
+`/api/v1/hosts/{id}/proxy/api/v1/ws` per session host, `fanout_learn` is the
+`rewriteEvent` equivalent, frames carry `host_id`, and `fanout_pending_*`
+tracks per-session pending interactions.
+
+- `GET /api/v1/workspaces` now sends `hosts=include` at every call site
+  (`resolve_workspace_id`, `fetch_settings_section("workspaces")`, and the
+  `archived` / `sessionAdmin` combined fetches), matching
+  `daemon/client.ts:1894` `listWorkspaces` + `hostsQuery()`. The merged
+  items carry `host_id`; `remember_workspace_hosts` writes each into
+  `HostRouter.workspaceHost`, the map `routePath` already consults for
+  `/api/v1/workspaces/{id}...` mutations (trust, add-dir, skills, worktrees).
+- `create_session` resolves the workspace id, then routes the POST through
+  the new `HostRouter::routeCreateSessionPath` (TS `route_createSession`,
+  hostRouting.ts:664-667): a workspace owned by a remote host sends
+  `POST /api/v1/hosts/{host}/proxy/api/v1/sessions`. The created session is
+  tagged with the routing host when the remote response carries no
+  `host_id` (TS `rememberSessions` semantics).
+- `host_self_checks()` added to `selftest()`: create path local/unknown/
+  remote, workspace-keyed mutation routing, `learnFrame` workspace tagging,
+  `ownerOf` workspace fallback. The live REST selftest additionally asserts
+  `GET /api/v1/workspaces?hosts=include` succeeds and feeds the map.
+- Verification (2026-12-19): `cargo check --workspace` 0 errors,
+  `cargo build -p kimi-desktop` green, `port-conversation` check green,
+  REST `SELFTEST PASS` (incl. `host checks ok`,
+  `workspaces(hosts=include) listed: 106`, `create_session routed`), WS
+  `SELFTEST WS PASS`.
+  Remote-host end-to-end not exercised: no SSH host is configured on this
+  machine, so the proxy path is verified by the routing self-checks and the
+  local backend accepting `hosts=include`, not by a live two-host run.
+
+
+## Module structure aligned with the TS sources (2026-12-19)
+
+The working tree had collapsed the whole binary into one 88k-line
+`helpers.rs`. It is now split along the TS source boundaries, one module per
+TS area, with the module names matching the TS paths:
+
+| Rust module | Lines | TS source |
+|---|---|---|
+| `ui/mod.rs` | 58288 | `renderer/App.vue` + `renderer/components/**` (Desktop entity, settings/panel pages, render tree) |
+| `helpers.rs` | 19743 | shared helpers still pending a split (turn lines, git, cron, context, hotkeys, tray, bindings, window state, deep link) |
+| `browser/mod.rs` | 3314 | `main/browser/*` + `renderer/components/browser-overlay/*` |
+| `i18n.rs` | 3032 | `app-i18n` en/zh tables |
+| `shot/mod.rs` | 2160 | `renderer/screenshot/**` |
+| `updater/mod.rs` | 1514 | `main/updater/*` |
+| `telemetry/mod.rs` | 837 | `main/diagnostics/*`, `app/identity.ts`, `app/launch-state.ts` |
+| `api/{mod,backend,sessions,ws,prompts}.rs` | 2165 | `packages/app-core/src/api/daemon/*` |
+| `runtime/mod.rs` | 463 | `shared/runtime-environment.ts`, `main/app/home.ts`, `renderer/lib/useFontPrefs` |
+| `composables/*.rs` | ~4k | `renderer/composables/*` |
+| `browser_annotation.rs` / `browser_page.rs` / `browser_user_agent.rs` / `browser_view_full.rs` | 3680 | `shared/browser-annotation.ts`, `main/browser/browser-page.ts`, `shared/browser-user-agent.ts` |
+| `hostRouting.rs` / `pathEncoding.rs` / `promptId.rs` / `formatTokens.rs` / `runtime_environment.rs` | 1200 | `app-core/src/api/hostRouting.ts`, `app-core/src/api/pathEncoding.ts`, `app-client/src/client/promptId.ts`, `app-core/src/lib/formatTokens.ts`, `shared/runtime-environment.ts` |
+
+Cross-module visibility: the types and methods the split now shares across
+modules (`Theme`, `SessionRow`, `Http`, `BackendMsg` payloads, …) are `pub`;
+`helpers.rs` re-exports the shared prelude (`gpui_kit::*`, `i18n::*`,
+`alacritty_terminal`, `std` items) so each module starts with
+`use crate::helpers::*;`.
+
+Removed the dead duplicates left by the aborted earlier split
+(`api/daemon/**`, `client/**`, `ffi/**`, `lib/**`, `transcriptScroll/**`,
+`main_launch.rs`, `main_metrics.rs`, `main_telemetry.rs`,
+`browser_page_full.rs`, `api/hostRouting.rs`, `api/pathEncoding.rs`) — none
+were declared as modules, and their content is the monolith's.
+
+Also fixed a race in the built-in REST selftest: a fast turn can settle
+inside the first `:wait` window, so the settle condition now also accepts
+`session.last_turn_reason` instead of requiring the `turn` activity
+transition to be observed.
+
+Verification (2026-12-19): `cargo check --workspace` 0 errors,
+`cargo build -p kimi-desktop` green, REST `SELFTEST PASS`, WS
+`SELFTEST WS PASS`.
+
+
+## TS pure-logic mirror batches (2026-12-20)
+
+Two batches of pure-logic modules were ported one-to-one from TS, keeping
+their TS file names under the matching `packages/<pkg>/src/**` paths in
+`rust/desktop/src/packages/` (registered through `#[path = "CamelCase.rs"]`
+in the per-package `mod.rs` files, each with `#[cfg(test)]` unit tests).
+
+- app-core: `pathDirname`, `normalizeRelativePath`, `stripSurroundingQuotes`,
+  `mediaMime`, `pathRelativeTo`, `resolveLocalPath`, `resolveRelativePath`,
+  `fileUrlPath`, `browserToolName`, `sessionDisplayStatus`, `sessionEmoji`,
+  `sessionRecency`, `stepTiming`, `searchHighlight`, `nativePath`,
+  `workspacePathInput` (rewritten to cover parsing beyond the path helpers),
+  plus the earlier `browserReference`, `modelSelectMenu`, `nativeMenu` and
+  `client/{applyRecordDiff,workspaceFolders,collectTurnImages,noticeFormat,rowMemo}`.
+- app-markdown: `codeFences`, `frontmatter`, `linkUrl`, `imageSizes`,
+  `localHtmlLinks`, `listMarkerWidth`, `codeWrap`, `frontmatterMetadata`.
+- app-client: `helloWorldCommand`, `workflowCommand`, `modelCapabilities`,
+  `modelMenuSearch`, `modelQuickSwitch`, `chatGate`, `openFileAttachment`,
+  `wrapReorder`, `dockPills`, `sessionExecutionReadiness`, `appViewportVars`.
+- app-components: `admin/pageItems`, `lib/displayPath`, `lib/fileStaleness`,
+  `chat/retryPresentation`, `chat/tool-calls/{askUserToolParse,goalToolOutput,toolArgs}`,
+  `composer/modelMenuLayout`, `composer/compactPhase`,
+  `worktree/sessionDirectoryDisplay`, plus the earlier Composer menus
+  (`MentionMenu`, `ModelSelectMenu`, `SlashMenu`, `PromptOptimizeDialog`,
+  `SessionStatsBar`) and settings cards (`PlanUsageCard`, `LanguageSwitcher`,
+  `DockIconPicker`, `RuntimeEnvironmentDialog`).
+- app-composer: `model/{graphemes,linkCodec,commandText}`,
+  `features/browser-reference/name`, `features/mention/linkPath`,
+  `features/attachment/target`, `runtime/{composerPlaceholder,editorStateCache,workModePill}`.
+- app-ui: `composables/{dialogStack,menuNavigation}`, `lib/{selectMenu,terminalTheme}`.
+
+Behavior notes kept from TS: `resolveLocalPath` collapses repeated
+separators, `stepTiming` uses JS `toFixed` rounding, `modelMenuSearch`
+preserves stable ordering for equal scores, `graphemes` approximates
+`Intl.Segmenter` (combining marks, VS16, ZWJ sequences, regional-indicator
+flags), `frontmatterMetadata` implements the core YAML scalar/list subset
+with the 64 KiB cap, and `linkCodec` keeps the percent/backslash escaping
+rules (non-ASCII passes through `encodeWireComponent`).
+
+Verification (2026-12-20): `cargo check -p kimi-desktop` 0 errors, no
+warnings in the ported packages; `cargo test -p kimi-desktop --quiet`
+143 passed / 0 failed.
+
+### Third + fourth mirror batches (2026-12-20)
+
+- app-core: `bootStage`, `purePreview`, `managedWorkspace`, `openGroups`,
+  `workspacePicker`, `clientVisibility`, `readOutput`, `submenuPlacement`,
+  `hostDisplay`, `worktreeDiskReminder`, `panelRoots`, `planMode`,
+  `swarmMode`, `towerMode`, `taskOutput`, `notifyUser`, `transcriptSelectAll`,
+  `followScroll`, `sourceMappedText`, `desktopFlag`, `permissionMode`,
+  `oauthLoginCards`, `pointerMovement`, `transcriptScroll/{mod,heights,intent}`.
+- app-composer: `features/attachment/entry`, `features/mention/match`.
+- app-client: `panel/{draftContextKey,panelCloseTargets,panelTabDrag}`,
+  `client/{adminBatchToast,draftPromotion,toast,submitRetry}`,
+  `lib/dockMetrics`, `stores/pinnedOrder`.
+- app-ui: `iconResolver`, `components/ui/toastTypes`,
+  `composables/{viewportDismiss,imeComposition}`.
+- apps/desktop shared: `browser-download-status`, `quit-confirm`,
+  `screenshot-pin`, `terminal-activity`, `browser-sound`, `browser-autoplay`,
+  `browser-zoom`.
+
+Kept TS semantics for scrollbar gutter hit-testing, source-map offset
+mapping, transcript follow-scroll hysteresis, quit-confirm copy pluralization,
+IME composition-end 100ms guard, toast replace-revision ordering, and shared
+browser/terminal state helpers. Existing prelude duplicates (`task_output`,
+`browser_zoom`, `terminal_activity`) stay path-accessible without glob
+re-export to avoid ambiguous names.
+
+Verification (2026-12-20): `cargo test -p kimi-desktop --quiet` 224 passed
+/ 0 failed; new packages compile without warnings.
+
+### Fifth mirror batch (2026-12-20)
+
+- app-core client: `browserPanelState`, `diffLines` (LCS + Myers whole-file
+  diff with line/cell caps and no-EOL sentinel), `toolDiff` (edit/multi_edit
+  hunk offsets, write content, path extraction), `mcpAuthCard` (URL validation
+  + phase mapping), `swarmCardRows` (member activity/detail, result-only rows).
+- app-core lib: `secondaryModel`, `riveInputs`, `pinnedSectionLayout`,
+  `bundledFonts`, `placeholderHtml`.
+- app-client: `stores/{pinnedOrder,effortSwitch}`, `client/{toast,submitRetry}`.
+- app-ui: `composables/imeComposition`.
+
+Also removed new warnings from the third batch: rewrote `desktopFlag` query
+branching without dead initial assignments and replaced the derived `PartialEq`
+on `UpdateRestartMessageCopy` with a manual impl that skips the function pointer.
+
+Verification (2026-12-20): `cargo check -p kimi-desktop` 0 errors, 0 own
+warnings; `cargo test -p kimi-desktop --quiet` 246 passed / 0 failed.
+
+### Sixth mirror batch (2026-12-20)
+
+- app-core client: `swarmGroups` (canonical six-phase model, grouping and
+  ordering), `swarmCardRows` (reuses canonical types), plus app-core lib
+  `faviconInk` (pixel classification, SVG color detection, FIFO cache) and
+  `rivePlayback`.
+- app-client stores: `sessionRuntime`, `agentStates`, `modelSwitchConfirm`,
+  `connection` (generation tracking, disconnect timestamps, reconnect flow).
+- app-client client: `attachmentsToContent`, `useTaskClock`.
+- app-composer: `features/attachment/adopt`, `transcript/mentionTooltipUtils`.
+- app-ui: `composables/menuStack` (generic open-surface registry).
+- apps/desktop shared: `error-signature`, `action-ids`, `browser-search`,
+  `browser-run`, `browser-panel-state`.
+
+Verification (2026-12-20): `cargo check -p kimi-desktop` 0 errors, 0 own
+warnings; `cargo test -p kimi-desktop --quiet` 285 passed / 0 failed.
+
+### Seventh mirror batch (2026-12-20)
+
+- app-core api: `errors` (DaemonApiError/DaemonNetworkError/FileTooLargeError,
+  code constants, occupied/stale/worktree helpers; kept path-only export to
+  avoid colliding with `daemon::client` constants).
+- app-core lib: `connectIssue`, `snapshotSync` (coalescing state machine),
+  `nativeWorkspaceDrop` (drop/paste partitioning and dedup), `safeStorage`,
+  `log`.
+- app-client lib: `sessionConflictErrors`, `perfTracking` (busy-window
+  aggregation and open timing), `oauthAutoOpen` (web tab + desktop flow dedup),
+  `modeNotifications`, `composerDraftLifecycle` (dispatch reset policy).
+- app-client client: `sessionOccupancy` (warning/confirm/takeover decisions),
+  `sendFailure` (default-model/conflict copy classification),
+  `observationScope`, `sessionLifecycle`.
+- app-client stores: `clientConfigLoader` (refresh dedup + latest-request wins).
+- app-ui: `components/ui/useToastTimer`.
+- apps/desktop shared: `browser-sites` (origin normalization + TypeBox-equivalent
+  validators), `browser-dialogs` (page dialogs/answers/history records),
+  `browser-automation-ui` (UI state/command/request/response),
+  `browser-data-records` (favicon filtering, history/download records),
+  `msys2`, `screenshot-guidance`.
+
+Verification (2026-12-20): `cargo check -p kimi-desktop` 0 errors, 0 own
+warnings; `cargo test -p kimi-desktop --quiet` 335 passed / 0 failed.
+
+### Eighth mirror batch (2026-12-20)
+
+- app-composer model: `quoteBlocks` (source header encode/decode, quote/plain
+  splitting with merged plain comments, wire lines, suffix padding, link revive),
+  and `wireCodec::truncate_mention_name_to` switched to grapheme-safe truncation.
+- app-composer transcript: `snapshotBlocks` (paragraph/quote/inline render
+  blocks, inline segments, attachment-only annotation), `clipboardBridge`
+  (60s TTL flavor stash with take-and-clear semantics).
+- app-composer features: `attachment/tooltipResolver` (token-guarded resolver
+  registry), `mention/pill` (32-grapheme name helpers, path-only export).
+
+Verification (2026-12-20): `cargo check -p kimi-desktop` 0 errors, 0 own
+warnings; `cargo test -p kimi-desktop --quiet` 345 passed / 0 failed.
+
+### Ninth mirror batch (2026-12-20)
+
+- apps/desktop shared: `browser-schema`, `browser-validator`, `browser-bounds`,
+  `browser-receipt`, `browser-annotation-details`, `browser-local-file`,
+  `browser-control` (schema validation + duration), `global-shortcut`,
+  `identity`, `prevent-sleep`, `failure-feedback`, `feedback-diagnostics`.
+  Path-only exports for `browser-schema`, `browser-control`, `identity`,
+  `prevent_sleep` to avoid prelude glob collisions with legacy modules.
+- app-core lib: `transcriptSearch` (find shortcut detection, whitespace
+  collapsing with UTF-16 offset map, casefold with map, needle pattern,
+  cross-segment matching).
+- app-composer model: `clipboard` (CRLF normalization + quote wire text);
+  features: `attachment/inventory` (inventory state machine, ref counts,
+  activate/deactivate/reorder clamping, inverse ops, removed non-media cleanup).
+
+Verification (2026-12-20): `cargo check -p kimi-desktop` 0 errors, 0 own
+warnings; `cargo test -p kimi-desktop --quiet` 370 passed / 0 failed.
+
+### Tenth mirror batch (2026-12-20)
+
+- app-core lib: `sessionWorktree` (worktree environment classification,
+  session card/working-directory resolution, availability mapping, source
+  resolution, setup request and project grouping), `serverAuth` (auth storage
+  trait + memory storage, stored credential JSON codec, legacy raw/session
+  migration, expiry cleanup, listener registry, fragment token parsing).
+- app-core api/daemon: `eventReducer` (JSON-over-state daemon event reducer:
+  session lifecycle/meta/work merging with placeholder usage and main-turn
+  preservation, approval/question queues, interaction reset, config changes,
+  unknown-event warnings, agent error notice builder).
+- app-core lib/transcriptScroll: `layoutModel` (`RowHeightCache` LRU,
+  `LayoutModel` position/measurement cache, learned row ratios per
+  kind/width/font bucket, refreshEstimates, render ranges with overscan,
+  tail and protected rows).
+- app-client lib: `mediaPreview` (media dimensions, preview padding, clip
+  thumb bounds), `worktreeManage` (delete risk rows, target selection,
+  removal progress/summary/failure text), `panelTabDrag` (drop index,
+  insert-left, reorder, preview offsets, scroll speed).
+- app-markdown lib: `imageSources` (UTF-16 offset markdown/HTML image
+  destination scanning, angle/local/spaced destinations, source rewriting),
+  `jsonFences` (fence detection, JSON block scanner, unfinished JSON token
+  heuristic, backtick marker sizing, bare JSON fencing).
+- apps/desktop renderer lib: `browserDownloads` (download action gating,
+  progress/status/time formatting, aggregation, indicator, recent/expiry,
+  finished/started tracking, unseen detection).
+- apps/desktop shared: `browser-device` (all 19 device profiles, device view
+  bounds, strict device mode request/update validation).
+
+Verification (2026-12-20): `cargo check -p kimi-desktop` 0 errors, 0 own
+warnings; `cargo test -p kimi-desktop --quiet` 411 passed / 0 failed.
+
+### Eleventh mirror batch (2026-12-20)
+
+- app-markdown lib: `markdownPerformance` (UTF-16 text sizing and
+  code-fence statistics with heavy-document plan), `codePreview` (markdown
+  fence source extraction and preview header rules), `historyImages` (LRU
+  byte/count image cache with blob/empty/duplicate filtering and eviction).
+- app-components: `admin/formatAdminTime` (zoned civil date formatting and
+  compact timestamps), `settings/webBridgeExtension` (Chrome/Edge Web Store
+  links), `settings/terminalPreviewScreen` (ANSI terminal preview layout for
+  framed/frameless heights).
+- app-core api/daemon: `sliceEquality` (shallow record/array comparison).
+- app-composer features: `browser-reference/time` (browser capture timestamp,
+  ISO/date parsing with JS-style date semantics, UTC/local conversion).
+- apps/desktop shared: `pr-preview` (PR number/URL input parsing, manifest,
+  active/rollback/state/progress/start/exit result validation).
+
+Verification (2026-12-20): `cargo check -p kimi-desktop` 0 errors, 0 own
+warnings; `cargo test -p kimi-desktop --quiet` 428 passed / 0 failed.
+
+### Twelfth mirror batch (2026-12-20)
+
+- app-core lib: `fontMetadata` (OpenType/TrueType `name` table parsing,
+  format 0/1 language tags, UTF-16BE and legacy CJK/macintosh decoders,
+  locale-scored metadata text selection, collection face selection),
+  `storage` browser tab title segments (defaults, normalization, JSON parsing,
+  mode formatting).
+- app-core composables: `defaultFontFamilies` (family kind classification,
+  generic/system families, CSS quoting, quoted-list parsing, Latin/CJK primary
+  resolution), `loadBundledFonts` (asset table and dedupe/retry loader state).
+- app-core api/daemon: `backgroundRequests` (max-2 concurrency queue with FIFO
+  pending, abort/cancel, dispose), `superagentWs` (bearer protocol prefix,
+  heartbeat/reconnect constants, capped exponential backoff, frame routing).
+- app-client composables: `useDocumentTitle` (workspace basename, title
+  formatting with segment order/visibility), `useLayoutTransition`
+  (transition-duration parsing, revision-guarded start state), `useBrowserTabTitle`
+  (toggle/move segment operations), `useEscInterrupt` (double-press window),
+  `useConfirmDialog` (message block text and dialog lifecycle state).
+- app-client lib: `modelMenuSearch` switched search ranges to UTF-16 offsets to
+  match JS string indexing.
+- app-markdown lib: `streamingLinkGuard` (anchor passthrough, mention open-file
+  action with line/suffix, external link detection).
+- app-composer model: `wireCodec` mention helpers (`classifyMentionHref`,
+  `mentionActionPath/Line/Suffix`, session mention decoding).
+- app-components: `lib/toolMeta` (tool glyph map and fallback resolution),
+  `composer/modelMenuShared` (UTF-16 highlight ranges), `settings/fontPreviewChrome`
+  (platform chrome precedence), `settings/fontSettingsLabels` (title/hint keys,
+  chip origin classification, family label fallback), `dialogs/confirmDialogRow`
+  (row tone/cancel source types), `worktree/manageDeleteList` constant.
+
+Verification (2026-12-20): `cargo check -p kimi-desktop` 0 errors, 0 own
+warnings; `cargo test -p kimi-desktop --quiet` 476 passed / 0 failed.

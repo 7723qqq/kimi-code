@@ -233,6 +233,6 @@ describe('server-v2 /api/v1/mcp/entries', () => {
     controller.abort();
     await pending;
 
-    await waitForAssertion(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: 10_000 });
+    await waitForAssertion(() =>{  expect(() => process.kill(pid, 0)).toThrow(); }, { timeout: 10_000 });
   }, 30_000);
 });

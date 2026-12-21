@@ -1,6 +1,6 @@
 {
   "name": "@moonshot-ai/acp-server",
-  "version": "0.0.5",
+  "version": "0.0.7",
   "private": true,
   "description": "Agent Client Protocol (ACP) host backed directly by the DI × Scope agent engine (agent-core-v2)",
   "license": "MIT",
@@ -14,7 +14,7 @@
   },
   "scripts": {
     "build": "tsdown",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck": "bun check --no-script -p tsconfig.json",
     "test": "bun ../../scripts/run-package-tests.mjs --root=test",
     "clean": "bun -e \"import { rmSync } from 'node:fs'; rmSync('dist', { recursive: true, force: true })\""
   },
@@ -22,6 +22,7 @@
     "@agentclientprotocol/sdk": "^1.3.0",
     "@moonshot-ai/agent-core-v2": "workspace:^",
     "@moonshot-ai/core": "workspace:^",
+    "@moonshot-ai/kimi-i18n": "workspace:^",
     "@moonshot-ai/klient": "workspace:^"
   }
 }

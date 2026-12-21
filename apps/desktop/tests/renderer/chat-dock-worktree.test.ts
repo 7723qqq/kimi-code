@@ -101,8 +101,8 @@ async function show(next: AppSessionWorktree): Promise<void> {
 const composer = () => host.querySelector<HTMLElement>('.composer-stub')!;
 
 beforeEach(() => {
-  vi.stubGlobal('ResizeObserver', class { observe() { return undefined; } disconnect() { return undefined; } unobserve() { return undefined; } });
-  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() { return undefined; }, removeEventListener() { return undefined; } }));
+  vi.stubGlobal('ResizeObserver', class { observe() { return; } disconnect() { return; } unobserve() { return; } });
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() { return; }, removeEventListener() { return; } }));
   for (const mock of Object.values(actions)) mock.mockClear();
   worktree.value = undefined;
   host = document.createElement('div');

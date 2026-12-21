@@ -141,8 +141,8 @@ describe('useGoalActions controlGoal', () => {
     sessionsStore().setActiveSessionId('s1');
 
     useGoalActions({ t: echoKeys, promptPipeline: makePromptPipeline() }).controlGoal('pause');
-    await vi.waitFor(() =>
-      expect(apiMock.updateSession).toHaveBeenCalledWith('s1', { goalControl: 'pause' }),
+    await vi.waitFor(() =>{ 
+      expect(apiMock.updateSession).toHaveBeenCalledWith('s1', { goalControl: 'pause' }); },
     );
   });
 
@@ -157,11 +157,11 @@ describe('useGoalActions controlGoal', () => {
 
     useGoalActions({ t: echoKeys, promptPipeline: makePromptPipeline() }).controlGoal('resume');
 
-    await vi.waitFor(() =>
+    await vi.waitFor(() =>{ 
       expect(apiMock.updateSession).toHaveBeenCalledExactlyOnceWith('s1', {
         goalControl: 'resume',
         towerMode: false,
-      }),
+      }); },
     );
     expect(modeStore().towerModeBySession.s1).toBe(false);
   });
@@ -173,13 +173,13 @@ describe('useGoalActions controlGoal', () => {
     );
 
     useGoalActions({ t: echoKeys, promptPipeline: makePromptPipeline() }).controlGoal('resume');
-    await vi.waitFor(() =>
+    await vi.waitFor(() =>{ 
       expect(pushFailureSpy).toHaveBeenCalledWith(
         'controlGoal',
         expect.anything(),
         expect.objectContaining({ sessionId: 's1', message: 'warnings.goal.statusInvalid' }),
         expect.anything(),
-      ),
+      ); },
     );
   });
 });

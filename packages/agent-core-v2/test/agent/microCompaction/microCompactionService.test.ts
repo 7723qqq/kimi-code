@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'pathe';
 
 import { SyncDescriptor } from '#/_base/di/descriptors';
 import { DisposableStore, toDisposable } from '#/_base/di/lifecycle';
@@ -26,17 +29,17 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentProfileService } from '#/agent/profile/profile';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
-import { Event2 } from '#/app/event/event2';
+import type { Event2 } from '#/app/event/event2';
 import { type Event2Class } from '#/app/event/event2';
-import { IEventBus } from '#/app/event/eventBus';
+import type { IEventBus } from '#/app/event/eventBus';
 import { IFlagService } from '#/app/flag/flag';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { OrderedHookSlot } from '#/hooks';
 import { IHostClock } from '#/os/interface/hostClock';
-import { IEventDispatcher } from '#/state/eventDispatcher';
+import type { IEventDispatcher } from '#/state/eventDispatcher';
 import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
 import { type WireRecord } from '#/wire/record';
-import { IWireService } from '#/wire/wire';
+import type { IWireService } from '#/wire/wire';
 
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
 import { stubLog } from '../../_base/log/stubs';
@@ -452,5 +455,325 @@ describe('AgentMicroCompactionService', () => {
     expect(rendered).toContain(DEFAULT_MARKER);
     expect(rendered).not.toContain('old result one');
     expect(rendered).toContain('recent result two');
+  });
+
+  it('prepends an epoch fact_card with eliminated edit errors to the first folded tool slot', () => {
+    const { svc, dispatcher } = createUnit(disposables, { minContentTokens: 1 });
+    history.push(
+      userMessage('fix a.ts'),
+      {
+        role: 'assistant',
+        content: [],
+        toolCalls: [
+          {
+            type: 'function',
+            id: 'edit_err_1',
+            name: 'Edit',
+            arguments: '{"path":"src/a.ts","old_text":"missing","new_text":"fixed"}',
+          },
+        ],
+      },
+      {
+        role: 'tool',
+        toolCallId: 'edit_err_1',
+        toolCalls: [],
+        attributes: { isError: true },
+        content: [{ type: 'text', text: 'Error: old_text not found in src/a.ts\n'.repeat(4) }],
+      },
+      ...toolExchange(2, 'recent tool result'),
+    );
+    void dispatcher.dispatch(new MicroCompactionApplied({ cutoff: 3 }));
+
+    const compacted = svc.compact(history);
+    const firstFolded = toolTexts(compacted)[0] ?? '';
+    expect(firstFolded).toContain('<fact_card epoch="mc_3"');
+    expect(firstFolded).toContain('eliminated:');
+    expect(firstFolded).toContain('src/a.ts: Error: old_text not found in src/a.ts');
+    expect(toolTexts(compacted)[1]).toBe('recent tool result');
+
+     
+    const extended = [...history, ...toolExchange(3, 'newer result three')];
+    const compactedAgain = svc.compact(extended);
+    expect(JSON.stringify(compactedAgain.slice(0, 3))).toBe(JSON.stringify(compacted.slice(0, 3)));
+    expect(toolTexts(compactedAgain)[2]).toBe('newer result three');
+  });
+
+  it('forces a fact_card onto the folded prefix even when no tool slot qualifies for truncation', () => {
+    const { svc, dispatcher } = createUnit(disposables, { minContentTokens: 500 });
+    history.push(
+      userMessage('edit a.ts'),
+      {
+        role: 'assistant',
+        content: [],
+        toolCalls: [
+          {
+            type: 'function',
+            id: 'edit_ok_1',
+            name: 'Edit',
+            arguments: '{"path":"src/a.ts","old_text":"a","new_text":"b"}',
+          },
+        ],
+      },
+      {
+        role: 'tool',
+        toolCallId: 'edit_ok_1',
+        toolCalls: [],
+        content: [{ type: 'text', text: 'Edited src/a.ts' }],
+      },
+      ...toolExchange(2, 'recent tool result'),
+    );
+    void dispatcher.dispatch(new MicroCompactionApplied({ cutoff: 3 }));
+
+    const compacted = svc.compact(history);
+    expect(compacted).toHaveLength(history.length);
+    const foldedTool = toolTexts(compacted)[0] ?? '';
+    expect(foldedTool).toContain('<fact_card epoch="mc_3"');
+    expect(foldedTool).toContain('unverified=src/a.ts');
+    expect(foldedTool).toContain('Edited src/a.ts');
+    expect(JSON.stringify(compacted.slice(0, 3))).toBe(JSON.stringify(compacted.slice(0, 3)));
+  });
+
+  it('persists epoch-manifest.json on epoch advance and restores metadata in a fresh service instance', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kimi-mc-manifest-'));
+    try {
+      const makeBootSvc = (sessionId = 'session-test-1') => {
+        let cutoff = 0;
+        const fakeState = {
+          contributeState: () => {},
+          get: () => ({ cutoff }),
+        };
+        const fakeEventBus = { subscribe: () => ({ dispose: () => {} }) };
+        const fakeHooks = {
+          onWillBeginStep: { register: () => ({ dispose: () => {} }) },
+          onDidFinishStep: { register: () => ({ dispose: () => {} }) },
+        };
+        const instance = new AgentMicroCompactionService(
+          { enabled: () => true } as never,
+          { get: () => history } as never,
+          { scope: () => 'agents/main' } as never,
+          { get: () => ({ size: 100 }) } as never,
+          {
+            data: () => ({ modelCapabilities: { max_input_tokens: 1000 }, thinkingLevel: 'medium', systemPrompt: 'sys' }),
+            resolveModelContext: () => ({ model: { provider: 'minimax-cn-coding-plan', name: 'DeepSeek-Flash' } }),
+            getModelWireName: () => 'DeepSeek-Flash',
+          } as never,
+          { hooks: fakeHooks } as never,
+          fakeState as never,
+          { dispatch: async () => {} } as never,
+          { track2: () => {} } as never,
+          fakeEventBus as never,
+          { sessionId } as never,
+          { now: () => new Date(0) } as never,
+          stubLog(),
+          { current: { homeDir: dir } } as never,
+        );
+        instance.setConfig({ minContentTokens: 1 });
+        return {
+          instance,
+          setCutoff: (next: number) => {
+            cutoff = next;
+          },
+        };
+      };
+
+      history.push(
+        userMessage('fix a.ts'),
+        {
+          role: 'assistant',
+          content: [],
+          toolCalls: [{ type: 'function', id: 'e1', name: 'Edit', arguments: '{"path":"src/a.ts","old_text":"x","new_text":"y"}' }],
+        },
+        {
+          role: 'tool',
+          toolCallId: 'e1',
+          toolCalls: [],
+          attributes: { isError: true },
+          content: [{ type: 'text', text: 'Error: old_text not found\n'.repeat(4) }],
+        },
+        ...toolExchange(2, 'recent'),
+      );
+
+      const s1 = makeBootSvc();
+      s1.setCutoff(3);
+      s1.instance.compact(history);
+
+      const manifestPath = join(dir, 'agents/main', 'epoch-manifest.json');
+      expect(existsSync(manifestPath)).toBe(true);
+      const saved = JSON.parse(readFileSync(manifestPath, 'utf8')) as {
+        sessionId: string;
+        conversationRootHash: string;
+        epochRevision: number;
+        frozenWatermarkIndex: number;
+        frozenFactCards: unknown[];
+        prefixHashes: string[];
+      };
+      expect(saved.sessionId).toBe('session-test-1');
+      expect(saved.conversationRootHash.length).toBeGreaterThan(0);
+      expect(saved.epochRevision).toBe(1);
+      expect(saved.frozenWatermarkIndex).toBe(3);
+      expect(saved.frozenFactCards.length).toBe(1);
+      expect(saved.prefixHashes.length).toBe(3);
+
+      const s2 = makeBootSvc();
+      s2.setCutoff(3);
+      expect(s2.instance.compact(history)).toHaveLength(history.length);
+      const afterRestore = JSON.parse(readFileSync(manifestPath, 'utf8')) as { epochRevision: number };
+      expect(afterRestore.epochRevision).toBe(1);
+
+      history.push(...toolExchange(3, 'extra '.repeat(80)));
+      s2.setCutoff(6);
+      s2.instance.compact(history);
+      const afterAdvance = JSON.parse(readFileSync(manifestPath, 'utf8')) as { epochRevision: number };
+      expect(afterAdvance.epochRevision).toBe(2);
+
+       
+      const s3 = makeBootSvc('session-other');
+      s3.setCutoff(3);
+      s3.instance.compact(history);
+      const afterMismatch = JSON.parse(readFileSync(manifestPath, 'utf8')) as {
+        sessionId: string;
+        epochRevision: number;
+      };
+      expect(afterMismatch.sessionId).toBe('session-other');
+      expect(afterMismatch.epochRevision).toBe(1);
+
+       
+      const tampered = JSON.parse(readFileSync(manifestPath, 'utf8')) as Record<string, unknown>;
+      tampered['conversationRootHash'] = 'deadbeefdeadbeef';
+      writeFileSync(manifestPath, JSON.stringify(tampered), 'utf8');
+      const s4 = makeBootSvc('session-other');
+      s4.setCutoff(3);
+      s4.instance.compact(history);
+      const afterRootMismatch = JSON.parse(readFileSync(manifestPath, 'utf8')) as {
+        conversationRootHash: string;
+        epochRevision: number;
+      };
+      expect(afterRootMismatch.conversationRootHash).not.toBe('deadbeefdeadbeef');
+      expect(afterRootMismatch.epochRevision).toBe(1);
+
+      s1.instance.dispose();
+      s2.instance.dispose();
+      s3.instance.dispose();
+      s4.instance.dispose();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('stamps frozenCacheBoundary at cutoff-1 only for providers with explicit cache breakpoints', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kimi-mc-boundary-'));
+    try {
+      const makeSvc = (provider: string, name: string) => {
+        let cutoff = 0;
+        const fakeState = {
+          contributeState: () => {},
+          get: () => ({ cutoff }),
+        };
+        const fakeEventBus = { subscribe: () => ({ dispose: () => {} }) };
+        const fakeHooks = {
+          onWillBeginStep: { register: () => ({ dispose: () => {} }) },
+          onDidFinishStep: { register: () => ({ dispose: () => {} }) },
+        };
+        const instance = new AgentMicroCompactionService(
+          { enabled: () => true } as never,
+          { get: () => history } as never,
+          { scope: () => 'agents/main' } as never,
+          { get: () => ({ size: 100 }) } as never,
+          {
+            data: () => ({
+              modelCapabilities: { max_input_tokens: 100000 },
+              thinkingLevel: 'medium',
+              systemPrompt: 'sys',
+            }),
+            resolveModelContext: () => ({ model: { provider, name } }),
+            getModelWireName: () => name,
+          } as never,
+          { hooks: fakeHooks } as never,
+          fakeState as never,
+          { dispatch: async () => {} } as never,
+          { track2: () => {} } as never,
+          fakeEventBus as never,
+          { sessionId: 'session-boundary' } as never,
+          { now: () => new Date(0) } as never,
+          stubLog(),
+          { current: { homeDir: dir } } as never,
+        );
+        instance.setConfig({ minContentTokens: 1, semanticCompaction: false });
+        return {
+          instance,
+          setCutoff: (next: number) => {
+            cutoff = next;
+          },
+        };
+      };
+
+      history.push(...toolExchange(1, 'x'.repeat(400)), userMessage('recent one'), userMessage('recent two'));
+      const anthropic = makeSvc('anthropic', 'claude-sonnet-4.6');
+      anthropic.setCutoff(3);
+      const compacted = anthropic.instance.compact(history);
+      const marked = compacted
+        .map((message, index) => ({ index, flag: message.attributes?.['frozenCacheBoundary'] === true }))
+        .filter((entry) => entry.flag);
+      expect(marked.map((entry) => entry.index)).toEqual([2]);
+      expect(compacted[2]?.attributes?.['frozenCacheBoundary']).toBe(true);
+      expect(history[2]?.attributes?.['frozenCacheBoundary']).toBeUndefined();
+
+      const longcat = makeSvc('LongCat', 'LongCat-2.6-Flash-Preview');
+      longcat.setCutoff(3);
+      const longcatCompacted = longcat.instance.compact(history);
+      expect(
+        longcatCompacted.some((message) => message.attributes?.['frozenCacheBoundary'] === true),
+      ).toBe(false);
+
+      anthropic.instance.dispose();
+      longcat.instance.dispose();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('attaches epoch fact card at the newly folded tail without mutating the frozen prefix', () => {
+    const { svc, dispatcher } = createUnit(disposables, {
+      keepRecentMessages: 0,
+      minContentTokens: 1,
+    });
+    history.push(
+      userMessage('step 1'),
+      {
+        role: 'assistant',
+        content: [],
+        toolCalls: [{ type: 'function', id: 'e1', name: 'Edit', arguments: '{"path":"src/a.ts","old_text":"a","new_text":"b"}' }],
+      },
+      {
+        role: 'tool',
+        toolCallId: 'e1',
+        toolCalls: [],
+        content: [{ type: 'text', text: 'Edited src/a.ts' }],
+      },
+      userMessage('step 2'),
+      {
+        role: 'assistant',
+        content: [],
+        toolCalls: [{ type: 'function', id: 'e2', name: 'Edit', arguments: '{"path":"src/b.ts","old_text":"c","new_text":"d"}' }],
+      },
+      {
+        role: 'tool',
+        toolCallId: 'e2',
+        toolCalls: [],
+        content: [{ type: 'text', text: 'Edited src/b.ts' }],
+      },
+      ...toolExchange(3, 'recent tool result'),
+    );
+
+    void dispatcher.dispatch(new MicroCompactionApplied({ cutoff: 3 }));
+    const first = svc.compact(history);
+    const frozenPrefixSnapshot = JSON.stringify(first.slice(0, 3));
+    expect(textOf(first[2])).toContain('<fact_card epoch="mc_3"');
+
+    void dispatcher.dispatch(new MicroCompactionApplied({ cutoff: 6 }));
+    const second = svc.compact(history);
+    expect(JSON.stringify(second.slice(0, 3))).toBe(frozenPrefixSnapshot);
+    expect(textOf(second[5])).toContain('<fact_card epoch="mc_6"');
+    expect(textOf(second[5])).toContain('src/b.ts');
   });
 });

@@ -129,8 +129,8 @@ kimi -m kimi-code/kimi-for-coding -p "Explain the latest diff"
 
 By default, Kimi outputs plain text with output and progress separated. The final reply goes to `stdout`, with each paragraph prefixed by `• `, ready for file redirection or shell pipes; thinking traces, tool progress, and session-resume hints go to `stderr` so they never pollute redirected output.
 
-::: warning Unattended auto-approval
-`-p` runs without interactive approval prompts. Regular file operations and shell commands are allowed automatically, while `deny` rules in your configuration file still apply.
+::: warning Note
+Unattended auto-approval: `-p` runs without interactive approval prompts. Regular file operations and shell commands are allowed automatically, while `deny` rules in your configuration file still apply.
 :::
 
 ### Structured output
@@ -535,7 +535,7 @@ Seven actions are available:
 
 #### `kimi provider add <url>`
 
-Bulk-import all providers from a custom registry (`api.json`). The command fetches the registry, creates a `[providers.<id>]` and `[models.<alias>]` entry for each item, and writes `source` metadata so the TUI refreshes providers and models from the same registry URL automatically on next startup. When a registry entry declares the `env` field, the command prints a hint naming the declared variable — set `api_key_env` in `config.toml` to use it; see [Providers and models](../configuration/providers.md).
+Bulk-import all providers from a custom registry (`api.json`). The command fetches the registry, stores its URL and key in a `[provider_registries.<id>]` entry, and creates a `[providers.<id>]` and `[models.<alias>]` entry for each item pointing at it, so the TUI refreshes providers and models from the same registry automatically on next startup. Importing the same URL again reuses the entry and replaces its key when `--api-key` is given. When a registry entry declares the `env` field, the command prints a hint naming the declared variable — set `api_key_env` on the registry entry in `config.toml` to use it; see [Providers and models](../configuration/providers.md).
 
 | Parameter / Option | Description |
 | --- | --- |

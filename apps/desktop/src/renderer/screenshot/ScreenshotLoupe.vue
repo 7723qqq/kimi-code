@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Button } from '@moonshot-ai/app-ui';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { LOUPE_PANEL_SIZE, LOUPE_PIXELS, LOUPE_SIZE, loupePosition, loupeScale, rgbHex, rgbaColor, sourcePixel } from './loupe';
 import { createLoupeTile, readLoupeTile, type LoupeTile } from './loupe-pixels';
 import type { Point, ScreenshotOverlayContext } from './types';
@@ -12,10 +13,22 @@ const props = defineProps<{
   allowFormatToggle?: boolean;
 }>();
 
-const STRINGS = {
-  zh: { info: '像素信息', position: '坐标', copy: '复制颜色', copied: '已复制颜色', copyHint: '按 C 复制颜色值', switchHint: '按 Shift 切换 RGBA/HEX' },
-  en: { info: 'Pixel information', position: 'Position', copy: 'Copy color', copied: 'Color copied', copyHint: 'Press C to copy', switchHint: 'Shift for RGBA/HEX' },
-} as const;
+const { t, locale } = useI18n();
+watch(
+  () => props.context.locale,
+  (value) => {
+    locale.value = value;
+  },
+  { immediate: true },
+);
+const s = computed(() => ({
+  info: t('screenshot.loupe.info'),
+  position: t('screenshot.loupe.position'),
+  copy: t('screenshot.loupe.copy'),
+  copied: t('screenshot.loupe.copied'),
+  copyHint: t('screenshot.loupe.copyHint'),
+  switchHint: t('screenshot.loupe.switchHint'),
+}));
 
 const canvasRef = ref<HTMLCanvasElement | null>(null);
 const sample = ref<Uint8ClampedArray | null>(null);
@@ -24,7 +37,6 @@ const copied = ref(false);
 let copiedTimer: ReturnType<typeof setTimeout> | null = null;
 let shiftArmed = false;
 const bridge = window.shotBridge;
-const s = computed(() => STRINGS[props.context.locale]);
 const pixel = computed(() => sourcePixel(props.pointer, props.context));
 const hex = computed(() => sample.value === null ? '' : rgbHex(sample.value));
 const colorText = computed(() => sample.value === null ? '' : format.value === 'hex' ? rgbHex(sample.value) : rgbaColor(sample.value));

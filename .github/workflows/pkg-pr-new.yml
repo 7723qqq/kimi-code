@@ -70,17 +70,24 @@ jobs:
         with:
           node-version: 24
 
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+
       - name: Compile native helpers
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
-          node apps/desktop/native/screenshot-window-list/build.mjs
+          NODE_INCLUDE_DIR="$(dirname "$(dirname "$(command -v node)")")/include/node"
+          export NODE_INCLUDE_DIR
+          bun apps/desktop/native/screenshot-window-list/build.mjs
           STAGE_ROOT="$RUNNER_TEMP/native-stage/$TARGET"
           mkdir -p "$STAGE_ROOT/screenshot-window-list"
           if [ "$RUNNER_OS" = "macOS" ]; then
-            node apps/desktop/native/clamshell-tool/build.mjs
+            bun apps/desktop/native/clamshell-tool/build.mjs
             mkdir -p "$STAGE_ROOT/clamshell-tool"
             cp apps/desktop/native/screenshot-window-list/dist/screenshot-overlay.node "$STAGE_ROOT/screenshot-window-list/"
             cp apps/desktop/native/screenshot-window-list/dist/screenshot-capture.node "$STAGE_ROOT/screenshot-window-list/"
@@ -121,7 +128,7 @@ jobs:
       - name: Setup Bun (package manager)
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
 
       - name: Setup Node.js
         uses: actions/setup-node@v6
@@ -177,7 +184,7 @@ jobs:
       - name: Setup Bun (package manager)
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
 
       - name: Cache Bun packages
         uses: actions/cache@v4

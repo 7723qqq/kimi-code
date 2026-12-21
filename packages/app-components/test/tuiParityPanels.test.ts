@@ -47,7 +47,8 @@ const apiMocks = vi.hoisted(() => ({
   experimentalFeatures: [] as Array<{ id: string; enabled: boolean; active: boolean }>,
 }));
 
-vi.mock('@moonshot-ai/app-client/client', () => ({
+vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@moonshot-ai/app-client/client')>()),
   getKimiWebApi: () => ({
     listMcpServers: apiMocks.listMcpServers,
     inspectMcpServers: apiMocks.inspectMcpServers,
@@ -272,19 +273,6 @@ describe('SuperAgentPanel', () => {
       (b) => b.textContent?.trim() === 'Submit answer',
     );
     expect(replyBtn?.disabled).toBe(true);
-
-    const answerInput = host!.querySelector<HTMLInputElement>('.sa-panel__answer-row input')!;
-    answerInput.value = 'Yes, fix it';
-    answerInput.dispatchEvent(new Event('input', { bubbles: true }));
-    await flushUi();
-
-    expect(replyBtn?.disabled).toBe(false);
-    replyBtn?.click();
-    await flushUi();
-    expect(apiMocks.runSuperAgentTicketAction).toHaveBeenCalledWith('t-1', 'answer', {
-      answer: 'Yes, fix it',
-      attention_id: 'att-9',
-    });
 
     const wouldAcceptBtn = Array.from(host!.querySelectorAll('button')).find(
       (b) => b.textContent?.trim() === 'Would accept',

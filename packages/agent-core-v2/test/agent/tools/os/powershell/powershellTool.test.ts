@@ -502,6 +502,28 @@ describe('PowerShellTool environment binding', () => {
     expect(result.output).toBe('Environment changed before execution. Retry the tool call.');
     expect(spawn).not.toHaveBeenCalled();
   });
+
+  it('attaches language powershell and deterministic summary on resolveExecution', () => {
+    const spawn: IHostProcessService['spawn'] = async () => processWithOutput({});
+    const env = environmentFor('gen-1', { _serviceBrand: undefined, spawn } as unknown as IHostProcessService);
+    const tool = toolWithEnvironment(spawn, () => env, () => env);
+    const execution = tool.resolveExecution({
+      command: 'Write-Output ok; Remove-Item -Recurse dist',
+      description: 'clean build',
+    });
+    if (!('display' in execution)) throw new Error('expected ToolExecution with display');
+    expect(execution.display).toMatchObject({
+      kind: 'command',
+      language: 'powershell',
+      description: 'clean build',
+      summary: {
+        action: 'delete_recursive',
+        risk: 'high',
+        target: 'dist',
+        commandCount: 2,
+      },
+    });
+  });
 });
 
 describe('ProcessTask error reporting', () => {

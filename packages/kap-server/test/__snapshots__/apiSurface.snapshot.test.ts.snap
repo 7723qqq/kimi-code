@@ -42,7 +42,15 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     ],
     [
       "DELETE",
+      "/api/v1/oauth/google-ai-plan/login",
+    ],
+    [
+      "DELETE",
       "/api/v1/oauth/login",
+    ],
+    [
+      "DELETE",
+      "/api/v1/provider_registries/{registry_id}",
     ],
     [
       "DELETE",
@@ -190,6 +198,10 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     ],
     [
       "GET",
+      "/api/v1/oauth/google-ai-plan/login",
+    ],
+    [
+      "GET",
       "/api/v1/oauth/login",
     ],
     [
@@ -270,6 +282,10 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     ],
     [
       "GET",
+      "/api/v1/sessions/{session_id}/children",
+    ],
+    [
+      "GET",
       "/api/v1/sessions/{session_id}/context/items",
     ],
     [
@@ -298,6 +314,10 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     ],
     [
       "GET",
+      "/api/v1/sessions/{session_id}/goal",
+    ],
+    [
+      "GET",
       "/api/v1/sessions/{session_id}/goal-queue",
     ],
     [
@@ -323,6 +343,10 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     [
       "GET",
       "/api/v1/sessions/{session_id}/operations",
+    ],
+    [
+      "GET",
+      "/api/v1/sessions/{session_id}/profile",
     ],
     [
       "GET",
@@ -414,6 +438,10 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     ],
     [
       "GET",
+      "/api/v1/url-metadata",
+    ],
+    [
+      "GET",
       "/api/v1/workspaces",
     ],
     [
@@ -471,6 +499,10 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     [
       "PATCH",
       "/api/v1/remote-control/devices/{id}",
+    ],
+    [
+      "PATCH",
+      "/api/v1/sessions/{session_id}/goal",
     ],
     [
       "PATCH",
@@ -622,11 +654,23 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     ],
     [
       "POST",
+      "/api/v1/oauth/google-ai-plan/login",
+    ],
+    [
+      "POST",
       "/api/v1/oauth/login",
     ],
     [
       "POST",
       "/api/v1/oauth/logout",
+    ],
+    [
+      "POST",
+      "/api/v1/oauth/open-platform/apply",
+    ],
+    [
+      "POST",
+      "/api/v1/oauth/open-platform/models",
     ],
     [
       "POST",
@@ -655,6 +699,10 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     [
       "POST",
       "/api/v1/providers",
+    ],
+    [
+      "POST",
+      "/api/v1/providers:fetch_models",
     ],
     [
       "POST",
@@ -759,6 +807,10 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     [
       "POST",
       "/api/v1/sessions/{session_id}/agents/{agent_id}:close",
+    ],
+    [
+      "POST",
+      "/api/v1/sessions/{session_id}/children",
     ],
     [
       "POST",

@@ -1,6 +1,7 @@
 import { createApp } from 'vue';
 import { useAppearance, useFontPrefs } from '@moonshot-ai/app-core';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
+import { createKimiI18n, detect } from '@moonshot-ai/app-i18n';
 import { getIcon, type IconName } from '@moonshot-ai/app-ui/icons';
 import BrowserControlSurface from './components/browser/BrowserControlSurface.vue';
 import './style.css';
@@ -12,6 +13,9 @@ window.addEventListener('storage', event => {
   if (event.key === 'kimi-web.font-scale' && (event.newValue === 'small' || event.newValue === 'medium' || event.newValue === 'large' || event.newValue === 'xlarge')) appearance.setFontScale(event.newValue);
 });
 
+const i18n = createKimiI18n({ locale: detect() });
+document.title = i18n.global.t('common.browserControlTitle');
 const app = createApp(BrowserControlSurface);
+app.use(i18n);
 app.provide(IconResolverKey, (name) => getIcon(name as IconName)?.component);
 app.mount('#app');

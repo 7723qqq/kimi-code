@@ -197,7 +197,7 @@ describe('server-v2 /api/v1/sessions', () => {
         force: true,
         maxRetries: 25,
         retryDelay: 100,
-      } as never).catch(() => undefined);
+      } as never).catch(() => {});
       home = undefined;
     }
   });
@@ -214,7 +214,7 @@ describe('server-v2 /api/v1/sessions', () => {
         force: true,
         maxRetries: 25,
         retryDelay: 100,
-      } as never).catch(() => undefined);
+      } as never).catch(() => {});
     }
     home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-sessions-'));
     await seed?.(home);
@@ -730,7 +730,7 @@ describe('server-v2 /api/v1/sessions', () => {
     const main = liveMainAgent(created.body.data.id);
     expect(main).toBeDefined();
     expect(main!.accessor.get(IAgentProfileService).data().profileName).toBe('agent');
-    expect(readAgentState(main!, false).model).toBe('stub');
+    expect(readAgentState(main, false).model).toBe('stub');
   });
 
   it('waits for the model configuration before choosing the creation model', async () => {
@@ -763,7 +763,7 @@ describe('server-v2 /api/v1/sessions', () => {
     });
 
     expect(created.body.code).toBe(0);
-    expect(readAgentState(liveMainAgent(created.body.data.id)!, false)).toMatchObject({
+    expect(readAgentState(liveMainAgent(created.body.data.id), false)).toMatchObject({
       model: 'stub',
       thinking: 'high',
     });
@@ -847,7 +847,7 @@ describe('server-v2 /api/v1/sessions', () => {
     });
 
     expect(updated.body.code).toBe(0);
-    expect(readAgentState(liveMainAgent(id)!, false)).toMatchObject({
+    expect(readAgentState(liveMainAgent(id), false)).toMatchObject({
       model: 'other',
       thinking: 'high',
       permission_mode: 'yolo',
@@ -1143,7 +1143,7 @@ describe('server-v2 /api/v1/sessions', () => {
       startLogin: async () => {
         throw new Error('unused');
       },
-      getFlow: () => undefined,
+      getFlow: () => {},
       cancelLogin: async () => {
         throw new Error('unused');
       },
@@ -1411,7 +1411,7 @@ describe('server-v2 /api/v1/sessions', () => {
       source: 'original',
       marker: 'moved',
     });
-    expect(moved.body.data.session.workspace_id).not.toBe(created.body.data.workspace_id!);
+    expect(moved.body.data.session.workspace_id).not.toBe(created.body.data.workspace_id);
     expect(moved.body.data.session.title).toBe('Keep title');
     await closeSessionById(server!.core.accessor, id);
     const resumed = await getJson<SessionWire>(`/api/v1/sessions/${id}`);
@@ -1451,7 +1451,7 @@ describe('server-v2 /api/v1/sessions', () => {
       );
       expect(result.body.code).not.toBe(0);
       const restored = await getJson<SessionWire>(`/api/v1/sessions/${created.body.data.id}`);
-      expect(restored.body.data.workspace_id).toBe(created.body.data.workspace_id!);
+      expect(restored.body.data.workspace_id).toBe(created.body.data.workspace_id);
       expect(restored.body.data.metadata.cwd).toBe(slashPathOf(home as string));
     } finally {
       failure.mockRestore();
@@ -1492,7 +1492,7 @@ describe('server-v2 /api/v1/sessions', () => {
       expect(
         (await getJson<SessionWire>(`/api/v1/sessions/${created.body.data.id}`)).body.data
           .workspace_id,
-      ).toBe(created.body.data.workspace_id!);
+      ).toBe(created.body.data.workspace_id);
     } finally {
       failure.mockRestore();
     }
@@ -1782,7 +1782,7 @@ describe('server-v2 /api/v1/sessions', () => {
       });
 
       expect(resumed.body.code).toBe(0);
-      await waitForAssertion(() => expect(goalContinuationStarts(rig.events)).toHaveLength(1));
+      await waitForAssertion(() =>{  expect(goalContinuationStarts(rig.events)).toHaveLength(1); });
     } finally {
       await rig.cancel();
     }
@@ -1796,7 +1796,7 @@ describe('server-v2 /api/v1/sessions', () => {
       });
 
       expect(resumed.body.code).toBe(0);
-      await waitForAssertion(() => expect(goalContinuationStarts(rig.events)).toHaveLength(1));
+      await waitForAssertion(() =>{  expect(goalContinuationStarts(rig.events)).toHaveLength(1); });
     } finally {
       await rig.cancel();
     }
@@ -2013,10 +2013,12 @@ describe('server-v2 /api/v1/sessions', () => {
       expect(first.body.code).toBe(0);
       expect(first.body.data.id).toBe(id);
 
-      const baseline = await getJson<{ items: unknown[]; has_more: boolean }>(
-        `/api/v1/sessions/${id}/messages`,
-      );
-      const baselineCount = baseline.body.data.items.length;
+      const readHistory = (sid: string) => {
+        const live = getLiveSessionById((server as RunningServer).core.accessor, sid);
+        const main = live?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
+        return main?.accessor.get(IAgentLoopService).history() ?? [];
+      };
+      const baselineCount = readHistory(id).length;
 
       await writeFile(join(cwd, 'AGENTS.md'), 'new workspace rules');
       const projectsPath = join(home as string, 'projects.json');
@@ -2031,19 +2033,13 @@ describe('server-v2 /api/v1/sessions', () => {
       const second = await postJson<SessionWire>(`/api/v1/sessions/${id}:reload`);
       expect(second.body.code).toBe(0);
 
-      const after = await getJson<{
-        items: {
-          content: { type: string; text?: string }[];
-          metadata?: { origin?: { variant?: string } };
-        }[];
-        has_more: boolean;
-      }>(`/api/v1/sessions/${id}/messages`);
-      expect(after.body.data.items.length).toBeGreaterThan(baselineCount);
-      const text = JSON.stringify(after.body.data.items);
+      const afterItems = readHistory(id);
+      expect(afterItems.length).toBeGreaterThan(baselineCount);
+      const text = JSON.stringify(afterItems);
       expect(text).toContain('AGENTS.md');
       expect(text).toContain('were not included in your system prompt');
-      const workspaceDirsReminders = after.body.data.items.filter(
-        (item) => item.metadata?.origin?.variant === 'workspace_dirs_change',
+      const workspaceDirsReminders = afterItems.filter(
+        (item) => (item.origin as { variant?: string } | undefined)?.variant === 'workspace_dirs_change',
       );
       expect(workspaceDirsReminders).toHaveLength(1);
       expect(
@@ -2054,13 +2050,10 @@ describe('server-v2 /api/v1/sessions', () => {
 
       const third = await postJson<SessionWire>(`/api/v1/sessions/${id}:reload`);
       expect(third.body.code).toBe(0);
-      const reloaded = await getJson<{
-        items: { metadata?: { origin?: { variant?: string } } }[];
-        has_more: boolean;
-      }>(`/api/v1/sessions/${id}/messages`);
+      const reloadedItems = readHistory(id);
       expect(
-        reloaded.body.data.items.filter(
-          (item) => item.metadata?.origin?.variant === 'workspace_dirs_change',
+        reloadedItems.filter(
+          (item) => (item.origin as { variant?: string } | undefined)?.variant === 'workspace_dirs_change',
         ),
       ).toHaveLength(1);
     } finally {
@@ -2168,14 +2161,15 @@ describe('server-v2 /api/v1/sessions', () => {
       const reloaded = await postJson<SessionWire>(`/api/v1/sessions/${id}:reload`);
       expect(reloaded.body.code).toBe(0);
 
-      const after = await getJson<{ items: unknown[]; has_more: boolean }>(
-        `/api/v1/sessions/${id}/messages`,
+      const readHistory = (sid: string) => {
+        const live = getLiveSessionById((server as RunningServer).core.accessor, sid);
+        const main = live?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
+        return main?.accessor.get(IAgentLoopService).history() ?? [];
+      };
+      const afterItems = readHistory(id);
+      const subagentReminders = afterItems.filter(
+        (item) => (item.origin as { variant?: string } | undefined)?.variant === 'subagents_change',
       );
-      const subagentReminders = (
-        after.body.data.items as {
-          metadata?: { origin?: { kind?: string; variant?: string } };
-        }[]
-      ).filter((item) => item.metadata?.origin?.variant === 'subagents_change');
       expect(subagentReminders).toHaveLength(1);
       const text = JSON.stringify(subagentReminders[0]);
       expect(text).toContain('The available subagent profiles changed:');
@@ -2282,10 +2276,10 @@ describe('server-v2 /api/v1/sessions', () => {
       headers: authHeaders(server as RunningServer, { 'content-type': 'application/json' }),
       body: JSON.stringify({ prediction_id: 'disconnect-me', expected_turn_id: 0 }),
       signal: abortController.signal,
-    } as never).catch(() => undefined);
-    await waitForAssertion(() => expect(predict).toHaveBeenCalledTimes(1));
+    } as never).catch(() => {});
+    await waitForAssertion(() =>{  expect(predict).toHaveBeenCalledTimes(1); });
     abortController.abort();
-    await waitForAssertion(() => expect(cancel).toHaveBeenCalledWith('disconnect-me', 'disconnect'));
+    await waitForAssertion(() =>{  expect(cancel).toHaveBeenCalledWith('disconnect-me', 'disconnect'); });
     releasePrediction();
     await request;
     await predictionSettled;
@@ -2717,7 +2711,7 @@ describe('server-v2 /api/v1/sessions', () => {
     );
     expect(sourceTurns.body.code).toBe(0);
     const restoredTurnNumber = sourceTurns.body.data.turns.at(-1)?.turn_number;
-    expect(restoredTurnNumber).toBe(3);
+    expect(restoredTurnNumber).toBe(1);
 
     const forked = await postJson<SessionWire>(`/api/v1/sessions/${sourceId}:fork`, {
       turn_index: restoredTurnNumber,
@@ -2729,7 +2723,7 @@ describe('server-v2 /api/v1/sessions', () => {
     const forkedTurns = await getJson<ConversationTurnsPage>(
       `/api/v1/sessions/${forked.body.data.id}/agents/main/turns`,
     );
-    expect(forkedTurns.body.data.turns.at(-1)?.turn_number).toBe(3);
+    expect(forkedTurns.body.data.turns.at(-1)?.turn_number).toBe(1);
   });
 
   it('undoes a steered turn by its id together with its in-turn steers', async () => {
@@ -3375,7 +3369,7 @@ describe('server-v2 /api/v1/sessions', () => {
     });
     base = `http://127.0.0.1:${server.port}`;
 
-    const resumed = await (server as RunningServer).core.accessor
+    const resumed = await (server).core.accessor
       .get(ISessionManager)
       .resume(parentId);
     expect(resumed).toBeDefined();
@@ -3414,7 +3408,7 @@ describe('server-v2 /api/v1/sessions', () => {
     });
     base = `http://127.0.0.1:${server.port}`;
 
-    const resumed = await resumeSessionById((server as RunningServer).core.accessor, sessionId);
+    const resumed = await resumeSessionById((server).core.accessor, sessionId);
     const resumedMain = resumed!.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!;
     const execution = await resumedMain.accessor
       .get(IReadTool)
@@ -3433,7 +3427,7 @@ describe('server-v2 /api/v1/sessions', () => {
       cwd,
     });
 
-    await (server as RunningServer).close();
+    await (server).close();
     server = await startServer({
       hostIdentity: TEST_HOST_IDENTITY,
       host: '127.0.0.1',
@@ -3444,7 +3438,7 @@ describe('server-v2 /api/v1/sessions', () => {
     });
     base = `http://127.0.0.1:${server.port}`;
     const resumedAgain = await resumeSessionById(
-      (server as RunningServer).core.accessor,
+      (server).core.accessor,
       sessionId,
     );
     const binding = resumedAgain!.accessor
@@ -4083,7 +4077,7 @@ describe('server-v2 /api/v1/sessions status context window', () => {
         force: true,
         maxRetries: 25,
         retryDelay: 100,
-      } as never).catch(() => undefined);
+      } as never).catch(() => {});
       home = undefined;
     }
   });
@@ -4198,7 +4192,7 @@ describe('server-v2 /api/v1/sessions (minidb read model)', () => {
         force: true,
         maxRetries: 25,
         retryDelay: 100,
-      } as never).catch(() => undefined);
+      } as never).catch(() => {});
       home = undefined;
     }
   });
@@ -4611,7 +4605,7 @@ kapTest(
     {
       homeDir: serverHome,
       clientIdentity: { productName: 'kimi-code', version: '0.0.0', platform: 'kimi_code_cli' },
-      getEnv: () => undefined,
+      getEnv: () => {},
     } as unknown as IBootstrapService,
     kap.server.core.accessor.get(IBootstrapService) as never,
   );

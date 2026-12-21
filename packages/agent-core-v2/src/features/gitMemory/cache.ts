@@ -1,5 +1,5 @@
-import { createHash } from 'node:crypto';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { createHash, randomBytes } from 'node:crypto';
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 import { GIT_MEMORY_INDEX_VERSION } from './types';
@@ -121,11 +121,22 @@ export async function removeLegacyIndex(repoRoot: string): Promise<boolean> {
 }
 
 export async function writeIndex(path: string, index: GitMemoryIndex): Promise<boolean> {
+  const tmpPath = `${path}.${randomBytes(6).toString('hex')}.tmp`;
   try {
     await mkdir(dirname(path), { recursive: true });
-    await writeFile(path, `${stableStringify(index)}\n`, 'utf8');
+    await writeFile(tmpPath, `${stableStringify(index)}\n`, 'utf8');
+    await rename(tmpPath, path);
     return true;
   } catch {
+    try {
+      await rm(tmpPath, { force: true });
+    } catch (cleanupError) {
+      const code =
+        typeof cleanupError === 'object' && cleanupError !== null && 'code' in cleanupError
+          ? (cleanupError as { readonly code?: unknown }).code
+          : undefined;
+      if (code !== 'ENOENT') throw cleanupError;
+    }
     return false;
   }
 }

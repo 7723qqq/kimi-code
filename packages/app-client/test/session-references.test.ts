@@ -5,7 +5,7 @@ vi.stubGlobal('localStorage', {
   getItem: (key: string) => memStorage.get(key) ?? null,
   setItem: (key: string, value: string) => void memStorage.set(key, value),
   removeItem: (key: string) => void memStorage.delete(key),
-  clear: () => memStorage.clear(),
+  clear: () =>{  memStorage.clear(); },
 });
 
 import { setServerHostProfile, useSessionMentions } from '@moonshot-ai/app-core';
@@ -93,7 +93,7 @@ describe('sessionMentionCandidates', () => {
         session('prompted', { title: '', lastPrompt: 'Fix\n  the   login', updatedAt: '2026-01-02T00:00:00.000Z' }),
         session('bare', { title: '  ' }),
       ],
-      workspaceName: () => undefined,
+      workspaceName: () => {},
       formatTime: () => '',
     });
     expect(candidates.map((candidate) => candidate.title)).toEqual(['Fix the login', 'bare']);

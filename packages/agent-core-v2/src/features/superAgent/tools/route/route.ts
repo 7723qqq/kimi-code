@@ -35,7 +35,7 @@ export const SuperAgentRouteAssessmentSchema = z.object({
   ruleAssessments: z
     .array(SuperAgentRouteRuleAssessmentSchema)
     .describe(
-      'Exactly one assessment for every enabled rule, with no extra rule ids; empty only for a follow-up the executor already owns.',
+      'Exactly one assessment for every enabled rule, with no extra rule ids (length must equal the number of enabled rules).',
     ),
   direction: SuperAgentRouteDirectionSchema.optional().describe(
     'Required when the decision is accept.',

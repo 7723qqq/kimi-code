@@ -2,6 +2,7 @@ import { ReviewDecision } from '@moonshot-ai/kimi-code-sdk/lite';
 import type {
   ApprovalRequest,
   ApprovalResponse,
+  CommandApprovalSummary,
   ToolInputDisplay,
 } from '@moonshot-ai/kimi-code-sdk';
 
@@ -90,12 +91,14 @@ function extractFromArgs(
   // display, and MCP tools can legitimately own a `command` field — rendering
   // it as a shell command would mislead, so those fall through to the generic
   // previews below.
-  const command = toolName === 'Bash' ? stringField(detail, 'command') : undefined;
+  const command =
+    toolName === 'Bash' || toolName === 'PowerShell' ? stringField(detail, 'command') : undefined;
   if (command !== undefined) {
     const cwd = stringField(detail, 'cwd');
     const toolDescription = stringField(detail, 'description');
     const danger = detectDanger(command);
-    const language = stringField(detail, 'language') ?? 'bash';
+    const language =
+      stringField(detail, 'language') ?? (toolName === 'PowerShell' ? 'powershell' : 'bash');
     return {
       blocks: [
         {
@@ -366,11 +369,80 @@ function detectDanger(command: string): string | undefined {
   return undefined;
 }
 
+function dangerLabelFromSummary(
+  summary: CommandApprovalSummary,
+  command: string,
+): string | undefined {
+  if (summary.risk !== 'high') return undefined;
+  switch (summary.action) {
+    case 'fork_bomb':
+      return t('tui.dangerPatterns.forkBomb');
+    case 'disk_write':
+      if (summary.commandName === 'dd') return t('tui.dangerPatterns.ddWrite');
+      if (summary.commandName?.startsWith('mkfs')) return t('tui.dangerPatterns.mkfs');
+      return t('tui.dangerPatterns.writeToRawDevice');
+    case 'download_and_execute':
+      return t('tui.dangerPatterns.pipeToShell');
+    case 'delete_recursive':
+      return t('tui.dangerPatterns.recursiveDelete');
+    case 'delete':
+      if (
+        summary.privileged === true &&
+        !/(?:^|\s)(?:-[a-zA-Z]*f[a-zA-Z]*|--force|-f(?:o(?:r(?:c(?:e)?)?)?)?|\/f)(?:\s|$)/i.test(
+          command,
+        )
+      ) {
+        return t('tui.dangerPatterns.sudo');
+      }
+      return t('tui.dangerPatterns.forcedDelete');
+    case 'git_destructive':
+      return t('tui.dangerPatterns.historyRewrite');
+    case 'git_push_force':
+      return t('tui.dangerPatterns.gitPushForce');
+    case 'change_permissions':
+      if (summary.privileged === true && !/\b(?:0?777|a\+rwx)\b/i.test(command)) {
+        return t('tui.dangerPatterns.sudo');
+      }
+      return t('tui.dangerPatterns.chmod777');
+    case 'change_owner':
+      if (summary.privileged === true && !/(?:^|\s)(?:-[a-zA-Z]*R|--recursive)(?:\s|$)/.test(command)) {
+        return t('tui.dangerPatterns.sudo');
+      }
+      return t('tui.dangerPatterns.recursiveChown');
+    case 'write_file':
+      if (
+        summary.privileged === true &&
+        !(
+          summary.target !== undefined &&
+          /(?:^|[/\\])(?:\.(?:bashrc|zshrc|profile|bash_profile|bash_login|zprofile)|authorized_keys|(?:microsoft\.powershell_)?profile\.ps1)$|^\$profile$/i.test(
+            summary.target,
+          )
+        )
+      ) {
+        return t('tui.dangerPatterns.sudo');
+      }
+      return t('tui.dangerPatterns.massWriteToHome');
+    case 'dynamic':
+      return t('tui.dangerPatterns.commandSubstitution');
+    case 'system_power':
+      return t('tui.dangerPatterns.systemPower');
+    case 'unanalyzable':
+      return t('tui.dangerPatterns.unanalyzable');
+    case 'privilege_escalate':
+      return t('tui.dangerPatterns.sudo');
+    default:
+      return summary.privileged === true ? t('tui.dangerPatterns.sudo') : undefined;
+  }
+}
+
 function adaptDisplay(display: ToolInputDisplay): DisplayBlock[] {
   switch (display.kind) {
     case 'command': {
       const command = display.command ?? '';
-      const danger = detectDanger(command);
+      const danger =
+        display.summary !== undefined
+          ? dangerLabelFromSummary(display.summary, command)
+          : detectDanger(command);
       return [
         {
           type: 'shell',
@@ -379,6 +451,8 @@ function adaptDisplay(display: ToolInputDisplay): DisplayBlock[] {
           cwd: display.cwd,
           description: display.description,
           danger,
+          summary: display.summary,
+          approval_reason: display.approvalReason,
         },
       ];
     }

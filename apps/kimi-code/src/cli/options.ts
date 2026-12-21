@@ -21,11 +21,11 @@ function isOutputFormat(value: string): value is PromptOutputFormat {
  * fast via `OptionConflictError`.
  */
 export function resolveOutputFormat(
-  opts: Pick<CLIOptions, 'prompt' | 'outputFormat'>,
+  opts: Pick<CLIOptions, 'print' | 'prompt' | 'outputFormat'>,
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): PromptOutputFormat {
   if (opts.outputFormat !== undefined) return opts.outputFormat;
-  if (opts.prompt === undefined) return 'text';
+  if (opts.print !== true && opts.prompt === undefined) return 'text';
   const raw = (env[OUTPUT_FORMAT_ENV] ?? '').trim();
   if (raw.length === 0) return 'text';
   if (!isOutputFormat(raw)) {
@@ -44,7 +44,10 @@ export interface CLIOptions {
   plan: boolean;
   model: string | undefined;
   outputFormat: PromptOutputFormat | undefined;
+  print?: boolean;
   prompt: string | undefined;
+  promptStdin?: boolean;
+  promptFile?: string;
   skillsDirs: string[];
   agent: string | undefined;
   agentFiles: string[];
@@ -80,8 +83,25 @@ export function validateOptions(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): ValidatedOptions {
   const prompt = opts.prompt;
-  const promptMode = prompt !== undefined;
-  if (promptMode && prompt.trim().length === 0) {
+  const promptStdin = opts.promptStdin === true;
+  const promptFile = opts.promptFile;
+  const promptMode = opts.print === true || prompt !== undefined;
+  if (!promptMode && (promptStdin || promptFile !== undefined)) {
+    throw new OptionConflictError(t('cli.errors.promptInputPromptOnly'));
+  }
+  if (promptMode && prompt === undefined && !promptStdin && promptFile === undefined) {
+    throw new OptionConflictError(t('cli.errors.promptRequiresInput'));
+  }
+  if (prompt !== undefined && (promptStdin || promptFile !== undefined)) {
+    throw new OptionConflictError(t('cli.errors.cannotCombineInlinePromptWithInput'));
+  }
+  if (promptStdin && promptFile !== undefined) {
+    throw new OptionConflictError(t('cli.errors.cannotCombineStdinAndFile'));
+  }
+  if (promptFile !== undefined && promptFile.trim().length === 0) {
+    throw new OptionConflictError(t('cli.errors.promptFileEmpty'));
+  }
+  if (promptMode && prompt !== undefined && prompt.trim().length === 0) {
     throw new OptionConflictError(t('cli.errors.promptEmpty'));
   }
   if (opts.model !== undefined && opts.model.trim().length === 0) {

@@ -9,9 +9,10 @@ import {
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { RepoMutations, ToolSideEffects, type ToolExecution } from '#/tool/toolContract';
 
+import type {
+  IUpdateGoalTool} from './update-goal';
 import {
   UpdateGoalToolInputSchema,
-  IUpdateGoalTool,
   type UpdateGoalToolInput,
 } from './update-goal';
 import DESCRIPTION from './update-goal.md?raw';
@@ -59,6 +60,10 @@ export class UpdateGoalTool implements IUpdateGoalTool {
         ) {
           return { output: changedGoalOutput(status) };
         }
+        const goalCondition = (): string => {
+          const trimmed = goalAtExecution.completionCriterion?.trim();
+          return trimmed !== undefined && trimmed !== '' ? trimmed : goalAtExecution.objective;
+        };
         if (status === 'active') {
           await this.goal.resumeGoal({}, 'model');
           return { output: 'Goal resumed.' };
@@ -97,7 +102,7 @@ export class UpdateGoalTool implements IUpdateGoalTool {
             return {
               output:
                 `Goal completion rejected by the independent judge (turn ${String(goalAtExecution.turnsUsed)}): ${verdict.reason}\n` +
-                `Goal condition: ${goalAtExecution.completionCriterion?.trim() || goalAtExecution.objective}\n` +
+                `Goal condition: ${goalCondition()}\n` +
                 'Continue working toward the condition. Before calling UpdateGoal again, make a concrete change that addresses the judge reason and run a relevant verification command. Do not resubmit a status update that only summarizes progress or repeats the same check without a relevant change. Do not ask the user whether to continue.',
             };
           }
@@ -138,7 +143,7 @@ export class UpdateGoalTool implements IUpdateGoalTool {
             return {
               output:
                 `Goal blocked rejected by the independent judge (turn ${String(goalAtExecution.turnsUsed)}): ${verdict.reason}\n` +
-                `Goal condition: ${goalAtExecution.completionCriterion?.trim() || goalAtExecution.objective}\n` +
+                `Goal condition: ${goalCondition()}\n` +
                 'Keep working toward the condition. Before calling UpdateGoal again, make a concrete change that addresses the judge reason and run a relevant verification command. Do not resubmit a status update that only summarizes progress or repeats the same check without a relevant change. Use blocked again only after new evidence shows a concrete external blocker.',
             };
           }

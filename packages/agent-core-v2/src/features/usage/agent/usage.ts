@@ -1,6 +1,6 @@
 import type { AgentContext } from '#/agent/agentContext/agentContext';
 import type { LogContext } from '#/_base/log/log';
-import type { TokenUsage } from '#human/llm/usage';
+import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 
 import { type ErrorCode } from '#/errors';
 import { Error2 } from '#/_base/errors/errors';
@@ -8,8 +8,12 @@ import { Error2 } from '#/_base/errors/errors';
 import { UsageErrors } from './errors';
 
 export { UsageErrors } from './errors';
-export type { TokenUsage } from '#human/llm/usage';
-export { addUsage, chargeableTokens } from '#human/llm/usage';
+export type { TokenUsage } from '@moonshot-ai/core/llm/usage';
+export { addUsage } from '@moonshot-ai/core/llm/usage';
+
+export function chargeableTokens(usage: TokenUsage): number {
+  return usage.inputOther + usage.inputCacheCreation + usage.output;
+}
 
 export type UsageErrorCode = (typeof UsageErrors.codes)[keyof typeof UsageErrors.codes];
 

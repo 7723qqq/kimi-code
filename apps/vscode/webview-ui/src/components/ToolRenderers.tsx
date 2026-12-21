@@ -17,6 +17,7 @@ import { formatContentOutput } from 'shared/legacy-sdk';
 import type { ToolResult, DisplayBlock, TodoBlock } from 'shared/legacy-sdk';
 import { cleanSystemTags } from 'shared/utils';
 
+import { t } from '@/i18n';
 import { cn } from '@/lib/utils';
 import type { UIToolCall, UIStep, UIStepItem } from '@/stores/chat.store';
 
@@ -77,7 +78,7 @@ function CodeBlock({ content, maxLines = 10 }: { content: string; maxLines?: num
       </pre>
       {shouldCollapse && (
         <button
-          onClick={() => setExpanded(!expanded)}
+          onClick={() =>{  setExpanded(!expanded); }}
           className="absolute bottom-1.5 right-1.5 text-[11px] px-1.5 py-0.5 rounded bg-zinc-200 dark:bg-zinc-700 text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 opacity-0 group-hover/codeblock:opacity-100 transition-opacity cursor-pointer"
         >
           {expanded ? 'Less' : `Expand +${lines.length - maxLines}`}
@@ -156,7 +157,7 @@ function SetTodoListTool({ result }: ToolRendererProps) {
   if (!todoBlock || !todoBlock.items || todoBlock.items.length === 0) {
     return (
       <div className="py-2 text-xs text-muted-foreground">
-        {!result?.is_error && 'Todo list updated'}
+        {!result?.is_error && t('toolRenderers.todoUpdated')}
       </div>
     );
   }
@@ -248,7 +249,7 @@ function WriteFileTool({ call, result }: ToolRendererProps) {
             <DisplayBlocks blocks={richDisplay} maxHeight="max-h-48" />
           ) : (
             <span className={cn('text-xs', !result.is_error ? 'text-emerald-500' : 'text-red-500')}>
-              {!result.is_error ? '✓ Written' : formatOutput(result.output)}
+              {!result.is_error ? t('toolRenderers.written') : formatOutput(result.output)}
             </span>
           )}
         </IORow>
@@ -279,7 +280,7 @@ function StrReplaceFileTool({ call, result }: ToolRendererProps) {
                 !result.is_error ? 'text-emerald-600 dark:text-emerald-500' : 'text-destructive',
               )}
             >
-              {!result.is_error ? '✓ Replaced successfully' : formatOutput(result.output)}
+              {!result.is_error ? t('toolRenderers.replaced') : formatOutput(result.output)}
             </span>
           )}
         </IORow>
@@ -299,7 +300,7 @@ function GlobTool({ call, result }: ToolRendererProps) {
       <IORow label="IN">
         <span className="text-[11px] font-mono">
           {pattern}
-          {directory && <span className="text-muted-foreground ml-1.5">in {directory}</span>}
+          {directory && <span className="text-muted-foreground ml-1.5">{t('toolRenderers.inDirectory', { directory })}</span>}
         </span>
       </IORow>
       {result && output && (
@@ -387,8 +388,8 @@ function TaskTool({ call, result, subagentSteps }: ToolRendererProps) {
     if (!hasSubagentSteps) {
       return result ? formatOutput(result.output) : '';
     }
-    const lastStep = subagentSteps[subagentSteps.length - 1];
-    const textItems = lastStep.items.filter((i) => i.type === 'text');
+    const lastStep = subagentSteps.at(-1);
+    const textItems = lastStep?.items.filter((i) => i.type === 'text') ?? [];
     if (textItems.length > 0) {
       return textItems.map((i) => (i as { type: 'text'; content: string }).content).join('\n');
     }
@@ -409,7 +410,7 @@ function TaskTool({ call, result, subagentSteps }: ToolRendererProps) {
       {hasSubagentSteps && (
         <div className="py-2">
           <button
-            onClick={() => setShowProcess(!showProcess)}
+            onClick={() =>{  setShowProcess(!showProcess); }}
             className="flex items-center gap-1.5 text-[0.75rem] text-muted-foreground hover:text-foreground transition-colors"
           >
             {showProcess ? (
@@ -448,23 +449,28 @@ function TaskTool({ call, result, subagentSteps }: ToolRendererProps) {
   );
 }
 
+function fileFallbackName(value: unknown): string {
+  const name = typeof value === 'string' ? value.split('/').pop() : undefined;
+  return name ? name : t('toolRenderers.fileFallback');
+}
+
 function getToolLabel(call: UIToolCall): string {
   const args = parseArgs(call.arguments);
   switch (call.name) {
     case 'Shell':
-      return (args.command as string) || 'command';
+      return (args.command as string) || t('toolRenderers.commandFallback');
     case 'ReadFile':
-      return (args.path as string)?.split('/').pop() || 'file';
+      return fileFallbackName(args.path);
     case 'WriteFile':
-      return (args.path as string)?.split('/').pop() || 'file';
+      return fileFallbackName(args.path);
     case 'StrReplaceFile':
-      return (args.path as string)?.split('/').pop() || 'file';
+      return fileFallbackName(args.path);
     case 'Glob':
-      return (args.pattern as string) || 'pattern';
+      return (args.pattern as string) || t('toolRenderers.patternFallback');
     case 'Task':
-      return (args.description as string) || 'subagent task';
+      return (args.description as string) || t('toolRenderers.subagentTask');
     case 'SetTodoList':
-      return 'Update Todos';
+      return t('toolRenderers.updateTodos');
     default:
       return '';
   }
@@ -502,7 +508,7 @@ export function ToolCallCard({ call, result, subagentSteps }: ToolRendererProps)
   return (
     <div className="rounded-lg border border-border overflow-hidden">
       <button
-        onClick={() => setExpanded(!expanded)}
+        onClick={() =>{  setExpanded(!expanded); }}
         className="w-full flex items-center gap-2 px-3 py-2 hover:bg-muted/50 transition-colors"
       >
         <StatusIndicator status={status} />

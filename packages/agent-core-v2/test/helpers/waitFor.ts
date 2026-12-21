@@ -4,8 +4,15 @@ export async function advanceTimersByTimeAsync(
   advance: (ms: number) => void | Promise<void>,
   ms: number,
 ): Promise<void> {
+  for (let i = 0; i < 200; i += 1) await Promise.resolve();
+  await new Promise<void>((resolve) => {
+    realSetTimeout(resolve, 0);
+  });
   await advance(ms);
   for (let i = 0; i < 200; i += 1) await Promise.resolve();
+  await new Promise<void>((resolve) => {
+    realSetTimeout(resolve, 0);
+  });
 }
 
 export async function advanceUntilNoTimersRemain(

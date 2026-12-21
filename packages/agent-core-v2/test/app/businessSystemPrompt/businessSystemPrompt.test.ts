@@ -106,12 +106,12 @@ describe('business system prompt response', () => {
     jest.useFakeTimers();
     const timeout = spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
       const controller = new AbortController();
-      setTimeout(() => controller.abort(new DOMException('timed out', 'TimeoutError')), ms);
+      setTimeout(() =>{  controller.abort(new DOMException('timed out', 'TimeoutError')); }, ms);
       return controller.signal;
     });
     const fetchImpl = mock().mockImplementation((_input, init) =>
       new Promise<Response>((_resolve, reject) => {
-        init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+        init?.signal?.addEventListener('abort', () =>{  reject(new DOMException('aborted', 'AbortError')); });
       }),
     );
     try {
@@ -188,7 +188,7 @@ describe('BusinessSystemPromptService', () => {
             platform: 'kimi_code_cli',
           },
           args: { requestHeaders: { 'x-host': 'test' } },
-          getEnv: () => undefined,
+          getEnv: () => {},
         });
         reg.definePartialInstance(ILogService, { warn });
       },
@@ -219,11 +219,11 @@ describe('BusinessSystemPromptService', () => {
       return value;
     });
 
-    await waitForAssertion(() => expect(fetchImpl).toHaveBeenCalledTimes(1));
+    await waitForAssertion(() =>{  expect(fetchImpl).toHaveBeenCalledTimes(1); });
     expect(captureSettled).toBe(false);
     startup.resolve(response('V1'));
     await expect(firstCapture).resolves.toBe('V1');
-    await waitForAssertion(() => expect(fetchImpl).toHaveBeenCalledTimes(2));
+    await waitForAssertion(() =>{  expect(fetchImpl).toHaveBeenCalledTimes(2); });
 
     background.resolve(response('V2'));
     await waitForAssertion(async () => {
@@ -264,7 +264,7 @@ describe('BusinessSystemPromptService', () => {
     jest.useFakeTimers();
     const timeout = spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
       const controller = new AbortController();
-      setTimeout(() => controller.abort(new DOMException('timed out', 'TimeoutError')), ms);
+      setTimeout(() =>{  controller.abort(new DOMException('timed out', 'TimeoutError')); }, ms);
       return controller.signal;
     });
     try {
@@ -296,7 +296,7 @@ describe('BusinessSystemPromptService', () => {
     void service.startupReady.then(() => {
       startupSettled = true;
     });
-    await waitForAssertion(() => expect(getAccessToken).toHaveBeenCalledTimes(1));
+    await waitForAssertion(() =>{  expect(getAccessToken).toHaveBeenCalledTimes(1); });
     expect(startupSettled).toBe(false);
 
     identityEvents.fire({ provider: KIMI_CODE_PROVIDER_NAME, kind: 'logged_out' });
@@ -315,7 +315,7 @@ describe('BusinessSystemPromptService', () => {
     await service.startupReady;
 
     await expect(service.captureForNewSession()).resolves.toBe('V1');
-    await waitForAssertion(() => expect(warn).toHaveBeenCalledTimes(1));
+    await waitForAssertion(() =>{  expect(warn).toHaveBeenCalledTimes(1); });
     await expect(service.captureForNewSession()).resolves.toBe('V1');
   });
 
@@ -343,10 +343,10 @@ describe('BusinessSystemPromptService', () => {
     const service = createService();
     await service.startupReady;
     await expect(service.captureForNewSession()).resolves.toBe('old identity');
-    await waitForAssertion(() => expect(fetchImpl).toHaveBeenCalledTimes(2));
+    await waitForAssertion(() =>{  expect(fetchImpl).toHaveBeenCalledTimes(2); });
 
     identityEvents.fire({ provider: KIMI_CODE_PROVIDER_NAME, kind: 'authenticated' });
-    await waitForAssertion(() => expect(fetchImpl).toHaveBeenCalledTimes(3));
+    await waitForAssertion(() =>{  expect(fetchImpl).toHaveBeenCalledTimes(3); });
     stale.resolve(response('stale value'));
 
     await waitForAssertion(async () => {
@@ -402,7 +402,7 @@ describe('BusinessSystemPromptService', () => {
         platform: 'kimi_code_desktop',
       },
       args: { requestHeaders: {} },
-      getEnv: () => undefined,
+      getEnv: () => {},
     } as unknown as IBootstrapService;
     ix.stub(IBootstrapService, desktop);
     fetchImpl.mockResolvedValue(response('V1'));
@@ -422,7 +422,7 @@ describe('BusinessSystemPromptService', () => {
         platform: 'other_platform',
       },
       args: { requestHeaders: {} },
-      getEnv: () => undefined,
+      getEnv: () => {},
     } as unknown as IBootstrapService;
     ix.stub(IBootstrapService, unrelated);
     const service = createService();

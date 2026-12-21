@@ -1,6 +1,26 @@
 import type { GoalCheckResult } from './types';
 
-export type LedgerItemStatus = 'pending' | 'active' | 'done' | 'quarantined';
+export const LEDGER_ITEM_STATUSES = {
+  PENDING: 'pending',
+  ACTIVE: 'active',
+  DONE: 'done',
+  CANDIDATE_DONE: 'candidate_done',
+  VERIFIED_DONE: 'verified_done',
+  NEEDS_HUMAN: 'needs_human',
+  BLOCKED_BY: 'blocked_by',
+  QUARANTINED: 'quarantined',
+} as const;
+
+export type LedgerItemStatus =
+  (typeof LEDGER_ITEM_STATUSES)[keyof typeof LEDGER_ITEM_STATUSES];
+
+export interface ReviewEvidence {
+  readonly file: string;
+  readonly lineRange: string;
+  readonly symbol: string;
+  readonly verdict: string;
+  readonly evidenceQuote: string;
+}
 
 export interface LedgerItem {
   readonly id: string;
@@ -8,6 +28,8 @@ export interface LedgerItem {
   readonly status: LedgerItemStatus;
   readonly attempts: number;
   readonly lastReason: string | undefined;
+  readonly blockedBy?: string;
+  readonly reviewEvidence?: ReviewEvidence;
 }
 
 export interface ExecutionLedgerSnapshot {
@@ -209,9 +231,125 @@ export class ExecutionLedger {
   doneCount(): number {
     let count = 0;
     for (const item of this.items.values()) {
-      if (item.status === 'done') count += 1;
+      if (item.status === 'done' || item.status === 'verified_done') count += 1;
     }
     return count;
+  }
+
+  registerItem(idOrLabel: string, label = idOrLabel): LedgerItem {
+    const id = normalizeItemId(idOrLabel);
+    const existing = this.items.get(id);
+    if (existing !== undefined) return existing;
+    const item: LedgerItem = {
+      id,
+      label,
+      status: LEDGER_ITEM_STATUSES.PENDING,
+      attempts: 0,
+      lastReason: undefined,
+    };
+    this.items.set(id, item);
+    return item;
+  }
+
+  markCandidateDone(itemIdOrLabel: string): LedgerItem | undefined {
+    const id = normalizeItemId(itemIdOrLabel);
+    const existing = this.items.get(id);
+    if (existing === undefined) return undefined;
+    const updated: LedgerItem = {
+      ...existing,
+      status: LEDGER_ITEM_STATUSES.CANDIDATE_DONE,
+    };
+    this.items.set(id, updated);
+    if (this.activeItemId === id) {
+      this.activeItemId = undefined;
+      this.selectNextActive();
+    }
+    return updated;
+  }
+
+  promoteToVerifiedDone(itemIdOrLabel: string): LedgerItem | undefined {
+    const id = normalizeItemId(itemIdOrLabel);
+    const existing = this.items.get(id);
+    if (existing === undefined) return undefined;
+    const updated: LedgerItem = {
+      ...existing,
+      status: LEDGER_ITEM_STATUSES.VERIFIED_DONE,
+    };
+    this.items.set(id, updated);
+    if (this.activeItemId === id) {
+      this.activeItemId = undefined;
+      this.selectNextActive();
+    }
+    return updated;
+  }
+
+  markNeedsHuman(
+    itemIdOrLabel: string,
+    reason: string,
+    dependentIds: readonly string[] = [],
+  ): { readonly item: LedgerItem | undefined; readonly frozenDependentIds: readonly string[] } {
+    const id = normalizeItemId(itemIdOrLabel);
+    const existing = this.items.get(id);
+    if (existing === undefined) {
+      return { item: undefined, frozenDependentIds: [] };
+    }
+    const updated: LedgerItem = {
+      ...existing,
+      status: LEDGER_ITEM_STATUSES.NEEDS_HUMAN,
+      lastReason: reason,
+    };
+    this.items.set(id, updated);
+    const frozenDependentIds: string[] = [];
+    for (const depRaw of dependentIds) {
+      const depId = normalizeItemId(depRaw);
+      const dep = this.items.get(depId);
+      if (dep === undefined) continue;
+      if (dep.status === LEDGER_ITEM_STATUSES.DONE || dep.status === LEDGER_ITEM_STATUSES.VERIFIED_DONE) {
+        continue;
+      }
+      this.items.set(depId, {
+        ...dep,
+        status: LEDGER_ITEM_STATUSES.BLOCKED_BY,
+        blockedBy: id,
+        lastReason: `Blocked by needs_human item: ${id}`,
+      });
+      frozenDependentIds.push(depId);
+    }
+    if (this.activeItemId === id || frozenDependentIds.includes(this.activeItemId ?? '')) {
+      this.activeItemId = undefined;
+      this.selectNextActive();
+    }
+    return { item: updated, frozenDependentIds };
+  }
+
+  recordReviewEvidence(itemIdOrLabel: string, evidence: ReviewEvidence): LedgerItem | undefined {
+    const id = normalizeItemId(itemIdOrLabel);
+    const existing = this.items.get(id);
+    if (existing === undefined) return undefined;
+    const valid =
+      evidence.file.trim().length > 0 &&
+      evidence.lineRange.trim().length > 0 &&
+      evidence.symbol.trim().length > 0 &&
+      evidence.verdict.trim().length > 0 &&
+      evidence.evidenceQuote.trim().length > 0;
+    if (!valid) return undefined;
+    const updated: LedgerItem = {
+      ...existing,
+      reviewEvidence: evidence,
+      status: LEDGER_ITEM_STATUSES.VERIFIED_DONE,
+    };
+    this.items.set(id, updated);
+    if (this.activeItemId === id) {
+      this.activeItemId = undefined;
+      this.selectNextActive();
+    }
+    return updated;
+  }
+
+  canSignOffReviewItem(itemIdOrLabel: string): boolean {
+    const id = normalizeItemId(itemIdOrLabel);
+    const existing = this.items.get(id);
+    return existing?.reviewEvidence !== undefined;
   }
 
   formatInlineTag(): string {

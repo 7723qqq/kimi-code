@@ -18,7 +18,7 @@ import { IExplicitFileSkillSource } from "./explicitFileSkillSource";
 import { IExtraFileSkillSource } from "./extraFileSkillSource";
 import { IPluginSkillSource } from "./pluginSkillSource";
 import { IProjectRootSkillSource } from "./rootFileSkillSource";
-import { IProjectSkillCatalog } from "./projectSkillCatalog";
+import type { IProjectSkillCatalog } from "./projectSkillCatalog";
 import { hiddenFromModelPatterns, isHiddenFromModel, SKILLS_SECTION, subSkillPatterns, type SkillsConfig } from "#/features/skill/catalog/configSection";
 
 export const workspaceSkillCatalogContributionsKey = defineState<
@@ -73,7 +73,7 @@ export class WorkspaceSkillCatalogService extends Disposable implements IProject
       ...(managedPlugin === undefined ? [] : [managedPlugin]),
     ].toSorted((a, b) => a.priority - b.priority);
     for (const s of this.sources) {
-      if (s.onDidChange) this._register(s.onDidChange(() => this.queueSourceChange(s)));
+      if (s.onDidChange) this._register(s.onDidChange(() =>{  this.queueSourceChange(s); }));
     }
     this._register(
       this.config.onDidSectionChange((event) => {
@@ -83,7 +83,7 @@ export class WorkspaceSkillCatalogService extends Disposable implements IProject
       }),
     );
     this.ready = this.loadAll();
-    void this.ready.catch(() => undefined);
+    void this.ready.catch(() => {});
   }
 
   private get contributions(): Map<
@@ -167,7 +167,7 @@ export class WorkspaceSkillCatalogService extends Disposable implements IProject
         knownPaths,
       );
     });
-    this.policyRefreshTail = run.catch(() => undefined);
+    this.policyRefreshTail = run.catch(() => {});
     return run;
   }
 
@@ -207,7 +207,7 @@ export class WorkspaceSkillCatalogService extends Disposable implements IProject
 
   private loadSource(source: ISkillSource, fireChange = false): Promise<void> {
     const previous = this.sourceLoadTails.get(source) ?? Promise.resolve();
-    const current = previous.catch(() => undefined).then(async () => {
+    const current = previous.catch(() => {}).then(async () => {
       const contribution = await source.load();
       this.contributions.set(source.id, { c: contribution, priority: source.priority });
       if (fireChange) {

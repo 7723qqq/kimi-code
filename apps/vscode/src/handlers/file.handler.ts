@@ -5,6 +5,7 @@ import * as vscode from 'vscode';
 import { Events, Methods } from '../../shared/bridge';
 import type { FileChange, ProjectFile, RecoveryCopy } from '../../shared/types';
 import type { BaselineSession } from '../managers/baseline.manager';
+import { t } from '../i18n';
 import {
   isWorkspacePathContained,
   resolveWorkspacePath,
@@ -100,15 +101,15 @@ function safeDecode(value: string): string | undefined {
 const pickMedia: Handler<PickMediaParams, string[]> = async (params) => {
   const maxCount = params.maxCount ?? 9;
   const includeVideo = params.includeVideo ?? true;
-  const filters: Record<string, string[]> = { Images: IMAGE_EXTENSIONS };
+  const filters: Record<string, string[]> = { [t('fileDialog.images')]: IMAGE_EXTENSIONS };
   if (includeVideo) {
-    filters['Videos'] = VIDEO_EXTENSIONS;
-    filters['All Media'] = [...IMAGE_EXTENSIONS, ...VIDEO_EXTENSIONS];
+    filters[t('fileDialog.videos')] = VIDEO_EXTENSIONS;
+    filters[t('fileDialog.allMedia')] = [...IMAGE_EXTENSIONS, ...VIDEO_EXTENSIONS];
   }
   const uris = await vscode.window.showOpenDialog({
     canSelectMany: true,
     filters,
-    title: 'Select Media',
+    title: t('fileDialog.selectMedia'),
   });
   if (!uris) return [];
 
@@ -283,7 +284,7 @@ export const fileHandlers: Record<string, Handler<any, any>> = {
 
 function requireBaselineSession(ctx: Parameters<Handler>[1]): BaselineSession {
   const session = ctx.fileManager.getSession(ctx.webviewId);
-  if (session === null) throw new Error('No active session.');
+  if (session === null) throw new Error(t('fileDialog.noActiveSession'));
   return session;
 }
 

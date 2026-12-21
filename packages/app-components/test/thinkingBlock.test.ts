@@ -130,7 +130,7 @@ describe('ThinkingBlock live elapsed clock', () => {
   it('switches to the engine durationMs once streaming ends', async () => {
     const projector = createConversationProjector();
     const live = thinkingBlockOf([liveTurn([reasoning('r0', 'Done thinking', 'running')])], projector);
-    const state = shallowRef<Thinking>(live);
+    const state = shallowRef(live);
     const { host } = render(ThinkingBlock, () => ({
       text: state.value.thinking,
       streaming: state.value.streaming,
@@ -155,7 +155,7 @@ describe('ThinkingBlock live elapsed clock', () => {
   it('restarts from zero when a retry replaces the live reasoning item with the same id', async () => {
     const projector = createConversationProjector();
     const first = thinkingBlockOf([liveTurn([reasoning('s1:0', 'First attempt', 'running')])], projector);
-    const state = shallowRef<Thinking>(first);
+    const state = shallowRef(first);
     const { host } = render(ThinkingBlock, () => ({
       text: state.value.thinking,
       streaming: state.value.streaming,

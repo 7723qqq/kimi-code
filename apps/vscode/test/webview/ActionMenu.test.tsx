@@ -288,7 +288,7 @@ describe('ActionMenu and BusinessMembershipRevokedDialog', () => {
     const matches = await screen.findAllByText("Not set");
     expect(matches).toHaveLength(2);
     expect(screen.queryByText("Extra Org")).toBeNull();
-    expect(matches[0]!.closest("button")?.title).toContain("Not set · Business workspace");
+    expect(matches[0].closest("button")?.title).toContain("Not set · Business workspace");
   });
 
   it('blocks Escape dismissal on BusinessMembershipRevokedDialog, renders fallback copy without a profile, and confirms relogin', async () => {

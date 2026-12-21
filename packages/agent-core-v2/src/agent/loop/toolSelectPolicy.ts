@@ -32,7 +32,8 @@ export function createToolSelectResolver(
       await service.prepareForRequest(ctl.signal);
       const capabilities =
         withProtocolCapabilities(request.model.spec, request.protocol.base).capability ?? {};
-      const disclosure = service.enabled(capabilities);
+      const modelKey = `${request.model.spec.provider}:${request.model.spec.name}:${request.attributes?.modelAlias ?? ''}`;
+      const disclosure = service.pinDisclosureForRequest(modelKey, capabilities);
       const view = shapeToolSelectRequest(
         service,
         request.profile?.tools,

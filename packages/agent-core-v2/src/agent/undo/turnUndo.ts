@@ -128,6 +128,7 @@ export function projectTurnUndo(
       continue;
     }
     if (record.type === 'turn.steer') {
+      if (asRecord(record['origin'])?.['inTurn'] === true) continue;
       const turnId = clock.assignSteer();
       const promptIds = record['promptIds'];
       const promptId = typeof record['messageId'] === 'string'

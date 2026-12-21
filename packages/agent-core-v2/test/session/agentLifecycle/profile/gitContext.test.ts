@@ -8,7 +8,8 @@ import { Readable, type Writable } from 'node:stream';
 import type { ILogger } from '#/_base/log/log';
 import { HostProcessService } from '#/os/backends/host/hostProcessService';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
-import { IHostTimers, type IHostTimerHandle } from '#/os/interface/hostTimers';
+import type { IHostTimers} from '#/os/interface/hostTimers';
+import { type IHostTimerHandle } from '#/os/interface/hostTimers';
 import {
   collectGitContext,
   parseProjectName,

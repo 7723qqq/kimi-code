@@ -595,7 +595,9 @@ export default {
       spec: 'Write a spec for the change before implementing it.',
       model:
         'LLM model alias to use for this invocation. Defaults to default_model in config.toml.',
-      prompt: 'Run one prompt non-interactively and print the response.',
+      prompt: 'Run one prompt non-interactively and print the response. Use --stdin or --file to read the prompt.',
+      promptStdin: 'Read the prompt from standard input. Requires --prompt.',
+      promptFile: 'Read the prompt from a file. Requires --prompt.',
       outputFormat: 'Output format for prompt mode. Defaults to text.',
       skillsDir:
         'Load skills from this directory instead of auto-discovered user and project directories. Can be repeated.',
@@ -728,6 +730,13 @@ export default {
     errors: {
       unknownCommand: "unknown command '{{command}}'. See '{{cliName}} --help'.",
       promptEmpty: 'Prompt cannot be empty.',
+      promptInputPromptOnly: '--stdin and --file are only supported in prompt mode.',
+      promptRequiresInput: '--prompt requires inline text, --stdin, or --file.',
+      cannotCombineInlinePromptWithInput: 'Cannot combine an inline prompt with --stdin or --file.',
+      cannotCombineStdinAndFile: 'Cannot combine --stdin with --file.',
+      promptFileEmpty: 'Prompt file path cannot be empty.',
+      readPromptStdinFailed: 'Failed to read prompt from stdin: {{error}}',
+      readPromptFileFailed: 'Failed to read prompt file "{{path}}": {{error}}',
       modelEmpty: 'Model cannot be empty.',
       outputFormatPromptOnly: 'Output format is only supported in prompt mode.',
       cannotCombinePromptAndYolo: 'Cannot combine --prompt with --yolo.',
@@ -1507,6 +1516,11 @@ export default {
       commandSubstitution: 'runs a substituted command',
       historyRewrite: 'rewrites git history',
       massWriteToHome: 'writes outside the workspace',
+      gitPushForce: 'force push git branch',
+      systemPower: 'system power action',
+      recursiveChown: 'recursive ownership change',
+      forcedDelete: 'forced delete',
+      unanalyzable: 'cannot statically analyze command',
     },
     pluginSource: {
       managed: 'organization-managed',
@@ -1525,6 +1539,7 @@ export default {
         cancelDescription: 'Stay on the current model',
       },
       apiKeyInput: {
+        title: 'Enter API key for {{platform}}',
         emptyHint: 'API key cannot be empty.',
         footer: 'Enter to submit  ·  Esc to cancel',
       },
@@ -1674,6 +1689,12 @@ export default {
         title: 'Send feedback to Kimi Code',
         subtitleDefault: "Tell us what's working or what's not.",
         subtitleEmpty: 'Feedback cannot be empty.',
+        contactLabel: 'Contact (optional)',
+        contactPlaceholder: 'you@example.com',
+        contactInvalid: 'Please enter a valid email address.',
+        footerContentPrimary: 'Enter next · Tab/↑↓ switch field',
+        footerContactPrimary: 'Enter submit · Tab/↑↓ switch field',
+        footerSecondary: 'Shift-Enter/Ctrl-J newline · Esc cancel',
         footer: 'Enter submit · Shift-Enter/Ctrl-J newline · Esc cancel',
       },
       goalQueueManager: {
@@ -1915,11 +1936,56 @@ export default {
       },
       approvalPanel: {
         headerForBash: 'Run this command?',
+        headerForPowerShell: 'Run this PowerShell command?',
         headerForWrite: 'Write this file?',
         headerForEdit: 'Apply these edits?',
         headerForTaskStop: 'Stop this task?',
         headerForExitPlanMode: 'Ready to build with this plan?',
         headerForDefault: 'Approve {{toolName}}?',
+        shellTitle: {
+          deleteRecursive: 'Delete recursively?',
+          deleteRecursiveTarget: 'Delete {{target}} recursively?',
+          delete: 'Delete files?',
+          deleteTarget: 'Delete {{target}}?',
+          move: 'Move files?',
+          moveTarget: 'Move {{target}}?',
+          copy: 'Copy files?',
+          copyTarget: 'Copy {{target}}?',
+          writeFile: 'Write file via command?',
+          writeFileTarget: 'Write to {{target}}?',
+          changePermissions: 'Change file permissions?',
+          changePermissionsTarget: 'Change permissions on {{target}}?',
+          changeOwner: 'Change file ownership?',
+          changeOwnerTarget: 'Change ownership of {{target}}?',
+          installPackages: 'Install or update packages?',
+          installPackagesTarget: 'Install or update {{target}}?',
+          downloadAndExecute: 'Download and execute script?',
+          downloadAndExecuteTarget: 'Download from {{target}} and execute?',
+          download: 'Download from network?',
+          downloadTarget: 'Download from {{target}}?',
+          gitDestructive: 'Run destructive Git command?',
+          gitDestructiveTarget: 'Run destructive Git ({{target}})?',
+          gitPushForce: 'Force push Git branch?',
+          gitPushForceTarget: 'Force push to {{target}}?',
+          gitPush: 'Push Git commits?',
+          gitPushTarget: 'Push to {{target}}?',
+          gitCommit: 'Create Git commit?',
+          systemPower: 'Run system power command?',
+          systemPowerTarget: 'Run system power ({{target}})?',
+          diskWrite: 'Write to disk or device?',
+          diskWriteTarget: 'Write to {{target}}?',
+          forkBomb: 'Run fork bomb command?',
+          privilegeEscalate: 'Run command with elevated privileges?',
+          runTests: 'Run tests?',
+          build: 'Run build?',
+          runScript: 'Run script?',
+          runScriptTarget: 'Run script {{target}}?',
+          dynamic: 'Run command with dynamic evaluation?',
+          unanalyzable: 'Run unanalyzable command?',
+          runCommandNamed: 'Run {{name}} command?',
+          privileged: 'Elevated: {{action}}',
+          withCount: '{{title}} ({{count}} commands)',
+        },
         feedbackHint: 'Type feedback · ↵ submit.',
         navHint: '↑/↓ select · {{choose}} · ↵ confirm{{expand}}',
         navChoose: '{{digits}} choose',
@@ -2039,11 +2105,6 @@ export default {
             title: 'WaitFor tool',
             description:
               'Give the model the WaitFor tool so it can wait for background tasks inside the current turn instead of ending the turn and being re-invoked.',
-          },
-          worktree: {
-            title: 'Git worktrees',
-            description:
-              'Start sessions in new git worktrees with kimi -w, and list, enter and remove them from the /worktree panel.',
           },
           goal_subagent_verifier: {
             title: 'Goal subagent verifier',
@@ -2210,6 +2271,8 @@ export default {
       },
       platformSelector: {
         title: 'Select a platform',
+        kimiCodeMainland: 'Kimi Code (kimi.com/code)',
+        kimiCodeGlobal: 'Kimi Code (kimi.ai/code)',
         kimiCode: 'Kimi Code (OAuth)',
         googleAIPlan: 'Google AI Pro/Ultra (experimental)',
       },
@@ -2951,7 +3014,7 @@ export default {
       providerCatalogMissingApiKey:
         'Missing API key. Pass --api-key <key> or set KIMI_REGISTRY_API_KEY.',
       providerCredentialEnvHint:
-        'provider "{{id}}" declares credential env var "{{env}}" — set api_key_env in config.toml to use it',
+        'provider "{{id}}" declares credential env var "{{env}}" — set api_key_env under [provider_registries] in config.toml to use it',
       // tui/commands/provider.ts
       addProviderTitle: 'Add a Third-party Provider',
       selectProviderTitle: 'Select a provider',
@@ -3047,6 +3110,12 @@ export default {
       doctorFileNotExist: 'File does not exist.',
       doctorFileNotExistDefaults: 'File does not exist; built-in defaults will apply.',
       doctorTitle: 'Kimi doctor',
+      doctorGuardInvalidConfig: 'Invalid [completion_guard] in {{path}}: {{error}}',
+      doctorGuardConfigReadFailed: 'Failed to read {{path}}: {{error}}',
+      doctorGuardAuditLogReadFailed: 'Failed to read audit log {{path}}: {{error}}',
+      doctorGuardStateReadFailed: 'Failed to read guard state {{path}}: {{error}}',
+      updateSourcePackageRootMissing: 'Could not locate package.json near {{path}}',
+      updateSourceNpmNotFound: 'npm was not found in PATH',
       doctorAllValid: 'All checked config files are valid.',
       doctorFoundIssues: 'Kimi doctor found {{count}} issue{{plural}}.',
       doctorInvalidConfig: 'Invalid configuration in {{path}}.',
@@ -3215,6 +3284,7 @@ export default {
       // tool-renderers/chip.ts — tool header chips
       chipNoMatches: 'no matches',
       chipMatches: '{{count}} {{label}}',
+      chipInOneFile: '{{matches}} in 1 file',
       chipMoreLine_one: 'more line',
       chipMoreLine_other: 'more lines',
       chipNoFiles: 'no files',
@@ -3256,6 +3326,12 @@ export default {
       emptyFeedbackArchive: 'Cannot package an empty feedback archive.',
       // native/smoke.ts
       nativeManifestNotAvailable: 'Native asset manifest is not available.',
+      nativePiTuiUnexpectedExports: 'pi-tui native helper exports are unexpected: {{path}}',
+      nativeSqliteSmokeUnexpected: 'Unexpected SQLite smoke result: {{row}}',
+      nativePackageUnavailable: 'Native package is not available: {{packageName}}',
+      nativeAssetSmokePassed:
+        'Native asset smoke passed: {{target}}; SQLite native smoke passed: {{version}}',
+      nativeAssetSmokeFailed: 'Native asset smoke failed: {{message}}',
       // utils/clipboard/clipboard-text.ts
       clipboardUnavailable: 'Clipboard unavailable',
       clipboardUnavailableTermux:
@@ -3270,7 +3346,7 @@ export default {
       clipboardImageReadFailed: 'Could not read the image from the clipboard: {{error}}',
       // main.ts
       bunRuntimeRequired:
-        '@moonshot-ai/kimi-code requires Bun >= 1.4.5. Install Bun: https://bun.sh',
+        '@moonshot-ai/kimi-code requires Bun >= 1.5.0. Install Bun: https://bun.sh',
     },
     messages: {
       turnTimeline: {
@@ -3930,6 +4006,13 @@ export default {
       configSecondaryModelSaveFailed: 'Failed to save secondary model: {{error}}',
       configSecondaryModelSet:
         'Secondary model set to {{model}}. Newly spawned subagents will use it by default.',
+      configSecondaryModelResetFailed: 'Failed to reset secondary model: {{error}}',
+      configSecondaryModelFollowMain: 'Subagents now follow the primary model.',
+      configSecondaryModelPoolTitle: ' Select a subagent model (replaces current pool)',
+      configSecondaryModelRunOnlyOn:
+        'Subagents now run only on {{model}}. Run /secondary-model follow to reset.',
+      configSecondaryModelPoolReplacedRunOnlyOn:
+        'Subagents now run only on {{model}}. Replaced the previous candidate pool. Run /secondary-model follow to reset.',
       configAdvisorSaveFailed: 'Failed to save advisor setting: {{error}}',
       configAdvisorSet:
         'Advisor enabled with {{model}} ({{effort}}). The main model can consult it via the advisor tool.',
@@ -4243,6 +4326,11 @@ export default {
       waitForInterrupted: 'Wait interrupted by new input',
       waitForAnyTaskDone: 'Waited for a background task',
       waitForTaskDone: 'Waited for background task',
+      waitForStillRunning_one: '{{count}} background task still running',
+      waitForStillRunning_other: '{{count}} background tasks still running',
+      waitForMoreFinished: '+{{count}} more finished during wait',
+      subagentOutputTruncated: '… [output truncated to {{count}} chars]',
+      subagentRetrying: 'retrying · attempt {{attempt}}/{{max}} ({{error}})',
       // tui/components/messages/tool-renderers/advisor.ts
       advisorConsulting: 'Consulting advisor',
       advisorConsulted: 'Consulted advisor',
@@ -4308,6 +4396,18 @@ export default {
     },
     approvalPanel: {
       shellCwd: 'cwd: {{dir}}',
+      shellReason: 'Reason: {{reason}}',
+      shellIntent: 'Intent: {{description}}',
+      reasonDangerous: 'matched a dangerous command rule',
+      reasonDangerousDetail: 'matched dangerous rule ({{detail}})',
+      reasonUnanalyzable: 'command could not be statically analyzed',
+      reasonSensitiveFile: 'accesses a sensitive file',
+      reasonSensitiveFileDetail: 'accesses sensitive file {{path}}',
+      reasonGitControl: 'accesses a Git control path',
+      reasonGitControlDetail: 'accesses Git control path {{path}}',
+      reasonGuardian: 'flagged by guardian review',
+      reasonGuardianDetail: 'guardian review: {{detail}}',
+      reasonUserRule: 'required by your permission rules',
       shellDangerous: 'Dangerous: {{reason}}',
       shellPrompt: '$ ',
       shellContinuation: '· ',

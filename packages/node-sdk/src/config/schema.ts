@@ -2,11 +2,22 @@ import { LoopControlSchema } from '@moonshot-ai/agent-core-v2/agent/loop/loopCon
 import { PermissionConfigSchema } from '@moonshot-ai/agent-core-v2/agent/permissionRules/permissionConfig';
 import { HookDefSchema } from '@moonshot-ai/agent-core-v2/features/externalHooks/hookConfig';
 import { ProtocolSchema } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/protocol/protocol';
+import { ProviderRegistryConfigSchema } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/providerRegistryConfig';
 import {
   ExperimentalBucketSchema as CoreExperimentalBucketSchema,
   ExperimentalConfigSchema as CoreExperimentalConfigSchema,
 } from '@moonshot-ai/agent-core-v2/app/flag/experimentalConfig';
 import { EnvironmentsSectionSchema } from '@moonshot-ai/agent-core-v2/remote/declaration/remoteEnvironmentDeclaration';
+import {
+  SecondaryModelConfigPatchSchema,
+  SecondaryModelConfigSchema,
+  SecondaryModelEntryObjectSchema,
+  SecondaryModelEntrySchema,
+  type SecondaryModelConfig,
+  type SecondaryModelConfigPatch,
+  type SecondaryModelEntry,
+  type SecondaryModelEntryObject,
+} from '@moonshot-ai/agent-core-v2/session/subagent/secondaryModelSchema';
 /**
  * Localized port of the v1 config document schema
  * (`agent-core/src/config/schema.ts`) — the `KimiConfig` TOML document shape
@@ -62,10 +73,12 @@ export const ProviderConfigSchema = z.object({
   oauth: OAuthRefSchema.optional(),
   env: StringRecordSchema.optional(),
   customHeaders: StringRecordSchema.optional(),
-  source: z.record(z.string(), z.unknown()).optional(),
+  registry: z.string().optional(),
 });
 
 export type ProviderConfig = z.infer<typeof ProviderConfigSchema>;
+
+export type ProviderRegistryConfig = z.infer<typeof ProviderRegistryConfigSchema>;
 
 const ModelUpgradeSchema = z.object({
   model: z.string().min(1),
@@ -86,7 +99,7 @@ const ModelAliasBaseSchema = z.object({
   displayName: z.string().optional(),
   reasoningKey: z.string().optional(),
   protocol: ProtocolSchema.optional(),
-  // Explicitly declare adaptive-thinking support, overriding the kosong
+  // Explicitly declare adaptive-thinking support, overriding the core
   // model-name version inference. Needed for custom-named Anthropic endpoints
   // whose model name does not encode a parseable Claude version.
   adaptiveThinking: z.boolean().optional(),
@@ -129,14 +142,16 @@ export const ModelAliasSchema = ModelAliasBaseSchema.extend({
 
 export type ModelAlias = z.infer<typeof ModelAliasSchema>;
 
-export const SecondaryModelConfigSchema = z.object({
-  model: z.string().min(1).optional(),
-  defaultModel: z.string().min(1).optional(),
-  models: z.record(z.string(), z.string()).optional(),
-  defaultEffort: z.string().optional(),
-});
-
-export type SecondaryModelConfig = z.infer<typeof SecondaryModelConfigSchema>;
+export {
+  SecondaryModelConfigPatchSchema,
+  SecondaryModelConfigSchema,
+  SecondaryModelEntryObjectSchema,
+  SecondaryModelEntrySchema,
+  type SecondaryModelConfig,
+  type SecondaryModelConfigPatch,
+  type SecondaryModelEntry,
+  type SecondaryModelEntryObject,
+};
 
 export const ThinkingConfigSchema = z.object({
   enabled: z.boolean().optional(),
@@ -418,6 +433,7 @@ export type GlobalMcpServerConfig = McpServerConfig & { readonly name: string };
 
 export const KimiConfigSchema = z.object({
   providers: z.record(z.string(), ProviderConfigSchema).default({}),
+  providerRegistries: z.record(z.string(), ProviderRegistryConfigSchema).optional(),
   defaultProvider: z.string().optional(),
   defaultModel: z.string().optional(),
   models: z.record(z.string(), ModelAliasSchema).optional(),
@@ -461,7 +477,6 @@ const PermissionConfigPatchSchema = PermissionConfigSchema.partial();
 const LoopControlPatchSchema = LoopControlSchema.partial();
 const BackgroundConfigPatchSchema = BackgroundConfigSchema.partial();
 const SubagentConfigPatchSchema = SubagentConfigSchema.partial();
-const SecondaryModelConfigPatchSchema = SecondaryModelConfigSchema.partial();
 const PromptOptimizerConfigPatchSchema = PromptOptimizerConfigSchema.partial();
 const AdvisorConfigPatchSchema = AdvisorConfigSchema.partial();
 const CompletionGuardConfigPatchSchema = CompletionGuardConfigSchema.partial();
@@ -479,6 +494,7 @@ const ServicesConfigPatchSchema = z.object({
 export const KimiConfigPatchSchema = z
   .object({
     providers: z.record(z.string(), ProviderConfigPatchSchema).optional(),
+    providerRegistries: z.record(z.string(), ProviderRegistryConfigSchema.partial()).optional(),
     defaultProvider: z.string().optional(),
     defaultModel: z.string().optional(),
     models: z.record(z.string(), ModelAliasPatchSchema).optional(),
@@ -498,7 +514,7 @@ export const KimiConfigPatchSchema = z
     loopControl: LoopControlPatchSchema.optional(),
     background: BackgroundConfigPatchSchema.optional(),
     subagent: SubagentConfigPatchSchema.optional(),
-    secondaryModel: SecondaryModelConfigPatchSchema.optional(),
+    secondaryModel: SecondaryModelConfigPatchSchema.nullable().optional(),
     promptOptimizer: PromptOptimizerConfigPatchSchema.optional(),
     advisor: AdvisorConfigPatchSchema.optional(),
     completionGuard: CompletionGuardConfigPatchSchema.optional(),

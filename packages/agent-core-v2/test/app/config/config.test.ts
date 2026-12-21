@@ -34,7 +34,9 @@ import {
   TOKEN_COUNTING_SECTION,
   TOKEN_COUNTING_STRATEGY_ENV,
   type TokenCountingConfig,
-} from '#/features/tokenCounting/agent/configSection';import {
+} from '#/features/tokenCounting/agent/configSection';
+import {
+  LOOP_COMPACTION_TRIGGER_RATIO_ENV,
   LOOP_CONTROL_SECTION,
   LOOP_MAX_ATTEMPTS_PER_STEP_ENV,
   LOOP_MAX_RETRIES_PER_STEP_ENV,
@@ -120,12 +122,12 @@ import { TomlAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDo
 import { IAtomicTomlDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import '#/app/mcpConfig/configSection';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
+import type { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 import {
   DEFAULT_SUBAGENT_TIMEOUT_MS,
   resolveSubagentBinding,
   resolveSubagentModelPool,
   resolveSubagentTimeoutMs,
-  SECONDARY_MODEL_FORCE_REMOVED_MESSAGE,
   SECONDARY_MODEL_SECTION,
   secondaryModelRemovedKeysMessage,
   SUBAGENT_SECTION,
@@ -373,8 +375,6 @@ describe('Agent config', () => {
       [emit] core.loop.event                 { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.timing", "turnId": 0, "step": 1 } }
       [wire] usage.record                    { "agentId": "main", "model": "mock-model", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "usageScope": "turn", "time": "<time>" }
       [emit] agent.status.updated            { "time": "<time>", "agentId": "main", "usage": { "byModel": { "mock-model": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" } }, "total": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "currentTurn": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" } } }
-      [wire] token_counting.measured         { "agentId": "main", "length": 3, "tokens": "<tokens>", "time": "<time>" }
-      [emit] agent.status.updated            { "time": "<time>", "agentId": "main", "contextTokens": "<tokens>" }
       [emit] core.loop.event                 { "time": "<time>", "agentId": "main", "event": { "type": "llm.ended", "turnId": 0, "step": 1, "outcome": { "type": "done", "message": { "role": "assistant", "content": [ { "type": "text", "text": "I will look it up." } ], "toolCalls": [ { "type": "function", "id": "call_lookup", "name": "Lookup", "arguments": "{\\"query\\":\\"original\\"}" } ], "attributes": { "source": "llm", "model": { "provider": "openai", "model": "mock-model" }, "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "headers": { "content-type": "text/event-stream" }, "finish": { "finishReason": "tool_calls", "rawFinishReason": "tool_calls" }, "messageId": "mock-1" } }, "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "headers": { "content-type": "text/event-stream" }, "finish": { "finishReason": "tool_calls", "rawFinishReason": "tool_calls" }, "messageId": "mock-1", "timing": {} } }, "cache": { "modelAlias": "mock-model", "protocol": "openai", "providerType": "kimi", "messageCount": 1, "historyHash": "<fingerprint>", "thinkingEffort": "off", "inputTokens": 9, "cacheRead": 0, "cacheCreation": 0, "outputTokens": 17 } }
       [emit] core.loop.event                 { "time": "<time>", "agentId": "main", "event": { "type": "message.appended", "turnId": 0, "step": 1, "source": "llm", "message": { "role": "assistant", "content": [ { "type": "text", "text": "I will look it up." } ], "toolCalls": [ { "type": "function", "id": "call_lookup", "name": "Lookup", "arguments": "{\\"query\\":\\"original\\"}" } ], "attributes": { "source": "llm", "model": { "provider": "openai", "model": "mock-model" }, "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "headers": { "content-type": "text/event-stream" }, "finish": { "finishReason": "tool_calls", "rawFinishReason": "tool_calls" }, "messageId": "mock-1" } } } }
       [emit] context.spliced                 { "time": "<time>", "agentId": "main", "start": 2, "deleteCount": 0, "messages": [ { "role": "assistant", "content": [ { "type": "text", "text": "I will look it up." } ], "toolCalls": [ { "type": "function", "id": "call_lookup", "name": "Lookup", "arguments": "{\\"query\\":\\"original\\"}" } ], "providerMessageId": "mock-1", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" } } ] }
@@ -617,7 +617,6 @@ describe('Agent config', () => {
                 "inputCacheRead": 0,
                 "inputOther": 9,
                 "output": 17,
-                "raw": undefined,
               },
               "uuid": "<uuid-1>",
             },
@@ -978,7 +977,6 @@ describe('Agent config', () => {
               "inputCacheRead": 0,
               "inputOther": 101,
               "output": 13,
-              "raw": undefined,
             },
             "usageScope": "turn",
           },
@@ -1011,26 +1009,6 @@ describe('Agent config', () => {
                 "output": 30,
               },
             },
-          },
-          "event": "agent.status.updated",
-          "response": undefined,
-          "type": "[rpc]",
-        },
-        {
-          "args": {
-            "agentId": "main",
-            "length": 6,
-            "time": "<time>",
-            "tokens": 114,
-          },
-          "event": "token_counting.measured",
-          "type": "[wire]",
-        },
-        {
-          "args": {
-            "agentId": "main",
-            "contextTokens": 114,
-            "time": "<time>",
           },
           "event": "agent.status.updated",
           "response": undefined,
@@ -1245,7 +1223,6 @@ describe('Agent config', () => {
                 "inputCacheRead": 0,
                 "inputOther": 101,
                 "output": 13,
-                "raw": undefined,
               },
               "uuid": "<uuid-4>",
             },
@@ -1355,42 +1332,38 @@ describe('Agent config', () => {
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Start a fresh turn' }] });
 
     expect(renderSnapshot(await ctx.untilTurnEnd())).toMatchInlineSnapshot(`
-      "[wire] token_counting.turn_recorded   { "agentId": "main", "turnId": 0, "length": 6, "tokens": "<tokens>", "time": "<time>" }
-      [emit] agent.status.updated           { "time": "<time>", "agentId": "main", "contextTokens": "<tokens>" }
-      [wire] prompt.completed               { "agentId": "main", "promptId": "<msg-1>", "finishedAt": "<time>", "reason": "completed", "time": "<time>" }
-      [emit] prompt.completed               { "time": "<time>", "agentId": "main", "promptId": "<msg-1>", "finishedAt": "<time>", "reason": "completed" }
-      [emit] prompt.submitted               { "time": "<time>", "agentId": "main", "promptId": "<msg-2>", "userMessageId": "<msg-2>", "status": "running", "content": [ { "type": "text", "text": "Start a fresh turn" } ], "origin": { "kind": "user" }, "createdAt": "<time>" }
-      [emit] core.loop.event                { "time": "<time>", "agentId": "main", "event": { "type": "prompt.submitted", "message": { "role": "user", "content": [ { "type": "text", "text": "Start a fresh turn" } ], "attributes": { "origin": { "kind": "user" }, "tracked": true, "promptId": "<msg-2>", "createdAt": "<time>", "userMessageId": "<msg-2>" } } } }
-      [emit] core.loop.event                { "time": "<time>", "agentId": "main", "event": { "type": "turn.started", "turnId": 1, "trigger": "normal", "message": { "role": "user", "content": [ { "type": "text", "text": "Start a fresh turn" } ], "attributes": { "origin": { "kind": "user" }, "tracked": true, "promptId": "<msg-2>", "createdAt": "<time>", "userMessageId": "<msg-2>" } } } }
-      [wire] turn.prompt                    { "agentId": "main", "input": [ { "type": "text", "text": "Start a fresh turn" } ], "origin": { "kind": "user" }, "promptId": "<msg-2>", "turnId": 1, "trigger": "normal", "time": "<time>" }
-      [emit] core.loop.event                { "time": "<time>", "agentId": "main", "event": { "type": "message.appended", "turnId": 1, "step": 0, "source": "normal", "message": { "role": "user", "content": [ { "type": "text", "text": "Start a fresh turn" } ], "attributes": { "origin": { "kind": "user" }, "tracked": true, "promptId": "<msg-2>", "createdAt": "<time>", "userMessageId": "<msg-2>" } } } }
-      [emit] context.spliced                { "time": "<time>", "agentId": "main", "start": 6, "deleteCount": 0, "messages": [ { "role": "user", "content": [ { "type": "text", "text": "Start a fresh turn" } ], "id": "<msg-2>", "origin": { "kind": "user" } } ] }
-      [wire] context.append_message         { "agentId": "main", "message": { "role": "user", "content": [ { "type": "text", "text": "Start a fresh turn" } ], "id": "<msg-2>", "origin": { "kind": "user" } }, "time": "<time>" }
-      [emit] core.loop.event                { "time": "<time>", "agentId": "main", "event": { "type": "step.started", "turnId": 1, "step": 1, "stepId": "<uuid-6>" } }
-      [emit] prompt.started                 { "time": "<time>", "agentId": "main", "promptId": "<msg-2>" }
-      [emit] core.loop.event                { "time": "<time>", "agentId": "main", "event": { "type": "tools.settled", "tools": [ "Agent", "AgentSwarm", "AskUserQuestion", "Bash", "CreateGoal", "CronCreate", "CronDelete", "CronList", "Edit", "EnterSpecMode", "ExitPlanMode", "ExitSpecMode", "FetchURL", "GetGoal", "Glob", "Grep", "Knowledge", "Memory", "PowerShell", "Read", "run_code", "select_tools", "session_query", "SetGoalBudget", "Skill", "SnapshotList", "SpecRequestInstall", "SpecSubmitForReview", "TaskList", "TaskOutput", "TaskStop", "TodoList", "UpdateGoal", "WaitFor", "WebSearch", "Workflow", "Write" ] } }
-      [emit] core.loop.event                { "time": "<time>", "agentId": "main", "event": { "type": "llm.started", "provider": "openai", "model": "changed-model", "thinkingEffort": "off", "systemPromptHash": "7617cb8b42659214c397a1d7505fce204b673b078a10de8bcccc697d88dcda56", "toolsHash": "<tools-hash>", "messageCount": 7, "turnId": 1, "step": 1 } }
-      [wire] context.append_loop_event      { "agentId": "main", "event": { "type": "step.begin", "uuid": "<uuid-6>", "turnId": "1", "step": 1 }, "time": "<time>" }
-      [wire] llm.request                    { "agentId": "main", "kind": "loop", "provider": "openai", "model": "changed-model", "modelAlias": "changed-model", "thinkingEffort": "off", "toolSelect": false, "systemPromptHash": "7617cb8b42659214c397a1d7505fce204b673b078a10de8bcccc697d88dcda56", "toolsHash": "<tools-hash>", "messageCount": 6, "turnStep": "1.1", "time": "<time>" }
-      [emit] core.loop.event                { "time": "<time>", "agentId": "main", "event": { "type": "llm.requested", "provider": "openai", "model": "changed-model", "thinkingEffort": "off", "systemPromptHash": "7617cb8b42659214c397a1d7505fce204b673b078a10de8bcccc697d88dcda56", "toolsHash": "<tools-hash>", "messageCount": 6, "kind": "loop", "modelAlias": "changed-model", "turnStep": "1.1", "attempt": "1", "turnId": 1, "step": 1 } }
-      [emit] core.loop.event                { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.response_header", "headers": { "content-type": "text/event-stream" }, "turnId": 1, "step": 1 } }
-      [emit] core.loop.event                { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.message_id", "messageId": "mock-3", "turnId": 1, "step": 1 } }
-      [emit] core.loop.event                { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.part", "part": { "type": "text", "text": "Now the changed config is active." }, "block": 0, "turnId": 1, "step": 1 } }
-      [emit] core.loop.event                { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.usage", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>", "raw": { "prompt_tokens": "<tokens>", "completion_tokens": "<tokens>", "total_tokens": "<tokens>", "prompt_tokens_details": { "cached_tokens": "<tokens>" }, "completion_tokens_details": { "reasoning_tokens": 0 } } }, "turnId": 1, "step": 1 } }
-      [emit] core.loop.event                { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.finish", "finish": { "finishReason": "completed", "rawFinishReason": "stop" }, "turnId": 1, "step": 1 } }
-      [emit] core.loop.event                { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.timing", "turnId": 1, "step": 1 } }
-      [wire] usage.record                   { "agentId": "main", "model": "changed-model", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "usageScope": "turn", "time": "<time>" }
-      [emit] agent.status.updated           { "time": "<time>", "agentId": "main", "usage": { "byModel": { "mock-model": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "changed-model": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" } }, "total": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "currentTurn": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" } } }
-      [wire] token_counting.measured        { "agentId": "main", "length": 8, "tokens": "<tokens>", "time": "<time>" }
-      [emit] agent.status.updated           { "time": "<time>", "agentId": "main", "contextTokens": "<tokens>" }
-      [emit] core.loop.event                { "time": "<time>", "agentId": "main", "event": { "type": "llm.ended", "turnId": 1, "step": 1, "outcome": { "type": "done", "message": { "role": "assistant", "content": [ { "type": "text", "text": "Now the changed config is active." } ], "toolCalls": [], "attributes": { "source": "llm", "model": { "provider": "openai", "model": "changed-model" }, "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "headers": { "content-type": "text/event-stream" }, "finish": { "finishReason": "completed", "rawFinishReason": "stop" }, "messageId": "mock-3" } }, "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "headers": { "content-type": "text/event-stream" }, "finish": { "finishReason": "completed", "rawFinishReason": "stop" }, "messageId": "mock-3", "timing": {} } }, "cache": { "modelAlias": "changed-model", "protocol": "openai", "providerType": "kimi", "messageCount": 6, "historyHash": "<fingerprint>", "thinkingEffort": "off", "inputTokens": 120, "cacheRead": 0, "cacheCreation": 0, "outputTokens": 12 } }
-      [emit] core.loop.event                { "time": "<time>", "agentId": "main", "event": { "type": "message.appended", "turnId": 1, "step": 1, "source": "llm", "message": { "role": "assistant", "content": [ { "type": "text", "text": "Now the changed config is active." } ], "toolCalls": [], "attributes": { "source": "llm", "model": { "provider": "openai", "model": "changed-model" }, "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "headers": { "content-type": "text/event-stream" }, "finish": { "finishReason": "completed", "rawFinishReason": "stop" }, "messageId": "mock-3" } } } }
-      [emit] context.spliced                { "time": "<time>", "agentId": "main", "start": 7, "deleteCount": 0, "messages": [ { "role": "assistant", "content": [ { "type": "text", "text": "Now the changed config is active." } ], "toolCalls": [], "providerMessageId": "mock-3", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" } } ] }
-      [wire] context.append_loop_event      { "agentId": "main", "event": { "type": "content.part", "uuid": "<uuid-7>", "turnId": "1", "step": 1, "stepUuid": "<uuid-6>", "block": 0, "part": { "type": "text", "text": "Now the changed config is active." }, "startedAt": "<time>" }, "time": "<time>" }
-      [emit] core.loop.event                { "time": "<time>", "agentId": "main", "event": { "type": "step.ended", "turnId": 1, "step": 1, "outcome": { "type": "done" }, "timing": {}, "llmTiming": {} } }
-      [wire] context.append_loop_event      { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-6>", "turnId": "1", "step": 1, "finishReason": "end_turn", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "messageId": "mock-3", "providerFinishReason": "completed", "rawFinishReason": "stop" }, "time": "<time>" }
-      [wire] turn.ended                     { "agentId": "main", "turnId": 1, "reason": "completed", "replyModel": { "provider": "openai", "model": "changed-model" }, "modelSteps": [ { "model": "changed-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" } ], "continuation": "none", "time": "<time>" }
-      [emit] core.loop.event                { "time": "<time>", "agentId": "main", "event": { "type": "turn.ended", "turnId": 1, "outcome": { "type": "done" }, "continuation": "none", "stopReason": "completed" }, "committed": { "type": "turn.ended", "time": "<time>", "agentId": "main", "turnId": 1, "reason": "completed", "replyModel": { "provider": "openai", "model": "changed-model" }, "modelSteps": [ { "model": "changed-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" } ], "continuation": "none" } }"
+      "[wire] prompt.completed            { "agentId": "main", "promptId": "<msg-1>", "finishedAt": "<time>", "reason": "completed", "time": "<time>" }
+      [emit] prompt.completed            { "time": "<time>", "agentId": "main", "promptId": "<msg-1>", "finishedAt": "<time>", "reason": "completed" }
+      [emit] prompt.submitted            { "time": "<time>", "agentId": "main", "promptId": "<msg-2>", "userMessageId": "<msg-2>", "status": "running", "content": [ { "type": "text", "text": "Start a fresh turn" } ], "origin": { "kind": "user" }, "createdAt": "<time>" }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "prompt.submitted", "message": { "role": "user", "content": [ { "type": "text", "text": "Start a fresh turn" } ], "attributes": { "origin": { "kind": "user" }, "tracked": true, "promptId": "<msg-2>", "createdAt": "<time>", "userMessageId": "<msg-2>" } } } }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "turn.started", "turnId": 1, "trigger": "normal", "message": { "role": "user", "content": [ { "type": "text", "text": "Start a fresh turn" } ], "attributes": { "origin": { "kind": "user" }, "tracked": true, "promptId": "<msg-2>", "createdAt": "<time>", "userMessageId": "<msg-2>" } } } }
+      [wire] turn.prompt                 { "agentId": "main", "input": [ { "type": "text", "text": "Start a fresh turn" } ], "origin": { "kind": "user" }, "promptId": "<msg-2>", "turnId": 1, "trigger": "normal", "time": "<time>" }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "message.appended", "turnId": 1, "step": 0, "source": "normal", "message": { "role": "user", "content": [ { "type": "text", "text": "Start a fresh turn" } ], "attributes": { "origin": { "kind": "user" }, "tracked": true, "promptId": "<msg-2>", "createdAt": "<time>", "userMessageId": "<msg-2>" } } } }
+      [emit] context.spliced             { "time": "<time>", "agentId": "main", "start": 6, "deleteCount": 0, "messages": [ { "role": "user", "content": [ { "type": "text", "text": "Start a fresh turn" } ], "id": "<msg-2>", "origin": { "kind": "user" } } ] }
+      [wire] context.append_message      { "agentId": "main", "message": { "role": "user", "content": [ { "type": "text", "text": "Start a fresh turn" } ], "id": "<msg-2>", "origin": { "kind": "user" } }, "time": "<time>" }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "step.started", "turnId": 1, "step": 1, "stepId": "<uuid-6>" } }
+      [emit] prompt.started              { "time": "<time>", "agentId": "main", "promptId": "<msg-2>" }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "tools.settled", "tools": [ "Agent", "AgentSwarm", "AskUserQuestion", "Bash", "CreateGoal", "CronCreate", "CronDelete", "CronList", "Edit", "EnterSpecMode", "ExitPlanMode", "ExitSpecMode", "FetchURL", "GetGoal", "Glob", "Grep", "Knowledge", "Memory", "PowerShell", "Read", "run_code", "select_tools", "session_query", "SetGoalBudget", "Skill", "SnapshotList", "SpecRequestInstall", "SpecSubmitForReview", "TaskList", "TaskOutput", "TaskStop", "TodoList", "UpdateGoal", "WaitFor", "WebSearch", "Workflow", "Write" ] } }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.started", "provider": "openai", "model": "changed-model", "thinkingEffort": "off", "systemPromptHash": "7617cb8b42659214c397a1d7505fce204b673b078a10de8bcccc697d88dcda56", "toolsHash": "<tools-hash>", "messageCount": 7, "turnId": 1, "step": 1 } }
+      [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "step.begin", "uuid": "<uuid-6>", "turnId": "1", "step": 1 }, "time": "<time>" }
+      [wire] llm.request                 { "agentId": "main", "kind": "loop", "provider": "openai", "model": "changed-model", "modelAlias": "changed-model", "thinkingEffort": "off", "toolSelect": false, "systemPromptHash": "7617cb8b42659214c397a1d7505fce204b673b078a10de8bcccc697d88dcda56", "toolsHash": "<tools-hash>", "messageCount": 6, "turnStep": "1.1", "time": "<time>" }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.requested", "provider": "openai", "model": "changed-model", "thinkingEffort": "off", "systemPromptHash": "7617cb8b42659214c397a1d7505fce204b673b078a10de8bcccc697d88dcda56", "toolsHash": "<tools-hash>", "messageCount": 6, "kind": "loop", "modelAlias": "changed-model", "turnStep": "1.1", "attempt": "1", "turnId": 1, "step": 1 } }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.response_header", "headers": { "content-type": "text/event-stream" }, "turnId": 1, "step": 1 } }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.message_id", "messageId": "mock-3", "turnId": 1, "step": 1 } }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.part", "part": { "type": "text", "text": "Now the changed config is active." }, "block": 0, "turnId": 1, "step": 1 } }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.usage", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>", "raw": { "prompt_tokens": "<tokens>", "completion_tokens": "<tokens>", "total_tokens": "<tokens>", "prompt_tokens_details": { "cached_tokens": "<tokens>" }, "completion_tokens_details": { "reasoning_tokens": 0 } } }, "turnId": 1, "step": 1 } }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.finish", "finish": { "finishReason": "completed", "rawFinishReason": "stop" }, "turnId": 1, "step": 1 } }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.timing", "turnId": 1, "step": 1 } }
+      [wire] usage.record                { "agentId": "main", "model": "changed-model", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "usageScope": "turn", "time": "<time>" }
+      [emit] agent.status.updated        { "time": "<time>", "agentId": "main", "usage": { "byModel": { "mock-model": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "changed-model": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" } }, "total": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "currentTurn": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" } } }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.ended", "turnId": 1, "step": 1, "outcome": { "type": "done", "message": { "role": "assistant", "content": [ { "type": "text", "text": "Now the changed config is active." } ], "toolCalls": [], "attributes": { "source": "llm", "model": { "provider": "openai", "model": "changed-model" }, "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "headers": { "content-type": "text/event-stream" }, "finish": { "finishReason": "completed", "rawFinishReason": "stop" }, "messageId": "mock-3" } }, "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "headers": { "content-type": "text/event-stream" }, "finish": { "finishReason": "completed", "rawFinishReason": "stop" }, "messageId": "mock-3", "timing": {} } }, "cache": { "modelAlias": "changed-model", "protocol": "openai", "providerType": "kimi", "messageCount": 6, "historyHash": "<fingerprint>", "thinkingEffort": "off", "inputTokens": 120, "cacheRead": 0, "cacheCreation": 0, "outputTokens": 12 } }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "message.appended", "turnId": 1, "step": 1, "source": "llm", "message": { "role": "assistant", "content": [ { "type": "text", "text": "Now the changed config is active." } ], "toolCalls": [], "attributes": { "source": "llm", "model": { "provider": "openai", "model": "changed-model" }, "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "headers": { "content-type": "text/event-stream" }, "finish": { "finishReason": "completed", "rawFinishReason": "stop" }, "messageId": "mock-3" } } } }
+      [emit] context.spliced             { "time": "<time>", "agentId": "main", "start": 7, "deleteCount": 0, "messages": [ { "role": "assistant", "content": [ { "type": "text", "text": "Now the changed config is active." } ], "toolCalls": [], "providerMessageId": "mock-3", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" } } ] }
+      [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "content.part", "uuid": "<uuid-7>", "turnId": "1", "step": 1, "stepUuid": "<uuid-6>", "block": 0, "part": { "type": "text", "text": "Now the changed config is active." }, "startedAt": "<time>" }, "time": "<time>" }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "step.ended", "turnId": 1, "step": 1, "outcome": { "type": "done" }, "timing": {}, "llmTiming": {} } }
+      [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-6>", "turnId": "1", "step": 1, "finishReason": "end_turn", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "messageId": "mock-3", "providerFinishReason": "completed", "rawFinishReason": "stop" }, "time": "<time>" }
+      [wire] turn.ended                  { "agentId": "main", "turnId": 1, "reason": "completed", "replyModel": { "provider": "openai", "model": "changed-model" }, "modelSteps": [ { "model": "changed-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" } ], "continuation": "none", "time": "<time>" }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "turn.ended", "turnId": 1, "outcome": { "type": "done" }, "continuation": "none", "stopReason": "completed" }, "committed": { "type": "turn.ended", "time": "<time>", "agentId": "main", "turnId": 1, "reason": "completed", "replyModel": { "provider": "openai", "model": "changed-model" }, "modelSteps": [ { "model": "changed-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" } ], "continuation": "none" } }"
     `);
     expect(renderSnapshot(ctx.lastLlmInput())).toMatchInlineSnapshot(`
       "system: "Changed system prompt."
@@ -2001,14 +1974,33 @@ describe('loopControl config section', () => {
 
     env[LOOP_MAX_STEPS_PER_TURN_ENV] = 'abc';
     env[LOOP_MAX_ATTEMPTS_PER_STEP_ENV] = '-1';
+    env[LOOP_COMPACTION_TRIGGER_RATIO_ENV] = 'abc';
     expect(config.get<LoopControl>(LOOP_CONTROL_SECTION)).toEqual({});
 
     env[LOOP_MAX_STEPS_PER_TURN_ENV] = '100';
     env[LOOP_MAX_ATTEMPTS_PER_STEP_ENV] = '3';
+    env[LOOP_COMPACTION_TRIGGER_RATIO_ENV] = '0.9';
     expect(config.get<LoopControl>(LOOP_CONTROL_SECTION)).toEqual({
       maxStepsPerTurn: 100,
       maxAttemptsPerStep: 3,
+      compactionTriggerRatio: 0.9,
     });
+
+    for (const invalid of ['', ' ', 'abc', 'NaN', 'Infinity', '-Infinity', '0.49', '1', '-0.5']) {
+      env[LOOP_COMPACTION_TRIGGER_RATIO_ENV] = invalid;
+      expect(config.get<LoopControl>(LOOP_CONTROL_SECTION)).toEqual({
+        maxStepsPerTurn: 100,
+        maxAttemptsPerStep: 3,
+      });
+      expect(config.diagnostics().filter((d) => d.domain === LOOP_CONTROL_SECTION)).toEqual([]);
+    }
+
+    env[LOOP_COMPACTION_TRIGGER_RATIO_ENV] = '0.5';
+    expect(config.get<LoopControl>(LOOP_CONTROL_SECTION).compactionTriggerRatio).toBe(0.5);
+    env[LOOP_COMPACTION_TRIGGER_RATIO_ENV] = '0.99';
+    expect(config.get<LoopControl>(LOOP_CONTROL_SECTION).compactionTriggerRatio).toBe(0.99);
+    env[LOOP_COMPACTION_TRIGGER_RATIO_ENV] = ' 0.75 ';
+    expect(config.get<LoopControl>(LOOP_CONTROL_SECTION).compactionTriggerRatio).toBe(0.75);
 
     env[LOOP_MAX_STEPS_PER_TURN_ENV] = '50';
     expect(config.get<LoopControl>(LOOP_CONTROL_SECTION).maxStepsPerTurn).toBe(50);
@@ -2020,6 +2012,7 @@ describe('loopControl config section', () => {
     const env: Record<string, string> = {
       [LOOP_MAX_STEPS_PER_TURN_ENV]: '7',
       [LOOP_MAX_ATTEMPTS_PER_STEP_ENV]: '2',
+      [LOOP_COMPACTION_TRIGGER_RATIO_ENV]: '0.9',
     };
     const disposables = new DisposableStore();
     const ix = disposables.add(new TestInstantiationService());
@@ -2027,7 +2020,9 @@ describe('loopControl config section', () => {
     await storage.write(
       '',
       'config.toml',
-      new TextEncoder().encode('[loop_control]\nmax_steps_per_turn = 100\n'),
+      new TextEncoder().encode(
+        '[loop_control]\nmax_steps_per_turn = 100\ncompaction_trigger_ratio = 0.7\n',
+      ),
     );
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
@@ -2042,20 +2037,24 @@ describe('loopControl config section', () => {
       maxStepsPerTurn: 7,
       maxAttemptsPerStep: 2,
       reservedContextSize: 5000,
+      compactionTriggerRatio: 0.8,
     });
 
     expect(config.get<LoopControl>(LOOP_CONTROL_SECTION)).toEqual({
       maxStepsPerTurn: 7,
       maxAttemptsPerStep: 2,
       reservedContextSize: 5000,
+      compactionTriggerRatio: 0.9,
     });
     expect(config.inspect<LoopControl>(LOOP_CONTROL_SECTION).userValue).toEqual({
       maxStepsPerTurn: 100,
       reservedContextSize: 5000,
+      compactionTriggerRatio: 0.7,
     });
     const onDisk = new TextDecoder().decode(await storage.read('', 'config.toml'));
     expect(onDisk).toContain('max_steps_per_turn = 100');
     expect(onDisk).toContain('reserved_context_size = 5000');
+    expect(onDisk).toContain('compaction_trigger_ratio = 0.7');
     expect(onDisk).not.toContain('max_attempts_per_step');
 
     disposables.dispose();
@@ -2084,7 +2083,10 @@ describe('loopControl config section', () => {
   });
 
   it('does not strip a field whose env value fails to parse', async () => {
-    const env: Record<string, string> = { [LOOP_MAX_STEPS_PER_TURN_ENV]: 'abc' };
+    const env: Record<string, string> = {
+      [LOOP_MAX_STEPS_PER_TURN_ENV]: 'abc',
+      [LOOP_COMPACTION_TRIGGER_RATIO_ENV]: '1',
+    };
     const disposables = new DisposableStore();
     const ix = disposables.add(new TestInstantiationService());
     ix.stub(ILogService, stubLog());
@@ -2096,11 +2098,15 @@ describe('loopControl config section', () => {
     const config = ix.get(IConfigService);
     await config.ready;
 
-    await config.set(LOOP_CONTROL_SECTION, { maxStepsPerTurn: 50 });
+    await config.set(LOOP_CONTROL_SECTION, { maxStepsPerTurn: 50, compactionTriggerRatio: 0.7 });
 
-    expect(config.get<LoopControl>(LOOP_CONTROL_SECTION).maxStepsPerTurn).toBe(50);
+    expect(config.get<LoopControl>(LOOP_CONTROL_SECTION)).toEqual({
+      maxStepsPerTurn: 50,
+      compactionTriggerRatio: 0.7,
+    });
     expect(config.inspect<LoopControl>(LOOP_CONTROL_SECTION).userValue).toEqual({
       maxStepsPerTurn: 50,
+      compactionTriggerRatio: 0.7,
     });
 
     disposables.dispose();
@@ -2114,7 +2120,9 @@ describe('loopControl config section', () => {
     await storage.write(
       '',
       'config.toml',
-      new TextEncoder().encode('[loop_control]\nmax_steps_per_turn = 100\n'),
+      new TextEncoder().encode(
+        '[loop_control]\nmax_steps_per_turn = 100\ncompaction_trigger_ratio = 0.7\n',
+      ),
     );
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
@@ -2137,10 +2145,30 @@ describe('loopControl config section', () => {
     delete env[LOOP_MAX_STEPS_PER_TURN_ENV];
     expect(config.get<LoopControl>(LOOP_CONTROL_SECTION).maxStepsPerTurn).toBe(100);
 
+    env[LOOP_COMPACTION_TRIGGER_RATIO_ENV] = '0.6';
+    expect(config.get<LoopControl>(LOOP_CONTROL_SECTION).compactionTriggerRatio).toBe(0.6);
+
+    env[LOOP_COMPACTION_TRIGGER_RATIO_ENV] = '0.99';
+    expect(config.get<LoopControl>(LOOP_CONTROL_SECTION).compactionTriggerRatio).toBe(0.99);
+
+    env[LOOP_COMPACTION_TRIGGER_RATIO_ENV] = '1';
+    expect(config.get<LoopControl>(LOOP_CONTROL_SECTION).compactionTriggerRatio).toBe(0.7);
+
+    delete env[LOOP_COMPACTION_TRIGGER_RATIO_ENV];
+    expect(config.get<LoopControl>(LOOP_CONTROL_SECTION).compactionTriggerRatio).toBe(0.7);
+
     env[LOOP_MAX_STEPS_PER_TURN_ENV] = '7';
-    expect(config.getAll()[LOOP_CONTROL_SECTION]).toEqual({ maxStepsPerTurn: 7 });
+    env[LOOP_COMPACTION_TRIGGER_RATIO_ENV] = '0.8';
+    expect(config.getAll()[LOOP_CONTROL_SECTION]).toEqual({
+      maxStepsPerTurn: 7,
+      compactionTriggerRatio: 0.8,
+    });
     delete env[LOOP_MAX_STEPS_PER_TURN_ENV];
-    expect(config.getAll()[LOOP_CONTROL_SECTION]).toEqual({ maxStepsPerTurn: 100 });
+    delete env[LOOP_COMPACTION_TRIGGER_RATIO_ENV];
+    expect(config.getAll()[LOOP_CONTROL_SECTION]).toEqual({
+      maxStepsPerTurn: 100,
+      compactionTriggerRatio: 0.7,
+    });
 
     disposables.dispose();
   });
@@ -3262,6 +3290,23 @@ describe('subagent config section', () => {
     return { config, disposables, storage };
   }
 
+  function catalogOf(...aliases: string[]): IProviderCatalogService {
+    return {
+      aliases: () => aliases,
+      providerIds: () => [...new Set(aliases.map((alias) => alias.split('/')[0]!))],
+      lookup: (alias: string) =>
+        aliases.includes(alias)
+          ? { id: alias, spec: { provider: alias.split('/')[0]!, name: alias } }
+          : undefined,
+      get: (alias: string) => ({
+        id: alias,
+        spec: { provider: 'test', name: alias, capability: { thinking: true } },
+      }),
+    } as unknown as IProviderCatalogService;
+  }
+
+  const EMPTY_CATALOG = catalogOf();
+
   it('defaults to two hours and honours the env override', async () => {
     const env: Record<string, string> = {};
     const { config, disposables } = await createConfig(env);
@@ -3319,142 +3364,140 @@ describe('subagent config section', () => {
     disposables.dispose();
   });
 
-  it('reads default_model and [secondary_model.models] from config.toml', async () => {
+  it('reads [secondary_model.models] from config.toml', async () => {
     const { config, disposables } = await createConfig(
       {},
-      '[secondary_model]\ndefault_model = "provider/fast"\n\n[secondary_model.models]\n"provider/fast" = "fast and cheap"\n"provider/smart" = ""\n',
+      '[secondary_model.models]\n"provider/fast" = "fast and cheap"\n"provider/smart" = ""\n',
     );
 
     expect(config.get<SecondaryModelConfig>(SECONDARY_MODEL_SECTION)).toEqual({
-      defaultModel: 'provider/fast',
       models: { 'provider/fast': 'fast and cheap', 'provider/smart': '' },
     });
 
     disposables.dispose();
   });
 
-  it('resolves the spawn binding: pool default, explicit alias, inherit without pool', async () => {
+  it('resolves the spawn binding: auto-bind single candidate, required alias with multiple candidates, inherit without pool', async () => {
     const own = { modelAlias: 'provider/main', thinkingLevel: 'medium' };
 
     const noPool = await createConfig({});
-    expect(resolveSubagentBinding(noPool.config, own)).toEqual({
+    expect(resolveSubagentBinding(noPool.config, EMPTY_CATALOG, own)).toEqual({
       model: 'provider/main',
       thinking: 'medium',
       modelSource: 'inherited',
     });
-    expect(() => resolveSubagentBinding(noPool.config, own, 'primary')).toThrow(
+    expect(() => resolveSubagentBinding(noPool.config, EMPTY_CATALOG, own, 'primary')).toThrow(
       /Invalid model "primary": no \[secondary_model\] pool is configured/,
     );
     noPool.disposables.dispose();
 
     const pool = await createConfig(
       {},
-      '[secondary_model]\ndefault_model = "provider/fast"\n\n[secondary_model.models]\n"provider/fast" = "fast and cheap"\n"provider/smart" = "hard tasks"\n',
+      '[secondary_model.models]\n"provider/fast" = "fast and cheap"\n"provider/smart" = "hard tasks"\n',
     );
-    expect(resolveSubagentBinding(pool.config, own)).toEqual({
-      model: 'provider/fast',
-      thinking: undefined,
-      modelSource: 'secondary_pool',
-    });
-    expect(resolveSubagentBinding(pool.config, own, 'provider/smart')).toEqual({
+    expect(() => resolveSubagentBinding(pool.config, EMPTY_CATALOG, own)).toThrow(
+      'The model parameter is required because multiple subagent models are configured. Available models: provider/fast, provider/smart.',
+    );
+    expect(resolveSubagentBinding(pool.config, EMPTY_CATALOG, own, 'provider/smart')).toEqual({
       model: 'provider/smart',
-      thinking: undefined,
+      thinking: 'on',
       modelSource: 'secondary_pool',
     });
-    expect(() => resolveSubagentBinding(pool.config, own, 'primary')).toThrow(
+    expect(() => resolveSubagentBinding(pool.config, EMPTY_CATALOG, own, 'primary')).toThrow(
       'Invalid model "primary". Available models: provider/fast, provider/smart.',
     );
     pool.disposables.dispose();
   });
 
-  it('treats a pool-less default_model as an implicit single-entry pool', async () => {
+  it('binds a single-entry pool automatically and rejects other aliases', async () => {
     const own = { modelAlias: 'provider/main', thinkingLevel: 'medium' };
     const { config, disposables } = await createConfig(
       {},
-      '[secondary_model]\ndefault_model = "provider/fast"\n',
+      '[secondary_model.models]\n"provider/fast" = ""\n',
     );
 
-    expect(resolveSubagentBinding(config, own)).toEqual({
+    expect(resolveSubagentBinding(config, EMPTY_CATALOG, own)).toEqual({
       model: 'provider/fast',
-      thinking: undefined,
+      thinking: 'on',
       modelSource: 'secondary_pool',
     });
-    expect(() => resolveSubagentBinding(config, own, 'primary')).toThrow(
+    expect(resolveSubagentBinding(config, EMPTY_CATALOG, own, 'provider/fast')).toEqual({
+      model: 'provider/fast',
+      thinking: 'on',
+      modelSource: 'secondary_pool',
+    });
+    expect(() => resolveSubagentBinding(config, EMPTY_CATALOG, own, 'primary')).toThrow(
       'Invalid model "primary". Available models: provider/fast.',
     );
-    expect(() => resolveSubagentBinding(config, own, 'provider/smart')).toThrow(
+    expect(() => resolveSubagentBinding(config, EMPTY_CATALOG, own, 'provider/smart')).toThrow(
       'Invalid model "provider/smart". Available models: provider/fast.',
     );
 
     disposables.dispose();
   });
 
-  it('falls back to the legacy model key when no pool keys are set', async () => {
-    const own = { modelAlias: 'provider/main', thinkingLevel: 'medium' };
-    const { config, disposables } = await createConfig(
-      {},
-      '[secondary_model]\nmodel = "provider/fast"\ndefault_effort = "low"\n',
-    );
+  it.each(['default_model', 'model'])(
+    'migrates a lone %s key without warning, ignores it alongside [secondary_model.models], and drops it when saving [secondary_model]',
+    async (key) => {
+      const own = { modelAlias: 'provider/main', thinkingLevel: 'medium' };
+      const lone = await createConfig(
+        {},
+        `[secondary_model]\n${key} = "provider/fast"\ndefault_effort = "max"\n`,
+      );
 
-    expect(config.get<SecondaryModelConfig>(SECONDARY_MODEL_SECTION)).toEqual({
-      model: 'provider/fast',
-      defaultEffort: 'low',
-    });
-    expect(resolveSubagentModelPool(config)).toEqual({
-      defaultModel: 'provider/fast',
-      models: { 'provider/fast': '' },
-    });
-    expect(resolveSubagentBinding(config, own)).toEqual({
-      model: 'provider/fast',
-      thinking: 'low',
-      modelSource: 'secondary_pool',
-    });
-    expect(() => resolveSubagentBinding(config, own, 'provider/smart')).toThrow(
-      'Invalid model "provider/smart". Available models: provider/fast.',
-    );
+      expect(lone.config.diagnostics()).toEqual([]);
+      expect(lone.config.get<SecondaryModelConfig>(SECONDARY_MODEL_SECTION)).toEqual({
+        models: { 'provider/fast': '' },
+      });
+      expect(resolveSubagentModelPool(lone.config, EMPTY_CATALOG)).toEqual({
+        models: { 'provider/fast': { description: '' } },
+      });
+      expect(resolveSubagentBinding(lone.config, EMPTY_CATALOG, own)).toEqual({
+        model: 'provider/fast',
+        thinking: 'on',
+        modelSource: 'secondary_pool',
+      });
+      await lone.config.set(SECONDARY_MODEL_SECTION, { rule: 'Cost first.' });
+      const loneOnDisk = new TextDecoder().decode(await lone.storage.read('', 'config.toml'));
+      expect(loneOnDisk).not.toContain(`${key} =`);
+      expect(loneOnDisk).not.toContain('default_effort');
+      expect(loneOnDisk).toContain('[secondary_model.models]');
+      expect(loneOnDisk).toContain('"provider/fast" = ""');
+      lone.disposables.dispose();
 
-    disposables.dispose();
-  });
+      const table = await createConfig(
+        {},
+        `[secondary_model]\n${key} = "provider/slow"\n\n[secondary_model.models]\n"provider/fast" = "fast and cheap"\n`,
+      );
+      expect(table.config.diagnostics()).toEqual([]);
+      expect(table.config.get<SecondaryModelConfig>(SECONDARY_MODEL_SECTION)).toEqual({
+        models: { 'provider/fast': 'fast and cheap' },
+      });
+      expect(resolveSubagentBinding(table.config, EMPTY_CATALOG, own)).toEqual({
+        model: 'provider/fast',
+        thinking: 'on',
+        modelSource: 'secondary_pool',
+      });
+      expect(() =>
+        resolveSubagentBinding(table.config, EMPTY_CATALOG, own, 'provider/slow'),
+      ).toThrow('Invalid model "provider/slow". Available models: provider/fast.');
 
-  it('lets default_model win over the legacy model key', async () => {
-    const own = { modelAlias: 'provider/main', thinkingLevel: 'medium' };
-    const { config, disposables } = await createConfig(
-      {},
-      '[secondary_model]\nmodel = "provider/slow"\ndefault_model = "provider/fast"\n',
-    );
-
-    expect(resolveSubagentBinding(config, own)).toEqual({
-      model: 'provider/fast',
-      thinking: undefined,
-      modelSource: 'secondary_pool',
-    });
-
-    disposables.dispose();
-  });
-
-  it('does not let the legacy model key substitute for a pool table default_model', async () => {
-    const own = { modelAlias: 'provider/main', thinkingLevel: 'medium' };
-    const { config, disposables } = await createConfig(
-      {},
-      '[secondary_model]\nmodel = "provider/fast"\n\n[secondary_model.models]\n"provider/fast" = "fast and cheap"\n',
-    );
-
-    expect(() => resolveSubagentBinding(config, own)).toThrow(
-      '[secondary_model].default_model is required when [secondary_model.models] is configured',
-    );
-
-    disposables.dispose();
-  });
+      await table.config.set(SECONDARY_MODEL_SECTION, { rule: 'Cost first.' });
+      const onDisk = new TextDecoder().decode(await table.storage.read('', 'config.toml'));
+      expect(onDisk).not.toContain(`${key} =`);
+      expect(table.config.diagnostics()).toEqual([]);
+      table.disposables.dispose();
+    },
+  );
 
   it('ignores legacy recipe patch fields with a warning and keeps them on disk', async () => {
     const { config, disposables, storage } = await createConfig(
       {},
-      '[secondary_model]\nmodel = "provider/fast"\ndefault_effort = "low"\nmax_output_size = 8192\ncapabilities = ["image_in"]\n',
+      '[secondary_model]\nmax_output_size = 8192\ncapabilities = ["image_in"]\n\n[secondary_model.models]\n"provider/fast" = ""\n',
     );
 
     expect(config.get<SecondaryModelConfig>(SECONDARY_MODEL_SECTION)).toEqual({
-      model: 'provider/fast',
-      defaultEffort: 'low',
+      models: { 'provider/fast': '' },
     });
     expect(config.diagnostics()).toContainEqual({
       domain: SECONDARY_MODEL_SECTION,
@@ -3462,71 +3505,77 @@ describe('subagent config section', () => {
       message: secondaryModelRemovedKeysMessage(['max_output_size', 'capabilities']),
     });
 
-    await config.set(SECONDARY_MODEL_SECTION, { defaultModel: 'provider/fast' });
-    expect(config.get<SecondaryModelConfig>(SECONDARY_MODEL_SECTION)?.defaultEffort).toBe('low');
+    await config.set(SECONDARY_MODEL_SECTION, { rule: 'Cost first.' });
     const onDisk = new TextDecoder().decode(await storage.read('', 'config.toml'));
     expect(onDisk).toContain('max_output_size = 8192');
 
     disposables.dispose();
   });
 
-  it('binds [secondary_model].default_effort as the subagent thinking', async () => {
+  it('ignores the removed default_effort key without warning and drops it when saving [secondary_model]', async () => {
     const own = { modelAlias: 'provider/main', thinkingLevel: 'medium' };
-    const { config, disposables } = await createConfig(
+    const { config, storage, disposables } = await createConfig(
       {},
-      '[secondary_model]\ndefault_model = "provider/fast"\ndefault_effort = "max"\n',
+      '[secondary_model]\ndefault_effort = "max"\n\n[secondary_model.models]\n"provider/fast" = ""\n',
     );
 
-    expect(resolveSubagentBinding(config, own)).toEqual({
+    expect(config.get<SecondaryModelConfig>(SECONDARY_MODEL_SECTION)).toEqual({
+      models: { 'provider/fast': '' },
+    });
+    expect(config.diagnostics()).toEqual([]);
+    expect(resolveSubagentBinding(config, EMPTY_CATALOG, own, 'provider/fast')).toEqual({
       model: 'provider/fast',
-      thinking: 'max',
+      thinking: 'on',
+      modelSource: 'secondary_pool',
+    });
+    await config.set(SECONDARY_MODEL_SECTION, { rule: 'Cost first.' });
+    const onDisk = new TextDecoder().decode(await storage.read('', 'config.toml'));
+    expect(onDisk).not.toContain('default_effort');
+    expect(config.diagnostics()).toEqual([]);
+
+    disposables.dispose();
+  });
+
+  it('supports follow_main and providers expansion when resolving subagent bindings', async () => {
+    const own = { modelAlias: 'provider/main', thinkingLevel: 'medium' };
+    const catalog = catalogOf('provider/main', 'acme/fast', 'acme/deep');
+    const { config, disposables } = await createConfig(
+      {},
+      '[secondary_model]\nfollow_main = true\nproviders = ["acme"]\nrule = "Prefer fast."\n',
+    );
+
+    expect(resolveSubagentModelPool(config, catalog)).toEqual({
+      followMain: true,
+      rule: 'Prefer fast.',
+      models: {
+        'acme/fast': { description: '' },
+        'acme/deep': { description: '' },
+      },
+    });
+    expect(resolveSubagentBinding(config, catalog, own, 'inherit')).toEqual({
+      model: 'provider/main',
+      thinking: 'medium',
+      modelSource: 'inherited',
+    });
+    expect(resolveSubagentBinding(config, catalog, own, 'acme/fast')).toEqual({
+      model: 'acme/fast',
+      thinking: 'on',
       modelSource: 'secondary_pool',
     });
 
     disposables.dispose();
   });
 
-  it('ignores the removed force key with a warning, keeping the pool semantics', async () => {
-    const own = { modelAlias: 'provider/main', thinkingLevel: 'medium' };
-    const lone = await createConfig({}, '[secondary_model]\ndefault_model = "provider/fast"\nforce = true\n');
-
-    expect(lone.config.get<SecondaryModelConfig>(SECONDARY_MODEL_SECTION)).toEqual({
-      defaultModel: 'provider/fast',
-    });
-    expect(lone.config.diagnostics()).toContainEqual({
-      domain: SECONDARY_MODEL_SECTION,
-      severity: 'warning',
-      message: SECONDARY_MODEL_FORCE_REMOVED_MESSAGE,
-    });
-    expect(resolveSubagentBinding(lone.config, own)).toEqual({
-      model: 'provider/fast',
-      thinking: undefined,
-      modelSource: 'secondary_pool',
-    });
-    lone.disposables.dispose();
-
-    const table = await createConfig(
-      {},
-      '[secondary_model]\ndefault_model = "provider/fast"\nforce = true\n\n[secondary_model.models]\n"provider/fast" = "fast and cheap"\n"provider/smart" = ""\n',
-    );
-    expect(resolveSubagentBinding(table.config, own, 'provider/smart')).toEqual({
-      model: 'provider/smart',
-      thinking: undefined,
-      modelSource: 'secondary_pool',
-    });
-    table.disposables.dispose();
-  });
-
   it('rejects an alias outside the pool, listing the available models', async () => {
     const own = { modelAlias: 'provider/main', thinkingLevel: 'medium' };
     const { config, disposables } = await createConfig(
       {},
-      '[secondary_model]\ndefault_model = "provider/fast"\n\n[secondary_model.models]\n"provider/fast" = "fast and cheap"\n"provider/smart" = "hard tasks"\n',
+      '[secondary_model.models]\n"provider/fast" = "fast and cheap"\n"provider/smart" = "hard tasks"\n',
     );
 
     let caught: unknown;
     try {
-      resolveSubagentBinding(config, own, 'provider/typo');
+      resolveSubagentBinding(config, EMPTY_CATALOG, own, 'provider/typo');
     } catch (error) {
       caught = error;
     }
@@ -3543,7 +3592,7 @@ describe('subagent config section', () => {
     const own = { modelAlias: 'provider/main', thinkingLevel: 'medium' };
     const { config, disposables } = await createConfig({});
 
-    expect(() => resolveSubagentBinding(config, own, 'provider/fast')).toThrow(
+    expect(() => resolveSubagentBinding(config, EMPTY_CATALOG, own, 'provider/fast')).toThrow(
       /Invalid model "provider\/fast": no \[secondary_model\] pool is configured/,
     );
 

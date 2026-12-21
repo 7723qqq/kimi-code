@@ -1,4 +1,5 @@
-import { IOAuthService, type Scope } from '@moonshot-ai/agent-core-v2';
+import { IConfigService, IOAuthService, type Scope } from '@moonshot-ai/agent-core-v2';
+import { join } from 'node:path';
 import {
   managedUsageResultSchema,
   managedUserInfoResultSchema,
@@ -11,8 +12,17 @@ import {
   oauthRegionResultSchema,
 } from '@moonshot-ai/agent-core-v2/features/auth/oauthProtocol';
 import {
+  applyGoogleAIPlanConfig,
+  applyOpenPlatformConfig,
+  fetchOpenPlatformModels,
+  filterModelsByPrefix,
+  getOpenPlatformById,
+  GOOGLE_AI_PLAN_DEFAULT_MODEL_ID,
+  GoogleAIPlanOAuthManager,
   isBusinessMembershipRevokedCode,
   KIMI_CODE_PROVIDER_NAME,
+  type ManagedKimiCodeModelInfo,
+  type ManagedKimiConfigShape,
 } from '@moonshot-ai/kimi-code-oauth';
 import {
   inspectRemoteControlLock,
@@ -30,6 +40,14 @@ import {
   oauthLoginStartRequestSchema,
   oauthLogoutRequestSchema,
   oauthWorkspaceSwitchRequestSchema,
+  openPlatformApplyRequestSchema,
+  openPlatformApplyResponseSchema,
+  openPlatformModelsRequestSchema,
+  openPlatformModelsResponseSchema,
+  googleAIPlanCancelResponseSchema,
+  googleAIPlanLoginStateSchema,
+  type GoogleAIPlanLoginState,
+  type OpenPlatformModel,
 } from '../protocol/rest-oauth';
 import {
   acquireRemoteControlStartGate,
@@ -151,8 +169,8 @@ export function registerOAuthRoutes(
   const enqueueKimiAuthMutation = <T>(work: () => Promise<T>): Promise<T> => {
     const run = kimiLogoutQueue.then(work, work);
     kimiLogoutQueue = run.then(
-      () => undefined,
-      () => undefined,
+      () => {},
+      () => {},
     );
     return run;
   };
@@ -407,4 +425,281 @@ export function registerOAuthRoutes(
     regionRoute.options,
     regionRoute.handler as Parameters<RouteHost['get']>[2],
   );
+
+  const openPlatformModelsRoute = defineRoute(
+    {
+      method: 'POST',
+      path: '/oauth/open-platform/models',
+      body: openPlatformModelsRequestSchema,
+      success: { data: openPlatformModelsResponseSchema },
+      description: 'Verify an open platform API key and list its available models',
+      tags: ['auth'],
+    },
+    async (req, reply) => {
+      const platform = getOpenPlatformById(req.body.platform_id);
+      if (platform === undefined) {
+        reply.send(
+          errEnvelope(
+            ErrorCode.VALIDATION_FAILED,
+            `Unknown open platform: ${req.body.platform_id}`,
+            req.id,
+          ),
+        );
+        return;
+      }
+      try {
+        const models = filterModelsByPrefix(
+          await fetchOpenPlatformModels(platform, req.body.api_key),
+          platform,
+        );
+        reply.send(okEnvelope({ models: models.map(toOpenPlatformWireModel) }, req.id));
+      } catch (error) {
+        reply.send(
+          errEnvelope(ErrorCode.VALIDATION_FAILED, errorMessageOf(error), req.id),
+        );
+      }
+    },
+  );
+  app.post(
+    openPlatformModelsRoute.path,
+    openPlatformModelsRoute.options,
+    openPlatformModelsRoute.handler as Parameters<RouteHost['post']>[2],
+  );
+
+  const openPlatformApplyRoute = defineRoute(
+    {
+      method: 'POST',
+      path: '/oauth/open-platform/apply',
+      body: openPlatformApplyRequestSchema,
+      success: { data: openPlatformApplyResponseSchema },
+      description: 'Configure a provider from an open platform API key and selected model',
+      tags: ['auth'],
+    },
+    async (req, reply) => {
+      const platform = getOpenPlatformById(req.body.platform_id);
+      if (platform === undefined) {
+        reply.send(
+          errEnvelope(
+            ErrorCode.VALIDATION_FAILED,
+            `Unknown open platform: ${req.body.platform_id}`,
+            req.id,
+          ),
+        );
+        return;
+      }
+      try {
+        const models = filterModelsByPrefix(
+          await fetchOpenPlatformModels(platform, req.body.api_key),
+          platform,
+        );
+        const selected = models.find((model) => model.id === req.body.model_id);
+        if (selected === undefined) {
+          reply.send(
+            errEnvelope(
+              ErrorCode.VALIDATION_FAILED,
+              `Model "${req.body.model_id}" is not available for ${platform.id}`,
+              req.id,
+            ),
+          );
+          return;
+        }
+        const effort =
+          req.body.effort !== undefined &&
+          (selected.supportEfforts === undefined ||
+            selected.supportEfforts.includes(req.body.effort))
+            ? req.body.effort
+            : undefined;
+        const config = core.accessor.get(IConfigService);
+        await config.ready;
+        const shape = structuredClone(config.getAll()) as unknown as ManagedKimiConfigShape;
+        shape.providers = shape.providers ?? {};
+        const applied = applyOpenPlatformConfig(shape, {
+          platform,
+          models,
+          selectedModel: selected,
+          thinking: req.body.thinking ?? true,
+          ...(effort === undefined ? {} : { effort }),
+          credential: { apiKey: req.body.api_key },
+        });
+        await persistManagedShape(core, shape);
+        requestLog(req)?.info(
+          { provider: platform.id, action: 'open_platform_login' },
+          'open platform configured',
+        );
+        reply.send(
+          okEnvelope(
+            {
+              default_model: applied.defaultModel,
+              default_thinking: applied.defaultThinking,
+            },
+            req.id,
+          ),
+        );
+      } catch (error) {
+        reply.send(
+          errEnvelope(ErrorCode.VALIDATION_FAILED, errorMessageOf(error), req.id),
+        );
+      }
+    },
+  );
+  app.post(
+    openPlatformApplyRoute.path,
+    openPlatformApplyRoute.options,
+    openPlatformApplyRoute.handler as Parameters<RouteHost['post']>[2],
+  );
+
+  let googlePlanState: GoogleAIPlanLoginState = { status: 'idle' };
+  let googlePlanAbort: AbortController | undefined;
+  let googlePlanGeneration = 0;
+
+  const googlePlanStartRoute = defineRoute(
+    {
+      method: 'POST',
+      path: '/oauth/google-ai-plan/login',
+      success: { data: googleAIPlanLoginStateSchema },
+      description: 'Start the Google AI Plan OAuth login flow',
+      tags: ['auth'],
+    },
+    async (req, reply) => {
+      if (googlePlanState.status === 'pending') {
+        reply.send(okEnvelope(googlePlanState, req.id));
+        return;
+      }
+      googlePlanAbort?.abort();
+      const controller = new AbortController();
+      googlePlanAbort = controller;
+      const generation = ++googlePlanGeneration;
+      googlePlanState = { status: 'pending' };
+      let markReady: () => void = () => {};
+      const ready = new Promise<void>((resolve) => {
+        markReady = () =>{  resolve(); };
+      });
+      const manager = new GoogleAIPlanOAuthManager({
+        credentialsDir: join(homeDir, 'credentials'),
+      });
+      void manager
+        .startLoginFlow({
+          signal: controller.signal,
+          onAuthUrl: (url) => {
+            if (generation !== googlePlanGeneration) return;
+            googlePlanState = { status: 'pending', auth_url: url };
+            markReady();
+          },
+        })
+        .then(async (result) => {
+          if (generation !== googlePlanGeneration) return;
+          try {
+            const config = core.accessor.get(IConfigService);
+            await config.ready;
+            const shape = structuredClone(config.getAll()) as unknown as ManagedKimiConfigShape;
+            shape.providers = shape.providers ?? {};
+            const applied = applyGoogleAIPlanConfig(shape, {
+              selectedModel: GOOGLE_AI_PLAN_DEFAULT_MODEL_ID,
+              thinking: true,
+              effort: 'high',
+            });
+            await persistManagedShape(core, shape);
+            if (generation !== googlePlanGeneration) return;
+            googlePlanState = {
+              status: 'authenticated',
+              default_model: applied.defaultModel,
+              ...(result.email === undefined ? {} : { email: result.email }),
+            };
+            requestLog(req)?.info({ provider: 'google-ai-plan', action: 'login' }, 'google ai plan login complete');
+          } catch (error) {
+            if (generation !== googlePlanGeneration) return;
+            googlePlanState = { status: 'failed', error: errorMessageOf(error) };
+          }
+        })
+        .catch((error: unknown) => {
+          if (generation !== googlePlanGeneration) return;
+          googlePlanState = {
+            status: controller.signal.aborted ? 'cancelled' : 'failed',
+            ...(controller.signal.aborted ? {} : { error: errorMessageOf(error) }),
+          };
+          markReady();
+        })
+        .finally(() => {
+          markReady();
+        });
+      await ready;
+      reply.send(okEnvelope(googlePlanState, req.id));
+    },
+  );
+  app.post(
+    googlePlanStartRoute.path,
+    googlePlanStartRoute.options,
+    googlePlanStartRoute.handler as Parameters<RouteHost['post']>[2],
+  );
+
+  const googlePlanStatusRoute = defineRoute(
+    {
+      method: 'GET',
+      path: '/oauth/google-ai-plan/login',
+      success: { data: googleAIPlanLoginStateSchema },
+      description: 'Poll the Google AI Plan OAuth login flow',
+      tags: ['auth'],
+    },
+    async (req, reply) => {
+      reply.send(okEnvelope(googlePlanState, req.id));
+    },
+  );
+  app.get(
+    googlePlanStatusRoute.path,
+    googlePlanStatusRoute.options,
+    googlePlanStatusRoute.handler as Parameters<RouteHost['get']>[2],
+  );
+
+  const googlePlanCancelRoute = defineRoute(
+    {
+      method: 'DELETE',
+      path: '/oauth/google-ai-plan/login',
+      success: { data: googleAIPlanCancelResponseSchema },
+      description: 'Cancel the Google AI Plan OAuth login flow',
+      tags: ['auth'],
+    },
+    async (req, reply) => {
+      if (googlePlanState.status === 'pending') {
+        googlePlanGeneration += 1;
+        googlePlanAbort?.abort();
+        googlePlanAbort = undefined;
+        googlePlanState = { status: 'cancelled' };
+      }
+      reply.send(okEnvelope({ cancelled: true as const }, req.id));
+    },
+  );
+  app.delete(
+    googlePlanCancelRoute.path,
+    googlePlanCancelRoute.options,
+    googlePlanCancelRoute.handler as Parameters<RouteHost['delete']>[2],
+  );
+}
+function errorMessageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function toOpenPlatformWireModel(model: ManagedKimiCodeModelInfo): OpenPlatformModel {
+  return {
+    id: model.id,
+    context_length: model.contextLength,
+    supports_reasoning: model.supportsReasoning,
+    supports_image_in: model.supportsImageIn,
+    supports_video_in: model.supportsVideoIn,
+    ...(model.displayName === undefined ? {} : { display_name: model.displayName }),
+    ...(model.supportsToolUse === undefined ? {} : { supports_tool_use: model.supportsToolUse }),
+    ...(model.supportsThinkingType === undefined
+      ? {}
+      : { supports_thinking_type: model.supportsThinkingType }),
+    ...(model.supportEfforts === undefined ? {} : { support_efforts: [...model.supportEfforts] }),
+    ...(model.defaultEffort === undefined ? {} : { default_effort: model.defaultEffort }),
+  };
+}
+
+async function persistManagedShape(core: Scope, shape: ManagedKimiConfigShape): Promise<void> {
+  const config = core.accessor.get(IConfigService);
+  await config.ready;
+  await config.set('providers', shape.providers);
+  await config.set('models', shape.models ?? {});
+  await config.set('defaultModel', shape.defaultModel);
+  await config.set('thinking', shape.thinking ?? {});
 }

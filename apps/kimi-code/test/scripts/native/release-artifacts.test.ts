@@ -54,6 +54,24 @@ function zipEntryNames(zipPath: string): readonly string[] {
   return names;
 }
 
+function zipEntryMode(zipPath: string, expectedName: string): number {
+  const zip = readFileSync(zipPath);
+  const eocdOffset = findEndOfCentralDirectory(zip);
+  const entryCount = zip.readUInt16LE(eocdOffset + 10);
+  let offset = zip.readUInt32LE(eocdOffset + 16);
+  for (let i = 0; i < entryCount; i += 1) {
+    const nameLength = zip.readUInt16LE(offset + 28);
+    const extraLength = zip.readUInt16LE(offset + 30);
+    const commentLength = zip.readUInt16LE(offset + 32);
+    const name = zip.subarray(offset + 46, offset + 46 + nameLength).toString('utf-8');
+    if (name === expectedName) {
+      return (zip.readUInt32LE(offset + 38) >>> 16) & 0o7777;
+    }
+    offset += 46 + nameLength + extraLength + commentLength;
+  }
+  throw new Error(`zip entry not found: ${expectedName}`);
+}
+
 function readZipEntry(zipPath: string, expectedName: string): Buffer {
   const zip = readFileSync(zipPath);
   const eocdOffset = findEndOfCentralDirectory(zip);
@@ -125,6 +143,7 @@ describe('native release artifacts', () => {
     expect(existsSync(archivePath)).toBe(true);
     expect(existsSync(checksumPath)).toBe(true);
     expect(zipEntryNames(archivePath)).toEqual([executableName]);
+    expect(zipEntryMode(archivePath, executableName)).toBe(0o755);
     expect(readZipEntry(archivePath, executableName).toString('utf-8')).toBe(binaryContent);
     expect(readFileSync(checksumPath, 'utf-8')).toBe(
       `${sha256(readFileSync(archivePath))}  kimi-code-${target}.zip\n`,

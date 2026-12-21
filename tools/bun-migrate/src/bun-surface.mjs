@@ -3,7 +3,7 @@
  *
  * A shared package needs the answer to a narrower question than "does Bun.X
  * exist": *if I write `Bun.X`, does my package still run on Node?* That splits
- * the 112 top-level exports into three groups, and only the first is safe.
+ * top-level exports into three groups, and only the first is safe.
  *
  * Every mapping here was checked by running both sides, not by reading a list.
  */
@@ -54,8 +54,9 @@ export const HAS_NODE_EQUIVALENT = [
   },
   {
     bun: 'Bun.zstdCompressSync',
+    caveat: CAVEAT,
     node: 'node:zlib zstdCompressSync',
-    note: 'byte-identical to Node across 25 payloads from 1 B to 32 MB',
+    note: 'interoperable but not guaranteed byte-identical; Bun 1.5 diverges on some payloads',
   },
   { bun: 'Bun.zstdDecompressSync', node: 'node:zlib zstdDecompressSync', note: 'interoperable' },
   { bun: 'Bun.fileURLToPath', node: 'node:url fileURLToPath', note: 'same result on a real path' },
@@ -101,7 +102,12 @@ export const HAS_NODE_EQUIVALENT = [
     note: 'verified digest path',
   },
   { bun: 'Bun.fetch', node: 'global fetch', note: 'both runtimes ship a Web fetch' },
-  { bun: 'Bun.zstdCompress', node: 'node:zlib zstdCompress', note: 'async form, byte identical' },
+  {
+    bun: 'Bun.zstdCompress',
+    caveat: CAVEAT,
+    node: 'node:zlib zstdCompress',
+    note: 'async form, interoperable but not guaranteed byte-identical',
+  },
   {
     bun: 'Bun.zstdDecompress',
     node: 'node:zlib zstdDecompress',
@@ -191,6 +197,7 @@ export const BUN_ONLY_FUNCTIONS = [
 /** Object-shaped namespaces rather than functions. */
 export const BUN_ONLY_NAMESPACES = [
   'Bun.YAML',
+  'Bun.diff',
   'Bun.TOML',
   'Bun.JSON5',
   'Bun.JSONC',

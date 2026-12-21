@@ -11,6 +11,7 @@ import type { LlmRunControl } from '#/llm/policy/policy';
 import type { LlmRequest } from '#/llm/request';
 import { contentsOf, mergeFields, requesterContents, type LlmDimension, type LlmRequestPart, type LlmRequester } from '#/llm/requester';
 import type { LlmOutcome } from '#/llm/response';
+import { emptyUsage } from '@moonshot-ai/core/llm/usage';
 import type { LoopToolContext, LoopToolExecutor } from '#/loop/create-loop';
 import type { LoopEmitted } from '#/loop/contract/emitted';
 import { createLoop, type FullLoopLlmRequester, type Loop } from '#/loop/index';
@@ -32,7 +33,8 @@ function fullRequester(generate: Generate, filled: LlmRequestPart = {}): FullLoo
 }
 
 function done(text: string): LlmOutcome {
-  return { type: 'done', message: createAssistantMessage([{ type: 'text', text }]) };
+  const usage = emptyUsage();
+  return { type: 'done', message: createAssistantMessage([{ type: 'text', text }], [], { usage }), usage };
 }
 
 function deferred<T = void>() {
@@ -192,7 +194,10 @@ describe('loop holds and quiesceAndClose', () => {
       },
     }]);
     const steps: Generate[] = [
-      () => ({ type: 'done', message: createAssistantMessage([], [call]) }),
+      () => {
+        const usage = emptyUsage();
+        return { type: 'done' as const, message: createAssistantMessage([], [call], { usage }), usage };
+      },
       () => done('first reply'),
       (_request, control) => {
         turn2Requesting.resolve();

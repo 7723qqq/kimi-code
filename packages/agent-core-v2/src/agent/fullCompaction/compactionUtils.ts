@@ -6,14 +6,14 @@ import {
 import type { ContextMessage, SkillActivationOrigin } from '#/agent/contextMemory/types';
 import { APIEmptyResponseError, APIStatusError } from '#/app/llmProtocol/errors';
 import { createToolMessage, type Message } from '#/llm-adapter/contract/message';
-import type { TokenUsage } from '#/app/llmProtocol/usage';
-import { estimateTokensForMessage } from '#/llm-adapter/contract/tokens';
+import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
+import { estimateMessageTokens } from '@moonshot-ai/core/llm/context-usage';
 import PERSISTENT_DISABLED_REMINDER from '../../features/persistent/injection/persistent-disabled.md?raw';
 import {
   PERSISTENT_INJECTION_VARIANT,
   type PersistentInjectionDisclosure,
 } from '#/features/persistent/persistent';
-import { grandTotal } from '#human/llm/usage';
+import { grandTotal, usageSourceOf } from '@moonshot-ai/core/llm/usage';
 
 import { CONTEXT_RECOVERY_HEADING } from './contextRecovery';
 
@@ -102,10 +102,14 @@ export interface HistoryTokenProfile {
 
 export function assistantUsageTotal(message: Message): number | undefined {
   if (message.role !== 'assistant') return undefined;
-  const usage = (message as ContextMessage).usage;
+  if ((message as ContextMessage).partial === true || message.attributes?.partial === true) {
+    return undefined;
+  }
+  const usage =
+    (message as ContextMessage).usage ?? (message.attributes?.['usage'] as TokenUsage | undefined);
   if (usage === undefined) return undefined;
   const total = grandTotal(usage);
-  return total !== undefined && Number.isFinite(total) && total > 0 ? total : undefined;
+  return Number.isFinite(total) && total > 0 ? total : undefined;
 }
 
 export const COMPACTION_TOOL_RESULT_STUB = '[Tool result omitted for compaction]';
@@ -293,9 +297,10 @@ export function collectSummary(
     throw new APIEmptyResponseError('The compaction response did not contain a non-empty summary.');
   }
 
-  const usage = (finish.usage ?? null) as TokenUsage | null;
-  const summaryOutputTokens =
-    !hasThinking && usage !== null ? usage.output : undefined;
+  const rawUsage = finish.usage as TokenUsage | undefined;
+  const usage =
+    rawUsage !== undefined && usageSourceOf(rawUsage) === 'remote' ? rawUsage : null;
+  const summaryOutputTokens = !hasThinking && usage !== null ? usage.output : undefined;
   return { summary, summaryOutputTokens, usage, traceId: finish.traceId };
 }
 
@@ -321,10 +326,14 @@ function sameCompactedMessage(left: ContextMessage, right: ContextMessage): bool
   );
 }
 
+function estimateCompactionMessageTokens(message: Message): number {
+  return estimateMessageTokens(message as never);
+}
+
 export function shrinkCompactionHistoryAfterOverflow<T extends Message>(
   messages: readonly T[],
   attempt: number,
-  estimateMessage: (message: T) => number = estimateTokensForMessage,
+  estimateMessage: (message: T) => number = estimateCompactionMessageTokens,
 ): T[] {
   if (messages.length <= 1) return messages.slice();
   const ratio =
@@ -340,7 +349,7 @@ export function shrinkCompactionHistoryAfterOverflow<T extends Message>(
 export function takeRecentMessagesWithinTokenBudget<T extends Message>(
   messages: readonly T[],
   tokenBudget: number,
-  estimateMessage: (message: T) => number = estimateTokensForMessage,
+  estimateMessage: (message: T) => number = estimateCompactionMessageTokens,
 ): T[] {
   let start = messages.length;
   let tokens = 0;
@@ -393,7 +402,7 @@ export function snipLargeToolResults<
       if (changed !== undefined) changed.push(message);
       continue;
     }
-    if (changed === undefined) changed = messages.slice(0, i);
+    changed ??= messages.slice(0, i);
     changed.push(next as T);
   }
   return changed ?? [...messages];
@@ -432,7 +441,7 @@ function snipToolResultContent(
   const omitted = lines.length - headLines - tailLines;
   const replacement =
     `${SNIPPED_TOOL_RESULT_MARKER}${omitted} lines omitted for compaction; ` +
-    `re-run the tool if the full output is needed]\n${head}\n` +
+    `refer to the event log or tool output path if the full output is needed (do not call tools during compaction)]\n${head}\n` +
     `[... ${omitted} lines omitted ...]\n${tail}`;
   return {
     ...message,
@@ -451,11 +460,14 @@ const MAX_RECOVERED_WORKING_SET_FILES = 10;
 const WORKING_SET_TOOL_NAMES = new Set(['Read', 'Edit', 'Write']);
 const WRITE_TOOL_NAMES = new Set(['Edit', 'Write']);
 
+const PINNED_EXECUTION_STATE_HEADING = '## Pinned Execution State (Authoritative — Do Not Drop)';
+
 const SYSTEM_APPENDED_SUMMARY_HEADINGS = new Set<string>([
   CONTEXT_RECOVERY_HEADING,
   COMPACTION_TODO_LIST_HEADING,
   COMPACTION_ACTIVE_SKILLS_HEADING,
   COMPACTION_WORKING_SET_HEADING,
+  PINNED_EXECUTION_STATE_HEADING,
 ]);
 
 function isSystemAppendedSummaryHeading(trimmedLine: string): boolean {

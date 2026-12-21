@@ -16,7 +16,7 @@ const props = withDefaults(defineProps<{ tool: ToolCall; mobile?: boolean }>(), 
 
 const emit = defineEmits<{ detach: [toolCallId: string] }>();
 
-const panelApi = inject(panelApiKey, undefined);
+const panelApi = inject(panelApiKey);
 
 interface AgentInput {
   description?: string;
@@ -44,13 +44,13 @@ const status = computed<'running' | 'ok' | 'error'>(() => props.tool.status as '
 const task = computed(() => input.value.description || input.value.subagentType || toolLabel(t, props.tool.name));
 const agentType = computed(() => (input.value.description ? input.value.subagentType : ''));
 
-const resolveAgentTaskId = inject(ResolveAgentTaskIdKey, undefined);
-const resolveAgentModel = inject(ResolveAgentModelKey, undefined);
+const resolveAgentTaskId = inject(ResolveAgentTaskIdKey);
+const resolveAgentModel = inject(ResolveAgentModelKey);
 const agentTarget = computed(
   () => props.tool.agentId ?? resolveAgentTaskId?.(props.tool.id),
 );
 const canOpenAgent = computed(() => agentTarget.value !== undefined);
-const resolveAgentTaskState = inject(ResolveAgentTaskStateKey, undefined);
+const resolveAgentTaskState = inject(ResolveAgentTaskStateKey);
 const taskState = computed(() =>
   input.value.runInBackground
     ? resolveAgentTaskState?.(props.tool.id, agentTarget.value)
@@ -79,7 +79,7 @@ const doneCount = computed(() => (displayStatus.value === 'ok' ? 1 : 0));
 
 const expanded = useHistoryState(`tool:${props.tool.id}:expanded`, true);
 
-const resolveDetachableTask = inject(ResolveDetachableTaskKey, undefined);
+const resolveDetachableTask = inject(ResolveDetachableTaskKey);
 const canDetach = computed(
   () =>
     input.value.runInBackground !== true &&

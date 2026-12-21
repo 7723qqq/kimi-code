@@ -155,7 +155,7 @@ async function walkSize(root: string): Promise<number> {
           stack.push({ path: join(item.path, entry.name), isDir: entry.isDirectory() });
         }
       } else {
-        const info = await lstat(item.path).catch(() => undefined);
+        const info = await lstat(item.path).catch(() => {});
         if (info !== undefined) total += info.blocks > 0 ? info.blocks * 512 : info.size;
       }
     } finally {
@@ -325,7 +325,7 @@ export class WorktreeInventory {
         .then((bytes) => {
           this.sizes.set(worktree.key, bytes);
         })
-        .catch(() => undefined)
+        .catch(() => {})
         .finally(() => this.sizing.delete(worktree.key));
       this.sizing.set(worktree.key, pending);
     }

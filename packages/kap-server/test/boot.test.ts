@@ -254,7 +254,7 @@ describe('server-v2 boot', () => {
     });
     server = undefined;
     try {
-      await waitForAssertion(() => expect(events).toContain('dispose started'));
+      await waitForAssertion(() =>{  expect(events).toContain('dispose started'); });
       await new Promise((resolve) => setTimeout(resolve, 50));
       expect(events).toEqual(['dispose started']);
     } finally {
@@ -274,7 +274,7 @@ describe('server-v2 boot', () => {
       logLevel: 'silent',
     });
     const accepted = new Promise<void>((resolve) => {
-      server!.app.server.once('connection', () => resolve());
+      server!.app.server.once('connection', () =>{  resolve(); });
     });
     const client = connect(server.port, '127.0.0.1');
     clients.push(client);
@@ -323,11 +323,11 @@ describe('server-v2 boot', () => {
       headers: { authorization: 'Bearer in-flight-token' },
     });
     await new Promise<void>((resolve, reject) => {
-      ws.once('open', () => resolve());
+      ws.once('open', () =>{  resolve(); });
       ws.once('error', reject);
     });
     const closingBegan = new Promise<void>((resolve) => {
-      ws.once('close', () => resolve());
+      ws.once('close', () =>{  resolve(); });
     });
     holdNextRequest = true;
     const client = connect(server.port, '127.0.0.1');
@@ -338,7 +338,7 @@ describe('server-v2 boot', () => {
       response += chunk;
     });
     const disconnected = new Promise<boolean>((resolve) => {
-      client.once('close', (hadError) => resolve(hadError));
+      client.once('close', (hadError) =>{  resolve(hadError); });
     });
     client.write(
       `GET /api/v1/meta HTTP/1.1\r\nHost: 127.0.0.1:${server.port}\r\nAuthorization: Bearer in-flight-token\r\n\r\n`,
@@ -390,11 +390,11 @@ describe('server-v2 boot', () => {
       headers: { authorization: 'Bearer pipelined-token' },
     });
     await new Promise<void>((resolve, reject) => {
-      ws.once('open', () => resolve());
+      ws.once('open', () =>{  resolve(); });
       ws.once('error', reject);
     });
     const closingBegan = new Promise<void>((resolve) => {
-      ws.once('close', () => resolve());
+      ws.once('close', () =>{  resolve(); });
     });
     holdRequests = true;
     const client = connect(server.port, '127.0.0.1');
@@ -433,11 +433,11 @@ describe('server-v2 boot', () => {
     });
     const ws = new WebSocket(`ws://127.0.0.1:${server.port}/api/v1/ws`);
     await new Promise<void>((resolve, reject) => {
-      ws.once('open', () => resolve());
+      ws.once('open', () =>{  resolve(); });
       ws.once('error', reject);
     });
     const disconnected = new Promise<number>((resolve) => {
-      ws.once('close', (code) => resolve(code));
+      ws.once('close', (code) =>{  resolve(code); });
     });
     const core = server.core;
 
@@ -575,12 +575,12 @@ function listenOnPort(host: string, port: number): Promise<Server> {
   return new Promise((resolve, reject) => {
     const server = createServer();
     server.once('error', reject);
-    server.listen({ host, port }, () => resolve(server));
+    server.listen({ host, port }, () =>{  resolve(server); });
   });
 }
 
 function closeNetServer(server: Server): Promise<void> {
-  return new Promise((resolve) => server.close(() => resolve()));
+  return new Promise((resolve) => server.close(() =>{  resolve(); }));
 }
 
 async function allocateAdjacentFreePair(

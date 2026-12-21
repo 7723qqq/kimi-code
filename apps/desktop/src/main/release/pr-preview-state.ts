@@ -256,7 +256,9 @@ function directoryBytesSync(dirPath: string): number {
       } else if (entry.isFile()) {
         total += statSync(full).size;
       }
-    } catch {}
+    } catch (error) {
+      console.warn('[pr-preview] failed to stat cached entry', full, error);
+    }
   }
   return total;
 }
@@ -276,7 +278,9 @@ export function inspectCachedBundlesSync(userDataDir: string): Array<{ sha: stri
         mtimeMs: stat.mtimeMs,
         bytes: directoryBytesSync(full),
       });
-    } catch {}
+    } catch (error) {
+      console.warn('[pr-preview] failed to inspect cached bundle', full, error);
+    }
   }
   return list.toSorted((a, b) => b.mtimeMs - a.mtimeMs);
 }
@@ -290,7 +294,9 @@ export function pruneCachedBundlesSync(
   if (existsSync(stagingRoot)) {
     try {
       rmSync(stagingRoot, { recursive: true, force: true });
-    } catch {}
+    } catch (error) {
+      console.warn('[pr-preview] failed to clean staging directory', stagingRoot, error);
+    }
   }
 
   const bundles = inspectCachedBundlesSync(userDataDir);
@@ -312,7 +318,9 @@ export function pruneCachedBundlesSync(
       rmSync(bundle.path, { recursive: true, force: true });
       removedCount += 1;
       freedBytes += bundle.bytes;
-    } catch {}
+    } catch (error) {
+      console.warn('[pr-preview] failed to prune cached bundle', bundle.path, error);
+    }
   }
   return { removedCount, freedBytes };
 }

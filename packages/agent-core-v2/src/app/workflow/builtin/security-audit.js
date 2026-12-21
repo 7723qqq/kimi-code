@@ -7,11 +7,9 @@ export const meta = {
   phases: ['Identify', 'Inspect', 'Analyze', 'Report'],
 };
 
-// ── Tunables ──────────────────────────────────────────────────────
 const MAX_FILES = 20;
 const MAX_LINES = 250;
 
-// ── Structured output shapes ──────────────────────────────────────
 const INVENTORY_SHAPE = {
   type: 'object',
   properties: {
@@ -106,7 +104,6 @@ const REMEDIATION_SHAPE = {
   ],
 };
 
-// ── Main ──────────────────────────────────────────────────────────
 const input =
   typeof args === 'string'
     ? {

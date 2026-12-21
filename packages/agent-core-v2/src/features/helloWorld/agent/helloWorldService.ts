@@ -40,11 +40,14 @@ interface EvidenceRule {
 }
 
 const SPECS_REQUIREMENTS_PATH = /(^|\/)specs\/[^/]+\/requirements\.md$/;
-const SPECS_PLAN_PATH = /(^|\/)specs\/[^/]+\/(design|tasks)\.md$/;
+const SPECS_DESIGN_PATH = /(^|\/)specs\/[^/]+\/design\.md$/;
+const SPECS_TASKS_PATH = /(^|\/)specs\/[^/]+\/tasks\.md$/;
 const SPECS_TREE = /(^|\/)specs\//;
+const PLAN_FILES_PATH = /(^|\/)\.kimi-code\/plans\//;
 const DOCS_PATH = /(^|\/)docs\/|(^|\/)README[^/]*$/;
 const CHANGESET_PATH = /(^|\/)\.changeset\/[^/]+\.md$/;
-const CHECK_COMMAND = /\bbun\b.*\b(?:test|lint|typecheck|check:)/;
+const CHECK_COMMAND =
+  /(?:^|[;&|]\s*|\b&&\s*)bun\s+(?:--cwd\s+\S+\s+)?(?:run\s+)?(?:test|lint|typecheck|check:)/;
 
 const EVIDENCE_RULES: readonly EvidenceRule[] = [
   {
@@ -54,10 +57,16 @@ const EVIDENCE_RULES: readonly EvidenceRule[] = [
     items: ['requirements-approved'],
   },
   {
-    match: (signal) => signal.kind === 'write' && SPECS_PLAN_PATH.test(signal.value),
+    match: (signal) => signal.kind === 'write' && SPECS_DESIGN_PATH.test(signal.value),
+    from: ['design'],
+    to: 'design',
+    items: ['design-written'],
+  },
+  {
+    match: (signal) => signal.kind === 'write' && SPECS_TASKS_PATH.test(signal.value),
     from: ['design'],
     to: 'implement',
-    items: ['design-written', 'tasks-complete'],
+    items: ['tasks-complete'],
   },
   {
     match: (signal) => signal.kind === 'write' && isCodeWritePath(signal.value),
@@ -254,6 +263,7 @@ function normalizePath(path: string): string {
 function isCodeWritePath(path: string): boolean {
   return (
     SPECS_TREE.test(path) === false &&
+    PLAN_FILES_PATH.test(path) === false &&
     DOCS_PATH.test(path) === false &&
     CHANGESET_PATH.test(path) === false
   );

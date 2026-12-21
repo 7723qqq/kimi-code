@@ -151,7 +151,7 @@ const GITHUB_RATE_NOTICE = '(GitHub rate limit remaining:';
 function stripGitHubRateNotice(output: string): string {
   const lines = output.split('\n');
   while (lines.length > 0) {
-    const last = lines[lines.length - 1] ?? '';
+    const last = lines.at(-1) ?? '';
     if (last.trim().length === 0 || last.startsWith(GITHUB_RATE_NOTICE)) {
       lines.pop();
       continue;

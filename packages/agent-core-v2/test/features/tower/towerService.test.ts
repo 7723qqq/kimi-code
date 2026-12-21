@@ -229,7 +229,7 @@ describe('AgentTowerService', () => {
     ix.stub(ISessionManager, {
       get: (id: string) => {
         const stub = liveSessions.get(id);
-        if (stub === undefined) return undefined;
+        if (stub === undefined) return;
         return {
           accessor: {
             get: (token: unknown) => {
@@ -262,7 +262,7 @@ describe('AgentTowerService', () => {
                   },
                 };
               }
-              return undefined;
+              return;
             },
           },
         };
@@ -302,7 +302,7 @@ describe('AgentTowerService', () => {
     registerTestEventDispatcher(ix);
     ix.set(IAgentTowerService, new SyncDescriptor(AgentTowerService));
   });
-  afterEach(() => disposables.dispose());
+  afterEach(() =>{  disposables.dispose(); });
 
   async function fire(
     ctx: ResolvedToolExecutionHookContext,
@@ -828,8 +828,8 @@ describe('AgentTowerService', () => {
         .mockImplementation(function (this: TowerStore, agentId, status, reason, sessionId) {
           const pending = originalMarkDied.call(this, agentId, status, reason, sessionId);
           deathSettled = pending.then(
-            () => undefined,
-            () => undefined,
+            () => {},
+            () => {},
           );
           return pending;
         });
@@ -846,7 +846,7 @@ describe('AgentTowerService', () => {
           }),
         );
 
-        await waitForAssertion(() => expect(markSpy).toHaveBeenCalledTimes(1));
+        await waitForAssertion(() =>{  expect(markSpy).toHaveBeenCalledTimes(1); });
         expect(markSpy).toHaveBeenCalledWith('agent-stranger', 'failed', undefined, 'session-main');
         await deathSettled;
         const state = await store.load();
@@ -1773,7 +1773,7 @@ describe('AgentTowerService', () => {
         const tower = ix.get(IAgentTowerService);
         const entered = tower.enter();
 
-        await waitForAssertion(() => expect(ownerExit).toHaveBeenCalled());
+        await waitForAssertion(() =>{  expect(ownerExit).toHaveBeenCalled(); });
         await new Promise((resolve) => setTimeout(resolve, 20));
         expect(adoptSpy).not.toHaveBeenCalled();
 
@@ -1959,15 +1959,15 @@ describe('AgentTowerService', () => {
         .mockImplementation(function (this: TowerStore, sessionId) {
           const pending = originalRelease.call(this, sessionId);
           releaseSettled = pending.then(
-            () => undefined,
-            () => undefined,
+            () => {},
+            () => {},
           );
           return pending;
         });
       try {
         await tower.exit();
 
-        await waitForAssertion(() => expect(releaseSpy).toHaveBeenCalledWith('session-fork'));
+        await waitForAssertion(() =>{  expect(releaseSpy).toHaveBeenCalledWith('session-fork'); });
         await releaseSettled;
         expect(tower.isActive).toBe(false);
         expect((await store.load()).sessionId).toBe('session-third');
@@ -2327,8 +2327,8 @@ describe('AgentTowerService', () => {
         .mockImplementation(function (this: TowerStore, sessionId) {
           const pending = originalRelease.call(this, sessionId);
           releaseSettled = pending.then(
-            () => undefined,
-            () => undefined,
+            () => {},
+            () => {},
           );
           return pending;
         });
@@ -2342,7 +2342,7 @@ describe('AgentTowerService', () => {
 
         expect(restored.isActive).toBe(false);
         expect(events).toContainEqual({ type: 'agent.status.updated', towerMode: false });
-        await waitForAssertion(() => expect(releaseSpy).toHaveBeenCalledWith('session-fork'));
+        await waitForAssertion(() =>{  expect(releaseSpy).toHaveBeenCalledWith('session-fork'); });
         await releaseSettled;
         expect((await new TowerStore(repo).load()).sessionId).toBe('session-original');
       } finally {
@@ -2395,7 +2395,7 @@ describe('AgentTowerService', () => {
       );
       ix2.stub(ILogService, stubLog());
       ix2.stub(ISessionManager, {
-        get: () => undefined,
+        get: () => {},
       } as unknown as ISessionManager);
       ix2.stub(ISessionContext, {
         cwd: repo,
@@ -2485,7 +2485,7 @@ describe('AgentTowerService', () => {
       );
       ix2.stub(ILogService, stubLog());
       ix2.stub(ISessionManager, {
-        get: () => undefined,
+        get: () => {},
       } as unknown as ISessionManager);
       ix2.stub(ISessionContext, {
         cwd: repo,
@@ -3016,7 +3016,7 @@ describe('AgentTowerService', () => {
         }),
         bus,
         { handlers: () => [] } as unknown as IAgentToolExecutorService,
-        { handleOf: () => undefined } as unknown as IAgentLifecycleService,
+        { handleOf: () => {} } as unknown as IAgentLifecycleService,
       );
       const result = await executeTool(tool, {
         turnId: 0,
@@ -3169,7 +3169,7 @@ describe('AgentTowerService', () => {
         }),
         bus,
         { handlers: () => [] } as unknown as IAgentToolExecutorService,
-        { handleOf: () => undefined } as unknown as IAgentLifecycleService,
+        { handleOf: () => {} } as unknown as IAgentLifecycleService,
       );
 
       const result = await executeTool(tool, {
@@ -3206,7 +3206,7 @@ describe('AgentTowerService', () => {
         }),
         bus,
         { handlers: () => [] } as unknown as IAgentToolExecutorService,
-        { handleOf: () => undefined } as unknown as IAgentLifecycleService,
+        { handleOf: () => {} } as unknown as IAgentLifecycleService,
       );
       const publish = jest.spyOn(bus, 'publish').mockImplementationOnce(() => {
         throw new Error('forced publish failure');
@@ -3389,7 +3389,7 @@ describe('AgentTowerService', () => {
           spawnedAt: new Date().toISOString(),
         });
         ix.stub(ISessionContext, { cwd: repo, sessionId: 'session-main' } as unknown as ISessionContext);
-        ix.stub(IAgentLifecycleService, { handleOf: () => undefined } as unknown as IAgentLifecycleService);
+        ix.stub(IAgentLifecycleService, { handleOf: () => {} } as unknown as IAgentLifecycleService);
         const tower = ix.get(IAgentTowerService);
         await tower.enter();
 
@@ -3441,7 +3441,7 @@ describe('AgentTowerService', () => {
           spawnedAt: new Date().toISOString(),
         });
         ix.stub(ISessionContext, { cwd: repo, sessionId: 'session-main' } as unknown as ISessionContext);
-        ix.stub(IAgentLifecycleService, { handleOf: () => undefined } as unknown as IAgentLifecycleService);
+        ix.stub(IAgentLifecycleService, { handleOf: () => {} } as unknown as IAgentLifecycleService);
         const tower = ix.get(IAgentTowerService);
         await tower.enter();
 
@@ -3505,7 +3505,7 @@ describe('AgentTowerService', () => {
           spawnedAt: new Date().toISOString(),
         });
         ix.stub(ISessionContext, { cwd: repo, sessionId: 'session-main' } as unknown as ISessionContext);
-        ix.stub(IAgentLifecycleService, { handleOf: () => undefined } as unknown as IAgentLifecycleService);
+        ix.stub(IAgentLifecycleService, { handleOf: () => {} } as unknown as IAgentLifecycleService);
         const tower = ix.get(IAgentTowerService);
         await tower.enter();
         await store.send('w1', { to: 'tower', subject: 'persisted unread review', body: 'clean' });
@@ -3615,7 +3615,7 @@ describe('AgentTowerService', () => {
         ix.stub(IAgentLifecycleService, {
           handleOf: (agentId: string) => {
             const record = childLoops.get(agentId);
-            if (record === undefined) return undefined;
+            if (record === undefined) return;
             return {
               accessor: {
                 get: (token: unknown) =>
@@ -3764,7 +3764,7 @@ describe('AgentTowerService', () => {
               info: deathTask('w-stopped', 'killed', userCancellationReason().message),
             }),
           );
-          await waitForAssertion(() => expect(recorded).toContain('agent-w-stopped'));
+          await waitForAssertion(() =>{  expect(recorded).toContain('agent-w-stopped'); });
           await settleWake();
           expect(drainWakeMessages()).toHaveLength(0);
 
@@ -3841,7 +3841,7 @@ describe('AgentTowerService', () => {
         await store.markAgentDied('agent-w-user', 'killed', userCancellationReason().message, 'session-main');
         await store.markAgentDied('agent-r-dead', 'failed', 'provider blew up', 'session-main');
 
-        ix.stub(IAgentLifecycleService, { handleOf: () => undefined } as unknown as IAgentLifecycleService);
+        ix.stub(IAgentLifecycleService, { handleOf: () => {} } as unknown as IAgentLifecycleService);
         ix.stub(ISessionContext, { cwd: repo, sessionId: 'session-main' } as unknown as ISessionContext);
         const tower = ix.get(IAgentTowerService);
         await tower.enter();

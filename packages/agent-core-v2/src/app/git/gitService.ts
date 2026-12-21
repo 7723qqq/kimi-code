@@ -302,7 +302,7 @@ export class GitService implements IGitService {
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         const timeout = new Promise<'timeout'>((resolve) => {
-          timer = setTimeout(() => resolve('timeout'), options.timeoutMs ?? GIT_SPAWN_TIMEOUT_MS);
+          timer = setTimeout(() =>{  resolve('timeout'); }, options.timeoutMs ?? GIT_SPAWN_TIMEOUT_MS);
           timer.unref?.();
         });
         const result = await Promise.race([

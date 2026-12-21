@@ -1567,7 +1567,7 @@ describe('GrepTool', () => {
 
     const output = toolContentString(result);
     expect(output).toMatch(
-      /Results truncated to 2 lines \(total: \d+ of a partial result set\)\. Use offset=2 to see more\./,
+      /Results truncated to 2 lines \(total: \d+ of a partial result set\)\. Narrow path, glob, or pattern instead of paging with offset\./,
     );
     expect(output).toContain('the result set is incomplete');
   });

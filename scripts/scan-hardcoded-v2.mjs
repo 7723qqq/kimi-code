@@ -168,18 +168,66 @@ async function extractLocaleValues(modInfo) {
 
 // ── Scanner ────────────────────────────────────────────────────────────────
 
+function stripComments(source) {
+  let out = '';
+  let quote = null;
+  let i = 0;
+  while (i < source.length) {
+    const ch = source[i];
+    const next = source[i + 1];
+    if (quote !== null) {
+      out += ch;
+      if (ch === '\\') {
+        out += next ?? '';
+        i += 2;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      i += 1;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      quote = ch;
+      out += ch;
+      i += 1;
+      continue;
+    }
+    if (ch === '/' && next === '/') {
+      while (i < source.length && source[i] !== '\n') {
+        out += ' ';
+        i += 1;
+      }
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      out += '  ';
+      i += 2;
+      while (i < source.length && !(source[i] === '*' && source[i + 1] === '/')) {
+        out += source[i] === '\n' ? '\n' : ' ';
+        i += 1;
+      }
+      if (i < source.length) {
+        out += '  ';
+        i += 2;
+      }
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
 function scanFile(filePath, content, moduleInfo, valueToKeys, valueRegexes) {
   const findings = [];
   const lines = content.split('\n');
+  const codeLines = stripComments(content).split('\n');
   const relPath = relative(ROOT, filePath).replaceAll('\\', '/');
 
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
+    const line = codeLines[i] ?? '';
     const lineNum = i + 1;
     const trimmed = line.trim();
-
-    // Skip comments
-    if (/^\s*(\/\/|\*|<!--)/.test(line)) continue;
 
     // ── Detection 1: Locale value appears hardcoded (not in t() call) ──
     // Only applies to files that already use t() — files without t() imports

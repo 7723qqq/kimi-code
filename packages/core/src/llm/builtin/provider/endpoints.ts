@@ -1,5 +1,5 @@
-import type { LlmEndpointDeclaration } from '#/llm/endpoint';
-import { KIMI_DEFAULT_BASE_URL } from '#/llm/builtin/provider/kimi/protocol';
+import type { LlmEndpointDeclaration } from '@moonshot-ai/core/llm/endpoint';
+import { KIMI_DEFAULT_BASE_URL } from '@moonshot-ai/core/llm/builtin/provider/kimi/protocol';
 
 export const openAIEndpoint: LlmEndpointDeclaration = {
   apiKeyEnv: 'OPENAI_API_KEY',

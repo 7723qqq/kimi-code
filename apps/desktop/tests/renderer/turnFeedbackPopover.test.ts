@@ -33,6 +33,7 @@ let app: App | undefined;
 let container: HTMLDivElement;
 
 beforeEach(() => {
+  localStorage.clear();
   vi.stubGlobal('ResizeObserver', NoopResizeObserver);
   vi.stubGlobal('matchMedia', vi.fn(() => ({
     matches: false,
@@ -62,6 +63,7 @@ function createFeedbackStub(overrides: Partial<Record<string, unknown>> = {}) {
     closePopover: vi.fn(),
     consumePopoverClose: vi.fn<() => { reason: 'unmounted' }>(() => ({ reason: 'unmounted' as const })),
     hostKind: vi.fn<() => 'local'>(() => 'local' as const),
+    savedContact: vi.fn(() => ''),
     peekForm: vi.fn(() => undefined),
     prefetchForm: vi.fn(),
     loadForm: vi.fn(async () => multiRowForm),

@@ -24,7 +24,7 @@ const SKILL_CATALOG_BUDGET_CAP_TOKENS = 5_000;
 const SKILL_USAGE_HALF_LIFE_MS = 30 * 24 * 60 * 60 * 1000;
 const NEW_SKILL_PROTECTION_MS = 7 * 24 * 60 * 60 * 1000;
 const SKILL_NAME_ONLY_NOTICE =
-  'Some skill descriptions were omitted to stay within the context budget; invoke by name or read the skill file when needed.';
+  'Some skill descriptions were omitted to save context; invoke by name or read the skill file when needed.';
 
 export function resolveSkillCatalogBudgetTokens(
   contextWindowTokens: number | undefined,
@@ -374,7 +374,7 @@ function formatFullSkill(skill: SkillDefinition): readonly string[] {
   return [`- ${skill.name}`, `  - Path: ${skill.path}`, `  - Description: ${skill.description}`];
 }
 
-function formatModelSkill(skill: SkillDefinition): readonly string[] {
+export function formatModelSkill(skill: SkillDefinition): readonly string[] {
   const lines = [`- ${skill.name}: ${truncate(skill.description, LISTING_DESC_MAX)}`];
   if (typeof skill.metadata.whenToUse === 'string' && skill.metadata.whenToUse.length > 0) {
     lines.push(`  When to use: ${skill.metadata.whenToUse}`);

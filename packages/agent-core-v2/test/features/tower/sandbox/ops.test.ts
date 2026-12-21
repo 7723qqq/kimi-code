@@ -166,7 +166,7 @@ beforeEach(async () => {
         withBranchLease: <T>(_branch: string, execute: () => Promise<T>) => execute(),
         autoWakeState: () => ({ consecutive: 0, limit: 8, paused: false }),
         noteProgress: () => {},
-      });
+      } as unknown as IAgentTowerService);
       reg.defineInstance(ISessionManager, {
         get: (id: string) => (liveSessionIds.includes(id) ? {} : undefined),
       } as unknown as ISessionManager);
@@ -183,7 +183,7 @@ beforeEach(async () => {
       reg.definePartialInstance(IAgentLifecycleService, {
         handleOf: ((agentId: string) => {
           const loop = agentLoops.get(agentId);
-          if (loop === undefined) return undefined;
+          if (loop === undefined) return;
           return {
             accessor: {
               get: (token: unknown) =>
@@ -299,7 +299,7 @@ describe('TowerInitOp', () => {
     expect(result.isError).toBe(true);
     expect(result.output).toBe(TOWER_MODE_USER_ENABLED_ONLY);
     expect(towerActive).toBe(false);
-    expect((await stat(join(repo, '.tower')).catch(() => undefined))).toBeUndefined();
+    expect((await stat(join(repo, '.tower')).catch(() => {}))).toBeUndefined();
   });
 
   it('creates .tower when tower mode is active', async () => {
@@ -2681,6 +2681,6 @@ describe('tool registration', () => {
       expect(result.output).toBe('Tower orchestration tools are only supported by the main agent.');
     }
     expect(towerActive).toBe(false);
-    expect((await stat(join(repo, '.tower')).catch(() => undefined))).toBeUndefined();
+    expect((await stat(join(repo, '.tower')).catch(() => {}))).toBeUndefined();
   });
 });

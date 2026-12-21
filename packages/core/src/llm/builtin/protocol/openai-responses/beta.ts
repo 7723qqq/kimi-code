@@ -1,10 +1,10 @@
 import type OpenAI from 'openai';
 
-import type { LlmRecovery } from '#/llm/policy/recovery';
-import { headersToRecord } from '#/llm/protocol/kit/http';
-import type { ProtocolReply } from '#/llm/protocol/protocol';
-import type { LlmRequest } from '#/llm/request';
-import type { LlmErrorMessage } from '#/llm/response';
+import type { LlmRecovery } from '@moonshot-ai/core/llm/policy/recovery';
+import { headersToRecord } from '@moonshot-ai/core/llm/protocol/kit/http';
+import type { ProtocolReply } from '@moonshot-ai/core/llm/protocol/protocol';
+import type { LlmRequest } from '@moonshot-ai/core/llm/request';
+import type { LlmErrorMessage } from '@moonshot-ai/core/llm/response';
 
 import { asRawObject, replay, type RawChunk, type RawResponse } from './decode';
 
@@ -210,7 +210,7 @@ export async function pollOpenAIResponsesBackground(
   while (true) {
     const status = current['status'];
     if (typeof status !== 'string') {
-      throw new Error('OpenAI Responses background response is missing its status.');
+      throw new TypeError('OpenAI Responses background response is missing its status.');
     }
     if (!isPendingResponsesStatus(status)) {
       if (!TERMINAL_RESPONSES_STATUSES.has(status)) {

@@ -62,7 +62,7 @@ describe('Agent loop — event sequences', () => {
     const order: string[] = [];
     for (const [index, entry] of ctx.allEvents.entries()) {
       if (entry.type === '[rpc]' && entry.event === 'core.loop.event') {
-        const inner = (entry.args as unknown as CoreLoopEvent).event;
+        const inner = (entry.args as CoreLoopEvent).event;
         if (inner.type === 'step.started') order.push(`step.started:${String(index)}`);
         if (inner.type === 'turn.ended') order.push(`turn.ended:${String(index)}`);
         continue;

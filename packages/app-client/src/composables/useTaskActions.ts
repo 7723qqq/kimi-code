@@ -21,8 +21,8 @@ async function runTaskCommand(
     pushOperationFailure(operation, new Error(result.msg ?? `code ${result.code}`), {
       sessionId,
     });
-  } catch (err) {
-    pushOperationFailure(operation, err, { sessionId });
+  } catch (error) {
+    pushOperationFailure(operation, error, { sessionId });
   }
 }
 

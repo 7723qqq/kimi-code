@@ -1,4 +1,4 @@
-import type { WaitOpts } from '#/utils/wait';
+import type { WaitOpts } from '@moonshot-ai/core/utils/wait';
 
 export interface ActorEvent {
   readonly type: string;

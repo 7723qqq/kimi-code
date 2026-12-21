@@ -9,13 +9,69 @@ export const TodoListDisplayItemSchema = z.object({
   progress: z.number().optional(),
 });
 
+export const CommandIntentActionSchema = z.enum([
+  'fork_bomb',
+  'disk_write',
+  'system_power',
+  'download_and_execute',
+  'delete_recursive',
+  'git_destructive',
+  'git_push_force',
+  'privilege_escalate',
+  'dynamic',
+  'unanalyzable',
+  'change_permissions',
+  'change_owner',
+  'write_file',
+  'delete',
+  'move',
+  'git_push',
+  'git_commit',
+  'install_packages',
+  'download',
+  'run_script',
+  'copy',
+  'build',
+  'run_tests',
+  'run_command',
+]);
+
+export const CommandRiskLevelSchema = z.enum(['high', 'medium', 'low']);
+
+export const CommandApprovalSummarySchema = z.object({
+  action: CommandIntentActionSchema,
+  target: z.string().optional(),
+  commandCount: z.number().int().nonnegative(),
+  risk: CommandRiskLevelSchema,
+  commandName: z.string().optional(),
+  privileged: z.boolean().optional(),
+});
+
+export const ApprovalPolicyReasonKindSchema = z.enum([
+  'dangerous_command',
+  'unanalyzable_command',
+  'read_only_rejected',
+  'sensitive_file',
+  'git_control_path',
+  'guardian',
+  'user_rule',
+  'fallback',
+]);
+
+export const ApprovalPolicyReasonSchema = z.object({
+  kind: ApprovalPolicyReasonKindSchema,
+  detail: z.string().optional(),
+});
+
 export const ToolInputDisplaySchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('command'),
     command: z.string(),
     cwd: z.string().optional(),
     description: z.string().optional(),
-    language: z.literal('bash').optional(),
+    language: z.enum(['bash', 'powershell']).optional(),
+    summary: CommandApprovalSummarySchema.optional(),
+    approvalReason: ApprovalPolicyReasonSchema.optional(),
   }),
   z.object({
     kind: z.literal('file_io'),

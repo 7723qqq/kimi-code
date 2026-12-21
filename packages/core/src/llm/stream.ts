@@ -1,7 +1,7 @@
-import { runLlmRequest, type LlmRunControl } from '#/llm/policy/policy';
+import { runLlmRequest, type LlmRunControl } from '@moonshot-ai/core/llm/policy/policy';
 import type { LlmRequest } from '@moonshot-ai/core/llm/request';
 import type { LlmRunEvent } from '@moonshot-ai/core/llm/response';
-import { AsyncEventQueue } from '#/utils/async-event-queue';
+import { AsyncEventQueue } from '@moonshot-ai/core/utils/async-event-queue';
 
 export function streamLlmRequest(
   request: LlmRequest,

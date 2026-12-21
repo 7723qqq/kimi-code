@@ -157,7 +157,7 @@ setKimiClientDeps({ api: () => api as never, t: (key) => key });
     skillsBySession: ref({}),
     loadSkillsForSession: vi.fn(),
     draftModel: ref<string | null>('kimi-k3'),
-    resolveThinkingForPrompt: vi.fn(() => undefined),
+    resolveThinkingForPrompt: vi.fn(() => {}),
     activateSkill: vi.fn(async () => true),
     setSessionModel: vi.fn(async () => true),
   };
@@ -167,10 +167,10 @@ setKimiClientDeps({ api: () => api as never, t: (key) => key });
     modelProvider,
     activity: computed(() => 'idle' as const),
     updateSession: vi.fn(),
-    upsertSessionSorted: (next: AppSession) => sessionsStore().upsertSessionSorted(next),
-    appendSession: (next: AppSession) => sessionsStore().appendSession(next),
+    upsertSessionSorted: (next: AppSession) =>{  sessionsStore().upsertSessionSorted(next); },
+    appendSession: (next: AppSession) =>{  sessionsStore().appendSession(next); },
     unpinSessions: vi.fn(),
-    setActiveSessionId: (id: string | undefined) => sessionsStore().setActiveSessionId(id),
+    setActiveSessionId: (id: string | undefined) =>{  sessionsStore().setActiveSessionId(id); },
     nextOptimisticMsgId: () => `optimistic-${(optimisticSeq += 1)}`,
     mainUndoTarget: vi.fn(() => null),
     hasLoadedMessages: vi.fn(() => false),
@@ -318,7 +318,7 @@ describe('worktree first-prompt hold', () => {
 
     ws.syncWorktreeHold(SID);
 
-    const restored = promptStore().queuedBySession[SID]![0]!;
+    const restored = promptStore().queuedBySession[SID][0];
     expect(JSON.parse(JSON.stringify(restored.attachments)) as unknown).toMatchObject([{ clientId: 'shot', fileId: 'f-shot' }]);
     expect(buildPromptContent(restored)).toEqual(content);
   });
@@ -505,7 +505,7 @@ describe('worktree first-prompt hold', () => {
     expect(sentTexts(api.submitPrompt)).toEqual(['hello']);
 
     expect(await ws.abortCurrentPrompt()).toBe(true);
-    expect(api.sessionWorktreeAction).toHaveBeenCalledExactlyOnceWith(SID, 'cancel', undefined);
+    expect(api.sessionWorktreeAction).toHaveBeenCalledExactlyOnceWith(SID, 'cancel');
 
     await becomeReady(ws);
     expect(sentTexts(api.submitPrompt)).toEqual(['hello', 'second']);
@@ -607,7 +607,7 @@ describe('worktree first-prompt hold', () => {
 
     await becomeReady(ws);
     expect(await activation).toBe(true);
-    expect(modelProvider.activateSkill).toHaveBeenCalledExactlyOnceWith('review', undefined, undefined, SID, undefined);
+    expect(modelProvider.activateSkill).toHaveBeenCalledExactlyOnceWith('review', undefined, undefined, SID);
   });
 
   it('activates a held skill in its own session after the user switched to another one', async () => {
@@ -621,7 +621,7 @@ describe('worktree first-prompt hold', () => {
     await becomeReady(ws);
 
     expect(await activation).toBe(true);
-    expect(modelProvider.activateSkill).toHaveBeenCalledExactlyOnceWith('review', undefined, undefined, SID, undefined);
+    expect(modelProvider.activateSkill).toHaveBeenCalledExactlyOnceWith('review', undefined, undefined, SID);
   });
 
   it('refuses a skill activation while the worktree is missing', async () => {

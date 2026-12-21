@@ -1,13 +1,13 @@
 import { annotateBundledSkillParts, type UserPromptOrigin } from '@moonshot-ai/core/llm/origin';
 import type { AssistantMessage, ContentPart, Message, ToolCall, ToolMessage, UserMessage } from '@moonshot-ai/core/llm/message';
 import type { LlmOutcome } from '@moonshot-ai/core/llm/response';
-import type { ToolExecutionHandler, ToolResult } from '#/tool/types';
-import { withAbort, type AbortScope } from '#/utils/abort';
+import type { ToolExecutionHandler, ToolResult } from '@moonshot-ai/core/tool/types';
+import { withAbort, type AbortScope } from '@moonshot-ai/core/utils/abort';
 import type { LoopHoldKind } from './contract/hold';
 import type { Inbox, MessageSource, QueuedItem, TurnTrigger } from './contract/inbox';
 import type { AsyncToolOutcome, Cause, StepOutcome, TerminalTurnOutcome, ToolCallOutcome, TurnOutcome } from './contract/outcome';
 import type { LoopProfile } from './contract/profile';
-import type { HookFailure } from '#/hook/loop/failure';
+import type { HookFailure } from '@moonshot-ai/core/hook/loop/failure';
 import type { LoopRecordState } from './record';
 import type { ToolCompletionFactory } from './tool/outcome';
 

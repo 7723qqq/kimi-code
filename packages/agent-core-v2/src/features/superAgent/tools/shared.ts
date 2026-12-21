@@ -11,7 +11,7 @@ import {
 } from '../execution/sessionHost';
 
 export const SUPERAGENT_NO_TICKET_BINDING =
-  'This session is not bound to a superagent ticket, so the call was ignored. Report the situation to the person through the question channel of SuperAgentReport if work cannot continue.';
+  'This session is not bound to a superagent ticket, so the call was ignored. Do not retry SuperAgentReport, SuperAgentHandback, or SuperAgentReply in this session; explain the situation directly in your response instead.';
 
 export function profileNameOf(accessor: ServicesAccessor): string | undefined {
   return accessor.get(IAgentLoopService).data().profileName;

@@ -18,4 +18,16 @@ describe('parseFrontmatter', () => {
   it('throws when the closing fence is missing', () => {
     expect(() => parseFrontmatter('---\nname: foo')).toThrow(FrontmatterError);
   });
+
+  it('parses frontmatter without Bun.YAML', () => {
+    const original = Bun.YAML;
+    Reflect.set(Bun, 'YAML', undefined);
+    try {
+      const { data, body } = parseFrontmatter('---\nname: foo\n---\nbody text');
+      expect(data).toEqual({ name: 'foo' });
+      expect(body).toBe('body text');
+    } finally {
+      Reflect.set(Bun, 'YAML', original);
+    }
+  });
 });

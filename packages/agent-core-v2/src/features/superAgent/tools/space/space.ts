@@ -16,7 +16,7 @@ export const SUPERAGENT_SPACE_ACTIONS = [
 export const SuperAgentSpaceInputSchema = z.object({
   action: z
     .enum(SUPERAGENT_SPACE_ACTIONS)
-    .describe('list, get, context and context-write read spaces; create and update write them.'),
+    .describe('list, get, and context read spaces; create, update, and context-write write them.'),
   space: z
     .string()
     .min(1)

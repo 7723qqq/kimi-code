@@ -6,6 +6,7 @@ import { ScopeActivation, registerScopedService, type ISessionScopeHandle } from
 import { Emitter, type Event, type IWaitUntil } from '#/_base/event';
 import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import { EnvironmentSetBinding } from '#/agent/environmentBinding/environmentBindingOps';
+import { resetRendered } from '#/agent/injection/renderedLines';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IEnvironmentService } from '#/app/environment/environment';
@@ -213,7 +214,7 @@ export class SessionManager implements ISessionManager {
   private async isCheckoutOf(root: string, workDir: string): Promise<boolean> {
     const dir = toAbsoluteDir(workDir);
     if (dir === undefined) return false;
-    const location = await locateCheckout(this.hostFs, dir).catch(() => undefined);
+    const location = await locateCheckout(this.hostFs, dir).catch(() => {});
     if (location?.kind !== 'grouped') return false;
     return [location.mainDir, location.canonicalMainDir].some((mainDir) => sameDir(mainDir, root));
   }
@@ -312,7 +313,7 @@ export class SessionManager implements ISessionManager {
     this.resumeFailures.delete(sessionId);
     const promise = this.serializeLifecycle(sessionId, async () => {
       const entry = await this.controllerForSession(sessionId);
-      if (entry === undefined) return undefined;
+      if (entry === undefined) return;
       return this.runControllerOperation(entry, (controller) =>
         controller.resume(
           sessionId,
@@ -357,8 +358,8 @@ export class SessionManager implements ISessionManager {
     const prev = this.lifecycleChains.get(sessionId) ?? Promise.resolve();
     const run = prev.then(work, work);
     const next = run.then(
-      () => undefined,
-      () => undefined,
+      () => {},
+      () => {},
     );
     this.lifecycleChains.set(sessionId, next);
     void next.finally(() => {
@@ -398,11 +399,15 @@ export class SessionManager implements ISessionManager {
 
   async close(sessionId: string): Promise<void> {
     await this.serializeLifecycle(sessionId, async () => {
-      const entry = this.owners.get(sessionId);
-      if (entry === undefined) return;
-      await this.runControllerOperation(this.retainController(entry), (controller) =>
-        controller.close(sessionId),
-      );
+      try {
+        const entry = this.owners.get(sessionId);
+        if (entry === undefined) return;
+        await this.runControllerOperation(this.retainController(entry), (controller) =>
+          controller.close(sessionId),
+        );
+      } finally {
+        resetRendered(sessionId);
+      }
     });
   }
 
@@ -736,7 +741,7 @@ export class SessionManager implements ISessionManager {
         operationCount: 1,
       };
       subscriptions.add(
-        controller.onWillCreateSession((event) => this.willCreateEmitter.fire(event)),
+        controller.onWillCreateSession((event) =>{  this.willCreateEmitter.fire(event); }),
       );
       subscriptions.add(
         controller.onDidCreateSession((event) => {
@@ -748,7 +753,7 @@ export class SessionManager implements ISessionManager {
         }),
       );
       subscriptions.add(
-        controller.onWillCloseSession((event) => this.willCloseEmitter.fire(event)),
+        controller.onWillCloseSession((event) =>{  this.willCloseEmitter.fire(event); }),
       );
       subscriptions.add(
         controller.onDidCloseSession((event) => {
@@ -768,7 +773,7 @@ export class SessionManager implements ISessionManager {
           this.retireEntryIfIdle(entry);
         }),
       );
-      subscriptions.add(controller.onDidForkSession((event) => this.didForkEmitter.fire(event)));
+      subscriptions.add(controller.onDidForkSession((event) =>{  this.didForkEmitter.fire(event); }));
       this.controllerEntries.add(entry);
       this.controllers.set(workspaceId, entry);
       if (existing !== undefined) this.retireEntryIfIdle(existing);

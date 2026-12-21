@@ -12,8 +12,8 @@ import type {
   LlmRecovery,
   LlmRecoveryEntry,
   LlmRequestRewrite,
-} from '#/llm/policy/recovery';
-import { sha256Hex } from '#/utils/hash';
+} from '@moonshot-ai/core/llm/policy/recovery';
+import { sha256Hex } from '@moonshot-ai/core/utils/hash';
 
 export const MEDIA_DEGRADE_KEEP_RECENT = 2;
 

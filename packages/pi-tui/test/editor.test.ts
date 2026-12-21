@@ -3601,6 +3601,94 @@ describe("Editor component", () => {
 
 			expect(submitted).toBe("help");
 		});
+
+		it("applies streaming autocomplete updates while keeping manual selection and dropping stale frames", async () => {
+			const editor = new Editor(createTestTUI(), defaultEditorTheme);
+			type Update = ((suggestions: { items: { value: string; label: string }[]; prefix: string } | null) => void) | undefined;
+			const updates: Update[] = [];
+			const resolvers: Array<(value: { items: { value: string; label: string }[]; prefix: string }) => void> = [];
+			editor.setAutocompleteProvider({
+				autocompleteDebounceMs: 0,
+				getSuggestions: (_lines, _cursorLine, _cursorCol, options) => {
+					updates.push(options.onUpdate);
+					return new Promise((resolve) => {
+						resolvers.push(resolve);
+					});
+				},
+				applyCompletion,
+			});
+
+			editor.handleInput("@");
+			await flushAutocomplete();
+			expect(updates.length).toBe(1);
+
+			updates[0]?.({ items: [{ value: "@a.ts", label: "a.ts" }, { value: "@ab.ts", label: "ab.ts" }], prefix: "@" });
+			expect(editor.capturesViewportInput).toBe(true);
+
+			updates[0]?.({ items: [], prefix: "@" });
+			expect(editor.capturesViewportInput).toBe(true);
+
+			editor.handleInput("\x1b[B");
+			updates[0]?.({
+				items: [
+					{ value: "@a.ts", label: "a.ts" },
+					{ value: "@aa.ts", label: "aa.ts" },
+					{ value: "@ab.ts", label: "ab.ts" },
+				],
+				prefix: "@",
+			});
+			resolvers[0]?.({
+				items: [
+					{ value: "@a.ts", label: "a.ts" },
+					{ value: "@aa.ts", label: "aa.ts" },
+					{ value: "@ab.ts", label: "ab.ts" },
+				],
+				prefix: "@",
+			});
+			await flushAutocomplete();
+			editor.handleInput("\t");
+			expect(editor.getText()).toBe("@ab.ts");
+
+			editor.setText("");
+			editor.handleInput("@");
+			await flushAutocomplete();
+			updates[1]?.({ items: [{ value: "@a.ts", label: "a.ts" }], prefix: "@" });
+			expect(editor.capturesViewportInput).toBe(true);
+			editor.handleInput("x");
+			updates[1]?.({ items: [{ value: "@stale.ts", label: "stale.ts" }], prefix: "@" });
+			resolvers[1]?.({ items: [{ value: "@stale.ts", label: "stale.ts" }], prefix: "@" });
+			await flushAutocomplete();
+			expect(updates.length).toBe(3);
+			updates[2]?.({ items: [{ value: "@xy.ts", label: "xy.ts" }], prefix: "@x" });
+			resolvers[2]?.({ items: [{ value: "@xy.ts", label: "xy.ts" }], prefix: "@x" });
+			await flushAutocomplete();
+			editor.handleInput("\t");
+			expect(editor.getText()).toBe("@xy.ts");
+		});
+
+		it("clears a streamed preview menu when Tab auto-applies a sole final result", async () => {
+			const editor = new Editor(createTestTUI(), defaultEditorTheme);
+			editor.setAutocompleteProvider({
+				autocompleteDebounceMs: 0,
+				getSuggestions: async (_lines, _cursorLine, _cursorCol, options) => {
+					options.onUpdate?.({
+						items: [{ value: "@ab.ts", label: "ab.ts" }, { value: "@abc.ts", label: "abc.ts" }],
+						prefix: "@",
+					});
+					return { items: [{ value: "@ab.ts", label: "ab.ts" }], prefix: "@" };
+				},
+				applyCompletion,
+			});
+
+			editor.setText("@");
+			expect(editor.isShowingAutocomplete()).toBe(false);
+			editor.handleInput("\t");
+			await flushAutocomplete();
+
+			expect(editor.getText()).toBe("@ab.ts");
+			expect(editor.isShowingAutocomplete()).toBe(false);
+			expect(editor.capturesViewportInput).toBe(false);
+		});
 	});
 
 	describe("Slash menu submissions", () => {

@@ -32,6 +32,8 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
       isStartingFirstPrompt: vue.ref(false),
       queued: vue.ref([]),
       searchFiles: async (query: string) => clientState.searchFiles?.(query) ?? [],
+      sessionMentionCandidates: vue.ref([]),
+      searchSessionMentions: vi.fn<() => unknown[]>(() => []),
       uploadImage: vi.fn(),
       status: vue.ref({}),
       thinking: vue.ref('high'),
@@ -389,9 +391,16 @@ describe('Composer mention menu while file results are pending', () => {
 
   it('keeps Enter from sending the unfinished token until results arrive', async () => {
     let resolveSearch!: (files: unknown[]) => void;
-    clientState.searchFiles = () => new Promise((resolve) => {
-      resolveSearch = resolve;
+    let notifyStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      notifyStarted = resolve;
     });
+    clientState.searchFiles = () => {
+      notifyStarted();
+      return new Promise((resolve) => {
+        resolveSearch = resolve;
+      });
+    };
     const { setDraft, steers } = await mountFreshComposer('en');
     clientState.activity!.value = 'running';
     clientState.working!.value = true;
@@ -404,6 +413,11 @@ describe('Composer mention menu while file results are pending', () => {
     expect(host.querySelector('.mention-searching')).not.toBeNull();
     expect(host.querySelectorAll('.mention-item')).toHaveLength(0);
 
+    pressKey(input, { key: 'Enter' });
+    await nextTick();
+    expect(steers).toHaveLength(0);
+
+    await started;
     pressKey(input, { key: 'Enter' });
     await nextTick();
     expect(steers).toHaveLength(0);

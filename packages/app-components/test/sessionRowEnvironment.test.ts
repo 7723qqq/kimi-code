@@ -77,7 +77,7 @@ describe('SessionRow environment indicator', () => {
     mountRow(session({ environment: 'worktree' }));
 
     const icon = environmentIcon('worktreeSession.rowWorktree')!;
-    expect(icon.getAttribute('data-icon')).toBe('git-fork');
+    expect(icon.dataset.icon).toBe('git-fork');
     expect(follows(icon, view().getByText('1h'))).toBe(true);
   });
 
@@ -89,7 +89,7 @@ describe('SessionRow environment indicator', () => {
 
     const icon = environmentIcon(key)!;
     const spinner = view().getByRole('status', { name: msg('common.loading') });
-    expect(icon.getAttribute('data-icon')).toBe('git-fork');
+    expect(icon.dataset.icon).toBe('git-fork');
     expect(follows(icon, spinner)).toBe(true);
     expect(view().queryByText('1h')).toBeNull();
   });
@@ -97,7 +97,7 @@ describe('SessionRow environment indicator', () => {
   it('slashes the icon and dims the title of an invalid worktree session', () => {
     mountRow(session({ environment: 'invalid' }));
 
-    expect(environmentIcon('worktreeSession.rowInvalid')?.getAttribute('data-icon')).toBe('git-fork-off');
+    expect(environmentIcon('worktreeSession.rowInvalid').dataset.icon).toBe('git-fork-off');
     expect(rowEl().classList.contains('env-invalid')).toBe(true);
   });
 });

@@ -36,7 +36,7 @@
   "scripts": {
     "build": "tsdown",
     "test": "bun ../../scripts/run-package-tests.mjs --root=test",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck": "bun check --no-script -p tsconfig.json",
     "clean": "bun -e \"import { rmSync } from 'node:fs'; rmSync('dist', { recursive: true, force: true })\""
   },
   "dependencies": {

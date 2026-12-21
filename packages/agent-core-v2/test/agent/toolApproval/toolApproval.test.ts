@@ -346,7 +346,10 @@ describe('AgentToolApprovalService', () => {
         toolCallId: 'call-Bash',
         toolName: 'Bash',
         action: 'clean build output',
-        display,
+        display: {
+          ...display,
+          approvalReason: { kind: 'fallback' },
+        },
       });
     });
 

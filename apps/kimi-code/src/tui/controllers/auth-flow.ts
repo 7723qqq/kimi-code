@@ -75,6 +75,7 @@ export interface AuthFlowHost {
   resetSessionRuntime(): void;
   appendStartupNotice(extra: string): void;
   hydrateLazyConfigDefaults(): Promise<void>;
+  track?(event: string, properties?: Parameters<KimiHarness['track']>[1]): void;
 }
 
 export class AuthFlowController {
@@ -193,11 +194,19 @@ export class AuthFlowController {
     if (typeof this.host.harness.auth?.logout === 'function') {
       try {
         await this.host.harness.auth.logout(DEFAULT_OAUTH_PROVIDER_NAME);
-      } catch {}
+      } catch (error) {
+        this.host.track?.('revocation_logout_failed', {
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
     }
     try {
       refreshKimiRegion();
-    } catch {}
+    } catch (error) {
+      this.host.track?.('revocation_region_refresh_failed', {
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
     if (flight.generation !== this.workspaceRefreshGeneration) return;
     if (typeof this.host.harness.getConfig === 'function') {
       try {
@@ -208,7 +217,11 @@ export class AuthFlowController {
           availableProviders: config.providers ?? {},
           managedWorkspace: null,
         });
-      } catch {}
+      } catch (error) {
+        this.host.track?.('revocation_config_reload_failed', {
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
     }
   }
 
@@ -293,7 +306,11 @@ export class AuthFlowController {
             refreshModelSwitchConfirmConfig({ accessToken }),
             refreshEffortSwitchConfig({ accessToken }),
           ]);
-        } catch {}
+        } catch (error) {
+          this.host.track?.('switch_confirm_config_refresh_failed', {
+            message: error instanceof Error ? error.message : String(error),
+          });
+        }
         this.host.setAppState({
           availableModels,
           availableProviders,

@@ -397,8 +397,12 @@ describe('renderSystemPromptResult', () => {
     const prompt = renderSystemPromptResult('', {}, { skillActive: false }).text;
     expect(prompt).toContain('A plan, a first working item, a checked-off todo, or one passing narrow test is not completion');
     expect(prompt).toContain('do not rewrite the whole file with `Write` to make a small change');
-    expect(prompt).toContain('run the narrowest check that can falsify the current edit');
+    expect(prompt).toContain('run the narrowest check that can falsify the completed work');
     expect(prompt).toContain("Completion is judged against the user's whole request");
+    expect(prompt).toContain('not against a todo list, a plan, a round count, or one small item');
+    expect(prompt).toContain('Do not split an authorized task into artificial rounds or batches');
+    expect(prompt).toContain('never treat a round or batch boundary as a stopping point');
+    expect(prompt).toContain('Do not split work that can be done in one pass into numbered rounds or batches');
   });
 
   it('places the writing rules in the communication section for full and read-only profiles', () => {

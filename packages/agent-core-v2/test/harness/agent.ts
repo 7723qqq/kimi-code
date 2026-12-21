@@ -1,5 +1,6 @@
 import { loopUserAttributes, loopUserEntry } from '#/agent/loop/userEntry';
-import { expect, jest as vi, mock } from 'bun:test';
+import { expect, jest, mock } from 'bun:test';
+import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import { EventEmitter } from 'node:events';
 import { isAbsolute, relative, resolve } from 'node:path';
 import { Readable, type Writable } from 'node:stream';
@@ -581,21 +582,21 @@ export function appService<T>(
   id: ServiceIdentifier<T>,
   value: T | SyncDescriptor<T>,
 ): TestAgentServiceOverride {
-  return appServices((reg) => defineServiceValue(reg, id, value));
+  return appServices((reg) =>{  defineServiceValue(reg, id, value); });
 }
 
 export function sessionService<T>(
   id: ServiceIdentifier<T>,
   value: T | SyncDescriptor<T>,
 ): TestAgentServiceOverride {
-  return sessionServices((reg) => defineServiceValue(reg, id, value));
+  return sessionServices((reg) =>{  defineServiceValue(reg, id, value); });
 }
 
 export function agentService<T>(
   id: ServiceIdentifier<T>,
   value: T | SyncDescriptor<T>,
 ): TestAgentServiceOverride {
-  return agentServices((reg) => defineServiceValue(reg, id, value));
+  return agentServices((reg) =>{  defineServiceValue(reg, id, value); });
 }
 
 function scopedServices(
@@ -804,7 +805,7 @@ const noopHookRunner: IExternalHooksRunnerService = {
   onDidReload: Event.None as Event<void>,
   onDidHookError: Event.None as IExternalHooksRunnerService['onDidHookError'],
   trigger: async () => [],
-  triggerBlock: async () => undefined,
+  triggerBlock: async () => {},
   fireAndForgetTrigger: async () => [],
   hasHooksFor: () => false,
 };
@@ -865,7 +866,7 @@ export function swarmServices(
     typeof swarmService === 'function'
       ? ({
           _serviceBrand: undefined,
-          getSwarmItem: async () => undefined,
+          getSwarmItem: async () => {},
           run: swarmService,
           cancel: () => {},
         } satisfies ISessionSwarmService)
@@ -989,20 +990,20 @@ function collectScopeSeed(
   };
 
   const baseReg: TestAgentServiceRegistration = {
-    define: (id, ctor) => register(id, new SyncDescriptor(ctor), false),
-    defineDescriptor: (id, descriptor) => register(id, descriptor, false),
-    defineInstance: (id, instance) => register(id, instance, false),
-    definePartialInstance: (id, instance) => register(id, instance, false),
+    define: (id, ctor) =>{  register(id, new SyncDescriptor(ctor), false); },
+    defineDescriptor: (id, descriptor) =>{  register(id, descriptor, false); },
+    defineInstance: (id, instance) =>{  register(id, instance, false); },
+    definePartialInstance: (id, instance) =>{  register(id, instance, false); },
   };
   for (const group of baseGroups) {
     group(baseReg);
   }
 
   const additionalReg: TestAgentServiceRegistration = {
-    define: (id, ctor) => register(id, new SyncDescriptor(ctor), true),
-    defineDescriptor: (id, descriptor) => register(id, descriptor, true),
-    defineInstance: (id, instance) => register(id, instance, true),
-    definePartialInstance: (id, instance) => register(id, instance, true),
+    define: (id, ctor) =>{  register(id, new SyncDescriptor(ctor), true); },
+    defineDescriptor: (id, descriptor) =>{  register(id, descriptor, true); },
+    defineInstance: (id, instance) =>{  register(id, instance, true); },
+    definePartialInstance: (id, instance) =>{  register(id, instance, true); },
   };
   for (const override of overrides) {
     if (override.scope === scope) {
@@ -1094,7 +1095,7 @@ class PersistenceAppendLogStore implements IAppendLogStore {
   }
 
   bindWriteGuard(): IDisposable {
-    return toDisposable(() => undefined);
+    return toDisposable(() => {});
   }
   hasRecords(scope: string, key: string): boolean {
     return this.logFor(scope, key).records.length > 0;
@@ -1348,7 +1349,7 @@ export class AgentTestContext {
             IAppendLogStore,
             new PersistenceAppendLogStore(
               persistence,
-              (event) => this.captureRecord(event),
+              (event) =>{  this.captureRecord(event); },
               () => {},
             ),
           );
@@ -1664,25 +1665,25 @@ export class AgentTestContext {
       const submit = loop.submit.bind(loop);
       loop.submit = ((input: Parameters<IAgentLoopService['submit']>[0], options?: Parameters<IAgentLoopService['submit']>[1]) => {
         const result = submit(input, options);
-        void Promise.resolve().then(restoreAfterWrites).catch(() => undefined);
+        void Promise.resolve().then(restoreAfterWrites).catch(() => {});
         return result;
       }) as IAgentLoopService['submit'];
       const notify = loop.notify.bind(loop);
       loop.notify = ((input: LoopNotifyMessage) => {
         const result = notify(input);
-        void Promise.resolve().then(restoreAfterWrites).catch(() => undefined);
+        void Promise.resolve().then(restoreAfterWrites).catch(() => {});
         return result;
       }) as IAgentLoopService['notify'];
       const sendNow = loop.sendNow.bind(loop);
       loop.sendNow = ((input: LoopNotifyMessage | readonly string[]) => {
         const result = sendNow(input as LoopNotifyMessage);
-        void Promise.resolve().then(restoreAfterWrites).catch(() => undefined);
+        void Promise.resolve().then(restoreAfterWrites).catch(() => {});
         return result;
       }) as IAgentLoopService['sendNow'];
       const remind = loop.remind.bind(loop);
       loop.remind = (...entries: readonly Message[]) => {
         remind(...entries);
-        void Promise.resolve().then(restoreAfterWrites).catch(() => undefined);
+        void Promise.resolve().then(restoreAfterWrites).catch(() => {});
       };
     }
     this.initializeRestorableServices();
@@ -1754,18 +1755,13 @@ export class AgentTestContext {
         return service.strategy;
       },
       get: (start?: number, end?: number) => service.get(agent, start, end),
-      measured: (
-        input: readonly KosongMessage[],
-        output: readonly KosongMessage[],
-        usage: TokenUsage,
-      ) => service.measured(agent, input, output, usage),
       latestMeasured: () => service.latestMeasured(agent),
       statusSize: () => service.statusSize(agent),
       requestSize: (request: Parameters<ISessionTokenCountingService['requestSize']>[0]) =>
         service.requestSize(request),
       estimateText: (text: string) => service.estimateText(text),
-      estimateMessage: (message: KosongMessage) => service.estimateMessage(message),
-      estimateMessages: (messages: readonly KosongMessage[]) => service.estimateMessages(messages),
+      estimateMessage: (message: KosongMessage) => service.estimateMessage(message as never),
+      estimateMessages: (messages: readonly KosongMessage[]) => service.estimateMessages(messages as never),
       estimateTools: (tools: readonly KosongTool[]) => service.estimateTools(tools),
     };
   }
@@ -1848,7 +1844,7 @@ export class AgentTestContext {
         await loop.applyBindingSnapshot(configured);
       }
       await loop.resetLoop();
-      return undefined;
+      return;
     });
     await this.persistedRestored;
   }
@@ -2058,8 +2054,8 @@ export class AgentTestContext {
     const context = this.get(IAgentContextMemoryService);
     const tokenCounting = this.tokenCounting;
     return {
-      history: context.get(),
-      tokenCount: tokenCounting.get().measured,
+      history: context.history(),
+      tokenCount: tokenCounting.get().size,
     };
   }
 
@@ -2067,7 +2063,7 @@ export class AgentTestContext {
     const source = messages ?? this.get(IAgentContextMemoryService).get();
     return projectMessages(source as unknown as readonly Message[], {
       renderWallTime: shouldRenderWallTime,
-    });
+    }) as unknown as ContextMessage[];
   }
 
   toolsData(): Array<
@@ -2133,8 +2129,15 @@ export class AgentTestContext {
   }
 
   clearContext(): void {
-    drainPrompts(this.get(IAgentLoopService));
-    this.get(IAgentContextMemoryService).clear();
+    const loop = this.get(IAgentLoopService);
+    drainPrompts(loop);
+    if (loop.history().length === 0) return;
+    const accepted = loop.replaceHistory([], 'clear', () => {
+      void this.dispatcher.dispatch(
+        new AgentStatusUpdated({ agentId: this.agentContext.agentId, contextTokens: 0 }),
+      );
+    });
+    if (!accepted) throw new Error('Loop rejected cleared history');
   }
 
   async undoHistory(count: number): Promise<number> {
@@ -2226,6 +2229,7 @@ export class AgentTestContext {
       role: 'assistant',
       content: [{ type: 'text', text: assistantText }],
       toolCalls: [],
+      usage: usageForTotal(tokenTotal),
     });
     this.coverUsage(tokenTotal);
   }
@@ -2236,6 +2240,7 @@ export class AgentTestContext {
       role: 'assistant',
       content: [{ type: 'text', text: assistantText }],
       toolCalls: [],
+      ...(tokenTotal === undefined ? {} : { usage: usageForTotal(tokenTotal) }),
     });
     this.coverUsage(tokenTotal);
   }
@@ -2250,6 +2255,7 @@ export class AgentTestContext {
       role: 'assistant',
       content: [{ type: 'text', text }],
       toolCalls: [],
+      ...(tokenTotal === undefined ? {} : { usage: usageForTotal(tokenTotal) }),
     });
     this.coverUsage(tokenTotal);
   }
@@ -2485,8 +2491,8 @@ export class AgentTestContext {
       }
       return;
     }
-    if (vi.isFakeTimers()) {
-      throw new Error(`Fake timers are still on when the agent closes, but the resume check needs real timers. Call vi.useRealTimers() before closing the agent. ${RESUME_CHECK_HELP}`);
+    if (jest.isFakeTimers()) {
+      throw new Error(`Fake timers are still on when the agent closes, but the resume check needs real timers. Call jest.useRealTimers() before closing the agent. ${RESUME_CHECK_HELP}`);
     }
     const breaks: string[] = [];
     let outcome = 'forks only';
@@ -2614,7 +2620,7 @@ export class AgentTestContext {
 
   async close(_reason = 'Agent runtime test closed'): Promise<void> {
     if (this.closing !== undefined) {
-      await this.closing.catch(() => undefined);
+      await this.closing.catch(() => {});
       return;
     }
     this.closing = this.closeOnce();
@@ -2760,9 +2766,9 @@ export class AgentTestContext {
           payload.turnId === undefined ? undefined : { turnId: payload.turnId },
         ),
       undoHistory: (payload) => this.get(IAgentConversationUndoService).undo(payload.count),
-      setPermission: (payload) =>
-        this.get(IAgentPermissionModeService).setModeAndBroadcast(payload.mode),
-      cancelCompaction: () => this.get(IAgentFullCompactionService).cancel(),
+      setPermission: (payload) =>{ 
+        this.get(IAgentPermissionModeService).setModeAndBroadcast(payload.mode); },
+      cancelCompaction: () =>{  this.get(IAgentFullCompactionService).cancel(); },
       activateSkill: (payload) => this.get(IAgentSkillService).activate(payload),
       activatePluginCommand: (payload) => this.get(IAgentPluginCommandService).activate(payload),
       listCommands: () => this.get(IAgentCommandService).list(),
@@ -2773,16 +2779,16 @@ export class AgentTestContext {
       }),
       getTools: () => this.toolsData(),
       runShellCommand: (payload) => this.get(IAgentShellCommandService).run(payload),
-      cancelShellCommand: (payload) =>
-        this.get(IAgentShellCommandService).cancel(payload.commandId),
-      setThinking: (payload) => this.get(IAgentProfileService).setThinking(payload.level),
+      cancelShellCommand: (payload) =>{ 
+        this.get(IAgentShellCommandService).cancel(payload.commandId); },
+      setThinking: (payload) =>{  this.get(IAgentProfileService).setThinking(payload.level); },
       setModel: (payload) => this.get(IAgentProfileService).setModel(payload.model),
       getModel: () => this.get(IAgentProfileService).getModel(),
       enterPlan: () => this.get(IAgentPlanService).enter(),
-      cancelPlan: (payload) => this.get(IAgentPlanService).cancel(payload.id),
+      cancelPlan: (payload) =>{  this.get(IAgentPlanService).cancel(payload.id); },
       clearPlan: () => this.get(IAgentPlanService).clear(),
-      enterSwarm: (payload) => this.get(IAgentSwarmService).enter(payload.trigger),
-      exitSwarm: () => this.get(IAgentSwarmService).exit(),
+      enterSwarm: (payload) =>{  this.get(IAgentSwarmService).enter(payload.trigger); },
+      exitSwarm: () =>{  this.get(IAgentSwarmService).exit(); },
       getSwarmMode: () => this.get(IAgentSwarmService).isActive,
       startBtw: () => this.get(ISessionBtwService).start(),
       beginCompaction: (payload) =>
@@ -2790,10 +2796,10 @@ export class AgentTestContext {
           source: 'manual',
           instruction: payload.instruction,
         }),
-      registerTool: (payload) => this.get(IAgentUserToolService).register(payload),
-      unregisterTool: (payload) => this.get(IAgentUserToolService).unregister(payload.name),
-      setActiveTools: (payload) =>
-        this.get(IAgentProfileService).update({ activeToolNames: payload.names }),
+      registerTool: (payload) =>{  this.get(IAgentUserToolService).register(payload); },
+      unregisterTool: (payload) =>{  this.get(IAgentUserToolService).unregister(payload.name); },
+      setActiveTools: (payload) =>{ 
+        this.get(IAgentProfileService).update({ activeToolNames: payload.names }); },
       stopTask: (payload) => {
         const tasks = this.get(IAgentTaskService);
         if (payload.reason === undefined) {
@@ -2854,21 +2860,22 @@ export class AgentTestContext {
 
   private coverUsage(tokenTotal: number | undefined): void {
     if (tokenTotal === undefined) return;
-    const usage = {
-      inputOther: tokenTotal - 1,
-      output: 1,
-      inputCacheRead: 0,
-      inputCacheCreation: 0,
-    };
-    const context = this.get(IAgentContextMemoryService);
-    const tokenCounting = this.tokenCounting;
-    tokenCounting.measured(context.get(), [], usage);
-    const profile = this.get(IAgentProfileService);
-    void this.usage.record(profile.data().modelAlias ?? 'mock-model', usage, {
+    const context = this.get(IAgentLoopService);
+    const profile = this.get(IAgentLoopService);
+    void this.usage.record(profile.data().modelAlias ?? 'mock-model', usageForTotal(tokenTotal), {
       type: 'turn',
-      turnId: context.get().length,
+      turnId: context.history().length,
     });
   }
+}
+
+function usageForTotal(tokenTotal: number): TokenUsage {
+  return {
+    inputOther: tokenTotal - 1,
+    output: 1,
+    inputCacheRead: 0,
+    inputCacheCreation: 0,
+  };
 }
 
 function createWorkspaceContextStub(
@@ -3465,7 +3472,7 @@ async function submitPromptFacade(
   if (status.state === 'running' || status.paused || status.queue.length > 0) return undefined;
   const turn = await loop.promptHandle(id)?.launched;
   if (turn === undefined) return undefined;
-  await turn.ready.catch(() => undefined);
+  await turn.ready.catch(() => {});
   return turn.id === undefined ? undefined : { turn_id: turn.id };
 }
 

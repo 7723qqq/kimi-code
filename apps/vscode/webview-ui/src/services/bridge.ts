@@ -23,6 +23,8 @@ import type {
   WorkspaceTarget,
 } from 'shared/types';
 
+import { t } from '@/i18n';
+
 interface PendingRequest {
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
@@ -105,7 +107,7 @@ export class Bridge {
           ? undefined
           : setTimeout(() => {
               this.pending.delete(id);
-              reject(new Error(`Bridge ${method} timed out`));
+              reject(new Error(t('errors.bridgeTimeout', { method })));
             }, timeoutMs);
 
       this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject, timeout });

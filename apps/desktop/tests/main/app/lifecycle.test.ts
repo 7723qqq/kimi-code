@@ -67,7 +67,11 @@ const mocks = vi.hoisted(() => {
   };
 });
 
-vi.mock('electron', () => ({ app: mocks.app, nativeTheme: mocks.nativeTheme }));
+vi.mock('electron', () => ({
+  app: mocks.app,
+  nativeTheme: mocks.nativeTheme,
+  powerMonitor: { on: vi.fn(), off: vi.fn() },
+}));
 vi.mock('../../../src/main/app/ui-state', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../src/main/app/ui-state')>()),
   getColorScheme: mocks.getColorScheme,
@@ -78,6 +82,7 @@ vi.mock('../../../src/main/app/protocol', () => ({
 }));
 vi.mock('../../../src/main/server/connect', () => ({
   connect: mocks.connect,
+  recoverServerHosts: vi.fn(),
   rendererDistRoot: '/renderer',
   closeServerHandle: mocks.closeServerHandle,
   stopServerChildProcesses: mocks.stopServerChildProcesses,

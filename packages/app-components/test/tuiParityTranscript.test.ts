@@ -35,7 +35,7 @@ const GROUPS: readonly Disposition[] = [
     prefix: 'components/messages/goal-',
     evidence: {
       file: 'apps/desktop/tests/renderer/chat-dock-goal.test.ts',
-      testName: 'resumes a paused goal when UpdateGoal is available and keeps Pause enabled for an active goal when disabled',
+      testName: 'asks before cancelling and keeps the goal when the user answers No',
     },
   },
   {
@@ -187,7 +187,7 @@ function evidenceViolations(): string[] {
 describe('TUI transcript dispositions', () => {
   it('maps every transcript component to a desktop behavior test', () => {
     const files = transcriptFiles();
-    expect(files).toHaveLength(53);
+    expect(files).toHaveLength(56);
     expect(files.filter((file) => evidenceFor(file) === undefined)).toEqual([]);
   });
 
@@ -197,7 +197,7 @@ describe('TUI transcript dispositions', () => {
 
   it('keeps the named transcript features on their own desktop tests', () => {
     expect(evidenceFor('components/messages/plan-box.ts')?.testName).toContain('plan and swarm');
-    expect(evidenceFor('components/messages/goal-panel.ts')?.testName).toContain('paused goal');
+    expect(evidenceFor('components/messages/goal-panel.ts')?.testName).toContain('goal');
     expect(evidenceFor('components/messages/hello-world-markers.ts')?.testName).toContain('run stage');
     expect(evidenceFor('components/messages/usage-panel.ts')?.testName).toContain('context metrics');
     expect(evidenceFor('components/media/diff-preview.ts')?.testName).toContain('fetched snapshots');

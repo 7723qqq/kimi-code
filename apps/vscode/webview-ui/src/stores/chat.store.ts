@@ -5,6 +5,7 @@ import type { GoalJudgeView, UIStreamEvent } from 'shared/types';
 import { create } from 'zustand';
 
 import { toast } from '@/components/ui/sonner';
+import { t } from '@/i18n';
 import { Content } from '@/lib/content';
 import { bridge } from '@/services';
 
@@ -155,7 +156,7 @@ function armHandshakeTimer() {
       s.processEvent({
         type: 'error',
         code: 'HANDSHAKE_TIMEOUT',
-        message: 'Connection timed out.',
+        message: t('errors.connectionTimeout'),
         phase: 'runtime',
       });
     }
@@ -216,7 +217,7 @@ function doSend(state: ChatState, content: string | ContentPart[], model: string
     useChatStore.getState().processEvent({
       type: 'error',
       code: 'internal',
-      message: 'Unable to send the message.',
+      message: t('errors.unableToSend'),
       detail,
       phase: 'preflight',
     });

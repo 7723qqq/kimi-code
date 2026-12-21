@@ -1,14 +1,20 @@
 import { describe, expect, it } from 'bun:test';
+import { mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
+import { join } from 'node:path';
 
 import {
   filterRecallItems,
   applyRecallRules,
   applyWriteRules,
+  isSafeRegexPattern,
   orderConflictGroups,
   parseCode,
   resolveConflict,
 } from '#/features/associativeMemory/code';
 import { DEFAULT_CODE, DEFAULT_HARD_RULES } from '#/features/associativeMemory/code/defaults';
+import { loadCodeFile } from '#/features/associativeMemory/code/load';
+import { toHardRule } from '#/features/associativeMemory/code/rules';
 import type { HardRule, RecallItem } from '#/features/associativeMemory/types';
 
 function recallRule(pattern: string): HardRule {
@@ -87,5 +93,39 @@ describe('associative memory code', () => {
     const code = parseCode('just guidance', DEFAULT_CODE);
     expect(code.rules).toEqual(DEFAULT_CODE.rules);
     expect(code.guidance).toBe('just guidance');
+  });
+
+  it('accepts default regex rules and rejects unsafe or invalid regex patterns without literal fallback', () => {
+    for (const rule of DEFAULT_HARD_RULES) {
+      if (rule.regex) expect(isSafeRegexPattern(rule.pattern)).toBe(true);
+    }
+    expect(isSafeRegexPattern('(a+)+$')).toBe(false);
+    expect(isSafeRegexPattern('a++')).toBe(false);
+    expect(isSafeRegexPattern('(a)\\1')).toBe(false);
+    expect(isSafeRegexPattern('a'.repeat(257))).toBe(false);
+
+    const unsafeRules: HardRule[] = [
+      { id: 'unsafe', pattern: '(a+)+$', regex: true, action: 'block_recall', scope: 'recall', reason: 'redos' },
+      { id: 'invalid', pattern: '[unclosed', regex: true, action: 'block_recall', scope: 'recall', reason: 'bad' },
+    ];
+    const items = [item('a', 'literal (a+)+$ and [unclosed text')];
+    expect(applyRecallRules(items, unsafeRules).map((entry) => entry.id)).toEqual(['a']);
+  });
+
+  it('validates action values against CodeAction in toHardRule', () => {
+    for (const action of ['block_write', 'block_recall', 'pin', 'supersede', 'block_embed'] as const) {
+      expect(toHardRule({ id: 'r1', pattern: 'x', action })?.action).toBe(action);
+    }
+    expect(toHardRule({ id: 'r1', pattern: 'x', action: 'unknown_action' })).toBeUndefined();
+  });
+
+  it('returns defaults on ENOENT and rethrows non-ENOENT errors in loadCodeFile', async () => {
+    const dir = await mkdtemp(join(os.tmpdir(), 'associative-code-load-'));
+    try {
+      expect(await loadCodeFile(join(dir, 'missing-code.md'), DEFAULT_CODE)).toEqual(DEFAULT_CODE);
+      await expect(loadCodeFile(dir, DEFAULT_CODE)).rejects.toThrow();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

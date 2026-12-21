@@ -1,0 +1,16 @@
+#[path = "ApprovalCard.rs"]
+pub mod approval_card;
+#[path = "ConversationPane.rs"]
+pub mod conversation_pane;
+#[path = "GoalQueueManagerDialog.rs"]
+pub mod goal_queue_manager_dialog;
+#[path = "TranscriptSearch.rs"]
+pub mod transcript_search;
+pub mod ChatDock;
+pub mod ChatHeader;
+pub mod SessionInfoContext;
+pub mod SessionInfoFolder;
+pub mod SessionInfoPanel;
+pub mod SessionInfoTabs;
+pub mod ViewToggles;
+pub mod WorkspaceHome;

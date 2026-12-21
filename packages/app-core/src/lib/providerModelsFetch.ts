@@ -94,27 +94,27 @@ export function createWebModelsFetchImpl(
         ...(input.headers !== undefined ? { headers: input.headers } : {}),
         ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
       });
-    } catch (err) {
-      if (isDaemonTimeoutError(err) || isModelsTimeoutError(err)) {
+    } catch (error) {
+      if (isDaemonTimeoutError(error) || isModelsTimeoutError(error)) {
         return {
           ok: false,
           kind: 'timeout',
-          detail: describeModelsNetworkError(err, apiKey, headerSecrets),
+          detail: describeModelsNetworkError(error, apiKey, headerSecrets),
         };
       }
-      if (isDaemonApiError(err)) {
-        const isHttpStatus = err.code !== undefined && err.code >= 100 && err.code < 600;
+      if (isDaemonApiError(error)) {
+        const isHttpStatus = error.code !== undefined && error.code >= 100 && error.code < 600;
         return {
           ok: false,
-          kind: isDaemonRequestRejection(err.code) ? 'notFound' : 'http',
-          ...(isHttpStatus ? { status: err.code } : {}),
-          detail: redactApiKey(err.message, apiKey, headerSecrets),
+          kind: isDaemonRequestRejection(error.code) ? 'notFound' : 'http',
+          ...(isHttpStatus ? { status: error.code } : {}),
+          detail: redactApiKey(error.message, apiKey, headerSecrets),
         };
       }
       return {
         ok: false,
         kind: 'network',
-        detail: describeModelsNetworkError(err, apiKey, headerSecrets),
+        detail: describeModelsNetworkError(error, apiKey, headerSecrets),
       };
     }
   };
@@ -150,11 +150,11 @@ export async function fetchProviderModels(
     let res: { status: number; body: string };
     try {
       res = await impl({ url, headers, timeoutMs });
-    } catch (err) {
+    } catch (error) {
       return {
         ok: false,
-        kind: isModelsTimeoutError(err) ? 'timeout' : 'network',
-        detail: describeModelsNetworkError(err, apiKey, headerSecrets),
+        kind: isModelsTimeoutError(error) ? 'timeout' : 'network',
+        detail: describeModelsNetworkError(error, apiKey, headerSecrets),
       };
     }
     const result = classifyModelsResponse(res.status, res.body, apiKey, headerSecrets);

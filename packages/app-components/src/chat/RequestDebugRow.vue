@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { formatStepMs, formatTokens, requestCacheHitRate, requestInputTotal, requestTps } from '@moonshot-ai/app-core/lib';
 import type { ConversationRequestDebug } from '@moonshot-ai/app-core/conversation';
 
@@ -7,16 +8,19 @@ const props = defineProps<{
   debug: ConversationRequestDebug;
 }>();
 
+const { t } = useI18n();
+
 const summary = computed(() => {
   const { usage, timing, finish_reason: finishReason } = props.debug;
   const tps = requestTps(props.debug);
   const parts: string[] = [];
   if (timing?.first_token_ms !== undefined) parts.push(`TTFT ${formatStepMs(timing.first_token_ms)}`);
-  if (tps !== undefined) parts.push(`${tps.toFixed(1)} tok/s`);
+  if (tps !== undefined) parts.push(t('conversation.requestDebugSpeed', { speed: tps.toFixed(1) }));
   if (usage !== undefined) {
     const cacheHitRate = requestCacheHitRate(usage);
-    parts.push(`in ${formatTokens(requestInputTotal(usage))}${cacheHitRate === undefined ? '' : ` (cache ${cacheHitRate}%)`}`);
-    parts.push(`out ${formatTokens(usage.output)}`);
+    parts.push(t('conversation.requestDebugInput', { tokens: formatTokens(requestInputTotal(usage)) }));
+    if (cacheHitRate !== undefined) parts.push(t('conversation.requestDebugCache', { pct: cacheHitRate }));
+    parts.push(t('conversation.requestDebugOutput', { tokens: formatTokens(usage.output) }));
   }
   if (finishReason !== undefined) parts.push(finishReason);
   return parts.join(' · ');

@@ -86,6 +86,8 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
 
   private reconcileTail: Promise<void> = Promise.resolve();
   private initialMcpWaitFinished = false;
+  private pinnedModelKey: string | undefined;
+  private pinnedDisclosure: boolean | undefined;
   private readonly notifiedUpdates = new Map<string, string>();
   private readonly preCompactionLoadedTools = new Set<string>();
 
@@ -205,7 +207,20 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
   }
 
   enabled(capabilities: ToolSelectCapabilities = this.profile.getModelCapabilities()): boolean {
+    if (this.pinnedDisclosure !== undefined) return this.pinnedDisclosure;
     return capabilities.dynamically_loaded_tools === true && capabilities.tool_use === true;
+  }
+
+  pinDisclosureForRequest(
+    modelKey: string,
+    capabilities: ToolSelectCapabilities = this.profile.getModelCapabilities(),
+  ): boolean {
+    if (this.pinnedModelKey !== modelKey || this.pinnedDisclosure === undefined) {
+      this.pinnedModelKey = modelKey;
+      this.pinnedDisclosure =
+        capabilities.dynamically_loaded_tools === true && capabilities.tool_use === true;
+    }
+    return this.pinnedDisclosure;
   }
 
   async prepareForRequest(signal?: AbortSignal): Promise<void> {

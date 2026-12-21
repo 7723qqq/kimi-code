@@ -1,11 +1,45 @@
+import { createLlmRequesterExecution } from '@moonshot-ai/core/llm/policy/policy';
+import type { FullLoopLlmRequester } from '@moonshot-ai/core/loop/index';
+
 import { type LiveRef, ref } from '#/_base/di/instantiation';
 import { Disposable } from '#/_base/di/lifecycle';
 import { ILogService } from '#/_base/log/log';
+import { IAgentLoopService } from '#/agent/loop/loop';
+import { runOperationRequest } from '#/agent/loop/operationRequest';
 import { IAgentProfileService } from '#/agent/profile/profile';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IConfigService } from '#/app/config/config';
 import { IAgentGoalService } from '#/features/goal/goalService';
+import { IAssociativeMemoryService } from '#/features/associativeMemory/service';
+import { IGitMemoryService } from '#/features/gitMemory/gitMemoryService';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
+import { createVerifyReceipt } from '#/features/returnShaping/distiller';
+import { buildFactCard } from '#/features/returnShaping/factCard';
+import {
+  CHEAT_HARD_CODES,
+  ReturnMemoryBridge,
+  deriveAdaptivePolicy,
+  scanDiffAntiCheat,
+  updateAdaptiveModelStats,
+} from '#/features/returnShaping/memoryBridge';
+import { collectReturnReceipts } from '#/features/returnShaping/receipts';
+import {
+  type RefinerAdapterInput,
+  RefinerController,
+  createRefinerAdapter,
+  runGatedRefiner,
+  shouldTriggerRefiner,
+} from '#/features/returnShaping/refiner';
+import { PrefixByteHashTracker } from '#/features/returnShaping/prefixHash';
+import type {
+  AdaptiveModelStats,
+  HandoffBundle,
+  VerifiedRecipe,
+  VerifyDelta,
+  VerifyReceipt,
+} from '#/features/returnShaping/types';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
+import { createUserMessage, extractText } from '@moonshot-ai/core/llm/message';
 import type {
   StepStartingDecision,
   StepStartingEvent,
@@ -14,24 +48,31 @@ import type {
 } from '@moonshot-ai/core/loop/contract/hook';
 
 import { appendAuditEvent } from './audit';
-import { ProgressBreaker, computeProgressSig } from './breaker';
+import { ProgressBreaker, STALL_ACTIONS, computeProgressSig } from './breaker';
 import { runGoalCheck } from './checks';
 import { detectRealBlocker } from './classifier';
+import { captureWorkspaceGitState } from './gitDiffCapture';
+import { evaluateOracleGate } from './oracleGate';
+import { checkWiringAndOrphans } from './workGraph';
+import { inferInferredVerify, inferredVerifyToGoalCheckResult } from './implicitVerify';
 import type { CompletionGuardDiagnostics, ICompletionGuardService } from './completionGuard';
 import {
   COMPLETION_GUARD_SECTION,
   type CompletionGuardConfig,
+  type EffectiveChecksConfig,
   type EffectiveGuardPolicy,
   resolveEffectivePolicy,
 } from './completionGuardConfigSection';
 import { detectHallucinatedPass, detectTrajectoryInvariants } from './invariants';
 import { ExecutionLedger, type ExecutionLedgerSnapshot } from './ledger';
-import { evaluateCompletion } from './predicate';
+import { evaluateCompletion, isAuthoritativeGreenGoalCheck } from './predicate';
 import {
   applyRewritePlan,
   buildHostVerifyInjection,
   buildRewritePlan,
+  clampRewritePlanToPolicy,
   injectInlineLedgerIntoLastTool,
+  trailingToolStart,
   isPrefillRejection,
   isThinkingTamperRejection,
 } from './rewriter';
@@ -42,7 +83,14 @@ import {
   savePersistedStateSync,
 } from './stateStore';
 import { deriveWorkState } from './tracker';
-import type { GuardAuditEvent, RewritePlan, Violation, ViolationCode } from './types';
+import {
+  BLOCKER_KINDS,
+  type GuardAuditEvent,
+  type RewritePlan,
+  type VerifySource,
+  type Violation,
+  type ViolationCode,
+} from './types';
 
 interface AppliedRewriteRecord {
   readonly turnId: number;
@@ -56,10 +104,69 @@ interface AppliedRewriteRecord {
   readonly remainingBefore: number | undefined;
   readonly cacheReadBefore: number | undefined;
   readonly injectedThinking: string | undefined;
+  readonly lastErrorSig: string | undefined;
+  readonly verifyCmd: string | undefined;
+  readonly verifySource: VerifySource | undefined;
+  readonly wasBlindWritePresent: boolean;
 }
 
 function violationCodes(violations: readonly { readonly code: ViolationCode }[]): ViolationCode[] {
   return violations.map((v) => v.code);
+}
+
+function filterDiffToEditedFiles(diffText: string, editedFiles: readonly string[]): string {
+  if (editedFiles.length === 0) return '';
+  if (editedFiles.some((f) => f.includes('<shell-edit>') || f.startsWith('<shell'))) {
+    return diffText;
+  }
+  const normalizedTargets = editedFiles.map((f) =>
+    f.replaceAll('\\', '/').replace(/^\.\//, '').toLowerCase(),
+  );
+  const sections = diffText.split(/(?=^diff --git )/m);
+  const kept: string[] = [];
+  for (const section of sections) {
+    const match = /^diff --git a\/(.+?) b\/(.+)$/m.exec(section);
+    if (match === null) continue;
+    const relPath = (match[2] ?? match[1] ?? '').trim().replaceAll('\\', '/').toLowerCase();
+    const matched = normalizedTargets.some(
+      (t) => relPath === t || relPath.endsWith(`/${t}`) || t.endsWith(`/${relPath}`),
+    );
+    if (matched) kept.push(section);
+  }
+  return kept.join('');
+}
+
+function buildRefinerStateSummary(input: {
+  readonly ledgerTag: string;
+  readonly baseThinking: string;
+  readonly verifyDelta?: VerifyDelta;
+  readonly eliminatedApproaches?: readonly string[];
+  readonly priorRecipeHint?: string;
+}): string {
+  const parts: string[] = [input.ledgerTag];
+  if (input.verifyDelta !== undefined) {
+    const segs: string[] = [];
+    if (input.verifyDelta.regressed.length > 0) {
+      segs.push(`regressed=[${input.verifyDelta.regressed.slice(0, 3).join(', ')}]`);
+    }
+    if (input.verifyDelta.fixed.length > 0) {
+      segs.push(`fixed=[${input.verifyDelta.fixed.slice(0, 3).join(', ')}]`);
+    }
+    if (input.verifyDelta.unchanged.length > 0) {
+      segs.push(`unchanged=${input.verifyDelta.unchanged.length}`);
+    }
+    if (segs.length > 0) {
+      parts.push(`VerifyDelta: ${segs.join('; ')}`);
+    }
+  }
+  if (input.eliminatedApproaches !== undefined && input.eliminatedApproaches.length > 0) {
+    parts.push(`RuledOut: ${input.eliminatedApproaches.slice(0, 3).join(' | ')}`);
+  }
+  if (input.priorRecipeHint !== undefined && input.priorRecipeHint.trim().length > 0) {
+    parts.push(`WeakPriorRecipe: ${input.priorRecipeHint.trim().slice(0, 140)}`);
+  }
+  parts.push(input.baseThinking);
+  return parts.join('\n');
 }
 
 export class CompletionGuardService extends Disposable implements ICompletionGuardService {
@@ -67,12 +174,17 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
 
   private readonly breaker = new ProgressBreaker();
   private readonly ledger = new ExecutionLedger();
+  private readonly memory = new ReturnMemoryBridge();
+  private readonly refinerController = new RefinerController();
+  private readonly prefixTracker = new PrefixByteHashTracker();
   private readonly pendingPlans = new Map<number, RewritePlan>();
   private readonly lastAppliedByTurn = new Map<number, AppliedRewriteRecord>();
   private readonly downgradedModels = new Set<string>();
   private readonly prefillDisabledModels = new Set<string>();
   private readonly lastProactiveSeqByTurn = new Map<number, number>();
   private readonly lastProactivePayloadByTurn = new Map<number, string>();
+  private readonly lastReceiptSeqByTurn = new Map<number, number>();
+  private readonly lastInferredVerifySeqByTurn = new Map<number, number>();
 
   private lastSeenMessageCount = 0;
   private interceptCount = 0;
@@ -80,8 +192,12 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
   private proactiveCount = 0;
   private compactionRehydrationCount = 0;
   private hostVerifyInjectionCount = 0;
+  private epochCounter = 0;
+  private lastVerifyReceipt: VerifyReceipt | undefined;
   private loadedStateFile: string | undefined;
   private ledgerByScope: Record<string, ExecutionLedgerSnapshot> = {};
+  private modelStatsByKey: Record<string, AdaptiveModelStats> = {};
+  private refinerGenerator: ((input: RefinerAdapterInput) => Promise<unknown>) | undefined;
 
   constructor(
     @IConfigService private readonly config: IConfigService,
@@ -90,14 +206,137 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
     @IAgentScopeContext private readonly scope: IAgentScopeContext,
     @ILogService private readonly logger: ILogService,
     @ref(IAgentGoalService) private readonly goal?: LiveRef<IAgentGoalService>,
+    @ref(IGitMemoryService) private readonly gitMemory?: LiveRef<IGitMemoryService>,
+    @ref(IAssociativeMemoryService) private readonly associativeMemory?: LiveRef<IAssociativeMemoryService>,
+    @ref(IAgentLoopService) private readonly loop?: LiveRef<IAgentLoopService>,
+    @ref(IProviderCatalogService) private readonly providerCatalog?: LiveRef<IProviderCatalogService>,
   ) {
     super();
+    if (loop !== undefined || providerCatalog !== undefined) {
+      this.refinerGenerator = createRefinerAdapter((prompt, signal, modelAlias) =>
+        this.completeRefinerPrompt(prompt, signal, modelAlias),
+      );
+    }
+  }
+
+  private resolveRefinerRequester(modelAlias?: string): {
+    readonly requester: FullLoopLlmRequester;
+    readonly modelAlias: string | undefined;
+    readonly providerType: string | undefined;
+    readonly isHeterogeneous: boolean;
+  } {
+    const trimmedAlias = modelAlias?.trim();
+    const catalog = this.providerCatalog?.current;
+    if (trimmedAlias !== undefined && trimmedAlias.length > 0 && catalog !== undefined) {
+      try {
+        const model = catalog.get(trimmedAlias);
+        const requester = catalog.createRequester(
+          model,
+          {},
+          createLlmRequesterExecution(),
+        ) as FullLoopLlmRequester;
+        return {
+          requester,
+          modelAlias: trimmedAlias,
+          providerType: model.providerType,
+          isHeterogeneous: true,
+        };
+      } catch (error) {
+        this.logger.warn('completionGuard refinerModel resolution failed, falling back to primary model', {
+          modelAlias: trimmedAlias,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+    const loop = this.loop?.current;
+    if (loop === undefined) throw new Error('completionGuard refiner requester unavailable');
+    return {
+      requester: loop.requester,
+      modelAlias: trimmedAlias !== undefined && trimmedAlias.length > 0 ? trimmedAlias : undefined,
+      providerType: undefined,
+      isHeterogeneous: false,
+    };
+  }
+
+  private async completeRefinerPrompt(
+    prompt: string,
+    signal: AbortSignal,
+    modelAlias?: string,
+  ): Promise<string> {
+    const target = this.resolveRefinerRequester(modelAlias);
+    const requestInput = {
+      messages: [createUserMessage(prompt)],
+      profile: {
+        systemPrompt:
+          'You are an evidence-locked execution refiner. Reply with one JSON object only; never invent file paths and never claim tests passed.',
+      },
+      maxOutputTokens: 1600,
+      retry: { maxAttemptsPerStep: 1 },
+    };
+    try {
+      const outcome = await runOperationRequest(
+        target.requester,
+        {
+          ...requestInput,
+          attributes: {
+            kind: 'refiner',
+            ...(target.modelAlias !== undefined ? { modelAlias: target.modelAlias } : {}),
+            ...(target.providerType !== undefined ? { providerType: target.providerType } : {}),
+          },
+        },
+        { signal },
+      );
+      return extractText(outcome.message);
+    } catch (error) {
+      const primaryLoop = this.loop?.current;
+      if (!target.isHeterogeneous || signal.aborted || primaryLoop === undefined) {
+        throw error;
+      }
+      this.logger.warn('completionGuard heterogeneous refinerModel request failed, falling back to primary model', {
+        modelAlias: target.modelAlias,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      const fallbackOutcome = await runOperationRequest(
+        primaryLoop.requester,
+        {
+          ...requestInput,
+          attributes: { kind: 'refiner' },
+        },
+        { signal },
+      );
+      return extractText(fallbackOutcome.message);
+    }
+  }
+
+  setRefiner(
+    generator: ((input: RefinerAdapterInput) => Promise<unknown>) | undefined,
+  ): void {
+    this.refinerGenerator = generator;
   }
 
   private resolveModelIdentity(): { readonly provider: string; readonly model: string } {
     try {
       const ctx = this.profile.resolveModelContext();
-      return { provider: ctx.model.provider, model: ctx.model.name };
+      let configProvider: string | undefined;
+      const alias = typeof ctx.modelAlias === 'string' ? ctx.modelAlias.trim() : '';
+      if (alias.length > 0) {
+        try {
+          const modelRecord = this.providerCatalog?.current?.get(alias);
+          if (modelRecord?.providerName !== undefined && modelRecord.providerName.trim().length > 0) {
+            configProvider = modelRecord.providerName.trim();
+          }
+        } catch {
+          configProvider = undefined;
+        }
+        if (configProvider === undefined && alias.includes('/')) {
+          const prefix = alias.slice(0, alias.indexOf('/')).trim();
+          if (prefix.length > 0) configProvider = prefix;
+        }
+      }
+      return {
+        provider: configProvider ?? ctx.model.provider,
+        model: ctx.model.name,
+      };
     } catch {
       return { provider: '', model: '' };
     }
@@ -114,17 +353,58 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
 
   private resolvePolicy(provider: string, model: string): EffectiveGuardPolicy {
     const raw = this.config.get<CompletionGuardConfig>(COMPLETION_GUARD_SECTION);
-    return resolveEffectivePolicy(
+    const modelKey = `${provider}:${model}`;
+    const basePolicy = resolveEffectivePolicy(
       raw,
       provider,
       model,
       this.downgradedModels,
       this.prefillDisabledModels,
     );
+    const adaptive = deriveAdaptivePolicy(this.modelStatsByKey[modelKey], {
+      proactiveEditThreshold: basePolicy.proactiveEditThreshold,
+      proactiveLineThreshold: basePolicy.proactiveLineThreshold,
+      maxAttemptsPerItem: basePolicy.maxAttemptsPerItem,
+    });
+    if (!basePolicy.active) return basePolicy;
+    const mode =
+      adaptive.disablePrefillForDrift && basePolicy.mode === 'prefill_thinking'
+        ? basePolicy.thinkingMutable
+          ? 'thinking_and_msg'
+          : 'msg_only'
+        : basePolicy.mode;
+    return {
+      ...basePolicy,
+      mode,
+      proactiveEditThreshold: adaptive.proactiveEditThreshold,
+      proactiveLineThreshold: adaptive.proactiveLineThreshold,
+      maxAttemptsPerItem: adaptive.maxAttemptsPerItem,
+      injectHostVerifyResult: basePolicy.injectHostVerifyResult || adaptive.forceHostVerify,
+      prefillDisabled: basePolicy.prefillDisabled || adaptive.disablePrefillForDrift,
+    };
   }
 
   private getScopeKey(): string {
     return makeLedgerScopeKey(this.scope.agentId, this.metadata.effectiveCwd);
+  }
+
+  private captureReceipts(
+    turnId: number,
+    messages: StepStoppingEvent['messages'],
+    checks: EffectiveChecksConfig,
+  ): void {
+    const afterSeq = this.lastReceiptSeqByTurn.get(turnId) ?? 0;
+    const { receipts, lastSeq } = collectReturnReceipts(messages, {
+      afterSeq,
+      readToolNames: checks.readToolNames,
+      editToolNames: checks.editToolNames,
+    });
+    for (const receipt of receipts) {
+      this.memory.recordReceipt(receipt);
+    }
+    if (lastSeq > afterSeq) {
+      this.lastReceiptSeqByTurn.set(turnId, lastSeq);
+    }
   }
 
   private ensureStateLoaded(policy: EffectiveGuardPolicy): string | undefined {
@@ -139,6 +419,8 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
     for (const m of loaded.downgradedModels) this.downgradedModels.add(m);
     for (const m of loaded.prefillDisabledModels) this.prefillDisabledModels.add(m);
     this.ledgerByScope = { ...loaded.ledgerByScope };
+    this.modelStatsByKey = { ...loaded.modelStatsByKey };
+    this.memory.restoreRecipes(loaded.verifiedRecipesByScope);
     const scoped = this.ledgerByScope[this.getScopeKey()];
     if (scoped !== undefined && this.ledger.exportSnapshot().items.length === 0) {
       this.ledger.restoreSnapshot(scoped);
@@ -161,6 +443,8 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
         downgradedModels: [...this.downgradedModels],
         prefillDisabledModels: [...this.prefillDisabledModels],
         ledgerByScope: this.ledgerByScope,
+        modelStatsByKey: this.modelStatsByKey,
+        verifiedRecipesByScope: this.memory.exportRecipes(),
       },
       (error) => {
         this.logger.warn('completionGuard failed to persist state', { filePath, error });
@@ -181,15 +465,14 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
   ): Promise<StepStoppingVerdict | undefined> {
     const { provider, model } = this.resolveModelIdentity();
     const initialPolicy = this.resolvePolicy(provider, model);
-    if (this.ensureStateLoaded(initialPolicy) !== undefined) {
-                                                                      
-    }
+    this.ensureStateLoaded(initialPolicy);
     const policy = this.resolvePolicy(provider, model);
     if (!policy.active) return undefined;
 
     const now = new Date().toISOString();
     const state = deriveWorkState(event.messages, policy.checks);
     this.lastSeenMessageCount = Math.max(this.lastSeenMessageCount, state.messageCount);
+    this.captureReceipts(event.turnId, event.messages, policy.checks);
 
                                                                                       
     const previousApplied = this.lastAppliedByTurn.get(event.turnId);
@@ -256,6 +539,18 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
               : String(event.draft.error),
         });
       } else {
+        const toolArgsText =
+          lastMsg !== undefined && lastMsg.role === 'assistant'
+            ? lastMsg.toolCalls.map((c) => c.arguments ?? '').join(' ')
+            : '';
+        const prefillDrifted =
+          previousApplied.usedPrefillOnly &&
+          (nextTools.length === 0 || /\b(?:ls\s+-|dir\s+\/|pwd\b|os\.walk)/i.test(toolArgsText));
+        if (previousApplied.usedPrefillOnly) {
+          this.modelStatsByKey[key] = updateAdaptiveModelStats(this.modelStatsByKey[key], {
+            prefillDrifted,
+          });
+        }
         await this.emitAudit(policy, {
           ts: now,
           agentId: this.scope.agentId,
@@ -274,6 +569,7 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
           remainingBefore: previousApplied.remainingBefore,
           cacheReadBefore: previousApplied.cacheReadBefore,
           cacheReadAfter,
+          verifySource: previousApplied.verifySource,
         });
       }
     }
@@ -285,7 +581,7 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
       this.pendingPlans.delete(event.turnId);
     }
 
-    const goalCheck =
+    const explicitGoalCheck =
       policy.checks.goalCheckCmd.length > 0
         ? await runGoalCheck(
             policy.checks.goalCheckCmd,
@@ -295,8 +591,34 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
             signal,
           )
         : undefined;
+    const inferredSignal =
+      explicitGoalCheck === undefined ? inferInferredVerify(state, policy.checks) : undefined;
+    const inferredFresh =
+      inferredSignal !== undefined &&
+      inferredSignal.seq > (this.lastInferredVerifySeqByTurn.get(event.turnId) ?? 0);
+    if (inferredFresh && inferredSignal !== undefined) {
+      this.lastInferredVerifySeqByTurn.set(event.turnId, inferredSignal.seq);
+    }
+    const inferredGoalCheck =
+      inferredFresh && inferredSignal !== undefined
+        ? inferredVerifyToGoalCheckResult(inferredSignal)
+        : undefined;
+    const goalCheck = explicitGoalCheck ?? inferredGoalCheck;
+    const verifySource: VerifySource | undefined =
+      explicitGoalCheck !== undefined
+        ? 'goal_check'
+        : inferredGoalCheck !== undefined
+          ? 'inferred_verify'
+          : undefined;
+    const verifyCmd =
+      explicitGoalCheck !== undefined
+        ? policy.checks.goalCheckCmd
+        : inferredGoalCheck !== undefined
+          ? (inferredSignal?.cmd ?? '')
+          : '';
 
     const activeGoalObjective = this.resolveActiveGoalObjective();
+    const prevRemaining = this.ledger.exportSnapshot().remainingCount;
     this.ledger.syncFromGoalCheck(goalCheck, {
       unverifiedFiles: state.editedFiles,
       unverifiedLines: state.unverifiedLines,
@@ -304,10 +626,102 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
       goalObjective: activeGoalObjective,
     });
     if (goalCheck !== undefined) {
+      const verifyOutput = `${goalCheck.stdoutTail}\n${goalCheck.stderrTail}`.trim();
+      const verifyReceipt = createVerifyReceipt({
+        step: event.step,
+        toolCallId: `cg_verify_${event.turnId}_${event.step}`,
+        cmd: verifyCmd,
+        outputText: verifyOutput,
+        exitCode: goalCheck.exitCode ?? (goalCheck.ok ? 0 : 1),
+        prevVerify: this.lastVerifyReceipt,
+      });
+      this.memory.recordReceipt(verifyReceipt);
+      const improvedRed =
+        prevRemaining !== undefined &&
+        goalCheck.redCount !== undefined &&
+        goalCheck.redCount < prevRemaining;
+      const regressionFree =
+        goalCheck.ok ||
+        (verifyReceipt.deltaVsPrev !== undefined &&
+          verifyReceipt.deltaVsPrev.regressed.length === 0 &&
+          (goalCheck.redCount ?? 1) === 0);
+      if (improvedRed) {
+        const hintTarget = this.lastVerifyReceipt?.failedItems[0];
+        this.memory.stageSessionRecipe({
+          scopeKey: this.getScopeKey(),
+          errorSig: hintTarget?.canonicalErrorSig ?? hintTarget?.signature ?? `red:${prevRemaining}`,
+          hint: `Fixed via ${verifyCmd} (red ${prevRemaining} -> ${goalCheck.redCount})`,
+          verifyCmd,
+          filePath: hintTarget?.file,
+          deltaRemaining: goalCheck.redCount - prevRemaining,
+        });
+      }
+      if (regressionFree && this.memory.hasStagedRecipes(this.getScopeKey())) {
+        const gitState = await captureWorkspaceGitState(this.metadata.effectiveCwd, { signal });
+        const promoted: { promoted: VerifiedRecipe[]; rejectedReason?: string } = gitState.ok
+          ? this.memory.promoteStagedRecipes({
+              scopeKey: this.getScopeKey(),
+              regressionFree: true,
+              diffText: gitState.diff,
+              treeHash: gitState.treeHash,
+            })
+          : { promoted: [], rejectedReason: `diff_unavailable:${gitState.reason}` };
+        if (promoted.rejectedReason !== undefined) {
+          await this.emitAudit(policy, {
+            ts: now,
+            agentId: this.scope.agentId,
+            turnId: event.turnId,
+            step: event.step,
+            provider,
+            model,
+            mode: policy.mode,
+            kind: 'recipe_promotion_rejected',
+            reason: `anti-cheat diff scan: ${promoted.rejectedReason}`,
+          });
+        }
+        for (const savedRecipe of promoted.promoted) {
+          if (this.associativeMemory?.current !== undefined) {
+            void this.associativeMemory.current
+              .writeNote(
+                `[verified_recipe] ${savedRecipe.errorSig} -> ${savedRecipe.hint}`,
+                'project',
+                'external',
+              )
+              .catch(() => {});
+          }
+        }
+      }
+      this.lastVerifyReceipt = verifyReceipt;
+      if (goalCheck.ok || improvedRed || verifyReceipt.deltaVsPrev?.fixed.length) {
+        this.epochCounter += 1;
+        this.memory.recordFactCard(
+          buildFactCard({
+            epochId: `ep_${this.epochCounter}`,
+            stepRange: [Math.max(1, event.step - 6), event.step],
+            receipts: this.memory.recentReceipts(40),
+            openFacts: {
+              unverifiedFiles: state.editedFiles,
+              activeFails: verifyReceipt.failedItems.map((i) => i.id),
+              quarantined: this.ledger.quarantinedItems().map((i) => i.id),
+            },
+          }),
+        );
+      }
       this.persistState(policy);
     }
 
-    const blocker = detectRealBlocker(state.lastAssistantText, state.lastErrorText);
+    const hasUnverifiedEdits =
+      state.editedFiles.length > 0 && state.lastEditSeq > state.lastVerifySeq;
+    const hasFailedVerify = state.lastVerifyExit !== undefined && state.lastVerifyExit !== 0;
+    const hasGoalRemaining =
+      goalCheck !== undefined && (!goalCheck.ok || (goalCheck.redCount ?? 0) > 0);
+    const hasLedgerRemaining = (this.ledger.exportSnapshot().remainingCount ?? 0) > 0;
+    const hasUnfinishedWork =
+      hasUnverifiedEdits || hasFailedVerify || hasGoalRemaining || hasLedgerRemaining;
+
+    const blocker = detectRealBlocker(state.lastAssistantText, state.lastErrorText, {
+      hasUnfinishedWork,
+    });
     if (blocker.blocked) {
       await this.emitAudit(policy, {
         ts: now,
@@ -325,9 +739,100 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
     }
 
     const evaluation = evaluateCompletion(state, blocker, goalCheck);
-    const hallucinated = detectHallucinatedPass(state, goalCheck?.redCount);
+    const authoritativeGreen = isAuthoritativeGreenGoalCheck(goalCheck);
+    const hallucinated = detectHallucinatedPass(state, goalCheck?.redCount, authoritativeGreen);
     const violations: Violation[] =
       evaluation.type === 'reject' ? [...evaluation.violations] : [];
+    if (blocker.kind === BLOCKER_KINDS.PSEUDO_BLOCKER_REJECTED && hasUnfinishedWork) {
+      violations.push({
+        code: 'pseudo_blocker_rejected',
+        message:
+          blocker.reason ?? 'Deferred unfinished work with a pseudo-blocker instead of continuing.',
+      });
+    }
+    const auditTargetFiles = state.allEditedFiles ?? state.editedFiles;
+    if ((policy.immutableOracle || policy.diffAntiCheat) && auditTargetFiles.length > 0) {
+      const gitState = await captureWorkspaceGitState(this.metadata.effectiveCwd, { signal });
+      const scopedDiff =
+        gitState.ok && gitState.diff.length > 0
+          ? filterDiffToEditedFiles(gitState.diff, auditTargetFiles)
+          : '';
+      if (scopedDiff.length > 0) {
+        if (policy.immutableOracle) {
+          const oracleVerdict = evaluateOracleGate(scopedDiff);
+          if (!oracleVerdict.ok) {
+            const oracleSummary = oracleVerdict.violations
+              .map((v) => v.message)
+              .filter((m) => m.length > 0)
+              .join('; ');
+            violations.unshift({
+              code: 'oracle_tampering',
+              message:
+                oracleSummary.length > 0
+                  ? oracleSummary
+                  : 'Immutable oracle gate rejected test or config tampering.',
+              details: {
+                violationCount: oracleVerdict.violations.length,
+                files: oracleVerdict.violations.map((v) => v.filePath),
+              },
+            });
+          }
+        }
+        if (policy.diffAntiCheat) {
+          const antiCheat = scanDiffAntiCheat(scopedDiff);
+          if (antiCheat.hardViolations.length > 0) {
+            const hasStub = antiCheat.hardViolations.some(
+              (f) => f.code === CHEAT_HARD_CODES.STUB_OR_SKELETON,
+            );
+            const hasCheat = antiCheat.hardViolations.some(
+              (f) =>
+                f.code === CHEAT_HARD_CODES.SUPPRESSION_OR_SKIP ||
+                f.code === CHEAT_HARD_CODES.ASSERTION_DELETED,
+            );
+            if (hasStub) {
+              violations.unshift({
+                code: 'stub_or_skeleton_added',
+                message:
+                  antiCheat.reason ??
+                  'Diff anti-cheat blocked stub or skeleton placeholder code.',
+                details: {
+                  findings: antiCheat.hardViolations.map(
+                    (f) => `${f.code}@${f.filePath ?? 'unknown'}`,
+                  ),
+                },
+              });
+            }
+            if (hasCheat) {
+              violations.unshift({
+                code: 'test_cheating_in_diff',
+                message:
+                  antiCheat.reason ??
+                  'Diff anti-cheat blocked test skip or type suppression.',
+                details: {
+                  findings: antiCheat.hardViolations.map(
+                    (f) => `${f.code}@${f.filePath ?? 'unknown'}`,
+                  ),
+                },
+              });
+            }
+          }
+        }
+        if (policy.activationTier === 'queue_driven') {
+          const wiring = checkWiringAndOrphans(scopedDiff);
+          if (!wiring.ok) {
+            violations.unshift({
+              code: 'orphan_unwired_module',
+              message:
+                wiring.orphanModules[0]?.reason ??
+                'Newly added module is not imported or wired into any caller.',
+              details: {
+                orphanFiles: wiring.orphanModules.map((m) => m.filePath),
+              },
+            });
+          }
+        }
+      }
+    }
     if (hallucinated !== undefined) {
       violations.unshift({
         code: 'hallucinated_pass',
@@ -347,6 +852,7 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
         mode: policy.mode,
         kind: policy.mode === 'observe' ? 'observe_allow' : 'allow_done',
         remainingAfter: goalCheck?.ok ? (goalCheck.redCount ?? 0) : goalCheck?.redCount,
+        verifySource,
       });
       this.clearTurn(event.turnId);
       return undefined;
@@ -357,6 +863,7 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
       repeatActionThreshold: policy.repeatActionThreshold,
       detectBlindWrite: policy.detectBlindWrite,
       redCount: goalCheck?.redCount,
+      hostGoalCheckGreen: authoritativeGreen,
     });
     const progressSig = computeProgressSig(state, goalCheck);
 
@@ -376,6 +883,7 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
         unverifiedLines: state.unverifiedLines,
         remainingBefore: goalCheck?.redCount,
         cacheReadBefore: state.lastAssistantUsage?.inputCacheRead,
+        verifySource,
       });
       return undefined;
     }
@@ -413,6 +921,69 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
       }
     }
 
+    let hardResetSuggested = false;
+    if (policy.quarantineBreaker && activeItemLabel !== undefined) {
+      const lastMsg = event.messages.at(-1);
+      const zeroToolTurn =
+        lastMsg?.role === 'assistant' && (lastMsg.toolCalls?.length ?? 0) === 0;
+      const stallDecision = this.breaker.recordItemStall({
+        itemId: activeItemLabel,
+        progressSig,
+        zeroToolTurn,
+      });
+      if (stallDecision.action === STALL_ACTIONS.HARD_RESET) {
+        hardResetSuggested = true;
+      } else if (
+        stallDecision.action === STALL_ACTIONS.QUARANTINE_ITEM &&
+        quarantinedItemId === undefined
+      ) {
+        const q = this.ledger.recordAttempt(
+          activeItemLabel,
+          1,
+          'Quarantined after repeated zero-progress stalls post reset',
+        );
+        if (q.quarantined !== undefined) {
+          quarantinedItemId = q.quarantined.id;
+          activeItemLabel = q.nextActive?.label;
+          this.persistState(policy);
+          await this.emitAudit(policy, {
+            ts: now,
+            agentId: this.scope.agentId,
+            turnId: event.turnId,
+            step: event.step,
+            provider,
+            model,
+            mode: policy.mode,
+            kind: 'item_quarantined',
+            quarantinedItemId,
+            activeItemLabel,
+            reason: 'Quarantined after repeated stalls post hard reset',
+          });
+        }
+      } else if (stallDecision.action === STALL_ACTIONS.HARNESS_STALL_ABORT) {
+        this.escalationCount += 1;
+        await this.emitAudit(policy, {
+          ts: now,
+          agentId: this.scope.agentId,
+          turnId: event.turnId,
+          step: event.step,
+          provider,
+          model,
+          mode: policy.mode,
+          kind: 'escalate_breaker',
+          violations: violationCodes(violations),
+          invariants: findings.map((f) => f.code),
+          progressSig,
+          consecutiveNoProgress: stallDecision.consecutiveStalls,
+          remainingBefore: goalCheck?.redCount,
+          verifySource,
+          reason: 'harness_stall_abort',
+        });
+        this.clearTurn(event.turnId);
+        return undefined;
+      }
+    }
+
     const breakerCheck = this.breaker.recordStop(
       event.turnId,
       progressSig,
@@ -435,10 +1006,25 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
         progressSig,
         consecutiveNoProgress: breakerCheck.consecutiveNoProgress,
         remainingBefore: goalCheck?.redCount,
+        verifySource,
         reason,
       });
       this.clearTurn(event.turnId);
       return undefined;
+    }
+
+    const modelKey = `${provider}:${model}`;
+    const blindWriteFailed =
+      state.blindWrites.length > 0 &&
+      (violations.some((v) => v.code === 'verification_failed') ||
+        (goalCheck !== undefined && !goalCheck.ok));
+    this.modelStatsByKey[modelKey] = updateAdaptiveModelStats(this.modelStatsByKey[modelKey], {
+      hallucinatedPass: hallucinated !== undefined,
+      blindWriteFailed: state.blindWrites.length > 0 ? blindWriteFailed : undefined,
+      stalled: breakerCheck.consecutiveNoProgress >= 2,
+    });
+    if (hallucinated !== undefined || blindWriteFailed || breakerCheck.consecutiveNoProgress >= 2) {
+      this.persistState(policy);
     }
 
     const hostVerify = policy.injectHostVerifyResult
@@ -449,6 +1035,28 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
           policy.checks,
         )
       : undefined;
+
+    const activeEliminated = this.memory
+      .recentFactCards(4)
+      .flatMap((c) => c.eliminatedHypotheses)
+      .filter((h) => h.status !== 'stale_hint');
+    const eliminatedApproaches = [
+      ...new Set(
+        activeEliminated.map((h) =>
+          h.tried.trim().length > 0 ? `${h.target}: ${h.tried.trim()}` : h.target,
+        ),
+      ),
+    ].slice(0, 2);
+    const verifyCue = [
+      ...(this.lastVerifyReceipt?.failedItems.map((i) => `${i.canonicalErrorSig ?? ''} ${i.signature}`) ?? []),
+      state.lastVerifyTail ?? '',
+    ]
+      .join(' ')
+      .trim();
+    const priorRecipeHint =
+      verifyCue.length > 0
+        ? this.memory.matchRecipes(this.getScopeKey(), verifyCue, 1)[0]?.hint
+        : undefined;
 
     const plan = buildRewritePlan({
       turnId: event.turnId,
@@ -464,8 +1072,97 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
       quarantinedItemId,
       progressSig,
       consecutiveNoProgress: breakerCheck.consecutiveNoProgress,
+      verifyCmd,
+      verifySource,
+      verifyDelta: this.lastVerifyReceipt?.deltaVsPrev,
+      eliminatedHypotheses: eliminatedApproaches,
+      priorRecipeHint,
     });
-    this.pendingPlans.set(event.turnId, plan);
+    const regressedCount = this.lastVerifyReceipt?.deltaVsPrev?.regressed.length ?? 0;
+    const refinerTrigger = shouldTriggerRefiner({
+      consecutiveNoProgress: breakerCheck.consecutiveNoProgress,
+      failedEditCountInEpoch: state.invalidToolArgErrors,
+      hasExtractedLocationOrItem:
+        activeItemLabel !== undefined ||
+        (this.lastVerifyReceipt?.failedItems.length ?? 0) > 0,
+      regressedCount,
+    });
+    const primaryErrorSig =
+      this.lastVerifyReceipt?.failedItems[0]?.canonicalErrorSig ??
+      this.lastVerifyReceipt?.failedItems[0]?.signature;
+    const refinerGate = this.refinerController.canTrigger({
+      step: event.step,
+      errorSig: primaryErrorSig,
+    });
+    let finalPlan = plan;
+    if (
+      this.refinerGenerator !== undefined &&
+      policy.refinerEnabled &&
+      refinerTrigger !== undefined &&
+      refinerGate.allowed &&
+      plan.rewrittenThinking !== undefined
+    ) {
+      const allowedTokens = new Set<string>([
+        ...state.editedFiles,
+        ...state.readFiles,
+        ...(this.lastVerifyReceipt?.failedItems
+          .map((i) => i.file)
+          .filter((f): f is string => f !== undefined) ?? []),
+      ]);
+      const refinerStateSummary = buildRefinerStateSummary({
+        ledgerTag: this.ledger.formatInlineTag(),
+        baseThinking: plan.rewrittenThinking,
+        verifyDelta: this.lastVerifyReceipt?.deltaVsPrev,
+        eliminatedApproaches,
+        priorRecipeHint,
+      });
+      const allowedTools = new Set<string>([
+        ...policy.checks.readToolNames,
+        ...policy.checks.editToolNames,
+        ...policy.checks.shellToolNames,
+        'grep',
+        'glob',
+      ]);
+      const outcome = await runGatedRefiner({
+        timeoutMs: 12_000,
+        fallbackThinking: plan.rewrittenThinking,
+        firewall: {
+          allowedEvidenceTokens: allowedTokens,
+          allowedTools,
+          activeEliminated,
+          hasFalsePassClaim: (text) =>
+            detectHallucinatedPass(
+              { ...state, lastAssistantText: text },
+              goalCheck?.redCount,
+              authoritativeGreen,
+            ) !== undefined,
+        },
+        generate: (refSignal) =>
+          this.refinerGenerator!({
+            trigger: refinerTrigger,
+            stateSummary: refinerStateSummary,
+            allowedEvidenceTokens: [...allowedTokens],
+            allowedTools: [...allowedTools],
+            language: policy.rewriteLanguage,
+            modelAlias: policy.refinerModel,
+            signal: refSignal,
+          }),
+      });
+      this.refinerController.recordAttempt({
+        step: event.step,
+        errorSig: primaryErrorSig,
+        usedRefiner: outcome.usedRefiner,
+      });
+      if (outcome.usedRefiner) {
+        finalPlan = { ...plan, rewrittenThinking: outcome.thinking };
+      } else {
+        this.logger.debug('completionGuard refiner fell back to V5.1 template', {
+          trigger: refinerTrigger,
+          reason: outcome.fallbackReason,
+        });
+      }
+    }
+    this.pendingPlans.set(event.turnId, finalPlan);
     this.interceptCount += 1;
     if (plan.hostVerify !== undefined) {
       this.hostVerifyInjectionCount += 1;
@@ -480,6 +1177,7 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
         kind: 'host_verify_injected',
         hostVerifyInjected: true,
         remainingBefore: goalCheck?.redCount,
+        verifySource,
         reason: `${plan.hostVerify.command} (exit=${plan.hostVerify.exitCode})`,
       });
     }
@@ -505,10 +1203,11 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
       activeItemLabel,
       objective: activeGoalObjective?.slice(0, 200),
       unverifiedLines: state.unverifiedLines,
-      originalThinkingTail: plan.originalThinkingTail,
-      injectedThinking: plan.rewrittenThinking,
+      originalThinkingTail: finalPlan.originalThinkingTail,
+      injectedThinking: finalPlan.rewrittenThinking,
       remainingBefore: goalCheck?.redCount,
       cacheReadBefore: plan.cacheReadBefore,
+      verifySource,
     });
 
     return {
@@ -523,6 +1222,10 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
           progressSig,
           consecutiveNoProgress: breakerCheck.consecutiveNoProgress,
           mode: policy.mode,
+          activationTier: policy.activationTier,
+          controlRoutingMode: policy.controlRoutingMode,
+          stackRequiredToolChoice: policy.stackRequiredToolChoice,
+          hardResetSuggested,
           usedThinkingRewrite: plan.useThinkingRewrite,
           usedPrefillOnly: plan.usePrefillOnly,
           quarantinedItemId,
@@ -550,39 +1253,68 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
       return undefined;
     }
 
-                                                                    
+    const state = deriveWorkState(event.messages, policy.checks);
+
     const plan = this.pendingPlans.get(event.turnId);
     if (plan !== undefined) {
       this.pendingPlans.delete(event.turnId);
-      const state = deriveWorkState(event.messages, policy.checks);
-      const rewritten = applyRewritePlan(event.messages, plan, state.historyReasoningKey);
+      const effectivePlan = clampRewritePlanToPolicy(plan, policy);
+      const rewritten = applyRewritePlan(event.messages, effectivePlan, state.historyReasoningKey);
       this.lastSeenMessageCount = rewritten.length;
+
+      const postRewriteObs = this.prefixTracker.observe({
+        step: event.step,
+        messages: rewritten,
+        cacheReadTokens: state.lastAssistantUsage?.inputCacheRead,
+      });
+      if (postRewriteObs.mutatedInsideFrozenWindow) {
+        this.logger.debug('completionGuard detected prefix byte drift after rewrite', {
+          step: event.step,
+          firstChangedIndex: postRewriteObs.diff.firstChangedIndex,
+        });
+      }
 
       this.lastAppliedByTurn.set(event.turnId, {
         turnId: event.turnId,
         injectedAtStep: event.step,
         provider,
         model,
-        usedThinkingRewrite: plan.useThinkingRewrite,
-        usedPrefillOnly: plan.usePrefillOnly,
-        hostVerifyInjected: plan.hostVerify !== undefined,
-        progressSig: plan.progressSig,
-        remainingBefore: plan.remainingBefore,
-        cacheReadBefore: plan.cacheReadBefore,
-        injectedThinking: plan.rewrittenThinking,
+        usedThinkingRewrite: effectivePlan.useThinkingRewrite,
+        usedPrefillOnly: effectivePlan.usePrefillOnly,
+        hostVerifyInjected: effectivePlan.hostVerify !== undefined,
+        progressSig: effectivePlan.progressSig,
+        remainingBefore: effectivePlan.remainingBefore,
+        cacheReadBefore: effectivePlan.cacheReadBefore,
+        injectedThinking: effectivePlan.rewrittenThinking,
+        lastErrorSig: this.lastVerifyReceipt?.failedItems[0]?.signature,
+        verifyCmd: effectivePlan.verifyCmd ?? (policy.checks.goalCheckCmd || undefined),
+        verifySource: effectivePlan.verifySource,
+        wasBlindWritePresent: state.blindWrites.length > 0,
       });
 
       return { messages: rewritten };
     }
 
-    const state = deriveWorkState(event.messages, policy.checks);
+    const driftObs = this.prefixTracker.observe({
+      step: event.step,
+      messages: event.messages,
+      cacheReadTokens: state.lastAssistantUsage?.inputCacheRead,
+    });
+    if (driftObs.mutatedInsideFrozenWindow) {
+      this.logger.debug('completionGuard detected prefix byte drift', {
+        step: event.step,
+        firstChangedIndex: driftObs.diff.firstChangedIndex,
+      });
+    }
 
-                                                                                            
+    this.captureReceipts(event.turnId, event.messages, policy.checks);
+
     const compacted =
       policy.rehydrateAfterCompaction &&
       this.lastSeenMessageCount > 4 &&
       event.messages.length + 2 < this.lastSeenMessageCount;
     this.lastSeenMessageCount = event.messages.length;
+    const injectionFloor = trailingToolStart(event.messages);
 
     if (compacted) {
                                                                                                         
@@ -592,6 +1324,7 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
           event.messages,
           tag,
           'Context was compacted; continue strictly from this objective ledger state.',
+          injectionFloor,
         );
         if (patched !== undefined) {
           this.compactionRehydrationCount += 1;
@@ -646,11 +1379,37 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
     const notes: string[] = [];
     if (hitEditThreshold || hitLineThreshold) {
       notes.push(
-        `Checkpoint: ${state.editedFiles.length} file(s) / ~${state.unverifiedLines} lines unverified; verify before continuing or wrapping up.`,
+        `Checkpoint: ${state.editedFiles.length} file(s) / ~${state.unverifiedLines} lines changed, not yet verified; finish the remaining planned work first, then verify once at the end.`,
       );
     }
     for (const f of warnFindings) {
       notes.push(`Guard(${f.code}): ${f.message}`);
+    }
+    const cueText = `${state.editedFiles.join(' ')} ${state.lastVerifyTail ?? ''}`.trim();
+    if (cueText.length > 0) {
+      const recalled = this.memory.reactivateForCue(cueText, 320, Date.now(), {
+        epochId: `ep_${this.epochCounter}`,
+      });
+      if (recalled !== undefined) {
+        notes.push(recalled);
+      }
+      const recipes = this.memory.matchRecipes(this.getScopeKey(), cueText, 1);
+      for (const recipe of recipes) {
+        notes.push(`[memory:verified x${recipe.confirmedCount}] ${recipe.hint}`);
+      }
+      if (this.gitMemory?.current !== undefined && state.editedFiles[0] !== undefined) {
+        const editedFile = state.editedFiles[0];
+        void this.gitMemory.current
+          .fileBlock(editedFile)
+          .then((block) => {
+            if (block.trim().length > 0) {
+              this.memory.recordNote(
+                `[git:recent] ${editedFile}: ${block.replaceAll(/\s+/g, ' ').trim().slice(0, 120)}`,
+              );
+            }
+          })
+          .catch(() => {});
+      }
     }
     const tag = this.ledger.formatInlineTag();
     const notesText = notes.join(' ');
@@ -658,7 +1417,7 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
     if (this.lastProactivePayloadByTurn.get(event.turnId) === payloadKey) {
       return undefined;
     }
-    const patched = injectInlineLedgerIntoLastTool(event.messages, tag, notesText);
+    const patched = injectInlineLedgerIntoLastTool(event.messages, tag, notesText, injectionFloor);
     if (patched === undefined) return undefined;
 
     this.lastProactiveSeqByTurn.set(event.turnId, state.seq);
@@ -684,6 +1443,14 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
     const initialPolicy = this.resolvePolicy(provider, model);
     const stateFile = this.ensureStateLoaded(initialPolicy);
     const policy = this.resolvePolicy(provider, model);
+    const modelKey = `${provider}:${model}`;
+    const modelStats = this.modelStatsByKey[modelKey];
+    const adaptivePolicy = deriveAdaptivePolicy(modelStats, {
+      proactiveEditThreshold: policy.proactiveEditThreshold,
+      proactiveLineThreshold: policy.proactiveLineThreshold,
+      maxAttemptsPerItem: policy.maxAttemptsPerItem,
+    });
+    const recipes = this.memory.exportRecipes()[this.getScopeKey()] ?? [];
     return {
       active: policy.active,
       mode: policy.mode,
@@ -697,9 +1464,25 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
       compactionRehydrations: this.compactionRehydrationCount,
       hostVerifyInjections: this.hostVerifyInjectionCount,
       quarantinedCount: this.ledger.quarantinedItems().length,
+      recipeCount: recipes.length,
       stateFile,
       ledger: this.ledger.exportSnapshot(),
+      modelStats,
+      adaptivePolicy,
+      recentFactCards: this.memory.recentFactCards(4),
     };
+  }
+
+  buildHandoffBundle(cue?: string): HandoffBundle {
+    const snap = this.ledger.exportSnapshot();
+    return this.memory.buildHandoffBundle({
+      objective: snap.lastGoalObjective,
+      remainingCount: snap.remainingCount,
+      unverifiedFiles: snap.unverifiedFiles,
+      quarantinedIds: snap.items.filter((i) => i.status === 'quarantined').map((i) => i.id),
+      nextActionHint: this.ledger.activeItem()?.label,
+      cue,
+    });
   }
 
   exportLedgerSnapshot(): ExecutionLedgerSnapshot {
@@ -715,6 +1498,8 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
     this.lastAppliedByTurn.delete(turnId);
     this.lastProactiveSeqByTurn.delete(turnId);
     this.lastProactivePayloadByTurn.delete(turnId);
+    this.lastReceiptSeqByTurn.delete(turnId);
+    this.lastInferredVerifySeqByTurn.delete(turnId);
     this.breaker.clearTurn(turnId);
   }
 
@@ -723,8 +1508,13 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
     this.lastAppliedByTurn.clear();
     this.lastProactiveSeqByTurn.clear();
     this.lastProactivePayloadByTurn.clear();
+    this.lastReceiptSeqByTurn.clear();
+    this.lastInferredVerifySeqByTurn.clear();
     this.breaker.clear();
     this.ledger.clear();
+    this.memory.clear();
+    this.refinerController.clear();
+    this.prefixTracker.clear();
     super.dispose();
   }
 }

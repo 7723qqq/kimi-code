@@ -7,6 +7,7 @@ import { describe, expect, it, mock } from 'bun:test';
 import type { FetchLike } from '#/_base/utils/fetchLike';
 import { rankPassages, WebCache } from '#/features/web/app/cache/webCache';
 import { LocalFetchURLProvider } from '#/features/web/app/providers/local-fetch-url';
+import { extractHtmlMetadata, fetchUrlMetadata } from '#/features/web/app/urlMetadata';
 import { extractPdfText } from '#/features/web/app/providers/pdf-extract';
 import { IHostTimers, type IHostTimerHandle } from '#/os/interface/hostTimers';
 import { waitUntil } from '#test/helpers/waitFor';
@@ -82,6 +83,68 @@ function htmlResponse(body: string, contentType: string): Response {
     headers: { 'content-type': contentType },
   });
 }
+
+describe('fetchUrlMetadata', () => {
+  it('prefers og:title and decodes HTML entities', () => {
+    const html = `<html><head>
+      <meta property="og:title" content="Fix parser &amp; editor &lt;links&gt;" />
+      <meta property="og:site_name" content="Example Docs" />
+      <title>Fallback title</title>
+    </head><body>ignored</body></html>`;
+    expect(extractHtmlMetadata(html)).toEqual({
+      title: 'Fix parser & editor <links>',
+      siteName: 'Example Docs',
+    });
+    expect(extractHtmlMetadata('<title>Plain &amp; simple</title>')).toEqual({
+      title: 'Plain & simple',
+      siteName: null,
+    });
+  });
+
+  it('follows redirects and stops after </head> without reading a huge body', async () => {
+    const fetchImpl = mock<FetchLike>()
+      .mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: '/final' } }))
+      .mockResolvedValueOnce(htmlResponse('<head><title>Redirected</title></head><body>body</body>', 'text/html; charset=utf-8'));
+    const result = await fetchUrlMetadata('http://127.0.0.1:1337/start', { fetchImpl });
+    expect(result).toEqual({ url: 'http://127.0.0.1:1337/final', title: 'Redirected', siteName: null });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it('drops the title when a redirect lands on a sign-in page', async () => {
+    const loginByQuery = mock<FetchLike>()
+      .mockResolvedValueOnce(new Response(null, {
+        status: 302,
+        headers: { location: 'https://accounts.example.test/page?redirect_uri=https%3A%2F%2Fdocs.example.test%2Fdoc%2Fabc' },
+      }))
+      .mockResolvedValueOnce(htmlResponse('<head><title>Welcome</title></head>', 'text/html'));
+    expect((await fetchUrlMetadata('https://docs.example.test/doc/abc', { fetchImpl: loginByQuery })).title).toBeNull();
+
+    const loginByPath = mock<FetchLike>()
+      .mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: 'https://id.example.test/login' } }))
+      .mockResolvedValueOnce(htmlResponse('<head><title>Log in</title></head>', 'text/html'));
+    expect((await fetchUrlMetadata('https://wiki.example.test/page/1', { fetchImpl: loginByPath })).title).toBeNull();
+
+    const direct = mock<FetchLike>().mockResolvedValue(htmlResponse('<head><title>Login flow design</title></head>', 'text/html'));
+    expect((await fetchUrlMetadata('https://example.test/docs/login', { fetchImpl: direct })).title).toBe('Login flow design');
+  });
+
+  it('returns null title for non-HTML responses and upstream errors', async () => {
+    const nonHtml = await fetchUrlMetadata('http://127.0.0.1:1337/a.pdf', {
+      fetchImpl: mock<FetchLike>().mockResolvedValue(htmlResponse('%PDF-1.7', 'application/pdf')),
+    });
+    expect(nonHtml.title).toBeNull();
+    const missing = await fetchUrlMetadata('http://127.0.0.1:1337/missing', {
+      fetchImpl: mock<FetchLike>().mockResolvedValue(new Response('not found', { status: 404 })),
+    });
+    expect(missing.title).toBeNull();
+  });
+
+  it('rejects non-http(s) schemes before fetching', async () => {
+    const fetchImpl = mock<FetchLike>();
+    await expect(fetchUrlMetadata('file:///etc/passwd', { fetchImpl })).rejects.toThrow();
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+});
 
 describe('LocalFetchURLProvider requests', () => {
   it('fetches a loopback IPv4 literal', async () => {

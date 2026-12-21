@@ -19,19 +19,19 @@ function makeHandler(overrides: Partial<Parameters<typeof createQuitConfirmHandl
   const confirmWithCheckbox = vi.fn().mockResolvedValue({ confirmed: true, checked: true });
   const cancelCurrent = vi.fn();
   const isBusy = vi.fn(() => false);
-  const isOverlayOpen = vi.fn(() => false);
+  const isBlockingOverlayOpen = vi.fn(() => false);
   const respond = vi.fn();
   const handler = createQuitConfirmHandler({
     confirm,
     confirmWithCheckbox,
     cancelCurrent,
     isBusy,
-    isOverlayOpen,
+    isBlockingOverlayOpen,
     respond,
     t: (key, params) => (params === undefined ? key : `${key}:${String(params['count'])}`),
     ...overrides,
   });
-  return { handler, confirm, confirmWithCheckbox, cancelCurrent, isBusy, isOverlayOpen, respond };
+  return { handler, confirm, confirmWithCheckbox, cancelCurrent, isBusy, isBlockingOverlayOpen, respond };
 }
 
 describe('createQuitConfirmHandler', () => {
@@ -87,16 +87,16 @@ describe('createQuitConfirmHandler', () => {
     expect(respond).toHaveBeenCalledWith('unavailable', 9, false);
   });
 
-  it('responds unavailable without prompting while an interruptive overlay is open', async () => {
-    const { handler, confirm, respond } = makeHandler({ isOverlayOpen: vi.fn(() => true) });
+  it('responds unavailable without prompting while a blocking overlay is open', async () => {
+    const { handler, confirm, respond } = makeHandler({ isBlockingOverlayOpen: vi.fn(() => true) });
     await handler.prompt(10, ['busy']);
     expect(confirm).not.toHaveBeenCalled();
     expect(respond).toHaveBeenCalledWith('unavailable', 10, false);
   });
 
-  it('prompts normally once the interruptive overlay is gone', async () => {
+  it('prompts normally once the blocking overlay is gone', async () => {
     let overlayOpen = true;
-    const { handler, confirm, respond } = makeHandler({ isOverlayOpen: vi.fn(() => overlayOpen) });
+    const { handler, confirm, respond } = makeHandler({ isBlockingOverlayOpen: vi.fn(() => overlayOpen) });
     await handler.prompt(11, ['busy']);
     expect(confirm).not.toHaveBeenCalled();
     expect(respond).toHaveBeenCalledWith('unavailable', 11, false);
@@ -181,7 +181,10 @@ describe('createQuitConfirmHandler', () => {
       expect(confirm).not.toHaveBeenCalled();
       expect(confirmWithCheckbox).toHaveBeenCalledWith({
         title: 'app.updateRestartTitle',
-        message: 'app.updateRestartMessageSessions\n• Fix login bug\n• Write tests',
+        blocks: [
+          { type: 'text', text: 'app.updateRestartMessageSessions' },
+          { type: 'list', items: ['Fix login bug', 'Write tests'] },
+        ],
         confirmLabel: 'app.updateRestartConfirm',
         cancelLabel: 'app.quitConfirmCancel',
         variant: 'primary',
@@ -212,8 +215,11 @@ describe('createQuitConfirmHandler', () => {
       await handler.prompt(8, ['busy', 'remote-control'], update(['A', 'B', 'C', 'D', 'E']));
       expect(confirmWithCheckbox).toHaveBeenCalledWith(
         expect.objectContaining({
-          message:
-            'app.updateRestartMessageSessions\n• A\n• B\n• C\napp.updateRestartMoreSessions:2\n\napp.updateRestartMessageRemoteControl',
+          blocks: [
+            { type: 'text', text: 'app.updateRestartMessageSessions' },
+            { type: 'list', items: ['A', 'B', 'C'], more: 'app.updateRestartMoreSessions:2' },
+            { type: 'text', text: 'app.updateRestartMessageRemoteControl' },
+          ],
         }),
       );
     });
@@ -241,7 +247,7 @@ describe('useQuitConfirm', () => {
       confirmWithCheckbox: vi.fn(),
       cancelCurrent: vi.fn(),
       isBusy: () => false,
-      isOverlayOpen: () => false,
+      isBlockingOverlayOpen: () => false,
       t: (key) => key,
     });
     expect(() => off()).not.toThrow();
@@ -273,7 +279,7 @@ describe('useQuitConfirm', () => {
         confirmWithCheckbox,
         cancelCurrent: vi.fn(),
         isBusy: () => false,
-        isOverlayOpen: () => false,
+        isBlockingOverlayOpen: () => false,
         t: (key) => key,
       });
       expect(promptListeners.size).toBe(1);

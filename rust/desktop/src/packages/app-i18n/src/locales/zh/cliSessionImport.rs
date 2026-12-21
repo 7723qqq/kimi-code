@@ -1,0 +1,52 @@
+//! Mirror of `packages/app-i18n/src/locales/zh/cliSessionImport.ts` (locale data, 17 leaf entries).
+#![allow(dead_code, unused_imports, unused_variables, non_snake_case, non_upper_case_globals)]
+
+use crate::prelude::*;
+
+pub const TS_SOURCE: &str = "packages/app-i18n/src/locales/zh/cliSessionImport.ts";
+
+/// Nested locale tree exactly as exported by the TS module.
+pub fn locale_tree() -> Value {
+    serde_json::from_str(r###"{
+  "noticeTitle": "Kimi Code CLI 新建的会话默认不在桌面端显示",
+  "noticeMessage": "升级后在 Kimi Code CLI（含 VS Code / ACP）中新建的会话不会自动出现在桌面端，已有会话保持显示。\n如需在桌面端使用 Kimi Code CLI 中的会话，可从左侧栏「项目-列表管理-导入会话」进行导入。",
+  "noticeConfirm": "我知道了",
+  "menuImport": "导入会话",
+  "dialogTitle": "导入 Kimi Code CLI 会话",
+  "dialogSubtitle": "选择需要在桌面端继续使用的会话，导入后按所在目录分组显示。",
+  "searchPlaceholder": "搜索标题、目录，或粘贴会话 ID / 链接",
+  "emptyNothingToImport": "没有可导入的 Kimi Code CLI 会话",
+  "emptyNoMatch": "未找到匹配的会话",
+  "untitled": "新会话",
+  "selectedCount": "已选 {n} 项",
+  "noSelection": "未选择会话",
+  "importAction": "导入（{n}）",
+  "importedToast": "已导入 {n} 个会话",
+  "importPartialFailed": "已导入 {succeeded} 个会话，{failed} 个失败",
+  "importFailedToast": "导入失败，请稍后重试",
+  "loadFailed": "加载会话失败，请稍后重试"
+}"###).unwrap_or(Value::Null)
+}
+
+/// Flattened `dotted.key -> text` entries.
+pub fn locale_entries() -> Vec<(&'static str, &'static str)> {
+    vec![
+        ("noticeTitle", "Kimi Code CLI 新建的会话默认不在桌面端显示"),
+        ("noticeMessage", "升级后在 Kimi Code CLI（含 VS Code / ACP）中新建的会话不会自动出现在桌面端，已有会话保持显示。\n如需在桌面端使用 Kimi Code CLI 中的会话，可从左侧栏「项目-列表管理-导入会话」进行导入。"),
+        ("noticeConfirm", "我知道了"),
+        ("menuImport", "导入会话"),
+        ("dialogTitle", "导入 Kimi Code CLI 会话"),
+        ("dialogSubtitle", "选择需要在桌面端继续使用的会话，导入后按所在目录分组显示。"),
+        ("searchPlaceholder", "搜索标题、目录，或粘贴会话 ID / 链接"),
+        ("emptyNothingToImport", "没有可导入的 Kimi Code CLI 会话"),
+        ("emptyNoMatch", "未找到匹配的会话"),
+        ("untitled", "新会话"),
+        ("selectedCount", "已选 {n} 项"),
+        ("noSelection", "未选择会话"),
+        ("importAction", "导入（{n}）"),
+        ("importedToast", "已导入 {n} 个会话"),
+        ("importPartialFailed", "已导入 {succeeded} 个会话，{failed} 个失败"),
+        ("importFailedToast", "导入失败，请稍后重试"),
+        ("loadFailed", "加载会话失败，请稍后重试"),
+    ]
+}

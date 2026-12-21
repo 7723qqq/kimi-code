@@ -7,7 +7,7 @@ import { TestInstantiationService } from '#/_base/di/test';
 import { Emitter } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { IEventService } from '#/app/event/event';
+import type { IEventService } from '#/app/event/event';
 import type { Event2 } from '#/app/event/event2';
 import { ISessionIndexMirror } from '#/app/sessionIndex/sessionIndex';
 import { IProjectService, type Project } from '#/app/project/project';
@@ -27,7 +27,7 @@ import {
   drainSessionMetadataWrites,
   SessionMetadata,
 } from '#/session/sessionMetadata/sessionMetadataService';
-import { SessionMetaUpdated } from '#/session/sessionMetadata/sessionMetaEvents';
+import type { SessionMetaUpdated } from '#/session/sessionMetadata/sessionMetaEvents';
 import { ISessionStateService } from '#/session/state/sessionState';
 import { SessionStateService } from '#/session/state/sessionStateService';
 import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
@@ -132,8 +132,8 @@ describe('SessionMetadata', () => {
     ix.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
     ix.stub(IProjectService, {
       _serviceBrand: undefined,
-      get: async () => undefined,
-      addVisibleClients: async () => undefined,
+      get: async () => {},
+      addVisibleClients: async () => {},
     } as unknown as IProjectService);
     ix.set(IAtomicDocumentStore, new SyncDescriptor(JsonAtomicDocumentStore));
     ix.set(ISessionMetadata, new SyncDescriptor(SessionMetadata));
@@ -440,11 +440,11 @@ describe('SessionMetadata', () => {
     jest.spyOn(store, 'set').mockRejectedValueOnce(new Error('disk full'));
 
     await expect(meta.setArchived(true)).rejects.toThrow('disk full');
-    await waitForAssertion(() =>
+    await waitForAssertion(() =>{ 
       expect(warn).toHaveBeenCalledWith('session metadata write failed', {
         sessionId: 's1',
         error: 'disk full',
-      }),
+      }); },
     );
     await drainSessionMetadataWrites();
   });

@@ -8,7 +8,7 @@ vi.mock('@moonshot-ai/app-core', () => ({
 }));
 
 vi.mock('@moonshot-ai/app-core/lib', () => ({
-  codeLanguageFromPath: () => undefined,
+  codeLanguageFromPath: () => {},
   logWarn: vi.fn(),
 }));
 
@@ -76,7 +76,7 @@ describe('HighlightedCode copy serialization with string code prop', () => {
     await nextTick();
 
     expect(wrapper.querySelectorAll('.hl-row').length).toBeLessThan(rows.length);
-    expect(wrapper.querySelector('.hl-row')?.getAttribute('data-line')).toBe('1');
+    expect(wrapper.querySelector('.hl-row').dataset.line).toBe('1');
     expect(selectAllAndCopy(wrapper).plain).toBe(rows.join('\n'));
   });
 

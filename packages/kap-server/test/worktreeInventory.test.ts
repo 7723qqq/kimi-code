@@ -415,7 +415,7 @@ describe('server-v2 worktree inventory', () => {
       await mkdir(locked);
       await writeFile(join(locked, 'file.txt'), 'x\n');
       await chmod(locked, 0o500);
-      onTestFinished(() => chmod(locked, 0o700).catch(() => undefined));
+      onTestFinished(() => chmod(locked, 0o700).catch(() => {}));
       return session;
     };
 

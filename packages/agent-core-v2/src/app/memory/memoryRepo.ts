@@ -1,3 +1,7 @@
+import { existsSync } from 'node:fs';
+
+import { join } from 'pathe';
+
 import { createDecorator } from '#/_base/di/instantiation';
 import { Disposable } from '#/_base/di/lifecycle';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
@@ -203,6 +207,10 @@ export class MemoryRepo extends Disposable implements IMemoryRepo {
   }
 
   async revert(sha: string): Promise<boolean> {
+    if (!/^[0-9a-f]{7,40}$/i.test(sha)) {
+      this.log.warn('memory repo revert rejected invalid sha', { dir: this.dir, sha });
+      return false;
+    }
     return this.serialize(async () => {
       if (!(await this.ensureRepo())) return false;
       const result = await this.run([
@@ -215,6 +223,9 @@ export class MemoryRepo extends Disposable implements IMemoryRepo {
         sha,
       ]);
       if (!result.ok) {
+        if (existsSync(join(this.dir, '.git', 'REVERT_HEAD'))) {
+          await this.run(['revert', '--abort']);
+        }
         this.log.warn('memory repo revert failed', { dir: this.dir, sha });
         return false;
       }

@@ -7,13 +7,13 @@ import type {
 } from '@moonshot-ai/core/llm/response';
 import { v4 as randomUUID } from 'uuid';
 
-import type { DecodeSink, Decoder } from '#/llm/protocol/protocol';
+import type { DecodeSink, Decoder } from '@moonshot-ai/core/llm/protocol/protocol';
 import {
   isTransientHttpStatus,
   sanitizeTransportErrorMessage,
   toLlmStatusErrorMessage,
   toLlmStreamErrorMessage,
-} from '#/llm/protocol/rules/status';
+} from '@moonshot-ai/core/llm/protocol/rules/status';
 
 import type { GoogleAIPlanStreamEvent } from './contract';
 

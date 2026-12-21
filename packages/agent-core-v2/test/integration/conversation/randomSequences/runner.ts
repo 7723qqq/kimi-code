@@ -2,7 +2,7 @@ import { rm } from 'node:fs/promises';
 import { PassThrough, Readable } from 'node:stream';
 
 import * as fc from 'fast-check';
-import type { ContentPart, ToolDescription } from '@moonshot-ai/core/llm/message';
+import type { ContentPart } from '@moonshot-ai/core/llm/message';
 import { ONE_PIXEL_PNG_BASE64, startFakeMcpHttpServer, type FakeMcpHttpServer, type FakeMcpTool } from '@moonshot-ai/testkit/fixtures';
 import {
   createFakeModel,
@@ -24,20 +24,25 @@ import {
 import { stubSkill } from '../../../features/skill/catalog/stubs';
 import { waitForAssertion } from '#test/helpers/waitFor';
 
-import { appService, createCommandRunner, execEnvServices, mcpServices, MOCK_PROVIDER, permissionRulesServices, skillServices, type TestAgentContext, type TestAgentOptions, openTestAgent } from '../../../harness';
+import { agentService, appService, createCommandRunner, execEnvServices, mcpServices, MOCK_PROVIDER, permissionRulesServices, skillServices, type TestAgentContext, type TestAgentOptions, openTestAgent } from '../../../harness';
+import { draftReviewStub } from '../../../features/plan/stubs';
+import { IDraftReviewService } from '#/features/draftReview/draftReview';
 import { RESUMED_AGENT_COMPACTED } from '../../../harness/resume-twin';
 import { shapeTool, toolResultCombinations, WRITE_NOTE } from '../../../harness/toolResultShapes';
 import type { RecordedEventEntry } from '../../../snapshot/events';
 import type { ContextMessage } from '#/agent/contextMemory/types';
+import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import { renderCompactionInstruction } from '#/agent/fullCompaction/compactionInstruction';
 import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
+import { SNIPPED_TOOL_RESULT_MARKER } from '#/agent/fullCompaction/compactionUtils';
 import { planCompactionCut, shrinkCompactionHistoryAfterOverflow } from '#/agent/fullCompaction/fullCompactionService';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { promptCacheKeyFor } from '#/agent/profile/profileService';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
+import { IEventDispatcher } from '#/state/eventDispatcher';
 import { IAgentConversationUndoService } from '#/agent/undo/undo';
 import type { HookResult } from '#/features/externalHooks/internal/types';
 import { InMemorySkillCatalog } from '#/features/skill/catalog/registry';
-import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';
 import { McpConnectionManager } from '#/mcpCore/connection-manager';
 import { IHostClock } from '#/os/interface/hostClock';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
@@ -53,7 +58,6 @@ import { capturedTools, type CompactedTools } from './compactedTools';
 import { LIFECYCLE_HOOKS, TurnLedger, type LifecycleHook } from './lifecycle';
 import {
   KNOWN_BUGS,
-  UNDO_DROPS_SETTLED_TOOLS,
   UNDO_KEEPS_TURN_REMINDERS,
   type KnownBug,
 } from './knownBugs';
@@ -71,7 +75,7 @@ export const REWRITTEN_SHAPE = 'parts+noNote';
 
 const ANSWERED_QUESTION = 'Which shape should I check next?';
 const DISMISSED_QUESTION = 'Should I check another shape?';
-export const SMALL_WINDOW = 16_000;
+export const SMALL_WINDOW = 18_000;
 export const SKILL = 'shapes';
 const SHELL_OUTPUT = 'circle.txt\nsquare.txt\n';
 export const BACKGROUND_COMMAND = 'count-shapes';
@@ -79,6 +83,37 @@ const BACKGROUND_OUTPUT = 'counted 4 shapes\n';
 const KILLED_EXIT_CODE = 143;
 export const MCP_SERVER = 'docs';
 export const MCP_SEARCH = 'search';
+const RANDOM_SEQUENCE_TOOL_NAMES = [
+  'Agent',
+  'AgentSwarm',
+  'AskUserQuestion',
+  'Bash',
+  'CreateGoal',
+  'CronCreate',
+  'CronDelete',
+  'CronList',
+  'Edit',
+  'ExitPlanMode',
+  'FetchURL',
+  'GetGoal',
+  'Glob',
+  'Grep',
+  'Guarded',
+  'mcp__*',
+  'mcp__probe__denied',
+  'mcp__probe__timed',
+  'Read',
+  'select_tools',
+  'SetGoalBudget',
+  'Shape',
+  'Skill',
+  'TaskList',
+  'TaskOutput',
+  'TaskStop',
+  'TodoList',
+  'UpdateGoal',
+  'Write',
+];
 export const MAIN_MODEL = MOCK_PROVIDER.model;
 export const OTHER_MODEL = `${MOCK_PROVIDER.model}-b`;
 
@@ -116,6 +151,17 @@ interface PendingBreak {
   readonly since: number;
   readonly sentTo: ReadonlySet<string>;
   readonly declaredFor: Set<string>;
+}
+
+function threadKey(model: string, cacheKey: string | undefined): string {
+  return `${model}\0${cacheKey ?? ''}`;
+}
+
+function parseThreadKey(key: string): { readonly model: string; readonly cacheKey: string | undefined } {
+  const sep = key.indexOf('\0');
+  if (sep === -1) return { model: key, cacheKey: undefined };
+  const cacheKey = key.slice(sep + 1);
+  return { model: key.slice(0, sep), cacheKey: cacheKey.length === 0 ? undefined : cacheKey };
 }
 
 interface ThinkingLevelFrom {
@@ -158,10 +204,10 @@ export interface TurnScript {
 }
 
 const RESUMED_AGENT_BREAKS = 'The agent resumed from the wire breaks the prompt cache that the live agent keeps:';
-const SETTLED_TOOLS_LOST_BREAK = `the agent resumed from the wire works out its tool list again and sends another one (${UNDO_DROPS_SETTLED_TOOLS.issue} ${UNDO_DROPS_SETTLED_TOOLS.title})`;
 const UNDO_BREAK = 'undo removes the last turn from the history';
 const COMPACTION_TAIL_BREAK = 'compaction summarizes through the latest assistant reply and leaves the unanswered tail after the summary';
 const COMPACTION_SCAFFOLD_BREAK = 'compaction rebuilds the prior recovery scaffold before the next summary request';
+const COMPACTION_SNIP_BREAK = 'compaction snips oversized tool results before the summary request';
 
 export class SequenceFailure extends Error {
   constructor(step: string, readonly problems: readonly string[]) {
@@ -561,8 +607,6 @@ export class Conversation {
   readonly planFiles = new Set<string>();
   private readonly thinkingLevels: ThinkingLevelFrom[] = [];
   private readonly declaredThinkingBreaks = new Map<number, Set<string>>();
-  private readonly turnsSettlingTools: boolean[] = [];
-  private settledToolsUndone = false;
   private readonly reopenProblems: string[] = [];
   private readonly sentAt = new Map<string, number>();
   private readonly forkTexts: string[] = [];
@@ -594,6 +638,7 @@ export class Conversation {
       skillServices(skills),
       mcpServices({ manager: mcp.manager }),
       execEnvServices({ processRunner: processes.service }),
+      agentService(IDraftReviewService, draftReviewStub()),
       appService(IHostClock, clock),
       { model, ...(config.hooks ? { hookEngine: sequenceHooks(ledger, ledger.epoch) } : {}) },
     );
@@ -617,6 +662,8 @@ export class Conversation {
     tools.register(shapeTool(TIMED_TOOL, SHAPES));
     tools.register(shapeTool(DENIED_TOOL, {}));
     tools.register(shapeTool(GUARDED_TOOL, SHAPES));
+    await agent.rpc.setActiveTools({ names: RANDOM_SEQUENCE_TOOL_NAMES });
+    await agent.get(IEventDispatcher).flush();
     await mcp.manager.connectAll({ [MCP_SERVER]: { transport: 'http', url: mcp.server.url } });
     if (config.thinking) await agent.rpc.setThinking({ level: THINKING_LEVEL });
     const conversation = new Conversation(model, agent, mcp, clock, processes, ledger, config.hooks, options);
@@ -659,8 +706,18 @@ export class Conversation {
   }
 
   private expectUndoBreak(kept: string): void {
-    const models = new Set(this.model.promptCache().flatMap((entry) => (entry.model === undefined ? [] : [entry.model])));
-    const sentTo = new Set([...models].filter((model) => this.lastMainRequest(model)?.view.messages.some((message) => message.text.includes(kept)) === true));
+    const threads = new Set(
+      this.model
+        .promptCache()
+        .filter((entry) => entry.role === 'main' && !entry.rejected && entry.model !== undefined)
+        .map((entry) => threadKey(entry.model!, entry.cacheKey)),
+    );
+    const sentTo = new Set(
+      [...threads].filter((key) => {
+        const { model, cacheKey } = parseThreadKey(key);
+        return this.lastMainRequest(model, cacheKey)?.view.messages.some((message) => message.text.includes(kept)) === true;
+      }),
+    );
     this.pendingBreaks.push({ reason: UNDO_BREAK, part: 'history', kept, since: this.model.requests().length, sentTo, declaredFor: new Set() });
   }
 
@@ -695,7 +752,6 @@ export class Conversation {
     const sent = this.model.requests().length;
     this.ledger.act();
     await this.agent.rpc.undoHistory({ count: 1 });
-    if (this.turnsSettlingTools.pop() === true) this.settledToolsUndone = true;
     const answersKeptWork = this.loop().snapshot().hasPendingRequests;
     if (breaks || answersKeptWork) this.expectUndoBreak(prompt);
     if (!answersKeptWork) return;
@@ -804,7 +860,8 @@ export class Conversation {
     }
     if (outcome !== 'compaction.completed') throw new Error(`manual compaction ended with ${outcome}`);
     await this.settle();
-    this.allowCompactionScaffoldBreak(firstRequest, rebuildsScaffold);
+    this.allowCompactionScaffoldBreak(firstRequest, rebuildsScaffold && !dropsOldest);
+    this.allowCompactionSnipBreak(firstRequest);
     return true;
   }
 
@@ -863,7 +920,6 @@ export class Conversation {
     this.agent = resumed;
     this.observeAutomaticCompaction();
     this.cursor = 0;
-    if (this.settledToolsUndone && this.excludes(UNDO_DROPS_SETTLED_TOOLS)) this.expectSettledToolsLost(live.get(IAgentLoopService).baselineTools());
     await this.closeComparingResume(live, 'restart');
     await this.settle();
     const made = this.model.requests().slice(sent);
@@ -983,6 +1039,23 @@ export class Conversation {
     await this.ledger.whileMuted(() => this.closeComparingResume(this.agent, 'closing the session'));
     const problems = [...this.messageProblems(), ...this.breakpointProblems(), ...this.lifecycleProblems()];
     if (problems.length > 0) throw new SequenceFailure('closing the session', problems);
+    if (process.env['RANDOM_DEBUG'] !== undefined) {
+      console.error('[RANDOM-DEBUG]', JSON.stringify({
+        steps: this.steps,
+        pending: this.pendingBreaks,
+        cache: this.model.promptCache().map((entry) => ({
+          request: entry.request,
+          lane: entry.lane,
+          role: entry.role,
+          model: entry.model,
+          rejected: entry.rejected,
+          baseline: entry.baseline,
+          break: entry.break,
+          explanation: entry.explanation,
+        })),
+        log: this.log,
+      }, null, 2));
+    }
     this.model.verify();
   }
 
@@ -1007,7 +1080,9 @@ export class Conversation {
   private declarePendingBreaks(compaction?: { readonly prefix: readonly ContextMessage[]; readonly dropsOldest: boolean }): void {
     const dropsOldest = compaction?.dropsOldest ?? false;
     const model = this.loop().getModel();
-    const baseline = this.lastMainRequest(model);
+    const cacheKey = this.currentCacheKeyIfKeyed();
+    const currentThread = threadKey(model, cacheKey);
+    const baseline = this.lastMainRequest(model, cacheKey);
     const thinking = this.loop().bindingSnapshot().thinkingLevel;
     this.thinkingLevels.push({ request: this.model.requests().length, level: thinking });
     const thinkingBreak = baseline === undefined ? undefined : this.thinkingBreakFrom(baseline.index, thinking);
@@ -1017,14 +1092,14 @@ export class Conversation {
         this.log.push(`  no break declared because ${pending.reason}${pending.kept === undefined ? '' : `, kept before ${JSON.stringify(pending.kept)}`}; the history was compacted since`);
         return false;
       }
-      if (pending.sentTo.has(model) && !pending.declaredFor.has(model)) {
+      if (pending.sentTo.has(currentThread) && !pending.declaredFor.has(currentThread)) {
         const { kept } = pending;
         const position = kept === undefined ? -1 : (baseline?.view.messages.findLastIndex((message) => message.callId === kept || message.text.includes(kept)) ?? -1);
         due.push({ pending, position });
       }
-      return [...pending.sentTo].some((sent) => !pending.declaredFor.has(sent) && sent !== model);
+      return [...pending.sentTo].some((sent) => !pending.declaredFor.has(sent) && sent !== currentThread);
     });
-    for (const { pending } of due) pending.declaredFor.add(model);
+    for (const { pending } of due) pending.declaredFor.add(currentThread);
     const firstDue = due.find(({ pending }) => pending.part === 'header') ?? due.toSorted((left, right) => left.position - right.position)[0];
     const earliest = firstDue?.pending;
     const cutoff = compaction !== undefined && !dropsOldest && baseline !== undefined
@@ -1058,7 +1133,7 @@ export class Conversation {
   }
 
   private summaryPrefix(): readonly ContextMessage[] {
-    return planCompactionCut(this.loop().history()).summaryPrefix;
+    return planCompactionCut(this.agent.get(IAgentContextMemoryService).history()).summaryPrefix;
   }
 
   private hasPriorCompactionSummary(): boolean {
@@ -1074,12 +1149,23 @@ export class Conversation {
     }
   }
 
+  private allowCompactionSnipBreak(firstRequest: number): void {
+    for (const request of this.model.requests().slice(firstRequest)) {
+      if (request.lane !== 'compaction' || this.rejected(request.index)) continue;
+      if (!JSON.stringify(request.body).includes(SNIPPED_TOOL_RESULT_MARKER)) continue;
+      const entry = this.model.promptCache().find((cached) => cached.request === request.index);
+      if (entry?.break?.part !== 'history') continue;
+      if (!entry.break.detail.includes(SNIPPED_TOOL_RESULT_MARKER)) continue;
+      this.model.allowCacheBreak(request.index, COMPACTION_SNIP_BREAK);
+    }
+  }
+
   private observeAutomaticCompaction(): void {
     this.agent.get(IAgentFullCompactionService).hooks.onWillCompact.register(
       'random-sequences',
       async (task, next) => {
         if (task.trigger === 'auto') {
-          const baseline = this.lastMainRequest(this.loop().getModel());
+          const baseline = this.lastMainRequest(this.loop().getModel(), this.currentCacheKeyIfKeyed());
           if (baseline !== undefined) {
             const rebuildsScaffold = this.hasPriorCompactionSummary();
             const kept = this.compactionCutoff(baseline, this.summaryPrefix())?.kept;
@@ -1089,11 +1175,12 @@ export class Conversation {
               const entry = this.model.promptCache().find((request) => request.request >= first && request.role === 'compaction' && !request.rejected);
               if (entry && capture) this.compactedTools.set(entry.request, capture);
               if (entry && rebuildsScaffold) this.model.allowCacheBreak(entry.request, COMPACTION_SCAFFOLD_BREAK);
+              this.allowCompactionSnipBreak(first);
               if (kept !== undefined && entry?.baseline === baseline.index && entry.break?.part === 'history' && entry.explanation === undefined &&
                 this.model.promptDifference(baseline.index, entry.request, { keepsBefore: kept }) === undefined) {
                 this.model.allowCacheBreak(entry.request, COMPACTION_TAIL_BREAK);
               }
-            }, () => undefined);
+            }, () => {});
           }
         }
         await next();
@@ -1136,8 +1223,27 @@ export class Conversation {
     return { position };
   }
 
-  private lastMainRequest(model: string): ModelRequest | undefined {
-    const entry = this.model.promptCache().findLast((cached) => cached.role === 'main' && cached.model === model && !cached.rejected);
+  private currentCacheKeyIfKeyed(): string | undefined {
+    const keyed = this.model.promptCache().some((entry) => entry.cacheKey !== undefined);
+    if (!keyed) return undefined;
+    const binding = this.loop().bindingSnapshot();
+    return promptCacheKeyFor(
+      binding.systemPrompt,
+      binding.modelAlias ?? '',
+      binding.profileName ?? '',
+    );
+  }
+
+  private lastMainRequest(model: string, cacheKey?: string): ModelRequest | undefined {
+    const entry = this.model
+      .promptCache()
+      .findLast(
+        (cached) =>
+          cached.role === 'main' &&
+          cached.model === model &&
+          cached.cacheKey === cacheKey &&
+          !cached.rejected,
+      );
     return entry === undefined ? undefined : this.model.request(entry.request);
   }
 
@@ -1155,19 +1261,6 @@ export class Conversation {
     return this.agent.get(IAgentLoopService);
   }
 
-  private expectSettledToolsLost(liveTools: readonly ToolDescription[]): void {
-    const resumedTools = this.loop().baselineTools();
-    const announces = this.agent.get(IAgentToolSelectService).enabled();
-    const listed = (tools: readonly ToolDescription[]): string => JSON.stringify(tools.filter((tool) => !announces || tool.deferred !== true));
-    const announced = (tools: readonly ToolDescription[]): string => tools.flatMap((tool) => (announces && tool.deferred === true ? [tool.name] : [])).toSorted().join('\n');
-    const sameListed = listed(resumedTools) === listed(liveTools);
-    if (sameListed && announced(resumedTools) === announced(liveTools)) return;
-    const part: CacheBreakPart = sameListed ? 'history' : 'header';
-    const sentTo = new Set(this.model.promptCache().flatMap((entry) => (entry.role === 'main' && !entry.rejected && entry.model !== undefined ? [entry.model] : [])));
-    this.pendingBreaks.push({ reason: SETTLED_TOOLS_LOST_BREAK, part, since: this.model.requests().length, sentTo, declaredFor: new Set() });
-    this.log.push(`  the agent resumed from the wire has another ${part === 'header' ? 'tool list' : 'list of tools to announce'} than the live agent; ${UNDO_DROPS_SETTLED_TOOLS.issue}: an undo dropped the tool list its turn settled`);
-  }
-
   private async closeComparingResume(agent: Conversation['agent'], step: string): Promise<void> {
     const running = this.processes.count;
     try {
@@ -1175,10 +1268,6 @@ export class Conversation {
     } catch (error) {
       const found = (error instanceof Error ? error.message : String(error)).split('\n')[0] ?? '';
       if (!found.startsWith(RESUMED_AGENT_BREAKS)) throw error;
-      if (this.settledToolsUndone && this.excludes(UNDO_DROPS_SETTLED_TOOLS) && /keeps: tools\[|tools_added/.test(found)) {
-        this.log.push(`  ${found.slice(0, 300)}; not reported because of ${UNDO_DROPS_SETTLED_TOOLS.issue}: an undo dropped the tool list its turn settled`);
-        return;
-      }
       if (running > 0 && found.endsWith(RESUMED_AGENT_COMPACTED)) {
         this.log.push(`  ${found.slice(0, 300)}; not reported: ${String(running)} background task(s) still ran, so the resumed agent got a notice that each was lost, and the notices took it past the compaction threshold`);
         return;
@@ -1191,17 +1280,9 @@ export class Conversation {
     const entry = this.agent.snapshots.entries[this.cursor];
     if (entry === undefined) return false;
     this.cursor += 1;
-    if (entry.type === '[wire]') this.trackSettledTools(entry.event);
     if (entry.type === '[rpc]' && entry.event === 'requestApproval') this.answerApproval(entry);
     if (entry.type === '[rpc]' && entry.event === 'requestQuestion') this.agent.snapshots.respond(entry, questionAnswer(entry.args as QuestionRequest));
     return true;
-  }
-
-  private trackSettledTools(record: string): void {
-    if (record === 'turn.prompt' || record === 'turn.steer') this.turnsSettlingTools.push(false);
-    if (record !== 'tools.settled') return;
-    this.settledToolsUndone = false;
-    if (this.turnsSettlingTools.length > 0) this.turnsSettlingTools[this.turnsSettlingTools.length - 1] = true;
   }
 
   private answerApproval(entry: RecordedEventEntry): void {

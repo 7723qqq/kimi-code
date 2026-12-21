@@ -174,7 +174,7 @@ describe('Session context', () => {
   it('rejects an import that would push existing context beyond the model limit', async () => {
     const homeDir = await makeTempDir(tempDirs, 'kimi-sdk-context-overflow-home-');
     const workDir = await makeTempDir(tempDirs, 'kimi-sdk-context-overflow-work-');
-    await writeTestConfig(homeDir, 100);
+    await writeTestConfig(homeDir, 200);
     const harness = createKimiHarness({ homeDir, identity: TEST_IDENTITY });
 
     try {
@@ -190,7 +190,7 @@ describe('Session context', () => {
         details: {
           reason: 'import_context_overflow',
           currentTokenCount: expect.any(Number),
-          maxContextTokens: 100,
+          maxContextTokens: 200,
         },
       } satisfies Partial<KimiError>);
       await expect(session.getContext()).resolves.toEqual(contextBeforeRejectedImport);

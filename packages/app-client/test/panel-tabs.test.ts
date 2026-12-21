@@ -28,15 +28,15 @@ function createClient(overrides: Record<string, unknown> = {}) {
     activeSessionId: ref<string | null>('session-1'),
     activeWorkspaceId: ref<string | null>(null),
     auxiliaryConversations: {
-      getEntry: vi.fn(() => undefined),
+      getEntry: vi.fn(() => {}),
       activate: vi.fn(),
       deactivate: vi.fn(),
       loadOlder: vi.fn(async () => {}),
     },
     getFileUrl: (id: string) => `file://${id}`,
     getSessionMediaUrl: (sid: string, id: string) => `media://${sid}/${id}`,
-    findBashCommandForTask: () => undefined,
-    findSubagentPromptForTask: () => undefined,
+    findBashCommandForTask: () => {},
+    findSubagentPromptForTask: () => {},
     loadGitStatus: vi.fn(async () => {}),
     loadFileDiff: vi.fn(async () => {}),
     clearFileDiff: vi.fn(),
@@ -113,7 +113,7 @@ describe('usePanelTabs open policies', () => {
     const again = panel.openTab('file', { path: '/repo/a.ts', line: 42 });
     expect(panel.panelTabs.value).toHaveLength(1);
     expect(again.id).toBe(a.id);
-    const tab = panel.panelTabs.value[0]!;
+    const tab = panel.panelTabs.value[0];
     expect(tab).not.toBe(a);
     expect((tab.payload as { line?: number }).line).toBe(42);
   });
@@ -362,10 +362,10 @@ describe('usePanelTabs turn-diff toggle', () => {
     panel.openTurnDiff({ turnId: 'turn-2', change: otherChange });
     const tabs = panel.panelTabs.value.filter((candidate) => candidate.type === 'turn-diff');
     expect(tabs).toHaveLength(1);
-    expect(tabs[0]!.id).toBe(tab.id);
-    expect((tabs[0]!.payload as TurnDiffTabPayload).turnId).toBe('turn-2');
-    expect((tabs[0]!.payload as TurnDiffTabPayload).change).toBe(otherChange);
-    expect(tabs[0]!.title).toBe('panel.tabs.turnDiff');
+    expect(tabs[0].id).toBe(tab.id);
+    expect((tabs[0].payload as TurnDiffTabPayload).turnId).toBe('turn-2');
+    expect((tabs[0].payload as TurnDiffTabPayload).change).toBe(otherChange);
+    expect(tabs[0].title).toBe('panel.tabs.turnDiff');
     expect(panel.activeTabId.value).toBe(tab.id);
   });
 });
@@ -1224,7 +1224,7 @@ describe('browser control lifetime', () => {
   it('uses a new control lease on reacquisition and preserves it during status synchronization', () => {
     const panel = createPanel(createClient());
     const tab = panel.addSessionBrowserTab('session-1', { browserId: 'first' });
-    const lease = () => (panel.sessionBrowserTabs('session-1')[0]!.payload as BrowserTabPayload).controlled?.leaseId;
+    const lease = () => (panel.sessionBrowserTabs('session-1')[0].payload as BrowserTabPayload).controlled?.leaseId;
     panel.controlBrowserTab('session-1', tab.id, 'turn-1');
     const first = lease();
     expect(first).toEqual(expect.any(String));
@@ -1238,7 +1238,7 @@ describe('browser control lifetime', () => {
   it('releases and closes only the expected lease after same-run reacquisition', () => {
     const panel = createPanel(createClient());
     const tab = panel.addSessionBrowserTab('session-1', { browserId: 'first' });
-    const lease = () => (panel.sessionBrowserTabs('session-1')[0]!.payload as BrowserTabPayload).controlled?.leaseId;
+    const lease = () => (panel.sessionBrowserTabs('session-1')[0].payload as BrowserTabPayload).controlled?.leaseId;
     panel.controlBrowserTab('session-1', tab.id, 'turn-1');
     const stale = lease()!;
     panel.controlBrowserTab('session-1', tab.id, 'turn-1');
@@ -1300,7 +1300,7 @@ describe('browser control lifetime', () => {
     expect(panel.panelVisible.value).toBe(true);
     panel.hidePanel();
     panel.controlBrowserTab('session-1', second.id, 'turn-1');
-    expect((panel.sessionBrowserTabs('session-1')[0]!.payload as BrowserTabPayload).controlled).toBeUndefined();
+    expect((panel.sessionBrowserTabs('session-1')[0].payload as BrowserTabPayload).controlled).toBeUndefined();
     expect(panel.activeTabId.value).toBe(review.id);
     expect(panel.panelVisible.value).toBe(false);
     panel.controlBrowserTab('session-1', null, '');
@@ -1318,12 +1318,12 @@ describe('browser control lifetime', () => {
     const other = panel.addSessionBrowserTab('session-2', { browserId: 'other' });
     panel.controlBrowserTab('session-2', other.id, 'turn-2');
     panel.syncBrowserControls(sid => ({ turnId: sid === 'session-1' ? 'turn-1' : 'turn-2', status: sid === 'session-1' ? 'idle' : 'running' }));
-    expect((panel.sessionBrowserTabs('session-1')[0]!.payload as BrowserTabPayload).controlled).toBeUndefined();
-    expect((panel.sessionBrowserTabs('session-2')[0]!.payload as BrowserTabPayload).controlled?.turnId).toBe('turn-2');
+    expect((panel.sessionBrowserTabs('session-1')[0].payload as BrowserTabPayload).controlled).toBeUndefined();
+    expect((panel.sessionBrowserTabs('session-2')[0].payload as BrowserTabPayload).controlled?.turnId).toBe('turn-2');
     client.activeSessionId.value = 'session-1';
     await nextTick();
-    expect(panel.sessionBrowserTabs('session-1')[0]!.id).toBe(first.id);
-    expect((panel.sessionBrowserTabs('session-1')[0]!.payload as BrowserTabPayload).controlled).toBeUndefined();
+    expect(panel.sessionBrowserTabs('session-1')[0].id).toBe(first.id);
+    expect((panel.sessionBrowserTabs('session-1')[0].payload as BrowserTabPayload).controlled).toBeUndefined();
   });
 
   it('pauses and recovers within a turn but never carries control into a new turn', () => {
@@ -1332,10 +1332,10 @@ describe('browser control lifetime', () => {
     panel.controlBrowserTab('session-1', tab.id, 'turn-1');
     for (const status of ['paused', 'unknown', 'running'] as const) {
       panel.syncBrowserControls(() => ({ turnId: status === 'unknown' ? null : 'turn-1', status }));
-      expect((panel.sessionBrowserTabs('session-1')[0]!.payload as BrowserTabPayload).controlled).toMatchObject({ leaseId: expect.any(String), turnId: 'turn-1', status });
+      expect((panel.sessionBrowserTabs('session-1')[0].payload as BrowserTabPayload).controlled).toMatchObject({ leaseId: expect.any(String), turnId: 'turn-1', status });
     }
     panel.syncBrowserControls(() => ({ turnId: 'turn-2', status: 'running' }));
-    expect((panel.sessionBrowserTabs('session-1')[0]!.payload as BrowserTabPayload).controlled).toBeUndefined();
+    expect((panel.sessionBrowserTabs('session-1')[0].payload as BrowserTabPayload).controlled).toBeUndefined();
     panel.controlBrowserTab('session-1', tab.id, 'turn-2');
     panel.closeSessionBrowserTab('session-1', tab.id);
     expect(panel.sessionBrowserTabs('session-1')).toEqual([]);
@@ -1349,7 +1349,7 @@ describe('browser control lifetime', () => {
     panel.controlBrowserTab('session-2', tab.id, 'turn-2');
     expect(panel.activeTabId.value).toBe(review.id);
     expect(panel.panelTabs.value).toHaveLength(1);
-    expect(panel.sessionBrowserTabs('session-2')[0]!.id).toBe(tab.id);
+    expect(panel.sessionBrowserTabs('session-2')[0].id).toBe(tab.id);
     panel.closeSessionBrowserTab('session-2', tab.id);
     expect(panel.sessionBrowserTabs('session-2')).toHaveLength(0);
   });
@@ -1997,7 +1997,7 @@ it('keeps runtime tab presentation independent from selection and saved descript
   await nextTick();
   expect(panel.panelTabs.value[0]?.presentation).toEqual(presentation);
   expect([...values.values()].join('')).not.toContain('Paused');
-  panel.updateTabPresentation(file.id, undefined);
+  panel.updateTabPresentation(file.id);
   expect(panel.panelTabs.value[0]?.presentation).toBeUndefined();
 });
 
@@ -2121,5 +2121,5 @@ it('reclaims parked pages that were kept alive only by control once that control
   expect(suspended).not.toHaveBeenCalled();
   panel.syncBrowserControls((sessionId) => sessionId === 'agent-0' ? { turnId: null, status: 'idle' } : { turnId: 'turn-1', status: 'running' });
   expect(suspended).toHaveBeenCalledOnce();
-  expect(suspended.mock.calls[0]![0].payload.browserId).toBe('page-0');
+  expect(suspended.mock.calls[0][0].payload.browserId).toBe('page-0');
 });

@@ -23,7 +23,7 @@ function seedRespectingHost(container: InstantiationService, host: FiberHost): F
     return {
       uid: () => container.seedUid(id),
       dispose: () => Promise.resolve(),
-      release: () => undefined,
+      release: () => {},
     };
   };
   const scopeHost: FiberHost = {
@@ -71,8 +71,8 @@ export function watchScopeUnits(container: InstantiationService, kind: ScopeKind
         );
         const out =
           typeof recipe === 'function'
-            ? recipe(facade, undefined)
-            : recipe.apply(facade, undefined);
+            ? recipe(facade)
+            : recipe.apply(facade);
         unitLedger.effect((() => out) as EffectBody, `effect:${name}`);
       }
     } catch (error) {

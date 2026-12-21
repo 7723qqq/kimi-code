@@ -17,7 +17,7 @@ export async function patchSessionMetadata(
   patcher: SessionMetadataPatcher,
 ): Promise<SessionMeta | undefined> {
   const manager = accessor.get(ISessionManager);
-  await manager.whenResumeSettled(sessionId).catch(() => undefined);
+  await manager.whenResumeSettled(sessionId).catch(() => {});
   return manager.withLifecycleSerialization(sessionId, async () => {
     const live = getLiveSessionById(accessor, sessionId);
     if (live === undefined) return patchColdSessionMetadata(accessor, sessionId, patcher);

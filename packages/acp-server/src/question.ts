@@ -7,6 +7,7 @@ import type {
   RequestPermissionResponse,
 } from '@agentclientprotocol/sdk';
 import type { QuestionAnswers, QuestionItem } from '@moonshot-ai/agent-core-v2';
+import { t } from '@moonshot-ai/kimi-i18n';
 
 function optOptionId(questionIndex: number, optionIndex: number): string {
   return `q${questionIndex}_opt_${optionIndex}`;
@@ -27,7 +28,7 @@ export function questionItemToPermissionOptions(
   }));
   options.push({
     optionId: skipOptionId(questionIndex),
-    name: 'Skip',
+    name: t('acp.question.skip'),
     kind: 'reject_once' as const,
   });
   return options;

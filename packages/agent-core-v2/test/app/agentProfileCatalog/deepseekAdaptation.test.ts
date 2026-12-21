@@ -25,10 +25,12 @@ describe('deepseek curated adaptation', () => {
     expect(await loadCuratedAdaptation('gpt-4o')).toBeUndefined();
   });
 
-  it('states that the token budget is unlimited', async () => {
-    const adaptation = (await loadCuratedAdaptation('deepseek-v4.1-flash')) ?? '';
-    expect(adaptation).toContain('## Token budget');
-    expect(adaptation).toContain('unlimited');
+  it('does not mention token budgets', async () => {
+    const adaptation = String(await loadCuratedAdaptation('deepseek-v4.1-flash'));
+    expect(adaptation).toContain('## Long context');
+    expect(adaptation).not.toContain('## Token budget');
+    expect(adaptation).not.toContain('unlimited');
+    expect(adaptation).not.toMatch(/budget/i);
   });
 
   it('carries the operating notes as standing guidance', async () => {
@@ -37,5 +39,12 @@ describe('deepseek curated adaptation', () => {
     expect(adaptation).toContain('## Tool arguments');
     expect(adaptation).toContain('## Long context');
     expect(adaptation).not.toContain('## Working rules delegated by the minimal prompt');
+  });
+
+  it('forbids padding progress with artificial rounds or batches', async () => {
+    const adaptation = (await loadCuratedAdaptation('deepseek-v4.1-flash')) ?? '';
+    expect(adaptation).toContain('Never pad progress with artificial rounds or batches');
+    expect(adaptation).toContain('do not write round- or batch-numbered progress logs');
+    expect(adaptation).toContain('keep going until the whole deliverable is done');
   });
 });

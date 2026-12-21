@@ -1,6 +1,6 @@
-import { openAIResponsesToolOutputRecovery } from '#/llm/builtin/protocol/openai-responses/index';
+import { openAIResponsesToolOutputRecovery } from '@moonshot-ai/core/llm/builtin/protocol/openai-responses/index';
 import type { LlmEndpoint } from '@moonshot-ai/core/llm/request';
-import { createRequester } from '#/llm/requester';
+import { createRequester } from '@moonshot-ai/core/llm/requester';
 
 import { kimiAnthropicFiles, kimiFiles } from './files';
 import {

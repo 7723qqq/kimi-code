@@ -51,7 +51,7 @@ export async function drainSessionMetadataWrites(): Promise<void> {
 
 export const sessionMetadataDataKey = defineState<SessionMeta | undefined>(
   'sessionMetadata.data',
-  () => undefined,
+  () => {},
 );
 
 export class SessionMetadata extends Service implements ISessionMetadata {
@@ -106,7 +106,7 @@ export class SessionMetadata extends Service implements ISessionMetadata {
 
   private trackPendingWrite(write: Promise<unknown>): Promise<void> {
     const tracked = write.then(
-      () => undefined,
+      () => {},
       (error: unknown) => {
         this.log.warn('session metadata write failed', {
           sessionId: this.ctx.sessionId,
@@ -225,18 +225,18 @@ export class SessionMetadata extends Service implements ISessionMetadata {
     clientKinds: readonly VisibilityClientKind[],
   ): Promise<readonly VisibilityClientKind[] | undefined> {
     return this.enqueueUpdate(async () => {
-      if (clientKinds.length === 0) return undefined;
-      if (!(await this.prepareWrite())) return undefined;
+      if (clientKinds.length === 0) return;
+      if (!(await this.prepareWrite())) return;
       await this.projects.addVisibleClients(this.ctx.workspaceId, clientKinds);
       const current = this.data.visibility;
-      if (current === undefined) return undefined;
+      if (current === undefined) return;
       const merged = [...new Set([...current, ...clientKinds])];
-      if (merged.length === current.length) return undefined;
+      if (merged.length === current.length) return;
       const lease = this.sessionLocks.lease(this.ctx.sessionId);
       try {
         this.data = { ...this.data, visibility: merged };
         await this.store.set(this.scope, META_KEY, encodeSessionMeta(this.data));
-        if (this.disposed) return undefined;
+        if (this.disposed) return;
         this.mirrorToReadModel();
         const workDir = this.data.cwd ?? this.ctx.cwd;
         const projectRoot = (await this.projects.get(this.ctx.workspaceId))?.root ?? workDir;

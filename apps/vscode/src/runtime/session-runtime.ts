@@ -491,8 +491,21 @@ export class SessionRuntime {
           ? { completionCriterion: next.completionCriterion }
           : {}),
       });
+      try {
+        await this.session.prompt(next.objective);
+      } catch (error) {
+        try {
+          await this.session.pauseGoal();
+        } catch (pauseError) {
+          this.log(
+            'Failed to pause queued goal after prompt error',
+            pauseError instanceof Error ? pauseError : new Error(String(pauseError)),
+          );
+        }
+        this.emitError(error, 'preflight', { terminal: false });
+        throw error;
+      }
       await removeGoalQueueItem(sessionDir, next.id);
-      await this.session.prompt(next.objective);
     } finally {
       this.goalQueuePromotionInFlight = false;
     }

@@ -170,4 +170,8 @@ export default {
     takeover: 'Take over',
     takeoverFailed: 'Could not take over the session. Try again.',
   },
+  requestDebugSpeed: '{speed} tok/s',
+  requestDebugInput: 'in {tokens}',
+  requestDebugCache: 'cache {pct}%',
+  requestDebugOutput: 'out {tokens}',
 } as const;

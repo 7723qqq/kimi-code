@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import {
   isDaemonApiError,
@@ -7,11 +7,12 @@ import {
   type AppSuperAgentHealth,
   type AppSuperAgentPolicy,
   type AppSuperAgentSource,
+  type AppSuperAgentSpaceView,
   type AppSuperAgentStatus,
   type AppSuperAgentTicket,
   type SuperAgentSocketConnection,
 } from '@moonshot-ai/app-core/api';
-import { getKimiWebApi } from '@moonshot-ai/app-client/client';
+import { getKimiWebApi, useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { configStore } from '@moonshot-ai/app-client/stores';
 import { Banner, Badge, Button, EmptyState, Input, Select, Spinner } from '@moonshot-ai/app-ui';
 
@@ -19,6 +20,7 @@ const formatErrorMessage = (err: unknown): string => (err instanceof Error ? err
 
 const { t } = useI18n();
 const config = configStore();
+const client = useKimiWebClient();
 
 const loading = ref(false);
 const unavailable = ref(false);
@@ -30,17 +32,70 @@ const policy = ref<AppSuperAgentPolicy | null>(null);
 const tickets = ref<AppSuperAgentTicket[]>([]);
 const sources = ref<AppSuperAgentSource[]>([]);
 const evaluations = ref<AppSuperAgentEvaluation[]>([]);
+const spaces = ref<AppSuperAgentSpaceView[]>([]);
+const spaceName = ref('');
+const spaceGoal = ref('');
+const spaceBusy = ref(false);
+const superAgentMode = ref<boolean | null>(null);
+const modeBusy = ref(false);
 const evalFilter = ref<'all' | 'would_accept'>('all');
 const answers = ref<Record<string, string>>({});
 const busyId = ref<string | null>(null);
 let liveSocket: SuperAgentSocketConnection | null = null;
 let refreshInFlight = false;
 
-const acceptOptions = [
-  { value: 'off', label: 'off' },
-  { value: 'observe', label: 'observe' },
-  { value: 'auto', label: 'auto' },
-];
+const acceptOptions = computed(() => [
+  { value: 'off', label: t('settings.superagent.acceptOff') },
+  { value: 'observe', label: t('settings.superagent.acceptObserve') },
+  { value: 'auto', label: t('settings.superagent.acceptAuto') },
+]);
+
+const STAGE_LABEL_KEYS: Record<string, string> = {
+  ended: 'settings.superagent.stages.ended',
+  person: 'settings.superagent.stages.person',
+  working: 'settings.superagent.stages.working',
+  idle: 'settings.superagent.stages.idle',
+};
+
+const ACTION_LABEL_KEYS: Record<string, string> = {
+  delivery: 'settings.superagent.ticketActions.delivery',
+  answer: 'settings.superagent.ticketActions.answer',
+  review: 'settings.superagent.ticketActions.review',
+  blocked: 'settings.superagent.ticketActions.blocked',
+  failed: 'settings.superagent.ticketActions.failed',
+  queued: 'settings.superagent.ticketActions.queued',
+};
+
+const EVALUATION_STATE_LABEL_KEYS: Record<string, string> = {
+  queued: 'settings.superagent.evaluationStates.queued',
+  running: 'settings.superagent.evaluationStates.running',
+  decided: 'settings.superagent.evaluationStates.decided',
+};
+
+const DECISION_KIND_LABEL_KEYS: Record<string, string> = {
+  accept: 'settings.superagent.decisionKinds.accept',
+  attach: 'settings.superagent.decisionKinds.attach',
+  ignore: 'settings.superagent.decisionKinds.ignore',
+  stop: 'settings.superagent.decisionKinds.stop',
+  unavailable: 'settings.superagent.decisionKinds.unavailable',
+};
+
+const HEALTH_STATE_LABEL_KEYS: Record<string, string> = {
+  ready: 'settings.superagent.healthStates.ready',
+  error: 'settings.superagent.healthStates.error',
+};
+
+function protocolLabel(keys: Record<string, string>, value: string | undefined): string {
+  if (value === undefined) return '';
+  const key = keys[value];
+  return key === undefined ? value : t(key);
+}
+
+function evaluationBadgeLabel(ev: AppSuperAgentEvaluation): string {
+  return ev.decision?.kind !== undefined
+    ? protocolLabel(DECISION_KIND_LABEL_KEYS, ev.decision.kind)
+    : protocolLabel(EVALUATION_STATE_LABEL_KEYS, ev.state);
+}
 
 const isPaused = computed(() => status.value?.paused === true);
 
@@ -114,7 +169,7 @@ async function refresh(options?: { quiet?: boolean }): Promise<void> {
   unavailable.value = false;
   const api = getKimiWebApi();
   try {
-    const [st, hl, pl, tk, sr, ev] = await Promise.all([
+    const [st, hl, pl, tk, sr, ev, sp] = await Promise.all([
       api.getSuperAgentStatus(),
       api.getSuperAgentHealth(),
       api.getSuperAgentPolicy(),
@@ -123,6 +178,9 @@ async function refresh(options?: { quiet?: boolean }): Promise<void> {
       api.listSuperAgentEvaluations
         ? api.listSuperAgentEvaluations({ decision: evalFilter.value, limit: 20 })
         : Promise.resolve<AppSuperAgentEvaluation[]>([]),
+      api.listSuperAgentSpaces
+        ? api.listSuperAgentSpaces()
+        : Promise.resolve<AppSuperAgentSpaceView[]>([]),
     ]);
     status.value = st;
     health.value = hl;
@@ -130,7 +188,9 @@ async function refresh(options?: { quiet?: boolean }): Promise<void> {
     tickets.value = tk;
     sources.value = sr;
     evaluations.value = ev;
+    spaces.value = sp;
     justEnabledFlag.value = false;
+    await refreshMode();
     ensureLiveSocket();
   } catch (error) {
     if (isDaemonApiError(error) && error.code === 40423) {
@@ -155,6 +215,70 @@ async function enableSuperAgentFlag(): Promise<void> {
     errorText.value = formatErrorMessage(error);
   }
 }
+
+async function refreshMode(): Promise<void> {
+  const sid = client.activeSessionId.value;
+  if (!sid) {
+    superAgentMode.value = null;
+    return;
+  }
+  try {
+    const res = await getKimiWebApi().getSuperAgentMode(sid);
+    if (client.activeSessionId.value === sid) superAgentMode.value = res.enabled;
+  } catch {
+    if (client.activeSessionId.value === sid) superAgentMode.value = null;
+  }
+}
+
+async function toggleSuperAgentMode(): Promise<void> {
+  const sid = client.activeSessionId.value;
+  if (!sid || modeBusy.value) return;
+  errorText.value = null;
+  modeBusy.value = true;
+  const target = superAgentMode.value !== true;
+  try {
+    const res = await getKimiWebApi().setSuperAgentMode(sid, target);
+    superAgentMode.value = res.enabled;
+    if (res.enabled !== target) {
+      errorText.value = t('settings.superagent.modeFailed', {
+        reason: res.reason ?? t('settings.superagent.unknownReason'),
+      });
+    }
+  } catch (error) {
+    errorText.value = formatErrorMessage(error);
+  } finally {
+    modeBusy.value = false;
+  }
+}
+
+async function createSpace(): Promise<void> {
+  const name = spaceName.value.trim();
+  if (!name || spaceBusy.value) return;
+  errorText.value = null;
+  spaceBusy.value = true;
+  try {
+    const goal = spaceGoal.value.trim();
+    await getKimiWebApi().createSuperAgentSpace({
+      name,
+      ...(goal.length > 0 ? { goal } : {}),
+    });
+    spaceName.value = '';
+    spaceGoal.value = '';
+    await refresh({ quiet: true });
+  } catch (error) {
+    errorText.value = formatErrorMessage(error);
+  } finally {
+    spaceBusy.value = false;
+  }
+}
+
+watch(
+  () => client.activeSessionId.value,
+  () => {
+    superAgentMode.value = null;
+    void refreshMode();
+  },
+);
 
 async function togglePause(): Promise<void> {
   errorText.value = null;
@@ -292,9 +416,9 @@ onUnmounted(() => {
 
         <div class="sa-panel__summary">
           <Badge>{{ isPaused ? t('settings.superagent.pausedBadge') : t('settings.superagent.runningBadge') }}</Badge>
-          <Badge>open: {{ status.tickets.open }}</Badge>
-          <Badge>attention: {{ status.tickets.attention }}</Badge>
-          <Badge>working: {{ status.tickets.working }}</Badge>
+          <Badge>{{ t('settings.superagent.ticketsOpen', { count: status.tickets.open }) }}</Badge>
+          <Badge>{{ t('settings.superagent.ticketsAttention', { count: status.tickets.attention }) }}</Badge>
+          <Badge>{{ t('settings.superagent.ticketsWorking', { count: status.tickets.working }) }}</Badge>
           <div v-if="policy" class="sa-panel__policy">
             <span>{{ t('settings.superagent.acceptModeLabel') }}</span>
             <Select
@@ -304,6 +428,58 @@ onUnmounted(() => {
             />
             <Button variant="secondary" size="sm" @click="resetPolicy">
               {{ t('settings.superagent.resetPolicy') }}
+            </Button>
+          </div>
+        </div>
+
+        <div class="sa-panel__block">
+          <div class="sa-panel__block-head">
+            <h4>{{ t('settings.superagent.modeTitle') }}</h4>
+            <Badge v-if="superAgentMode !== null">
+              {{ superAgentMode ? t('settings.superagent.modeActive') : t('settings.superagent.modeInactive') }}
+            </Badge>
+          </div>
+          <div class="sa-panel__row">
+            <span class="sa-panel__ticket-summary">{{ t('settings.superagent.modeHint') }}</span>
+            <Button
+              size="sm"
+              :variant="superAgentMode ? 'secondary' : 'primary'"
+              :disabled="!client.activeSessionId.value || superAgentMode === null || modeBusy"
+              @click="toggleSuperAgentMode"
+            >
+              {{ superAgentMode ? t('settings.superagent.modeOff') : t('settings.superagent.modeOn') }}
+            </Button>
+          </div>
+        </div>
+
+        <div class="sa-panel__block">
+          <h4>{{ t('settings.superagent.spacesTitle') }}</h4>
+          <EmptyState v-if="spaces.length === 0" :title="t('settings.superagent.noSpaces')" />
+          <div v-for="view in spaces" :key="view.space.id" class="sa-panel__row">
+            <div>
+              <strong>{{ view.space.name }}</strong>
+              <Badge>{{ t('settings.superagent.spaceCounts', { open: view.counts.open, ended: view.counts.ended }) }}</Badge>
+              <p v-if="view.space.goal" class="sa-panel__ticket-summary">{{ view.space.goal }}</p>
+            </div>
+          </div>
+          <div class="sa-panel__answer-row">
+            <Input
+              :model-value="spaceName"
+              :placeholder="t('settings.superagent.spaceNamePlaceholder')"
+              @update:model-value="(val: string) => (spaceName = val)"
+            />
+            <Input
+              :model-value="spaceGoal"
+              :placeholder="t('settings.superagent.spaceGoalPlaceholder')"
+              @update:model-value="(val: string) => (spaceGoal = val)"
+            />
+            <Button
+              size="sm"
+              variant="primary"
+              :disabled="spaceBusy || spaceName.trim().length === 0"
+              @click="createSpace"
+            >
+              {{ t('settings.superagent.createSpace') }}
             </Button>
           </div>
         </div>
@@ -329,8 +505,8 @@ onUnmounted(() => {
             <div class="sa-panel__row">
               <div>
                 <strong>{{ tk.title }}</strong>
-                <Badge>{{ tk.stage }}</Badge>
-                <Badge v-if="tk.action">{{ tk.action }}</Badge>
+                <Badge>{{ protocolLabel(STAGE_LABEL_KEYS, tk.stage) }}</Badge>
+                <Badge v-if="tk.action">{{ protocolLabel(ACTION_LABEL_KEYS, tk.action) }}</Badge>
               </div>
               <div class="sa-panel__actions">
                 <Button
@@ -414,7 +590,7 @@ onUnmounted(() => {
           <div v-for="ev in evaluations" :key="ev.id" class="sa-panel__row">
             <div>
               <strong>{{ ev.decision?.title ?? ev.thread_key }}</strong>
-              <Badge>{{ ev.decision?.kind ?? ev.state }}</Badge>
+              <Badge>{{ evaluationBadgeLabel(ev) }}</Badge>
               <Badge v-if="ev.decision?.would_accept">{{ t('settings.superagent.wouldAcceptBadge') }}</Badge>
               <p v-if="ev.decision?.reason" class="sa-panel__ticket-summary">{{ ev.decision.reason }}</p>
             </div>
@@ -425,7 +601,7 @@ onUnmounted(() => {
           <h4>{{ t('settings.superagent.healthTitle') }}</h4>
           <div v-for="entry in health.entries" :key="entry.key" class="sa-panel__row">
             <span>{{ entry.key }}: {{ entry.detail }}</span>
-            <Badge>{{ entry.state }}</Badge>
+            <Badge>{{ protocolLabel(HEALTH_STATE_LABEL_KEYS, entry.state) }}</Badge>
           </div>
         </div>
       </template>

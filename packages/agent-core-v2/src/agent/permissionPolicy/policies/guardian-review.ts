@@ -45,7 +45,7 @@ export class GuardianReviewPermissionPolicyService implements PermissionPolicy {
 }
 
 function isHighRisk(context: ResolvedToolExecutionHookContext): boolean {
-  if (context.toolCall.name === 'Bash') return true;
+  if (context.toolCall.name === 'Bash' || context.toolCall.name === 'PowerShell') return true;
   for (const access of context.execution.accesses ?? []) {
     if (
       access.kind === 'file' &&

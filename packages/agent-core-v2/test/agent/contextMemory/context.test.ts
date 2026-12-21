@@ -9,6 +9,7 @@ import {
   COMPACTION_ELISION_VARIANT,
   COMPACTION_SUFFIX_ELISION_VARIANT,
   HEAD_TAIL_RETENTION_STRATEGY_ID,
+  IN_FLIGHT_TURN_MAX_TOKENS,
   selectCompactionUserMessages,
   selectRecentUserMessages,
   truncatePendingUserMessage,
@@ -31,11 +32,12 @@ import { ErrorCodes, isError2 } from '#/errors';
 import { IAgentContextMemoryService, IAgentProfileService } from '#/index';
 import { userPromptSubmitHookPart } from '#/llm-adapter/contract/compaction';
 import type { Message } from '#/llm-adapter/contract/message';
+import type { Message as CoreMessage } from '@moonshot-ai/core/llm/message';
 import {
-  estimateTokens,
-  estimateTokensForMessage,
-  estimateTokensForMessages,
-} from '#/llm-adapter/contract/tokens';
+  estimateMessagesTokens as estimateTokensForMessagesCore,
+  estimateMessageTokens as estimateTokensForMessageCore,
+  estimateTextTokens as estimateTokens,
+} from '@moonshot-ai/core/llm/context-usage';
 import { IWireService } from '#/wire/wire';
 import type { ToolCall } from '#/llm-adapter/contract/message';
 import { skillActivationPart } from '#human/agent/origin';
@@ -184,11 +186,10 @@ describe('Agent context', () => {
       },
     ];
 
-    expect(ctx.project(history)).toEqual([
+    expect(ctx.project(history) as unknown as CoreMessage[]).toEqual([
       {
         role: 'user',
         content: [{ type: 'text', text: 'Run the tool' }],
-        toolCalls: [],
       },
       {
         role: 'assistant',
@@ -198,7 +199,6 @@ describe('Agent context', () => {
       {
         role: 'tool',
         content: [{ type: 'text', text: 'done' }],
-        toolCalls: [],
         toolCallId: 'call_empty',
       },
       {
@@ -229,7 +229,7 @@ describe('Agent context', () => {
       },
     ];
 
-    expect(ctx.project(history)).toEqual([
+    expect(ctx.project(history) as unknown as CoreMessage[]).toEqual([
       {
         role: 'assistant',
         content: [],
@@ -238,7 +238,6 @@ describe('Agent context', () => {
       {
         role: 'tool',
         content: [{ type: 'text', text: '<system>Tool output is empty.</system>' }],
-        toolCalls: [],
         toolCallId: 'call_empty',
       },
     ]);
@@ -276,11 +275,10 @@ describe('Agent context', () => {
     });
 
     expect(context.get()).toHaveLength(4);
-    expect(ctx.project()).toEqual([
+    expect(ctx.project() as unknown as CoreMessage[]).toEqual([
       {
         role: 'user',
         content: [{ type: 'text', text: 'hooked input' }],
-        toolCalls: [],
       },
       {
         role: 'user',
@@ -290,7 +288,6 @@ describe('Agent context', () => {
             text: '<hook_result hook_event="UserPromptSubmit">\nhook response\n</hook_result>',
           },
         ],
-        toolCalls: [],
       },
       {
         role: 'assistant',
@@ -305,7 +302,6 @@ describe('Agent context', () => {
       {
         role: 'user',
         content: [{ type: 'text', text: 'continue from stop hook' }],
-        toolCalls: [],
       },
     ]);
   });
@@ -326,11 +322,10 @@ describe('Agent context', () => {
     ctx.appendUserMessage([{ type: 'text', text: 'safe followup' }]);
 
     expect(context.get()).toHaveLength(3);
-    expect(ctx.project()).toEqual([
+    expect(ctx.project() as unknown as CoreMessage[]).toEqual([
       {
         role: 'user',
         content: [{ type: 'text', text: 'blocked prompt' }],
-        toolCalls: [],
       },
       {
         role: 'assistant',
@@ -345,7 +340,6 @@ describe('Agent context', () => {
       {
         role: 'user',
         content: [{ type: 'text', text: 'safe followup' }],
-        toolCalls: [],
       },
     ]);
   });
@@ -491,12 +485,12 @@ describe('Agent context', () => {
       role: 'assistant',
       content: [],
       toolCalls: [{ type: 'function', id: 'call_pending_tokens', name: 'Lookup', arguments: '{}' }],
-    });
-    tokenCounting.measured(context.get(), [], {
-      inputCacheRead: 0,
-      inputCacheCreation: 0,
-      inputOther: 1_280,
-      output: 0,
+      usage: {
+        inputCacheRead: 0,
+        inputCacheCreation: 0,
+        inputOther: 1_280,
+        output: 0,
+      },
     });
     context.append({
       role: 'tool',
@@ -578,7 +572,7 @@ describe('Agent context', () => {
     ctx.appendAssistantTextWithUsage(1, 'answer', 1_000);
     expect(tokenCounting.get().measured).toBe(1_000);
 
-    context.clear();
+    ctx.clearContext();
 
     expect(tokenCounting.get()).toEqual({ size: 0, measured: 0, estimated: 0 });
   });
@@ -823,6 +817,59 @@ describe('Agent context', () => {
       });
     });
 
+    it('bounds an oversized in-flight turn to its most recent complete exchanges', () => {
+      const inFlight: ContextMessage[] = [];
+      for (let index = 0; index < 24; index++) {
+        inFlight.push({
+          role: 'assistant',
+          content: [{ type: 'text', text: `step ${String(index)} ${'s'.repeat(3_000)}` }],
+          toolCalls: [{ type: 'function', id: `call_${String(index)}`, name: 'Run', arguments: '{}' }],
+        });
+        inFlight.push({
+          role: 'tool',
+          content: [{ type: 'text', text: `result ${String(index)} ${'r'.repeat(3_000)}` }],
+          toolCalls: [],
+          toolCallId: `call_${String(index)}`,
+        });
+      }
+      const history = [userMessage('u1'), ...inFlight];
+      const input = {
+        summary: 'summary',
+        compactedCount: history.length,
+        tokensBefore: 100_000,
+        inFlightTurn: inFlight,
+        postCompactionBudget: 80_000,
+      };
+
+      const shape = buildContextCompactionShape(history, input);
+
+      expect(shape.inFlightTurn?.length).toBeGreaterThan(0);
+      expect(shape.inFlightTurn?.length).toBeLessThan(inFlight.length);
+      expect(shape.inFlightTurn?.at(-1)).toBe(inFlight.at(-1));
+      expect(shape.inFlightTurn?.[0]?.role).toBe('assistant');
+      expect(
+        estimateTokensForMessages((shape.inFlightTurn ?? []) as never),
+      ).toBeLessThanOrEqual(IN_FLIGHT_TURN_MAX_TOKENS);
+      expect(shape.tokensAfter).toBeLessThan(input.tokensBefore);
+
+      const record = {
+        type: 'context.apply_compaction',
+        agentId: 'main',
+        summary: shape.summary,
+        contextSummary: shape.contextSummary,
+        inFlightTurn: shape.inFlightTurn,
+        compactedCount: shape.compactedCount,
+        tokensBefore: shape.tokensBefore,
+        tokensAfter: shape.tokensAfter,
+        keptUserMessageCount: shape.keptUserMessageCount,
+        keptHeadUserMessageCount: shape.keptHeadUserMessageCount,
+        postCompactionBudget: shape.postCompactionBudget,
+        protectedTailStart: shape.protectedTailStart,
+        retentionStrategy: shape.retentionStrategy,
+      };
+      expect(applyContextCompactionRecord(history, record)).toEqual([...shape.messages]);
+    });
+
     it('falls back to a zero tokensAfter', () => {
       const history = [
         userMessage('u1'),
@@ -846,63 +893,6 @@ describe('Agent context', () => {
         kind: 'injection',
         variant: 'compaction_continuation',
       });
-    });
-
-    it('prefers the measured summary output tokens over the text estimate', () => {
-      const history = [
-        userMessage('u1'),
-        {
-          role: 'assistant',
-          content: [{ type: 'text', text: 'a1' }],
-          toolCalls: [],
-        } as ContextMessage,
-      ];
-
-      const withMeasured = buildContextCompactionShape(history, {
-        summary: 'summary',
-        compactedCount: 2,
-        tokensBefore: 0,
-        summaryOutputTokens: 500,
-      });
-      const withEstimate = buildContextCompactionShape(history, {
-        summary: 'summary',
-        compactedCount: 2,
-        tokensBefore: 0,
-      });
-
-      expect(withMeasured.tokensAfter).toBeGreaterThan(500);
-      expect(withMeasured.tokensAfter - 500).toBe(
-        withEstimate.tokensAfter - estimateTokens('summary'),
-      );
-      expect(withMeasured.messages).toEqual(withEstimate.messages);
-    });
-
-    it('counts the request overhead into tokensAfter on the full-request basis', () => {
-      const history = [
-        userMessage('u1'),
-        {
-          role: 'assistant',
-          content: [{ type: 'text', text: 'a1' }],
-          toolCalls: [],
-        } as ContextMessage,
-      ];
-
-      const withOverhead = buildContextCompactionShape(history, {
-        summary: 'summary',
-        compactedCount: 2,
-        tokensBefore: 0,
-        summaryOutputTokens: 500,
-        requestOverheadTokens: 3_000,
-      });
-      const withoutOverhead = buildContextCompactionShape(history, {
-        summary: 'summary',
-        compactedCount: 2,
-        tokensBefore: 0,
-        summaryOutputTokens: 500,
-      });
-
-      expect(withOverhead.tokensAfter).toBe(withoutOverhead.tokensAfter + 3_000);
-      expect(withOverhead.messages).toEqual(withoutOverhead.messages);
     });
 
     it('keeps injections appended after the compacted prefix and drops those inside it', () => {
@@ -1334,8 +1324,59 @@ describe('Agent context', () => {
       expect(isError2(caught)).toBe(true);
       expect(caught).toMatchObject({ code: ErrorCodes.STORAGE_DECODE_FAILED });
     });
+
+    it('returns undefined from truncatePendingUserMessage when the secondary estimate still exceeds maxTokens', () => {
+      const pending = userMessage(`start ${'x'.repeat(2_000)} end`);
+      const oversizedEstimate = {
+        text: () => 50,
+        message: () => 200,
+        messages: () => 10,
+      };
+      expect(truncatePendingUserMessage(pending, 100, oversizedEstimate)).toBeUndefined();
+    });
+
+    it('subtracts unsummarized tokens from the latest fallback budget when suffix is empty', () => {
+      const unsummarizedMessage = userMessage('unsummarized-lead');
+      const summarizedHead = userMessage('summarized-head');
+      const summarizedTail = userMessage('summarized-tail');
+      const estimate = {
+        text: (text: string) => (text.includes('unsummarized-lead') ? 1_900 : text.length),
+        message: (message: ContextMessage) => {
+          const text = textOf(message);
+          if (text.includes('unsummarized-lead')) return 1_900;
+          if (text.includes('summarized-head')) return 50;
+          if (text.includes('summarized-tail')) return 150;
+          return 100;
+        },
+        messages: (messages: readonly ContextMessage[]) =>
+          messages.reduce((sum, message) => sum + estimate.message(message), 0),
+      };
+      const shape = buildContextCompactionShape(
+        [unsummarizedMessage, summarizedHead, summarizedTail],
+        {
+          summary,
+          compactedCount: 3,
+          droppedCount: 1,
+          tokensBefore: 2_100,
+          postCompactionBudget: 2_000,
+          retentionStrategy: HEAD_TAIL_RETENTION_STRATEGY_ID,
+        },
+        estimate,
+      );
+      expect(shape.messages.some((message) => textOf(message).includes('unsummarized-lead'))).toBe(true);
+      expect(shape.messages.some((message) => textOf(message).includes('summarized-head'))).toBe(true);
+      expect(shape.messages.some((message) => textOf(message).includes('summarized-tail'))).toBe(false);
+    });
   });
 });
+
+function estimateTokensForMessages(messages: readonly ContextMessage[]): number {
+  return estimateTokensForMessagesCore(messages as never);
+}
+
+function estimateTokensForMessage(message: ContextMessage): number {
+  return estimateTokensForMessageCore(message as never);
+}
 
 function hasInjectionVariant(message: ContextMessage, variant: string): boolean {
   return message.origin?.kind === 'injection' && message.origin.variant === variant;

@@ -167,12 +167,14 @@ export class DangerousCommandAskPermissionPolicyService implements PermissionPol
   evaluate(context: ResolvedToolExecutionHookContext): PermissionPolicyResult | undefined {
     if (!isDangerousCommandGuardEnabled(this.config)) return undefined;
     if (this.modeService.mode === 'auto') return undefined;
-    if (context.toolCall.name !== 'Bash') return undefined;
+    if (context.toolCall.name !== 'Bash' && context.toolCall.name !== 'PowerShell') return undefined;
     const command = bashCommandText(context.args);
     const verdict =
       command === undefined
         ? ({ kind: 'unanalyzable' } as const)
-        : analyzeSource(command, 0, (source) => this.bashParser.parse(source, PARSE_OPTIONS));
+        : context.toolCall.name === 'PowerShell'
+          ? analyzePowerShellSource(command, 0)
+          : analyzeSource(command, 0, (source) => this.bashParser.parse(source, PARSE_OPTIONS));
     if (verdict === undefined) return undefined;
     if (verdict.kind === 'dangerous') {
       return { kind: 'ask', reason: { dangerous_command: verdict.command } };
@@ -490,4 +492,488 @@ function literalText(node: BashSyntaxNode): string | undefined {
     default:
       return undefined;
   }
+}
+
+const PS_SIMPLE_DANGEROUS_COMMANDS: ReadonlySet<string> = new Set([
+  'shutdown',
+  'halt',
+  'poweroff',
+  'reboot',
+  'bcdedit',
+  'diskpart',
+  'format',
+  'restart-computer',
+  'stop-computer',
+  'format-volume',
+  'clear-disk',
+  'initialize-disk',
+  'remove-partition',
+  'resize-partition',
+  'set-disk',
+]);
+
+const PS_DELETE_COMMANDS: ReadonlySet<string> = new Set([
+  'remove-item',
+  'rm',
+  'ri',
+  'del',
+  'erase',
+  'rd',
+  'rmdir',
+]);
+
+const PS_DOWNLOAD_COMMANDS: ReadonlySet<string> = new Set([
+  'invoke-webrequest',
+  'iwr',
+  'invoke-restmethod',
+  'irm',
+  'curl',
+  'wget',
+]);
+
+const PS_EXEC_COMMANDS: ReadonlySet<string> = new Set(['invoke-expression', 'iex']);
+const PS_NESTED_SHELLS: ReadonlySet<string> = new Set(['powershell', 'pwsh']);
+const PS_CMD_SHELLS: ReadonlySet<string> = new Set(['cmd']);
+const PS_START_PROCESS_COMMANDS: ReadonlySet<string> = new Set(['start-process', 'saps', 'start']);
+const PS_DOWNLOAD_EXPR_RE = /\b(?:invoke-webrequest|iwr|invoke-restmethod|irm|downloadstring|downloadfile)\b/i;
+const PS_RAW_DEVICE_RE = /^(?:\/dev\/(?:sd|nvme|disk|hd|loop|mapper)|\\\\[.?]\\(?:physicaldrive|volume|harddisk))/i;
+const PS_UNSAFE_OPERAND_RE = /[$*?[\]~]/;
+
+function normalizePowerShellCommandName(raw: string): string {
+  const normalized = normalizeCommandName(raw);
+  return normalized.replace(/\.(?:exe|cmd|bat|com)$/i, '');
+}
+
+function analyzePowerShellSource(source: string, depth: number): DangerousVerdict | undefined {
+  if (depth > MAX_NESTED_SHELL_DEPTH) return { kind: 'unanalyzable' };
+  const split = splitPowerShellPipelines(source);
+  if (split.unclosedQuote) return { kind: 'unanalyzable' };
+  let unanalyzable = false;
+  for (const pipeline of split.pipelines) {
+    let sawDownloader = false;
+    const stages = splitPowerShellPipeStages(pipeline);
+    for (const stage of stages) {
+      const trimmed = stage.trim();
+      if (trimmed.length === 0 || trimmed.startsWith('#')) continue;
+      const subexprs = extractPowerShellSubexpressions(trimmed);
+      if (subexprs.unclosed) {
+        unanalyzable = true;
+      } else {
+        for (const inner of subexprs.expressions) {
+          const innerVerdict = analyzePowerShellSource(inner, depth + 1);
+          if (innerVerdict?.kind === 'dangerous') return innerVerdict;
+          if (innerVerdict?.kind === 'unanalyzable') unanalyzable = true;
+        }
+      }
+      const tokenized = tokenizePowerShellForPolicy(trimmed);
+      if (tokenized.tokens.length === 0) continue;
+      const redirectTarget = findPowerShellRedirectTarget(tokenized.tokens);
+      if (redirectTarget !== undefined && PS_RAW_DEVICE_RE.test(redirectTarget)) {
+        return { kind: 'dangerous', command: 'raw-device-write' };
+      }
+      let startIdx = 0;
+      if (tokenized.tokens[0] === '&' || tokenized.tokens[0] === '.') {
+        startIdx = 1;
+      }
+      const rawCmd = tokenized.tokens[startIdx];
+      if (rawCmd === undefined) {
+        unanalyzable = true;
+        continue;
+      }
+      if (rawCmd.startsWith('$') || rawCmd.startsWith('(') || rawCmd.startsWith('{')) {
+        unanalyzable = true;
+        continue;
+      }
+      const cmdName = normalizePowerShellCommandName(rawCmd);
+      const args = tokenized.tokens.slice(startIdx + 1);
+      if (PS_DOWNLOAD_COMMANDS.has(cmdName)) {
+        sawDownloader = true;
+      }
+      const verdict = analyzePowerShellInvocation(
+        cmdName,
+        args,
+        trimmed,
+        sawDownloader,
+        tokenized.hasUnsafeOperand,
+        depth,
+      );
+      if (verdict?.kind === 'dangerous') return verdict;
+      if (verdict?.kind === 'unanalyzable') unanalyzable = true;
+    }
+  }
+  return unanalyzable ? { kind: 'unanalyzable' } : undefined;
+}
+
+function analyzePowerShellInvocation(
+  name: string,
+  args: readonly string[],
+  rawStage: string,
+  sawDownloader: boolean,
+  hasUnsafeOperand: boolean,
+  depth: number,
+): DangerousVerdict | undefined {
+  if (PS_EXEC_COMMANDS.has(name)) {
+    if (sawDownloader || PS_DOWNLOAD_EXPR_RE.test(rawStage)) {
+      return { kind: 'dangerous', command: name };
+    }
+    if (args.length === 0 || hasUnsafeOperand || depth >= MAX_NESTED_SHELL_DEPTH) {
+      return { kind: 'unanalyzable' };
+    }
+    return analyzePowerShellSource(args.join(' '), depth + 1);
+  }
+  if (PS_NESTED_SHELLS.has(name)) {
+    for (let i = 0; i < args.length; i += 1) {
+      const arg = args[i]!;
+      if (/^-(?:e|ec|enc|encoded|encodedcommand)$/i.test(arg)) {
+        return { kind: 'dangerous', command: `${name} -EncodedCommand` };
+      }
+      if (/^-(?:c|cmd|command)$/i.test(arg)) {
+        const rest = args.slice(i + 1).join(' ');
+        if (rest.trim().length === 0 || depth >= MAX_NESTED_SHELL_DEPTH) {
+          return { kind: 'unanalyzable' };
+        }
+        return analyzePowerShellSource(rest, depth + 1);
+      }
+    }
+    return hasUnsafeOperand ? { kind: 'unanalyzable' } : undefined;
+  }
+  if (PS_CMD_SHELLS.has(name)) {
+    const cmdIndex = args.findIndex((arg) => /^\/[ck]$/i.test(arg));
+    if (cmdIndex >= 0) {
+      const payload = args.slice(cmdIndex + 1).join(' ');
+      if (payload.trim().length === 0 || depth >= MAX_NESTED_SHELL_DEPTH) {
+        return { kind: 'unanalyzable' };
+      }
+      return analyzePowerShellSource(payload, depth + 1);
+    }
+    return undefined;
+  }
+  if (PS_START_PROCESS_COMMANDS.has(name)) {
+    const filePath = extractStartProcessTarget(args);
+    if (filePath !== undefined) {
+      const targetName = normalizePowerShellCommandName(filePath);
+      if (PS_SIMPLE_DANGEROUS_COMMANDS.has(targetName)) {
+        return { kind: 'dangerous', command: targetName };
+      }
+      if (
+        PS_NESTED_SHELLS.has(targetName) &&
+        args.some((arg) => /^-(?:e|ec|enc|encoded|encodedcommand)$/i.test(arg))
+      ) {
+        return { kind: 'dangerous', command: `${targetName} -EncodedCommand` };
+      }
+    }
+    return undefined;
+  }
+  if (PS_SIMPLE_DANGEROUS_COMMANDS.has(name)) {
+    return { kind: 'dangerous', command: name };
+  }
+  if (PS_DELETE_COMMANDS.has(name)) {
+    const recursive = args.some(
+      (arg) => /^-(?:r|re|rec|recu|recur|recurs|recurse)$/i.test(arg) || /^\/s$/i.test(arg),
+    );
+    if (recursive) {
+      const operands = collectPowerShellDeleteOperands(args);
+      if (
+        !hasUnsafeOperand &&
+        operands.length > 0 &&
+        operands.every((operand) => isSafeTempRmOperand(operand.replaceAll('\\', '/')))
+      ) {
+        return undefined;
+      }
+      return { kind: 'dangerous', command: `${name} -Recurse` };
+    }
+    return undefined;
+  }
+  return undefined;
+}
+
+function extractStartProcessTarget(args: readonly string[]): string | undefined {
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i]!;
+    if (/^-(?:filepath|file):/i.test(arg)) {
+      return arg.slice(arg.indexOf(':') + 1);
+    }
+    if (/^-(?:filepath|file)$/i.test(arg)) {
+      return args[i + 1];
+    }
+  }
+  return args.find((arg) => !arg.startsWith('-'));
+}
+
+function collectPowerShellDeleteOperands(args: readonly string[]): string[] {
+  const operands: string[] = [];
+  let ended = false;
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i]!;
+    if (!ended && arg === '--') {
+      ended = true;
+      continue;
+    }
+    if (!ended && /^-(?:path|literalpath):/i.test(arg)) {
+      const value = arg.slice(arg.indexOf(':') + 1);
+      if (value.length > 0) operands.push(value);
+      continue;
+    }
+    if (!ended && /^-(?:path|literalpath)$/i.test(arg)) {
+      const next = args[i + 1];
+      if (next !== undefined) {
+        operands.push(next);
+        i += 1;
+      }
+      continue;
+    }
+    if (!ended && /^-(?:filter|include|exclude|stream)$/i.test(arg)) {
+      i += 1;
+      continue;
+    }
+    if (!ended && (arg.startsWith('-') || /^\/[a-z]$/i.test(arg)) && arg !== '-') continue;
+    operands.push(arg);
+  }
+  return operands;
+}
+
+function splitPowerShellPipelines(source: string): { pipelines: string[]; unclosedQuote: boolean } {
+  const pipelines: string[] = [];
+  let current = '';
+  let inSingle = false;
+  let inDouble = false;
+  for (let i = 0; i < source.length; i += 1) {
+    const ch = source[i]!;
+    if (inSingle) {
+      current += ch;
+      if (ch === "'") {
+        if (source[i + 1] === "'") {
+          current += "'";
+          i += 1;
+        } else {
+          inSingle = false;
+        }
+      }
+      continue;
+    }
+    if (ch === '`') {
+      current += source.slice(i, i + 2);
+      i += 1;
+      continue;
+    }
+    if (inDouble) {
+      current += ch;
+      if (ch === '"') inDouble = false;
+      continue;
+    }
+    if (ch === "'") {
+      inSingle = true;
+      current += ch;
+      continue;
+    }
+    if (ch === '"') {
+      inDouble = true;
+      current += ch;
+      continue;
+    }
+    if ((ch === '&' && source[i + 1] === '&') || (ch === '|' && source[i + 1] === '|')) {
+      if (current.trim().length > 0) pipelines.push(current);
+      current = '';
+      i += 1;
+      continue;
+    }
+    if (ch === ';' || ch === '\n' || ch === '\r') {
+      if (current.trim().length > 0) pipelines.push(current);
+      current = '';
+      continue;
+    }
+    current += ch;
+  }
+  if (current.trim().length > 0) pipelines.push(current);
+  return { pipelines, unclosedQuote: inSingle || inDouble };
+}
+
+function splitPowerShellPipeStages(pipeline: string): string[] {
+  const stages: string[] = [];
+  let current = '';
+  let inSingle = false;
+  let inDouble = false;
+  for (let i = 0; i < pipeline.length; i += 1) {
+    const ch = pipeline[i]!;
+    if (inSingle) {
+      current += ch;
+      if (ch === "'") {
+        if (pipeline[i + 1] === "'") {
+          current += "'";
+          i += 1;
+        } else {
+          inSingle = false;
+        }
+      }
+      continue;
+    }
+    if (ch === '`') {
+      current += pipeline.slice(i, i + 2);
+      i += 1;
+      continue;
+    }
+    if (inDouble) {
+      current += ch;
+      if (ch === '"') inDouble = false;
+      continue;
+    }
+    if (ch === "'") {
+      inSingle = true;
+      current += ch;
+      continue;
+    }
+    if (ch === '"') {
+      inDouble = true;
+      current += ch;
+      continue;
+    }
+    if (ch === '|') {
+      if (current.trim().length > 0) stages.push(current);
+      current = '';
+      continue;
+    }
+    current += ch;
+  }
+  if (current.trim().length > 0) stages.push(current);
+  return stages;
+}
+
+function extractPowerShellSubexpressions(
+  statement: string,
+): { expressions: string[]; unclosed: boolean } {
+  const expressions: string[] = [];
+  let inSingle = false;
+  for (let i = 0; i < statement.length; i += 1) {
+    const ch = statement[i]!;
+    if (inSingle) {
+      if (ch === "'") {
+        if (statement[i + 1] === "'") i += 1;
+        else inSingle = false;
+      }
+      continue;
+    }
+    if (ch === '`') {
+      i += 1;
+      continue;
+    }
+    if (ch === "'") {
+      inSingle = true;
+      continue;
+    }
+    if (ch === '$' && statement[i + 1] === '(') {
+      let depth = 1;
+      let j = i + 2;
+      let subSingle = false;
+      let subDouble = false;
+      while (j < statement.length && depth > 0) {
+        const c = statement[j]!;
+        if (subSingle) {
+          if (c === "'") {
+            if (statement[j + 1] === "'") j += 1;
+            else subSingle = false;
+          }
+        } else if (c === '`') {
+          j += 1;
+        } else if (subDouble) {
+          if (c === '"') subDouble = false;
+        } else if (c === "'") {
+          subSingle = true;
+        } else if (c === '"') {
+          subDouble = true;
+        } else if (c === '(') {
+          depth += 1;
+        } else if (c === ')') {
+          depth -= 1;
+        }
+        j += 1;
+      }
+      if (depth !== 0) return { expressions, unclosed: true };
+      expressions.push(statement.slice(i + 2, j - 1));
+      i = j - 1;
+    }
+  }
+  return { expressions, unclosed: false };
+}
+
+function tokenizePowerShellForPolicy(statement: string): {
+  tokens: string[];
+  hasUnsafeOperand: boolean;
+} {
+  const tokens: string[] = [];
+  let current = '';
+  let inSingle = false;
+  let inDouble = false;
+  let currentFromSingle = false;
+  let hasUnsafeOperand = false;
+  const flush = (): void => {
+    if (current.length > 0) {
+      if (!currentFromSingle && PS_UNSAFE_OPERAND_RE.test(current)) {
+        hasUnsafeOperand = true;
+      }
+      tokens.push(current);
+      current = '';
+      currentFromSingle = false;
+    }
+  };
+  for (let i = 0; i < statement.length; i += 1) {
+    const ch = statement[i]!;
+    if (inSingle) {
+      if (ch === "'") {
+        if (statement[i + 1] === "'") {
+          current += "'";
+          i += 1;
+        } else {
+          inSingle = false;
+        }
+      } else {
+        current += ch;
+      }
+      continue;
+    }
+    if (ch === '`') {
+      const next = statement[i + 1];
+      if (next !== undefined) {
+        current += next;
+        i += 1;
+      }
+      continue;
+    }
+    if (inDouble) {
+      if (ch === '"') inDouble = false;
+      else current += ch;
+      continue;
+    }
+    if (ch === "'") {
+      inSingle = true;
+      if (current.length === 0) currentFromSingle = true;
+      continue;
+    }
+    if (ch === '"') {
+      inDouble = true;
+      currentFromSingle = false;
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      flush();
+      continue;
+    }
+    currentFromSingle = false;
+    current += ch;
+  }
+  flush();
+  return { tokens, hasUnsafeOperand };
+}
+
+function findPowerShellRedirectTarget(tokens: readonly string[]): string | undefined {
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i]!;
+    if (token === '>' || token === '>>' || token === '2>' || token === '*>') {
+      return tokens[i + 1];
+    }
+    if ((token.startsWith('>>') || token.startsWith('>')) && !token.startsWith('>&')) {
+      const stripped = token.replace(/^>>?/, '');
+      if (stripped.length > 0) return stripped;
+    }
+  }
+  return undefined;
 }

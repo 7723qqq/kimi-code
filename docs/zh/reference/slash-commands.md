@@ -17,7 +17,7 @@
 | `/provider` | `/providers` | 打开交互式供应商管理器，查看、添加和删除已配置的供应商。详见[平台与模型 — `/provider` 与供应商管理](../configuration/providers.md#provider-—-交互式供应商管理) | 是 |
 | `/provider refresh [providerId]` | — | 运行时重新拉取供应商的模型列表：不带参数时刷新全部供应商，带参数时只刷新该供应商；新增与移除的模型会按供应商分别报告 | 是 |
 | `/model` | — | 切换当前会话使用的 LLM 模型；agent 正在工作时，切换从下一轮生效 | 是 |
-| `/secondary-model` | `/subagent-model` | 选择 subagent 的默认模型（写入 `[secondary_model] default_model`，详见[subagent 模型池](../configuration/config-files.md#subagent-模型池)） | 是 |
+| `/secondary-model [follow\|<alias>]` | `/subagent-model` | 让 subagent 只用一个模型：不带参数或传入别名时打开选择器，选中的模型替换现有候选，`follow` 清空配置并恢复跟随主模型；多模型混选、按供应商全选、单模型描述与选择规则在桌面端 / Web 设置页或配置文件中维护（详见 [subagent 模型池](../configuration/config-files.md#subagent-模型池)） | 是 |
 | `/advisor [<on \| off \| status \| model>]` | — | 配置或开关顾问模式（写入 `[advisor]`，详见 [`advisor`](../configuration/config-files.md#advisor)）。桌面端与 Web 端接受同一命令：不带参数或传入模型别名会打开「设置 → Agent」，`on` / `off` / `status` 则读写配置 | 是 |
 | `/settings` | `/config` | 打开 TUI 内的设置面板 | 是 |
 | `/experiments` | `/experimental` | 打开实验功能面板 | 否 |
@@ -112,7 +112,7 @@ hello-world 模式的阶段门禁、run 产物与证据推进规则见[hello-wor
 | --- | --- | --- |
 | `/goal` 或 `/goal status` | 显示当前目标及其状态、已用时间、轮次数、token 数 | 随时可用 |
 | `/goal pause` | 暂停当前的目标，但不删除 | 随时可用 |
-| `/goal resume` | 继续被暂停或被阻塞的目标 | 仅空闲时 |
+| `/goal resume` | 继续被暂停或被阻塞的目标；回合或前台 `!` 命令运行中使用时，等其结束后自动继续目标 | 随时可用 |
 | `/goal cancel` | 移除当前目标 | 随时可用 |
 | `/goal replace <objective>` | 用新目标替换已保存的目标 | 仅空闲时 |
 | `/goal next <objective>` | 为当前会话安排一个后续目标。如果当前没有目标，则立即开始它。当前目标完成前，Agent 不会看到已排队的目标 | 随时可用 |

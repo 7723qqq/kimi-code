@@ -234,7 +234,7 @@ async function restoreGoalRecords(
   records: readonly WireRecord[],
 ): Promise<void> {
   goals.getGoal();
-  await ctx.restore(records as readonly WireRecord[]);
+  await ctx.restore(records);
 }
 
 function makeTurn(id: number): StubTurn {
@@ -945,10 +945,10 @@ describe('AgentGoalService goal-start review', () => {
   function approvalStub(): IAgentToolApprovalService {
     return {
       _serviceBrand: undefined,
-      resolvePermissionResolution: async () => undefined,
+      resolvePermissionResolution: async () => {},
       requestToolApproval: async (_context, result, origin) => {
         approvalCalls.push({ result, origin });
-        return undefined;
+        return;
       },
       formatDenyMessage: (message) => message,
       formatApprovalRejectionMessage: () => 'rejected',
@@ -1262,7 +1262,7 @@ describe('AgentGoalService core workflow hooks', () => {
     const listener = toolExecutor.onBeforeExecuteTool((event) => {
       event.waitUntil(async () => {
         await goals.editGoalObjective({ objective: 'new task' });
-        return undefined;
+        return;
       });
     });
 
@@ -1644,7 +1644,7 @@ describe('AgentGoalService core workflow hooks', () => {
     const resumed = await goals.resumeGoal({ continueIfPaused: true });
     endTurn(eventBus, makeTurn(41), { reason: 'cancelled' });
 
-    await waitForAssertion(() => expect(submit).toHaveBeenCalledTimes(2));
+    await waitForAssertion(() =>{  expect(submit).toHaveBeenCalledTimes(2); });
     expect(resumed.status).toBe('active');
     expect(goals.getGoal().goal?.status).toBe('active');
   });
@@ -1661,7 +1661,7 @@ describe('AgentGoalService core workflow hooks', () => {
       status: 'active',
       turnsUsed: 1,
     });
-    await waitForAssertion(() => expect(loopService.launches).toHaveLength(1));
+    await waitForAssertion(() =>{  expect(loopService.launches).toHaveLength(1); });
     expect(loopService.drainNextBatch(context)).toBeDefined();
     expect(context.get().at(-1)?.origin).toEqual({
       kind: 'system_trigger',
@@ -1721,7 +1721,7 @@ describe('AgentGoalService core workflow hooks', () => {
     await runGoalStep(loopService, firstTurn);
     endTurn(eventBus, firstTurn);
 
-    await waitForAssertion(() => expect(loopService.launches).toHaveLength(1));
+    await waitForAssertion(() =>{  expect(loopService.launches).toHaveLength(1); });
     const continuation = makeTurn(loopService.launches[0]!);
     publishCoreTurnStarted(eventBus, continuation.id, {
       kind: 'system_trigger',
@@ -1874,7 +1874,7 @@ describe('AgentGoalService core workflow hooks', () => {
     await goals.createGoal({ objective: 'finish the task' }, 'model');
     endTurn(eventBus, turn);
 
-    await waitForAssertion(() => expect(loopService.launches).toHaveLength(1));
+    await waitForAssertion(() =>{  expect(loopService.launches).toHaveLength(1); });
     expect(goals.getGoal().goal).toMatchObject({
       status: 'active',
       turnsUsed: 1,
@@ -1890,7 +1890,7 @@ describe('AgentGoalService core workflow hooks', () => {
     await goals.setBudgetLimits({ budgetLimits: { turnBudget: 1 } }, 'model');
     endTurn(eventBus, turn);
 
-    await waitForAssertion(() => expect(goals.getGoal().goal?.status).toBe('blocked'));
+    await waitForAssertion(() =>{  expect(goals.getGoal().goal?.status).toBe('blocked'); });
     expect(goals.getGoal().goal).toMatchObject({
       status: 'blocked',
       turnsUsed: 1,
@@ -1990,7 +1990,7 @@ describe('AgentGoalService core workflow hooks', () => {
     endTurn(eventBus, turn, { reason: 'failed', error: createMaxStepsExceededError(1) });
 
     expect(goals.getGoal().goal).toMatchObject({ status: 'active', turnsUsed: 1 });
-    await waitForAssertion(() => expect(loopService.launches).toHaveLength(1));
+    await waitForAssertion(() =>{  expect(loopService.launches).toHaveLength(1); });
     expect(loopService.drainNextBatch(context)).toBeDefined();
     expect(context.get().at(-1)?.origin).toEqual({
       kind: 'system_trigger',
@@ -2042,7 +2042,7 @@ describe('AgentGoalService core workflow hooks', () => {
     await runGoalStep(loopService, turn);
     endTurn(eventBus, turn);
 
-    await waitForAssertion(() => expect(goals.getGoal().goal?.status).toBe('paused'));
+    await waitForAssertion(() =>{  expect(goals.getGoal().goal?.status).toBe('paused'); });
     expect(goals.getGoal().goal?.terminalReason).toBe(
       'Paused after goal continuation failure: wire dispatch exploded',
     );
@@ -2057,7 +2057,7 @@ describe('AgentGoalService core workflow hooks', () => {
     await runGoalStep(loopService, goalTurn);
     endTurn(eventBus, goalTurn);
 
-    await waitForAssertion(() => expect(loopService.launches).toHaveLength(1));
+    await waitForAssertion(() =>{  expect(loopService.launches).toHaveLength(1); });
     expect(goals.getGoal().goal?.status).toBe('active');
     expect(loopService.snapshot().hasPendingRequests).toBe(true);
   });
@@ -2621,7 +2621,7 @@ describe('AgentGoalService mid-turn budget stop', () => {
       const toolResults = history.filter((message) => message.role === 'tool');
       expect(toolResults).toHaveLength(2);
       expect(JSON.stringify(toolResults.at(-1))).toContain(
-        'Goal budget exhausted; tool calls are rejected. Write your final message.',
+        'Tool calls are rejected. Write your final message.',
       );
       expect(JSON.stringify(history)).not.toContain('This step should never run.');
 
@@ -2664,10 +2664,10 @@ describe('AgentGoalService mid-turn budget stop', () => {
       expect(ctx.llmCalls).toHaveLength(2);
       const history = ctx.get(IAgentContextMemoryService).get();
       expect(JSON.stringify(history)).toContain(
-        'Goal budget exhausted; tool calls are rejected. Write your final message.',
+        'Tool calls are rejected. Write your final message.',
       );
       expect(JSON.stringify(history)).not.toContain('This step should never run.');
-      await waitForAssertion(() => expect(goals.getGoal().goal?.status).toBe('blocked'));
+      await waitForAssertion(() =>{  expect(goals.getGoal().goal?.status).toBe('blocked'); });
       expect(goals.getGoal().goal?.budget.turnBudget).toBe(1);
     } finally {
       await ctx.dispose();
@@ -2943,7 +2943,7 @@ describe('AgentGoalService WaitFor regression', () => {
       ctx.mockNextResponse({ type: 'text', text: 'done' });
 
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'start work' }] });
-      await waitForAssertion(() => expect(ctx.llmCalls).toHaveLength(1));
+      await waitForAssertion(() =>{  expect(ctx.llmCalls).toHaveLength(1); });
       await new Promise((resolve) => setTimeout(resolve, 20));
 
       expect(continuationTurnIds).toEqual([]);
@@ -2951,8 +2951,8 @@ describe('AgentGoalService WaitFor regression', () => {
       stdout.end();
       resolveWait(0);
 
-      await waitForAssertion(() => expect(continuationTurnIds).toHaveLength(1));
-      await waitForAssertion(() => expect(ctx.llmCalls).toHaveLength(4));
+      await waitForAssertion(() =>{  expect(continuationTurnIds).toHaveLength(1); });
+      await waitForAssertion(() =>{  expect(ctx.llmCalls).toHaveLength(4); });
     } finally {
       await ctx.dispose();
     }
@@ -3073,7 +3073,7 @@ describe('AgentGoalService WaitFor background scenarios', () => {
       ctx.mockNextResponse({ type: 'text', text: 'done' });
 
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'start work' }] });
-      await waitForAssertion(() => expect(ctx.llmCalls).toHaveLength(2));
+      await waitForAssertion(() =>{  expect(ctx.llmCalls).toHaveLength(2); });
       await new Promise((resolve) => setTimeout(resolve, 20));
 
       expect(continuationTurnIds).toEqual([]);
@@ -3081,7 +3081,7 @@ describe('AgentGoalService WaitFor background scenarios', () => {
       sh.pushOutput('BG-OUTPUT\n');
       sh.finish(0);
 
-      await waitForAssertion(() => expect(ctx.llmCalls).toHaveLength(4));
+      await waitForAssertion(() =>{  expect(ctx.llmCalls).toHaveLength(4); });
       expect(continuationTurnIds).toEqual([]);
       const history = JSON.stringify(ctx.llmCalls[2]?.history);
       expect(history).toContain('wait_status: completed');
@@ -3128,14 +3128,14 @@ describe('AgentGoalService WaitFor background scenarios', () => {
       ctx.mockNextResponse({ type: 'text', text: 'done' });
 
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'start work' }] });
-      await waitForAssertion(() => expect(ctx.llmCalls).toHaveLength(1));
+      await waitForAssertion(() =>{  expect(ctx.llmCalls).toHaveLength(1); });
       await new Promise((resolve) => setTimeout(resolve, 20));
 
       expect(continuationTurnIds).toEqual([]);
 
       settle({ result: 'SUBAGENT-FINDINGS: the test is order-dependent' });
 
-      await waitForAssertion(() => expect(ctx.llmCalls).toHaveLength(3));
+      await waitForAssertion(() =>{  expect(ctx.llmCalls).toHaveLength(3); });
       expect(continuationTurnIds).toEqual([]);
       const history = JSON.stringify(ctx.llmCalls[1]?.history);
       expect(history).toContain('wait_status: completed');
@@ -3192,7 +3192,7 @@ describe('AgentGoalService WaitFor background scenarios', () => {
       ctx.mockNextResponse({ type: 'text', text: 'done' });
 
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'start work' }] });
-      await waitForAssertion(() => expect(ctx.llmCalls).toHaveLength(3), { timeout: 5000 });
+      await waitForAssertion(() =>{  expect(ctx.llmCalls).toHaveLength(3); }, { timeout: 5000 });
 
       expect(continuationTurnIds).toEqual([]);
       const timedOutHistory = JSON.stringify(ctx.llmCalls[2]?.history);
@@ -3202,7 +3202,7 @@ describe('AgentGoalService WaitFor background scenarios', () => {
       sh.pushOutput('BG-OUTPUT\n');
       sh.finish(0);
 
-      await waitForAssertion(() => expect(ctx.llmCalls).toHaveLength(5));
+      await waitForAssertion(() =>{  expect(ctx.llmCalls).toHaveLength(5); });
       expect(continuationTurnIds).toEqual([]);
       const completedHistory = JSON.stringify(ctx.llmCalls[3]?.history);
       expect(completedHistory).toContain('wait_status: completed');
@@ -3255,12 +3255,12 @@ describe('AgentGoalService WaitFor background scenarios', () => {
       ctx.mockNextResponse({ type: 'text', text: 'done' });
 
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'start work' }] });
-      await waitForAssertion(() => expect(ctx.llmCalls).toHaveLength(3));
+      await waitForAssertion(() =>{  expect(ctx.llmCalls).toHaveLength(3); });
 
       sh.pushOutput('BG-OUTPUT\n');
       sh.finish(0);
 
-      await waitForAssertion(() => expect(ctx.llmCalls).toHaveLength(13), { timeout: 5000 });
+      await waitForAssertion(() =>{  expect(ctx.llmCalls).toHaveLength(13); }, { timeout: 5000 });
 
       expect(continuationTurnIds).toHaveLength(9);
       expect(endedReasons).toEqual(Array<string>(10).fill('completed'));
@@ -3292,7 +3292,7 @@ describe('AgentGoalService WaitFor flag', () => {
       ctx.mockNextResponse({ type: 'text', text: 'done' });
 
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'start work' }] });
-      await waitForAssertion(() => expect(ctx.llmCalls).toHaveLength(3));
+      await waitForAssertion(() =>{  expect(ctx.llmCalls).toHaveLength(3); });
 
       for (const call of ctx.llmCalls) {
         expect(call.tools.map((tool) => tool.name)).not.toContain('WaitFor');
@@ -3325,7 +3325,7 @@ describe('AgentGoalService WaitFor flag', () => {
       ctx.mockNextResponse({ type: 'text', text: 'third attempt' });
 
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'start' }] });
-      await waitForAssertion(() => expect(ctx.llmCalls).toHaveLength(3));
+      await waitForAssertion(() =>{  expect(ctx.llmCalls).toHaveLength(3); });
       await waitForAssertion(async () => {
         expect((await ctx.rpc.getGoal({})).goal).toBeNull();
       });

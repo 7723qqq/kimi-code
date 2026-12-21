@@ -1,4 +1,4 @@
-/* oxlint-disable jest/no-conditional-in-test, typescript/no-confusing-void-expression -- ported upstream suite; the fork's frozen test rules differ. */
+/* oxlint-disable jest/no-conditional-in-test -- ported upstream suite; the fork's frozen test rules differ. */
 import { afterEach, beforeEach, describe, expect, it, jest, spyOn } from 'bun:test';
 import {
   appendFile,
@@ -50,7 +50,7 @@ import {
   type UnguardedSessionLifecycle,
 } from '#/app/sessionManager/sessionManager';
 import { IProjectService } from '#/app/project/project';
-import { Error2 } from '#/errors';
+import type { Error2 } from '#/errors';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionMetadata, type SessionMeta } from '#/session/sessionMetadata/sessionMetadata';
 import { IWireService } from '#/wire/wire';
@@ -1314,7 +1314,7 @@ function registerSessionExportServices(
     withLifecycleSerialization: async <T>(
       _sessionId: string,
       work: (unguarded: UnguardedSessionLifecycle) => Promise<T>,
-    ): Promise<T> => work({ archive: async () => {}, restore: async () => undefined }),
+    ): Promise<T> => work({ archive: async () => {}, restore: async () => {} }),
     list: () => (options.lifecycleHandle === undefined ? [] : [options.lifecycleHandle]),
     close: async () => {},
     moveToProject: async () => { throw new Error('move should not be called by session export'); },
@@ -1350,13 +1350,13 @@ function registerSessionExportServices(
       createdAt: 1,
       lastOpenedAt: 2,
     }),
-    update: async () => undefined,
+    update: async () => {},
     create: async () => {
       throw new Error('create should not be called by session export');
     },
-    touch: async () => undefined,
-    setPrimary: async () => undefined,
-    addVisibleClients: async () => undefined,
+    touch: async () => {},
+    setPrimary: async () => {},
+    addVisibleClients: async () => {},
     readProjectConfigDirs: async () => [],
     delete: async () => {},
     resolveImplicit: async () => {
@@ -1368,7 +1368,7 @@ function registerSessionExportServices(
     reviveImplicit: async () => {
       throw new Error('unused');
     },
-    projectDirAt: async () => undefined,
+    projectDirAt: async () => {},
     acceptsWorkDir: async () => false,
   });
   reg.define(ISessionExportService, SessionExportService);
@@ -1428,7 +1428,7 @@ function stubSessionMetadata(meta: SessionMeta): ISessionMetadata {
     update: async () => {},
     updateSnapshot: async () => {},
     applyPromptMetadata: async () => false,
-    addVisibleClients: async () => undefined,
+    addVisibleClients: async () => {},
     setTitle: async () => {},
     setGeneratedTitleIfUncustomized: async () => false,
     setArchived: async () => {},

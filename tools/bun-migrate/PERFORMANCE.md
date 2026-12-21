@@ -85,6 +85,11 @@ The 100 KB and 1 MB rows are lower than the earlier table in this file reported
 (12.3x and 2.5x) by a few tenths, which is inside the run-to-run spread at those
 iteration counts.
 
+**Bun 1.5 note:** this matrix was measured on Bun 1.4.4 against Node 24.9.0. On
+Bun 1.5.0 the direction test's 1.3 KB payload (`'compressible ' x 100`) measured
+about 1.39x, so the 3x-40x range is historical — the speed direction still holds,
+but re-benchmark before quoting a multiplier.
+
 Verdict: `speed`. The advantage shrinks by an order of magnitude between 16 B and
 1 MB and never disappears. The 2.2x floor at 1 MB is the number to quote: a payload
 large enough to matter still wins, just not by 30x.
@@ -96,8 +101,8 @@ same implementation. Against a stream produced by real Node they differ:
 
 | payload                  | node bytes | bun bytes | identical |
 | ------------------------ | ---------- | --------- | --------- |
-| `'x' * 16`               | 23         | 23        | yes       |
-| `'x' * 100`              | 24         | 24        | yes       |
+| `'x' * 16`               | 23         | 22        | no        |
+| `'x' * 100`              | 24         | 23        | no        |
 | `'x' * 1000`             | 29         | 30        | no        |
 | `'x' * 1024`             | 29         | 30        | no        |
 | `'x' * 2048`             | 35         | 36        | no        |
@@ -105,24 +110,31 @@ same implementation. Against a stream produced by real Node they differ:
 | `'compressible ' * 1000` | 76         | 125       | no        |
 | mixed ASCII              | 51         | 53        | no        |
 
-Both directions decode to the original bytes, so a migration does not corrupt
-stored data and a Bun-written archive still opens under Node. A checksum over the
-compressed bytes, or a checked-in fixture compared for equality, will differ. That
-is the reason the rule stays `speed` (the decoded payload is identical) while the
-claim drops the word "identical".
+The `'x' * 16` and `'x' * 100` rows were `yes` on Bun 1.4.4; re-measured on Bun
+1.5.0 against Node 22.23.2, every row now differs. Both directions decode to the
+original bytes, so a migration does not corrupt stored data and a Bun-written
+archive still opens under Node. A checksum over the compressed bytes, or a
+checked-in fixture compared for equality, will differ. That is the reason the rule
+stays `speed` (the decoded payload is identical) while the claim drops the word
+"identical".
 
 ## Raw deflate: format matches, bytes diverge
 
-| payload                                 | bytes equal | both inflate |
-| --------------------------------------- | ----------- | ------------ |
-| 0, 1, 5, 13, 20, 32, 43, 64, 100, 200 B | yes         | yes          |
-| 500 B, 1 KB, 1.8 KB, 10 KB              | no          | yes          |
+| payload                                                         | bytes equal | both inflate |
+| --------------------------------------------------------------- | ----------- | ------------ |
+| 0 B, 1 B (repeated `'x'`)                                       | yes         | yes          |
+| 5 B, 13 B, 200 B, 500 B, 1.8 KB, 10 KB (repeated `'x'`)         | no          | yes          |
+| small text / JSON / unicode samples                             | some match  | yes          |
+
+On Bun 1.5.0 against Node 22.23.2, repeated-`x` output diverges from 5 bytes
+onward; empty and one-byte payloads still match. Small non-repetitive text and
+JSON samples measured equal, but that is not a guarantee.
 
 Verdict: `report-only`. `Bun.deflateSync` is raw deflate while
 `deflateSync` emits a zlib wrapper, so `deflateSync` and `inflateSync` cannot
 cross at all (`Bun.inflateSync` rejects every node stream with "invalid stored
-block lengths"). `deflateRawSync` matches the format but diverges in bytes above
-the block boundary, so a caller that hashes or stores the output would change.
+block lengths"). `deflateRawSync` matches the format but does not guarantee byte
+identity, so a caller that hashes or stores the output would see a changed value.
 
 `inflateRawSync` -> `Bun.inflateSync` stays `speed`: decoding is safe in both
 directions at every size.
@@ -188,6 +200,21 @@ Two facts a microbenchmark cannot see:
 Neither affects any individual pairing, but both belong here: they are the
 reasons a whole-project migration is a judgement call rather than a strict
 improvement.
+
+## Bun 1.5 file I/O and archive notes
+
+Re-measured on Bun 1.5.0 against Node 22.23.2, Windows x64:
+
+| operation                                | Bun/Node ratio (time) | verdict                                  |
+| ---------------------------------------- | --------------------- | ---------------------------------------- |
+| `Bun.file().text()/bytes()` vs `readFile`| 0.93x–1.12x           | parity, keep `node:fs` (report-only)     |
+| `Bun.write` 16 B / 1 KB / 100 KB / 2 MB  | 1.13x / 1.03x / 0.92x / 0.34x | slower on large payloads, report-only |
+| `Bun.Archive.files()` + `Bun.write`      | not benchmarked       | migration chosen for capability, not speed |
+
+`Bun.Archive` is not a drop-in replacement for streaming archive libraries: it
+loads entries into memory and requires explicit mode handling. The project
+migrants are finite inputs (single binary extraction, native CLI packaging and
+marketplace zip build); the streaming guard-heavy paths stay on `yauzl`/`yazl`.
 
 ## What was not measured
 

@@ -15,6 +15,7 @@ const EXIT_TIMEOUT_MS = 5_000;
 const ENGINE_STOP_TIMEOUT_MS = 2_000;
 const TASKKILL_TIMEOUT_MS = 5_000;
 const ENGINE_STOP_COMMAND = `${JSON.stringify({ type: 'engine.stop' })}\n`;
+const HOSTS_RECOVER_COMMAND = `${JSON.stringify({ type: 'hosts.recover' })}\n`;
 
 export interface DesktopBackendProcessOptions {
   readonly webAssetsDir?: string;
@@ -35,6 +36,7 @@ export interface DesktopBackendProcessHandle {
   readonly origin: string;
   readonly port: number;
   readonly shutdownTelemetry: () => Promise<void>;
+  readonly recoverHosts: () => void;
   readonly killChildProcessesSync: () => void;
   readonly stopChildProcesses: () => Promise<void>;
   readonly close: () => Promise<void>;
@@ -228,6 +230,15 @@ export async function startDesktopBackendProcess(
     }
   };
 
+  const recoverHosts = (): void => {
+    if (exited) return;
+    try {
+      child.stdin?.write(HOSTS_RECOVER_COMMAND);
+    } catch (error) {
+      log.warn(`[kimi-desktop-backend] hosts-recover command failed: ${String(error)}`);
+    }
+  };
+
   const stopChildProcessesImpl = async (): Promise<void> => {
     if (exited || child.pid === undefined) return;
     sendEngineStop();
@@ -340,6 +351,7 @@ export async function startDesktopBackendProcess(
     origin: ready.origin,
     port: ready.port,
     shutdownTelemetry: close,
+    recoverHosts,
     killChildProcessesSync,
     stopChildProcesses,
     close,

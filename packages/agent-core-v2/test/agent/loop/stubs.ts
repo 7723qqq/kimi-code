@@ -346,6 +346,7 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
     tryAcquireHold: () => ({ kind: 'quiescence', dispose: () => {} }),
     beginPromptAdmission: () => ({ dispose: () => {} }),
     quiesceAndClose: () => Promise.resolve(),
+    rawHistory: () => [],
     resetLoop: async () => {},
     registerLoopErrorHandler: errorHandlers.register,
     settled: () => Promise.resolve(undefined),

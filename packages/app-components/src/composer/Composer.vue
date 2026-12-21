@@ -7,7 +7,7 @@ import { useComposerNativeMenuHost } from './nativeMenus';
 import BrowserReferenceDetails from './BrowserReferenceDetails.vue';
 import { useBrowserReferenceDetails } from './browserReferenceDetails';
 import { BrowserScreenshotRecovery } from '@moonshot-ai/app-client/lib';
-import { useComposerBrowserReferenceHost, restoreBrowserCaptureBookmark, browserReferenceAnchor, type BrowserCaptureResource } from './browserReferences';
+import { useComposerBrowserReferenceHost, restoreBrowserCaptureBookmark, browserMentionReference, browserReferenceAnchor, type BrowserCaptureResource } from './browserReferences';
 import type { BrowserCapture, BrowserReference } from '@moonshot-ai/app-core/browser-reference';
 import { newAttId } from '@moonshot-ai/app-composer/features/attachment';
 import { composerSnapshotDocument, docToText, type ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
@@ -19,7 +19,7 @@ import { useI18n } from 'vue-i18n';
 import { analyzeLeadingSlashCommand, basename, buildSlashItems, formatShortcutText, formatTokens, levelDeclaredBy, providerDisplayName, type SlashCommand } from '@moonshot-ai/app-core/lib';
 import type { ModelSelectMenuAction, ModelSelectMenuPayload } from '@moonshot-ai/app-core/model-select-menu';
 import { placeholderText } from '@moonshot-ai/app-core/lib';
-import { MANAGED_KIMI_CODE_PROVIDER_ID } from '@moonshot-ai/app-core/api';
+import { MANAGED_KIMI_CODE_PROVIDER_ID, isPromptOptimizerTimeoutError } from '@moonshot-ai/app-core/api';
 import type { AppModel, ReadRequestOptions, SessionContextSummary, ThinkingLevel } from '@moonshot-ai/app-core/api';
 import { useAppearance, useContextInspector } from '@moonshot-ai/app-core';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
@@ -40,7 +40,7 @@ import { useMentionMenu, type MentionEntry } from '@moonshot-ai/app-client/compo
 import { useComposerDraft } from '@moonshot-ai/app-client/composables';
 import { useAttachmentUpload, usePasteImageAutoMention } from '@moonshot-ai/app-client/composables';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { effortSwitchStore, hostsStore, sessionsStore, modelsStore } from '@moonshot-ai/app-client/stores';
+import { configStore, effortSwitchStore, hostsStore, sessionsStore, modelsStore } from '@moonshot-ai/app-client/stores';
 import {
   createComposerEditor,
   discardStashedEditorState,
@@ -101,9 +101,14 @@ import {
   trackMenuSurface,
 } from '@moonshot-ai/app-ui';
 import { resolveComposerBinding } from '@moonshot-ai/app-client/contracts';
+import { resolveComposerLinkTitle } from './linkTitleResolver';
 import BottomSheet from '../dialogs/BottomSheet.vue';
 import MediaLightbox from '../chat/MediaLightbox.vue';
 import ComposerMediaRail from './ComposerMediaRail.vue';
+import SessionStatsBar from './SessionStatsBar.vue';
+import PromptOptimizeDialog from './PromptOptimizeDialog.vue';
+import ShellCommandDialog from './ShellCommandDialog.vue';
+import ModelMigrationNotice from './ModelMigrationNotice.vue';
 import ComposerScreenshotShortcut from './ComposerScreenshotShortcut.vue';
 import MentionMenu from './MentionMenu.vue';
 import { applyModelMenuDraft } from './modelMenuDraft';
@@ -249,7 +254,7 @@ const promptPredictionIdle = computed(() =>
 );
 const promptPredictionSuggestion = computed(() => {
   const suggestion = client.promptPrediction?.value ?? null;
-  if (!promptPredictionIdle.value || suggestion === null || suggestion.sessionId !== sessionId.value) return undefined;
+  if (!promptPredictionIdle.value || suggestion === null || suggestion.sessionId !== sessionId.value) return;
   return suggestion;
 });
 const promptPredictionText = computed(() => promptPredictionSuggestion.value?.text);
@@ -640,6 +645,7 @@ onMounted(() => {
     onCompositionStart: handleCompositionStart,
     onCompositionEnd: handleCompositionEnd,
     pastedTextMeta: (lineCount) => t('composer.pastedTextLines', { n: lineCount }, lineCount),
+    resolveLinkTitle: resolveComposerLinkTitle,
     sessionLinks: {
       enabled: () => client.sessionMentionsAvailable.value,
       title: client.sessionLinkTitle,
@@ -842,6 +848,7 @@ watch(locale, () => {
 
 const history = useInputHistory({
   text, editorRef, sessionId: () => scopeId.value,
+  workspaceId: () => client.activeWorkspaceId.value ?? undefined,
   hasAttachments: () => activeAttachmentEntries.value.length > 0,
   getSnapshot: () => editor?.getSnapshot(),
   onRecall: (value, snapshot, sid) => {
@@ -880,7 +887,7 @@ function armGoalMode(): void {
 function insertMentionEntry(entry: MentionEntry, range: { start: number; end: number }): void {
   if (entry.kind === 'browser') {
     const capture = browserCaptures.value.find((candidate) => candidate.id === entry.captureId);
-    if (capture !== undefined) editor?.insertBrowserReference(capture, { id: `br_${randomUUID()}`, captureId: capture.id }, range);
+    if (capture !== undefined) editor?.insertBrowserReference(capture, browserMentionReference(capture.id, browserReferences.value, `br_${randomUUID()}`), range);
     return;
   }
   if (entry.kind === 'attachment') {
@@ -957,12 +964,12 @@ const {
 const menuAriaControls = computed(() => {
   if (slashOpen.value) return 'composer-slash-menu';
   if (mentionOpen.value) return 'composer-mention-menu';
-  return undefined;
+  return;
 });
 const menuAriaActiveDescendant = computed(() => {
   if (slashOpen.value && slashItems.value.length > 0) return `composer-slash-option-${slashActive.value}`;
   if (mentionOpen.value && mentionItems.value.length > 0) return `composer-mention-option-${mentionActive.value}`;
-  return undefined;
+  return;
 });
 
 const {
@@ -1909,6 +1916,10 @@ function handleQueue(): void {
 }
 
 function handleSubmit(): void {
+  if (shellCommandText.value !== null) {
+    void submitShellCommand();
+    return;
+  }
   const decision = currentSubmitDecision();
   if (decision.kind === 'noop' || isBlockedByProjectTrust(decision)) return;
   if (decision.kind === 'invalid-command') {
@@ -2064,32 +2075,201 @@ function acceptPromptPrediction(key: 'tab' | 'right'): boolean {
   return prediction !== null || (client.promptPredictionPending?.value ?? null) !== null;
 }
 
-const promptOptimizeBusy = ref(false);
+type PromptOptimizePhase = 'running' | 'review' | 'timeout';
 
-async function optimizeCurrentDraft(): Promise<void> {
-  if (promptOptimizeBusy.value || isSideChat.value) return;
-  const raw = submitNormalizedText(text.value).text.trim();
-  if (!raw) {
-    client.notify({ severity: 'info', title: t('commands.optimize.empty') });
-    return;
+interface PromptOptimizeReview {
+  phase: PromptOptimizePhase;
+  original: string;
+  rewritten: string;
+}
+
+const promptOptimizeState = ref<PromptOptimizeReview | null>(null);
+const promptOptimizeBusy = computed(() => promptOptimizeState.value?.phase === 'running');
+let promptOptimizeAbort: AbortController | null = null;
+let promptOptimizeRequestSeq = 0;
+const PROMPT_OPTIMIZER_RETRY_TIMEOUT_MS = 300_000;
+const PROMPT_OPTIMIZER_PLACEHOLDER_RE = /\[(image|video) #(\d+)\b[^\]]*\]/g;
+
+function mediaPlaceholderIds(value: string): string[] {
+  const ids: string[] = [];
+  for (const match of value.matchAll(PROMPT_OPTIMIZER_PLACEHOLDER_RE)) {
+    ids.push(`${match[1]} #${match[2]}`);
   }
-  promptOptimizeBusy.value = true;
+  return ids;
+}
+
+function droppedMediaPlaceholders(original: string, rewritten: string): boolean {
+  const originalIds = mediaPlaceholderIds(original);
+  if (originalIds.length === 0) return false;
+  const kept = new Set(mediaPlaceholderIds(rewritten));
+  return originalIds.some((id) => !kept.has(id));
+}
+
+async function runPromptOptimize(original: string, timeoutMs?: number): Promise<void> {
+  const seq = ++promptOptimizeRequestSeq;
+  promptOptimizeAbort?.abort();
+  const controller = new AbortController();
+  promptOptimizeAbort = controller;
+  promptOptimizeState.value = { phase: 'running', original, rewritten: '' };
   try {
-    const res = await client.optimizePrompt(raw);
-    if (res?.prompt) {
-      loadTextForEdit(res.prompt);
-      handleInput();
-      client.notify({ severity: 'success', title: t('commands.optimize.done') });
+    const res = await client.optimizePrompt(original, {
+      timeoutMs,
+      signal: controller.signal,
+    });
+    if (seq !== promptOptimizeRequestSeq || controller.signal.aborted) return;
+    if (!res?.prompt) {
+      promptOptimizeState.value = null;
+      client.notify({
+        severity: 'error',
+        title: t('commands.optimize.failed', { message: t('commands.optimize.noSession') }),
+      });
+      return;
     }
+    const rewritten = res.prompt.trim();
+    if (droppedMediaPlaceholders(original, rewritten)) {
+      promptOptimizeState.value = null;
+      client.notify({ severity: 'warning', title: t('commands.optimize.droppedMedia') });
+      return;
+    }
+    promptOptimizeState.value = { phase: 'review', original, rewritten };
   } catch (error) {
+    if (seq !== promptOptimizeRequestSeq || controller.signal.aborted) return;
+    if (isPromptOptimizerTimeoutError(error)) {
+      promptOptimizeState.value = { phase: 'timeout', original, rewritten: '' };
+      return;
+    }
+    promptOptimizeState.value = null;
     const msg = error instanceof Error ? error.message : String(error);
     client.notify({
       severity: 'error',
       title: t('commands.optimize.failed', { message: msg }),
     });
   } finally {
-    promptOptimizeBusy.value = false;
+    if (promptOptimizeAbort === controller) promptOptimizeAbort = null;
   }
+}
+
+async function optimizeCurrentDraft(overrideText?: string): Promise<void> {
+  if (isSideChat.value || promptOptimizeBusy.value) return;
+  const raw = submitNormalizedText(overrideText ?? text.value).text.trim();
+  if (!raw) {
+    client.notify({ severity: 'info', title: t('commands.optimize.empty') });
+    return;
+  }
+  const configuredTimeoutMs = configStore().config?.promptOptimizer?.timeoutMs;
+  await runPromptOptimize(raw, configuredTimeoutMs);
+}
+
+function acceptPromptOptimize(): void {
+  const state = promptOptimizeState.value;
+  if (!state || state.phase !== 'review') return;
+  promptOptimizeState.value = null;
+  loadTextForEdit(state.rewritten);
+  handleInput();
+  client.notify({ severity: 'success', title: t('commands.optimize.done') });
+}
+
+function discardPromptOptimize(): void {
+  promptOptimizeAbort?.abort();
+  promptOptimizeAbort = null;
+  promptOptimizeState.value = null;
+}
+
+function cancelPromptOptimize(): void {
+  promptOptimizeRequestSeq += 1;
+  promptOptimizeAbort?.abort();
+  promptOptimizeAbort = null;
+  promptOptimizeState.value = null;
+  client.notify({ severity: 'info', title: t('commands.optimize.cancelled') });
+}
+
+function retryPromptOptimize(): void {
+  const state = promptOptimizeState.value;
+  if (!state || state.phase !== 'timeout') return;
+  void runPromptOptimize(state.original, PROMPT_OPTIMIZER_RETRY_TIMEOUT_MS);
+}
+
+interface ShellRunState {
+  commandId: string;
+  command: string;
+  status: 'running' | 'done' | 'error';
+  stdout: string;
+  stderr: string;
+  isError?: boolean;
+  backgrounded?: boolean;
+  error?: string;
+}
+
+const shellRun = ref<ShellRunState | null>(null);
+let shellAbort: AbortController | null = null;
+const shellCommandText = computed<string | null>(() => {
+  if (isSideChat.value) return null;
+  const raw = text.value;
+  if (!raw.startsWith('!')) return null;
+  return raw.slice(1);
+});
+
+async function submitShellCommand(): Promise<void> {
+  if (shellRun.value?.status === 'running') return;
+  const command = (shellCommandText.value ?? '').trim();
+  if (!command) {
+    client.notify({ severity: 'info', title: t('composer.shellEmpty') });
+    return;
+  }
+  if (activeAttachmentEntries.value.length > 0) {
+    client.notify({ severity: 'warning', title: t('composer.shellNoAttachments') });
+    return;
+  }
+  if (running.value) {
+    client.notify({ severity: 'warning', title: t('composer.shellBusy') });
+    return;
+  }
+  const commandId = randomUUID();
+  const abort = new AbortController();
+  shellAbort?.abort();
+  shellAbort = abort;
+  shellRun.value = { commandId, command, status: 'running', stdout: '', stderr: '' };
+  loadTextForEdit('');
+  handleInput();
+  try {
+    const res = await client.runShellCommand(command, { commandId, signal: abort.signal });
+    if (shellAbort === abort) shellAbort = null;
+    if (abort.signal.aborted) return;
+    if (!res) {
+      shellRun.value = null;
+      client.notify({ severity: 'warning', title: t('composer.shellNoSession') });
+      return;
+    }
+    shellRun.value = {
+      commandId,
+      command,
+      status: 'done',
+      stdout: res.stdout,
+      stderr: res.stderr,
+      isError: res.isError,
+      backgrounded: res.backgrounded,
+    };
+  } catch (error) {
+    if (shellAbort === abort) shellAbort = null;
+    if (abort.signal.aborted) return;
+    const msg = error instanceof Error ? error.message : String(error);
+    shellRun.value = { commandId, command, status: 'error', stdout: '', stderr: '', error: msg };
+  }
+}
+
+function cancelShellCommand(): void {
+  const run = shellRun.value;
+  if (!run) return;
+  if (run.status !== 'running') {
+    shellRun.value = null;
+    return;
+  }
+  const abort = shellAbort;
+  shellAbort = null;
+  abort?.abort();
+  void client.cancelShellCommand(run.commandId)?.catch(() => {});
+  shellRun.value = null;
+  client.notify({ severity: 'info', title: t('composer.shellCancelled') });
 }
 
 function handleKeydown(e: KeyboardEvent): boolean {
@@ -2390,6 +2570,11 @@ watch(addMenuOpen, async (open) => {
 onUnmounted(() => {
   addScrollObserver?.disconnect();
   addScrollObserver = null;
+  promptOptimizeRequestSeq += 1;
+  promptOptimizeAbort?.abort();
+  promptOptimizeAbort = null;
+  shellAbort?.abort();
+  shellAbort = null;
 });
 const modelMenuRight = ref('');
 const modelMenuStyle = computed<Record<string, string>>(() => {
@@ -2415,7 +2600,7 @@ function closeOverlays(): void {
 
 const isEmpty = () => text.value.trim().length === 0 && activeAttachmentEntries.value.length === 0;
 
-defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathMention, addFiles, loadAttachmentsForEdit, restoreDraftEntries, focus, openModelMenu: (targetSid?: string) => { if (!dropdownOpen.value) toggleDropdown(targetSid); }, closeOverlays, anyPopupOpen, isEmpty, clearAfterDispatch });
+defineExpose({ loadForEdit, optimizeDraft: optimizeCurrentDraft, insertQuote, insertScreenshotAnnotation, insertPathMention, addFiles, loadAttachmentsForEdit, restoreDraftEntries, focus, openModelMenu: (targetSid?: string) => { if (!dropdownOpen.value) toggleDropdown(targetSid); }, closeOverlays, anyPopupOpen, isEmpty, clearAfterDispatch });
 
 function toggleDropdown(targetSid?: string): void {
   const opening = !dropdownOpen.value;
@@ -3181,7 +3366,7 @@ onUnmounted(() => {
 const { fontScale } = useAppearance();
 const hostSetupId = computed(() => {
   const hostId = client.visibleWorkspace?.value?.hostId;
-  if (hostId === undefined || hostsStore().displayState(hostId) !== 'ready') return undefined;
+  if (hostId === undefined || hostsStore().displayState(hostId) !== 'ready') return;
   return hostsStore().needsLogin(hostId) ? hostId : undefined;
 });
 
@@ -3496,6 +3681,34 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
       :index="previewIndex"
       @close="closeMediaAttachment"
     />
+    <SessionStatsBar v-if="!isSideChat" />
+    <div v-if="shellCommandText !== null" class="composer-shell-tip" role="status">
+      <span class="composer-shell-tip-label">{{ t('composer.shellModeLabel') }}</span>
+      <span class="composer-shell-tip-text">{{ t('composer.shellModeHint') }}</span>
+    </div>
+    <PromptOptimizeDialog
+      :open="promptOptimizeState !== null"
+      :phase="promptOptimizeState?.phase ?? 'running'"
+      :original="promptOptimizeState?.original ?? ''"
+      :rewritten="promptOptimizeState?.rewritten ?? ''"
+      @accept="acceptPromptOptimize"
+      @discard="discardPromptOptimize"
+      @retry="retryPromptOptimize"
+      @cancel="cancelPromptOptimize"
+    />
+    <ShellCommandDialog
+      :open="shellRun !== null"
+      :command="shellRun?.command ?? ''"
+      :status="shellRun?.status ?? 'running'"
+      :stdout="shellRun?.stdout ?? ''"
+      :stderr="shellRun?.stderr ?? ''"
+      :is-error="shellRun?.isError"
+      :backgrounded="shellRun?.backgrounded"
+      :error="shellRun?.error"
+      @cancel="cancelShellCommand"
+      @close="shellRun = null"
+    />
+    <ModelMigrationNotice />
     <div v-if="runningSendTipVisible && !isSideChat" class="composer-tip" role="status">
       <Icon name="info" size="sm" class="composer-tip-icon" aria-hidden="true" />
       <span class="composer-tip-text">{{ t('composer.runningSteerTipLead') }}<button type="button" class="composer-tip-link" @click="openRunningSendSettings">{{ t('composer.runningSteerTipSettings') }}</button>{{ t('composer.runningSteerTipTail') }}</span>
@@ -3509,7 +3722,7 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
         <Icon name="close" size="sm" />
       </IconButton>
     </div>
-    <div class="composer-card" :class="{ 'labels-collapsed': toolbarLabelsCollapsed, 'has-media': activeMediaEntries.length > 0 }">
+    <div class="composer-card" :class="{ 'labels-collapsed': toolbarLabelsCollapsed, 'has-media': activeMediaEntries.length > 0, 'shell-mode': shellCommandText !== null }">
       <ComposerMediaRail
         v-if="activeMediaEntries.length > 0"
         :entries="activeMediaEntries"
@@ -4088,6 +4301,35 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
   padding: var(--space-4) var(--space-6);
 }
 
+.composer-shell-tip {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-2);
+  padding: var(--space-1-5) var(--space-3);
+  border: var(--p-hairline) solid var(--color-line);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-raised);
+  color: var(--color-text-muted);
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+}
+.composer-shell-tip-label {
+  flex: none;
+  padding: 0 var(--space-1-5);
+  border-radius: var(--radius-sm);
+  background: var(--color-accent-soft, var(--color-surface));
+  color: var(--color-accent);
+  font-weight: 600;
+}
+.composer-shell-tip-text {
+  flex: 1;
+  min-width: 0;
+}
+.composer-card.shell-mode {
+  border-color: var(--color-accent);
+}
 .composer-tip {
   display: flex;
   align-items: center;

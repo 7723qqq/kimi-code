@@ -1,5 +1,5 @@
 import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
-import type { LogImpl as LlmLogger } from '#/utils/log';
+import type { LogImpl as LlmLogger } from '@moonshot-ai/core/utils/log';
 
 import type { OpenAIRawUsage } from './contract';
 

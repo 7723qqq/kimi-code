@@ -12,6 +12,7 @@ import {
   getBrowserDialog,
   answeringBrowserDialog,
   hasBlockingBrowserDialog,
+  hasPendingChildUploadDialog,
   onBrowserDialogOpened,
   hasPendingBrowserEvents,
   listPendingBrowserDialogs,
@@ -606,7 +607,7 @@ async function respondPageDialog(request: Extract<BrowserRunRequest, { operation
     throw new BrowserAutomationError('DIALOG_NOT_FOUND', `Dialog "${request.dialogId}" is not pending in this tab. Call page.dialog.get for the current dialogs.`);
   }
   if (dialog.kind === 'upload') {
-    throw new BrowserAutomationError('WAITING_FOR_USER', 'Only the user can approve an upload. It is shown to the user; check page.dialog.get later.', true);
+    throw new BrowserAutomationError('WAITING_FOR_USER', 'Only the user can approve an upload. It is shown to the user; ask them instead of retrying.', false);
   }
   if (request.text !== undefined && dialog.kind !== 'prompt') throw new BrowserAutomationError('INVALID_REQUEST', 'text only applies to prompt dialogs.');
   let files: string[] | undefined;
@@ -625,6 +626,9 @@ async function respondPageDialog(request: Extract<BrowserRunRequest, { operation
     }
     await validate();
     if (decisions.some(decision => decision.ok && decision.needsApproval)) {
+      if (hasPendingChildUploadDialog(dialog.dialogId)) {
+        throw new BrowserAutomationError('WAITING_FOR_USER', `An upload approval request for ${summarizeUploadPaths(paths)} to ${dialog.origin || 'this page'} is already waiting for the user. Ask the user to respond instead of retrying.`, false);
+      }
       const approvalId = openBrowserDialog({
         browserId: tab.browserId, kind: 'upload', origin: dialog.origin, files: paths, parentDialogId: dialog.dialogId, userOnly: true, timeoutMs: UPLOAD_APPROVAL_TIMEOUT_MS,
         onAnswer: async (answer) => {
@@ -634,11 +638,14 @@ async function respondPageDialog(request: Extract<BrowserRunRequest, { operation
         },
       });
       if (approvalId === null) throw new BrowserAutomationError('DIALOG_NOT_FOUND', `Dialog "${request.dialogId}" is no longer pending, so the upload was not requested. Call page.dialog.get for the current dialogs.`);
-      throw new BrowserAutomationError('WAITING_FOR_USER', `Uploading ${summarizeUploadPaths(paths)} to ${dialog.origin || 'this page'} needs the user's approval because the files are outside the workspace and Downloads. The request is shown to the user; the files are attached automatically if they allow it. Check page.dialog.get or the page later instead of retrying.`, true);
+      throw new BrowserAutomationError('WAITING_FOR_USER', `Uploading ${summarizeUploadPaths(paths)} to ${dialog.origin || 'this page'} needs the user's approval because the files are outside the workspace and Downloads. The request is shown to the user; the files are attached automatically if they allow it. Ask the user instead of retrying.`, false);
     }
     files = paths;
   }
   const outcome = await respondBrowserDialog(dialog.dialogId, { accept: request.accept, ...(files === undefined ? {} : { files }), ...(request.text === undefined || !request.accept ? {} : { text: request.text }) }, 'agent');
+  if (outcome === 'user-only') {
+    throw new BrowserAutomationError('WAITING_FOR_USER', 'Only the user can answer this dialog. Ask the user instead of retrying.', false);
+  }
   if (outcome !== 'answered') throw new BrowserAutomationError('DIALOG_NOT_FOUND', `Dialog "${request.dialogId}" is no longer pending. Call page.dialog.get for the current dialogs.`);
   return dialog;
 }

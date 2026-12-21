@@ -1,4 +1,4 @@
-import type { ModelCapability } from '#/llm/request';
+import type { ModelCapability } from '@moonshot-ai/core/llm/request';
 
 const MODEL_PREFIXES = ['gemini-4-hydrogen', 'gemini-4-neon', 'gemini-4-carbon'] as const;
 

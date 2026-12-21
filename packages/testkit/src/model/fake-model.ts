@@ -58,6 +58,7 @@ export interface FakeModel {
   uploads(): readonly FileUpload[];
   holdUploads(): void;
   promptCache(): readonly PromptCacheEntry[];
+  allowCacheBreak(request: number, reason: string): void;
   expectCacheBreak(reason: string, options?: CacheBreakOptions): void;
   promptCacheProblems(): readonly string[];
   promptDifference(first: number, second: number, options?: PromptDifferenceOptions): string | undefined;

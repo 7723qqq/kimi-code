@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 
 import { join } from 'pathe';
 
-// Each test boots a full v2 engine (DI container, fs watchers, minidb); on
+// Each test boots a full v2 engine (DI container, fs watchers, SQLite); on
 // Windows cold starts routinely exceed bun test's 5s default.
 setDefaultTimeout(30_000);
 

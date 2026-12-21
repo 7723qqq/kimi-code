@@ -66,6 +66,8 @@ describe('spec verifier command guard', () => {
   it('allows the documented read-only commands', () => {
     for (const command of [
       'bun test test/a.test.ts',
+      'bun test test/a.test.ts 2>&1',
+      'bun run lint',
       'bun run check:lint',
       'tsc --noEmit',
       'vitest run test/a.test.ts',
@@ -89,6 +91,8 @@ describe('spec verifier command guard', () => {
       'bun test test/a.test.ts | sh',
       'bun test test/a.test.ts && git status',
       'git diff --output=/tmp/written.txt',
+      'bun run lint --fix',
+      'bun run lint --write',
       'cd $(pwd) && bun test',
       'bun test $(whoami)',
     ]) {

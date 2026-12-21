@@ -12,7 +12,8 @@
  * v2-written import reduce to the same history.
  */
 import type { ContextMessage } from '@moonshot-ai/agent-core-v2';
-import { estimateTokensForMessages } from '@moonshot-ai/core/llm/tokens';
+import { estimateMessagesTokens as estimateTokensForMessages } from '@moonshot-ai/core/llm/context-usage';
+import type { Message as CoreMessage } from '@moonshot-ai/core/llm/message';
 
 import { ErrorCodes, KimiError } from '#/errors';
 
@@ -85,7 +86,7 @@ export function assertImportFits(
   currentTokenCount: number,
   maxContextTokens: number,
 ): void {
-  const importTokenCount = estimateTokensForMessages([message]);
+  const importTokenCount = estimateTokensForMessages([message as unknown as CoreMessage]);
   const totalTokenCount = currentTokenCount + importTokenCount;
   if (maxContextTokens > 0 && totalTokenCount > maxContextTokens) {
     throw new KimiError(

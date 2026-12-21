@@ -1,0 +1,10 @@
+#[path = "i18n.rs"]
+pub mod i18n;
+pub use i18n::*;
+pub mod app;
+pub mod browser;
+pub mod constants;
+pub mod createKimiI18n;
+pub mod index;
+pub mod KimiI18nKey;
+pub mod locales;

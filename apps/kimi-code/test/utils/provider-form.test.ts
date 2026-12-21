@@ -42,7 +42,7 @@ function makeCurrent(): KimiConfig {
         type: 'anthropic',
         apiKey: 'sk-old',
         baseUrl: 'https://old.example.com',
-        source: { kind: 'registry', url: 'https://registry.example.com/api.json' },
+        registry: 'registry-example-com',
         customHeaders: { 'x-tenant': 'acme' },
         env: { REGION: 'cn' },
         searchUrl: 'https://search.example.com',
@@ -524,7 +524,7 @@ describe('planEditWrite', () => {
       type: 'anthropic',
       apiKey: 'sk-new',
       baseUrl: 'https://old.example.com',
-      source: { kind: 'registry', url: 'https://registry.example.com/api.json' },
+      registry: 'registry-example-com',
       customHeaders: { 'x-tenant': 'acme' },
       env: { REGION: 'cn' },
       searchUrl: 'https://search.example.com',
@@ -565,10 +565,7 @@ describe('planEditWrite', () => {
 
     expect(removeProviderId).toBe('old');
     expect(patch.providers?.['old']?.apiKey).toBe('sk-rotated');
-    expect(patch.providers?.['old']?.source).toStrictEqual({
-      kind: 'registry',
-      url: 'https://registry.example.com/api.json',
-    });
+    expect(patch.providers?.['old']?.registry).toBe('registry-example-com');
     expect(patch.models?.['old/claude']?.maxOutputSize).toBe(64000);
     expect(patch.defaultModel).toBe('old/claude');
   });

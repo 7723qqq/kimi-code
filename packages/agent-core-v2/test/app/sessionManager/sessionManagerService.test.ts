@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, jest, mock, type Mock } from 'bun:test';
-import { IEnvironmentService } from '#/app/environment/environment';
+import type { IEnvironmentService } from '#/app/environment/environment';
 
 import { Emitter, Event } from '#/_base/event';
 import type { ISessionScopeHandle } from '#/_base/di/scope';
@@ -7,14 +7,15 @@ import type { ServicesAccessor } from '#/_base/di/instantiation';
 import { Error2 } from '#/_base/errors/errors';
 import type { ILogService } from '#/_base/log/log';
 import type { IConfigService } from '#/app/config/config';
-import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { EnvironmentDeclarationService } from '#/app/environmentDeclaration/environmentDeclarationService';
 import type { ISessionIndex } from '#/app/sessionIndex/sessionIndex';
-import { ISessionIndexMirror } from '#/app/sessionIndex/sessionIndex';
+import type { ISessionIndexMirror } from '#/app/sessionIndex/sessionIndex';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { reloadOnStale } from '#/app/sessionManager/sessionLookup';
 import { SessionManager } from '#/app/sessionManager/sessionManagerService';
 import { type ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
+import { alreadyRendered, markRendered, resetRendered } from '#/agent/injection/renderedLines';
 import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
@@ -23,9 +24,9 @@ import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
 import { ErrorCodes } from '#/errors';
 import { IAgentCronService } from '#/features/cron/cronService';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
-import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
+import type { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { InMemorySessionLockService } from '#/persistence/backends/memory/sessionLockService';
-import { IFileSystemStorageService } from '#/persistence/interface/storage';
+import type { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { Program } from '#/program/program';
 import type { ProgramSessionControllerInput } from '#/program/programDependencies';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
@@ -80,7 +81,7 @@ function makeSessionManager(
     index,
     new EnvironmentDeclarationService(
       overrides.config ??
-        ({ _serviceBrand: undefined, ready: Promise.resolve(), assertValid: () => {}, get: () => undefined } as unknown as IConfigService),
+        ({ _serviceBrand: undefined, ready: Promise.resolve(), assertValid: () => {}, get: () => {} } as unknown as IConfigService),
       log,
     ),
     environments,
@@ -178,7 +179,7 @@ describe('SessionManager', () => {
       onDidArchiveSession: Event.None,
       onDidForkSession: Event.None,
       create: async () => handle,
-      get: () => undefined,
+      get: () => {},
       list: () => [],
       resume: async () => {
         order.push('resume:start');
@@ -496,7 +497,7 @@ describe('SessionManager', () => {
       program: { sessionControllerGeneration: 'generation-1', createSessionController: () => fake.service },
     } as unknown as ProjectInstance;
     const workspaces = workspaceManager(workspace);
-    const index = { get: async () => undefined } as unknown as ISessionIndex;
+    const index = { get: async () => {} } as unknown as ISessionIndex;
     const manager = makeSessionManager(workspaces, index);
     const created = await manager.create({ workDir: '/workspace' });
     expect(created).toBe(fake.handle);
@@ -522,7 +523,7 @@ describe('SessionManager', () => {
     const workspaces = workspaceManager(workspace);
     const manager = makeSessionManager(
       workspaces,
-      { get: async () => undefined } as unknown as ISessionIndex,
+      { get: async () => {} } as unknown as ISessionIndex,
     );
 
     expect(await manager.create({ workDir: '/workspace' })).toBe(first.handle);
@@ -561,7 +562,7 @@ describe('SessionManager', () => {
     const workspaces = workspaceManager(workspace);
     const manager = makeSessionManager(
       workspaces,
-      { get: async () => undefined } as unknown as ISessionIndex,
+      { get: async () => {} } as unknown as ISessionIndex,
     );
 
     await expect(manager.create({ workDir: '/workspace' })).rejects.toThrow('boom');
@@ -622,7 +623,7 @@ describe('SessionManager closeIfIdle', () => {
           if (token === IAgentLifecycleService) {
             return { list: () => [{ agentId: 'main' }], handleOf: () => agent };
           }
-          return undefined;
+          return;
         },
       },
     } as unknown as ISessionScopeHandle;
@@ -813,14 +814,14 @@ describe('SessionManager controller retirement', () => {
             },
             get: (sessionId: string) => live.get(sessionId),
             list: () => [...live.values()],
-            resume: async () => undefined,
+            resume: async () => {},
             close: async (sessionId: string) => {
               if (live.delete(sessionId)) didClose.fire({ sessionId });
             },
             archive: async (sessionId: string) => {
               if (live.delete(sessionId)) didArchive.fire({ sessionId });
             },
-            restore: async () => undefined,
+            restore: async () => {},
             delete: async () => {},
             fork: async () => {
               throw new Error('fork not supported');
@@ -881,7 +882,7 @@ describe('SessionManager controller retirement', () => {
     const workspace = { id: 'workspace', program, environments: registry } as unknown as ProjectInstance;
     return makeSessionManager(
       workspaceManager(workspace),
-      { get: async () => undefined } as unknown as ISessionIndex,
+      { get: async () => {} } as unknown as ISessionIndex,
       { config },
     );
   }
@@ -1010,7 +1011,7 @@ describe('SessionManager creation environment', () => {
     const workspace = { id: 'workspace-1', root: '/workspace', environments: registry, program } as unknown as ProjectInstance;
     manager = makeSessionManager(
       workspaceManager(workspace),
-      { get: async () => undefined } as unknown as ISessionIndex,
+      { get: async () => {} } as unknown as ISessionIndex,
       { config },
     );
     return { options };
@@ -1408,7 +1409,7 @@ describe('SessionManager move', () => {
 
     const docs = {
       _serviceBrand: undefined,
-      get: async () => undefined,
+      get: async () => {},
       set: async () => {},
     } as unknown as IAtomicDocumentStore;
 
@@ -1425,10 +1426,10 @@ describe('SessionManager move', () => {
       workspaces,
       { get: async () => ({ id: 'session-1', projectId: 'ws-source', cwd: '/src', createdAt: 1, updatedAt: 2, archived: false }) } as unknown as ISessionIndex,
       new EnvironmentDeclarationService(
-        { _serviceBrand: undefined, ready: Promise.resolve(), assertValid: () => {}, get: () => undefined } as unknown as IConfigService,
+        { _serviceBrand: undefined, ready: Promise.resolve(), assertValid: () => {}, get: () => {} } as unknown as IConfigService,
         log,
       ),
-      { ready: Promise.resolve(), current: () => undefined, acquire: () => { throw new Error('unused'); } } as unknown as IEnvironmentService,
+      { ready: Promise.resolve(), current: () => {}, acquire: () => { throw new Error('unused'); } } as unknown as IEnvironmentService,
       hostFs,
       new InMemorySessionLockService(),
       { homeDir: '/home/.kimi', scope: () => 'sessions' } as unknown as IBootstrapService,
@@ -1449,5 +1450,26 @@ describe('SessionManager move', () => {
       sessionDir: targetPath,
       workDir: '/dst',
     });
+  });
+
+  it('clears rendered dedup lines when closing a session', async () => {
+    const fake = controller('session-render-close');
+    const workspace = {
+      id: 'workspace-1',
+      program: { sessionControllerGeneration: 'generation-1', createSessionController: () => fake.service },
+    } as unknown as ProjectInstance;
+    const workspaces = workspaceManager(workspace);
+    const index = {
+      get: async () => ({ projectId: 'workspace-1', cwd: '/workspace' }),
+    } as unknown as ISessionIndex;
+    const manager = makeSessionManager(workspaces, index);
+    resetRendered();
+    await manager.resume('session-render-close');
+    markRendered('session-render-close', ['remembered line']);
+    expect(alreadyRendered('session-render-close', 'remembered line')).toBe(true);
+
+    await manager.close('session-render-close');
+    expect(alreadyRendered('session-render-close', 'remembered line')).toBe(false);
+    manager.dispose();
   });
 });

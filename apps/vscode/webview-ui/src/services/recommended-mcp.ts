@@ -1,9 +1,11 @@
 import type { MCPServerConfig } from 'shared/legacy-sdk';
 
+import type { TranslationKey } from '@/i18n';
+
 export interface RecommendedMCPServer {
   id: string;
   name: string;
-  description: string;
+  descriptionKey: TranslationKey;
   command: string;
   args: string[];
   github?: string;
@@ -13,7 +15,7 @@ export const RECOMMENDED_MCP_SERVERS: RecommendedMCPServer[] = [
   {
     id: 'playwright',
     name: 'Playwright',
-    description: 'Browser automation and web scraping with headless Chrome',
+    descriptionKey: 'mcpServers.recommendedPlaywright',
     command: 'npx',
     args: ['-y', '@playwright/mcp@latest', '--allow-unrestricted-file-access'],
     github: 'https://github.com/microsoft/playwright-mcp',
@@ -21,7 +23,7 @@ export const RECOMMENDED_MCP_SERVERS: RecommendedMCPServer[] = [
   {
     id: 'context7',
     name: 'Context7',
-    description: 'Up-to-date documentation for any library directly in your prompt',
+    descriptionKey: 'mcpServers.recommendedContext7',
     command: 'npx',
     args: ['-y', '@upstash/context7-mcp@latest'],
     github: 'https://github.com/upstash/context7',
@@ -29,7 +31,7 @@ export const RECOMMENDED_MCP_SERVERS: RecommendedMCPServer[] = [
   {
     id: 'github',
     name: 'GitHub',
-    description: 'Repository management, file operations, and GitHub API integration',
+    descriptionKey: 'mcpServers.recommendedGithub',
     command: 'npx',
     args: ['-y', '@modelcontextprotocol/server-github@latest'],
     github: 'https://github.com/modelcontextprotocol/servers',

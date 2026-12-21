@@ -666,6 +666,11 @@ export interface WireModel {
   capabilities?: string[];
   support_efforts?: string[];
   default_effort?: string;
+  upgrade?: {
+    model: string;
+    migration_markdown: string;
+    retirement_at?: string;
+  };
 }
 
 export interface WireProvider {
@@ -680,6 +685,7 @@ export interface WireProvider {
   has_api_key: boolean;
   status: 'connected' | 'error' | 'unconfigured';
   models?: string[];
+  registry?: { id: string; url: string; excluded: string[] };
 }
 
 export interface WireProviderDetail extends WireProvider {
@@ -695,6 +701,11 @@ export interface WireProviderRefreshResult {
   }>;
   unchanged: string[];
   failed: Array<{ provider: string; reason: string }>;
+  retired_default?: {
+    from: string;
+    to: string;
+    from_display_name: string;
+  };
 }
 
 export interface WireCreateProviderModel {
@@ -747,6 +758,9 @@ export interface WireCatalogModel {
   max_context_size: number;
   capabilities?: string[];
   reasoning: boolean;
+  max_output_size?: number;
+  support_efforts?: string[];
+  off_effort?: string;
 }
 
 export interface WireCatalogProvider {

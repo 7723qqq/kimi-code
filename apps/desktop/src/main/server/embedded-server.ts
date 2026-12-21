@@ -13,6 +13,7 @@ import { startDesktopBackendProcess, type DesktopBackendProcessHandle } from './
 export interface DesktopServerHandle {
   readonly origin: string;
   readonly port: number;
+  readonly recoverHosts?: () => void;
   readonly shutdownTelemetry: () => Promise<void>;
   readonly killChildProcessesSync: () => void;
   readonly stopChildProcesses?: () => Promise<void>;
@@ -57,6 +58,7 @@ export async function startDesktopServer(opts: StartDesktopServerOptions): Promi
     return {
       origin: started.origin,
       port: started.port,
+      recoverHosts: started.recoverHosts,
       shutdownTelemetry: started.shutdownTelemetry,
       killChildProcessesSync,
       stopChildProcesses,

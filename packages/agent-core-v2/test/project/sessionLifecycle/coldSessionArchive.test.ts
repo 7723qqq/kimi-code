@@ -1,5 +1,5 @@
 import { EnvironmentRegistry } from '#/environment/environmentRegistry';
-import { IEnvironmentService } from '#/app/environment/environment';
+import type { IEnvironmentService } from '#/app/environment/environment';
 
 import { describe, expect, it } from 'bun:test';
 
@@ -75,11 +75,11 @@ function coldPathAccessor(options: ColdPathOptions): ServicesAccessor {
         withLifecycleSerialization: <T>(
           _id: string,
           work: (unguarded: UnguardedSessionLifecycle) => Promise<T>,
-        ): Promise<T> => work({ archive: async () => {}, restore: async () => undefined }),
+        ): Promise<T> => work({ archive: async () => {}, restore: async () => {} }),
         whenResumeSettled: async () => {
           if (options.resumeError !== undefined) throw options.resumeError;
         },
-        get: () => undefined,
+        get: () => {},
       },
     ],
     [ISessionIndex, { get: async () => options.indexSummary ?? summary }],
@@ -101,7 +101,7 @@ function coldPathAccessor(options: ColdPathOptions): ServicesAccessor {
       { record: (recorded: SessionSummary) => options.onMirrorRecord?.(recorded) },
     ],
     [IEventService, { publish: () => {} }],
-    [IProjectService, { get: async () => undefined }],
+    [IProjectService, { get: async () => {} }],
     [ISessionLockService, new InMemorySessionLockService()],
   ]);
 }
@@ -122,7 +122,7 @@ describe('setSessionArchivedBatch', () => {
 
   it('maps a missing metadata document to not_found', async () => {
     const outcomes = await setSessionArchivedBatch(
-      coldPathAccessor({ storeGet: async () => undefined }),
+      coldPathAccessor({ storeGet: async () => {} }),
       ['s1'],
       true,
     );
@@ -289,7 +289,7 @@ function sessionManagerResuming(sessionId: string): SessionManager {
     } as unknown as IProjectInstanceManager,
     { get: async () => summary } as unknown as ISessionIndex,
     new EnvironmentDeclarationService(
-      { _serviceBrand: undefined, ready: Promise.resolve(), assertValid: () => {}, get: () => undefined } as unknown as IConfigService,
+      { _serviceBrand: undefined, ready: Promise.resolve(), assertValid: () => {}, get: () => {} } as unknown as IConfigService,
       { _serviceBrand: undefined, warn: () => {}, info: () => {}, error: () => {} } as unknown as ILogService,
     ),
     environments,

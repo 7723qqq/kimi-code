@@ -306,7 +306,7 @@ describe('OpenAI Responses Beta protocol & GPT-6 capability', () => {
       { params: { model: 'gpt-6.3-astra', background: true, input: [] } as never },
       controller.signal,
     );
-    setTimeout(() => controller.abort(new Error('cancelled by user')), 5);
+    setTimeout(() =>{  controller.abort(new Error('cancelled by user')); }, 5);
     let caught: unknown;
     try {
       for await (const _chunk of streamReply.body) {
@@ -331,7 +331,7 @@ describe('OpenAI Responses Beta protocol & GPT-6 capability', () => {
         },
       },
     };
-    setTimeout(() => controller.abort(new Error('cancelled by user')), 5);
+    setTimeout(() =>{  controller.abort(new Error('cancelled by user')); }, 5);
     let caught: unknown;
     try {
       await pollOpenAIResponsesBackground(

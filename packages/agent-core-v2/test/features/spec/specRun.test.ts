@@ -2,6 +2,8 @@ import { describe, expect, it, mock } from 'bun:test';
 
 import type { ILogService } from '#/_base/log/log';
 import type { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
+import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
+import { LoopErrors } from '#/agent/loop/errors';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import type { IAgentLoopService } from '#/agent/loop/loop';
 import type { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -134,8 +136,8 @@ function makeRun(options: {
       submitted.push(message);
       return { id: 'prompt-1' };
     },
-    promptSnapshot: () => undefined,
-    waitPrompt: async () => undefined,
+    promptSnapshot: () => {},
+    waitPrompt: async () => {},
   } as unknown as IAgentLoopService;
   const config = {
     get: (domain: string) =>
@@ -308,6 +310,35 @@ describe('AgentSpecRunService continuation', () => {
     );
     expect(prompt).toContain('do not resubmit a report that only summarizes progress');
     expect(prompt).toContain('isolate that task, reproduce the failure, fix it, and verify it');
+  });
+
+  it('does not continue on aborted turn.ended and continues on LOOP_MAX_STEPS_EXCEEDED', async () => {
+    const { handlers, submitted } = makeRun({});
+    const onLoopEvent = handlers.get(CoreLoopEvent.type);
+    expect(onLoopEvent).toBeDefined();
+
+    onLoopEvent!({
+      agentId: 'main',
+      event: {
+        type: 'turn.ended',
+        outcome: { type: 'aborted' },
+      },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(submitted).toHaveLength(0);
+
+    onLoopEvent!({
+      agentId: 'main',
+      event: {
+        type: 'turn.ended',
+        outcome: {
+          type: 'failed',
+          error: { code: LoopErrors.codes.LOOP_MAX_STEPS_EXCEEDED, message: 'max steps' },
+        },
+      },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(submitted).toHaveLength(1);
   });
 });
 

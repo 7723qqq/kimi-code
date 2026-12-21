@@ -1,1 +1,5 @@
-{}
+{
+  "excludeKnownBug": {
+    "packages/agent-core-v2/test/integration/conversation/randomSequences/knownBugs.ts": 2
+  }
+}

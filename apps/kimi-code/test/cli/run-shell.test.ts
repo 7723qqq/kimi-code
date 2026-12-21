@@ -1,19 +1,16 @@
-import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import type { createKimiDeviceId as createKimiDeviceIdFn } from '@moonshot-ai/kimi-code-oauth';
 import { normalize } from 'pathe';
 
-import { runShell, type RunShellChildProcess } from '#/cli/run-shell';
+import type { RunShellChildProcess } from '#/cli/run-shell';
 import { resetKimiRegionCache } from '#/utils/region';
 
 import { captureProcessWrite, ExitCalled, mockProcessExit } from '../helpers/process';
 import { setEnv, restoreEnvs } from '../helpers/stubs';
-
-const requireReal = createRequire(import.meta.url);
 
 type CreateKimiDeviceId = typeof createKimiDeviceIdFn;
 
@@ -102,7 +99,13 @@ function childProcessStub(): RunShellChildProcess {
   };
 }
 
-jest.mock('@moonshot-ai/kimi-code-sdk', () => {
+const realSdk = { ...(await import('@moonshot-ai/kimi-code-sdk')) };
+const realSdkLite = { ...(await import('@moonshot-ai/kimi-code-sdk/lite')) };
+const realOAuth = { ...(await import('@moonshot-ai/kimi-code-oauth')) };
+const realTuiConfig = { ...(await import('../../src/tui/config')) };
+const realMigration = { ...(await import('../../src/migration/index')) };
+
+void mock.module('@moonshot-ai/kimi-code-sdk', () => {
   const makeHarnessStub = (args: unknown[]) => {
     const options = args[0] as { readonly homeDir?: string } | undefined;
     const homeDir = options?.homeDir ?? '/tmp/kimi-code-test-home';
@@ -126,7 +129,7 @@ jest.mock('@moonshot-ai/kimi-code-sdk', () => {
     };
   };
   return {
-    ...requireReal('@moonshot-ai/kimi-code-sdk'),
+    ...realSdk,
     createKimiHarness: (...args: unknown[]) => {
       const options = args[0] as { readonly homeDir?: string } | undefined;
       const homeDir = options?.homeDir ?? '/tmp/kimi-code-test-home';
@@ -139,19 +142,19 @@ jest.mock('@moonshot-ai/kimi-code-sdk', () => {
   };
 });
 
-jest.mock('@moonshot-ai/kimi-code-sdk/lite', () => ({
-  ...requireReal('@moonshot-ai/kimi-code-sdk/lite'),
+void mock.module('@moonshot-ai/kimi-code-sdk/lite', () => ({
+  ...realSdkLite,
   resolveKimiHome: mocks.resolveKimiHome,
   flushDiagnosticLogsSync: mocks.flushDiagnosticLogsSync,
 }));
 
-jest.mock('@moonshot-ai/kimi-code-oauth', () => ({
-  ...requireReal('@moonshot-ai/kimi-code-oauth'),
+void mock.module('@moonshot-ai/kimi-code-oauth', () => ({
+  ...realOAuth,
   createKimiDeviceId: mocks.createKimiDeviceId,
   KIMI_CODE_PROVIDER_NAME: 'kimi-code',
 }));
 
-jest.mock('@moonshot-ai/kimi-telemetry', () => ({
+void mock.module('@moonshot-ai/kimi-telemetry', () => ({
   initializeTelemetry: mocks.initializeTelemetry,
   setCrashPhase: mocks.setCrashPhase,
   shutdownTelemetry: mocks.shutdownTelemetry,
@@ -161,12 +164,13 @@ jest.mock('@moonshot-ai/kimi-telemetry', () => ({
   withTelemetryContext: mocks.withTelemetryContext,
 }));
 
-jest.mock('../../src/tui/config', () => ({
+void mock.module('../../src/tui/config', () => ({
+  ...realTuiConfig,
   loadTuiConfig: mocks.loadTuiConfig,
   TuiConfigParseError: mocks.TuiConfigParseError,
 }));
 
-jest.mock('../../src/tui/index', () => ({
+void mock.module('../../src/tui/index', () => ({
   KimiTUI: class {
     onExit?: () => Promise<void>;
 
@@ -186,18 +190,20 @@ jest.mock('../../src/tui/index', () => ({
   },
 }));
 
-jest.mock('../../src/tui/theme/detect', () => ({
+void mock.module('../../src/tui/theme/detect', () => ({
   detectTerminalTheme: mocks.detectTerminalTheme,
 }));
 
-jest.mock('../../src/migration/index', () => ({
-  ...requireReal('../../src/migration/index'),
+void mock.module('../../src/migration/index', () => ({
+  ...realMigration,
   detectPendingMigration: mocks.detectPendingMigration,
 }));
 
-jest.mock('../../src/utils/process/resolve-command', () => ({
+void mock.module('../../src/utils/process/resolve-command', () => ({
   resolveCommandPath: mocks.resolveCommandPath,
 }));
+
+const { runShell } = await import('#/cli/run-shell');
 
 describe('runShell', () => {
   beforeEach(() => {

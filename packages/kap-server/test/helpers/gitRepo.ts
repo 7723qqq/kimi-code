@@ -65,7 +65,7 @@ export function useHangingRemote(): (root: string) => void {
   beforeAll(async () => {
     listener = createServer((socket) => {
       sockets.add(socket);
-      socket.on('error', () => undefined);
+      socket.on('error', () => {});
       socket.on('close', () => sockets.delete(socket));
     });
     await new Promise<void>((resolve) => listener.listen(0, '127.0.0.1', resolve));
@@ -73,7 +73,7 @@ export function useHangingRemote(): (root: string) => void {
 
   afterAll(async () => {
     for (const socket of sockets) socket.destroy();
-    await new Promise<void>((resolve) => listener.close(() => resolve()));
+    await new Promise<void>((resolve) => listener.close(() =>{  resolve(); }));
   });
 
   return (root) => {

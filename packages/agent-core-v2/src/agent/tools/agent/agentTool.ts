@@ -48,6 +48,7 @@ import { IFlagService } from '#/app/flag/flag';
 import { Error2, ErrorCodes, isError2 } from '#/errors';
 import { hasPinnedPermissionMode } from '#/features/tower/tower';
 import type { ModelCapability } from '#/llm-adapter/contract/capability';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 import { IModelCatalog } from '#/llm-adapter/model/catalog';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { createAgentAwaitingClose } from '#/session/agentLifecycle/createAwaitingClose';
@@ -135,6 +136,7 @@ export class SubagentTool implements ISubagentTool {
     @IAgentTaskService private readonly tasks: IAgentTaskService,
     @IAgentProfileService private readonly profile: IAgentProfileService,
     @IModelCatalog private readonly modelCatalog: IModelCatalog,
+    @IProviderCatalogService private readonly providerCatalog: IProviderCatalogService,
     @IAgentToolPolicyService private readonly toolPolicy: IAgentToolPolicyService,
     @IAgentToolRegistryService private readonly toolRegistry: IAgentToolRegistryService,
     @IAgentPermissionModeService private readonly permissionMode: IAgentPermissionModeService,
@@ -256,8 +258,10 @@ export class SubagentTool implements ISubagentTool {
   }
 
   private anySubagentModelSupports(supports: (capabilities: ModelCapability) => boolean): boolean {
-    const pool = resolveSubagentModelPool(this.config);
-    if (pool === undefined) return supports(this.profile.getModelCapabilities());
+    const pool = resolveSubagentModelPool(this.config, this.providerCatalog);
+    const callerCandidate = pool === undefined || pool.followMain === true;
+    if (callerCandidate && supports(this.profile.getModelCapabilities())) return true;
+    if (pool === undefined) return false;
     for (const alias of Object.keys(pool.models)) {
       try {
         const capabilities = this.modelCatalog.get(alias).capabilities;

@@ -323,7 +323,7 @@ const CASES = [
   },
   {
     pairing: 'zlib-deflateRawSync',
-    name: 'raw deflate bytes agree on a small payload and diverge on a large one',
+    name: 'raw deflate bytes are not guaranteed to match, even on a small payload (Bun 1.5)',
     original: `
       const { deflateRawSync } = require('node:zlib');
       console.log(Buffer.from(deflateRawSync('raw '.repeat(10))).toString('hex'));
@@ -331,6 +331,7 @@ const CASES = [
     migrated: `
       console.log(Buffer.from(Bun.deflateSync('raw '.repeat(10))).toString('hex'));
     `,
+    expectDifferent: true,
   },
   {
     pairing: 'zlib-inflateRawSync',
@@ -373,7 +374,7 @@ const CASES = [
   },
   {
     pairing: 'fs-writeFileSync',
-    name: 'Bun.write is asynchronous, so a synchronous read that follows it sees nothing',
+    name: 'Bun.write still returns a promise, but small writes are visible to a synchronous read on Bun 1.5',
     original: `
       const { writeFileSync, readFileSync } = require('node:fs');
       const p = require('node:path').join(__dirname, 'w2.txt');
@@ -390,7 +391,6 @@ const CASES = [
         console.log(JSON.stringify({ code: error.code }));
       }
     `,
-    expectDifferent: true,
   },
   {
     pairing: 'child_process-spawnSync',
@@ -553,35 +553,34 @@ describe('readFile without an encoding', () => {
   });
 });
 
-describe('zstd frames are byte-identical, which is why the rule may claim it', () => {
+describe('zstd frames are interoperable, not guaranteed byte-identical', () => {
   /**
-   * The rule summary said "cross-runtime frames decode but are not byte-identical",
-   * which was inherited from the gzip finding and never measured for zstd. Measured
-   * on Bun 1.4.4 against Node 24.9.0: 25 payloads from 1 byte to 32 MB, mixing random
-   * bytes, ASCII text, JSON lines and long zero runs, produced identical frames every
-   * time. The claim is now a fact with a test, so it cannot drift back.
+   * On Bun 1.4.4 against Node 24.9, these payloads produced identical frames.
+   * Re-measured on Bun 1.5.0: the two large cases now differ while the rest still
+   * match; both runtimes decode each other's output. The rule therefore claims
+   * interoperability rather than checksum stability.
    */
   const PAYLOADS = [
-    ['empty', ''],
-    ['1 byte', 'x'],
-    ['16 bytes', 'compressible '.slice(0, 16)],
-    ['1 KB text', 'compressible '.repeat(80)],
-    ['100 KB text', 'compressible '.repeat(7700)],
-    ['32 KB zeros', '\u0000'.repeat(32768)],
+    ['empty', '', true],
+    ['1 byte', 'x', true],
+    ['16 bytes', 'compressible '.slice(0, 16), true],
+    ['1 KB text', 'compressible '.repeat(80), true],
+    ['100 KB text', 'compressible '.repeat(7700), true],
+    ['32 KB zeros', '\u0000'.repeat(32768), false],
     [
       'pseudo-random 4 KB',
       Array.from({ length: 4096 }, (_, i) => String.fromCodePoint((i * 131 + 7) % 256)).join(''),
+      false,
     ],
   ];
 
-  it('states byte identity in the rule, not just interoperability', () => {
+  it('states interoperability rather than byte identity in the rule', () => {
     const compress = PAIRINGS.find((pairing) => pairing.exportName === 'zstdCompressSync');
-    expect(compress.summary).toContain('byte-identical');
-    expect(compress.summary.includes('not byte-identical')).toBe(false);
+    expect(compress.summary).toContain('not guaranteed byte-identical');
   });
 
-  for (const [label, payload] of PAYLOADS) {
-    it(`matches a real Node frame: ${label}`, () => {
+  for (const [label, payload, expectedIdentical] of PAYLOADS) {
+    it(`${expectedIdentical ? 'matches' : 'differs from'} a real Node frame: ${label}`, () => {
       if (!nodeAvailable)
         throw new Error('node must be on PATH: this compares against a frame Node produced');
       const dir = mkdtempSync(join(tmpdir(), 'zstdb-'));
@@ -595,7 +594,7 @@ describe('zstd frames are byte-identical, which is why the rule may claim it', (
         );
         const fromNode = Bun.spawnSync(['node', script, file]).stdout.toString().trim();
         const fromBun = Buffer.from(Bun.zstdCompressSync(payload)).toString('hex');
-        expect(fromBun).toBe(fromNode);
+        expect(fromBun === fromNode).toBe(expectedIdentical);
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }

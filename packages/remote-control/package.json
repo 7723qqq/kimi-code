@@ -1,6 +1,6 @@
 {
   "name": "@moonshot-ai/remote-control",
-  "version": "0.0.4",
+  "version": "0.0.6",
   "private": true,
   "description": "Kimi Remote Control tunnel client: registers this machine with the relay and forwards HTTP/WebSocket traffic to the local server.",
   "keywords": [
@@ -35,7 +35,7 @@
   },
   "scripts": {
     "build": "tsdown",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck": "bun check --no-script -p tsconfig.json",
     "test": "bun ../../scripts/run-package-tests.mjs --root=test --test-timeout=1000",
     "clean": "rm -rf dist"
   },

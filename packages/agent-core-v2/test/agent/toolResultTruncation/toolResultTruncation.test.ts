@@ -6,7 +6,10 @@ import { join } from 'node:path';
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { TestInstantiationService } from '#/_base/di/test';
 import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import type { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
+import {
+  extractToolResultFilePath,
+  type IAgentToolResultTruncationService,
+} from '#/agent/toolResultTruncation/toolResultTruncation';
 import { ToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncationService';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';
@@ -506,6 +509,78 @@ describe('ToolResultTruncationService', () => {
     expect(renderedShortLines).not.toContain('output_path:');
     expect(renderedShortLines).toContain('could not be saved to a file');
     expect(renderedShortLines.length).toBeLessThan(10_000);
+  });
+
+  it('extracts target file paths from raw tool args for path-aware redaction', () => {
+    expect(extractToolResultFilePath({ path: 'src/app.ts' })).toBe('src/app.ts');
+    expect(extractToolResultFilePath({ file_path: '  pnpm-lock.yaml  ' })).toBe('pnpm-lock.yaml');
+    expect(extractToolResultFilePath({ filePath: 'tests/a.test.tsx' })).toBe('tests/a.test.tsx');
+    expect(
+      extractToolResultFilePath({
+        patch: '*** Begin Patch\n*** Update File: tests/a.spec.ts\n@@\n',
+      }),
+    ).toBe('tests/a.spec.ts');
+    expect(extractToolResultFilePath({ command: 'ls' })).toBeUndefined();
+    expect(extractToolResultFilePath({ path: '   ' })).toBeUndefined();
+    expect(extractToolResultFilePath(null)).toBeUndefined();
+    expect(extractToolResultFilePath(['src/app.ts'])).toBeUndefined();
+    expect(extractToolResultFilePath('src/app.ts')).toBeUndefined();
+  });
+
+  it('applies path-aware redaction relaxation only when filePath points at spec/lock files', async () => {
+    const bearer = `Bearer ${'A'.repeat(32)}`;
+    const fullOutput = `AUTH: ${bearer}\n${bulk('x', 600)}`;
+
+    const spec = await truncation.truncateForModel<ExecutableToolResult>({
+      toolName: 'Read',
+      toolCallId: 'call_spec_read',
+      result: { output: fullOutput },
+      filePath: 'tests/secret-rotation.spec.ts',
+    });
+    const specRendered = spec.output;
+    expect(typeof specRendered).toBe('string');
+    if (typeof specRendered !== 'string') throw new Error('expected string output');
+    expect(specRendered).toContain(bearer);
+    expect(specRendered).not.toContain('contains_redactions');
+
+    const src = await truncation.truncateForModel<ExecutableToolResult>({
+      toolName: 'Read',
+      toolCallId: 'call_src_read',
+      result: { output: fullOutput },
+      filePath: 'src/secret-rotation.ts',
+    });
+    const srcRendered = src.output;
+    expect(typeof srcRendered).toBe('string');
+    if (typeof srcRendered !== 'string') throw new Error('expected string output');
+    expect(srcRendered).not.toContain(bearer);
+    expect(srcRendered).toContain('<REDACTED:TOKEN:');
+    expect(srcRendered).toContain('contains_redactions=true');
+  });
+
+  it('redacts secrets in short outputs and in per-line shaped outputs without leaking raw tokens', async () => {
+    const secret = 'sk-proj-abcdefghijklmnopqrstuvwxyz123456';
+    const shortRes = await truncation.truncateForModel<ExecutableToolResult>({
+      toolName: 'Bash',
+      toolCallId: 'call_short_secret',
+      result: { output: `API_KEY=${secret}\n` },
+    });
+    expect(typeof shortRes.output).toBe('string');
+    if (typeof shortRes.output !== 'string') throw new Error('expected string output');
+    expect(shortRes.output).not.toContain(secret);
+    expect(shortRes.output).toContain('<REDACTED:SECRET:');
+    expect(shortRes.output).toContain('contains_redactions=true');
+
+    const shapedRes = await truncation.truncateForModel<ExecutableToolResult>({
+      toolName: 'Grep',
+      toolCallId: 'call_shaped_secret',
+      result: { output: `token=${secret}\n${'y'.repeat(30_000)}\n${'z'.repeat(30_000)}` },
+    });
+    expect(typeof shapedRes.output).toBe('string');
+    if (typeof shapedRes.output !== 'string') throw new Error('expected string output');
+    expect(shapedRes.output).toContain('Per-line truncation occurred');
+    expect(shapedRes.output).not.toContain(secret);
+    expect(shapedRes.output).toContain('<REDACTED:SECRET:');
+    expect(shapedRes.output).toContain('contains_redactions=true');
   });
 });
 

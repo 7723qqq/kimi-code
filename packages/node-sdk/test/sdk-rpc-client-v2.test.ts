@@ -131,7 +131,7 @@ function rejectingHostEnvironment(): IHostEnvironment {
       },
     ),
   );
-  ready.catch(() => undefined);
+  ready.catch(() => {});
   return {
     _serviceBrand: undefined,
     osKind: 'Windows',
@@ -167,7 +167,7 @@ afterEach(async () => {
   await drainQueryStoreDisposals();
   for (const dir of tempDirs.splice(0)) {
     await rm(dir, { recursive: true, force: true, maxRetries: 25, retryDelay: 100 }).catch(
-      () => undefined,
+      () => {},
     );
   }
 });
@@ -513,7 +513,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
         expect(await api.installCapability('kimi-cu')).toMatchObject({
           install: { confirmationRequired: 'stop-processes' },
         });
-        expect(install).toHaveBeenLastCalledWith('kimi-cu', undefined);
+        expect(install).toHaveBeenLastCalledWith('kimi-cu');
         await api.installCapability('kimi-cu', { stopRunningProcesses: true });
         expect(install).toHaveBeenLastCalledWith('kimi-cu', { stopRunningProcesses: true });
       }
@@ -949,7 +949,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
         const registration = host.registerEnvironment(environment);
         return { dispose: () => registration.remove() };
       });
-    return { release, restore: () => spy.mockRestore() };
+    return { release, restore: () =>{  spy.mockRestore(); } };
   }
 
   posixHostIt('waits for the remote environment provider attach before resuming a remote-bound session', async () => {
@@ -1431,7 +1431,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
     // trigger and await that shutdown, so a host removing homeDir right after
     // close() cannot race in-flight token writes.
     client.engineAccessor.get(IMcpOAuthService);
-    let releaseShutdown: () => void = () => undefined;
+    let releaseShutdown: () => void = () => {};
     const gate = new Promise<void>((resolve) => {
       releaseShutdown = resolve;
     });
@@ -2307,6 +2307,43 @@ key = "${titleOAuthRef.key}"
     }
   });
 
+  it('streams suggestFiles previews and finals across additionalDirs and honors abort', async () => {
+    const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-suggest-stream-'));
+    const extraDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-suggest-extra-'));
+    tempDirs.push(workDir, extraDir);
+    await mkdir(join(workDir, 'src'), { recursive: true });
+    await mkdir(join(extraDir, 'lib'), { recursive: true });
+    await writeFile(join(workDir, 'src', 'app.ts'), 'app');
+    await writeFile(join(extraDir, 'lib', 'app-extra.ts'), 'extra');
+    const harness = createKimiHarness({ identity: TEST_IDENTITY });
+    try {
+      const phases: string[] = [];
+      let finalPaths: string[] = [];
+      for await (const event of harness.suggestFilesStream(workDir, {
+        query: 'app',
+        limit: 20,
+        followGitignore: false,
+        additionalDirs: [join('..', basename(extraDir))],
+      })) {
+        phases.push(event.phase);
+        if (event.phase === 'final') finalPaths = event.items.map((item) => item.path);
+      }
+      expect(phases.at(-1)).toBe('final');
+      expect(finalPaths).toContain('src/app.ts');
+      expect(finalPaths.some((path) => path.endsWith('/lib/app-extra.ts'))).toBe(true);
+
+      const controller = new AbortController();
+      controller.abort();
+      const aborted: string[] = [];
+      for await (const event of harness.suggestFilesStream(workDir, { query: 'app', signal: controller.signal })) {
+        aborted.push(event.phase);
+      }
+      expect(aborted).toEqual([]);
+    } finally {
+      await harness.close();
+    }
+  });
+
   posixHostIt('serves suggestFiles from a live remote session working directory', async () => {
     const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-work-'));
     const remoteDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-remote-'));
@@ -2485,6 +2522,32 @@ key = "${titleOAuthRef.key}"
     }
   });
 
+  it('excludes a removed registry provider and drops the registry with its last provider', async () => {
+    const { harness } = await makeHarness();
+    try {
+      await harness.setConfig({
+        providerRegistries: { corp: { url: 'https://corp.example.test/api.json', apiKey: 'sk-corp' } },
+        providers: {
+          a: { type: 'openai', baseUrl: 'https://a.example.test/v1', registry: 'corp' },
+          b: { type: 'openai', baseUrl: 'https://b.example.test/v1', registry: 'corp' },
+        },
+      });
+      const afterFirst = await harness.removeProvider('a');
+      expect(afterFirst.providerRegistries?.['corp']).toEqual({
+        url: 'https://corp.example.test/api.json',
+        apiKey: 'sk-corp',
+        exclude: ['a'],
+      });
+
+      await harness.removeProvider('b');
+      const reread = await harness.getConfig({ reload: true });
+      expect(reread.providers).toEqual({});
+      expect(reread.providerRegistries?.['corp']).toBeUndefined();
+    } finally {
+      await harness.close();
+    }
+  });
+
   it('leaves the secondary_model pool untouched on removeProvider', async () => {
     const { harness } = await makeHarness();
     try {
@@ -2498,35 +2561,44 @@ key = "${titleOAuthRef.key}"
           'b/m1': { provider: 'b', model: 'm1', maxContextSize: 100 },
         },
         secondaryModel: {
-          defaultModel: 'a/m1',
           models: { 'a/m1': 'fast', 'b/m1': 'smart' },
         },
       });
 
-      // Pool entries naming a removed model alias are kept as written; an
-      // unresolvable entry fails pool validation on the next session create.
       const kept = await harness.removeProvider('b');
       expect(kept.secondaryModel).toEqual({
-        defaultModel: 'a/m1',
         models: { 'a/m1': 'fast', 'b/m1': 'smart' },
       });
 
-      // Even a dangling default leaves the whole section in place on disk.
-      // (`setConfig` merges per domain, so the pool table is still the one
-      // written above; the default now points at the provider being removed.)
-      await harness.setConfig({
-        secondaryModel: { defaultModel: 'a/m1' },
-      });
       const cleared = await harness.removeProvider('a');
       expect(cleared.secondaryModel).toEqual({
-        defaultModel: 'a/m1',
         models: { 'a/m1': 'fast', 'b/m1': 'smart' },
       });
       const reread = await harness.getConfig({ reload: true });
       expect(reread.secondaryModel).toEqual({
-        defaultModel: 'a/m1',
         models: { 'a/m1': 'fast', 'b/m1': 'smart' },
       });
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it('merges secondaryModel patches on setConfig and deletes keys, entries, or the section set to null', async () => {
+    const { harness } = await makeHarness();
+    try {
+      await harness.setConfig({
+        secondaryModel: {
+          rule: 'Cost first.',
+          models: { 'a/m1': { description: 'fast', effort: 'low' }, 'b/m1': 'smart' },
+        },
+      });
+      await harness.setConfig({
+        secondaryModel: { rule: null, models: { 'b/m1': null } },
+      });
+      const expected = { models: { 'a/m1': { description: 'fast', effort: 'low' } } };
+      expect((await harness.getConfig({ reload: true })).secondaryModel).toEqual(expected);
+
+      expect((await harness.setConfig({ secondaryModel: null })).secondaryModel).toBeUndefined();
     } finally {
       await harness.close();
     }
@@ -2553,7 +2625,14 @@ key = "${titleOAuthRef.key}"
       });
       expect(result.modelsImported).toBe(1);
       const config = await harness.getConfig({ reload: true });
-      expect(config.providers['example']).toMatchObject({ type: 'openai', apiKey: '' });
+      expect(config.providers['example']).toEqual({
+        type: 'openai',
+        baseUrl: 'https://api.example.test/v1',
+        registry: 'registry-example-test',
+      });
+      expect(config.providerRegistries).toEqual({
+        'registry-example-test': { url: 'https://registry.example.test/api.json' },
+      });
       expect(config.models?.['example/m1']).toMatchObject({ provider: 'example', model: 'm1' });
       expect(config.defaultModel).toBeUndefined();
     } finally {
@@ -2576,16 +2655,11 @@ key = "${titleOAuthRef.key}"
     const { harness } = await makeHarness();
     try {
       await harness.setConfig({
+        providerRegistries: {
+          acme: { url: 'https://registry.example.test/api.json', apiKey: 'sk-registry' },
+        },
         providers: {
-          acme: {
-            type: 'openai',
-            apiKey: 'sk-acme',
-            source: {
-              kind: 'apiJson',
-              url: 'https://registry.example.test/api.json',
-              apiKey: 'sk-registry',
-            },
-          },
+          acme: { type: 'openai', registry: 'acme' },
         },
         models: {
           'acme/current': {
@@ -2638,20 +2712,20 @@ key = "${titleOAuthRef.key}"
     try {
       await harness.setConfig({
         secondaryModel: {
-          defaultModel: 'provider/fast',
+          rule: 'Cost first.',
           models: { 'provider/fast': 'fast and cheap' },
         },
       });
 
       const toml = await readFile(join(homeDir, 'config.toml'), 'utf-8');
       expect(toml).toContain('[secondary_model]');
-      expect(toml).toContain('default_model');
+      expect(toml).toContain('rule = "Cost first."');
       expect(toml).toContain('[secondary_model.models]');
       expect(toml).not.toContain('[subagent.models]');
 
       const reread = await harness.getConfig({ reload: true });
       expect(reread.secondaryModel).toEqual({
-        defaultModel: 'provider/fast',
+        rule: 'Cost first.',
         models: { 'provider/fast': 'fast and cheap' },
       });
     } finally {
@@ -3926,7 +4000,6 @@ describe('foldAgentWireReplay turn limiting', () => {
       for (const limit of [undefined, 0, 1]) {
         expect(await foldAgentWireReplay(wirePath, limit)).toHaveProperty(
           'userTurnCount',
-          undefined,
         );
       }
     }
@@ -4744,12 +4817,12 @@ describe('KimiHarness worktrees', () => {
   afterAll(async () => {
     const harness = sharedHarness;
     sharedHarness = undefined;
-    if (harness !== undefined) await harness.close().catch(() => undefined);
+    if (harness !== undefined) await harness.close().catch(() => {});
     const dir = templateRepo;
     templateRepo = undefined;
     if (dir !== undefined) {
       await rm(dir, { recursive: true, force: true, maxRetries: 25, retryDelay: 100 }).catch(
-        () => undefined,
+        () => {},
       );
     }
   });

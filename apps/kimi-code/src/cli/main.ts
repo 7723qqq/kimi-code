@@ -62,7 +62,13 @@ export async function handleMainCommand(
   let validated: ReturnType<typeof validateOptions>;
   startupTrace('main:enter');
   try {
-    validated = validateOptions(opts);
+    const parsed = validateOptions(opts);
+    if (parsed.uiMode === 'print') {
+      const { resolvePromptInput } = await import('./run-prompt');
+      validated = validateOptions(await resolvePromptInput(parsed.options));
+    } else {
+      validated = parsed;
+    }
   } catch (error) {
     if (error instanceof OptionConflictError) {
       process.stderr.write(t('tui.statusMessages.mainError', { message: error.message }) + '\n');
@@ -274,7 +280,7 @@ async function bootstrap(): Promise<void> {
           // up front makes that drain-exit report failure too.
           process.exitCode = 1;
           const operation =
-            opts.prompt !== undefined
+            opts.print === true || opts.prompt !== undefined
               ? t('startup.operations.runPrompt')
               : t('startup.operations.startShell');
           await logStartupFailure(operation, error);

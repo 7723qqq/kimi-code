@@ -1633,7 +1633,7 @@ describe('PluginsPanel', () => {
     await settle();
     expect(host.querySelector('.plugin-capabilities__error')?.textContent).toContain('status unavailable');
 
-    authorization.refresh.mockResolvedValue(undefined);
+    authorization.refresh.mockResolvedValue();
     clickButton('Retry loading authorization status');
     await settle();
 

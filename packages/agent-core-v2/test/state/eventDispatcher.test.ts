@@ -13,7 +13,7 @@ import {
   setUnexpectedErrorHandler,
 } from '#/_base/errors/unexpectedError';
 import { ILogService } from '#/_base/log/log';
-import { AgentSpaceImpl } from '#/agent/agentContext/agentSpace';
+import type { AgentSpaceImpl } from '#/agent/agentContext/agentSpace';
 import { ContextAppendLoopEvent, ContextAppendMessage, ContextUndo } from '#/agent/contextMemory/contextEvents';
 import { IAgentBlobService } from '#/agent/blob/agentBlobService';
 import { LoopJournal } from '#/agent/loop/journal';
@@ -56,10 +56,10 @@ function stubWireJournal(journal: WireRecord[]): IWireService {
     open: async () => {},
     ensureOpened: async () => {},
     appendRecord: (record) => {
-      journal.push(record as WireRecord);
+      journal.push(record);
     },
     append: (record) => {
-      journal.push(record as WireRecord);
+      journal.push(record);
     },
     onDidAppendRecord: () => ({ dispose: () => {} }),
     readJournal: async function* () {
@@ -89,8 +89,8 @@ function stubWireJournal(journal: WireRecord[]): IWireService {
     flush: async () => {},
     drainPersisted: async () => {},
     lineCount: () => journal.length,
-    lastContextClearLine: () => undefined,
-    journalPath: () => undefined,
+    lastContextClearLine: () => {},
+    journalPath: () => {},
     externallyModified: () => false,
   };
 }
@@ -230,7 +230,7 @@ beforeEach(() => {
   agentState.contributeState(checkpointedKey);
 });
 
-afterEach(() => disposables.dispose());
+afterEach(() =>{  disposables.dispose(); });
 
 describe('EventDispatcherService', () => {
   it('persists subagent lifecycle facts and replays them without publishing or rerunning work', async () => {
@@ -407,7 +407,7 @@ describe('EventDispatcherService', () => {
     );
 
     const failure = await dispatcher.dispatch(new LoopBack({})).then(
-      () => undefined,
+      () => {},
       (error: unknown) => error,
     );
     expect(failure).toBeInstanceOf(CycleError);
@@ -1374,7 +1374,7 @@ describe('EventDispatcherService', () => {
           if (event.item === 'history' && livePromise === undefined) {
             livePromise = dispatcher.dispatch(new ItemAdd({ item: 'live' })).then(() => {
               liveSettled = true;
-              return undefined;
+              return;
             });
             expect(liveSettled).toBe(false);
           }

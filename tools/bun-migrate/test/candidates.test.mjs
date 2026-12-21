@@ -3,7 +3,7 @@ import { describe, expect, it } from 'bun:test';
  * Candidates added after probing what was still uncovered.
  *
  * Each case here exists because a measurement decided it: zstd was added because
- * the bytes matched and it was faster, escape-html was kept report-only because
+ * it was faster and frames interoperated; escape-html was kept report-only because
  * one entity differs, and he was refused because every entity differs.
  */
 import { createHash } from 'node:crypto';
@@ -16,7 +16,7 @@ describe('zstd', () => {
   const SIZES = [0, 1, 100, 5_000, 100_000];
 
   for (const size of SIZES) {
-    it(`node and Bun produce identical bytes at ${size} bytes`, () => {
+    it(`node and Bun produce identical bytes for repeated x at ${size} bytes`, () => {
       const payload = 'x'.repeat(size);
       const node = Buffer.from(zstdCompressSync(payload));
       const bun = Buffer.from(Bun.zstdCompressSync(payload));
@@ -38,14 +38,11 @@ describe('zstd', () => {
     expect(compress.effect).toBe('speed');
     expect(decompress.effect).toBe('speed');
     /**
-     * The summary used to say "not byte-identical", inherited from the gzip finding
-     * without being measured for zstd. Measured on Bun 1.4.4 against Node 24.9.0
-     * across 25 payloads from 1 B to 32 MB, the frames are identical every time, so
-     * the cheaper claim was also the wrong one — see `differential.test.mjs`, which
-     * pins it.
+     * Bun 1.4.4 produced identical frames across the original 25-payload sweep;
+     * Bun 1.5.0 diverges on some payloads (32 KB zeros, 4 KB pseudo-random), so
+     * the summary must claim interoperability, not checksum stability.
      */
-    expect(compress.summary).toContain('byte-identical');
-    expect(compress.summary.includes('not byte-identical')).toBe(false);
+    expect(compress.summary).toContain('not guaranteed byte-identical');
   });
 
   it('refuses a call that passes options', () => {

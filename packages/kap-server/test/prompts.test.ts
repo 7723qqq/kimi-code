@@ -838,11 +838,11 @@ describe('server-v2 /api/v1 prompts', () => {
         .handleOf('main')!;
       const loop = main.accessor.get(IAgentLoopService);
       const profile = main.accessor.get(IAgentProfileService);
-      let preparing: () => void = () => undefined;
+      let preparing: () => void = () => {};
       const prepareStarted = new Promise<void>((started) => {
         preparing = started;
       });
-      let releasePrepare: () => void = () => undefined;
+      let releasePrepare: () => void = () => {};
       const prepareGate = new Promise<void>((release) => {
         releasePrepare = release;
       });
@@ -888,11 +888,11 @@ describe('server-v2 /api/v1 prompts', () => {
       .handleOf('main')!;
     const loop = main.accessor.get(IAgentLoopService);
     const profile = main.accessor.get(IAgentProfileService);
-    let preparing: () => void = () => undefined;
+    let preparing: () => void = () => {};
     const prepareStarted = new Promise<void>((started) => {
       preparing = started;
     });
-    let releasePrepare: () => void = () => undefined;
+    let releasePrepare: () => void = () => {};
     const prepareGate = new Promise<void>((release) => {
       releasePrepare = release;
     });
@@ -933,11 +933,11 @@ describe('server-v2 /api/v1 prompts', () => {
     );
     const sessions = server!.core.accessor.get(ISessionManager);
     const close = sessions.close.bind(sessions);
-    let reloading: () => void = () => undefined;
+    let reloading: () => void = () => {};
     const reloadStarted = new Promise<void>((started) => {
       reloading = started;
     });
-    let releaseReload: () => void = () => undefined;
+    let releaseReload: () => void = () => {};
     const reloadGate = new Promise<void>((release) => {
       releaseReload = release;
     });

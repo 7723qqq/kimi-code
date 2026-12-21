@@ -7,6 +7,8 @@ import './screenshot.css';
 import ScreenshotOverlay from './ScreenshotOverlay.vue';
 
 const app = createApp(ScreenshotOverlay);
-app.use(createKimiI18n({}));
+const i18n = createKimiI18n({});
+document.title = i18n.global.t('screenshot.overlay.windowTitle');
+app.use(i18n);
 app.provide(IconResolverKey, (name) => getIcon(name as IconName)?.component);
 app.mount('#app');

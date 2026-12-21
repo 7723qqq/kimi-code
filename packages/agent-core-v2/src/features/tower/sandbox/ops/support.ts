@@ -30,7 +30,7 @@ export async function assertNoConflictingLiveTowerOwner(
 ): Promise<void> {
   const priorOwner = await store.load().then(
     (state) => state.sessionId,
-    () => undefined,
+    () => {},
   );
   if (
     priorOwner !== undefined &&

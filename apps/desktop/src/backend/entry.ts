@@ -61,7 +61,7 @@ if (process.argv[2] === KIMI_NODE_FALLBACK_SUBCOMMAND) {
     corsOrigins,
     browserHost,
     telemetry: process.env['KIMI_DESKTOP_DEVICE_ID'] === undefined ? undefined : {
-      deviceId: process.env['KIMI_DESKTOP_DEVICE_ID']!,
+      deviceId: process.env['KIMI_DESKTOP_DEVICE_ID'],
       theme: process.env['KIMI_DESKTOP_THEME'] === 'dark' ? 'dark' : 'light',
       launchId: process.env['KIMI_DESKTOP_LAUNCH_ID'] ?? '',
       releaseChannel: process.env['KIMI_DESKTOP_RELEASE_CHANNEL'] ?? '',
@@ -111,11 +111,12 @@ if (process.argv[2] === KIMI_NODE_FALLBACK_SUBCOMMAND) {
     } catch {
       return;
     }
-    if (
-      typeof message === 'object' && message !== null
-      && (message as Record<string, unknown>)['type'] === 'engine.stop'
-    ) {
+    if (typeof message !== 'object' || message === null) return;
+    const type = (message as Record<string, unknown>)['type'];
+    if (type === 'engine.stop') {
       void shutdown(0, true);
+    } else if (type === 'hosts.recover') {
+      backend.recoverHosts();
     }
   };
   process.stdin.setEncoding('utf8');

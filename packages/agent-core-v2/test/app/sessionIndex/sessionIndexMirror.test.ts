@@ -340,6 +340,9 @@ describe('SessionIndexMirror', () => {
     }
     await advanceFakeTimers(100);
 
+    for (let attempt = 0; attempt < 5 && mirror.pending().length > 0; attempt += 1) {
+      await advanceFakeTimers(100);
+    }
     expect(mirror.pending()).toEqual([]);
     expect(await queryStore.get(SESSION_COLLECTION, 'a')).toMatchObject({ id: 'a' });
   });

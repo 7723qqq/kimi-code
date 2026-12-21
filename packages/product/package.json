@@ -1,6 +1,6 @@
 {
   "name": "@moonshot-ai/kimi-code-product",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Kimi Code product logic shared by clients and hosts.",
   "bugs": {
@@ -52,7 +52,7 @@
   },
   "scripts": {
     "build": "tsdown",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck": "bun check --no-script -p tsconfig.json",
     "test": "bun ../../scripts/run-package-tests.mjs --root=test --test-timeout=5000",
     "clean": "rm -rf dist"
   },

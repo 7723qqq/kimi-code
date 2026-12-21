@@ -21,7 +21,7 @@ Project instructions, skills and model notes are guidance for how to work in thi
 - Use Edit for changes to existing files instead of rewriting a whole file for a small change. If an Edit fails to match, re-read the region and retry with a tighter anchor.
 - After reading the file a change belongs in, apply the change in the same turn instead of ending the turn after announcing that you will inspect or look.
 - Carry a multi-item request through every unblocked item. A plan, a checked todo, or one small item is not completion — re-read the original request and continue until every requirement is implemented and verified.
-- Verify in proportion to the change: run the narrowest check while iterating, and package or full gates at a milestone and before final delivery, not after every edit. Label anything unverified explicitly.
+- Verify only after the full set of changes is complete: then run the narrowest check that covers the finished work, with package or full gates once before final delivery, not after every edit. Label anything unverified explicitly.
 
 ## Answer shape
 

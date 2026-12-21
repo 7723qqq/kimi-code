@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 
 import { Events } from '../shared/bridge';
 import { onSettingsChange, VSCodeSettings } from './config/vscode-settings';
-import { setLocaleFromVsCodeLanguage } from './i18n';
+import { setLocaleFromVsCodeLanguage, t } from './i18n';
 import { KimiWebviewProvider } from './KimiWebviewProvider';
 import {
   LegacyMigrationManager,
@@ -97,7 +97,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       await context.globalState.update('kimi.config', undefined);
       await context.globalState.update('kimi.mcpServers', undefined);
       await context.workspaceState.update('kimi.mcpEnabled', undefined);
-      await vscode.window.showInformationMessage('Kimi: Extension UI state cleared.');
+      await vscode.window.showInformationMessage(t('extension.uiStateCleared'));
     },
     'kimi.openInTab': () => {
       provider?.createPanel();
@@ -112,14 +112,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     'kimi.insertMention': async () => {
       const editor = vscode.window.activeTextEditor;
       if (!editor) {
-        await vscode.window.showWarningMessage('No active editor');
+        await vscode.window.showWarningMessage(t('extension.noActiveEditor'));
         return;
       }
       await vscode.commands.executeCommand('kimi.webview.focus');
       if (!(await provider?.insertEditorMention(editor.document.uri, editor.selection))) {
-        await vscode.window.showWarningMessage(
-          'The active file is outside the selected working directory.',
-        );
+        await vscode.window.showWarningMessage(t('extension.activeFileOutsideWorkDir'));
       }
     },
     'kimi.newConversation': async () => {
@@ -130,7 +128,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     'kimi.resetKimi': () => provider?.resetAllWebviews(),
     'kimi.logout': async () => {
       await vscode.commands.executeCommand('kimi.webview.focus');
-      await vscode.window.showInformationMessage('Use the logout button in Kimi settings.');
+      await vscode.window.showInformationMessage(t('extension.useLogoutButton'));
     },
     'kimi.migrateLegacyData': () => runMigration(true),
   };
@@ -207,7 +205,7 @@ async function offerLegacyMigration(
   const warningNotice =
     discovery.warnings.length === 0
       ? null
-      : 'Some legacy Kimi data could not be inspected. Use “Kimi Code: Migrate Legacy Data” to retry.';
+      : t('extension.legacyInspectRetry');
   if (discovery.prompt === null) {
     if (reauthNotice !== null && !globalState.get<boolean>(LEGACY_REAUTH_NOTICE_KEY, false)) {
       await vscode.window.showWarningMessage(reauthNotice);
@@ -218,7 +216,7 @@ async function offerLegacyMigration(
       !globalState.get<boolean>(LEGACY_WARNING_NOTICE_KEY, false)
     ) {
       const action = await vscode.window.showWarningMessage(
-        warningNotice ?? 'Some legacy Kimi data could not be inspected.',
+        warningNotice ?? t('extension.legacyInspectFailed'),
         NotificationAction.SHOW_LOGS,
       );
       await globalState.update(LEGACY_WARNING_NOTICE_KEY, true);
@@ -246,11 +244,9 @@ function legacyReauthNotice(
   const mcpLogins = discovery.notices.mcpOauthServersRequiringReauth.length;
   if (kimiLogins === 0 && mcpLogins === 0) return null;
   if (kimiLogins > 0 && mcpLogins > 0) {
-    return 'Legacy OAuth credentials are not copied. Sign in to Kimi Code and authorize your MCP servers again.';
+    return t('extension.reauthBoth');
   }
-  return kimiLogins > 0
-    ? 'Legacy OAuth credentials are not copied. Sign in to Kimi Code again.'
-    : 'Legacy MCP OAuth credentials are not copied. Authorize those MCP servers again.';
+  return kimiLogins > 0 ? t('extension.reauthKimi') : t('extension.reauthMcp');
 }
 
 async function performMigration(manager: LegacyMigrationManager, retry: boolean): Promise<void> {
@@ -271,7 +267,7 @@ async function performMigration(manager: LegacyMigrationManager, retry: boolean)
     result.notices.oauthLoginsRequiringRelogin.length +
     result.notices.mcpOauthServersRequiringReauth.length;
   const reauthNotice =
-    reauthCount === 0 ? '' : ` ${reauthCount} OAuth connection(s) must be signed in again.`;
+    reauthCount === 0 ? '' : ` ${t('extension.oauthReconnectCount', { count: reauthCount })}`;
   const message = `${result.message}${reauthNotice}`;
   const needsLogs =
     result.status === 'partial' ||

@@ -9,7 +9,6 @@ import {
 } from '#/_base/errors/unexpectedError';
 import type { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import type { IEventService } from '#/app/event/event';
 import type { ITelemetryService } from '#/app/telemetry/telemetry';
 import { InMemorySkillCatalog } from '#/features/skill/catalog/registry';
@@ -433,22 +432,21 @@ describe('AgentSkillService fire-and-forget', () => {
       {} as unknown as ISessionMetadata,
       {} as unknown as IEventService,
       { sessionId: 'session-test' } as unknown as ISessionContext,
-      { track2: () => undefined } as unknown as ITelemetryService,
+      { track2: () => {} } as unknown as ITelemetryService,
       {
         onDidDispatch: () => ({ dispose: () => {} }),
         ...dispatcher,
       } as unknown as IEventDispatcher,
       { agentContext: { agentId: 'sub' } } as unknown as IAgentScopeContext,
-      { clientKind: undefined } as unknown as IBootstrapService,
     );
   }
 
   const idleLoop = {
     snapshot: () => ({ state: 'idle', activeTurnId: undefined, queue: [] }),
     submit: () => ({ id: 'prompt-1' }),
-    promptHandle: () => undefined,
-    promptSnapshot: () => undefined,
-    waitPrompt: async () => undefined,
+    promptHandle: () => {},
+    promptSnapshot: () => {},
+    waitPrompt: async () => {},
     beginPromptAdmission: () => ({ dispose: () => {} }),
   };
 
@@ -485,7 +483,7 @@ describe('AgentSkillService fire-and-forget', () => {
       {
         snapshot: () => ({ state: 'running', activeTurnId: 7, queue: [], paused: false }),
         submit: () => ({ id: 'prompt-1' }),
-        promptHandle: () => undefined,
+        promptHandle: () => {},
         beginPromptAdmission: () => ({ dispose: () => {} }),
         promptSnapshot: () => ({
           id: 'prompt-1',

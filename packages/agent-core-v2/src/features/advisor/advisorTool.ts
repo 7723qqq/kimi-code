@@ -19,6 +19,7 @@ const FAILURE_OUTCOMES = new Set([
   'cancelled',
   'context_overflow',
   'model_unavailable',
+  'limit_reached',
   'provider_error',
 ]);
 

@@ -57,7 +57,7 @@ describe('PlanModeService dynamic injection content', () => {
         hostFs: createFakeHostFs({
           mkdir: mock().mockResolvedValue(undefined),
           readText: (path: string) => readText(path),
-          writeText: mock(async () => undefined),
+          writeText: mock(async () => {}),
         }),
       }),
     );
@@ -152,7 +152,7 @@ describe('PlanModeService dynamic injection cadence', () => {
         hostFs: createFakeHostFs({
           mkdir: mock().mockResolvedValue(undefined),
           readText: async () => '',
-          writeText: mock(async () => undefined),
+          writeText: mock(async () => {}),
         }),
       }),
     );
@@ -176,6 +176,22 @@ describe('PlanModeService dynamic injection cadence', () => {
     await injectDynamic(ctx);
     appendAssistantTurn(ctx, context, 'assistant one');
     await injectDynamic(ctx);
+
+    expect(planReminderMessages(context)).toHaveLength(1);
+  });
+
+  it('does not treat tool-call assistant steps inside a turn as turns', async () => {
+    await enterPlan(plan);
+
+    await injectDynamic(ctx);
+    for (let i = 0; i < 5; i += 1) {
+      context.append({
+        role: 'assistant',
+        content: [{ type: 'text', text: `tool step ${i}` }],
+        toolCalls: [{ type: 'function', id: `call_${i}`, name: 'Read', arguments: '{}' }],
+      });
+      await injectDynamic(ctx);
+    }
 
     expect(planReminderMessages(context)).toHaveLength(1);
   });

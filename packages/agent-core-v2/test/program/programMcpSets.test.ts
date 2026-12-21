@@ -62,7 +62,7 @@ describe('ProgramMcpSets', () => {
     const lease = { environment, track: <T,>(resource: T): T => resource, dispose: () => {} };
     const dependencies = {
       bootstrap: { homeDir },
-      config: { ready: Promise.resolve(), onDidSectionChange: Event.None, get: () => undefined },
+      config: { ready: Promise.resolve(), onDidSectionChange: Event.None, get: () => {} },
       configStore: { onDidWrite: Event.None },
       identity: stubAgentIdentity(),
       log: stubLog(),
@@ -102,8 +102,8 @@ describe('ProgramMcpSets', () => {
         ready: Promise.resolve(),
         get: async () => true,
         isTrusted: () => true,
-        trust: async () => undefined,
-        untrust: async () => undefined,
+        trust: async () => {},
+        untrust: async () => {},
         onDidChange: Event.None as Event<WorkspaceTrustChange>,
       },
     );

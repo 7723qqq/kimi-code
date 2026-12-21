@@ -1,16 +1,57 @@
 import type { Message } from '@moonshot-ai/core/llm/message';
 import type { LlmPolicy } from '@moonshot-ai/core/llm/policy/policy';
+import type { LlmRequest } from '@moonshot-ai/core/llm/request';
 import { contentsOf, mergeFields, requesterContents, type LlmRequestPart } from '@moonshot-ai/core/llm/requester';
+import type { LlmOutcome } from '@moonshot-ai/core/llm/response';
 import type { LoopProfile } from './contract/profile';
-import { requestProfileOf, type FullLoopLlmRequester } from './request';
+import {
+  normalizeLlmOutcome,
+  outcomeForError,
+  requestProfileOf,
+  type FullLoopLlmRequester,
+  type LoopLlmRunObservation,
+  type LoopLlmRunObserver,
+} from './request';
 
 type Fields = Readonly<Record<string, unknown>>;
 
-export function createLoopRequester(
+async function generateObserved(
+  resolved: FullLoopLlmRequester,
+  observation: LoopLlmRunObservation | undefined,
+  control: Parameters<FullLoopLlmRequester['generate']>[1],
+): Promise<LlmOutcome> {
+  let outcome: LlmOutcome;
+  let activeRequest: LlmRequest | undefined;
+  try {
+    outcome = normalizeLlmOutcome(await resolved.generate(
+      {},
+      {
+        ...control,
+        onAttempt: (attemptRequest, info) => {
+          activeRequest = attemptRequest;
+          observation?.attempt?.(attemptRequest, info);
+          control.onAttempt?.(attemptRequest, info);
+        },
+        onEvent: (event) => {
+          observation?.event?.(event);
+          control.onEvent?.(event);
+        },
+      },
+    ), activeRequest);
+  } catch (error) {
+    observation?.settle?.(outcomeForError(control.signal, error), control.signal);
+    throw error;
+  }
+  observation?.settle?.(outcome, control.signal);
+  return outcome;
+}
+
+export function createRawLoopRequester(
   requester: () => FullLoopLlmRequester,
   messages: () => readonly Message[],
   profile: () => LoopProfile,
   policy: () => LlmPolicy,
+  observe?: () => LoopLlmRunObserver | undefined,
 ): FullLoopLlmRequester {
   const accumulate = (part: LlmRequestPart): FullLoopLlmRequester => {
     const resolve = (): FullLoopLlmRequester => requester().with({
@@ -23,8 +64,23 @@ export function createLoopRequester(
       with: ((next: LlmRequestPart | FullLoopLlmRequester) =>
         accumulate(mergeFields(part as Fields, contentsOf(next) as Fields) as LlmRequestPart)) as FullLoopLlmRequester['with'],
       request: (rest) => resolve().request(rest),
-      generate: (rest, control) => resolve().generate(rest, control),
+      generate: (rest, control) => {
+        const resolved = resolve().with(rest);
+        const observer = observe?.();
+        if (observer?.start === undefined) return resolved.generate({}, control);
+        let observation: LoopLlmRunObservation | undefined;
+        try {
+          observation = observer.start(resolved.request({}));
+        } catch (error) {
+          return (async () => {
+            throw error;
+          })();
+        }
+        return generateObserved(resolved, observation, control);
+      },
     };
   };
   return accumulate({});
 }
+
+export const createLoopRequester = createRawLoopRequester;

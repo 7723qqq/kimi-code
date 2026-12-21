@@ -539,7 +539,7 @@ function hostFileIo(fs: IHostFileSystem, path: string): McpJsonFileIo {
         return await fs.readBytes(path);
       } catch (error) {
         if (error instanceof HostFsError && error.code === OsFsErrors.codes.OS_FS_NOT_FOUND) {
-          return undefined;
+          return;
         }
         throw error;
       }
@@ -555,7 +555,7 @@ function hostFileIo(fs: IHostFileSystem, path: string): McpJsonFileIo {
       try {
         await fs.rename(temp, path);
       } catch (error) {
-        await fs.remove(temp).catch(() => undefined);
+        await fs.remove(temp).catch(() => {});
         throw error;
       }
     },

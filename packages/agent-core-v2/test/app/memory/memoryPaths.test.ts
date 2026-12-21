@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 
-import { projectIdFromCwd } from '#/app/memory/memoryPaths';
+import { detectType, projectIdFromCwd } from '#/app/memory/memoryPaths';
 
 describe('projectIdFromCwd', () => {
   it('is stable across windows separators, case and a trailing slash', () => {
@@ -28,5 +28,14 @@ describe('projectIdFromCwd', () => {
     const id = projectIdFromCwd('D:\\kimi\\kimi-code');
     expect(id).toMatch(/^[0-9a-f]{12}$/);
     expect(projectIdFromCwd('D:\\kimi\\kimi-code')).toBe(id);
+  });
+});
+
+describe('detectType', () => {
+  it('only reads type from opening frontmatter and ignores horizontal rules in body', () => {
+    const body = '# Title\n\nSome text\n\n---\ntype: decision\n';
+    expect(detectType(body)).toBe('note');
+    expect(detectType('---\ntype: decision\n---\n# Title\n')).toBe('decision');
+    expect(detectType('---\ntype: decision\n---foo\n# Title\n')).toBe('note');
   });
 });

@@ -1,8 +1,8 @@
-import { resolveEndpoint } from '#/llm/endpoint';
+import { resolveEndpoint } from '@moonshot-ai/core/llm/endpoint';
 import { isAbortError, toLlmErrorMessage, toLlmSyntaxErrorMessage } from '@moonshot-ai/core/llm/protocol/errors';
-import type { DecodeSink, LlmModule, ProtocolReply } from '#/llm/protocol/protocol';
-import { createThinkingTagParser } from '#/llm/thinking-tags';
-import { resetLlmConnections, runWithLlmTransportScope } from '#/llm/transport/headers-timeout';
+import type { DecodeSink, LlmModule, ProtocolReply } from '@moonshot-ai/core/llm/protocol/protocol';
+import { createThinkingTagParser } from '@moonshot-ai/core/llm/thinking-tags';
+import { resetLlmConnections, runWithLlmTransportScope } from '@moonshot-ai/core/llm/transport/headers-timeout';
 import type { StreamedMessagePart } from '@moonshot-ai/core/llm/message';
 import { passthroughKey, type LlmRequest } from '@moonshot-ai/core/llm/request';
 import type {
@@ -12,8 +12,8 @@ import type {
   LlmRemoteErrorMessage,
   LlmTiming,
 } from '@moonshot-ai/core/llm/response';
-import { clock } from '#/utils/clock';
-import { log } from '#/utils/log';
+import { clock } from '@moonshot-ai/core/utils/clock';
+import { log } from '@moonshot-ai/core/utils/log';
 
 export type LlmGenerateEvent = Exclude<LlmDeltaEvent, { readonly type: 'llm.delta.tool_call_end' }> | LlmNoticeEvent;
 

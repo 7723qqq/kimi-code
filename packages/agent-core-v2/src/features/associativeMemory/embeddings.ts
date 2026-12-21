@@ -2,6 +2,7 @@ export interface EmbeddingsOptions {
   readonly baseUrl: string;
   readonly apiKey: string;
   readonly model: string;
+  readonly timeoutMs?: number;
 }
 
 export interface EmbeddingsClient {
@@ -12,6 +13,7 @@ export const EMBEDDINGS_URL_ENV = 'KIMI_CODE_ASSOCIATIVE_MEMORY_EMBEDDINGS_URL';
 export const EMBEDDINGS_API_KEY_ENV = 'KIMI_CODE_ASSOCIATIVE_MEMORY_EMBEDDINGS_API_KEY';
 export const EMBEDDINGS_MODEL_ENV = 'KIMI_CODE_ASSOCIATIVE_MEMORY_EMBEDDINGS_MODEL';
 export const DEFAULT_EMBEDDINGS_MODEL = 'text-embedding-3-small';
+const DEFAULT_EMBEDDINGS_TIMEOUT_MS = 5_000;
 
 export function resolveEmbeddingsOptions(env: {
   getEnv(name: string): string | undefined;
@@ -25,6 +27,7 @@ export function resolveEmbeddingsOptions(env: {
 }
 
 export function createHttpEmbeddingsClient(options: EmbeddingsOptions): EmbeddingsClient {
+  const timeoutMs = options.timeoutMs ?? DEFAULT_EMBEDDINGS_TIMEOUT_MS;
   return {
     async embed(texts) {
       const response = await fetch(`${options.baseUrl}/embeddings`, {
@@ -34,6 +37,7 @@ export function createHttpEmbeddingsClient(options: EmbeddingsOptions): Embeddin
           authorization: `Bearer ${options.apiKey}`,
         },
         body: JSON.stringify({ model: options.model, input: texts }),
+        signal: AbortSignal.timeout(timeoutMs),
       });
       if (!response.ok) {
         throw new Error(`embeddings request failed with status ${String(response.status)}`);

@@ -7,11 +7,9 @@ export const meta = {
   phases: ['Scan', 'Dependency', 'Analyze', 'Document'],
 };
 
-// ── Tunables ──────────────────────────────────────────────────────
 const MAX_FILES = 40;
 const MAX_LINES = 200;
 
-// ── Structured output shapes ──────────────────────────────────────
 const MODULE_MAP_SHAPE = {
   type: 'object',
   properties: {
@@ -127,7 +125,6 @@ function truncate(content, maxLines) {
   return lines.slice(0, maxLines).join('\n') + `\n// ... [${lines.length - maxLines} more lines]`;
 }
 
-// ── Main ──────────────────────────────────────────────────────────
 const input = typeof args === 'string' ? { root: args } : args || {};
 const globPattern = input.glob || '**/*.{ts,js,tsx,jsx,mjs,cjs}';
 

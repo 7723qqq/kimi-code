@@ -121,7 +121,7 @@ describe('McpRegistryService', () => {
               (trustedKey !== undefined &&
                 key !== encodeWorkDirKey(canonicalProjectRoot(trustedKey)))
             ) {
-              return undefined;
+              return;
             }
             return {} as T;
           },

@@ -438,7 +438,7 @@ export function createOpenAIRequester(options?: OpenAIRequesterOptions): LlmRequ
             trait,
             detectedReasoningKey: () => detectedByModel.get(key),
             onReasoningKey: (detected) => {
-              detectedByModel.set(key, detected);
+              if (!detectedByModel.has(key)) detectedByModel.set(key, detected);
             },
             dispatcher: getLlmDispatcher(),
             log,

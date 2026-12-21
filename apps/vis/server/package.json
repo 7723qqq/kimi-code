@@ -25,7 +25,7 @@
     "dev": "bun --watch src/index.ts",
     "build": "tsdown",
     "test": "bun ../../../scripts/run-package-tests.mjs --root=test",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "bun check --no-script"
   },
   "dependencies": {
     "@hono/node-server": "^1.13.7",

@@ -2,7 +2,7 @@ import { createMediaDegradeRecovery } from '@moonshot-ai/core/llm/builtin/policy
 import { isMediaPart, type Message, type ToolMessage, type UserMessage } from '@moonshot-ai/core/llm/message';
 import type { PolicyRegistry } from '@moonshot-ai/core/llm/policy/registry';
 import type { LlmErrorMessage } from '@moonshot-ai/core/llm/response';
-import { IAgentMediaResolverService } from '#/agent/media/mediaResolver';
+import type { IAgentMediaResolverService } from '#/agent/media/mediaResolver';
 import { buildMediaPathTag, matchMediaPathTags, type MediaPathTag } from '#/agent/media/mediaRef';
 import { READ_TOOL_NAME } from '#/agent/tools/os/read/read';
 import { READ_MEDIA_FILE_TOOL_NAME } from '#/agent/tools/read-media-file/read-media-file';
@@ -24,7 +24,12 @@ function omittedReadMediaResult(toolName: string, tag: MediaPathTag): UserMessag
   };
 }
 
-function hideReadMediaResults(messages: readonly Message[]): readonly Message[] {
+function hideReadMediaResults(
+  messages: readonly Message[],
+  options: { readonly sticky?: Set<string>; readonly recordNew?: boolean } = {},
+): readonly Message[] {
+  const sticky = options.sticky;
+  const recordNew = options.recordNew !== false;
   const callNames = new Map<string, string>();
   for (const message of messages) {
     if (message.role !== 'assistant') continue;
@@ -37,20 +42,35 @@ function hideReadMediaResults(messages: readonly Message[]): readonly Message[] 
   if (callNames.size === 0) return messages;
   const hiddenCallIds = new Set<string>();
   const mediaTags = new Map<string, MediaPathTag>();
-  for (const [id, name] of callNames) {
-    if (name === READ_MEDIA_FILE_TOOL_NAME) hiddenCallIds.add(id);
+  if (!recordNew && sticky !== undefined) {
+    for (const id of sticky) {
+      if (callNames.has(id)) hiddenCallIds.add(id);
+    }
+  }
+  if (recordNew) {
+    for (const [id, name] of callNames) {
+      if (name === READ_MEDIA_FILE_TOOL_NAME) hiddenCallIds.add(id);
+    }
   }
   for (const message of messages) {
     if (message.role !== 'tool') continue;
     const toolName = callNames.get(message.toolCallId);
     if (toolName === undefined) continue;
     const tag = mediaTagOf(message);
-    if (tag !== undefined && (toolName === READ_MEDIA_FILE_TOOL_NAME || message.content.some(isMediaPart))) {
-      hiddenCallIds.add(message.toolCallId);
+    if (tag === undefined) continue;
+    if (recordNew) {
+      if (toolName === READ_MEDIA_FILE_TOOL_NAME || message.content.some(isMediaPart)) {
+        hiddenCallIds.add(message.toolCallId);
+        mediaTags.set(message.toolCallId, tag);
+      }
+    } else if (hiddenCallIds.has(message.toolCallId)) {
       mediaTags.set(message.toolCallId, tag);
     }
   }
   if (hiddenCallIds.size === 0) return messages;
+  if (recordNew && sticky !== undefined) {
+    for (const id of hiddenCallIds) sticky.add(id);
+  }
   return messages.flatMap((message): Message | Message[] => {
     if (message.role === 'tool') {
       if (!hiddenCallIds.has(message.toolCallId)) return message;
@@ -65,25 +85,37 @@ function hideReadMediaResults(messages: readonly Message[]): readonly Message[] 
   });
 }
 
-export function registerAgentMediaTools(policy: PolicyRegistry): () => void {
+export function registerAgentMediaTools(
+  policy: PolicyRegistry,
+  hiddenCallIds: Set<string> = new Set<string>(),
+): () => void {
   return policy.addResolver({
     id: 'agent-media-tools',
     recoveryRequest: 'resolved',
     resolve: async (current) => {
       const capability = current.model.spec.capability;
-      if (capability?.image_in === true || capability?.video_in === true) {
-        return current;
-      }
+      const vision = capability?.image_in === true || capability?.video_in === true;
+      if (vision && hiddenCallIds.size === 0) return current;
+      const messages = hideReadMediaResults(current.content.messages, {
+        sticky: hiddenCallIds,
+        recordNew: !vision,
+      });
+      const profile = vision
+        ? current.profile
+        : current.profile === undefined
+          ? undefined
+          : {
+              ...current.profile,
+              tools: current.profile.tools?.filter((tool) => tool.name !== READ_MEDIA_FILE_TOOL_NAME),
+            };
+      if (messages === current.content.messages && profile === current.profile) return current;
       return {
         ...current,
-        profile:
-          current.profile === undefined
-            ? undefined
-            : {
-                ...current.profile,
-                tools: current.profile.tools?.filter((tool) => tool.name !== READ_MEDIA_FILE_TOOL_NAME),
-              },
-        content: { ...current.content, messages: hideReadMediaResults(current.content.messages) },
+        profile,
+        content:
+          messages === current.content.messages
+            ? current.content
+            : { ...current.content, messages },
       };
     },
   });

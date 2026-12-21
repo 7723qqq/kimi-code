@@ -12,8 +12,8 @@ import {
 } from '@moonshot-ai/core/llm/response';
 import { v4 as randomUUID } from 'uuid';
 
-import { headersToRecord, parseRetryAfterMs } from '#/llm/protocol/kit/http';
-import type { DecodeSink, Decoder } from '#/llm/protocol/protocol';
+import { headersToRecord, parseRetryAfterMs } from '@moonshot-ai/core/llm/protocol/kit/http';
+import type { DecodeSink, Decoder } from '@moonshot-ai/core/llm/protocol/protocol';
 import {
   isTransientHttpStatus,
   toLlmStatusErrorMessage,
@@ -21,7 +21,7 @@ import {
   isUnreachableConnection,
   sanitizeTransportErrorMessage,
   toLlmTransportErrorMessage,
-} from '#/llm/protocol/rules/status';
+} from '@moonshot-ai/core/llm/protocol/rules/status';
 
 export type RawUsage = {
   input_tokens?: number | null;

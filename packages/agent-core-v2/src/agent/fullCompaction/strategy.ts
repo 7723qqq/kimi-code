@@ -1,10 +1,10 @@
+import { estimateMessageTokens } from '@moonshot-ai/core/llm/context-usage';
 import {
   defaultCompactionRetention,
   type CompactionRetentionStrategy,
 } from '#/agent/contextMemory/compactionRetention';
 import type { ProfileModelContext } from '#/agent/profile/profile';
-import type { Message } from '#/llm-adapter/contract/message';
-import { estimateTokensForMessage } from '#/llm-adapter/contract/tokens';
+import type { Message } from '@moonshot-ai/core/llm/message';
 
 export interface CompactionConfig {
   triggerRatio: number;
@@ -18,7 +18,7 @@ export const DEFAULT_COMPACTION_CONFIG: CompactionConfig = {
   triggerRatio: 0.85,
   blockRatio: 0.85,
   reservedContextSize: 50_000,
-  maxCompactionPerTurn: Infinity,
+  maxCompactionPerTurn: 20,
   maxOverflowCompactionAttempts: 3,
 };
 
@@ -35,7 +35,7 @@ export interface CompactionStrategy {
 export class RuntimeCompactionStrategy implements CompactionStrategy {
   constructor(
     private readonly context: () => ProfileModelContext,
-    private readonly estimateMessage: (message: Message) => number = estimateTokensForMessage,
+    private readonly estimateMessage: (message: Message) => number = estimateMessageTokens,
     readonly retentionStrategy: CompactionRetentionStrategy = defaultCompactionRetention,
   ) {}
 
@@ -90,7 +90,7 @@ export class DefaultCompactionStrategy implements CompactionStrategy {
   constructor(
     protected readonly maxSizeProvider: () => number,
     protected readonly config: CompactionConfig = DEFAULT_COMPACTION_CONFIG,
-    protected readonly estimateMessage: (message: Message) => number = estimateTokensForMessage,
+    protected readonly estimateMessage: (message: Message) => number = estimateMessageTokens,
     readonly retentionStrategy: CompactionRetentionStrategy = defaultCompactionRetention,
   ) {}
 

@@ -385,7 +385,7 @@ function getPath(doc: unknown, path: string): unknown {
 function getIndexField(doc: unknown, path: string): unknown {
   return path
     .split('.')
-    .reduce<unknown>(
+    .reduce(
       (current, key) =>
         current === null || current === undefined
           ? undefined
@@ -541,7 +541,7 @@ function createIndexSql(collection: string, def: IndexDef): string {
 }
 
 function stableStringify(value: unknown): string {
-  if (value === null || typeof value !== 'object') return JSON.stringify(value) as string;
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
   if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`;
   const keys = Object.keys(value as Record<string, unknown>).toSorted();
   return `{${keys.map((key) => `${JSON.stringify(key)}:${stableStringify((value as Record<string, unknown>)[key])}`).join(',')}}`;
@@ -726,7 +726,7 @@ function compileSessionCond(
       case '$gte':
       case '$lt':
       case '$lte': {
-        const operator = { $gt: '>', $gte: '>=', $lt: '<', $lte: '<=' }[op]!;
+        const operator = { $gt: '>', $gte: '>=', $lt: '<', $lte: '<=' }[op];
         clauses.push(`${columnSql} ${operator} ?`);
         params.push(sqlParam(arg));
         break;
@@ -946,7 +946,7 @@ export class SqliteQueryStore extends Disposable implements IQueryStore {
       this.measureSync('open', () => new DatabaseSync(this.file, { timeout: 0 })),
     );
     try {
-      await this.withBusyRetry('open.pragmas', () =>
+      await this.withBusyRetry('open.pragmas', () =>{ 
         this.measureSync('open.pragmas', () => {
           db.exec('PRAGMA foreign_keys = ON');
           const pageCountRow = db.prepare('PRAGMA page_count').get() as { readonly page_count: number };
@@ -959,15 +959,15 @@ export class SqliteQueryStore extends Disposable implements IQueryStore {
           } else {
             db.exec(mode === 'wal' && walAllowed ? 'PRAGMA synchronous = NORMAL' : 'PRAGMA synchronous = FULL');
           }
-        }),
+        }); },
       );
       const version = await this.withBusyRetry('open.user_version', () =>
         this.measureSync('open.user_version', () => readUserVersion(db)),
       );
       if (version > SUPPORTED_USER_VERSION) throw new QueryStoreVersionMismatchError(version);
       if (version < SUPPORTED_USER_VERSION) {
-        await this.withBusyRetry('open.migrate', () =>
-          this.measureSync('open.migrate', () =>
+        await this.withBusyRetry('open.migrate', () =>{ 
+          this.measureSync('open.migrate', () =>{ 
             inImmediateTransaction(db, () => {
               const current = readUserVersion(db);
               if (current > SUPPORTED_USER_VERSION) throw new QueryStoreVersionMismatchError(current);
@@ -975,8 +975,8 @@ export class SqliteQueryStore extends Disposable implements IQueryStore {
                 db.exec(SCHEMA_V1);
                 db.exec(`PRAGMA user_version = ${SUPPORTED_USER_VERSION}`);
               }
-            }, this.log),
-          ),
+            }, this.log); },
+          ); },
         );
       }
       this.storeEpochCounter = this.measureSync('open.epoch', () => readStoreEpoch(db));
@@ -1087,7 +1087,7 @@ export class SqliteQueryStore extends Disposable implements IQueryStore {
       const startedAt = performance.now();
       const previous = this.dbPromise;
       this.dbPromise = undefined;
-      const db = await previous?.catch(() => undefined);
+      const db = await previous?.catch(() => {});
       if (db?.isOpen) db.close();
       if (this.networkFs) throw cause;
       const confirmed = await confirmCorruption(this.file, this.log);
@@ -1160,7 +1160,7 @@ export class SqliteQueryStore extends Disposable implements IQueryStore {
     if (ops.length === 0) return;
     await this.withDb(
       'write',
-      (db) =>
+      (db) =>{ 
         withWriteTransaction(db, () => {
           this.storeEpochCounter = readStoreEpoch(db);
           if (expectedStoreEpoch !== undefined && this.storeEpochCounter !== expectedStoreEpoch) {
@@ -1171,7 +1171,7 @@ export class SqliteQueryStore extends Disposable implements IQueryStore {
           if (sessionOps.length > 0) writeSessionBatch(db, sessionOps);
           if (documentOps.length > 0) writeDocumentBatch(db, documentOps);
           this.storeEpochCounter = readStoreEpoch(db);
-        }, this.log),
+        }, this.log); },
       expectedStoreEpoch,
     );
   }
@@ -1417,7 +1417,7 @@ export class SqliteQueryStore extends Disposable implements IQueryStore {
   }
 
   async dropCollection(collection: string): Promise<void> {
-    await this.withDb('dropCollection', (db) =>
+    await this.withDb('dropCollection', (db) =>{ 
       withWriteTransaction(db, () => {
         const indexes = db
           .prepare('SELECT kind, name FROM query_indexes WHERE collection = ?')
@@ -1431,7 +1431,7 @@ export class SqliteQueryStore extends Disposable implements IQueryStore {
         if (isSessionCollection(collection)) {
           db.prepare('DELETE FROM session_summary').run();
         }
-      }, this.log),
+      }, this.log); },
     );
   }
 
@@ -1446,7 +1446,7 @@ export class SqliteQueryStore extends Disposable implements IQueryStore {
       );
     }
     if (isSessionCollection(collection)) return;
-    await this.withDb('ensureIndex', (db) =>
+    await this.withDb('ensureIndex', (db) =>{ 
       withWriteTransaction(db, () => {
         const existing = db
           .prepare('SELECT definition FROM query_indexes WHERE collection = ? AND kind = ? AND name = ?')
@@ -1457,7 +1457,7 @@ export class SqliteQueryStore extends Disposable implements IQueryStore {
           'INSERT INTO query_indexes (collection, kind, name, definition) VALUES (?, ?, ?, ?)',
         ).run(collection, def.kind, def.name, encode({ ...def, collection }));
         if (def.kind === 'value') validateUniqueIndex(db, collection, def);
-      }, this.log),
+      }, this.log); },
     );
   }
 
@@ -1487,7 +1487,7 @@ export class SqliteQueryStore extends Disposable implements IQueryStore {
     });
     const pending = this.dbPromise;
     this.dbPromise = undefined;
-    const db = await pending?.catch(() => undefined);
+    const db = await pending?.catch(() => {});
     if (db?.isOpen) db.close();
   }
 }

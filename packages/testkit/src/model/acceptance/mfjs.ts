@@ -22,7 +22,7 @@ export function mfjsProblems(where: string, schema: unknown): string[] {
     for (const key of SCHEMA_MAPS) {
       for (const [name, child] of Object.entries(asRecord(record[key]))) visit(child, `${path}.${key}.${name}`);
     }
-    for (const key of SCHEMA_LISTS) asArray(record[key]).forEach((child, index) => visit(child, `${path}.${key}[${index}]`));
+    for (const key of SCHEMA_LISTS) asArray(record[key]).forEach((child, index) =>{  visit(child, `${path}.${key}[${index}]`); });
     for (const key of SCHEMA_SLOTS) {
       if (!Array.isArray(record[key])) visit(record[key], `${path}.${key}`);
     }

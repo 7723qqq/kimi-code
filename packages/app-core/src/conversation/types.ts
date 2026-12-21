@@ -30,6 +30,7 @@ export interface ConversationStep {
   readonly ended_at?: string;
   readonly finish_reason?: string;
   readonly usage?: ConversationUsage;
+  readonly timing?: ConversationRequestTiming;
 }
 
 export interface ConversationRetry {
@@ -52,6 +53,8 @@ export interface ConversationRequestTiming {
   readonly server_decode_ms?: number;
   readonly client_consume_ms?: number;
   readonly client_blocked_ms?: number;
+  readonly first_token_offset_ms?: number;
+  readonly last_token_offset_ms?: number;
 }
 
 export interface ConversationRequestDebug {

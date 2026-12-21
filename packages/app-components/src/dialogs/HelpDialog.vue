@@ -59,7 +59,7 @@ const entries = computed(() => {
         >
           <span class="help-dialog__cmd">
             <code>{{ item.name }}</code>
-            <Badge v-if="item.plugin">plugin</Badge>
+            <Badge v-if="item.plugin">{{ t('settings.plugins.pluginBadge') }}</Badge>
           </span>
           <span class="help-dialog__desc">{{ item.desc }}</span>
         </button>

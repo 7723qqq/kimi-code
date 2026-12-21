@@ -10,7 +10,7 @@ const GOAL_STATUS_KEYS: Record<string, string> = {
   complete: 'status.goalStatusComplete',
 };
 
-const GOAL_BUDGET_UNITS = ['turns', 'tokens', 'milliseconds', 'seconds', 'minutes', 'hours'];
+const GOAL_BUDGET_UNITS = new Set(['turns', 'tokens', 'milliseconds', 'seconds', 'minutes', 'hours']);
 
 type Translate = (key: string, params?: Record<string, unknown>) => string;
 
@@ -33,7 +33,7 @@ export function goalHeadline(kind: string, args: Record<string, unknown> | null,
       const value = num(args?.value);
       const unit = str(args?.unit);
       if (value === undefined || !unit) return '';
-      return GOAL_BUDGET_UNITS.includes(unit)
+      return GOAL_BUDGET_UNITS.has(unit)
         ? t(`tools.goal.${unit}`, { value })
         : t('tools.goal.budget', { value, unit });
     }

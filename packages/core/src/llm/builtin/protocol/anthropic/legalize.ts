@@ -1,7 +1,7 @@
 import type { ContentPart, Message } from '@moonshot-ai/core/llm/message';
 import { SyntaxRequestFormatError } from '@moonshot-ai/core/llm/protocol/errors';
-import type { ModelLegality } from '#/llm/protocol/rules/model';
-import type { Pattern } from '#/llm/protocol/pattern';
+import type { ModelLegality } from '@moonshot-ai/core/llm/protocol/rules/model';
+import type { Pattern } from '@moonshot-ai/core/llm/protocol/pattern';
 import type { LlmModelSpec } from '@moonshot-ai/core/llm/request';
 
 const OMITTED_AUDIO_PLACEHOLDER = '(audio omitted: not supported by this provider)';

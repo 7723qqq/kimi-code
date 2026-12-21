@@ -245,7 +245,7 @@ const committedPastEnd: Array<{ fileItems: number; selectedIndex: number }> = []
 
     key(result, 'Enter');
     act(() => {
-      result.current.handleSelectItem(result.current.fileItems[0]!);
+      result.current.handleSelectItem(result.current.fileItems[0]);
     });
     expect(onInsertFile).not.toHaveBeenCalled();
 

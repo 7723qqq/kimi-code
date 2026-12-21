@@ -319,5 +319,12 @@ describe('ExitSpecModeTool telemetry and read cost', () => {
     expect(result.isError).toBe(true);
     expect(result.output).toContain('reviewer down');
     expect(exit).not.toHaveBeenCalled();
+
+    const second = await runTool(tool);
+
+    expect(second.isError).toBe(true);
+    expect(second.output).toContain('persistently unavailable');
+    expect(second.output).toContain('Stop calling ExitSpecMode');
+    expect(exit).not.toHaveBeenCalled();
   });
 });

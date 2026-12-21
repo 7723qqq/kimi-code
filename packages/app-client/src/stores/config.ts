@@ -8,6 +8,7 @@ import {
 } from '@moonshot-ai/app-core';
 import type {
   AppConfig,
+  AppConfigPatch,
   ExperimentalProfile,
   ServerExperimentalBeta,
   ServerExperimentalFeature,
@@ -199,16 +200,16 @@ export const useConfigStore = defineStore('kimi.config', () => {
     }
   }
 
-  async function updateConfig(patch: Partial<AppConfig>): Promise<boolean> {
+  async function updateConfig(patch: AppConfigPatch): Promise<boolean> {
     const run = configWriteQueue.then(() => updateConfigNow(patch));
     configWriteQueue = run.then(
-      () => undefined,
-      () => undefined,
+      () => {},
+      () => {},
     );
     return run;
   }
 
-  async function updateConfigNow(patch: Partial<AppConfig>): Promise<boolean> {
+  async function updateConfigNow(patch: AppConfigPatch): Promise<boolean> {
     const generation = ++configWriteGeneration;
     try {
       const api = getKimiWebApi();
@@ -222,8 +223,8 @@ export const useConfigStore = defineStore('kimi.config', () => {
       }
       await nextTick();
       return true;
-    } catch (err) {
-      configHooks?.pushOperationFailure('setConfig', err);
+    } catch (error) {
+      configHooks?.pushOperationFailure('setConfig', error);
       return false;
     }
   }

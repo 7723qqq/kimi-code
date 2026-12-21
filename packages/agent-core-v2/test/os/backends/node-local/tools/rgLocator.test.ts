@@ -975,12 +975,19 @@ describe('ensureRgPath download share lock isolation', () => {
       });
       const secondReq = ensureRgPath(noRgProbe(), { shareDir: shareB, allowCachedFallback: true });
       second = secondReq.catch(() => {});
-      const secondAssert = expect(secondReq).rejects.toThrow(/HTTP 503 Unavailable B/);
+      const secondResult = secondReq.then(
+        () => {
+          throw new Error('expected second ensureRgPath to reject');
+        },
+        (error: unknown) => error,
+      );
 
       await waitForAssertion(() => {
         expect(fetchMock).toHaveBeenCalledTimes(2);
       });
-      await secondAssert;
+      const secondError = await secondResult;
+      expect(secondError).toBeInstanceOf(Error);
+      expect((secondError as Error).message).toMatch(/HTTP 503 Unavailable B/);
     } finally {
       releaseA.resolve({ ok: false, status: 502, statusText: 'Unavailable A', body: null });
       await Promise.all([first.catch(() => {}), second?.catch(() => {})]);

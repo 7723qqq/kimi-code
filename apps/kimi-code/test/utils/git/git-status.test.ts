@@ -1,8 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
-/* eslint-disable import/first -- jest.mock setup must run before the imports it stubs out. */
+import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 import { join } from 'node:path';
 
-const mocks = (() => ({
+const mocks = {
   exec: jest.fn(),
   resolveCommandPath: jest.fn(),
   watchers: [] as Array<{
@@ -11,13 +10,15 @@ const mocks = (() => ({
     close: ReturnType<typeof jest.fn>;
     emit: (event: string) => void;
   }>,
-}))();
+};
 
-jest.mock('#/utils/process/resolve-command', () => ({
+const actualResolveCommand = { ...(await import('#/utils/process/resolve-command')) };
+void mock.module('#/utils/process/resolve-command', () => ({
+  ...actualResolveCommand,
   resolveCommandPath: mocks.resolveCommandPath,
 }));
 
-jest.mock('chokidar', () => {
+void mock.module('chokidar', () => {
   class FSWatcher {
     options: unknown;
     add = jest.fn();
@@ -44,7 +45,9 @@ jest.mock('chokidar', () => {
   return { FSWatcher };
 });
 
-import { createGitStatusCache, formatGitBadgeBase, formatPullRequestBadge } from '#/utils/git/git-status';
+const { createGitStatusCache, formatGitBadgeBase, formatPullRequestBadge } = await import(
+  '#/utils/git/git-status'
+);
 
 beforeEach(() => {
   mocks.resolveCommandPath.mockImplementation((command: string) => `/usr/bin/${command}`);

@@ -77,6 +77,8 @@ const REQUEST_TIMING_NAMES = {
   llmServerDecodeMs: 'server_decode_ms',
   llmClientConsumeMs: 'client_consume_ms',
   llmClientBlockedMs: 'client_blocked_ms',
+  llmFirstTokenOffsetMs: 'first_token_offset_ms',
+  llmLastTokenOffsetMs: 'last_token_offset_ms',
 } as const satisfies Record<string, keyof RequestTiming>;
 
 export function isoTime(ms: number): string {
@@ -305,6 +307,7 @@ export function stepSummary(
   interruptReason: string | undefined,
   end: StepEndEvent,
 ): StepSummary {
+  const timing = requestTimingOf(end);
   return {
     index,
     outcome: stepOutcome(interruptReason, end.finishReason),
@@ -312,10 +315,11 @@ export function stepSummary(
     ended_at: isoTime(endedAt),
     finish_reason: end.finishReason,
     usage: usageOf(end),
+    ...(timing === undefined ? {} : { timing }),
   };
 }
 
-export function requestDebug(end: StepEndEvent): RequestDebug {
+function requestTimingOf(end: StepEndEvent): RequestTiming | undefined {
   const timing: RequestTiming = {};
   for (const [field, name] of Object.entries(REQUEST_TIMING_NAMES) as [
     keyof typeof REQUEST_TIMING_NAMES,
@@ -324,10 +328,15 @@ export function requestDebug(end: StepEndEvent): RequestDebug {
     const value = end[field];
     if (typeof value === 'number') timing[name] = value;
   }
+  return Object.keys(timing).length === 0 ? undefined : timing;
+}
+
+export function requestDebug(end: StepEndEvent): RequestDebug {
+  const timing = requestTimingOf(end);
   return {
     finish_reason: end.finishReason,
     usage: usageOf(end),
-    timing: Object.keys(timing).length === 0 ? undefined : timing,
+    ...(timing === undefined ? {} : { timing }),
   };
 }
 

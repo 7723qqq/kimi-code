@@ -44,7 +44,7 @@ function makeHost(
           message: 'not logged in',
         })),
         switchWorkspace: jest.fn(async () => ({ providerName: 'managed:kimi-code', ok: true as const })),
-        getCachedAccessToken: jest.fn(async () => undefined),
+        getCachedAccessToken: jest.fn(async () => {}),
       },
       getConfig: jest.fn(async () => ({
         defaultModel: options.defaultModel,
@@ -224,7 +224,7 @@ describe('refreshConfigAfterLogin with a matching cloud rule', () => {
       opts: { onSelect: (action: string) => void };
     };
     dialog.opts.onSelect('continue');
-    await waitForAssertion(() => expect(session!.setThinking).toHaveBeenCalledWith('max'));
+    await waitForAssertion(() =>{  expect(session!.setThinking).toHaveBeenCalledWith('max'); });
   });
 
   describe('refreshProviderModels', () => {

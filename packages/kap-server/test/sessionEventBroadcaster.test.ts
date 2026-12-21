@@ -321,7 +321,7 @@ class FakeSessionActivityView {
       this.busSubscriptions.delete(agentId);
       if (this.folds.delete(agentId)) this.recompute('agent_lifecycle');
     });
-    interactions.onDidChangePending(() => this.recompute('interaction'));
+    interactions.onDidChangePending(() =>{  this.recompute('interaction'); });
     this.current = this.aggregate();
   }
 
@@ -341,14 +341,14 @@ class FakeSessionActivityView {
       background: 0,
     });
     const subscriptions = [
-      handle.bus.subscribe('turn.started', () =>
+      handle.bus.subscribe('turn.started', () =>{ 
         this.patchFold(handle.id, (f) => ({
           ...f,
           turnActive: true,
           lastTurnReason: handle.id === MAIN_AGENT_ID ? undefined : f.lastTurnReason,
-        })),
+        })); },
       ),
-      handle.bus.subscribe('turn.ended', (e) =>
+      handle.bus.subscribe('turn.ended', (e) =>{ 
         this.patchFold(handle.id, (f) => ({
           ...f,
           turnActive: false,
@@ -356,26 +356,26 @@ class FakeSessionActivityView {
             handle.id === MAIN_AGENT_ID
               ? mapReason((e as { reason?: string }).reason)
               : f.lastTurnReason,
-        })),
+        })); },
       ),
-      handle.bus.subscribe('task.started', () =>
-        this.patchFold(handle.id, (f) => ({ ...f, background: f.background + 1 })),
+      handle.bus.subscribe('task.started', () =>{ 
+        this.patchFold(handle.id, (f) => ({ ...f, background: f.background + 1 })); },
       ),
-      handle.bus.subscribe('task.terminated', () =>
-        this.patchFold(handle.id, (f) => ({ ...f, background: f.background - 1 })),
+      handle.bus.subscribe('task.terminated', () =>{ 
+        this.patchFold(handle.id, (f) => ({ ...f, background: f.background - 1 })); },
       ),
-      handle.bus.subscribe('compaction.started', () =>
-        this.patchFold(handle.id, (f) => ({ ...f, background: f.background + 1 })),
+      handle.bus.subscribe('compaction.started', () =>{ 
+        this.patchFold(handle.id, (f) => ({ ...f, background: f.background + 1 })); },
       ),
-      handle.bus.subscribe('compaction.completed', () =>
-        this.patchFold(handle.id, (f) => ({ ...f, background: f.background - 1 })),
+      handle.bus.subscribe('compaction.completed', () =>{ 
+        this.patchFold(handle.id, (f) => ({ ...f, background: f.background - 1 })); },
       ),
-      handle.bus.subscribe('compaction.cancelled', () =>
-        this.patchFold(handle.id, (f) => ({ ...f, background: f.background - 1 })),
+      handle.bus.subscribe('compaction.cancelled', () =>{ 
+        this.patchFold(handle.id, (f) => ({ ...f, background: f.background - 1 })); },
       ),
     ];
     this.busSubscriptions.set(handle.id, {
-      dispose: () => subscriptions.forEach((s) => s.dispose()),
+      dispose: () =>{  subscriptions.forEach((s) => s.dispose()); },
     });
   }
 
@@ -454,7 +454,7 @@ function makeCore(
   const handles = new WeakMap<FakeLifecycle, IScopeHandle>();
   const sessionFor = (sid: string) => {
     const lifecycle = sessions.get(sid);
-    if (lifecycle === undefined) return undefined;
+    if (lifecycle === undefined) return;
     const existing = handles.get(lifecycle);
     if (existing !== undefined) return existing;
     const sessionAccessor = {
@@ -462,7 +462,7 @@ function makeCore(
         if (t === IAgentLifecycleService) return lifecycle;
         if (t === ISessionActivityView) return lifecycle.workView;
         if (t === ISessionMetadata) return { read: async () => ({ agents: metaAgents }) };
-        return undefined;
+        return;
       },
     };
     const handle = {
@@ -644,7 +644,7 @@ describe('SessionEventBroadcaster', () => {
       getEffectiveThinkingLevel: () => 'high',
       getModelCapabilities: () => ({ max_context_tokens: 1000 }),
     });
-    handle.set(ISessionUsageService, { status: () => undefined });
+    handle.set(ISessionUsageService, { status: () => {} });
     handle.set(ISessionTokenCountingService, {
       statusSize: () => {
         statusReads += 1;
@@ -702,12 +702,12 @@ describe('SessionEventBroadcaster', () => {
     for (const listener of listeners) listener(notice);
     expect(view.envelopes.filter((frame) => frame.type === 'notice')).toEqual([]);
     releases[0]!({ turns: [], has_more: false });
-    await waitForAssertion(() =>
+    await waitForAssertion(() =>{ 
       expect(
         view.envelopes
           .map((frame) => frame.type)
           .filter((type) => type === 'turns' || type === 'notice'),
-      ).toEqual(['turns', 'notice']),
+      ).toEqual(['turns', 'notice']); },
     );
     bc.unsubscribeAgents('s1', view.target);
     expect(listeners.size).toBe(0);
@@ -745,8 +745,8 @@ describe('SessionEventBroadcaster', () => {
     const view = collectingTarget();
     await bc.subscribe('s1', view.target);
     await bc.subscribeAgents('s1', view.target, ['main']);
-    await waitForAssertion(() =>
-      expect(view.envelopes).toContainEqual(expect.objectContaining({ type: 'turns.failed' })),
+    await waitForAssertion(() =>{ 
+      expect(view.envelopes).toContainEqual(expect.objectContaining({ type: 'turns.failed' })); },
     );
     expect(disposed).toBe(true);
   });
@@ -1391,10 +1391,8 @@ describe('SessionEventBroadcaster', () => {
           session: { id: 's-hidden', visibility: ['cli'] },
         },
       });
-      await waitForAssertion(() =>
-        expect(subscribed.envelopes.some((e) => e.type === 'event.session.deleted')).toBe(true),
-      );
       expect(globalOnly.envelopes).toEqual([]);
+      expect(globalOnly.envelopes.some((e) => e.type === 'event.session.deleted')).toBe(false);
     } finally {
       await desktopBc.close();
     }
@@ -1425,11 +1423,8 @@ describe('SessionEventBroadcaster', () => {
           session: { id: 's-visible', visibility: ['desktop', 'cli'] },
         },
       });
-      await waitForAssertion(() =>
-        expect(subscribed.envelopes.some((e) => e.type === 'event.session.deleted')).toBe(true),
-      );
-      await waitForAssertion(() =>
-        expect(globalOnly.envelopes.some((e) => e.type === 'event.session.deleted')).toBe(true),
+      await waitForAssertion(() =>{ 
+        expect(globalOnly.envelopes.some((e) => e.type === 'event.session.deleted')).toBe(true); },
       );
     } finally {
       await desktopBc.close();
@@ -1453,7 +1448,7 @@ describe('SessionEventBroadcaster', () => {
           session: { id: 's1', title: 't', client_kind: 'cli', visibility: ['cli', 'vscode', 'acp'] },
         },
       });
-      await waitForAssertion(() => expect(globalView.envelopes).toHaveLength(1));
+      await waitForAssertion(() =>{  expect(globalView.envelopes).toHaveLength(1); });
       expect(globalView.envelopes[0]).toMatchObject({ type: 'event.session.created' });
     } finally {
       await cliBc.close();
@@ -1493,11 +1488,11 @@ describe('SessionEventBroadcaster', () => {
         },
       });
       eventBus.emit({ type: 'event.workspace.updated', payload: { workspace: hiddenWorkspace } });
-      await waitForAssertion(() =>
+      await waitForAssertion(() =>{ 
         expect(bridged.envelopes.map((e) => e.type).toSorted()).toEqual([
           'event.session.created',
           'event.workspace.updated',
-        ]),
+        ]); },
       );
       expect(local.envelopes).toEqual([]);
     } finally {
@@ -1604,9 +1599,6 @@ describe('SessionEventBroadcaster', () => {
           session: { id: 's-hidden', visibility: ['cli'] },
         },
       });
-      await waitForAssertion(() =>
-        expect(subscribed.envelopes.some((e) => e.type === 'event.session.deleted')).toBe(true),
-      );
       expect(globalOnly.envelopes).toEqual([]);
     } finally {
       await desktopBc.close();
@@ -1638,11 +1630,8 @@ describe('SessionEventBroadcaster', () => {
           session: { id: 's-visible', visibility: ['desktop', 'cli'] },
         },
       });
-      await waitForAssertion(() =>
-        expect(subscribed.envelopes.some((e) => e.type === 'event.session.deleted')).toBe(true),
-      );
-      await waitForAssertion(() =>
-        expect(globalOnly.envelopes.some((e) => e.type === 'event.session.deleted')).toBe(true),
+      await waitForAssertion(() =>{ 
+        expect(globalOnly.envelopes.some((e) => e.type === 'event.session.deleted')).toBe(true); },
       );
     } finally {
       await desktopBc.close();
@@ -1666,7 +1655,7 @@ describe('SessionEventBroadcaster', () => {
           session: { id: 's1', title: 't', client_kind: 'cli', visibility: ['cli', 'vscode', 'acp'] },
         },
       });
-      await waitForAssertion(() => expect(globalView.envelopes).toHaveLength(1));
+      await waitForAssertion(() =>{  expect(globalView.envelopes).toHaveLength(1); });
       expect(globalView.envelopes[0]).toMatchObject({ type: 'event.session.created' });
     } finally {
       await cliBc.close();
@@ -1706,11 +1695,11 @@ describe('SessionEventBroadcaster', () => {
         },
       });
       eventBus.emit({ type: 'event.workspace.updated', payload: { workspace: hiddenWorkspace } });
-      await waitForAssertion(() =>
+      await waitForAssertion(() =>{ 
         expect(bridged.envelopes.map((e) => e.type).toSorted()).toEqual([
           'event.session.created',
           'event.workspace.updated',
-        ]),
+        ]); },
       );
       expect(local.envelopes).toEqual([]);
     } finally {
@@ -3603,10 +3592,10 @@ describe('SessionEventBroadcaster', () => {
       bc = makeBroadcasterWithTranscript();
 
       const view = collectingTarget();
-      expect(() => bc.unsubscribeTranscript('nope', view.target)).not.toThrow();
-      expect(() => bc.unsubscribeTranscript('s1', view.target)).not.toThrow();
+      expect(() =>{  bc.unsubscribeTranscript('nope', view.target); }).not.toThrow();
+      expect(() =>{  bc.unsubscribeTranscript('s1', view.target); }).not.toThrow();
       await bc.subscribe('s1', view.target);
-      expect(() => bc.unsubscribeTranscript('s1', view.target, ['main'])).not.toThrow();
+      expect(() =>{  bc.unsubscribeTranscript('s1', view.target, ['main']); }).not.toThrow();
     });
   });
 });

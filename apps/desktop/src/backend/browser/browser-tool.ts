@@ -193,6 +193,8 @@ export async function runDesktopBrowserTool(
         caller,
         session_id: sessionId,
       });
-    } catch {}
+    } catch (error) {
+      console.warn('[browser-tool] failed to track browser_operation_result', error);
+    }
   }
 }

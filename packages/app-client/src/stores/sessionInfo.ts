@@ -206,7 +206,7 @@ export const useSessionInfoStore = defineStore('kimi.sessionInfo', () => {
         const request = beginStatusRequest(sessionId);
         const batch = await api
           .getGitStatusBatch(sessionId, { roots, includePullRequest: false }, options)
-          .finally(() => endStatusRequest(sessionId, request));
+          .finally(() =>{  endStatusRequest(sessionId, request); });
         let staleOutput: string | null = null;
         for (const folder of folders) {
           if (!isFolderLoadCurrent(sessionId, generation, folder.path, options)) return;

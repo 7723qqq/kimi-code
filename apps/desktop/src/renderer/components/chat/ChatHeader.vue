@@ -11,7 +11,7 @@ import { OpenInMenu } from '@moonshot-ai/app-components';
 import { track } from '@moonshot-ai/app-client/contracts';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { sessionViewsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
-import { Icon, IconButton, Menu, MenuItem, Tooltip, useImeComposition } from '@moonshot-ai/app-ui';
+import { Icon, IconButton, isImeKeyEvent, Menu, MenuItem, Tooltip } from '@moonshot-ai/app-ui';
 import ViewToggles from './ViewToggles.vue';
 
 const { t } = useI18n();
@@ -228,7 +228,6 @@ function copySessionLink(): void {
 const renaming = ref(false);
 const renameValue = ref('');
 const renameInputRef = ref<HTMLInputElement | null>(null);
-const { handleCompositionStart, handleCompositionEnd, isComposingKeyEvent } = useImeComposition();
 
 async function startRename(): Promise<void> {
   closeMenu();
@@ -253,7 +252,7 @@ function commitRename(): void {
   renaming.value = false;
 }
 function onRenameEnter(e: KeyboardEvent): void {
-  if (isComposingKeyEvent(e)) return;
+  if (isImeKeyEvent(e)) return;
   commitRename();
 }
 
@@ -320,8 +319,6 @@ const isDev = import.meta.env.DEV;
         type="text"
         @keydown.enter.stop="onRenameEnter"
         @keydown.esc.stop="cancelRename"
-        @compositionstart="handleCompositionStart"
-        @compositionend="handleCompositionEnd"
         @blur="commitRename"
         @click.stop
       />

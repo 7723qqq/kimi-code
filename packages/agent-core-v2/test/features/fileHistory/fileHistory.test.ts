@@ -35,7 +35,7 @@ import { JsonAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDo
 import { BlobStoreService } from '#/persistence/backends/node-fs/blobStoreService';
 import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
-import { IBlobStore } from '#/persistence/interface/blobStore';
+import type { IBlobStore } from '#/persistence/interface/blobStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import type { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import type { ISessionContext } from '#/session/sessionContext/sessionContext';
@@ -173,7 +173,7 @@ describe('AgentFileHistoryService', () => {
             readdir: async () => [],
             remove: async () => {},
           } as unknown as IHostFileSystem,
-          { handleOf: () => undefined } as unknown as IAgentLifecycleService,
+          { handleOf: () => {} } as unknown as IAgentLifecycleService,
         ),
       );
     } finally {
@@ -1047,7 +1047,7 @@ describe('fileHistoryKey folds at scale', () => {
       fold(draft, event, foldCtx);
       referenceFold(reference, event);
     }
-    const state = replayImmer.finishDraft(draft) as FileHistoryState;
+    const state = replayImmer.finishDraft(draft);
     expect(state.tracked).toEqual(reference.tracked);
     expect(state.checkpoints).toEqual(reference.checkpoints);
     expect(state).toEqual(foldEvents(events, freshState(), { checkpoints: [], tracked: [] }));

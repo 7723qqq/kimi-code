@@ -547,6 +547,19 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
       this.telemetry.track2('model_switch', { model: alias });
     } else if (this.modelAlias !== alias) {
       this.update({ modelAlias: alias });
+      const activeProfile = this.activeProfile;
+      if (activeProfile !== undefined) {
+        const context = await this.buildSystemPromptContext(activeProfile, {
+          pendingModelAlias: alias,
+        });
+        if (this.modelAlias === alias && this.activeProfile === activeProfile) {
+          const rendered = renderAgentProfilePrompt(activeProfile, context);
+          this.update({
+            systemPrompt: rendered.text,
+            environmentDisclosure: rendered.environment,
+          });
+        }
+      }
       this.telemetry.track2('model_switch', { model: alias });
     }
     return {
@@ -590,8 +603,8 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     );
   }
 
-  getModel(): string {
-    return this.modelAlias ?? '';
+  getModel(snapshot: ProfileBindingSnapshot = this.profileState): string {
+    return snapshot.modelAlias ?? '';
   }
 
   useProfile(
@@ -715,9 +728,9 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     return {
       model: {
         cacheKey: promptCacheKeyFor(
-          this.systemPrompt,
-          this.profileState.modelAlias ?? '',
-          this.profileName ?? '',
+          snapshot.systemPrompt,
+          snapshot.modelAlias ?? '',
+          snapshot.profileName ?? '',
         ),
         sampling:
           sampling.temperature === undefined && sampling.topP === undefined ? undefined : sampling,
@@ -1137,6 +1150,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
       osKind: env.osKind,
       shellName: env.shellName,
       shellPath: env.shellPath,
+      jsRuntimes: env.jsRuntimes,
       skills,
       pluginSections,
       organizationInstructions,

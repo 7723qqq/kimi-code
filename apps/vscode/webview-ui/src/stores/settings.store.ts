@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { bridge } from "@/services";
 import { toast } from "@/components/ui/sonner";
+import { t } from "@/i18n";
 import {
   BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
   formatBusinessMembershipRevokedMessage,
@@ -30,7 +31,7 @@ function saveConfigWithRollback(
     // would overwrite the user's latest choice.
     if (revision !== settingsSaveRevision) return;
     set(rollback);
-    toast.error(`Failed to save model settings: ${error instanceof Error ? error.message : String(error)}`);
+    toast.error(t('errors.saveModelSettingsFailed', { detail: error instanceof Error ? error.message : String(error) }));
   });
 }
 

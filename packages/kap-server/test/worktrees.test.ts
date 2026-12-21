@@ -421,7 +421,7 @@ describe('server-v2 session worktrees', () => {
       async (id) => {
         const signal = run.mock.calls[0]![1];
         const aborted = new Promise<void>((resolve) => {
-          signal.addEventListener('abort', () => resolve(), { once: true });
+          signal.addEventListener('abort', () =>{  resolve(); }, { once: true });
         });
         post(`/sessions/${id}:delete`, { remove_worktree: true }).then(deletion.resolve, deletion.reject);
         await aborted;
@@ -447,7 +447,7 @@ describe('server-v2 session worktrees', () => {
       async (id) => {
         const signal = run.mock.calls[0]![1];
         const aborted = new Promise<void>((resolve) => {
-          signal.addEventListener('abort', () => resolve(), { once: true });
+          signal.addEventListener('abort', () =>{  resolve(); }, { once: true });
         });
         void post(`/sessions/${id}/worktree:cancel`);
         await aborted;

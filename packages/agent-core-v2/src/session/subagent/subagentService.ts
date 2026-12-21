@@ -18,9 +18,10 @@ import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/envi
 import type { Environment } from '#/environment/environment';
 import { IConfigService } from '#/app/config/config';
 import { LifecycleScope } from '#/app/scopes';
-import { Error2, ErrorCodes } from '#/errors';
+import { Error2, ErrorCodes, isError2 } from '#/errors';
 import { createHooks } from '#/hooks';
-import { IModelCatalog, type Model } from '#/llm-adapter/model/catalog';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
+import { IModelCatalog } from '#/llm-adapter/model/catalog';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { EnvironmentWorkspaceView } from '#/environment/environmentWorkspaceView';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
@@ -33,9 +34,9 @@ import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 
 import {
   resolveSubagentBinding,
-  resolveSubagentThinking,
   wrapSubagentModelError,
 } from './configSection';
+import { trackSubagentSpawnFailed } from './secondaryModelTelemetry';
 import { runAgentTurn } from './runAgentTurn';
 import {
   DEFAULT_PROFILE_NAME,
@@ -70,6 +71,7 @@ export class SessionSubagentService extends Service implements ISessionSubagentS
     @ISessionAgentProfileCatalog private readonly catalog: ISessionAgentProfileCatalog,
     @IConfigService private readonly configService: IConfigService,
     @IModelCatalog private readonly modelCatalog: IModelCatalog,
+    @IProviderCatalogService private readonly providerCatalog: IProviderCatalogService,
     @ISessionContext private readonly sessionContext: ISessionContext,
     @ILogService private readonly log: ILogService,
     @ISessionMetadata private readonly sessionMetadata: ISessionMetadata,
@@ -121,22 +123,51 @@ export class SessionSubagentService extends Service implements ISessionSubagentS
         details: { agentId: input.callerAgentId },
       });
     }
-    const binding = resolveSubagentBinding(
-      this.configService,
-      { modelAlias: own.modelAlias, thinkingLevel: own.thinkingLevel },
-      input.model,
-    );
-    let model: Model;
+    let binding: ReturnType<typeof resolveSubagentBinding>;
     try {
-      model = this.modelCatalog.get(binding.model);
+      binding = resolveSubagentBinding(
+        this.configService,
+        this.providerCatalog,
+        { modelAlias: own.modelAlias, thinkingLevel: own.thinkingLevel },
+        input.model,
+      );
     } catch (error) {
-      throw wrapSubagentModelError(error, binding.model, own.modelAlias);
+      const boundModel =
+        isError2(error) && typeof error.details?.['subagentModel'] === 'string'
+          ? error.details['subagentModel']
+          : undefined;
+      trackSubagentSpawnFailed(
+        caller,
+        this.configService,
+        this.providerCatalog,
+        {
+          profileName: requestedProfileName,
+          callerModel: own.modelAlias,
+          requestedModel: input.model,
+          ...(boundModel !== undefined ? { boundModel } : {}),
+        },
+        error,
+      );
+      throw error;
+    }
+    try {
+      this.modelCatalog.get(binding.model);
+    } catch (error) {
+      const wrapped = wrapSubagentModelError(error, binding.model, own.modelAlias);
+      trackSubagentSpawnFailed(
+        caller,
+        this.configService,
+        this.providerCatalog,
+        { profileName: requestedProfileName, callerModel: own.modelAlias, boundModel: binding.model },
+        error,
+      );
+      throw wrapped;
     }
     return {
       profileName: profile.name,
       model: binding.model,
       modelSource: binding.modelSource,
-      thinking: resolveSubagentThinking(this.configService, model, binding.thinking),
+      thinking: binding.thinking,
     };
   }
 
@@ -163,11 +194,15 @@ export class SessionSubagentService extends Service implements ISessionSubagentS
         });
         created = this.agentLifecycle.handleOf(createdContext.agentId)!;
       } catch (error) {
-        throw wrapSubagentModelError(
+        const callerModel = caller.accessor.get(IAgentProfileService).data().modelAlias;
+        trackSubagentSpawnFailed(
+          caller,
+          this.configService,
+          this.providerCatalog,
+          { profileName: plan.profileName, callerModel, boundModel: plan.model },
           error,
-          plan.model,
-          caller.accessor.get(IAgentProfileService).data().modelAlias,
         );
+        throw wrapSubagentModelError(error, plan.model, callerModel);
       }
       created.accessor
         .get(IAgentPermissionModeService)

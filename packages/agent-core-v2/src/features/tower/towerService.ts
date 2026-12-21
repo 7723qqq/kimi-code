@@ -259,6 +259,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
         this.consecutiveAutoWakes = 0;
         this.autoWakePaused = false;
         this.autoWakePausedAt = undefined;
+        this.autoWakeCooldownRetries = 0;
         if (this.inboxWakeItems.length > 0) this.scheduleInboxWake();
         const turnId = this.wakeTurnId;
         if (turnId === undefined) return;
@@ -280,15 +281,15 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
       this.toolExecutor.registerHook({
         starting: (context) => {
           const replacement = REMOVED_TOWER_TOOL_API[context.call.name];
-          if (replacement === undefined) return undefined;
-          if (context.context.metadata === TOWER_SANDBOX_OP_METADATA) return undefined;
-          return runLegacyStarting(context, (event) =>
+          if (replacement === undefined) return;
+          if (context.context.metadata === TOWER_SANDBOX_OP_METADATA) return;
+          return runLegacyStarting(context, (event) =>{ 
             event.veto({
               output:
                 `${context.call.name} is no longer a tool — tower orchestration now runs through TowerExec ` +
                 `(${replacement} inside a script). Your existing .tower/ workspace is preserved; call TowerExec instead.`,
               isError: true,
-            }),
+            }); },
           );
         },
       }),
@@ -296,7 +297,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     this._register(
       this.toolExecutor.registerMissingToolDescriber((name) => {
         const replacement = REMOVED_TOWER_TOOL_API[name];
-        if (replacement === undefined) return undefined;
+        if (replacement === undefined) return;
         return (
           `${name} is no longer a tool — tower orchestration now runs through TowerExec ` +
           `(${replacement} inside a script). Your existing .tower/ workspace is preserved; call TowerExec instead.`
@@ -386,14 +387,14 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
         const resolved = await store.load().then(
           (state) => {
             const entry = store.resolveAgent(state, resumeId);
-            if (entry === undefined) return undefined;
+            if (entry === undefined) return;
             const branch =
               entry.branch ??
               entry.reviewTarget ??
               state.missions.find((mission) => mission.id === entry.missionId)?.branch;
             return { entry, branch };
           },
-          () => undefined,
+          () => {},
         );
         if (resolved === undefined) return;
         if (resolved.branch !== undefined && this.isBranchLeased(resolved.branch)) {
@@ -430,7 +431,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
         const store = newTowerStore(this.sessionCtx);
         const entry = await store.load().then(
           (state) => store.resolveAgent(state, this.agentCtx.agentId),
-          () => undefined,
+          () => {},
         );
         const slot = entry?.worktree;
         if (slot === undefined) return;
@@ -617,6 +618,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     this.consecutiveAutoWakes = 0;
     this.autoWakePaused = false;
     this.autoWakePausedAt = undefined;
+    this.autoWakeCooldownRetries = 0;
     this.stopReconcileWatch();
   }
 
@@ -634,7 +636,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
   private async releaseTowerOwnership(): Promise<void> {
     const store = newTowerStore(this.sessionCtx);
     await store.release(this.sessionCtx.sessionId).then(
-      () => undefined,
+      () => {},
       (error: unknown) => {
         this.log.warn(
           `failed to release tower workspace ownership: ${error instanceof Error ? error.message : String(error)}`,
@@ -709,7 +711,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     const store = newTowerStore(this.sessionCtx);
     const storeOwner = await store.load().then(
       (state) => state.sessionId,
-      () => undefined,
+      () => {},
     );
     return storeOwner ?? this.agentState.get(towerOwnerKey);
   }
@@ -756,7 +758,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
       .markAgentDied(info.agentId, info.status, info.stopReason, this.sessionCtx.sessionId)
       .then(
         (recorded) => recorded,
-        () => undefined,
+        () => {},
       );
     if (entry === undefined || isTowerAgentStoppedByUser(entry)) return;
     if (this.wakeDisposed || !this.isActive) return;
@@ -796,15 +798,15 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
       pid: process.pid,
     });
     await store.clearAgentDied(agentId, this.sessionCtx.sessionId).then(
-      () => undefined,
-      () => undefined,
+      () => {},
+      () => {},
     );
   }
 
   private async resolveForeignStoreOwner(store: TowerStore): Promise<string | undefined> {
     const owner = await store.load().then(
       (state) => state.sessionId,
-      () => undefined,
+      () => {},
     );
     return owner !== undefined && owner !== this.sessionCtx.sessionId ? owner : undefined;
   }
@@ -826,6 +828,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
   private consecutiveAutoWakes = 0;
   private autoWakePaused = false;
   private autoWakePausedAt: number | undefined;
+  private autoWakeCooldownRetries = 0;
   private reconcileStalledInbox = false;
 
   autoWakeState(): TowerAutoWakeState {
@@ -833,7 +836,9 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
       consecutive: this.consecutiveAutoWakes,
       limit: TOWER_AUTO_WAKE_LIMIT,
       paused: this.autoWakePaused,
-      ...(this.autoWakePaused && this.autoWakePausedAt !== undefined
+      ...(this.autoWakePaused &&
+      this.autoWakePausedAt !== undefined &&
+      this.autoWakeCooldownRetries < 2
         ? { resumeAt: new Date(this.autoWakePausedAt + TOWER_AUTO_WAKE_COOLDOWN_MS).toISOString() }
         : {}),
     };
@@ -842,6 +847,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
   noteProgress(): void {
     if (this.agentCtx.agentId !== 'main') return;
     this.consecutiveAutoWakes = 0;
+    this.autoWakeCooldownRetries = 0;
     if (!this.autoWakePaused) return;
     this.autoWakePaused = false;
     this.autoWakePausedAt = undefined;
@@ -893,7 +899,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     this.reconcileScanning = true;
     try {
       const store = newTowerStore(this.sessionCtx);
-      const state = await store.load().catch(() => undefined);
+      const state = await store.load().catch(() => {});
       if (state === undefined || !this.mainIdle()) {
         this.reconcilePending.clear();
         return;
@@ -906,14 +912,19 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
       if (
         this.autoWakePaused &&
         this.autoWakePausedAt !== undefined &&
+        this.autoWakeCooldownRetries < 2 &&
         Date.now() - this.autoWakePausedAt >= TOWER_AUTO_WAKE_COOLDOWN_MS &&
         (hasIncoming || this.inboxWakeItems.length > 0)
       ) {
+        this.autoWakeCooldownRetries += 1;
         this.autoWakePaused = false;
         this.autoWakePausedAt = undefined;
         this.consecutiveAutoWakes = TOWER_AUTO_WAKE_LIMIT - 1;
         this.log.info('tower: retrying automatic inbox wake after cooldown');
         this.scheduleInboxWake();
+        return;
+      }
+      if (this.autoWakePaused) {
         return;
       }
       if (hasIncoming) {
@@ -1074,7 +1085,9 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     if (this.consecutiveAutoWakes >= TOWER_AUTO_WAKE_LIMIT) {
       if (!this.autoWakePaused) {
         this.log.warn(
-          `tower: pausing automatic inbox wakes after ${String(this.consecutiveAutoWakes)} wake turns without progress; will retry after cooldown`,
+          this.autoWakeCooldownRetries < 2
+            ? `tower: pausing automatic inbox wakes after ${String(this.consecutiveAutoWakes)} wake turns without progress; will retry after cooldown`
+            : `tower: stopping automatic inbox wakes after ${String(this.consecutiveAutoWakes)} wake turns without progress and exhausted cooldown retries`,
         );
       }
       this.autoWakePaused = true;
@@ -1154,7 +1167,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     const store = newTowerStore(this.sessionCtx);
     const state = await store.load().then(
       (loaded) => loaded,
-      () => undefined,
+      () => {},
     );
     const lines: string[] = [];
     if (state?.recoveredAt !== undefined) {

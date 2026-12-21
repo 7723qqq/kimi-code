@@ -265,4 +265,52 @@ describe('AssociativeMemoryStore', () => {
     expect(reopened.listAtoms()[0]?.text).toBe('FIRST fact');
     await reopened.close();
   });
+
+  it('rolls back sqlite and in-memory indexes when runInTransaction throws', async () => {
+    const store = await AssociativeMemoryStore.open('proj-tx', root);
+    await store.putNote(note('n1', 'proj-tx', 'base'));
+    await store.putAtom(atom('a1', 'proj-tx', 'n1', 'base'));
+    await store.putEdge(edge('a1>a2', 'a1', 'a2'));
+
+    expect(() => {
+      store.runInTransaction(() => {
+        void store.putAtom(atom('a2', 'proj-tx', 'n1', 'temp'));
+        void store.putEdge(edge('a2>a3', 'a2', 'a3'));
+        void store.putEdge({ ...edge('a1>a2', 'a3', 'a4') });
+        void store.clearGraph();
+        throw new Error('boom');
+      });
+    }).toThrow('boom');
+
+    expect(store.listAtoms().map((entry) => entry.id)).toEqual(['a1']);
+    expect(store.listEdges().map((entry) => entry.id)).toEqual(['a1>a2']);
+    expect(store.edgesFrom(new Set(['a1'])).map((entry) => entry.id)).toEqual(['a1>a2']);
+    expect(store.edgesFrom(new Set(['a2']))).toEqual([]);
+    expect(store.edgesFrom(new Set(['a3']))).toEqual([]);
+
+    expect(() => {
+      store.runInTransaction(() => {
+        void store.putAtom(atom('outer', 'proj-tx', 'n1', 'outer'));
+        expect(() => {
+          store.runInTransaction(() => {
+            void store.putAtom(atom('inner', 'proj-tx', 'n1', 'inner'));
+            void store.putEdge(edge('inner>a1', 'inner', 'a1'));
+            throw new Error('inner-boom');
+          });
+        }).toThrow('inner-boom');
+        expect(store.listAtoms().map((entry) => entry.id).sort()).toEqual(['a1', 'outer']);
+        expect(store.edgesFrom(new Set(['inner']))).toEqual([]);
+        throw new Error('outer-boom');
+      });
+    }).toThrow('outer-boom');
+
+    expect(store.listAtoms().map((entry) => entry.id)).toEqual(['a1']);
+    expect(store.edgesFrom(new Set(['a1'])).map((entry) => entry.id)).toEqual(['a1>a2']);
+    await store.close();
+
+    const reopened = await AssociativeMemoryStore.open('proj-tx', root);
+    expect(reopened.listAtoms().map((entry) => entry.id)).toEqual(['a1']);
+    expect(reopened.listEdges().map((entry) => entry.id)).toEqual(['a1>a2']);
+    await reopened.close();
+  });
 });

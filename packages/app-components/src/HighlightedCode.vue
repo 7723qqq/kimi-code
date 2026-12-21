@@ -324,10 +324,10 @@ function onCopy(event: ClipboardEvent): void {
   const fragment = selected.cloneContents();
   for (const el of fragment.querySelectorAll('.hl-gutter, .hl-sign')) el.remove();
   for (const textEl of fragment.querySelectorAll('.hl-text')) {
-    if (textEl.textContent === '') textEl.appendChild(doc.createElement('br'));
+    if (textEl.textContent === '') textEl.append(doc.createElement('br'));
   }
   const htmlHost = doc.createElement('div');
-  htmlHost.appendChild(fragment);
+  htmlHost.append(fragment);
 
   let plain = parts.join('\n');
   if (eols !== null) {

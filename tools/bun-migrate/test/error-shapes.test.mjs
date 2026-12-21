@@ -7,9 +7,11 @@
  * recorded but not compared, because the wording differs without that being a
  * compatibility problem.
  *
- * The four recorded gaps are asserted in both directions: the table must describe
+ * The three recorded gaps are asserted in both directions: the table must describe
  * them, and a live run must still reproduce them. A gap that silently heals is
- * reported as such rather than left to rot in the table.
+ * reported as such rather than left to rot in the table. Bun 1.5 closed the DNS
+ * error-name and EADDRINUSE errno divergences, so those cases are now expected to
+ * agree exactly.
  */
 import { describe, expect, it } from 'bun:test';
 

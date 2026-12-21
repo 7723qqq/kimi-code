@@ -1,6 +1,6 @@
-import { defineProtocol } from '#/llm/protocol/protocol';
-import type { LlmFetch, ResolvedEndpoint } from '#/llm/endpoint';
-import type { ProtocolReply } from '#/llm/protocol/protocol';
+import { defineProtocol } from '@moonshot-ai/core/llm/protocol/protocol';
+import type { LlmFetch, ResolvedEndpoint } from '@moonshot-ai/core/llm/endpoint';
+import type { ProtocolReply } from '@moonshot-ai/core/llm/protocol/protocol';
 
 import { getGoogleAIPlanModelCapability } from './capability';
 import type { GoogleAIPlanOptions, GoogleAIPlanRequest, GoogleAIPlanStreamEvent } from './contract';

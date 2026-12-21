@@ -202,9 +202,9 @@ export function useModelProviderState(
       store.setModels(await api.listModels());
       resolveActiveThinking();
       return true;
-    } catch (err) {
-      onError?.(err);
-      pushOperationFailure('loadModels', err);
+    } catch (error) {
+      onError?.(error);
+      pushOperationFailure('loadModels', error);
       return false;
     }
   }
@@ -212,8 +212,8 @@ export function useModelProviderState(
   async function loadProviders(): Promise<void> {
     try {
       store.setProviders(await api.listProviders());
-    } catch (err) {
-      pushOperationFailure('loadProviders', err);
+    } catch (error) {
+      pushOperationFailure('loadProviders', error);
     }
   }
 
@@ -384,10 +384,10 @@ export function useModelProviderState(
         }
       });
       return true;
-    } catch (err) {
+    } catch (error) {
       if (guarded) promptStore().removeOptimisticMessage(sid, tempId);
-      if (err !== PROFILE_PERSIST_FAILED && !isSessionOccupiedError(err)) {
-        pushSendFailure('activateSkill', err, sid);
+      if (error !== PROFILE_PERSIST_FAILED && !isSessionOccupiedError(error)) {
+        pushSendFailure('activateSkill', error, sid);
       }
       return false;
     } finally {
@@ -406,9 +406,9 @@ export function useModelProviderState(
       await Promise.all([loadProviders(), loadModels(), loadConfig()]);
       await checkAuth();
       return null;
-    } catch (err) {
-      logError('[kimi-code] operation failed: addProvider', err);
-      return err instanceof Error ? err.message : String(err);
+    } catch (error) {
+      logError('[kimi-code] operation failed: addProvider', error);
+      return error instanceof Error ? error.message : String(error);
     }
   }
 
@@ -419,9 +419,9 @@ export function useModelProviderState(
       await Promise.all([loadProviders(), loadModels(), loadConfig()]);
       await checkAuth();
       return null;
-    } catch (err) {
-      logError('[kimi-code] operation failed: updateProvider', err);
-      return err instanceof Error ? err.message : String(err);
+    } catch (error) {
+      logError('[kimi-code] operation failed: updateProvider', error);
+      return error instanceof Error ? error.message : String(error);
     }
   }
 
@@ -432,8 +432,8 @@ export function useModelProviderState(
       await Promise.all([loadProviders(), loadModels(), loadConfig()]);
       await checkAuth();
       return result;
-    } catch (err) {
-      pushOperationFailure('deleteProvider', err);
+    } catch (error) {
+      pushOperationFailure('deleteProvider', error);
       return null;
     }
   }
@@ -471,15 +471,42 @@ export function useModelProviderState(
     }
   }
 
+  function notifyRetiredDefault(
+    operation: 'refreshProvider' | 'refreshAllProviders',
+    result: ProviderRefreshResult,
+  ): void {
+    const retired = result.retiredDefault;
+    if (retired === undefined) return;
+    const toName = modelLabel(retired.to);
+    pushOperationFailure(operation, retired.to, {
+      title: t('warnings.modelMigrationRetiredTitle'),
+      message: t('warnings.modelMigrationRetiredMessage', {
+        from: retired.fromDisplayName,
+        to: toName,
+      }),
+    });
+  }
+
+  function modelLabel(modelId: string): string {
+    const match = store.activeModels.find(
+      (model) =>
+        model.id === modelId ||
+        model.model === modelId ||
+        `${model.provider}/${model.model}` === modelId,
+    );
+    return match?.displayName ?? match?.id ?? modelId;
+  }
+
   async function refreshProvider(id: string): Promise<ProviderRefreshResult | null> {
     try {
       const result = await api.refreshProvider(id);
       notifyProviderRefreshFailures('refreshProvider', result, [id]);
+      notifyRetiredDefault('refreshProvider', result);
       await Promise.all([loadProviders(), loadModels(), loadConfig()]);
       await checkAuth();
       return result;
-    } catch (err) {
-      pushOperationFailure('refreshProvider', err);
+    } catch (error) {
+      pushOperationFailure('refreshProvider', error);
       return null;
     }
   }
@@ -500,10 +527,11 @@ export function useModelProviderState(
           ],
           hostId,
         );
+        notifyRetiredDefault('refreshAllProviders', result);
         await Promise.all([modelsStore().loadHostCatalog(hostId), hostsStore().loadAccount(hostId)]);
         return result;
-      } catch (err) {
-        pushOperationFailure('refreshAllProviders', err);
+      } catch (error) {
+        pushOperationFailure('refreshAllProviders', error);
         return null;
       }
     }
@@ -514,11 +542,12 @@ export function useModelProviderState(
         ...result.unchanged,
         ...result.failed.map((failure) => failure.provider),
       ]);
+      notifyRetiredDefault('refreshAllProviders', result);
       await Promise.all([loadProviders(), loadModels(), loadConfig()]);
       await checkAuth();
       return result;
-    } catch (err) {
-      pushOperationFailure('refreshAllProviders', err);
+    } catch (error) {
+      pushOperationFailure('refreshAllProviders', error);
       return null;
     }
   }
@@ -554,11 +583,11 @@ export function useModelProviderState(
     try {
       const items = await api.listCatalogProviders();
       return { kind: 'ok', items };
-    } catch (err) {
-      if (err instanceof DaemonApiError && err.code === undefined) {
+    } catch (error) {
+      if (error instanceof DaemonApiError && error.code === undefined) {
         return { kind: 'unsupported' };
       }
-      logError('[kimi-code] operation failed: loadCatalogProviders', err);
+      logError('[kimi-code] operation failed: loadCatalogProviders', error);
       return { kind: 'error' };
     }
   }
@@ -572,9 +601,9 @@ export function useModelProviderState(
       await Promise.all([loadProviders(), loadModels(), loadConfig()]);
       await checkAuth();
       return null;
-    } catch (err) {
-      logError('[kimi-code] operation failed: importCatalogProvider', err);
-      return err instanceof Error ? err.message : String(err);
+    } catch (error) {
+      logError('[kimi-code] operation failed: importCatalogProvider', error);
+      return error instanceof Error ? error.message : String(error);
     }
   }
 
@@ -593,17 +622,17 @@ export function useModelProviderState(
       await Promise.all([loadProviders(), loadModels(), loadConfig()]);
       await checkAuth();
       return result;
-    } catch (err) {
-      logError('[kimi-code] operation failed: importCustomRegistry', err);
-      return err instanceof Error ? err.message : String(err);
+    } catch (error) {
+      logError('[kimi-code] operation failed: importCustomRegistry', error);
+      return error instanceof Error ? error.message : String(error);
     }
   }
 
   async function startOAuthLogin(region?: OAuthRegion): Promise<OAuthLoginStartResult | { error: string }> {
     try {
       return await api.startOAuthLogin(region);
-    } catch (err) {
-      return { error: err instanceof Error ? err.message : String(err) };
+    } catch (error) {
+      return { error: error instanceof Error ? error.message : String(error) };
     }
   }
 
@@ -619,8 +648,8 @@ export function useModelProviderState(
   } | null> {
     try {
       return await api.pollOAuthLogin();
-    } catch (err) {
-      logWarn('[kimi-code] pollOAuthLogin failed', err);
+    } catch (error) {
+      logWarn('[kimi-code] pollOAuthLogin failed', error);
       return null;
     }
   }
@@ -634,8 +663,8 @@ export function useModelProviderState(
   async function getUsage(): Promise<ManagedQuotaResult> {
     try {
       return await api.getUsage();
-    } catch (err) {
-      return { kind: 'error', message: err instanceof Error ? err.message : String(err) };
+    } catch (error) {
+      return { kind: 'error', message: error instanceof Error ? error.message : String(error) };
     }
   }
 

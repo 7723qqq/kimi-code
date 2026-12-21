@@ -40,6 +40,7 @@ export type AdvisorConsultOutcome =
   | 'cancelled'
   | 'context_overflow'
   | 'model_unavailable'
+  | 'limit_reached'
   | 'provider_error';
 
 export interface AdvisorConsultResult {
@@ -92,7 +93,7 @@ Also call advisor:
 
 On short reactive tasks where the next action is dictated by tool output you just read, you do not need to call it.
 
-Give the advice serious weight. If a step fails empirically, or you have primary-source evidence that contradicts a specific claim, adapt. If your evidence points one way and the advisor points another, do not silently switch: state the conflict in your reply and call advisor once more.
+Give the advice serious weight. If a step fails empirically, or you have primary-source evidence that contradicts a specific claim, adapt. If your evidence points one way and the advisor points another, do not silently switch: state the conflict in your reply and call advisor once more — if the disagreement persists after that second consultation, trust primary-source evidence and state the unresolved conflict explicitly rather than consulting in a loop.
 </advisor>`;
 
 export const ADVISOR_SYSTEM_PROMPT = `You are an advisor to a coding agent. Below is a transcript of the agent's work so far: its instructions, every tool call and result, and what it has written in the current turn. The transcript is reference material. You are not the agent: do not continue its work, do not call tools, and do not write the final answer for the user.

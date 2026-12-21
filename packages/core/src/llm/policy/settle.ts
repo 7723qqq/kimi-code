@@ -1,17 +1,18 @@
-import { generate, type LlmGenerateEvent, type LlmGenerateFailure } from '#/llm/generate';
+import { generate, type LlmGenerateEvent, type LlmGenerateFailure } from '@moonshot-ai/core/llm/generate';
 import {
   createAssistantMessage,
   createMessageAccumulator,
   isVacuousContentPart,
   type AssistantMessage,
+  type SettledAssistantMessage,
   type ToolCall,
 } from '@moonshot-ai/core/llm/message';
 import { isAbortError, toLlmErrorMessage } from '@moonshot-ai/core/llm/protocol/errors';
-import { parseRetryAfterMs } from '#/llm/protocol/kit/http';
-import { withoutUndefinedStatusCode } from '#/llm/protocol/rules/status';
-import { createToolCallIdNormalizer } from '#/llm/protocol/rules/tool-call-ids';
+import { parseRetryAfterMs } from '@moonshot-ai/core/llm/protocol/kit/http';
+import { withoutUndefinedStatusCode } from '@moonshot-ai/core/llm/protocol/rules/status';
+import { createToolCallIdNormalizer } from '@moonshot-ai/core/llm/protocol/rules/tool-call-ids';
 import type { LlmModelSpec, LlmRequest } from '@moonshot-ai/core/llm/request';
-import { normalizeCompletedToolCall } from '#/llm/tool-arguments';
+import { normalizeCompletedToolCall } from '@moonshot-ai/core/llm/tool-arguments';
 import {
   llmStatusErrorMessage,
   NO_FINISH,
@@ -22,7 +23,8 @@ import {
   type LlmDeltaEvent,
   type LlmTiming,
 } from '@moonshot-ai/core/llm/response';
-import { emptyUsage, mergeUsagePatch, type TokenUsage } from '@moonshot-ai/core/llm/usage';
+import { mergeUsagePatch, type TokenUsage } from '@moonshot-ai/core/llm/usage';
+import { completeTokenUsage } from '@moonshot-ai/core/llm/usage-completion';
 
 export function usableOutputOf(message: AssistantMessage): AssistantMessage | null {
   const drained = message.content.filter((part) => !isVacuousContentPart(part));
@@ -65,7 +67,8 @@ function createEmptyResponseError(
     message: `${detail}${formatFinishReasonHint(finish)} Provider: ${model.provider}, model: ${model.name}`,
     finishReason: finish.finishReason,
     rawFinishReason: finish.rawFinishReason,
-    retryable: finish.finishReason !== 'filtered',
+    retryable:
+      finish.finishReason !== 'filtered' && !(thinkOnly && finish.finishReason === 'truncated'),
   };
 }
 
@@ -218,11 +221,15 @@ export async function settleLlmRequest(
     timing,
   });
 
-  const assistantMessage = (message: AssistantMessage, source: 'llm' | 'salvaged'): AssistantMessage =>
+  const assistantMessage = (
+    message: AssistantMessage,
+    source: 'llm' | 'salvaged',
+    settledUsage?: TokenUsage,
+  ): AssistantMessage =>
     createAssistantMessage(message.content, message.toolCalls, {
       source,
       model: { provider: request.model.spec.provider, model: request.model.spec.name },
-      usage: source === 'llm' ? usage : (usage ?? emptyUsage()),
+      usage: settledUsage ?? completeTokenUsage(request, message, usage),
       headers,
       finish,
       messageId,
@@ -311,5 +318,7 @@ export async function settleLlmRequest(
       },
     }, message);
   }
-  return { type: 'done', message: assistantMessage(message, 'llm'), ...extras() };
+  const completedUsage = completeTokenUsage(request, message, usage);
+  const doneMessage = assistantMessage(message, 'llm', completedUsage) as SettledAssistantMessage;
+  return { type: 'done', message: doneMessage, ...extras(), usage: completedUsage };
 }

@@ -515,4 +515,69 @@ describe('approval adapter — danger hints', () => {
   ])('does not flag %s', (command) => {
     expect(dangerFor(command)).toBeUndefined();
   });
+
+  it('forwards structured command summary and approvalReason from command displays', () => {
+    const adapted = adaptApprovalRequest({
+      toolCallId: 'tc-summary',
+      toolName: 'Bash',
+      action: 'Running: git push --force origin main',
+      display: {
+        kind: 'command',
+        command: 'git push --force origin main',
+        cwd: '/repo',
+        description: 'update branch',
+        language: 'bash',
+        summary: {
+          action: 'git_push_force',
+          risk: 'high',
+          target: 'origin main',
+          commandCount: 1,
+          commandName: 'git',
+        },
+        approvalReason: {
+          kind: 'dangerous_command',
+          detail: 'git push --force',
+        },
+      },
+    });
+    expect(adapted.display[0]).toMatchObject({
+      type: 'shell',
+      language: 'bash',
+      command: 'git push --force origin main',
+      description: 'update branch',
+      danger: 'force push git branch',
+      summary: {
+        action: 'git_push_force',
+        risk: 'high',
+        target: 'origin main',
+        commandCount: 1,
+      },
+      approval_reason: {
+        kind: 'dangerous_command',
+        detail: 'git push --force',
+      },
+    });
+  });
+
+  it('treats PowerShell generic fallback args as a powershell shell block', () => {
+    const adapted = adaptApprovalRequest({
+      toolCallId: 'tc-ps',
+      toolName: 'PowerShell',
+      action: 'run',
+      display: {
+        kind: 'generic',
+        summary: 'run',
+        detail: {
+          command: 'Remove-Item -Recurse dist',
+          cwd: 'C:\\repo',
+        },
+      },
+    });
+    expect(adapted.display[0]).toMatchObject({
+      type: 'shell',
+      language: 'powershell',
+      command: 'Remove-Item -Recurse dist',
+      cwd: 'C:\\repo',
+    });
+  });
 });

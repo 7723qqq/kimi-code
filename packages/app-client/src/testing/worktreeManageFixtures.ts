@@ -22,7 +22,7 @@ export function sessionRef(id: string, title: string, extra: Partial<AppWorktree
 
 export async function whenRemovalsSettled(store: { removals: WorktreeRemovalItem[] }): Promise<void> {
   await vi.waitFor(
-    () => expect(store.removals.some((item) => item.state === 'waiting' || item.state === 'deleting')).toBe(false),
+    () =>{  expect(store.removals.some((item) => item.state === 'waiting' || item.state === 'deleting')).toBe(false); },
     { interval: 1 },
   );
   await Promise.resolve();

@@ -12,7 +12,7 @@ import { applyPatterns, type Pattern } from './pattern';
 import type { LlmModule, Protocol } from './protocol';
 import { legalize, type LegalizeSpec } from './rules';
 import { withProtocolCapabilities } from './rules/model';
-import { log } from '#/utils/log';
+import { log } from '@moonshot-ai/core/utils/log';
 
 export type PassTrace = (pass: string, output: unknown) => void;
 

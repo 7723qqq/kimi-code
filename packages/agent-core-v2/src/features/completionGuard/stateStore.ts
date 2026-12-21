@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'pathe';
 
+import type { AdaptiveModelStats, VerifiedRecipe } from '#/features/returnShaping/types';
 import type { ExecutionLedgerSnapshot } from './ledger';
 
 export interface PersistedGuardState {
@@ -9,6 +10,8 @@ export interface PersistedGuardState {
   readonly downgradedModels: readonly string[];
   readonly prefillDisabledModels: readonly string[];
   readonly ledgerByScope: Readonly<Record<string, ExecutionLedgerSnapshot>>;
+  readonly modelStatsByKey?: Readonly<Record<string, AdaptiveModelStats>>;
+  readonly verifiedRecipesByScope?: Readonly<Record<string, readonly VerifiedRecipe[]>>;
 }
 
 export function resolveStateFilePath(
@@ -54,12 +57,32 @@ export function loadPersistedStateSync(
         }
       }
     }
+    const rawModelStats = obj['modelStatsByKey'];
+    const modelStatsByKey: Record<string, AdaptiveModelStats> = {};
+    if (typeof rawModelStats === 'object' && rawModelStats !== null && !Array.isArray(rawModelStats)) {
+      for (const [k, v] of Object.entries(rawModelStats as Record<string, unknown>)) {
+        if (typeof v === 'object' && v !== null && typeof (v as AdaptiveModelStats).samples === 'number') {
+          modelStatsByKey[k] = v as AdaptiveModelStats;
+        }
+      }
+    }
+    const rawRecipes = obj['verifiedRecipesByScope'];
+    const verifiedRecipesByScope: Record<string, readonly VerifiedRecipe[]> = {};
+    if (typeof rawRecipes === 'object' && rawRecipes !== null && !Array.isArray(rawRecipes)) {
+      for (const [k, v] of Object.entries(rawRecipes as Record<string, unknown>)) {
+        if (Array.isArray(v)) {
+          verifiedRecipesByScope[k] = v as VerifiedRecipe[];
+        }
+      }
+    }
     return {
       version: 1,
       updatedAt: typeof obj['updatedAt'] === 'string' ? obj['updatedAt'] : new Date().toISOString(),
       downgradedModels,
       prefillDisabledModels,
       ledgerByScope,
+      modelStatsByKey,
+      verifiedRecipesByScope,
     };
   } catch (error) {
     if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') {
@@ -69,6 +92,60 @@ export function loadPersistedStateSync(
   }
 }
 
+export function mergePersistedGuardStates(
+  disk: PersistedGuardState | undefined,
+  incoming: PersistedGuardState,
+): PersistedGuardState {
+  if (disk === undefined) return incoming;
+  const downgradedModels = [...new Set([...disk.downgradedModels, ...incoming.downgradedModels])];
+  const prefillDisabledModels = [
+    ...new Set([...disk.prefillDisabledModels, ...incoming.prefillDisabledModels]),
+  ];
+
+  const ledgerByScope: Record<string, ExecutionLedgerSnapshot> = { ...disk.ledgerByScope };
+  for (const [scope, snap] of Object.entries(incoming.ledgerByScope)) {
+    const prev = ledgerByScope[scope];
+    if (prev === undefined || snap.updatedAt >= prev.updatedAt) {
+      ledgerByScope[scope] = snap;
+    }
+  }
+
+  const modelStatsByKey: Record<string, AdaptiveModelStats> = {
+    ...disk.modelStatsByKey,
+  };
+  for (const [key, stats] of Object.entries(incoming.modelStatsByKey ?? {})) {
+    const prev = modelStatsByKey[key];
+    if (
+      prev === undefined ||
+      stats.samples > prev.samples ||
+      (stats.samples === prev.samples && stats.lastUpdatedAt >= prev.lastUpdatedAt)
+    ) {
+      modelStatsByKey[key] = stats;
+    }
+  }
+
+  const verifiedRecipesByScope: Record<string, readonly VerifiedRecipe[]> = {
+    ...disk.verifiedRecipesByScope,
+  };
+  for (const [scope, recipes] of Object.entries(incoming.verifiedRecipesByScope ?? {})) {
+    const prev = verifiedRecipesByScope[scope] ?? [];
+    const byId = new Map<string, VerifiedRecipe>();
+    for (const r of prev) byId.set(r.id, r);
+    for (const r of recipes) byId.set(r.id, r);
+    verifiedRecipesByScope[scope] = [...byId.values()].slice(-40);
+  }
+
+  return {
+    version: 1,
+    updatedAt: incoming.updatedAt >= disk.updatedAt ? incoming.updatedAt : disk.updatedAt,
+    downgradedModels,
+    prefillDisabledModels,
+    ledgerByScope,
+    modelStatsByKey,
+    verifiedRecipesByScope,
+  };
+}
+
 export function savePersistedStateSync(
   filePath: string,
   state: PersistedGuardState,
@@ -76,8 +153,10 @@ export function savePersistedStateSync(
 ): void {
   try {
     mkdirSync(dirname(filePath), { recursive: true });
-    const tmpPath = `${filePath}.${process.pid}.tmp`;
-    writeFileSync(tmpPath, JSON.stringify(state, null, 2), 'utf8');
+    const disk = loadPersistedStateSync(filePath);
+    const merged = mergePersistedGuardStates(disk, state);
+    const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+    writeFileSync(tmpPath, JSON.stringify(merged, null, 2), 'utf8');
     renameSync(tmpPath, filePath);
   } catch (error) {
     onError?.(error);

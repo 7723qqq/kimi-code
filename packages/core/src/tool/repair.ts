@@ -1,4 +1,4 @@
-import { compileToolArgsValidator, type JsonType, type ToolArgsValidator } from '#/tool/args';
+import { compileToolArgsValidator, type JsonType, type ToolArgsValidator } from '@moonshot-ai/core/tool/args';
 
 export interface ToolArgsRepairResult {
   readonly value: unknown;

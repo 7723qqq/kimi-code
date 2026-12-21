@@ -170,4 +170,8 @@ export default {
     takeover: '接管到此端',
     takeoverFailed: '接管会话失败，请重试。',
   },
+  requestDebugSpeed: '{speed} tok/s',
+  requestDebugInput: '输入 {tokens}',
+  requestDebugCache: '缓存 {pct}%',
+  requestDebugOutput: '输出 {tokens}',
 } as const;

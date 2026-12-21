@@ -1,7 +1,7 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import { shake } from 'radashi';
 
-import { BASELINE_IMAGE_MIMES, mediaUrlOf } from '#/llm/protocol/kit/media';
+import { BASELINE_IMAGE_MIMES, mediaUrlOf } from '@moonshot-ai/core/llm/protocol/kit/media';
 import type {
   AssistantMessage,
   ContentPart,
@@ -12,12 +12,12 @@ import type {
 } from '@moonshot-ai/core/llm/message';
 import type { LlmModelSpec, LlmSampling, ResponseFormat, ThinkingEffort, ThinkingRequestOptions } from '@moonshot-ai/core/llm/request';
 import { SyntaxRequestFormatError, ThinkingConfigError } from '@moonshot-ai/core/llm/protocol/errors';
-import { withExtras } from '#/llm/protocol/kit/params';
+import { withExtras } from '@moonshot-ai/core/llm/protocol/kit/params';
 import { mergeConsecutiveUsers } from '@moonshot-ai/core/llm/protocol/patterns';
-import type { NativeModule, PipelineSpec } from '#/llm/protocol/pipeline';
-import type { LlmModule } from '#/llm/protocol/protocol';
-import type { Pattern } from '#/llm/protocol/pattern';
-import type { MediaSupport } from '#/llm/protocol/rules/media';
+import type { NativeModule, PipelineSpec } from '@moonshot-ai/core/llm/protocol/pipeline';
+import type { LlmModule } from '@moonshot-ai/core/llm/protocol/protocol';
+import type { Pattern } from '@moonshot-ai/core/llm/protocol/pattern';
+import type { MediaSupport } from '@moonshot-ai/core/llm/protocol/rules/media';
 
 import { sanitizeToolCallId } from '../tool-call-id';
 import { CONTEXT_MANAGEMENT_BETA } from './contract';
@@ -264,6 +264,9 @@ export function lowerMessage(
     role: message.role === 'assistant' ? 'assistant' : 'user',
     content,
   };
+  if (message.attributes?.frozenCacheBoundary === true) {
+    return [markMessageCacheBreakpoint(converted)];
+  }
   return [converted];
 }
 
@@ -309,18 +312,50 @@ function markMessageCacheBreakpoint(
   return message;
 }
 
+const MAX_CACHE_BREAKPOINTS = 4;
+
+function countCacheBreakpoints(
+  messages: readonly NativeMessage[],
+  tools: readonly { readonly cache_control?: unknown }[],
+): number {
+  let count = 0;
+  for (const message of messages) {
+    count += messageContent(message).filter((block) => block.cache_control !== undefined).length;
+  }
+  for (const tool of tools) {
+    if (tool.cache_control !== undefined) count += 1;
+  }
+  return count;
+}
+
 function annotateCache(module: AnthropicNativeModule): AnthropicNativeModule {
+  let budget =
+    MAX_CACHE_BREAKPOINTS -
+    (module.system ? 1 : 0) -
+    countCacheBreakpoints(module.messages, module.tools);
+  const tools = module.tools.map((tool, index) => {
+    if (index !== module.tools.length - 1 || tool['cache_control'] !== undefined || budget <= 0) {
+      return tool;
+    }
+    budget -= 1;
+    return { ...tool, cache_control: CACHE_CONTROL };
+  });
   const messages = [...module.messages];
+  const markWithinBudget = (index: number, keepExisting = false): void => {
+    const message = messages[index];
+    if (message === undefined || budget <= 0) return;
+    const hadBreakpoint = hasCacheControl(messageContent(message));
+    const marked = markMessageCacheBreakpoint(message, keepExisting);
+    if (marked === message) return;
+    messages[index] = marked;
+    if (!hadBreakpoint) budget -= 1;
+  };
   if (messages.length > 0) {
-    messages[messages.length - 1] = markMessageCacheBreakpoint(messages[messages.length - 1]!);
+    markWithinBudget(messages.length - 1);
     if (messages.length >= HISTORY_CACHE_GAP + 2) {
-      const stableIndex = messages.length - HISTORY_CACHE_GAP - 1;
-      messages[stableIndex] = markMessageCacheBreakpoint(messages[stableIndex]!, true);
+      markWithinBudget(messages.length - HISTORY_CACHE_GAP - 1, true);
     }
   }
-  const tools = module.tools.map((tool, index) =>
-    index === module.tools.length - 1 ? { ...tool, cache_control: CACHE_CONTROL } : tool,
-  );
   return { ...module, messages, tools };
 }
 

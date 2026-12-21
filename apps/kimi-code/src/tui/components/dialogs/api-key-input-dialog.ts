@@ -68,7 +68,7 @@ export class ApiKeyInputDialogComponent extends Container implements Focusable {
   ) {
     super();
     this.onDone = onDone;
-    this.title = options?.title ?? `Enter API key for ${platformName}`;
+    this.title = options?.title ?? t('tui.dialogs.apiKeyInput.title', { platform: platformName });
     this.subtitleLines = subtitleLines;
     this.mask = options?.mask ?? true;
     this.emptyHint = options?.emptyHint ?? t('tui.dialogs.apiKeyInput.emptyHint');

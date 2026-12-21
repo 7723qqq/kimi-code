@@ -6,8 +6,14 @@ import type { ApprovalDecision } from '../../api/types';
 import { useAppearance } from '@moonshot-ai/app-core';
 import { Markdown } from '@moonshot-ai/app-markdown';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
-import { Badge, Button, Icon, IconButton, Spinner, Textarea, Tooltip, openDialogCount, useImeComposition } from '@moonshot-ai/app-ui';
-import { browserApprovalPresentation, HighlightedCode, createCwdAssumedResolver } from '@moonshot-ai/app-components';
+import { Badge, Button, Icon, IconButton, isImeKeyEvent, Spinner, Textarea, Tooltip, openDialogCount } from '@moonshot-ai/app-ui';
+import {
+  browserApprovalPresentation,
+  HighlightedCode,
+  StatusGlyph,
+  createCwdAssumedResolver,
+  type StatusGlyphStatus,
+} from '@moonshot-ai/app-components';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { basename, isApplePlatform } from '@moonshot-ai/app-core/lib';
 import {
@@ -28,12 +34,22 @@ const emit = defineEmits<{
   decide: [response: { decision: ApprovalDecision; scope?: 'session'; feedback?: string; selectedLabel?: string }];
 }>();
 
-const panelApi = inject(panelApiKey, undefined);
+const panelApi = inject(panelApiKey);
 
 const client = useKimiWebClient();
 const assumedFilePathResolver = computed(() => createCwdAssumedResolver(client.status.value.cwd));
 
 const { t } = useI18n();
+
+function isTodoDone(status: string): boolean {
+  return status === 'done' || status === 'completed';
+}
+
+function todoGlyphStatus(status: string): StatusGlyphStatus {
+  if (isTodoDone(status)) return 'done';
+  if (status === 'in_progress') return 'run';
+  return 'pending';
+}
 
 interface PlanReviewView {
   plan: string;
@@ -134,17 +150,177 @@ function expandFromBar(): void {
   if (minimized.value) minimized.value = false;
 }
 
-const titleKinds = ['shell', 'diff', 'file', 'fileop', 'url', 'search', 'invocation', 'todo', 'plan_review', 'browser', 'generic'];
+const titleKinds = new Set(['shell', 'diff', 'file', 'fileop', 'url', 'search', 'invocation', 'todo', 'plan_review', 'browser', 'generic']);
 
 function safeKind(): string {
-  return titleKinds.includes(props.block.kind) ? props.block.kind : 'generic';
+  return titleKinds.has(props.block.kind) ? props.block.kind : 'generic';
 }
 
-const OP_VERBS = ['read', 'grep', 'glob', 'edit', 'write', 'delete'];
+const OP_VERBS = new Set(['read', 'grep', 'glob', 'edit', 'write', 'delete']);
+
+type ShellApprovalBlock = Extract<ApprovalBlock, { kind: 'shell' }>;
+
+function shellTitle(summary: NonNullable<ShellApprovalBlock['summary']>): string {
+  const hasTarget = summary.target !== undefined && summary.target.length > 0;
+  const target = summary.target ?? '';
+  let label: string;
+  switch (summary.action) {
+    case 'delete_recursive':
+      label = hasTarget
+        ? t('approval.shellTitle.deleteRecursiveTarget', { target })
+        : t('approval.shellTitle.deleteRecursive');
+      break;
+    case 'delete':
+      label = hasTarget
+        ? t('approval.shellTitle.deleteTarget', { target })
+        : t('approval.shellTitle.delete');
+      break;
+    case 'move':
+      label = hasTarget
+        ? t('approval.shellTitle.moveTarget', { target })
+        : t('approval.shellTitle.move');
+      break;
+    case 'copy':
+      label = hasTarget
+        ? t('approval.shellTitle.copyTarget', { target })
+        : t('approval.shellTitle.copy');
+      break;
+    case 'write_file':
+      label = hasTarget
+        ? t('approval.shellTitle.writeFileTarget', { target })
+        : t('approval.shellTitle.writeFile');
+      break;
+    case 'change_permissions':
+      label = hasTarget
+        ? t('approval.shellTitle.changePermissionsTarget', { target })
+        : t('approval.shellTitle.changePermissions');
+      break;
+    case 'change_owner':
+      label = hasTarget
+        ? t('approval.shellTitle.changeOwnerTarget', { target })
+        : t('approval.shellTitle.changeOwner');
+      break;
+    case 'install_packages':
+      label = hasTarget
+        ? t('approval.shellTitle.installPackagesTarget', { target })
+        : t('approval.shellTitle.installPackages');
+      break;
+    case 'download_and_execute':
+      label = hasTarget
+        ? t('approval.shellTitle.downloadAndExecuteTarget', { target })
+        : t('approval.shellTitle.downloadAndExecute');
+      break;
+    case 'download':
+      label = hasTarget
+        ? t('approval.shellTitle.downloadTarget', { target })
+        : t('approval.shellTitle.download');
+      break;
+    case 'git_destructive':
+      label = hasTarget
+        ? t('approval.shellTitle.gitDestructiveTarget', { target })
+        : t('approval.shellTitle.gitDestructive');
+      break;
+    case 'git_push_force':
+      label = hasTarget
+        ? t('approval.shellTitle.gitPushForceTarget', { target })
+        : t('approval.shellTitle.gitPushForce');
+      break;
+    case 'git_push':
+      label = hasTarget
+        ? t('approval.shellTitle.gitPushTarget', { target })
+        : t('approval.shellTitle.gitPush');
+      break;
+    case 'git_commit':
+      label = t('approval.shellTitle.gitCommit');
+      break;
+    case 'system_power':
+      label = hasTarget
+        ? t('approval.shellTitle.systemPowerTarget', { target })
+        : t('approval.shellTitle.systemPower');
+      break;
+    case 'disk_write':
+      label = hasTarget
+        ? t('approval.shellTitle.diskWriteTarget', { target })
+        : t('approval.shellTitle.diskWrite');
+      break;
+    case 'fork_bomb':
+      label = t('approval.shellTitle.forkBomb');
+      break;
+    case 'privilege_escalate':
+      label = t('approval.shellTitle.privilegeEscalate');
+      break;
+    case 'run_tests':
+      label = t('approval.shellTitle.runTests');
+      break;
+    case 'build':
+      label = t('approval.shellTitle.build');
+      break;
+    case 'run_script':
+      label = hasTarget
+        ? t('approval.shellTitle.runScriptTarget', { target })
+        : t('approval.shellTitle.runScript');
+      break;
+    case 'dynamic':
+      label = t('approval.shellTitle.dynamic');
+      break;
+    case 'unanalyzable':
+      label = t('approval.shellTitle.unanalyzable');
+      break;
+    default:
+      label = summary.commandName
+        ? t('approval.shellTitle.runCommandNamed', { name: summary.commandName })
+        : t('approval.title.shell');
+      break;
+  }
+  const privilegedLabel =
+    summary.privileged && summary.action !== 'privilege_escalate'
+      ? t('approval.shellTitle.privileged', { action: label })
+      : label;
+  return summary.commandCount > 1
+    ? t('approval.shellTitle.withCount', { title: privilegedLabel, count: summary.commandCount })
+    : privilegedLabel;
+}
+
+function shellReasonText(block: ShellApprovalBlock): string | undefined {
+  const reason = block.approvalReason;
+  if (!reason) return undefined;
+  switch (reason.kind) {
+    case 'dangerous_command':
+      return reason.detail
+        ? t('approval.shellReason.dangerousDetail', { detail: reason.detail })
+        : t('approval.shellReason.dangerous');
+    case 'unanalyzable_command':
+      return t('approval.shellReason.unanalyzable');
+    case 'sensitive_file':
+      return reason.detail
+        ? t('approval.shellReason.sensitiveFileDetail', { path: reason.detail })
+        : t('approval.shellReason.sensitiveFile');
+    case 'git_control_path':
+      return reason.detail
+        ? t('approval.shellReason.gitControlDetail', { path: reason.detail })
+        : t('approval.shellReason.gitControl');
+    case 'guardian':
+      return reason.detail
+        ? t('approval.shellReason.guardianDetail', { detail: reason.detail })
+        : t('approval.shellReason.guardian');
+    case 'user_rule':
+      return t('approval.shellReason.userRule');
+    default:
+      return undefined;
+  }
+}
+
+const currentShellReason = computed(() =>
+  props.block.kind === 'shell' ? shellReasonText(props.block) : undefined,
+);
 
 function title(): string {
   const b = props.block;
-  if (b.kind === 'fileop' && b.path && OP_VERBS.includes(b.op)) {
+  if (b.kind === 'shell') {
+    if (b.summary) return shellTitle(b.summary);
+    return b.language === 'powershell' ? t('approval.title.powershell') : t('approval.title.shell');
+  }
+  if (b.kind === 'fileop' && b.path && OP_VERBS.has(b.op)) {
     return t('approval.allowOp', { verb: t(`approval.opVerb.${b.op}`), name: basename(b.path) });
   }
   return t(`approval.title.${safeKind()}`);
@@ -248,10 +424,8 @@ function cancelFeedback(): void {
   feedbackText.value = '';
 }
 
-const { handleCompositionStart, handleCompositionEnd, isComposingKeyEvent } = useImeComposition();
-
 function onFeedbackKeydown(e: KeyboardEvent): void {
-  if (isComposingKeyEvent(e)) return;
+  if (isImeKeyEvent(e)) return;
   if (e.key === 'Enter' && !e.shiftKey) {
     e.preventDefault();
     submitFeedback();
@@ -305,7 +479,7 @@ function handleKeydown(e: KeyboardEvent): void {
   const active = document.activeElement;
   const tag = (active?.tagName ?? '').toLowerCase();
   if (tag === 'input' || tag === 'textarea' || (active instanceof HTMLElement && active.isContentEditable)) return;
-  if (e.altKey || e.shiftKey || e.repeat || isComposingKeyEvent(e)) return;
+  if (e.altKey || e.shiftKey || e.repeat || isImeKeyEvent(e)) return;
   if (openDialogCount.value > 0 || e.defaultPrevented) return;
   const plain = !e.metaKey && !e.ctrlKey;
   const modEnter = e.key === 'Enter' && (isApplePlatform() ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey);
@@ -404,6 +578,8 @@ onUpdated(updateScrollSeams);
         <div v-else-if="block.kind === 'shell'" class="body-shell">
           <div class="shell-cmd">$ {{ block.command }}</div>
           <div v-if="block.cwd" class="shell-cwd">{{ t('approval.field.cwd', { value: block.cwd }) }}</div>
+          <div v-if="currentShellReason" class="shell-cwd">{{ t('approval.field.reason', { value: currentShellReason }) }}</div>
+          <div v-if="block.description" class="shell-cwd">{{ t('approval.field.intent', { value: block.description }) }}</div>
           <div v-if="block.danger" class="shell-danger">
             <Icon name="alert-triangle" size="sm" class="shell-danger-ic" />
             <span>{{ t('approval.danger', { detail: block.danger }) }}</span>
@@ -417,7 +593,7 @@ onUpdated(updateScrollSeams);
 
         <div v-else-if="block.kind === 'fileop'" class="body-fields">
           <div v-if="block.tool" class="field">{{ t('approval.field.tool', { value: block.tool }) }}</div>
-          <div v-if="block.op && !(block.path && OP_VERBS.includes(block.op))" class="field">{{ t('approval.field.op', { value: block.op }) }}</div>
+          <div v-if="block.op && !(block.path && OP_VERBS.has(block.op))" class="field">{{ t('approval.field.op', { value: block.op }) }}</div>
           <div class="field">{{ t('approval.field.base', { value: block.path }) }}</div>
           <div v-if="block.detail" class="field">{{ block.detail }}</div>
         </div>
@@ -439,12 +615,12 @@ onUpdated(updateScrollSeams);
           <span v-if="block.description" class="chip-detail">{{ block.description }}</span>
         </div>
 
-        <div v-else-if="block.kind === 'todo'" class="body-todo">
-          <div v-for="(item, i) in block.items" :key="i" class="todo-item">
-            <span class="todo-glyph">{{ item.status === 'done' || item.status === 'completed' ? '✓' : '○' }}</span>
-            <span class="todo-title" :class="{ 'todo-done': item.status === 'done' || item.status === 'completed' }">{{ item.title }}</span>
-          </div>
-        </div>
+        <ul v-else-if="block.kind === 'todo'" class="body-todo">
+          <li v-for="(item, i) in block.items" :key="i" class="todo-item">
+            <StatusGlyph class="todo-glyph" :status="todoGlyphStatus(item.status)" />
+            <span class="todo-title" :class="{ 'todo-done': isTodoDone(item.status) }">{{ item.title }}</span>
+          </li>
+        </ul>
 
         <div v-else-if="block.kind === 'plan_review'" ref="planWrapEl" class="body-plan-wrap" :class="{ scrolled: planScrolled }" @scroll="onPlanScroll">
           <div ref="planBodyEl" class="body-plan" :class="{ expanded }" @scroll="onPlanScroll">
@@ -490,8 +666,6 @@ onUpdated(updateScrollSeams);
                 :rows="3"
                 :resize="false"
                 @keydown="onFeedbackKeydown"
-                @compositionstart="handleCompositionStart"
-                @compositionend="handleCompositionEnd"
               />
             </div>
           </div>
@@ -753,6 +927,9 @@ onUpdated(updateScrollSeams);
 .chip-detail { font: var(--text-xs) var(--font-ui); color: var(--color-text-muted); }
 
 .body-todo {
+  margin: 0;
+  padding: 0;
+  list-style: none;
   overflow-y: auto;
 }
 .todo-item {
@@ -763,8 +940,15 @@ onUpdated(updateScrollSeams);
   font: var(--text-base)/var(--leading-normal) var(--font-ui);
   color: var(--color-text);
 }
-.todo-glyph { color: var(--color-accent); font-size: var(--text-sm); flex: none; width: 14px; }
-.todo-title { color: var(--color-text); }
+.todo-item .todo-glyph {
+  height: calc(var(--text-base) * var(--leading-normal));
+}
+.todo-title {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--color-text);
+}
 .todo-done { color: var(--color-text-muted); text-decoration: line-through; }
 
 .browser-approval { display: flex; flex-direction: column; gap: var(--space-2); }

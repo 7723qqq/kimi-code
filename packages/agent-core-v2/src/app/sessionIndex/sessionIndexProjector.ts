@@ -1,9 +1,10 @@
-import { ILogService } from '#/_base/log/log';
+import type { ILogService } from '#/_base/log/log';
 import type { SessionIndexReconciledEvent } from '#/app/telemetry/events';
 import type { ITelemetryService } from '#/app/telemetry/telemetry';
-import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
-import { IQueryStore, type WriteOp } from '#/persistence/interface/queryStore';
-import { IFileSystemStorageService } from '#/persistence/interface/storage';
+import type { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
+import type { IQueryStore} from '#/persistence/interface/queryStore';
+import { type WriteOp } from '#/persistence/interface/queryStore';
+import type { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { normalizeSessionDirs } from '#/session/workspaceContext/workspaceRoots';
 
 import type { SessionSummary } from './sessionIndex';
@@ -195,9 +196,9 @@ export class SessionIndexProjector {
     const stored = await queryStore.getMany<SessionSummary>(SESSION_COLLECTION, unscanned);
     const carried = await mapBounded(unscanned, SCAN_CONCURRENCY, async (key) => {
       const projectId = stored.get(key)?.projectId;
-      if (projectId === undefined) return undefined;
+      if (projectId === undefined) return;
       if ((await statSessionStateFile(storage, sessionsScope, projectId, key)) === undefined) {
-        return undefined;
+        return;
       }
       return readSessionSummary(docs, sessionsScope, projectId, key);
     });
@@ -337,7 +338,7 @@ export class SessionIndexProjector {
     const checks = await mapBounded(allSessions, STAT_CONCURRENCY, async ({ projectId, sessionId }) => {
       const cached = cache.get(sessionId);
       const stat = await statSessionStateFile(storage, sessionsScope, projectId, sessionId);
-      if (stat === undefined) return undefined;
+      if (stat === undefined) return;
       const hit =
         cached !== undefined &&
         cached.projectId === projectId &&
@@ -348,7 +349,7 @@ export class SessionIndexProjector {
       return { projectId, sessionId, stat, cached: hit ? cached : undefined };
     });
     const found = await mapBounded(checks, SCAN_CONCURRENCY, async (check) => {
-      if (check === undefined) return undefined;
+      if (check === undefined) return;
       if (check.cached !== undefined) {
         return {
           sessionId: check.sessionId,
@@ -363,7 +364,7 @@ export class SessionIndexProjector {
         check.sessionId,
         primaryByProject[check.projectId],
       );
-      if (summary === undefined) return undefined;
+      if (summary === undefined) return;
       return {
         sessionId: check.sessionId,
         cacheEntry: {

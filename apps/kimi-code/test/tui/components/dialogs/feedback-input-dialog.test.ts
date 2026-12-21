@@ -45,7 +45,7 @@ async function submit(dialog: FeedbackInputDialogComponent): Promise<void> {
 }
 
 describe('FeedbackInputDialogComponent', () => {
-  it('renders a blue rounded box with title, subtitle, and footer', () => {
+  it('renders a blue rounded box with title, subtitle, contact field, and footer', () => {
     const { dialog } = makeDialog();
     const text = strip(dialog.render(60).join('\n'));
 
@@ -55,7 +55,8 @@ describe('FeedbackInputDialogComponent', () => {
     expect(text).toContain('╯');
     expect(text).toContain('Send feedback to Kimi Code');
     expect(text).toContain("Tell us what's working or what's not.");
-    expect(text).toContain('Enter submit');
+    expect(text).toContain('Contact (optional)');
+    expect(text).toContain('Enter next');
     expect(text).toContain('Shift-Enter/Ctrl-J newline');
     expect(text).toContain('Esc cancel');
   });
@@ -79,13 +80,39 @@ describe('FeedbackInputDialogComponent', () => {
     }
   });
 
-  it('typing then pressing Enter submits the trimmed value', async () => {
+  it('typing then pressing Enter advances to contact, and pressing Enter again submits the trimmed value', async () => {
     const { dialog, collected } = makeDialog();
     for (const ch of 'hello world ') {
       dialog.handleInput(ch);
     }
     await submit(dialog);
+    expect(collected).toEqual([]);
+    expect(strip(dialog.render(60).join('\n'))).toContain('Enter submit');
+    dialog.handleInput('\r');
     expect(collected).toEqual([{ kind: 'ok', value: 'hello world' }]);
+  });
+
+  it('submits trimmed contact email and rejects invalid email inline', async () => {
+    const { dialog, collected } = makeDialog();
+    for (const ch of 'great tool') {
+      dialog.handleInput(ch);
+    }
+    await submit(dialog);
+    for (const ch of 'not-an-email') {
+      dialog.handleInput(ch);
+    }
+    dialog.handleInput('\r');
+    expect(collected).toEqual([]);
+    expect(strip(dialog.render(60).join('\n'))).toContain('Please enter a valid email address.');
+
+    for (let i = 0; i < 'not-an-email'.length; i += 1) {
+      dialog.handleInput('\x7f');
+    }
+    for (const ch of '  user@example.com  ') {
+      dialog.handleInput(ch);
+    }
+    dialog.handleInput('\r');
+    expect(collected).toEqual([{ kind: 'ok', value: 'great tool', contact: 'user@example.com' }]);
   });
 
   it('Enter on an empty input does not submit and shows an inline empty hint', async () => {
@@ -126,6 +153,7 @@ describe('FeedbackInputDialogComponent', () => {
     dialog.handleInput('i');
     await submit(dialog);
     dialog.handleInput('\r');
+    dialog.handleInput('\r');
     dialog.handleInput(ESC);
     expect(collected).toEqual([{ kind: 'ok', value: 'hi' }]);
   });
@@ -139,6 +167,7 @@ describe('FeedbackInputDialogComponent', () => {
     dialog.handleMouse(mouse('click', row, undefined, 5));
     dialog.handleInput('X');
     await submit(dialog);
+    dialog.handleInput('\r');
 
     const result = collected[0];
     expect(result?.kind).toBe('ok');

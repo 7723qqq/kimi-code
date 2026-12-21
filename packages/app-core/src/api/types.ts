@@ -1035,6 +1035,11 @@ export interface AppModel {
   capabilities?: string[];
   supportEfforts?: readonly string[];
   defaultEffort?: string;
+  upgrade?: {
+    model: string;
+    migrationMarkdown: string;
+    retirementAt?: string;
+  };
 }
 
 export interface AppProvider {
@@ -1049,6 +1054,13 @@ export interface AppProvider {
   hasApiKey: boolean;
   status: 'connected' | 'error' | 'unconfigured';
   models?: string[];
+  registry?: AppProviderRegistryRef;
+}
+
+export interface AppProviderRegistryRef {
+  id: string;
+  url: string;
+  excluded: string[];
 }
 
 export interface AppProviderDetail extends AppProvider {
@@ -1064,6 +1076,11 @@ export interface ProviderRefreshResult {
   }>;
   unchanged: string[];
   failed: Array<{ provider: string; reason: string }>;
+  retiredDefault?: {
+    from: string;
+    to: string;
+    fromDisplayName: string;
+  };
 }
 
 export type ProviderModelProtocol = 'anthropic' | 'openai' | 'openai_responses';
@@ -1122,6 +1139,9 @@ export interface AppCatalogModel {
   maxContextSize: number;
   capabilities?: string[];
   reasoning: boolean;
+  maxOutputSize?: number;
+  supportEfforts?: string[];
+  offEffort?: string;
 }
 
 export interface AppCatalogProvider {
@@ -1220,6 +1240,20 @@ export interface AppProviderCopyResult {
   providers: string[];
 }
 
+export interface SecondaryModelEntryObject {
+  description?: string;
+  effort?: string;
+}
+
+export type SecondaryModelEntry = string | SecondaryModelEntryObject;
+
+export interface SecondaryModelConfigPatch {
+  models?: Record<string, SecondaryModelEntry | null> | null;
+  followMain?: boolean | null;
+  providers?: string[] | null;
+  rule?: string | null;
+}
+
 export type ExperimentalProfile = 'cli' | 'desktop';
 
 export interface AppExperimentalConfig {
@@ -1232,11 +1266,11 @@ export interface AppConfig {
   defaultProvider?: string;
   defaultModel?: string;
   secondaryModel?: {
-    model?: string;
-    defaultModel?: string;
-    models?: Record<string, string>;
+    models?: Record<string, SecondaryModelEntry>;
     force?: boolean;
-    defaultEffort?: string;
+    followMain?: boolean;
+    providers?: string[];
+    rule?: string;
   } | null;
   models?: Record<string, unknown>;
   thinking?: { enabled?: boolean; effort?: string };
@@ -1280,6 +1314,10 @@ export interface AppConfig {
   raw?: Record<string, unknown>;
   warnings?: readonly { domain?: string; message: string }[];
 }
+
+export type AppConfigPatch = Omit<Partial<AppConfig>, 'secondaryModel'> & {
+  secondaryModel?: SecondaryModelConfigPatch | null;
+};
 
 export interface EditableTextFile {
   path: string;
@@ -1510,12 +1548,29 @@ export interface ReadRequestOptions {
   signal?: AbortSignal;
 }
 
+export interface SuggestFilesResult {
+  items: Array<{
+    path: string;
+    name: string;
+    kind: FsKind;
+    score: number;
+    matchPositions: number[];
+  }>;
+  truncated: boolean;
+}
+
+export interface SuggestFilesOptions {
+  signal?: AbortSignal;
+  onPreview?: (result: SuggestFilesResult) => void;
+}
+
 export type CreateFeedbackInput =
   | {
     kind: 'global';
     source: 'user_menu' | 'sidebar' | 'command' | 'menu';
     category: 'bug' | 'suggestion' | 'other';
     content: string;
+    contact?: string;
     session_id?: string;
     client?: 'desktop' | 'web';
     upload_session?: boolean;
@@ -1524,7 +1579,7 @@ export type CreateFeedbackInput =
   | { kind: 'turn'; session_id: string; turn_id: string; reply_id: string; rating: 'up' | 'down'; client?: 'desktop' | 'web' };
 
 export type UpdateFeedbackInput =
-  | { kind: 'details'; reasons: string[]; content?: string; upload_session?: boolean }
+  | { kind: 'details'; reasons: string[]; content?: string; contact?: string; upload_session?: boolean }
   | { kind: 'cancel' };
 
 export interface FeedbackAttachmentInput {
@@ -1710,8 +1765,8 @@ export interface KimiWebApi {
   listWorkspaceDirectory(workspace: string, input: { path?: string; depth?: number; showHidden?: boolean; allowIgnoredGlobs?: string[]; allowExternalSymlinks?: boolean }): Promise<{ items: FsEntry[]; childrenByPath?: Record<string, FsEntry[]>; truncated: boolean }>;
   readFile(sessionId: string, input: { path: string; offset?: number; length?: number; allowExternalSymlinks?: boolean }): Promise<{ path: string; content: string; encoding: 'utf-8' | 'base64'; size: number; truncated: boolean; etag: string; mime: string; languageId?: string; lineCount?: number; isBinary: boolean }>;
   searchFiles(workspace: string, input: { query: string; limit?: number }, opts?: { signal?: AbortSignal }): Promise<{ items: Array<{ path: string; name: string; kind: FsKind; score: number; matchPositions: number[] }>; truncated: boolean }>;
-  suggestFiles(workspace: string, input: { query: string; limit?: number; showHidden?: boolean }, opts?: { signal?: AbortSignal }): Promise<{ items: Array<{ path: string; name: string; kind: FsKind; score: number; matchPositions: number[] }>; truncated: boolean }>;
-  suggestFilesAtRoots(roots: readonly string[], input: { query: string; limit?: number; showHidden?: boolean }, opts?: { signal?: AbortSignal }): Promise<{ items: Array<{ path: string; name: string; kind: FsKind; score: number; matchPositions: number[] }>; truncated: boolean }>;
+  suggestFiles(workspace: string, input: { query: string; limit?: number; showHidden?: boolean }, opts?: SuggestFilesOptions): Promise<SuggestFilesResult>;
+  suggestFilesAtRoots(roots: readonly string[], input: { query: string; limit?: number; showHidden?: boolean }, opts?: SuggestFilesOptions): Promise<SuggestFilesResult>;
   grepFiles(sessionId: string, input: { pattern: string; regex?: boolean; caseSensitive?: boolean }): Promise<{ files: Array<{ path: string; matches: Array<{ line: number; col: number; text: string; before: string[]; after: string[] }> }>; filesScanned: number; truncated: boolean; elapsedMs: number }>;
   getGitStatus(sessionId: string, input?: GitStatusQuery, options?: ReadRequestOptions): Promise<GitStatusEntry>;
   getPullRequest(sessionId: string, input?: { root?: string }, options?: ReadRequestOptions): Promise<PullRequestResult>;
@@ -1776,6 +1831,7 @@ export interface KimiWebApi {
   addProvider(input: AddProviderInput): Promise<AppProvider>;
   updateProvider(id: string, input: UpdateProviderInput): Promise<UpdateProviderResult>;
   deleteProvider(id: string): Promise<DeleteProviderResult>;
+  deleteProviderRegistry(id: string): Promise<void>;
   refreshProvider(id: string): Promise<ProviderRefreshResult>;
   refreshAllProviders(): Promise<ProviderRefreshResult>;
   refreshOAuthProviderModels(): Promise<ProviderRefreshResult>;
@@ -1795,7 +1851,7 @@ export interface KimiWebApi {
   downloadHostFile(path: string, opts?: { prefixBytes?: number; maxBytes?: number }): Promise<Blob>;
 
   getConfig(): Promise<AppConfig>;
-  setConfig(patch: Partial<AppConfig>): Promise<AppConfig>;
+  setConfig(patch: AppConfigPatch): Promise<AppConfig>;
   readHostTextFile(path: string): Promise<EditableTextFile>;
   writeHostTextFile(
     path: string,
@@ -1818,9 +1874,21 @@ export interface KimiWebApi {
   listManagedWorkspaces(): Promise<ManagedWorkspacesResult>;
   switchManagedWorkspace(target: ManagedWorkspaceTarget): Promise<ManagedWorkspaceSwitchResult>;
   getOAuthRegion(): Promise<OAuthRegion | null>;
+  listOpenPlatformModels(platformId: string, apiKey: string): Promise<AppOpenPlatformModel[]>;
+  applyOpenPlatformLogin(input: {
+    platformId: string;
+    apiKey: string;
+    modelId: string;
+    thinking?: boolean;
+    effort?: string;
+  }): Promise<{ defaultModel: string; defaultThinking: boolean }>;
+  startGoogleAIPlanLogin(): Promise<AppGoogleAIPlanLoginState>;
+  pollGoogleAIPlanLogin(): Promise<AppGoogleAIPlanLoginState>;
+  cancelGoogleAIPlanLogin(): Promise<void>;
   getClientConfig(name: string, options?: ReadRequestOptions): Promise<unknown>;
 
   getUiPreferences(): Promise<AppUiPreferences>;
+  getUrlMetadata(url: string): Promise<UrlMetadataResult>;
   patchUiPreferences(
     ops: readonly UiPreferenceOperation[],
     clientId: string,
@@ -1871,7 +1939,14 @@ export interface KimiWebApi {
   optimizePrompt(
     sessionId: string,
     input: { text: string; recentTurns?: string[]; timeoutMs?: number; thinking?: string },
+    opts?: { signal?: AbortSignal },
   ): Promise<{ prompt: string }>;
+  runShellCommand(
+    sessionId: string,
+    input: { command: string; commandId?: string },
+    opts?: { signal?: AbortSignal },
+  ): Promise<{ stdout: string; stderr: string; isError?: boolean; backgrounded?: boolean }>;
+  cancelShellCommand(sessionId: string, commandId: string): Promise<{ cancelled: true }>;
   listSessionOperations(sessionId: string, limit?: number): Promise<AppOperationRecord[]>;
   undoSessionOperation(sessionId: string): Promise<AppOperationRecord>;
   redoSessionOperation(sessionId: string): Promise<AppOperationRecord>;
@@ -1939,6 +2014,26 @@ export interface KimiWebApi {
   resumeSuperAgent(): Promise<{ paused: boolean }>;
   listSuperAgentSources(): Promise<AppSuperAgentSource[]>;
   pollSuperAgentSource(id: string): Promise<Record<string, unknown>>;
+  listSuperAgentSpaces(): Promise<AppSuperAgentSpaceView[]>;
+  createSuperAgentSpace(input: {
+    name: string;
+    goal?: string;
+    projects?: string[];
+    context?: string;
+  }): Promise<AppSuperAgentSpace>;
+  updateSuperAgentSpace(
+    id: string,
+    input: { name?: string; goal?: string; projects?: string[]; context?: string },
+  ): Promise<AppSuperAgentSpace>;
+  writeSuperAgentSpaceContext(
+    id: string,
+    input: { context: string; revision: string },
+  ): Promise<{ context?: string; revision: string }>;
+  getSuperAgentMode(sessionId: string): Promise<{ enabled: boolean }>;
+  setSuperAgentMode(
+    sessionId: string,
+    enabled: boolean,
+  ): Promise<{ enabled: boolean; reason?: string }>;
   connectSuperAgentEvents?(handlers: SuperAgentSocketHandlers): SuperAgentSocketConnection;
 }
 
@@ -2191,6 +2286,22 @@ export interface AppSuperAgentSource {
   cursor?: Record<string, unknown>;
 }
 
+export interface AppSuperAgentSpace {
+  id: string;
+  name: string;
+  goal?: string;
+  projects?: string[];
+  context?: string;
+  contextRevision?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface AppSuperAgentSpaceView {
+  space: AppSuperAgentSpace;
+  counts: { open: number; ended: number };
+}
+
 export interface AppSuperAgentEvaluation {
   id: string;
   thread_key: string;
@@ -2242,7 +2353,34 @@ export interface SuperAgentSocketConnection {
   close(): void;
 }
 
+export interface UrlMetadataResult {
+  url: string;
+  title: string | null;
+  siteName: string | null;
+}
+
 export type OAuthRegion = 'mainland-cn' | 'global';
+
+export interface AppOpenPlatformModel {
+  id: string;
+  displayName?: string;
+  contextLength: number;
+  supportsReasoning: boolean;
+  supportsImageIn: boolean;
+  supportsVideoIn: boolean;
+  supportsToolUse?: boolean;
+  supportsThinkingType?: 'only' | 'both' | 'no';
+  supportEfforts?: string[];
+  defaultEffort?: string;
+}
+
+export interface AppGoogleAIPlanLoginState {
+  status: 'idle' | 'pending' | 'authenticated' | 'failed' | 'cancelled';
+  authUrl?: string;
+  email?: string;
+  error?: string;
+  defaultModel?: string;
+}
 
 export type OAuthLoginStartResult =
   | {

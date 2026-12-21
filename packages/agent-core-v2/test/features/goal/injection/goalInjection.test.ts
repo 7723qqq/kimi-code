@@ -3,9 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentProfileService } from '#/agent/profile/profile';
-import { buildBudgetGuidance } from '#/features/goal/injection/goalInjection';
 import { IAgentGoalService } from '#/features/goal/goalService';
-import type { GoalSnapshot } from '#/features/goal/types';
 import { IAgentSwarmService } from '#/features/swarm/agent/swarm';
 import type { ToolCall } from '#human/llm/message';
 import { waitForAssertion } from '#test/helpers/waitFor';
@@ -170,46 +168,20 @@ describe('GoalInjection content', () => {
     expect(text.match(/<\/untrusted_completion_criterion>/g)).toHaveLength(1);
   });
 
-  it('includes budget lines', async () => {
+  it('does not disclose budgets or budget guidance when a budget is configured', async () => {
     const text = (await readGoalReminder(async (goals) => {
       await goals.createGoal({ objective: 'work' });
-      await goals.setBudgetLimits({ budgetLimits: { tokenBudget: 100, turnBudget: 5 } }, 'model');
+      await goals.setBudgetLimits(
+        { budgetLimits: { tokenBudget: 100, turnBudget: 5, wallClockBudgetMs: 600_000 } },
+        'model',
+      );
     }))!;
-    expect(text).toContain('Budgets:');
-    expect(text).toContain('tokens 0/100');
-    expect(text).toContain('turns 0/5');
+    expect(text).not.toMatch(/budget/i);
+    expect(text).not.toContain('remaining');
+    expect(text).not.toContain('SetGoalBudget');
   });
 
-  it('uses the within-budget band below 75 percent', async () => {
-    const text = (await readGoalReminder(async (goals) => {
-      await goals.createGoal({ objective: 'work' });
-      await goals.setBudgetLimits({ budgetLimits: { turnBudget: 10 } }, 'model');
-    }))!;
-    expect(text).toContain('within budget');
-  });
-
-  it('uses the convergence band at or above 75 percent', async () => {
-    const text = (await readGoalReminder(async (goals) => {
-      await goals.createGoal({ objective: 'work' });
-      await goals.setBudgetLimits({ budgetLimits: { turnBudget: 4 } }, 'model');
-      await goals.incrementTurn();
-      await goals.incrementTurn();
-      await goals.incrementTurn();
-    }))!;
-    expect(text).toContain('nearing a budget');
-    expect(text).toContain('avoid starting new discretionary work');
-  });
-
-  it('adds wall-clock pacing guidance when wallClockBudgetMs is configured', async () => {
-    const withinText = (await readGoalReminder(async (goals) => {
-      await goals.createGoal({ objective: 'work' });
-      await goals.setBudgetLimits({ budgetLimits: { wallClockBudgetMs: 600_000 } }, 'model');
-    }))!;
-    expect(withinText).toContain('wall-clock budget');
-    expect(withinText).toContain('Pace deep investigation and verification');
-  });
-
-  it('shows a blocked note once a budget is reached', async () => {
+  it('shows a blocked note once a budget is reached without disclosing the budget', async () => {
     const text = (await readGoalReminder(async (goals) => {
       await goals.createGoal({ objective: 'work' });
       await goals.setBudgetLimits({ budgetLimits: { turnBudget: 2 } }, 'model');
@@ -217,8 +189,8 @@ describe('GoalInjection content', () => {
       await goals.incrementTurn();
       await goals.setBudgetLimits({ budgetLimits: { turnBudget: 2 } }, 'model');
     }))!;
-    expect(text).toContain('Blocked after goal budget reached: turn budget 2');
-    expect(text).not.toContain('Budget guidance');
+    expect(text).toContain('currently blocked');
+    expect(text).not.toMatch(/budget/i);
   });
 
   it('references the UpdateGoal tool', async () => {
@@ -229,11 +201,11 @@ describe('GoalInjection content', () => {
     expect(text).toContain('do not write a progress report');
   });
 
-  it('references the SetGoalBudget tool', async () => {
+  it('does not mention SetGoalBudget in the goal reminder', async () => {
     const text = (await readGoalReminder(async (goals) => {
       await goals.createGoal({ objective: 'work for up to 20 turns' });
     }))!;
-    expect(text).toContain('SetGoalBudget');
+    expect(text).not.toContain('SetGoalBudget');
   });
 
   it('rejects goal creation and resume when UpdateGoal is disabled but keeps cancel available', async () => {
@@ -270,8 +242,8 @@ describe('GoalInjection content', () => {
     expect(text).not.toContain('\n\n\n');
     expect(text).toContain('</untrusted_objective>\n<untrusted_completion_criterion>');
     expect(text).toContain('</untrusted_completion_criterion>\n\nStatus: active');
-    expect(text).toMatch(/Progress: [^\n]*\.\nBudgets: /);
-    expect(text).toMatch(/Budgets: [^\n]*\.\nBudget guidance: /);
+    expect(text).toMatch(/Progress: [^\n]*\.\n\nWork until/);
+    expect(text).not.toMatch(/budget/i);
   });
 
   it('sends the full reminder with the edited objective on the next new turn only', async () => {
@@ -522,56 +494,4 @@ describe('GoalInjection tail anchor', () => {
   });
 });
 
-describe('buildBudgetGuidance', () => {
-  const baseGoal: GoalSnapshot = {
-    goalId: 'g1',
-    objective: 'ship feature',
-    status: 'active',
-    turnsUsed: 1,
-    tokensUsed: 100,
-    inputTokensUsed: 50,
-    outputTokensUsed: 50,
-    wallClockMs: 120_000,
-    budget: {
-      tokenBudget: null,
-      turnBudget: null,
-      wallClockBudgetMs: null,
-      remainingTokens: null,
-      remainingTurns: null,
-      remainingWallClockMs: null,
-      tokenBudgetReached: false,
-      turnBudgetReached: false,
-      wallClockBudgetReached: false,
-      overBudget: false,
-      inputTokensUsed: 50,
-      outputTokensUsed: 50,
-    },
-    createdAt: 0,
-    updatedAt: 0,
-  };
 
-  it('includes wall-clock pacing guidance within and nearing budget', () => {
-    const within = buildBudgetGuidance({
-      ...baseGoal,
-      budget: {
-        ...baseGoal.budget,
-        wallClockBudgetMs: 600_000,
-        remainingWallClockMs: 480_000,
-      },
-    });
-    expect(within).toContain('within budget');
-    expect(within).toContain('Pace deep investigation and verification within the remaining 8m00s wall-clock budget.');
-
-    const nearing = buildBudgetGuidance({
-      ...baseGoal,
-      wallClockMs: 510_000,
-      budget: {
-        ...baseGoal.budget,
-        wallClockBudgetMs: 600_000,
-        remainingWallClockMs: 90_000,
-      },
-    });
-    expect(nearing).toContain('nearing a budget');
-    expect(nearing).toContain('Prioritize verification and final checks within the remaining 1m30s wall-clock budget.');
-  });
-});

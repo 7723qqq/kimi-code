@@ -15,8 +15,8 @@ it('keeps keyword and number syntax readable on both code surfaces', () => {
     const colors = css.match(new RegExp(`--markdown-syntax-${role}-color: light-dark\\((#[\\da-f]{6}), (#[\\da-f]{6})\\)`))!;
     expect(colors).not.toBeNull();
     for (const index of [1, 2]) {
-      const foreground = luminance(colors[index]!);
-      const background = luminance(backgrounds[index]!);
+      const foreground = luminance(colors[index]);
+      const background = luminance(backgrounds[index]);
       expect((Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05)).toBeGreaterThanOrEqual(4.5);
     }
   }

@@ -5,7 +5,7 @@ import type { CacheObservation } from '#/features/usage/agent/cacheObservation';
 import { annotateBundledSkillParts, isSkillActivationPart } from '#human/agent/origin';
 import type { FinishReason } from '@moonshot-ai/core/llm/response';
 import type { ContentPart, TextPart } from '#human/llm/message';
-import type { TokenUsage } from '#human/llm/usage';
+import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 
 export type {
   CacheBreakCause,

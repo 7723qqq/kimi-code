@@ -336,10 +336,10 @@ describe('TowerExecTool', () => {
       });
       const registration = agent.get(IAgentToolExecutorService).registerHook({
         starting: async (event) => {
-          if (event.call.name !== 'TowerSend') return undefined;
+          if (event.call.name !== 'TowerSend') return;
           markEntered();
           await hookGate;
-          return undefined;
+          return;
         },
       });
       try {
@@ -548,7 +548,7 @@ describe('TowerExecTool', () => {
         },
         { once: true },
       );
-      setTimeout(() => abortController.abort('user cancel'), 100).unref();
+      setTimeout(() =>{  abortController.abort('user cancel'); }, 100).unref();
       const abortedResponse = await running.wait();
       toolExecutor.release(running.taskId);
       expect(abortedResponse.outcome.type).not.toBe('success');
@@ -576,7 +576,7 @@ describe('TowerExecTool', () => {
             if (token === IEventBus) return agent.get(IEventBus);
             if (token === IEventDispatcher) return agent.get(IEventDispatcher);
             if (token === IAgentLifecycleService) return lifecycleAdapter;
-            return undefined;
+            return;
           },
         },
       } as never;
@@ -602,7 +602,7 @@ describe('TowerExecTool', () => {
                 if (token === IAgentScopeContext) {
                   return { agentId, agentContext: stubAgentContext(agentId, 1) };
                 }
-                return undefined;
+                return;
               },
             },
           });
@@ -654,7 +654,7 @@ describe('TowerExecTool', () => {
         },
         { once: true },
       );
-      const watchdog = setTimeout(() => controller.abort('fleet spawn deadlocked'), 5_000);
+      const watchdog = setTimeout(() =>{  controller.abort('fleet spawn deadlocked'); }, 5_000);
       try {
         const response = await handler.wait();
         expect(controller.signal.aborted).toBe(false);
@@ -694,7 +694,7 @@ describe('TowerExecTool', () => {
     const approval = {
       _serviceBrand: undefined,
       requestToolApproval,
-      resolvePermissionResolution: async () => undefined,
+      resolvePermissionResolution: async () => {},
       formatDenyMessage: (message: string) => message,
       formatApprovalRejectionMessage: (_name: unknown, result: { decision: string }) => `denied: ${result.decision}`,
     } as unknown as IAgentToolApprovalService;
@@ -740,7 +740,7 @@ describe('TowerExecTool', () => {
         handlers: () => parentExecutor.handlers(),
         handler: (taskId) => parentExecutor.handler(taskId),
         handlerForCall: (callId) => parentExecutor.handlerForCall(callId),
-        release: (taskId) => parentExecutor.release(taskId),
+        release: (taskId) =>{  parentExecutor.release(taskId); },
         recordDupType: () => {},
       };
       const workerIx = agent.get(IInstantiationService).createChild(new ServiceCollection(
@@ -879,7 +879,7 @@ describe('TowerExecTool', () => {
             if (id === IAgentScopeContext) {
               return { agentId: createdAgentId, agentContext: stubAgentContext(createdAgentId, 1) };
             }
-            return undefined;
+            return;
           },
         },
       } as never;
@@ -896,7 +896,7 @@ describe('TowerExecTool', () => {
             if (id === IEventBus) return agent.get(IEventBus);
             if (id === IEventDispatcher) return agent.get(IEventDispatcher);
             if (id === IAgentLifecycleService) return lifecycleStub;
-            return undefined;
+            return;
           },
         },
       } as never;
@@ -1075,7 +1075,7 @@ describe('TowerExecTool', () => {
             if (id === (IAgentScopeContext as unknown)) {
               return { agentId: createdAgentId, agentContext: stubAgentContext(createdAgentId, 1) };
             }
-            return undefined;
+            return;
           },
         },
       } as never;
@@ -1092,7 +1092,7 @@ describe('TowerExecTool', () => {
             if (id === (IEventBus as unknown)) return agent.get(IEventBus);
             if (id === (IEventDispatcher as unknown)) return agent.get(IEventDispatcher);
             if (id === (IAgentLifecycleService as unknown)) return lifecycleStub;
-            return undefined;
+            return;
           },
         },
       } as never;

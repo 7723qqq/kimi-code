@@ -219,10 +219,10 @@ async function withQueueMutationLock<T>(
 ): Promise<T> {
   const filePath = goalQueuePath(session);
   const previous = queueMutationLocks.get(filePath) ?? Promise.resolve();
-  const run = previous.catch(() => undefined).then(work);
+  const run = previous.catch(() => {}).then(work);
   const lock = run.then(
-    () => undefined,
-    () => undefined,
+    () => {},
+    () => {},
   );
   queueMutationLocks.set(filePath, lock);
   try {

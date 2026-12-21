@@ -92,7 +92,7 @@ export class CoordinatorRoundBudget {
         counted: false,
         round: state.rounds,
         blockReason:
-          `Coordinator read/poll budget (${String(this.blockAt)} rounds) exceeded in this turn. ` +
+          'Too many read/poll rounds in this turn. ' +
           'Stop polling and dispatch work, ask or answer the person, or deliver your response now.',
       };
     }
@@ -106,8 +106,7 @@ export class CoordinatorRoundBudget {
     if (!state.reminded && state.rounds >= this.remindAt) {
       state.reminded = true;
       reminder =
-        `Coordination round ${String(state.rounds)}/${String(this.blockAt)}: ` +
-        'prefer delegating open work with SuperAgentDispatch or responding to the person instead of further polling.';
+        'You are polling repeatedly. Prefer delegating open work with SuperAgentDispatch or responding to the person instead of further polling.';
     }
 
     return {

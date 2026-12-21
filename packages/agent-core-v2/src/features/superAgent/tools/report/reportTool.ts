@@ -71,7 +71,7 @@ export class SuperAgentReportTool implements ISuperAgentReportTool {
             assignmentId,
             this.sessionContext.sessionId,
           );
-          if (!result.accepted && result.reason === 'stale-assignment') {
+          if (!result.accepted) {
             return { isError: true, output: describeReport(result) };
           }
           return { output: describeReport(result) };

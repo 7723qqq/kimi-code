@@ -4,8 +4,8 @@ import {
   validParameterNamesFromSchema,
   type JsonType,
   type ToolArgsValidator,
-} from '#/tool/args';
-import { repairToolArgs, type ToolArgsRepairResult } from '#/tool/repair';
+} from '@moonshot-ai/core/tool/args';
+import { repairToolArgs, type ToolArgsRepairResult } from '@moonshot-ai/core/tool/repair';
 
 import type { ExecutableTool } from './types';
 

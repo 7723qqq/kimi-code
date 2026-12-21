@@ -18,9 +18,7 @@ import type { LlmRequest, ThinkingEffort } from '@moonshot-ai/core/llm/request';
 import type { LlmRecoveryRecord } from '@moonshot-ai/core/llm/policy/recovery';
 import { llmErrorRequestId, type LlmNoticeInput, type LlmOutcome, type LlmRunEvent, type LlmTiming } from '@moonshot-ai/core/llm/response';
 import { hasStrictStructureRecovery } from '@moonshot-ai/core/llm/policy/structure';
-import { emptyUsage, grandTotal, inputTotal, type TokenUsage } from '@moonshot-ai/core/llm/usage';
-import { usageFromCore } from '#human/llm/usage';
-import { fromCoreMessage } from '#/llm-adapter/contract/message';
+import { grandTotal, inputTotal, isCacheReported, usageSourceOf, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 import {
   APIStatusError,
   classifyApiError,
@@ -29,7 +27,6 @@ import {
   isRetryableGenerateError,
 } from '#/features/providerCatalog/catalog/errors';
 import { IEventDispatcher } from '#/state/eventDispatcher';
-import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
 import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
 import { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
 import { defineState } from '#/state/state';
@@ -147,7 +144,6 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
     @ISessionUsageService private readonly usage: ISessionUsageService,
-    @ISessionTokenCountingService private readonly tokenCounting: ISessionTokenCountingService,
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
     @IAgentStateService private readonly states: IAgentStateService,
     @ISessionRequestAttributionService private readonly attribution: ISessionRequestAttributionService,
@@ -372,8 +368,7 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
   ): void {
     const request = observation.requireContext();
     observation.setRequestId(outcome.requestId);
-    const { message, usage, timing } = outcome;
-    const normalizedUsage = usageFromCore(usage);
+    const { usage, timing } = outcome;
     const recorded = observation.recorded;
     if (request.promptCacheProbe === 'compaction') {
       const baseline = this.lastTurnMeasuredRequest;
@@ -390,7 +385,7 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
         turn_id: request.source.turnId,
         provider_type: request.model.providerType ?? request.model.protocol,
         protocol: request.model.protocol,
-        ...cacheProbeUsage(normalizedUsage),
+        ...cacheProbeUsage(usageSourceOf(usage) === 'remote' ? usage : undefined),
         model_match: modelMatch,
         tools_match: compared && recorded !== undefined ? recorded.toolsHash === baseline.toolsHash : undefined,
         system_prompt_match: compared && recorded !== undefined ? recorded.systemPromptHash === baseline.systemPromptHash : undefined,
@@ -409,7 +404,7 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
         historyHash: recorded.historyHash,
         projection: recorded.projection,
         thinkingEffort: request.thinkingEffort,
-        usage: normalizedUsage,
+        usage,
       });
     }
     if (recorded !== undefined && usage !== undefined && inputTokens !== undefined && inputTokens + usage.output > 0) {
@@ -440,22 +435,11 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
     void this.usage.record(
       this.scopeContext.agentContext,
       request.modelAlias,
-      normalizedUsage,
+      usage,
       request.source,
       observation.startedAt,
     );
-    if (normalizedUsage !== undefined) {
-      const { attributes: _attributes, ...responseMessage } = message;
-      this.tokenCounting.measured(
-        this.scopeContext.agentContext,
-        (observation.media.previousMediaRecovery === undefined
-          ? request.messages
-          : (recorded?.messages ?? request.messages)).map(fromCoreMessage),
-        [fromCoreMessage(responseMessage)],
-        normalizedUsage,
-      );
-    }
-    this.logResponse(request.logFields, usage ?? emptyUsage(), timing);
+    this.logResponse(request.logFields, usage, timing);
   }
 
   failRequest(
@@ -625,10 +609,11 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
   private trackCacheBreak(curr: MeasuredRequest, messages: readonly Message[]): void {
     const prev = this.states.get(llmRequesterLastMeasuredRequestKey);
     if (prev === undefined || prev.contextRevision !== curr.contextRevision) return;
+    if (!isCacheReported(prev.usage) || !isCacheReported(curr.usage)) return;
     const prevRead = prev.usage.inputCacheRead;
     const currRead = curr.usage.inputCacheRead;
     const prevTotal = grandTotal(prev.usage);
-    if (prevRead === undefined || currRead === undefined || prevTotal === undefined) return;
+    if (prevRead === undefined || currRead === undefined) return;
     const readDrop = prevRead - currRead;
     const reusableDrop = prevTotal - currRead;
     const readBreak = currRead < prevRead * CACHE_BREAK_DROP_RATIO && readDrop > CACHE_BREAK_MIN_DROP_TOKENS;

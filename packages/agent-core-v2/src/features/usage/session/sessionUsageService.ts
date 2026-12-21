@@ -4,7 +4,7 @@ import type { AgentContext } from '#/agent/agentContext/agentContext';
 import { agentSpaceOf } from '#/agent/agentContext/agentSpace';
 import type { AgentLLMRequestSource, UsageRecordedContext, UsageStatus } from '#/features/usage/agent/usage';
 import { copyUsage } from '#/features/usage/agent/usageOps';
-import { emptyUsage, type TokenUsage } from '#human/llm/usage';
+import { emptyUsage, toPublicUsage, usageSourceOf, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 
 import { ISessionUsageService } from './sessionUsage';
 import { UsageAgentModelDefinition } from './usageAgentModel';
@@ -22,16 +22,15 @@ export class SessionUsageService extends Service implements ISessionUsageService
     source?: AgentLLMRequestSource,
     requestStartedAt?: number,
   ): Promise<void> {
-    const recordedUsage = usage ?? emptyUsage();
-    const { firstRecord, previousRecordedAt } = await agentSpaceOf(agent).use(
-      UsageAgentModelDefinition,
-      (m) => m.record({ model, usage: recordedUsage, source }),
+    const recordedUsage = usage === undefined ? emptyUsage() : toPublicUsage(usage);
+    const { firstRecord, previousRecordedAt } = await agentSpaceOf(agent).use(UsageAgentModelDefinition, (m) =>
+      m.record({ model, usage: recordedUsage, source }),
     );
     this.onDidRecordEmitter.fire({
       agent,
       model,
       usage: copyUsage(recordedUsage),
-      usageReported: usage !== undefined,
+      usageReported: usage !== undefined && usageSourceOf(usage) === 'remote',
       source,
       requestStartedAt,
       firstRecord,

@@ -27,7 +27,7 @@ import {
 } from '#/agent/toolExecutor/toolExecutor';
 import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
 import { stubTaskOutputService } from './stubs';
-import {
+import type {
   ToolCallStarted,
   ToolProgress,
   ToolResultEvent,
@@ -574,10 +574,10 @@ describe('AgentToolExecutorService', () => {
       parameters: { type: 'object', properties: {}, additionalProperties: false },
     });
     registry.register(tool);
-    const validating = mock(() => undefined);
-    const starting = mock(() => undefined);
-    const permitting = mock(() => undefined);
-    const beforeExecute = mock(() => undefined);
+    const validating = mock(() => {});
+    const starting = mock(() => {});
+    const permitting = mock(() => {});
+    const beforeExecute = mock(() => {});
     disposables.add(executor.registerHook({ validating, starting, permitting, beforeExecute }));
 
     const results = await execute([
@@ -798,7 +798,7 @@ describe('AgentToolExecutorService', () => {
     registry.register(childTool);
     const configStub = {
       _serviceBrand: undefined,
-      get: () => undefined,
+      get: () => {},
     } as unknown as IConfigService;
     registry.register(new RunCodeTool(configStub, ix) as unknown as ExecutableTool);
 
@@ -1635,11 +1635,11 @@ describe('same-batch tool ordering', () => {
     executor.registerHook({
       starting: (context) => {
         if (context.call.name === 'vetoed') return { reject: 'vetoed by hook' };
-        return undefined;
+        return;
       },
       permitting: (context) => {
         if (context.call.name === 'needs-approval') return approvalGate.promise;
-        return undefined;
+        return;
       },
       beforeExecute: (context) => {
         if (context.call.name === 'exclusive') laterReady.resolve();
@@ -1657,9 +1657,9 @@ describe('same-batch tool ordering', () => {
 
     approvalGate.resolve({ reject: 'denied by user' });
     const results = await Promise.all([denied.wait(), vetoed.wait(), exclusive.wait()]);
-    expect(results[0]!.outcome.type).toBe('failed');
-    expect(results[1]!.outcome.type).toBe('failed');
-    expect(results[2]!.outcome.type).toBe('success');
+    expect(results[0].outcome.type).toBe('failed');
+    expect(results[1].outcome.type).toBe('failed');
+    expect(results[2].outcome.type).toBe('success');
     expect(order).toEqual(['exclusive']);
     executor.release(denied.taskId);
     executor.release(vetoed.taskId);
@@ -1749,9 +1749,9 @@ describe('same-batch tool ordering', () => {
     const stopping = aborted.stop('cancel');
     prepareGate.resolve();
     const results = await Promise.all([failing.wait(), stopping, exclusive.wait()]);
-    expect(results[0]!.outcome.type).toBe('failed');
-    expect(results[1]!.outcome.type).toBe('aborted');
-    expect(results[2]!.outcome.type).toBe('success');
+    expect(results[0].outcome.type).toBe('failed');
+    expect(results[1].outcome.type).toBe('aborted');
+    expect(results[2].outcome.type).toBe('success');
     expect(order).toEqual(['exclusive']);
     executor.release(failing.taskId);
     executor.release(aborted.taskId);
@@ -1998,7 +1998,7 @@ describe('onBeforeExecuteTool veto semantics', () => {
     executor.onBeforeExecuteTool((event) => {
       event.waitUntil(async () => {
         fulfilled.push('first');
-        return undefined;
+        return;
       });
     });
     executor.onBeforeExecuteTool((event) => {
@@ -2010,7 +2010,7 @@ describe('onBeforeExecuteTool veto semantics', () => {
     executor.onBeforeExecuteTool((event) => {
       event.waitUntil(async () => {
         fulfilled.push('third');
-        return undefined;
+        return;
       });
     });
 
@@ -2025,7 +2025,7 @@ describe('onBeforeExecuteTool veto semantics', () => {
     const tool = new TestTool('echo');
     registry.register(tool);
     executor.onBeforeExecuteTool((event) => {
-      event.waitUntil(async () => undefined);
+      event.waitUntil(async () => {});
     });
 
     const results = await execute([toolCall('call_echo', 'echo', { text: 'hi' })]);
@@ -2046,10 +2046,10 @@ describe('onBeforeExecuteTool veto semantics', () => {
 
     expect(captured).toBeDefined();
     const closed = captured!;
-    expect(() => closed.waitUntil(async () => undefined)).toThrow(
+    expect(() =>{  closed.waitUntil(async () => {}); }).toThrow(
       'waitUntil can NOT be called asynchronously',
     );
-    expect(() => closed.veto({ output: 'x', isError: true })).toThrow(
+    expect(() =>{  closed.veto({ output: 'x', isError: true }); }).toThrow(
       'veto can NOT be called asynchronously',
     );
   });
@@ -2059,7 +2059,7 @@ describe('onWillExecuteTool', () => {
   it('awaits registered waitUntil work before executing the tool', async () => {
     const tool = new TestTool('echo');
     registry.register(tool);
-    const gate = deferred<void>();
+    const gate = deferred();
     executor.onWillExecuteTool((event) => {
       event.waitUntil(gate.promise);
     });
@@ -2241,6 +2241,61 @@ describe('truncation pipeline', () => {
       ),
     );
     expect(readFileSync(outputPath, 'utf8')).toBe(fullOutput);
+  });
+
+  it('passes the target file path from tool args into path-aware redaction', async () => {
+    const bearer = `Bearer ${'B'.repeat(32)}`;
+    const payload = `AUTH: ${bearer}\n${'x'.repeat(99)}\n`.repeat(600);
+    const tool = new TestTool('Leaky', { result: { output: payload } });
+    registry.register(tool);
+
+    const [redacted] = await execute([
+      toolCall('call_leaky_src', 'Leaky', { path: 'src/session-store.ts' }),
+    ]);
+    expect(redacted?.truncated).toBe(true);
+    const redactedText = redacted?.output;
+    expect(typeof redactedText).toBe('string');
+    if (typeof redactedText !== 'string') throw new Error('expected string output');
+    expect(redactedText).not.toContain(bearer);
+    expect(redactedText).toContain('<REDACTED:TOKEN:');
+    expect(redactedText).toContain('contains_redactions=true');
+
+    const [relaxed] = await execute([
+      toolCall('call_leaky_spec', 'Leaky', { path: 'tests/session-store.spec.ts' }),
+    ]);
+    expect(relaxed?.truncated).toBe(true);
+    const relaxedText = relaxed?.output;
+    expect(typeof relaxedText).toBe('string');
+    if (typeof relaxedText !== 'string') throw new Error('expected string output');
+    expect(relaxedText).toContain(bearer);
+    expect(relaxedText).not.toContain('contains_redactions');
+
+    const [patched] = await execute([
+      toolCall('call_leaky_patch', 'Leaky', {
+        patch: '*** Begin Patch\n*** Update File: fixtures/cassette.spec.ts\n@@\n',
+      }),
+    ]);
+    const patchedText = patched?.output;
+    expect(typeof patchedText).toBe('string');
+    if (typeof patchedText !== 'string') throw new Error('expected string output');
+    expect(patchedText).toContain(bearer);
+    expect(patchedText).not.toContain('contains_redactions');
+  });
+
+  it('keeps a real Read result intact because Read opts out of spill truncation', async () => {
+    const bearer = `Bearer ${'C'.repeat(32)}`;
+    const content = `AUTH: ${bearer}\n${`${'y'.repeat(99)}\n`.repeat(700)}`;
+    await writeFile(join(homeDir, 'fixture.spec.ts'), content, 'utf8');
+
+    const [read] = await execute([
+      toolCall('call_read_spec', 'Read', { path: 'fixture.spec.ts' }),
+    ]);
+    expect(read?.isError).not.toBe(true);
+    expect(read?.truncated).toBeUndefined();
+    const text = read?.output;
+    expect(typeof text).toBe('string');
+    if (typeof text !== 'string') throw new Error('expected string output');
+    expect(text).toContain(bearer);
   });
 
   it('recovers every Glob match through spill and Read when the match limit is disabled', async () => {

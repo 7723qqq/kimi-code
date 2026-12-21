@@ -3,7 +3,7 @@ import { createToolMessage } from '#/llm-adapter/contract/message';
 import type { ContextMessage } from './types';
 
 export const INHERITED_IN_FLIGHT_TOOL_OUTPUT =
-  'This tool call was still executing when this conversation snapshot was inherited from the source agent, so its result is not part of this context. The outcome is unknown — do not assume it succeeded or failed, and do not wait for it.';
+  'This tool call was still executing when this conversation snapshot was captured or compacted, so its result is not part of this context. The outcome is unknown — do not assume it succeeded or failed, and do not wait for it.';
 
 export function closeTrailingOpenToolExchange(
   history: readonly ContextMessage[],

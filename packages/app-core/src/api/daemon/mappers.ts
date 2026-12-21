@@ -1309,6 +1309,14 @@ export function toAppModel(wire: WireModel): AppModel {
     capabilities: wire.capabilities,
     supportEfforts: wire.support_efforts,
     defaultEffort: wire.default_effort,
+    upgrade:
+      wire.upgrade === undefined
+        ? undefined
+        : {
+            model: wire.upgrade.model,
+            migrationMarkdown: wire.upgrade.migration_markdown,
+            retirementAt: wire.upgrade.retirement_at,
+          },
   };
 }
 
@@ -1325,6 +1333,15 @@ export function toAppProvider(wire: WireProvider): AppProvider {
     hasApiKey: wire.has_api_key,
     status: wire.status,
     models: wire.models,
+    ...(wire.registry === undefined
+      ? {}
+      : {
+          registry: {
+            id: wire.registry.id,
+            url: wire.registry.url,
+            excluded: [...wire.registry.excluded],
+          },
+        }),
   };
 }
 
@@ -1345,6 +1362,9 @@ export function toAppCatalogProvider(wire: WireCatalogProvider): AppCatalogProvi
       maxContextSize: model.max_context_size,
       capabilities: model.capabilities,
       reasoning: model.reasoning,
+      ...(model.max_output_size !== undefined ? { maxOutputSize: model.max_output_size } : {}),
+      ...(model.support_efforts !== undefined ? { supportEfforts: model.support_efforts } : {}),
+      ...(model.off_effort !== undefined ? { offEffort: model.off_effort } : {}),
     })),
   };
 }

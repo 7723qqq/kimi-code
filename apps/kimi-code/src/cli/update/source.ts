@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { existsSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { getBunEmbeddedAssetSource } from '#/native/bun-assets';
+import { t } from '#/i18n';
 import { resolveCommandPath } from '#/utils/process/resolve-command';
 
 import { NPM_PACKAGE_NAME, type InstallSource } from './types';
@@ -25,7 +26,7 @@ function getHostPackageRoot(): string {
     if (parent === dir) break;
     dir = parent;
   }
-  throw new Error(`Could not locate package.json near ${MODULE_DIR}`);
+  throw new Error(t('tui.statusMessages.updateSourcePackageRootMissing', { path: MODULE_DIR }));
 }
 
 /**
@@ -100,7 +101,7 @@ function npmCommand(platform: NodeJS.Platform): string {
 function npmGlobalPrefix(platform: NodeJS.Platform): Promise<string> {
   const resolved = resolveCommandPath(npmCommand(platform));
   if (resolved === undefined) {
-    return Promise.reject(new Error('npm was not found in PATH'));
+    return Promise.reject(new Error(t('tui.statusMessages.updateSourceNpmNotFound')));
   }
   return execFileText(resolved, ['prefix', '-g'], platform).then((text) => text.trim());
 }

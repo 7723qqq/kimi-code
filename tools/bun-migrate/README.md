@@ -32,15 +32,21 @@ offered:
 
 | package        | Bun               | verified members                                                                                             |
 | -------------- | ----------------- | ------------------------------------------------------------------------------------------------------------ |
-| `yaml`         | `Bun.YAML`        | `parse`, `stringify`                                                                                         |
-| `js-yaml`      | `Bun.YAML`        | `load`, `dump`                                                                                               |
-| `smol-toml`    | `Bun.TOML`        | `parse`, `stringify`                                                                                         |
+| `yaml`         | `Bun.YAML`        | `parse` (verified) — `stringify` is output-sensitive and stays report-only                                   |
+| `js-yaml`      | `Bun.YAML`        | `load` maps to `parse` (verified) — `dump` stays report-only                                                 |
+| `smol-toml`    | `Bun.TOML`        | **report-only**: dates become Temporal values, stringify array spacing and error classes differ             |
 | `json5`        | `Bun.JSON5`       | `parse`, `stringify`                                                                                         |
 | `strip-ansi`   | `Bun.stripANSI`   | default export                                                                                               |
 | `string-width` | `Bun.stringWidth` | default export                                                                                               |
 | `which`        | `Bun.which`       | `sync`, which maps to `Bun.which(...)` directly because `Bun.which` is synchronous and has no `.sync` member |
 | `semver`       | `Bun.semver`      | **report-only**: only `order` and `satisfies` exist; `sort`, `valid`, `gt`, `maxSatisfying` do not           |
 | `marked`       | `Bun.markdown`    | **report-only**: only the simplest `parse` to html overlaps                                                  |
+| `diff`         | `Bun.diff`        | **report-only**: no timeout option or `undefined` result, different key order and line-ending grouping       |
+| `jsonc-parser` | `Bun.JSONC`       | **report-only**: `parse` overlaps, but AST lookup/edit APIs are missing                                      |
+| `tar`          | `Bun.Archive`     | **report-only**: simple single-entry tar.gz extraction only; `files()` loads all entries into memory         |
+| `yauzl`        | `Bun.Archive`     | **report-only**: lazy streaming and zip-bomb guards are caller-owned with `Bun.Archive`                      |
+| `yazl`         | `Bun.Archive`     | **report-only**: finite file maps can use `Bun.Archive.write`; lazy streaming exports cannot                  |
+| `picomatch`    | `Bun.Glob`        | **report-only**: dotfile and negation semantics differ from picomatch's defaults                             |
 
 A replacement is offered only when _every_ imported member was verified. `import
 { satisfies } from 'semver'` is refused even though that one member works,
@@ -110,11 +116,11 @@ found. Every entry below was proven by running both runtimes, not read off a doc
 | finding                             | why the Bun-native API is not a drop-in                                                                                                                                                                                                                                    |
 | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `deflateSync`, `inflateSync`        | **Different format.** Node's `deflateSync` emits a zlib wrapper (`78 9c` header, adler32 tail); `Bun.deflateSync` emits raw deflate with neither. `Bun.inflateSync` rejects every stream `deflateSync` produces, and Node rejects every stream `Bun.deflateSync` produces. |
-| `deflateRawSync`                    | Same format, different bytes. Identical up to 200 bytes, divergent from 500 up because the two pick different block boundaries. Both inflate correctly, but anything that hashes or compares the compressed output sees a different value.                                 |
+| `deflateRawSync`                    | Same format, different bytes. On Bun 1.5, even a 5-byte repeated payload differs from Node; empty and 1-byte payloads still match. Both inflate correctly, but anything that hashes or compares the compressed output may see a different value. |
 | `isDeepStrictEqual`                 | **Ownership semantics differ.** `isDeepStrictEqual({a: undefined}, {})` is `false`; `Bun.deepEquals` returns `true` because it ignores an undefined-valued key.                                                                                                            |
 | `readFile`, `writeFile`, `copyFile` | Measured slower or equal. `Bun.file().text()` ran at 0.57-0.86x of `readFile`, `Bun.write` at 0.34-0.78x of `writeFile` across the measured sizes. Both sides are Bun; the `node:` path happens to be the faster one here. |
 | `pathToFileURL`                     | On Windows, Node's resolution gives `/tmp/x` -> `file:///D:/tmp/x`; Bun's gives `file:///tmp/x`. Different URL, different file.                                                                                                                                            |
-| `readFileSync`, `writeFileSync`     | `Bun.file()` is lazy and `Bun.write` is async, so a sync call site would change timing or control flow.                                                                                                                                                                    |
+| `readFileSync`, `writeFileSync`     | `Bun.file()` is lazy and `Bun.write` still returns a promise, so a sync call site would change timing or control flow. Bun 1.5 makes small `Bun.write` payloads visible to an immediate synchronous read, but that timing is not a contract. |
 | `spawnSync`                         | Node takes `(cmd, args, opts)` and returns `{status,stdout,stderr}`; Bun takes an argv array and returns `{exitCode,...}`. Both the call shape and the result fields differ.                                                                                               |
 | `brotliCompressSync`, `util.format` | Bun exposes no equivalent API, so there is nothing to swap to. The call keeps running Bun's own `node:zlib` / `node:util` implementation.                                                                                                                                  |
 
@@ -125,10 +131,10 @@ implementations rather than two process start-ups:
 
 | rule                                               | measured range                                      | note                                                                    |
 | -------------------------------------------------- | --------------------------------------------------- | ----------------------------------------------------------------------- |
-| `gzipSync` -> `Buffer.from(Bun.gzipSync(...))`     | 3.0x at 1 MB up to 39.6x at 16 B                    | faster, wrapper preserves Node's Buffer type; see the byte caveat below |
+| `gzipSync` -> `Buffer.from(Bun.gzipSync(...))`     | faster across sizes; Bun 1.5 test payload measured about 1.4x (historical 3.0x-39.6x on Bun 1.4.4) | wrapper preserves Node's Buffer type; see the byte caveat below |
 | `stripVTControlCharacters` -> `Bun.stripANSI`      | 14.7x at 26 KB up to 16.4x at 260 B                 | flat across sizes                                                       |
 | `gunzipSync` -> `Buffer.from(Bun.gunzipSync(...))` | 2.2x at 1 MB up to 33.3x at 16 B                    | wrapper preserves the Buffer type                                       |
-| `zstdCompressSync` -> `Bun.zstdCompressSync`       | 1.4x at 100 KB up to 8.3x at 16 B                   | frames are byte-identical, unlike gzip                                  |
+| `zstdCompressSync` -> `Bun.zstdCompressSync`       | 1.4x at 100 KB up to 8.3x at 16 B                   | frames are interoperable but not guaranteed byte-identical (Bun 1.5 diverges on some payloads) |
 | `zstdDecompressSync` -> `Bun.zstdDecompressSync`   | 1.6x at 100 KB up to 80.7x at 16 B                  |                                                                         |
 | `globSync` -> `Bun.Glob`                           | 2.0x-5.3x                                           | wider with directory size                                               |
 | `createHash` one-shot -> `Bun.CryptoHasher.hash`   | 1.4x-3.1x, parity from 100 KB                       | the emitted form for `createHash(alg).update(x).digest(enc)`            |
@@ -169,8 +175,10 @@ That was wrong, and the way it was wrong matters.
 Inside one Bun process, `require('node:zlib').gzipSync` and `Bun.gzipSync` do
 produce the same bytes — because Bun's `node:zlib` _is_ `Bun.gzipSync`, so the
 comparison is a tautology. Against a stream produced by real Node, they differ:
-measured across ten payloads, eight differed, and the widest case
-(`'compressible ' x 1000`) came out 76 bytes from Node against 125 bytes from Bun.
+on Bun 1.4.4 eight of ten measured payloads differed; re-measured on Bun 1.5.0,
+even `'x' * 16` and `'x' * 100` differ, so no measured payload is byte-identical.
+On Bun 1.4.4 the widest case (`'compressible ' x 1000`) came out 76 bytes from
+Node against 125 bytes from Bun.
 
 Both directions decode correctly, so a migrated program keeps working and any
 stored archive stays readable. What breaks is a checksum over the compressed
@@ -188,11 +196,11 @@ Full matrices — every algorithm, size and operation, with the iteration count 
 each row — are in [`PERFORMANCE.md`](PERFORMANCE.md).
 
 **The intent is that a rule cannot claim "faster" without a row there. It is not
-met yet.** Measured against the current rule table, twelve `speed` rules have no
+met yet.** Measured against the current rule table, eleven `speed` rules have no
 row in `PERFORMANCE.md`: `crypto-createHmac`, `zlib-zstdCompressSync`,
 `zlib-zstdDecompressSync`, `zlib-inflateRawSync`,
 `fs-globSync` (a Glob section exists, but its rows are not tied to this rule), and
-the seven npm package rules (`yaml`, `js-yaml`, `smol-toml`, `json5`, `strip-ansi`,
+the six npm package rules (`yaml` parse, `js-yaml` load, `json5`, `strip-ansi`,
 `string-width`, `which`). The zstd row in the table above comes from a one-off run
 on this machine and has no matrix entry; every one of these summaries says
 "measured" on the strength of the probe in `test/performance.test.mjs`, which
@@ -206,22 +214,24 @@ in practice today: a rule's claim is backed by a direction test, and only the si
 `gzipSync` and `gunzipSync` decode each other's output in both directions, which
 is why they are rewritten while `deflate` is not: gzip carries its own header and
 CRC, so the two runtimes agree on the format. They do **not** agree on the exact
-bytes — against a stream Node produced, 8 of 10 measured payloads differed. See the
-table in [`PERFORMANCE.md`](PERFORMANCE.md) before relying on a checksum over
-compressed output.
+bytes — against a stream Node produced, 8 of 10 measured payloads differed on
+Bun 1.4.4, and Bun 1.5.0 now differs even at 16 and 100 bytes. See the table in
+[`PERFORMANCE.md`](PERFORMANCE.md) before relying on a checksum over compressed
+output.
 
-### zstd does agree on the exact bytes
+### zstd frames are interoperable, not guaranteed byte-identical
 
-`zstdCompressSync` looks like the gzip case and is not. Measured across 25 payloads
-from 1 byte to 32 MB — random bytes, ASCII text, JSON lines, long zero runs, this
-file's own source — Node 24.9.0 and Bun 1.4.4 produced **identical frames every
-time**, and each runtime decoded the other's output. So the rule may claim byte
-identity, and a checksum over compressed output survives the migration.
+`zstdCompressSync` used to look like a byte-exact exception: measured across 25
+payloads on Node 24.9.0 and Bun 1.4.4, every frame matched and each runtime
+decoded the other's output. Re-measured on Bun 1.5.0, the 32 KB zeros and 4 KB
+pseudo-random payloads now differ from Node while the small text cases still
+match; both runtimes still decode each other's output.
 
-The earlier wording said "cross-runtime frames decode but are not byte-identical".
-That sentence was inherited from the gzip finding rather than measured for zstd; the
-claim is now pinned by `differential.test.mjs`, which fails if the frames ever
-diverge.
+The rule therefore claims interoperability, not checksum stability.
+`differential.test.mjs` pins both the matching and diverging payloads, and
+`candidates.test.mjs` verifies round-trip decoding in both directions. A stored
+archive stays readable, but code that hashes compressed output may see a
+different value.
 
 The measurement also produced two whole-project facts that no pairing captures,
 and both argue against treating a migration as a strict win:
@@ -660,11 +670,11 @@ the honest shape of it.
 | table                                     | rules | auto-applied |
 | ----------------------------------------- | ----- | ------------ |
 | `node:` builtins                          | 23    | 10           |
-| npm packages                              | 13    | 7            |
+| npm packages                              | 19    | 6            |
 | module-level (`node:sqlite`, `node:http`) | 2     | 0            |
 | capability-level (`sharp`)                | 1     | 0            |
 
-Bun exposes 112 top-level members; 25 are referenced by a rule. The rest fall
+Bun 1.5 exposes 113 top-level members; rules reference a subset. The rest fall
 into two groups, and only one of them is a gap:
 
 - **No Node counterpart exists.** `Bun.S3Client`, `Bun.redis`, `Bun.sql`,
@@ -680,6 +690,45 @@ into two groups, and only one of them is a gap:
 The second list is where further work would go. Each addition needs the same
 treatment as the existing entries: a verified differential, a stated condition,
 and a measured or behavioural reason to prefer the Bun side.
+
+### Bun 1.5 and TypeScript in this repository
+
+Bun 1.5 ships a native multi-core type checker (`bun check`, built on
+typescript-go/TS 7.1) that uses the same `tsconfig` files as `tsc`. The
+workspaces whose `bun check` output matches `tsc` with zero errors now run
+`bun check --no-script` in their `typecheck` scripts: `acp-server`, `core`,
+`i18n`, `i18n-shared`, `migration-legacy`, `node-sdk` (using
+`tsconfig.typecheck.json`), `oauth`, `pi-tui`, `product`, `remote-control`,
+`runtime-shared`, `session-import`, `telemetry`, `transcript`,
+`tree-sitter-bash`, `apps/kimi-code`, `apps/vis/server`, `apps/vis/web`, and the
+main-process half of `apps/desktop` (the Vue renderer still uses `vue-tsc`,
+which understands `.vue` SFCs). On this machine each clean workspace checks in
+roughly 50–600 ms. Five workspaces with pre-existing type errors stay on `tsc`
+until those errors are fixed: `packages/agent-core-v2`, `packages/kap-server`,
+`packages/klient`, `packages/testkit`, and `apps/vscode`.
+
+For AOT builds, `bun run --cwd apps/kimi-code check:native:aot` runs
+`bun check --no-script --aot --explain <staged-entry> --no-pretty` over the
+host target's staged bundle. Run against
+`apps/kimi-code/dist-native/intermediates/bun-stage/win32-x64/bun-entry.ts`:
+exit 0 in about 2 minutes, "No type errors in 763 files", with 268 loop
+warnings (437 output lines) on the emitted bundle.
+`bun lint` and `bun fmt` are available in 1.5, but the root `lint` script
+currently shadows `bun lint` (it would need `--no-script`), and the repo's
+oxlint type-aware ratchet plus custom check chain is stricter than the builtin
+rule set, so those remain evaluated rather than switched.
+
+Actual Bun-runtime migrations landed with Bun 1.5: `binaryArchive.ts` moved from
+`tar` + `yauzl` + `node:crypto` to `Bun.Archive` + `Bun.CryptoHasher` +
+`Bun.file`; `frontmatter.ts` moved `js-yaml.load` to `Bun.YAML.parse`;
+`scripts/native/package.mjs` moved `yazl` to `Bun.Archive.write` with an
+explicit `0o755` entry mode; `scripts/build-plugin-marketplace-cdn.mjs` moved
+both `yazl` and `node:crypto` hashing to `Bun.Archive.write` and
+`Bun.CryptoHasher`. `apps/desktop/src/main/diagnostics/diagnostics-export.ts`
+keeps `yazl` because the Electron main process runs on Node, not Bun. The
+streaming zip/tar guards in plugin archive, session export, feedback packaging
+and desktop release parsing also stay on their libraries until their memory and
+cancellation contracts are redesigned.
 
 ## The failure mode that reports nothing
 
@@ -735,14 +784,16 @@ Seventeen numeric mismatches, curated to four rows a caller can be hurt by:
 The `SSL_OP_*` row is the dangerous one: the OR succeeds, the options word stays
 `0`, and the TLS behaviour you asked for never happens. No error, no warning.
 
-## Function signatures: mostly noise, eight real cases
+## Function signatures: mostly noise, seven real cases
 
 The fourth class. `fn.length` is the number of declared parameters before the
 first default or rest, and code that branches on arity — curry helpers, argument
 validators, `util.promisify` — takes a different path when it moves.
 
-The raw diff is large: **123 arity differences** across 38 modules. Most of them
-are not compatibility problems. Bun implements `fs.promises` as
+The raw diff is large: **111 arity differences** across 38 modules on Bun 1.5.0
+against Node 22.23.2 (123 on Bun 1.4.4 against Node 24.9; Bun 1.5.0 closed
+`crypto.hash`, which now declares three parameters on both runtimes). Most are
+not compatibility problems. Bun implements `fs.promises` as
 `async function (...args)` forwarding to the callback implementation, so the
 declared arity describes the wrapper rather than the API:
 
@@ -757,7 +808,7 @@ Measured: `fsp.readdir` called normally returns the expected entries, `readdir`
 with `promisify` works, and the rest-argument wrapper absorbs any argument count.
 So the difference is invisible unless something reads `.length`.
 
-Eight entries do feed a decision, and they are recorded with both measured values:
+Seven entries do feed a decision, and they are recorded with both measured values:
 
 | member                   | Node     | Bun | why it matters                                                    |
 | ------------------------ | -------- | --- | ----------------------------------------------------------------- |
@@ -766,16 +817,15 @@ Eight entries do feed a decision, and they are recorded with both measured value
 | `crypto.randomInt`       | 3        | 2   | the `(min, max, callback)` form loses a declared parameter        |
 | `crypto.timingSafeEqual` | 0        | 2   | a forwarding wrapper passes arguments Node read from `arguments`  |
 | `crypto.verify`          | 5        | 4   | positional forwarding drops the last argument                     |
-| `crypto.hash`            | 3        | 2   | the `outputEncoding` parameter is no longer declared              |
 | `fs/promises.open`       | 3        | 1   | rest wrapper collapses the arity to one                           |
 | `fs/promises.opendir`    | 3        | 2   | same rest wrapper                                                 |
 
 The negative result is the useful part: `SIGNATURE_DIFF_SUMMARY` records how the
-123 split (95 where Bun declares more, 42 where Node declares none, 41 where Node
+111 split (82 where Bun declares more, 41 where Node declares none, 29 where Node
 declares more) and why, so the table stays small without pretending the rest does
 not exist.
 
-## Error shapes: thirty cases, five confirmed divergences
+## Error shapes: thirty cases, three confirmed divergences
 
 The dimension every `try/catch` depends on. A catch block branches on the
 constructor, the `.code`, `.errno`, `.syscall`, the `.name`, or whether something
@@ -800,14 +850,13 @@ zlib       non-gzip input
 net        occupied port
 ```
 
-**Twenty-five agree; five do not**, and the divergences are recorded with what
-breaks and what to do instead:
+**Twenty-seven agree; three do not**, and the divergences are recorded with what
+breaks and what to do instead. Bun 1.5.0 closed the DNS error-name and EADDRINUSE
+errno gaps, so both of those cases now match Node:
 
 | observable                                      | Node              | Bun                            | breaks                                                                                |
 | ----------------------------------------------- | ----------------- | ------------------------------ | ------------------------------------------------------------------------------------- |
 | `err.constructor.name` for an aborted `fs` read | `AbortError`      | `Error`, with only `.name` set | `instanceof AbortError` and `constructor.name === 'AbortError'` are both false on Bun |
-| `err.name` / `err.errno` for a failed lookup    | `Error` / `-3008` | `DNSException` / `4`           | a catch branching on `name`, any errno→symbol map                                     |
-| `err.errno` for `EADDRINUSE`                    | `-4091`           | `10048` (raw Windows WSA)      | code switching on errno numerically                                                   |
 | `err.path` for a relative path                  | resolved absolute | verbatim as passed             | a retry that re-reads `err.path` resolves a different file                            |
 | `Object.keys(spawnSync())` order                | `error` first     | `signal` first                 | only key-order serialisation; the key set is identical                                |
 
@@ -840,20 +889,24 @@ and a probe that reports agreement may be describing too little.
 
 The inverse question a shared package needs: _if I write `Bun.X`, does my package
 still run on Node?_ `src/bun-surface.mjs` answers it in three tables covering all
-112 top-level Bun exports, and a test fails if any export is unclassified.
+113 top-level Bun exports on Bun 1.5 (including the new `Bun.diff` namespace),
+and a test fails if any export is unclassified.
 
 | table                 | count | meaning                                                                  |
 | --------------------- | ----- | ------------------------------------------------------------------------ |
 | `HAS_NODE_EQUIVALENT` | 30    | a Node path exists today; 21 of them are unconditional, 9 carry a caveat |
 | `BUN_ONLY_FUNCTIONS`  | 60    | no Node API does this                                                    |
-| `BUN_ONLY_NAMESPACES` | 22    | object namespaces with no Node shape                                     |
+| `BUN_ONLY_NAMESPACES` | 23    | object namespaces with no Node shape                                     |
 
-30 + 60 + 22 = 112, which is every top-level `Bun` export.
+30 + 60 + 23 = 113, which is every top-level `Bun` export.
 
 `dependencySafety('Bun.CryptoHasher')` returns `{ safe: true }` because the
 digests match. `dependencySafety('Bun.gzipSync')` returns `{ safe: false,
 conditional: true }` — the output decodes in both runtimes but is not
 byte-identical, so a checksum over compressed bytes differs.
+`dependencySafety('Bun.zstdCompressSync')` is also conditional now: Bun 1.5
+produces different zstd frames from Node on some payloads even though each runtime
+decodes the other's output.
 `dependencySafety('Bun.pathToFileURL')` returns `{ safe: false, conditional: true
 }` because Windows drive-letter resolution differs. `dependencySafety('Bun.serve')`
 returns `{ safe: false }`. An unknown name returns
@@ -902,15 +955,18 @@ The 98 top-level misses break down as 3 uppercase constants, 15 private members
 (`_` prefix or `prototype`), and 80 public members of which 17 are functions and
 the rest are the ZSTD_* constant block that `node:zlib` exports and Bun does not.
 
-The 17 functions are the ones that matter, and each has a workaround recorded:
+The functions that matter each have a workaround recorded (the counts above are
+from the original Bun 1.4.4 probe; Bun 1.5.0 closed `node:util.diff`,
+`node:dns.resolveTlsa`, `node:dns/promises.resolveTlsa` and
+`node:diagnostics_channel.boundedChannel`, and those retired entries are listed
+here for historical context only — the live probe skips them):
 
 | module         | members                                                                                                                   |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------- |
 | `node:module`  | `registerHooks`, `stripTypeScriptTypes`, `findPackageJSON`, `getSourceMapsSupport`, `setSourceMapsSupport`                |
-| `node:util`    | `transferableAbortController`, `transferableAbortSignal`, `diff`, `getCallSite`                                           |
+| `node:util`    | `transferableAbortController`, `transferableAbortSignal`, `getCallSite`                                                   |
 | `node:console` | `context`, `createTask`                                                                                                   |
 | `node:crypto`  | `encapsulate`, `decapsulate`                                                                                              |
-| `node:dns`     | `resolveTlsa`                                                                                                             |
 | `node:domain`  | `Domain`                                                                                                                  |
 | `node:http2`   | `constants.NGHTTP2_HCAT_*`, `constants.NGHTTP2_NV_FLAG_*`, `constants.NGHTTP2_ERR_*` (7), `constants.STREAM_OPTION_*` (2) |
 | `node:v8`      | `queryObjects`                                                                                                            |
@@ -925,7 +981,7 @@ Bun closes prints a note telling you to retire the entry. That is why
 which makes it a silent-degradation entry rather than a missing one.
 
 The inverse list is there too. `BUN_ONLY_APIS` names the APIs with no Node
-counterpart (`Bun.file`, `Bun.SQL`, `Bun.serve`, `Bun.YAML`, `Bun.FFI`, …), so a
+counterpart (`Bun.file`, `Bun.diff`, `Bun.SQL`, `Bun.serve`, `Bun.YAML`, `Bun.FFI`, …), so a
 package shared between both runtimes knows what it cannot use.
 
 ## What it deliberately does not do
@@ -959,23 +1015,29 @@ Twenty-five suites, each covering a different failure mode:
 | `package-replacement.test.mjs` | npm dependency removal: binding collection, per-member safety, shared imports keeping their unrewritten members, removal of a single-line _and_ a wrapped import clause, shadowed and namespace imports refused, `portable`/`deny` honoured, `which.sync` executed against `Bun.which`, and a rewritten file that Bun actually executes end to end                                                                                                                                                                                                                                                                                                                                                          |
 | `modules.test.mjs`             | `node:sqlite` and `node:http` divergences reproduce: empty `get()`, silent integer rounding, error-code shape, and `Bun.serve`'s Request/Response model                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `performance.test.mjs`         | the direction of every speed claim, so a rule cannot silently stop being faster                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `project.test.mjs`             | whole-project behaviour: config, packages, tests and source layers together, plus `revert` restoring the original, deny-list and `auto-source` handling across layers, `portable` across package/test/source rewrites, a broken nested manifest, and the credential warning                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `project.test.mjs`             | whole-project behaviour: config, packages, tests and source layers together, plus `revert` restoring the original, deny-list and `auto-source` handling across layers, `portable` across package/test/source rewrites, a broken nested manifest, `.gitignore` filtering, and the credential warning                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `error-shapes.test.mjs`        | 30 error cases on both runtimes, synchronous and asynchronous; 25 agree and 5 divergences are recorded with what breaks, and the comparison is tested against synthetic regressions                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `bun-surface.test.mjs`         | all 112 Bun exports classified; every Node-equivalent claim reproduced live                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `bun-surface.test.mjs`         | all 113 Bun exports classified; every Node-equivalent claim reproduced live                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `signature-gaps.test.mjs`      | arity differences: 123 raw, 8 that feed a decision, plus proof the rest do not affect calling                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `constant-values.test.mjs`     | same name, different number: buffer limits, zero-valued SSL_OP_* flags, OpenSSL version                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `silent-gaps.test.mjs`         | APIs that accept input and do nothing: createHook never fires, loop utilization is always zero, wide integers round                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `node-surface.test.mjs`        | re-enumerates 55 `node:` modules on both runtimes; an unrecorded gap fails, a closed gap prints a retire note                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `node-gaps.test.mjs`           | the reverse risk: members Node has and Bun does not, verified by running both, plus the Bun-only API list                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `runtime-truth.test.mjs`       | a report-only rule never means "falls back to Node": every `node:` specifier resolves to Bun native code                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `repository.test.mjs`          | runs against this repository: bounded rewrite count, build output and temp dirs skipped, denied packages untouched, working tree unchanged                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `repository.test.mjs`          | runs against this repository: no test rewrites in migrated roots and bounded legacy rewrites, build output, temp files and gitignored paths skipped, denied packages untouched, working tree unchanged                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `revert.test.mjs`              | undo restores what a migration removed, and the three git states removal can meet: clean tracked, staged edits (the index entry must survive), and untracked; plus byte-exact restore of a reformatted manifest, removal of files the migration created, re-staging a clean removal's index entry, and refusing a path outside the project root                                                                                                                                                                                                                                                                                                                                                             |
 | `report.test.mjs`              | the journal a human reads: a diff past the line limit is announced as truncated rather than cut silently, short diffs are not, notes and removes do not invent a diff, and every skip reason appears under its layer                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `candidates.test.mjs`          | the rules added after probing coverage: zstd kept because the bytes matched and it is faster, `escape-html` kept report-only because one entity differs, `he` refused because all of them do                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `candidates.test.mjs`          | the rules added after probing coverage: zstd kept because it is faster and interoperable (now with the Bun 1.5 byte-identity caveat), `escape-html` kept report-only because one entity differs, `he` refused because all of them do |
 | `capabilities.test.mjs`        | package-level capabilities that depend on an installed package; a missing package reports a skip rather than passing silently                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `portable.test.mjs`            | the end-to-end contract: a migrated project still parses, still runs, and stays runnable under Node when `portable = true`; the package, test and source layers all consult the same flag                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `upstream-shape.test.mjs`      | whole-project regressions found against a real upstream checkout: a package manager left behind, a catalog entry lost, a script Bun cannot resolve                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `self.test.mjs`                | **the suite is Bun-native**: every test imports from `bun:test` and nothing from vitest, jest or `node:test`; no `vi`/`jest` globals in test bodies; the source carries no test-framework coupling                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+
+When the scanned root is a git work tree, file discovery uses
+`git ls-files --cached --others --exclude-standard`, so `.gitignore`d reference
+checkouts and local build artifacts never become migration targets; a non-git
+root falls back to the directory walk with the built-in skip list. Temporary
+`.tmp_*` / `.tmp-*` files are skipped in both modes.
 
 The `self.test.mjs` check matters more than it looks. A Node-to-Bun migration tool
 whose own tests ran on a Node framework could not observe the differences it
@@ -990,4 +1052,5 @@ proved nothing. That change alone moved one suite from "all green" to
 
 The property suite is what caught the real bugs: `Bun.deflateSync` being raw
 deflate rather than zlib-wrapped, `Bun.deepEquals` ignoring undefined-valued
-keys, and the 200-to-500-byte boundary where raw deflate bytes diverge.
+keys, and the Bun 1.5 finding that raw deflate can diverge even on 5-byte
+repetitive payloads.

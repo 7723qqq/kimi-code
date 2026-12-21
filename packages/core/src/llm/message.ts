@@ -1,3 +1,4 @@
+import type { MediaMetadata } from '@moonshot-ai/core/llm/media-metadata';
 import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 
 export type FinishReason =
@@ -66,6 +67,7 @@ export interface ImageURLPart {
   };
   omitted?: MediaPlaceholderReason;
   blockIndex?: number;
+  media?: MediaMetadata;
 }
 
 export interface AudioURLPart {
@@ -73,6 +75,7 @@ export interface AudioURLPart {
   audioUrl: { url: string; id?: string };
   omitted?: MediaPlaceholderReason;
   blockIndex?: number;
+  media?: MediaMetadata;
 }
 
 export interface VideoURLPart {
@@ -80,6 +83,7 @@ export interface VideoURLPart {
   videoUrl: { url: string; id?: string; name?: string };
   omitted?: MediaPlaceholderReason;
   blockIndex?: number;
+  media?: MediaMetadata;
 }
 
 export interface DocumentURLPart {
@@ -237,6 +241,7 @@ export interface ToolCallPart {
   type: 'tool_call_part';
   argumentsPart: string | null;
   index?: number | string;
+  readonly toolCallId?: string;
   blockIndex?: number;
 }
 
@@ -253,6 +258,7 @@ export interface MessageAttributes {
   };
   note?: string;
   durationMs?: number;
+  frozenCacheBoundary?: boolean;
 }
 
 export type SystemMessageAttributes = MessageAttributes;
@@ -300,6 +306,14 @@ export interface AssistantMessage {
   content: ContentPart[];
   toolCalls: ToolCall[];
   attributes?: AssistantMessageAttributes;
+}
+
+export interface SettledAssistantMessageAttributes extends AssistantMessageAttributes {
+  readonly usage: TokenUsage;
+}
+
+export interface SettledAssistantMessage extends AssistantMessage {
+  readonly attributes: SettledAssistantMessageAttributes;
 }
 
 export interface ToolMessage {
@@ -451,6 +465,16 @@ export function createUserMessage(
 
 export function createAssistantMessage(
   content: ContentPart[],
+  toolCalls: ToolCall[] | undefined,
+  attributes: SettledAssistantMessageAttributes,
+): SettledAssistantMessage;
+export function createAssistantMessage(
+  content: ContentPart[],
+  toolCalls?: ToolCall[],
+  attributes?: AssistantMessageAttributes,
+): AssistantMessage;
+export function createAssistantMessage(
+  content: ContentPart[],
   toolCalls?: ToolCall[],
   attributes?: AssistantMessageAttributes,
 ): AssistantMessage {
@@ -480,7 +504,7 @@ export function createToolMessage(
 const TOOL_ERROR_STATUS = '<system>ERROR: Tool execution failed.</system>';
 const TOOL_EMPTY_STATUS = '<system>Tool output is empty.</system>';
 const TOOL_EMPTY_ERROR_STATUS = '<system>ERROR: Tool execution failed. Tool output is empty.</system>';
-const TOOL_OUTPUT_EMPTY_TEXT = 'Tool output is empty.';
+export const TOOL_OUTPUT_EMPTY_TEXT = 'Tool output is empty.';
 
 export interface RenderableToolResult {
   readonly output: string | readonly ContentPart[];

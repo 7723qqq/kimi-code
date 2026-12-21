@@ -7,6 +7,8 @@ import { deepEqual, diffRecords, isEmptyDiff } from '../record-diff';
 import {
   type DefaultProviderChangedEvent,
   type ProviderConfig,
+  type ProviderRegistriesSection,
+  type ProviderRegistryConfig,
   type ProvidersChangedEvent,
   type ProvidersSection,
   IProviderService,
@@ -18,6 +20,7 @@ export class ProviderService extends Disposable implements IProviderService {
   declare readonly _serviceBrand: undefined;
 
   private providers: Readonly<Record<string, ProviderConfig>> = {};
+  private registries: Readonly<ProviderRegistriesSection> = {};
   private defaultProvider: string | undefined;
   private hydrated = false;
   private resolveReady!: () => void;
@@ -46,6 +49,14 @@ export class ProviderService extends Disposable implements IProviderService {
 
   getDefaultProvider(): string | undefined {
     return this.defaultProvider;
+  }
+
+  getProviderRegistry(id: string | undefined): ProviderRegistryConfig | undefined {
+    return id === undefined ? undefined : this.registries[id];
+  }
+
+  loadProviderRegistries(registries: ProviderRegistriesSection): void {
+    this.registries = { ...registries };
   }
 
   loadAll(providers: ProvidersSection, defaultProvider: string | undefined): void {

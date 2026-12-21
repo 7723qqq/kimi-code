@@ -1,4 +1,4 @@
-import { isPromiseLike, readHookChainResult, type HookFailure } from '#/hook/result';
+import { isPromiseLike, readHookChainResult, type HookFailure } from '@moonshot-ai/core/hook/result';
 import type { Message } from '@moonshot-ai/core/llm/message';
 import type {
   LoopHooks,
@@ -14,9 +14,9 @@ import type {
   ToolBatchStartingEvent,
   TurnStartingEvent,
   TurnStartingVerdict,
-} from '#/loop/contract/hook';
-import type { Cause, StepEndingPoint, StepOutcome, TerminalTurnOutcome } from '#/loop/contract/outcome';
-import { isCause, isMessage, isObject, isTerminalTurnOutcome, isToolResult } from '#/loop/guards';
+} from '@moonshot-ai/core/loop/contract/hook';
+import type { Cause, StepEndingPoint, StepOutcome, TerminalTurnOutcome } from '@moonshot-ai/core/loop/contract/outcome';
+import { isCause, isMessage, isObject, isTerminalTurnOutcome, isToolResult } from '@moonshot-ai/core/loop/guards';
 
 export function isTurnStartingVerdict(value: unknown): value is TurnStartingVerdict {
   return isObject(value) && value['type'] === 'blocked' && isCause(value['cause']);

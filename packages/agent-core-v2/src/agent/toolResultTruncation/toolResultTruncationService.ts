@@ -21,6 +21,8 @@ import {
 import { AGENT_WIRE_RECORD_KEY } from '#/wire/record';
 import type { ContentPart } from '#human/llm/message';
 
+import { distillToolOutput } from '#/features/returnShaping/distiller';
+import { redactSecretsAndBlobs } from '#/features/returnShaping/redact';
 import {
   IAgentToolResultTruncationService,
   type ToolResultTruncationInput,
@@ -59,14 +61,40 @@ export class ToolResultTruncationService implements IAgentToolResultTruncationSe
     if (result.spillExempt === true) return result;
 
     const rawText = persistableToolResultText(result.output);
-    if (rawText.length <= DEFAULT_TOOL_RESULT_MAX_CHARS) return result;
+    const redactedOutput = redactToolResultOutput(result.output, {
+      filePath: input.filePath,
+      toolName: input.toolName,
+    });
+    if (rawText.length <= DEFAULT_TOOL_RESULT_MAX_CHARS) {
+      if (!redactedOutput.containsRedactions) return result;
+      const redactionNote = formatRedactionNote(redactedOutput);
+      return {
+        ...result,
+        output: appendToToolResultOutput(redactedOutput.output, redactionNote),
+      } as T;
+    }
 
     const { spill, ...rest } = result;
+    const safeRawText = persistableToolResultText(redactedOutput.output);
     const retainedText =
-      rawText.length <= DEFAULT_TOOL_RESULT_MAX_RETAINED_CHARS
-        ? rawText
-        : sliceOnCodePointBoundary(rawText, DEFAULT_TOOL_RESULT_MAX_RETAINED_CHARS);
-    const shapedChars = shapedCharCount(result.output, TOOL_RESULT_MAX_LINE_CHARS);
+      safeRawText.length <= DEFAULT_TOOL_RESULT_MAX_RETAINED_CHARS
+        ? safeRawText
+        : sliceOnCodePointBoundary(safeRawText, DEFAULT_TOOL_RESULT_MAX_RETAINED_CHARS);
+    const digest = distillToolOutput({
+      toolName: input.toolName,
+      outputText: safeRawText,
+      isError: result.isError,
+    });
+    const digestNote =
+      digest.kind !== 'generic' || redactedOutput.containsRedactions
+        ? [
+            digest.kind !== 'generic' ? digest.summary : '',
+            formatRedactionNote(redactedOutput),
+          ]
+            .filter(Boolean)
+            .join('\n')
+        : '';
+    const shapedChars = shapedCharCount(redactedOutput.output, TOOL_RESULT_MAX_LINE_CHARS);
     const totalChars = spill?.totalChars ?? rawText.length;
     const suffix = spill?.suffix ?? '';
 
@@ -82,25 +110,25 @@ export class ToolResultTruncationService implements IAgentToolResultTruncationSe
         totalChars,
         DEFAULT_TOOL_RESULT_MAX_CHARS,
         suffix,
+        digestNote,
       );
       return { ...rest, output: mergeSpillPointer(result.output, fallback), truncated: true } as T;
     }
 
     if (shapedChars <= DEFAULT_TOOL_RESULT_MAX_CHARS) {
-      const shaped = shapeOutput(result.output, TOOL_RESULT_MAX_LINE_CHARS);
+      const shaped = shapeOutput(redactedOutput.output, TOOL_RESULT_MAX_LINE_CHARS);
       const inlineSuffix = dropInlineSuffixLines(suffix, persistableToolResultText(shaped.output));
+      const pointerText = renderAppendedSpillPointer(
+        saved.outputPath,
+        saved.preservedChars,
+        totalChars,
+        inlineSuffix,
+        shaped.hasMedia,
+      );
+      const note = digestNote.length > 0 ? `${digestNote}\n${pointerText}` : pointerText;
       return {
         ...rest,
-        output: appendToToolResultOutput(
-          shaped.output,
-          renderAppendedSpillPointer(
-            saved.outputPath,
-            saved.preservedChars,
-            totalChars,
-            inlineSuffix,
-            shaped.hasMedia,
-          ),
-        ),
+        output: appendToToolResultOutput(shaped.output, note),
         truncated: true,
       } as T;
     }
@@ -114,6 +142,7 @@ export class ToolResultTruncationService implements IAgentToolResultTruncationSe
       DEFAULT_TOOL_RESULT_MAX_CHARS,
       suffix,
       hasMediaPart(result.output),
+      digestNote,
     );
     return {
       ...rest,
@@ -244,6 +273,60 @@ function shapeStringPerLine(
   return { text: out.join(''), truncated };
 }
 
+interface RedactedToolOutput {
+  readonly output: ExecutableToolResult['output'];
+  readonly redactedSecrets: number;
+  readonly elidedBlobs: number;
+  readonly containsRedactions: boolean;
+}
+
+function redactToolResultOutput(
+  output: ExecutableToolResult['output'],
+  options: { readonly filePath?: string; readonly toolName?: string },
+): RedactedToolOutput {
+  if (typeof output === 'string') {
+    const res = redactSecretsAndBlobs(output, options);
+    return {
+      output: res.text,
+      redactedSecrets: res.redactedSecrets,
+      elidedBlobs: res.elidedBlobs,
+      containsRedactions: res.containsRedactions,
+    };
+  }
+  let redactedSecrets = 0;
+  let elidedBlobs = 0;
+  let containsRedactions = false;
+  const parts: ContentPart[] = [];
+  for (const part of output) {
+    if (part.type === 'text') {
+      const res = redactSecretsAndBlobs(part.text, options);
+      redactedSecrets += res.redactedSecrets;
+      elidedBlobs += res.elidedBlobs;
+      if (res.containsRedactions) containsRedactions = true;
+      parts.push(res.containsRedactions ? { type: 'text', text: res.text } : part);
+    } else {
+      parts.push(part);
+    }
+  }
+  return {
+    output: containsRedactions ? parts : output,
+    redactedSecrets,
+    elidedBlobs,
+    containsRedactions,
+  };
+}
+
+function formatRedactionNote(redacted: RedactedToolOutput): string {
+  if (!redacted.containsRedactions) return '';
+  return [
+    redacted.redactedSecrets > 0 ? `[redacted_secrets=${redacted.redactedSecrets}]` : '',
+    redacted.elidedBlobs > 0 ? `[elided_blobs=${redacted.elidedBlobs}]` : '',
+    '[contains_redactions=true: avoid blind Edit matches on redacted tags]',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
 function persistableToolResultText(output: ExecutableToolResult['output']): string {
   if (typeof output === 'string') return output;
   let text = '';
@@ -309,6 +392,7 @@ function renderPersistedToolResult(
   maxChars: number,
   suffix: string,
   hasMedia: boolean,
+  digestNote = '',
 ): string {
   const lines = [
     renderReplacedPointer({
@@ -326,6 +410,7 @@ function renderPersistedToolResult(
       hasMedia,
     }),
   ];
+  if (digestNote.length > 0) lines.push('', digestNote);
   appendPreviewLines(lines, previewText);
   if (suffix.length > 0) lines.push('', suffix);
   return lines.join('\n');
@@ -338,6 +423,7 @@ function renderUnpersistedToolResult(
   totalChars: number,
   maxChars: number,
   suffix: string,
+  digestNote = '',
 ): string {
   const lines = [
     renderUnpersistedPointer({
@@ -348,6 +434,7 @@ function renderUnpersistedToolResult(
       toolCallId,
     }),
   ];
+  if (digestNote.length > 0) lines.push('', digestNote);
   appendPreviewLines(lines, previewText);
   if (suffix.length > 0) lines.push('', suffix);
   return lines.join('\n');

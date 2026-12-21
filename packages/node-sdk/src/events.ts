@@ -76,7 +76,14 @@ export type {
 export type { ApprovalRequest, ApprovalScope } from '#/interaction';
 export type { ApprovalDecision, ApprovalResponse } from '#/interaction';
 
-export type { ToolInputDisplay } from '@moonshot-ai/agent-core-v2/tool/toolInputDisplay';
+export type {
+  ApprovalPolicyReason,
+  ApprovalPolicyReasonKind,
+  CommandApprovalSummary,
+  CommandIntentAction,
+  CommandRiskLevel,
+  ToolInputDisplay,
+} from '@moonshot-ai/agent-core-v2/tool/toolInputDisplay';
 
 export type {
   QuestionRequest,

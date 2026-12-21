@@ -7,11 +7,9 @@ export const meta = {
   phases: ['Analyze', 'Security', 'Performance', 'Correctness', 'Maintainability', 'Report'],
 };
 
-// ── Tunables ──────────────────────────────────────────────────────
 const FILE_BUDGET = 12;
 const MAX_LINES_PER_FILE = 200;
 
-// ── Structured output shapes ──────────────────────────────────────
 const SCOPE_SHAPE = {
   type: 'object',
   properties: {
@@ -82,7 +80,6 @@ const REPORT_SHAPE = {
   ],
 };
 
-// ── Helpers ───────────────────────────────────────────────────────
 function truncateFile(content, maxLines) {
   const lines = content.split('\n');
   if (lines.length <= maxLines) return content;
@@ -92,7 +89,6 @@ function truncateFile(content, maxLines) {
   );
 }
 
-// ── Main ──────────────────────────────────────────────────────────
 const input =
   typeof args === 'string'
     ? {

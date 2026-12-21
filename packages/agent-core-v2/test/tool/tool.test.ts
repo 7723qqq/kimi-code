@@ -3,7 +3,8 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
-import { Readable, Writable } from 'node:stream';
+import type { Writable } from 'node:stream';
+import { Readable } from 'node:stream';
 
 import { createControlledPromise } from '@antfu/utils';
 
@@ -43,7 +44,7 @@ import {
 } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import { IWebSearchProviderService } from '#/features/web/app/webSearch/webSearch';
 import { IConfigService } from '#/app/config/config';
-import { Event2 } from '#/app/event/event2';
+import type { Event2 } from '#/app/event/event2';
 import { IEventBus } from '#/app/event/eventBus';
 import { IFlagService } from '#/app/flag/flag';
 import { ASSOCIATIVE_MEMORY_FLAG_ID } from '#/features/associativeMemory/flag';
@@ -54,8 +55,9 @@ import { Error2, ErrorCodes } from '#/errors';
 import { ISessionNotify } from '#/features/notify/sessionNotify';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { IAgentSwarmService } from '#/features/swarm/agent/swarm';
+import type {
+  ISessionSwarmService} from '#/features/swarm/session/sessionSwarm';
 import {
-  ISessionSwarmService,
   type SessionSwarmRunArgs,
   type SessionSwarmRunResult,
 } from '#/features/swarm/session/sessionSwarm';
@@ -64,10 +66,12 @@ import {
   SWARM_RESUME_ONLY_WITH_MODEL_UNAVAILABLE,
   type AgentSwarmToolInput,
 } from '#/features/swarm/tools/agent-swarm/agent-swarm';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 import { TOWER_WORKER_PROFILE } from '#/features/tower/tower';
-import { IModelCatalog, type Model } from '#/llm-adapter/model/catalog';
+import type { IModelCatalog} from '#/llm-adapter/model/catalog';
+import { type Model } from '#/llm-adapter/model/catalog';
 import { type IHostProcess } from '#/os/interface/hostProcess';
-import { IHostProcessService } from '#/os/interface/hostProcess';
+import type { IHostProcessService } from '#/os/interface/hostProcess';
 import { IHostTimers, type IHostTimerHandle } from '#/os/interface/hostTimers';
 import {
   IAgentLifecycleService,
@@ -384,6 +388,7 @@ function createAgentLifecycleStub(options: AgentLifecycleStubOptions = {}): Agen
           return {
             _serviceBrand: undefined,
             snapshot: () => ({ state: 'idle' }),
+            history: () => [],
           } as never;
         }
         if (serviceId === IAgentPermissionModeService) {
@@ -618,7 +623,7 @@ function sessionMetadataStub(agents: Readonly<Record<string, AgentMeta>>): ISess
     update: async () => {},
     updateSnapshot: async () => {},
     applyPromptMetadata: async () => false,
-    addVisibleClients: async () => undefined,
+    addVisibleClients: async () => {},
     setTitle: async () => {},
     setGeneratedTitleIfUncustomized: async () => false,
     setArchived: async () => {},
@@ -660,7 +665,7 @@ function discoveredCatalog(): ISessionAgentProfileCatalog {
     list: () => [...profiles],
     inspect: (name) => {
       const profile = profiles.find((candidate) => candidate.name === name);
-      if (profile === undefined) return undefined;
+      if (profile === undefined) return;
       return {
         name,
         profile,
@@ -786,7 +791,7 @@ describe('Agent tool description', () => {
     ctx = await openTestAgent(
       {
         initialConfig: {
-          secondaryModel: { defaultModel: 'provider/child' },
+          secondaryModel: { models: { 'provider/child': '' } },
           models: {
             'provider/child': {
               provider: 'test-provider',
@@ -934,7 +939,7 @@ describe('Agent tool description', () => {
   it('omits caller-only ReadMediaFile from subagent types', async () => {
     ctx = await openTestAgent({
       initialConfig: {
-        secondaryModel: { defaultModel: 'provider/text' },
+        secondaryModel: { models: { 'provider/text': '' } },
         models: {
           'provider/text': {
             provider: 'test-provider',
@@ -981,7 +986,7 @@ describe('Agent tool description', () => {
       get: (name) => profiles.find((profile) => profile.name === name),
       getDefault: () => caller,
       list: () => profiles,
-      inspect: () => undefined,
+      inspect: () => {},
       load: async () => {},
       reload: async () => {},
     };
@@ -1013,7 +1018,7 @@ describe('Agent tool description', () => {
       get: (name) => profiles.find((profile) => profile.name === name),
       getDefault: () => caller,
       list: () => profiles,
-      inspect: () => undefined,
+      inspect: () => {},
       load: async () => {},
       reload: async () => {},
     };
@@ -1115,7 +1120,7 @@ describe('Agent tool description', () => {
       get: (name) => profiles.find((profile) => profile.name === name),
       getDefault: () => restricted,
       list: () => profiles,
-      inspect: () => undefined,
+      inspect: () => {},
       load: async () => {},
       reload: async () => {},
     };
@@ -1137,7 +1142,7 @@ describe('Agent tool description', () => {
       appService(IWebSearchProviderService, {
         _serviceBrand: undefined,
         hasWebSearchProvider: () => false,
-        getWebSearchProvider: () => undefined,
+        getWebSearchProvider: () => {},
       }),
     );
 
@@ -1203,7 +1208,7 @@ describe('Agent tool description', () => {
       appService(IWebSearchProviderService, {
         _serviceBrand: undefined,
         hasWebSearchProvider: () => available,
-        getWebSearchProvider: () => undefined,
+        getWebSearchProvider: () => {},
       }),
     );
     expect(agentDescription()).toContain('WebSearch');
@@ -1220,7 +1225,7 @@ describe('Agent tool description', () => {
       appService(IWebSearchProviderService, {
         _serviceBrand: undefined,
         hasWebSearchProvider: () => false,
-        getWebSearchProvider: () => undefined,
+        getWebSearchProvider: () => {},
       }),
     );
     ctx.get(IAgentUserToolService).register({
@@ -1298,7 +1303,7 @@ describe('Agent tool description', () => {
       get: (name) => profiles.find((profile) => profile.name === name),
       getDefault: () => caller,
       list: () => [coder, explore],
-      inspect: () => undefined,
+      inspect: () => {},
       load: async () => {},
       reload: async () => {},
     };
@@ -1334,7 +1339,7 @@ describe('Agent tool description', () => {
       get: (name) => [caller, coder, explore].find((profile) => profile.name === name),
       getDefault: () => caller,
       list: () => [coder, explore],
-      inspect: () => undefined,
+      inspect: () => {},
       load: async () => {},
       reload: async () => {},
     };
@@ -1376,7 +1381,7 @@ describe('Agent tool description', () => {
       get: (name) => [caller, ...profiles].find((profile) => profile.name === name),
       getDefault: () => caller,
       list: () => [...profiles],
-      inspect: () => undefined,
+      inspect: () => {},
       load: async () => {},
       reload: async () => {},
     };
@@ -1425,7 +1430,7 @@ describe('Agent tool description', () => {
       get: (name) => [caller, ...profiles].find((profile) => profile.name === name),
       getDefault: () => caller,
       list: () => [...profiles],
-      inspect: () => undefined,
+      inspect: () => {},
       load: async () => {},
       reload: async () => {},
     };
@@ -1491,15 +1496,10 @@ describe('Agent tool description', () => {
 
   it.each([
     { name: 'no secondary_model section', secondaryModel: undefined },
-    { name: 'a pool-less default_model', secondaryModel: { defaultModel: 'provider/fast' } },
+    { name: 'a single-entry pool', secondaryModel: { models: { 'provider/fast': 'fast' } } },
     {
-      name: 'a single-entry pool table',
-      secondaryModel: { defaultModel: 'provider/fast', models: { 'provider/fast': 'fast' } },
-    },
-    {
-      name: 'a multi-entry pool table',
+      name: 'a multi-entry pool',
       secondaryModel: {
-        defaultModel: 'provider/fast',
         models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' },
       },
     },
@@ -1571,23 +1571,28 @@ describe('subagent models reminder', () => {
 
     await runTurn('turn 1');
     await (ctx.get(IConfigService) as StubConfigService).replace(SECONDARY_MODEL_SECTION, {
-      defaultModel: 'provider/fast',
       models: { 'provider/fast': 'fast and cheap' },
     });
     await runTurn('turn 2');
     await runTurn('turn 3');
     expect(subagentModelReminders()).toEqual([
-      '<system-reminder>\nAvailable subagent models (pass via model):\n- provider/fast [default]: fast and cheap\n</system-reminder>',
+      [
+        '<system-reminder>',
+        'Subagent model notice (replaces any earlier one).',
+        '',
+        'Every new subagent runs on this model, bound automatically (omit the model parameter):',
+        '- provider/fast: fast and cheap',
+        '</system-reminder>',
+      ].join('\n'),
     ]);
   });
 
-  it('renders the pool with default first and descriptions, and updates live when secondary_model changes without mutating tool definitions', async () => {
+  it('renders the pool with descriptions and updates live when secondary_model changes without mutating tool definitions', async () => {
     ctx = createTestAgent(
       modelProviderServices(modelCatalogResolving('mock-model', 'provider/fast', 'provider/smart')),
       {
         initialConfig: {
           secondaryModel: {
-            defaultModel: 'provider/smart',
             models: {
               'provider/fast': 'fast and cheap',
               'mock-model': 'the main model, great at hard things',
@@ -1606,16 +1611,17 @@ describe('subagent models reminder', () => {
     expect(subagentModelReminders()).toEqual([
       [
         '<system-reminder>',
-        'Available subagent models (pass via model):',
-        '- provider/smart [default]',
-        '- provider/fast: fast and cheap',
+        'Subagent model notice (replaces any earlier one).',
+        '',
+        'Available subagent models (pass one via model for every new subagent):',
         '- mock-model: the main model, great at hard things',
+        '- provider/fast: fast and cheap',
+        '- provider/smart',
         '</system-reminder>',
       ].join('\n'),
     ]);
 
     await (ctx.get(IConfigService) as StubConfigService).replace(SECONDARY_MODEL_SECTION, {
-      defaultModel: 'provider/fast',
       models: {
         'provider/fast': 'updated fast description',
       },
@@ -1626,10 +1632,10 @@ describe('subagent models reminder', () => {
     expect(subagentModelReminders()[1]).toBe(
       [
         '<system-reminder>',
-        'The available subagent models changed; the list below replaces any earlier subagent model list.',
+        'Subagent model notice (replaces any earlier one).',
         '',
-        'Available subagent models (pass via model):',
-        '- provider/fast [default]: updated fast description',
+        'Every new subagent runs on this model, bound automatically (omit the model parameter):',
+        '- provider/fast: updated fast description',
         '</system-reminder>',
       ].join('\n'),
     );
@@ -1640,7 +1646,9 @@ describe('subagent models reminder', () => {
     expect(subagentModelReminders()[2]).toBe(
       [
         '<system-reminder>',
-        'The subagent model list was withdrawn: no [secondary_model] pool is configured now. Omit the model parameter; subagents inherit your model.',
+        'Subagent model notice (replaces any earlier one).',
+        '',
+        'No subagent model is configured now: new subagents inherit your model and thinking effort. Omit the model parameter.',
         '</system-reminder>',
       ].join('\n'),
     );
@@ -1653,7 +1661,6 @@ describe('subagent models reminder', () => {
     ctx = createTestAgent({
       initialConfig: {
         secondaryModel: {
-          defaultModel: 'provider/fast',
           models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' },
         },
         models: POOL_MODEL_ENTRIES,
@@ -1715,7 +1722,7 @@ describe('Agent tool execution contract', () => {
       get: (name) => profiles.find((profile) => profile.name === name),
       getDefault: () => caller,
       list: () => [coder, explore],
-      inspect: () => undefined,
+      inspect: () => {},
       load: async () => {},
       reload: async () => {},
     };
@@ -1792,7 +1799,7 @@ describe('Agent tool execution contract', () => {
       get: (name) => profiles.find((profile) => profile.name === name),
       getDefault: () => agent,
       list: () => [...profiles],
-      inspect: () => undefined,
+      inspect: () => {},
       load: async () => {},
       reload: async () => {},
     };
@@ -2259,18 +2266,17 @@ describe('Agent tool execution contract', () => {
     });
   });
 
-  it('spawns the subagent on the pool default model when the tool call omits model', async () => {
+  it('spawns the subagent on the lone pool candidate when the tool call omits model, and requires model with multiple candidates', async () => {
     const lifecycle = createAgentLifecycleStub({ createAgentIds: ['agent-child'] });
-    const context = await createAgentToolContext(lifecycle, {
+    const singleContext = await createAgentToolContext(lifecycle, {
       initialConfig: {
         secondaryModel: {
-          defaultModel: 'provider/fast',
-          models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' },
+          models: { 'provider/fast': 'fast and cheap' },
         },
       },
     });
 
-    await executeAgentTool(context, {
+    await executeAgentTool(singleContext, {
       prompt: 'Investigate',
       description: 'Find cause',
     });
@@ -2279,7 +2285,7 @@ describe('Agent tool execution contract', () => {
       expect.objectContaining({
         binding: expect.objectContaining({
           model: 'provider/fast',
-          thinking: undefined,
+          thinking: 'off',
         }),
       }),
     );
@@ -2290,6 +2296,24 @@ describe('Agent tool execution contract', () => {
         model: 'provider/fast',
       }),
     );
+
+    const multiLifecycle = createAgentLifecycleStub({ createAgentIds: ['agent-child-2'] });
+    const multiContext = await createAgentToolContext(multiLifecycle, {
+      initialConfig: {
+        secondaryModel: {
+          models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' },
+        },
+      },
+    });
+    const omitted = await executeAgentTool(multiContext, {
+      prompt: 'Investigate',
+      description: 'Find cause',
+    });
+    expect(omitted.isError).toBe(true);
+    expect(omitted.output).toContain(
+      'The model parameter is required because multiple subagent models are configured. Available models: provider/fast, provider/smart.',
+    );
+    expect(multiLifecycle.create).not.toHaveBeenCalled();
   });
 
   it('rejects the removed "primary" choice instead of escaping the pool', async () => {
@@ -2297,7 +2321,6 @@ describe('Agent tool execution contract', () => {
     const context = await createAgentToolContext(lifecycle, {
       initialConfig: {
         secondaryModel: {
-          defaultModel: 'provider/fast',
           models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' },
         },
       },
@@ -2321,7 +2344,6 @@ describe('Agent tool execution contract', () => {
     const context = await createAgentToolContext(lifecycle, {
       initialConfig: {
         secondaryModel: {
-          defaultModel: 'provider/fast',
           models: { 'provider/fast': 'fast and cheap', 'mock-model': 'the main model' },
         },
       },
@@ -2335,7 +2357,7 @@ describe('Agent tool execution contract', () => {
 
     expect(lifecycle.create).toHaveBeenCalledWith(
       expect.objectContaining({
-        binding: expect.objectContaining({ model: 'mock-model', thinking: undefined }),
+        binding: expect.objectContaining({ model: 'mock-model', thinking: 'off' }),
       }),
     );
   });
@@ -2345,7 +2367,6 @@ describe('Agent tool execution contract', () => {
     const context = await createAgentToolContext(lifecycle, {
       initialConfig: {
         secondaryModel: {
-          defaultModel: 'provider/fast',
           models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' },
         },
       },
@@ -2361,7 +2382,7 @@ describe('Agent tool execution contract', () => {
       expect.objectContaining({
         binding: expect.objectContaining({
           model: 'provider/smart',
-          thinking: undefined,
+          thinking: 'off',
         }),
       }),
     );
@@ -2372,7 +2393,6 @@ describe('Agent tool execution contract', () => {
     const context = await createAgentToolContext(lifecycle, {
       initialConfig: {
         secondaryModel: {
-          defaultModel: 'provider/fast',
           models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' },
         },
       },
@@ -2430,14 +2450,12 @@ describe('Agent tool execution contract', () => {
       {
         initialConfig: {
           secondaryModel: {
-            defaultModel: 'provider/fast',
             models: { 'provider/fast': 'fast and cheap' },
           },
         },
       },
     );
     await (context.get(IConfigService) as StubConfigService).replace(SECONDARY_MODEL_SECTION, {
-      defaultModel: 'primary',
       models: { primary: 'ordinary alias' },
     });
 
@@ -2467,7 +2485,7 @@ describe('Agent tool execution contract', () => {
       modelProviderServices(modelCatalogResolving('mock-model', 'provider/bad')),
       {
         initialConfig: {
-          secondaryModel: { defaultModel: 'provider/bad', models: { 'provider/bad': 'broken' } },
+          secondaryModel: { models: { 'provider/bad': 'broken' } },
         },
       },
     );
@@ -2489,7 +2507,6 @@ describe('Agent tool execution contract', () => {
     const context = await createAgentToolContext(lifecycle, {
       initialConfig: {
         secondaryModel: {
-          defaultModel: 'provider/fast',
           models: { 'provider/fast': 'fast and cheap' },
         },
       },
@@ -2519,7 +2536,7 @@ describe('Agent tool execution contract', () => {
     lifecycle.addHandle(
       'agent-child',
       'explore',
-      new Map([
+      new Map<unknown, unknown>([
         [
           ISessionTokenCountingService,
           {
@@ -2527,6 +2544,13 @@ describe('Agent tool execution contract', () => {
             get: () => ({ size: 321, measured: 300, estimated: 21 }),
             measured: () => {},
             statusSize: () => 321,
+          },
+        ],
+        [
+          IAgentProfileService,
+          {
+            data: () => ({ profileName: 'explore', modelAlias: 'provider/secondary' }),
+            getEffectiveThinkingLevel: () => 'off',
           },
         ],
       ]),
@@ -2538,6 +2562,18 @@ describe('Agent tool execution contract', () => {
         eventBus.publish(event);
       },
     } as unknown as IEventDispatcher;
+    const secondaryConfig = new StubConfigService({
+      secondaryModel: {
+        followMain: true,
+        models: { 'provider/secondary': 'fast' },
+      },
+    });
+    const secondaryCatalog = {
+      ...modelCatalogResolving('provider/main', 'provider/secondary'),
+      aliases: () => ['provider/main', 'provider/secondary'],
+      providerIds: () => [],
+      lookup: (id: string) => ({ id, spec: { provider: 'test', name: id } }),
+    };
     const requester = {
       id: 'main',
       kind: LifecycleScope.Agent,
@@ -2545,6 +2581,11 @@ describe('Agent tool execution contract', () => {
         get: ((serviceId: unknown) => {
           if (serviceId === IEventBus) return eventBus;
           if (serviceId === IEventDispatcher) return dispatcher;
+          if (serviceId === IConfigService) return secondaryConfig;
+          if (serviceId === IProviderCatalogService) return secondaryCatalog;
+          if (serviceId === IAgentProfileService) {
+            return { data: () => ({ modelAlias: 'provider/main' }) };
+          }
           if (serviceId === IAgentStateService) {
             agentStateService ??= new AgentStateService();
             return agentStateService;
@@ -2558,7 +2599,7 @@ describe('Agent tool execution contract', () => {
               },
             };
           }
-          return undefined;
+          return;
         }) as IAgentScopeHandle['accessor']['get'],
       },
       dispose: () => {},
@@ -2576,7 +2617,10 @@ describe('Agent tool execution contract', () => {
       {
         agentId: 'agent-child',
         turn: {} as AgentRunHandle['turn'],
-        completion: Promise.resolve({ summary: 'child result' }),
+        completion: Promise.resolve({
+          summary: 'child result',
+          usage: { inputOther: 100, inputCacheRead: 40, inputCacheCreation: 10, output: 25 },
+        }),
         partialOutput: () => '',
       },
       {
@@ -2600,8 +2644,29 @@ describe('Agent tool execution contract', () => {
         agent_id: 'agent-child',
         model: 'provider/secondary',
         model_source: 'secondary_pool',
+        caller_model: 'provider/main',
+        pool_models: 'inherit,provider/secondary',
+        pool_size: 2,
+        follow_main: true,
+        in_pool: true,
         parent_agent_id: 'main',
         parent_tool_call_id: 'call_agent',
+      },
+    });
+    expect(telemetryRecords).toContainEqual({
+      event: 'subagent_finished',
+      properties: {
+        subagent_name: 'explore',
+        agent_id: 'agent-child',
+        parent_agent_id: 'main',
+        model: 'provider/secondary',
+        thinking_effort: 'off',
+        outcome: 'completed',
+        duration_ms: expect.any(Number),
+        input_tokens: 150,
+        input_cache_read: 40,
+        input_cache_creation: 10,
+        output_tokens: 25,
       },
     });
     expect(events.find((event) => event.type === 'subagent.completed')).toMatchObject({
@@ -3215,7 +3280,7 @@ describe('Agent tool execution contract', () => {
       runCompletion: (_agentId, _request, options) => {
         const next = completions.shift();
         if (next === undefined) throw new Error('unexpected run');
-        options.signal.addEventListener('abort', () => next.reject(options.signal.reason), {
+        options.signal.addEventListener('abort', () =>{  next.reject(options.signal.reason); }, {
           once: true,
         });
         return next.promise;
@@ -3266,7 +3331,7 @@ describe('Agent tool execution contract', () => {
       runCompletion: (_agentId, _request, options) => {
         const next = completions.shift();
         if (next === undefined) throw new Error('unexpected run');
-        options.signal.addEventListener('abort', () => next.reject(options.signal.reason), {
+        options.signal.addEventListener('abort', () =>{  next.reject(options.signal.reason); }, {
           once: true,
         });
         return next.promise;
@@ -3569,7 +3634,7 @@ describe('Agent tool execution contract', () => {
       createAgentIds: ['agent-child'],
       runCompletion: (_agentId, _request, options) =>
         new Promise((_resolve, reject) => {
-          options.signal.addEventListener('abort', () => reject(options.signal.reason), {
+          options.signal.addEventListener('abort', () =>{  reject(options.signal.reason); }, {
             once: true,
           });
         }),
@@ -4003,11 +4068,10 @@ describe('AgentSwarm tool description', () => {
 
   it.each([
     { name: 'no secondary_model section', secondaryModel: undefined },
-    { name: 'a single-model pool', secondaryModel: { defaultModel: 'provider/fast' } },
+    { name: 'a single-model pool', secondaryModel: { models: { 'provider/fast': '' } } },
     {
       name: 'a multi-model pool',
       secondaryModel: {
-        defaultModel: 'provider/fast',
         models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' },
       },
     },
@@ -4039,8 +4103,8 @@ describe('AgentSwarm tool execution contract', () => {
   it('runs item-based swarms through the session swarm service and renders XML results', async () => {
     const runSwarm = mock(
       async (
-        args: SessionSwarmRunArgs<unknown>,
-      ): Promise<readonly SessionSwarmRunResult<unknown>[]> => {
+        args: SessionSwarmRunArgs,
+      ): Promise<readonly SessionSwarmRunResult[]> => {
         return args.tasks.map((task, index) => ({
           task,
           agentId: `agent-explore-${String(index + 1)}`,
@@ -4051,7 +4115,7 @@ describe('AgentSwarm tool execution contract', () => {
     );
     const swarmService: ISessionSwarmService = {
       _serviceBrand: undefined,
-      getSwarmItem: async () => undefined,
+      getSwarmItem: async () => {},
       run: runSwarm as ISessionSwarmService['run'],
       cancel: () => {},
     };
@@ -4124,7 +4188,7 @@ describe('AgentSwarm tool execution contract', () => {
     expect(result.isError).toBeUndefined();
   });
 
-  it('threads the pool default model into spawn task plans', async () => {
+  it('threads the lone pool candidate into spawn task plans', async () => {
     const runSwarm = mock(
       async (args: SessionSwarmRunArgs): Promise<readonly SessionSwarmRunResult[]> => {
         return args.tasks.map((task, index) => ({
@@ -4137,15 +4201,14 @@ describe('AgentSwarm tool execution contract', () => {
     );
     const swarmService: ISessionSwarmService = {
       _serviceBrand: undefined,
-      getSwarmItem: async () => undefined,
+      getSwarmItem: async () => {},
       run: runSwarm as ISessionSwarmService['run'],
       cancel: () => {},
     };
     ctx = await openTestAgent(swarmServices(swarmService), {
       initialConfig: {
         secondaryModel: {
-          defaultModel: 'provider/fast',
-          models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' },
+          models: { 'provider/fast': 'fast and cheap' },
         },
         models: POOL_MODEL_ENTRIES,
       },
@@ -4172,8 +4235,8 @@ describe('AgentSwarm tool execution contract', () => {
               profileName: 'explore',
               model: 'provider/fast',
               modelSource: 'secondary_pool',
-              thinking: undefined,
-              },
+              thinking: 'off',
+            },
           }),
           expect.objectContaining({
             kind: 'spawn',
@@ -4181,8 +4244,8 @@ describe('AgentSwarm tool execution contract', () => {
               profileName: 'explore',
               model: 'provider/fast',
               modelSource: 'secondary_pool',
-              thinking: undefined,
-              },
+              thinking: 'off',
+            },
           }),
         ],
       }),
@@ -4202,14 +4265,13 @@ describe('AgentSwarm tool execution contract', () => {
     );
     const swarmService: ISessionSwarmService = {
       _serviceBrand: undefined,
-      getSwarmItem: async () => undefined,
+      getSwarmItem: async () => {},
       run: runSwarm as ISessionSwarmService['run'],
       cancel: () => {},
     };
     ctx = await openTestAgent(swarmServices(swarmService), {
       initialConfig: {
         secondaryModel: {
-          defaultModel: 'provider/fast',
           models: { 'provider/fast': 'fast and cheap' },
         },
         models: POOL_MODEL_ENTRIES,
@@ -4238,7 +4300,7 @@ describe('AgentSwarm tool execution contract', () => {
     const runSwarm = mock(async (): Promise<readonly SessionSwarmRunResult[]> => []);
     const swarmService: ISessionSwarmService = {
       _serviceBrand: undefined,
-      getSwarmItem: async () => undefined,
+      getSwarmItem: async () => {},
       run: runSwarm as ISessionSwarmService['run'],
       cancel: () => {},
     };
@@ -4274,8 +4336,8 @@ describe('AgentSwarm tool execution contract', () => {
     );
     const runSwarm = mock(
       async (
-        args: SessionSwarmRunArgs<unknown>,
-      ): Promise<readonly SessionSwarmRunResult<unknown>[]> => {
+        args: SessionSwarmRunArgs,
+      ): Promise<readonly SessionSwarmRunResult[]> => {
         return args.tasks.map((task, index) => ({
           task,
           agentId: task.kind === 'resume' ? task.resumeAgentId : `agent-new-${String(index + 1)}`,
@@ -4401,8 +4463,8 @@ describe('AgentSwarm tool execution contract', () => {
   it('reports failed subagents inside the XML result without failing the tool', async () => {
     const runSwarm = mock(
       async (
-        args: SessionSwarmRunArgs<unknown>,
-      ): Promise<readonly SessionSwarmRunResult<unknown>[]> => [
+        args: SessionSwarmRunArgs,
+      ): Promise<readonly SessionSwarmRunResult[]> => [
         {
           task: args.tasks[0]!,
           agentId: 'agent-coder-1',
@@ -4419,7 +4481,7 @@ describe('AgentSwarm tool execution contract', () => {
     );
     const swarmService: ISessionSwarmService = {
       _serviceBrand: undefined,
-      getSwarmItem: async () => undefined,
+      getSwarmItem: async () => {},
       run: runSwarm as ISessionSwarmService['run'],
       cancel: () => {},
     };
@@ -4452,8 +4514,8 @@ describe('AgentSwarm tool execution contract', () => {
   it('omits the resume hint when incomplete subagents have no agent ids', async () => {
     const runSwarm = mock(
       async (
-        args: SessionSwarmRunArgs<unknown>,
-      ): Promise<readonly SessionSwarmRunResult<unknown>[]> => [
+        args: SessionSwarmRunArgs,
+      ): Promise<readonly SessionSwarmRunResult[]> => [
         {
           task: args.tasks[0]!,
           status: 'failed' as const,
@@ -4468,7 +4530,7 @@ describe('AgentSwarm tool execution contract', () => {
     );
     const swarmService: ISessionSwarmService = {
       _serviceBrand: undefined,
-      getSwarmItem: async () => undefined,
+      getSwarmItem: async () => {},
       run: runSwarm as ISessionSwarmService['run'],
       cancel: () => {},
     };
@@ -4501,8 +4563,8 @@ describe('AgentSwarm tool execution contract', () => {
   it('renders a handoff stop reason on a completed subagent and offers a resume hint', async () => {
     const runSwarm = mock(
       async (
-        args: SessionSwarmRunArgs<unknown>,
-      ): Promise<readonly SessionSwarmRunResult<unknown>[]> => [
+        args: SessionSwarmRunArgs,
+      ): Promise<readonly SessionSwarmRunResult[]> => [
         {
           task: args.tasks[0]!,
           agentId: 'agent-coder-1',
@@ -4520,7 +4582,7 @@ describe('AgentSwarm tool execution contract', () => {
     );
     const swarmService: ISessionSwarmService = {
       _serviceBrand: undefined,
-      getSwarmItem: async () => undefined,
+      getSwarmItem: async () => {},
       run: runSwarm as ISessionSwarmService['run'],
       cancel: () => {},
     };
@@ -4553,8 +4615,8 @@ describe('AgentSwarm tool execution contract', () => {
   it('reports partial aborted subagents inside the XML result', async () => {
     const runSwarm = mock(
       async (
-        args: SessionSwarmRunArgs<unknown>,
-      ): Promise<readonly SessionSwarmRunResult<unknown>[]> => [
+        args: SessionSwarmRunArgs,
+      ): Promise<readonly SessionSwarmRunResult[]> => [
         {
           task: args.tasks[0]!,
           agentId: 'agent-coder-1',
@@ -4579,7 +4641,7 @@ describe('AgentSwarm tool execution contract', () => {
     );
     const swarmService: ISessionSwarmService = {
       _serviceBrand: undefined,
-      getSwarmItem: async () => undefined,
+      getSwarmItem: async () => {},
       run: runSwarm as ISessionSwarmService['run'],
       cancel: () => {},
     };
@@ -5132,8 +5194,6 @@ describe('Agent tools', () => {
         [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.timing", "turnId": 0, "step": 1 } }
         [wire] usage.record                { "agentId": "main", "model": "mock-model", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "usageScope": "turn", "time": "<time>" }
         [emit] agent.status.updated        { "time": "<time>", "agentId": "main", "usage": { "byModel": { "mock-model": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" } }, "total": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "currentTurn": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" } } }
-        [wire] token_counting.measured     { "agentId": "main", "length": 4, "tokens": "<tokens>", "time": "<time>" }
-        [emit] agent.status.updated        { "time": "<time>", "agentId": "main", "contextTokens": "<tokens>" }
         [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.ended", "turnId": 0, "step": 1, "outcome": { "type": "done", "message": { "role": "assistant", "content": [ { "type": "text", "text": "I will look it up." } ], "toolCalls": [ { "type": "function", "id": "call_lookup", "name": "Lookup", "arguments": "{\\"query\\":\\"moon\\"}" } ], "attributes": { "source": "llm", "model": { "provider": "openai", "model": "mock-model" }, "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "headers": { "content-type": "text/event-stream" }, "finish": { "finishReason": "tool_calls", "rawFinishReason": "tool_calls" }, "messageId": "mock-1" } }, "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "headers": { "content-type": "text/event-stream" }, "finish": { "finishReason": "tool_calls", "rawFinishReason": "tool_calls" }, "messageId": "mock-1", "timing": {} } }, "cache": { "modelAlias": "mock-model", "protocol": "openai", "providerType": "kimi", "messageCount": 2, "historyHash": "<fingerprint>", "thinkingEffort": "off", "inputTokens": 118, "cacheRead": 0, "cacheCreation": 0, "outputTokens": 16 } }
         [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "message.appended", "turnId": 0, "step": 1, "source": "llm", "message": { "role": "assistant", "content": [ { "type": "text", "text": "I will look it up." } ], "toolCalls": [ { "type": "function", "id": "call_lookup", "name": "Lookup", "arguments": "{\\"query\\":\\"moon\\"}" } ], "attributes": { "source": "llm", "model": { "provider": "openai", "model": "mock-model" }, "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "headers": { "content-type": "text/event-stream" }, "finish": { "finishReason": "tool_calls", "rawFinishReason": "tool_calls" }, "messageId": "mock-1" } } } }
         [emit] context.spliced             { "time": "<time>", "agentId": "main", "start": 3, "deleteCount": 0, "messages": [ { "role": "assistant", "content": [ { "type": "text", "text": "I will look it up." } ], "toolCalls": [ { "type": "function", "id": "call_lookup", "name": "Lookup", "arguments": "{\\"query\\":\\"moon\\"}" } ], "providerMessageId": "mock-1", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" } } ] }
@@ -5366,7 +5426,6 @@ describe('Agent tools', () => {
                   "inputCacheRead": 0,
                   "inputOther": 118,
                   "output": 16,
-                  "raw": undefined,
                 },
                 "uuid": "<uuid-1>",
               },
@@ -5598,7 +5657,6 @@ describe('Agent tools', () => {
                 "inputCacheRead": 0,
                 "inputOther": 138,
                 "output": 12,
-                "raw": undefined,
               },
               "usageScope": "turn",
             },
@@ -5631,26 +5689,6 @@ describe('Agent tools', () => {
                   "output": 28,
                 },
               },
-            },
-            "event": "agent.status.updated",
-            "response": undefined,
-            "type": "[rpc]",
-          },
-          {
-            "args": {
-              "agentId": "main",
-              "length": 6,
-              "time": "<time>",
-              "tokens": 150,
-            },
-            "event": "token_counting.measured",
-            "type": "[wire]",
-          },
-          {
-            "args": {
-              "agentId": "main",
-              "contextTokens": 150,
-              "time": "<time>",
             },
             "event": "agent.status.updated",
             "response": undefined,
@@ -5865,7 +5903,6 @@ describe('Agent tools', () => {
                   "inputCacheRead": 0,
                   "inputOther": 138,
                   "output": 12,
-                  "raw": undefined,
                 },
                 "uuid": "<uuid-4>",
               },
@@ -5974,48 +6011,44 @@ describe('Agent tools', () => {
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Can you still use Lookup?' }] });
 
       expect(renderSnapshot(await ctx.untilTurnEnd())).toMatchInlineSnapshot(`
-        "[wire] token_counting.turn_recorded   { "agentId": "main", "turnId": 0, "length": 6, "tokens": "<tokens>", "time": "<time>" }
-        [emit] agent.status.updated           { "time": "<time>", "agentId": "main", "contextTokens": "<tokens>" }
-        [wire] prompt.completed               { "agentId": "main", "promptId": "<msg-1>", "finishedAt": "<time>", "reason": "completed", "time": "<time>" }
-        [emit] prompt.completed               { "time": "<time>", "agentId": "main", "promptId": "<msg-1>", "finishedAt": "<time>", "reason": "completed" }
-        [wire] tools.unregister_user_tool     { "agentId": "main", "name": "Lookup", "time": "<time>" }
-        [emit] prompt.submitted               { "time": "<time>", "agentId": "main", "promptId": "<msg-2>", "userMessageId": "<msg-2>", "status": "running", "content": [ { "type": "text", "text": "Can you still use Lookup?" } ], "origin": { "kind": "user" }, "createdAt": "<time>" }
-        [emit] core.loop.event                { "time": "<time>", "agentId": "main", "event": { "type": "prompt.submitted", "message": { "role": "user", "content": [ { "type": "text", "text": "Can you still use Lookup?" } ], "attributes": { "origin": { "kind": "user" }, "tracked": true, "promptId": "<msg-2>", "createdAt": "<time>", "userMessageId": "<msg-2>" } } } }
-        [emit] core.loop.event                { "time": "<time>", "agentId": "main", "event": { "type": "turn.started", "turnId": 1, "trigger": "normal", "message": { "role": "user", "content": [ { "type": "text", "text": "Can you still use Lookup?" } ], "attributes": { "origin": { "kind": "user" }, "tracked": true, "promptId": "<msg-2>", "createdAt": "<time>", "userMessageId": "<msg-2>" } } } }
-        [wire] turn.prompt                    { "agentId": "main", "input": [ { "type": "text", "text": "Can you still use Lookup?" } ], "origin": { "kind": "user" }, "promptId": "<msg-2>", "turnId": 1, "trigger": "normal", "time": "<time>" }
-        [emit] core.loop.event                { "time": "<time>", "agentId": "main", "event": { "type": "message.appended", "turnId": 1, "step": 0, "source": "normal", "message": { "role": "user", "content": [ { "type": "text", "text": "Can you still use Lookup?" } ], "attributes": { "origin": { "kind": "user" }, "tracked": true, "promptId": "<msg-2>", "createdAt": "<time>", "userMessageId": "<msg-2>" } } } }
-        [emit] context.spliced                { "time": "<time>", "agentId": "main", "start": 6, "deleteCount": 0, "messages": [ { "role": "user", "content": [ { "type": "text", "text": "Can you still use Lookup?" } ], "id": "<msg-2>", "origin": { "kind": "user" } } ] }
-        [wire] context.append_message         { "agentId": "main", "message": { "role": "user", "content": [ { "type": "text", "text": "Can you still use Lookup?" } ], "id": "<msg-2>", "origin": { "kind": "user" } }, "time": "<time>" }
-        [emit] core.loop.event                { "time": "<time>", "agentId": "main", "event": { "type": "step.started", "turnId": 1, "step": 1, "stepId": "<uuid-6>" } }
-        [emit] prompt.started                 { "time": "<time>", "agentId": "main", "promptId": "<msg-2>" }
-        [wire] tool_select.tools_changed      { "agentId": "main", "added": [], "removed": [ { "name": "Lookup", "description": "Look up a short test value.", "parameters": { "type": "object", "properties": { "query": { "type": "string" } }, "required": [ "query" ], "additionalProperties": false }, "source": "user", "origin": "initial" } ], "time": "<time>" }
-        [emit] core.loop.event                { "time": "<time>", "agentId": "main", "event": { "type": "prompt.reminded", "message": { "role": "user", "content": [ { "type": "text", "text": "<tools_removed>\\nLookup\\n</tools_removed>\\n\\nNo tools are currently available for dynamic loading in this session. Do not call select_tools or guess tool names; use the tools you already have. Only a later <tools_added> announcement can make new tools loadable." }, { "type": "text", "text": "", "meta": { "kind": "tool_lifecycle", "added": [], "removed": [ "Lookup" ] } } ], "attributes": { "origin": { "kind": "injection", "variant": "loadable-tools", "disclosure": { "kind": "delta", "revision": 1, "added": [], "removed": [ { "name": "Lookup", "description": "Look up a short test value.", "parameters": { "type": "object", "properties": { "query": { "type": "string" } }, "required": [ "query" ], "additionalProperties": false }, "source": "user", "origin": "initial" } ] } } } } } }
-        [emit] core.loop.event                { "time": "<time>", "agentId": "main", "event": { "type": "message.appended", "turnId": 1, "step": 1, "source": "remind", "message": { "role": "user", "content": [ { "type": "text", "text": "<tools_removed>\\nLookup\\n</tools_removed>\\n\\nNo tools are currently available for dynamic loading in this session. Do not call select_tools or guess tool names; use the tools you already have. Only a later <tools_added> announcement can make new tools loadable." }, { "type": "text", "text": "", "meta": { "kind": "tool_lifecycle", "added": [], "removed": [ "Lookup" ] } } ], "attributes": { "origin": { "kind": "injection", "variant": "loadable-tools", "disclosure": { "kind": "delta", "revision": 1, "added": [], "removed": [ { "name": "Lookup", "description": "Look up a short test value.", "parameters": { "type": "object", "properties": { "query": { "type": "string" } }, "required": [ "query" ], "additionalProperties": false }, "source": "user", "origin": "initial" } ] } } } } } }
-        [emit] context.spliced                { "time": "<time>", "agentId": "main", "start": 7, "deleteCount": 0, "messages": [ { "role": "user", "content": [ { "type": "text", "text": "<tools_removed>\\nLookup\\n</tools_removed>\\n\\nNo tools are currently available for dynamic loading in this session. Do not call select_tools or guess tool names; use the tools you already have. Only a later <tools_added> announcement can make new tools loadable." }, { "type": "text", "text": "", "meta": { "kind": "tool_lifecycle", "added": [], "removed": [ "Lookup" ] } } ], "origin": { "kind": "injection", "variant": "loadable-tools", "disclosure": { "kind": "delta", "revision": 1, "added": [], "removed": [ { "name": "Lookup", "description": "Look up a short test value.", "parameters": { "type": "object", "properties": { "query": { "type": "string" } }, "required": [ "query" ], "additionalProperties": false }, "source": "user", "origin": "initial" } ] } } } ] }
-        [wire] context.append_message         { "agentId": "main", "message": { "role": "user", "content": [ { "type": "text", "text": "<tools_removed>\\nLookup\\n</tools_removed>\\n\\nNo tools are currently available for dynamic loading in this session. Do not call select_tools or guess tool names; use the tools you already have. Only a later <tools_added> announcement can make new tools loadable." }, { "type": "text", "text": "", "meta": { "kind": "tool_lifecycle", "added": [], "removed": [ "Lookup" ] } } ], "origin": { "kind": "injection", "variant": "loadable-tools", "disclosure": { "kind": "delta", "revision": 1, "added": [], "removed": [ { "name": "Lookup", "description": "Look up a short test value.", "parameters": { "type": "object", "properties": { "query": { "type": "string" } }, "required": [ "query" ], "additionalProperties": false }, "source": "user", "origin": "initial" } ] } } }, "time": "<time>" }
-        [emit] core.loop.event                { "time": "<time>", "agentId": "main", "event": { "type": "tools.settled", "tools": [ "Agent", "AgentSwarm", "AskUserQuestion", "Bash", "CreateGoal", "CronCreate", "CronDelete", "CronList", "Edit", "EnterSpecMode", "ExitPlanMode", "ExitSpecMode", "FetchURL", "GetGoal", "Glob", "Grep", "Knowledge", "Lookup", "Memory", "PowerShell", "Read", "run_code", "select_tools", "session_query", "SetGoalBudget", "Skill", "SnapshotList", "SpecRequestInstall", "SpecSubmitForReview", "TaskList", "TaskOutput", "TaskStop", "TodoList", "UpdateGoal", "WaitFor", "WebSearch", "Workflow", "Write" ] } }
-        [emit] core.loop.event                { "time": "<time>", "agentId": "main", "event": { "type": "llm.started", "provider": "openai", "model": "mock-model", "thinkingEffort": "off", "systemPromptHash": "ec9c34379c88babbc468ef2f3e0e08cd2f422c8c4a910664fb8bb394d703a575", "toolsHash": "<tools-hash>", "messageCount": 8, "turnId": 1, "step": 1 } }
-        [wire] context.append_loop_event      { "agentId": "main", "event": { "type": "step.begin", "uuid": "<uuid-6>", "turnId": "1", "step": 1 }, "time": "<time>" }
-        [wire] llm.request                    { "agentId": "main", "kind": "loop", "provider": "openai", "model": "mock-model", "modelAlias": "mock-model", "thinkingEffort": "off", "toolSelect": false, "systemPromptHash": "ec9c34379c88babbc468ef2f3e0e08cd2f422c8c4a910664fb8bb394d703a575", "toolsHash": "<tools-hash>", "messageCount": 7, "turnStep": "1.1", "time": "<time>" }
-        [emit] core.loop.event                { "time": "<time>", "agentId": "main", "event": { "type": "llm.requested", "provider": "openai", "model": "mock-model", "thinkingEffort": "off", "systemPromptHash": "ec9c34379c88babbc468ef2f3e0e08cd2f422c8c4a910664fb8bb394d703a575", "toolsHash": "<tools-hash>", "messageCount": 7, "kind": "loop", "modelAlias": "mock-model", "turnStep": "1.1", "attempt": "1", "turnId": 1, "step": 1 } }
-        [emit] core.loop.event                { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.response_header", "headers": { "content-type": "text/event-stream" }, "turnId": 1, "step": 1 } }
-        [emit] core.loop.event                { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.message_id", "messageId": "mock-3", "turnId": 1, "step": 1 } }
-        [emit] core.loop.event                { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.part", "part": { "type": "text", "text": "No lookup tool is available." }, "block": 0, "turnId": 1, "step": 1 } }
-        [emit] core.loop.event                { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.usage", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>", "raw": { "prompt_tokens": "<tokens>", "completion_tokens": "<tokens>", "total_tokens": "<tokens>", "prompt_tokens_details": { "cached_tokens": "<tokens>" }, "completion_tokens_details": { "reasoning_tokens": 0 } } }, "turnId": 1, "step": 1 } }
-        [emit] core.loop.event                { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.finish", "finish": { "finishReason": "completed", "rawFinishReason": "stop" }, "turnId": 1, "step": 1 } }
-        [emit] core.loop.event                { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.timing", "turnId": 1, "step": 1 } }
-        [wire] usage.record                   { "agentId": "main", "model": "mock-model", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "usageScope": "turn", "time": "<time>" }
-        [emit] agent.status.updated           { "time": "<time>", "agentId": "main", "usage": { "byModel": { "mock-model": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" } }, "total": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "currentTurn": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" } } }
-        [wire] token_counting.measured        { "agentId": "main", "length": 9, "tokens": "<tokens>", "time": "<time>" }
-        [emit] agent.status.updated           { "time": "<time>", "agentId": "main", "contextTokens": "<tokens>" }
-        [emit] core.loop.event                { "time": "<time>", "agentId": "main", "event": { "type": "llm.ended", "turnId": 1, "step": 1, "outcome": { "type": "done", "message": { "role": "assistant", "content": [ { "type": "text", "text": "No lookup tool is available." } ], "toolCalls": [], "attributes": { "source": "llm", "model": { "provider": "openai", "model": "mock-model" }, "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "headers": { "content-type": "text/event-stream" }, "finish": { "finishReason": "completed", "rawFinishReason": "stop" }, "messageId": "mock-3" } }, "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "headers": { "content-type": "text/event-stream" }, "finish": { "finishReason": "completed", "rawFinishReason": "stop" }, "messageId": "mock-3", "timing": {} } }, "cache": { "modelAlias": "mock-model", "protocol": "openai", "providerType": "kimi", "messageCount": 7, "historyHash": "<fingerprint>", "thinkingEffort": "off", "inputTokens": 242, "cacheRead": 0, "cacheCreation": 0, "outputTokens": 10 } }
-        [emit] core.loop.event                { "time": "<time>", "agentId": "main", "event": { "type": "message.appended", "turnId": 1, "step": 1, "source": "llm", "message": { "role": "assistant", "content": [ { "type": "text", "text": "No lookup tool is available." } ], "toolCalls": [], "attributes": { "source": "llm", "model": { "provider": "openai", "model": "mock-model" }, "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "headers": { "content-type": "text/event-stream" }, "finish": { "finishReason": "completed", "rawFinishReason": "stop" }, "messageId": "mock-3" } } } }
-        [emit] context.spliced                { "time": "<time>", "agentId": "main", "start": 8, "deleteCount": 0, "messages": [ { "role": "assistant", "content": [ { "type": "text", "text": "No lookup tool is available." } ], "toolCalls": [], "providerMessageId": "mock-3", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" } } ] }
-        [wire] context.append_loop_event      { "agentId": "main", "event": { "type": "content.part", "uuid": "<uuid-7>", "turnId": "1", "step": 1, "stepUuid": "<uuid-6>", "block": 0, "part": { "type": "text", "text": "No lookup tool is available." }, "startedAt": "<time>" }, "time": "<time>" }
-        [emit] core.loop.event                { "time": "<time>", "agentId": "main", "event": { "type": "step.ended", "turnId": 1, "step": 1, "outcome": { "type": "done" }, "timing": {}, "llmTiming": {} } }
-        [wire] context.append_loop_event      { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-6>", "turnId": "1", "step": 1, "finishReason": "end_turn", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "messageId": "mock-3", "providerFinishReason": "completed", "rawFinishReason": "stop" }, "time": "<time>" }
-        [wire] turn.ended                     { "agentId": "main", "turnId": 1, "reason": "completed", "replyModel": { "provider": "openai", "model": "mock-model" }, "modelSteps": [ { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" } ], "continuation": "none", "time": "<time>" }
-        [emit] core.loop.event                { "time": "<time>", "agentId": "main", "event": { "type": "turn.ended", "turnId": 1, "outcome": { "type": "done" }, "continuation": "none", "stopReason": "completed" }, "committed": { "type": "turn.ended", "time": "<time>", "agentId": "main", "turnId": 1, "reason": "completed", "replyModel": { "provider": "openai", "model": "mock-model" }, "modelSteps": [ { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" } ], "continuation": "none" } }"
+        "[wire] prompt.completed             { "agentId": "main", "promptId": "<msg-1>", "finishedAt": "<time>", "reason": "completed", "time": "<time>" }
+        [emit] prompt.completed             { "time": "<time>", "agentId": "main", "promptId": "<msg-1>", "finishedAt": "<time>", "reason": "completed" }
+        [wire] tools.unregister_user_tool   { "agentId": "main", "name": "Lookup", "time": "<time>" }
+        [emit] prompt.submitted             { "time": "<time>", "agentId": "main", "promptId": "<msg-2>", "userMessageId": "<msg-2>", "status": "running", "content": [ { "type": "text", "text": "Can you still use Lookup?" } ], "origin": { "kind": "user" }, "createdAt": "<time>" }
+        [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "prompt.submitted", "message": { "role": "user", "content": [ { "type": "text", "text": "Can you still use Lookup?" } ], "attributes": { "origin": { "kind": "user" }, "tracked": true, "promptId": "<msg-2>", "createdAt": "<time>", "userMessageId": "<msg-2>" } } } }
+        [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "turn.started", "turnId": 1, "trigger": "normal", "message": { "role": "user", "content": [ { "type": "text", "text": "Can you still use Lookup?" } ], "attributes": { "origin": { "kind": "user" }, "tracked": true, "promptId": "<msg-2>", "createdAt": "<time>", "userMessageId": "<msg-2>" } } } }
+        [wire] turn.prompt                  { "agentId": "main", "input": [ { "type": "text", "text": "Can you still use Lookup?" } ], "origin": { "kind": "user" }, "promptId": "<msg-2>", "turnId": 1, "trigger": "normal", "time": "<time>" }
+        [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "message.appended", "turnId": 1, "step": 0, "source": "normal", "message": { "role": "user", "content": [ { "type": "text", "text": "Can you still use Lookup?" } ], "attributes": { "origin": { "kind": "user" }, "tracked": true, "promptId": "<msg-2>", "createdAt": "<time>", "userMessageId": "<msg-2>" } } } }
+        [emit] context.spliced              { "time": "<time>", "agentId": "main", "start": 6, "deleteCount": 0, "messages": [ { "role": "user", "content": [ { "type": "text", "text": "Can you still use Lookup?" } ], "id": "<msg-2>", "origin": { "kind": "user" } } ] }
+        [wire] context.append_message       { "agentId": "main", "message": { "role": "user", "content": [ { "type": "text", "text": "Can you still use Lookup?" } ], "id": "<msg-2>", "origin": { "kind": "user" } }, "time": "<time>" }
+        [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "step.started", "turnId": 1, "step": 1, "stepId": "<uuid-6>" } }
+        [emit] prompt.started               { "time": "<time>", "agentId": "main", "promptId": "<msg-2>" }
+        [wire] tool_select.tools_changed    { "agentId": "main", "added": [], "removed": [ { "name": "Lookup", "description": "Look up a short test value.", "parameters": { "type": "object", "properties": { "query": { "type": "string" } }, "required": [ "query" ], "additionalProperties": false }, "source": "user", "origin": "initial" } ], "time": "<time>" }
+        [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "prompt.reminded", "message": { "role": "user", "content": [ { "type": "text", "text": "<tools_removed>\\nLookup\\n</tools_removed>\\n\\nNo tools are currently available for dynamic loading in this session. Do not call select_tools or guess tool names; use the tools you already have. Only a later <tools_added> announcement can make new tools loadable." }, { "type": "text", "text": "", "meta": { "kind": "tool_lifecycle", "added": [], "removed": [ "Lookup" ] } } ], "attributes": { "origin": { "kind": "injection", "variant": "loadable-tools", "disclosure": { "kind": "delta", "revision": 1, "added": [], "removed": [ { "name": "Lookup", "description": "Look up a short test value.", "parameters": { "type": "object", "properties": { "query": { "type": "string" } }, "required": [ "query" ], "additionalProperties": false }, "source": "user", "origin": "initial" } ] } } } } } }
+        [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "message.appended", "turnId": 1, "step": 1, "source": "remind", "message": { "role": "user", "content": [ { "type": "text", "text": "<tools_removed>\\nLookup\\n</tools_removed>\\n\\nNo tools are currently available for dynamic loading in this session. Do not call select_tools or guess tool names; use the tools you already have. Only a later <tools_added> announcement can make new tools loadable." }, { "type": "text", "text": "", "meta": { "kind": "tool_lifecycle", "added": [], "removed": [ "Lookup" ] } } ], "attributes": { "origin": { "kind": "injection", "variant": "loadable-tools", "disclosure": { "kind": "delta", "revision": 1, "added": [], "removed": [ { "name": "Lookup", "description": "Look up a short test value.", "parameters": { "type": "object", "properties": { "query": { "type": "string" } }, "required": [ "query" ], "additionalProperties": false }, "source": "user", "origin": "initial" } ] } } } } } }
+        [emit] context.spliced              { "time": "<time>", "agentId": "main", "start": 7, "deleteCount": 0, "messages": [ { "role": "user", "content": [ { "type": "text", "text": "<tools_removed>\\nLookup\\n</tools_removed>\\n\\nNo tools are currently available for dynamic loading in this session. Do not call select_tools or guess tool names; use the tools you already have. Only a later <tools_added> announcement can make new tools loadable." }, { "type": "text", "text": "", "meta": { "kind": "tool_lifecycle", "added": [], "removed": [ "Lookup" ] } } ], "origin": { "kind": "injection", "variant": "loadable-tools", "disclosure": { "kind": "delta", "revision": 1, "added": [], "removed": [ { "name": "Lookup", "description": "Look up a short test value.", "parameters": { "type": "object", "properties": { "query": { "type": "string" } }, "required": [ "query" ], "additionalProperties": false }, "source": "user", "origin": "initial" } ] } } } ] }
+        [wire] context.append_message       { "agentId": "main", "message": { "role": "user", "content": [ { "type": "text", "text": "<tools_removed>\\nLookup\\n</tools_removed>\\n\\nNo tools are currently available for dynamic loading in this session. Do not call select_tools or guess tool names; use the tools you already have. Only a later <tools_added> announcement can make new tools loadable." }, { "type": "text", "text": "", "meta": { "kind": "tool_lifecycle", "added": [], "removed": [ "Lookup" ] } } ], "origin": { "kind": "injection", "variant": "loadable-tools", "disclosure": { "kind": "delta", "revision": 1, "added": [], "removed": [ { "name": "Lookup", "description": "Look up a short test value.", "parameters": { "type": "object", "properties": { "query": { "type": "string" } }, "required": [ "query" ], "additionalProperties": false }, "source": "user", "origin": "initial" } ] } } }, "time": "<time>" }
+        [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "tools.settled", "tools": [ "Agent", "AgentSwarm", "AskUserQuestion", "Bash", "CreateGoal", "CronCreate", "CronDelete", "CronList", "Edit", "EnterSpecMode", "ExitPlanMode", "ExitSpecMode", "FetchURL", "GetGoal", "Glob", "Grep", "Knowledge", "Lookup", "Memory", "PowerShell", "Read", "run_code", "select_tools", "session_query", "SetGoalBudget", "Skill", "SnapshotList", "SpecRequestInstall", "SpecSubmitForReview", "TaskList", "TaskOutput", "TaskStop", "TodoList", "UpdateGoal", "WaitFor", "WebSearch", "Workflow", "Write" ] } }
+        [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "llm.started", "provider": "openai", "model": "mock-model", "thinkingEffort": "off", "systemPromptHash": "ec9c34379c88babbc468ef2f3e0e08cd2f422c8c4a910664fb8bb394d703a575", "toolsHash": "<tools-hash>", "messageCount": 8, "turnId": 1, "step": 1 } }
+        [wire] context.append_loop_event    { "agentId": "main", "event": { "type": "step.begin", "uuid": "<uuid-6>", "turnId": "1", "step": 1 }, "time": "<time>" }
+        [wire] llm.request                  { "agentId": "main", "kind": "loop", "provider": "openai", "model": "mock-model", "modelAlias": "mock-model", "thinkingEffort": "off", "toolSelect": false, "systemPromptHash": "ec9c34379c88babbc468ef2f3e0e08cd2f422c8c4a910664fb8bb394d703a575", "toolsHash": "<tools-hash>", "messageCount": 7, "turnStep": "1.1", "time": "<time>" }
+        [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "llm.requested", "provider": "openai", "model": "mock-model", "thinkingEffort": "off", "systemPromptHash": "ec9c34379c88babbc468ef2f3e0e08cd2f422c8c4a910664fb8bb394d703a575", "toolsHash": "<tools-hash>", "messageCount": 7, "kind": "loop", "modelAlias": "mock-model", "turnStep": "1.1", "attempt": "1", "turnId": 1, "step": 1 } }
+        [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.response_header", "headers": { "content-type": "text/event-stream" }, "turnId": 1, "step": 1 } }
+        [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.message_id", "messageId": "mock-3", "turnId": 1, "step": 1 } }
+        [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.part", "part": { "type": "text", "text": "No lookup tool is available." }, "block": 0, "turnId": 1, "step": 1 } }
+        [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.usage", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>", "raw": { "prompt_tokens": "<tokens>", "completion_tokens": "<tokens>", "total_tokens": "<tokens>", "prompt_tokens_details": { "cached_tokens": "<tokens>" }, "completion_tokens_details": { "reasoning_tokens": 0 } } }, "turnId": 1, "step": 1 } }
+        [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.finish", "finish": { "finishReason": "completed", "rawFinishReason": "stop" }, "turnId": 1, "step": 1 } }
+        [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.timing", "turnId": 1, "step": 1 } }
+        [wire] usage.record                 { "agentId": "main", "model": "mock-model", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "usageScope": "turn", "time": "<time>" }
+        [emit] agent.status.updated         { "time": "<time>", "agentId": "main", "usage": { "byModel": { "mock-model": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" } }, "total": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "currentTurn": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" } } }
+        [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "llm.ended", "turnId": 1, "step": 1, "outcome": { "type": "done", "message": { "role": "assistant", "content": [ { "type": "text", "text": "No lookup tool is available." } ], "toolCalls": [], "attributes": { "source": "llm", "model": { "provider": "openai", "model": "mock-model" }, "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "headers": { "content-type": "text/event-stream" }, "finish": { "finishReason": "completed", "rawFinishReason": "stop" }, "messageId": "mock-3" } }, "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "headers": { "content-type": "text/event-stream" }, "finish": { "finishReason": "completed", "rawFinishReason": "stop" }, "messageId": "mock-3", "timing": {} } }, "cache": { "modelAlias": "mock-model", "protocol": "openai", "providerType": "kimi", "messageCount": 7, "historyHash": "<fingerprint>", "thinkingEffort": "off", "inputTokens": 242, "cacheRead": 0, "cacheCreation": 0, "outputTokens": 10 } }
+        [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "message.appended", "turnId": 1, "step": 1, "source": "llm", "message": { "role": "assistant", "content": [ { "type": "text", "text": "No lookup tool is available." } ], "toolCalls": [], "attributes": { "source": "llm", "model": { "provider": "openai", "model": "mock-model" }, "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "headers": { "content-type": "text/event-stream" }, "finish": { "finishReason": "completed", "rawFinishReason": "stop" }, "messageId": "mock-3" } } } }
+        [emit] context.spliced              { "time": "<time>", "agentId": "main", "start": 8, "deleteCount": 0, "messages": [ { "role": "assistant", "content": [ { "type": "text", "text": "No lookup tool is available." } ], "toolCalls": [], "providerMessageId": "mock-3", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" } } ] }
+        [wire] context.append_loop_event    { "agentId": "main", "event": { "type": "content.part", "uuid": "<uuid-7>", "turnId": "1", "step": 1, "stepUuid": "<uuid-6>", "block": 0, "part": { "type": "text", "text": "No lookup tool is available." }, "startedAt": "<time>" }, "time": "<time>" }
+        [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "step.ended", "turnId": 1, "step": 1, "outcome": { "type": "done" }, "timing": {}, "llmTiming": {} } }
+        [wire] context.append_loop_event    { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-6>", "turnId": "1", "step": 1, "finishReason": "end_turn", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "messageId": "mock-3", "providerFinishReason": "completed", "rawFinishReason": "stop" }, "time": "<time>" }
+        [wire] turn.ended                   { "agentId": "main", "turnId": 1, "reason": "completed", "replyModel": { "provider": "openai", "model": "mock-model" }, "modelSteps": [ { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" } ], "continuation": "none", "time": "<time>" }
+        [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "turn.ended", "turnId": 1, "outcome": { "type": "done" }, "continuation": "none", "stopReason": "completed" }, "committed": { "type": "turn.ended", "time": "<time>", "agentId": "main", "turnId": 1, "reason": "completed", "replyModel": { "provider": "openai", "model": "mock-model" }, "modelSteps": [ { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" } ], "continuation": "none" } }"
       `);
       expect(renderSnapshot(ctx.lastLlmInput())).toMatchInlineSnapshot(`
         "messages:

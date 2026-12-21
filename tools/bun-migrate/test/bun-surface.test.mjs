@@ -82,9 +82,9 @@ describe('the Node-equivalent claims reproduce', () => {
     expect(Buffer.from(Bun.deflateSync(payload)).equals(zlib.deflateSync(payload))).toBe(false);
   });
 
-  it('Bun.readableStreamToText is covered by Response.text on Node', () => {
+  it('Bun.readableStreamToText is covered by Response.text on Node', async () => {
     const stream = new Response('payload').body;
-    expect(
+    await expect(
       Bun.readableStreamToText(
         stream instanceof ReadableStream ? new Response('payload').body : stream,
       ),
@@ -107,10 +107,11 @@ describe('dependencySafety answers the shared-package question', () => {
     expect(verdict.mapped.node).toContain('zlib');
   });
 
-  it('marks zstd as safe because the frames are byte-identical', () => {
+  it('marks zstd as conditional because frames are not guaranteed byte-identical', () => {
     const verdict = dependencySafety('Bun.zstdCompressSync');
-    expect(verdict.safe).toBe(true);
-    expect(verdict.conditional).toBe(false);
+    expect(verdict.safe).toBe(false);
+    expect(verdict.conditional).toBe(true);
+    expect(verdict.mapped.node).toContain('zlib');
   });
 
   it('marks a mapping with a known divergence as conditional', () => {

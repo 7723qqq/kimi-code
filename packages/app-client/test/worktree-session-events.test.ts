@@ -131,7 +131,7 @@ describe('useKimiWebClient worktree session', () => {
       { sessionId: SID },
     );
 
-    await vi.waitFor(() => expect(client.activeSessionEnvironment.value).toBe('worktree'));
+    await vi.waitFor(() =>{  expect(client.activeSessionEnvironment.value).toBe('worktree'); });
     expect(workspacesStore().activePanelRoot).toBe('/wt/a');
     expect(client.status.value.cwd).toBe('/wt/a');
     expect(getGitStatus).toHaveBeenCalled();

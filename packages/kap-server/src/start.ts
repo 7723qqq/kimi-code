@@ -493,9 +493,9 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
   const connectionRegistry = new ConnectionRegistry();
   let notifyHosts = (): void => {};
   let hostNotifyTimer: ReturnType<typeof setTimeout> | undefined;
-  const hostBridges = new HostBridgeManager(core, () => notifyHosts());
+  const hostBridges = new HostBridgeManager(core, () =>{  notifyHosts(); });
   const requestClose = (): void => {
-    void close().catch((error: unknown) => logger.error({ err: error }, 'server close failed'));
+    void close().catch((error: unknown) =>{  logger.error({ err: error }, 'server close failed'); });
   };
   const sessionManager = core.accessor.get(ISessionManager);
   const drainIdleSessions = async (): Promise<boolean> => {
@@ -773,8 +773,8 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
   };
   app.server.on('upgrade', (req, socket, head) => {
-    void handleUpgrade(req, socket, head).catch((error: unknown) =>
-      logger.error({ err: error }, 'ws upgrade handler failed'),
+    void handleUpgrade(req, socket, head).catch((error: unknown) =>{ 
+      logger.error({ err: error }, 'ws upgrade handler failed'); },
     );
   });
 

@@ -19,6 +19,7 @@ import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProce
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import { toInputJsonSchema } from '#/tool/input-schema';
+import { summarizeBashCommand } from '#/tool/commandSummary';
 import { ToolOutputAccumulator } from '#/tool/output-accumulator';
 import { literalRulePattern, matchesGlobRuleSubject } from '#/tool/rule-match';
 import {
@@ -125,6 +126,12 @@ export class BashTool implements IBashTool {
         cwd: this.executionCwd(args),
         description: args.description,
         language: 'bash',
+        summary:
+          this.bashParser === undefined
+            ? undefined
+            : summarizeBashCommand(args.command, (source, options) =>
+                this.bashParser!.parse(source, options),
+              ),
       },
       approvalRule: literalRulePattern(this.name, args.command),
       matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, args.command),

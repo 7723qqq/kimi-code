@@ -227,7 +227,7 @@ export function isRetryableGenerateError(error: unknown): boolean {
   return error instanceof ChatProviderError && error.retryable;
 }
 
-// Client-side image rejections thrown before the request is sent (kosong's
+// Client-side image rejections thrown before the request is sent (the core's
 // own media whitelist in the Anthropic adapter).
 const IMAGE_FORMAT_PROVIDER_MESSAGE_PATTERNS = [
   /unsupported media type for base64 image/,

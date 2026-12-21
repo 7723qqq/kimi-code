@@ -128,6 +128,47 @@ describe('Anthropic cache breakpoints', () => {
     expect(msgs6[5]?.content[0]?.cache_control).toEqual({ type: 'ephemeral' });
   });
 
+  it('honors a frozen prefix boundary marker within the four-breakpoint budget', () => {
+    const base = [
+      { role: 'user' as const, content: [{ type: 'text' as const, text: 'turn 1' }] },
+      { role: 'assistant' as const, content: [{ type: 'text' as const, text: 'reply 1' }], toolCalls: [] },
+      {
+        role: 'user' as const,
+        content: [{ type: 'text' as const, text: 'turn 2 (frozen boundary)' }],
+        attributes: { frozenCacheBoundary: true },
+      },
+      { role: 'assistant' as const, content: [{ type: 'text' as const, text: 'reply 2' }], toolCalls: [] },
+      { role: 'user' as const, content: [{ type: 'text' as const, text: 'turn 3' }] },
+      { role: 'assistant' as const, content: [{ type: 'text' as const, text: 'reply 3' }], toolCalls: [] },
+    ];
+    const encoded = anthropicProtocol.encode(
+      testModule({
+        profile: {
+          systemPrompt: 'sys',
+          tools: [{ name: 'bash', description: 'run', parameters: { type: 'object', properties: {} } }],
+        },
+        messages: base,
+      }),
+    );
+    const params = encoded.params as {
+      system?: Array<{ cache_control?: unknown }>;
+      tools?: Array<{ cache_control?: unknown }>;
+      messages: Array<{ content: Array<{ cache_control?: unknown }> }>;
+    };
+    expect(params.system?.[0]?.cache_control).toEqual({ type: 'ephemeral' });
+    expect(params.tools?.[0]?.cache_control).toEqual({ type: 'ephemeral' });
+    expect(params.messages[2]?.content[0]?.cache_control).toEqual({ type: 'ephemeral' });
+    expect(params.messages[3]?.content[0]?.cache_control).toBeUndefined();
+    expect(params.messages[5]?.content[0]?.cache_control).toEqual({ type: 'ephemeral' });
+    let breakpoints = 0;
+    for (const message of params.messages) {
+      breakpoints += message.content.filter((block) => block.cache_control !== undefined).length;
+    }
+    breakpoints += (params.tools ?? []).filter((tool) => tool.cache_control !== undefined).length;
+    breakpoints += (params.system ?? []).filter((block) => block.cache_control !== undefined).length;
+    expect(breakpoints).toBe(4);
+  });
+
   it('falls back to the last cacheable block when a message trails with thinking', () => {
     const encoded = anthropicProtocol.encode(testModule({
       messages: [

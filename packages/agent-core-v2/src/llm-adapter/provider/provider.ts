@@ -27,11 +27,20 @@ export interface ProviderConfig {
   apiKeyEnv?: string;
   oauth?: OAuthRef;
   env?: Record<string, string>;
-  source?: Record<string, unknown>;
+  registry?: string;
   toolMessageConversion?: ToolMessageConversion;
 }
 
 export type ProvidersSection = Record<string, ProviderConfig>;
+
+export interface ProviderRegistryConfig {
+  url: string;
+  apiKey?: string;
+  apiKeyEnv?: string;
+  exclude?: string[];
+}
+
+export type ProviderRegistriesSection = Record<string, ProviderRegistryConfig>;
 
 export interface ProvidersChangedEvent {
   readonly added: readonly string[];
@@ -57,6 +66,8 @@ export interface IProviderService {
   loadAll(providers: ProvidersSection, defaultProvider: string | undefined): void;
   replaceAll(providers: ProvidersSection): Promise<void>;
   setDefaultProvider(id: string | undefined): Promise<void>;
+  getProviderRegistry?(id: string | undefined): ProviderRegistryConfig | undefined;
+  loadProviderRegistries?(registries: ProviderRegistriesSection): void;
 }
 
 export const IProviderService: ServiceIdentifier<IProviderService> =

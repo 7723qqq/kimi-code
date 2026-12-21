@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { nextTick, ref, unref, type Ref } from 'vue';
+import { effectScope, nextTick, ref, unref, type Ref } from 'vue';
 import {
   useMentionMenu,
   type AttachmentMentionCandidate,
@@ -107,41 +107,79 @@ describe('useMentionMenu — update', () => {
     const { mention } = setup('@', searchFiles);
     mention.update();
     expect(searchFiles).toHaveBeenCalledWith('', expect.anything());
+    expect(vi.getTimerCount()).toBe(0);
     await Promise.resolve();
     await nextTick();
     expect(mention.open.value).toBe(true);
     expect(mention.fileItems.value).toEqual([{ path: 'README.md', name: 'README.md' }]);
     expect(mention.loading.value).toBe(false);
     expect(mention.skillItems.value).toEqual([]);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(searchFiles).toHaveBeenCalledTimes(1);
   });
 
   it('re-searches with the empty query when the query is deleted back to a bare @', async () => {
     const searchFiles = vi.fn().mockResolvedValue([{ path: 'src/a.ts', name: 'a.ts' }]);
     const { text, editor, mention } = setup('@a', searchFiles);
     mention.update();
+    expect(searchFiles).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(70);
     expect(searchFiles).toHaveBeenCalledWith('a', expect.anything());
     text.value = '@';
     editor.value = '@';
     editor.selectionStart = 1;
     mention.update();
-    await vi.advanceTimersByTimeAsync(0);
     expect(searchFiles).toHaveBeenCalledTimes(2);
     expect(searchFiles).toHaveBeenLastCalledWith('', expect.anything());
     expect(mention.open.value).toBe(true);
+
+    text.value = '@ab';
+    editor.value = '@ab';
+    editor.selectionStart = 3;
+    mention.update();
+    await vi.advanceTimersByTimeAsync(30);
+    text.value = '@';
+    editor.value = '@';
+    editor.selectionStart = 1;
+    mention.update();
+    expect(searchFiles).toHaveBeenCalledTimes(3);
+    expect(searchFiles).toHaveBeenLastCalledWith('', expect.anything());
+    await vi.advanceTimersByTimeAsync(200);
+    expect(searchFiles).toHaveBeenCalledTimes(3);
   });
 
   it('stays closed when the @token is deleted while the search is in flight', async () => {
-    const searchFiles = vi.fn().mockResolvedValue([{ path: 'src/a.ts', name: 'a.ts' }]);
+    let resolveSearch!: (items: FileItem[]) => void;
+    const searchFiles = vi.fn().mockImplementation(
+      () => new Promise<FileItem[]>((resolve) => { resolveSearch = resolve; }),
+    );
     const { text, editor, mention } = setup('@a', searchFiles);
     mention.update();
+    await vi.advanceTimersByTimeAsync(70);
     expect(searchFiles).toHaveBeenCalledWith('a', expect.anything());
+    expect(mention.loading.value).toBe(true);
     text.value = '';
     editor.value = '';
     editor.selectionStart = 0;
     mention.update();
+    resolveSearch([{ path: 'src/a.ts', name: 'a.ts' }]);
     await vi.advanceTimersByTimeAsync(0);
     expect(mention.open.value).toBe(false);
     expect(mention.fileItems.value).toEqual([]);
+    expect(mention.loading.value).toBe(false);
+
+    text.value = '@b';
+    editor.value = '@b';
+    editor.selectionStart = 2;
+    mention.update();
+    expect(mention.loading.value).toBe(true);
+    text.value = '';
+    editor.value = '';
+    editor.selectionStart = 0;
+    mention.update();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(searchFiles).toHaveBeenCalledTimes(1);
+    expect(mention.open.value).toBe(false);
     expect(mention.loading.value).toBe(false);
   });
 
@@ -152,30 +190,44 @@ describe('useMentionMenu — update', () => {
     );
     const { text, editor, mention } = setup('@a', searchFiles);
     mention.update();
+    await vi.advanceTimersByTimeAsync(70);
     expect(searchFiles).toHaveBeenCalledWith('a', expect.anything());
     text.value = '@';
     editor.value = '@';
     editor.selectionStart = 1;
     mention.update();
     expect(searchFiles).toHaveBeenCalledWith('', expect.anything());
-    resolvers[0]!([{ path: 'src/a.ts', name: 'a.ts' }]);
+    resolvers[0]([{ path: 'src/a.ts', name: 'a.ts' }]);
     await vi.advanceTimersByTimeAsync(0);
     expect(mention.fileItems.value).toEqual([]);
-    resolvers[1]!([{ path: 'README.md', name: 'README.md' }]);
+    resolvers[1]([{ path: 'README.md', name: 'README.md' }]);
     await vi.advanceTimersByTimeAsync(0);
     expect(mention.open.value).toBe(true);
     expect(mention.fileItems.value).toEqual([{ path: 'README.md', name: 'README.md' }]);
     expect(mention.loading.value).toBe(false);
   });
 
-  it('opens immediately with search results (no debounce)', async () => {
-    const searchFiles = vi.fn().mockResolvedValue([{ path: 'src/a.ts', name: 'a.ts' }]);
-    const { mention } = setup('@a', searchFiles);
+  it('debounces non-empty queries by 70ms and coalesces rapid typing into a single search', async () => {
+    const searchFiles = vi.fn().mockResolvedValue([{ path: 'src/ab.ts', name: 'ab.ts' }]);
+    const { text, editor, mention } = setup('@a', searchFiles);
     mention.update();
-    expect(searchFiles).toHaveBeenCalledWith('a', expect.anything());
+    expect(searchFiles).not.toHaveBeenCalled();
     expect(mention.open.value).toBe(true);
+    expect(mention.loading.value).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(40);
+    text.value = '@ab';
+    editor.value = '@ab';
+    editor.selectionStart = 3;
+    mention.update();
+    await vi.advanceTimersByTimeAsync(69);
+    expect(searchFiles).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(searchFiles).toHaveBeenCalledTimes(1);
+    expect(searchFiles).toHaveBeenCalledWith('ab', expect.anything());
     await vi.advanceTimersByTimeAsync(0);
-    expect(mention.fileItems.value).toEqual([{ path: 'src/a.ts', name: 'a.ts' }]);
+    expect(mention.fileItems.value).toEqual([{ path: 'src/ab.ts', name: 'ab.ts' }]);
     expect(mention.loading.value).toBe(false);
     expect(mention.active.value).toBe(0);
   });
@@ -234,15 +286,15 @@ describe('useMentionMenu — update', () => {
     mention.update();
     await vi.advanceTimersByTimeAsync(200);
     expect(searchFiles.mock.calls.map((call) => call[0])).toEqual(['foo', 'bar', 'foo']);
-    resolvers[1]!([{ path: 'src/bar.ts', name: 'bar.ts' }]);
+    resolvers[1]([{ path: 'src/bar.ts', name: 'bar.ts' }]);
     await vi.advanceTimersByTimeAsync(0);
     expect(mention.fileItems.value).toEqual([]);
     expect(mention.loading.value).toBe(true);
-    resolvers[0]!([{ path: 'src/stale.ts', name: 'stale.ts' }]);
+    resolvers[0]([{ path: 'src/stale.ts', name: 'stale.ts' }]);
     await vi.advanceTimersByTimeAsync(0);
     expect(mention.fileItems.value).toEqual([]);
     expect(mention.loading.value).toBe(true);
-    resolvers[2]!([{ path: 'src/fresh.ts', name: 'fresh.ts' }]);
+    resolvers[2]([{ path: 'src/fresh.ts', name: 'fresh.ts' }]);
     await vi.advanceTimersByTimeAsync(0);
     expect(mention.fileItems.value).toEqual([{ path: 'src/fresh.ts', name: 'fresh.ts' }]);
     expect(mention.loading.value).toBe(false);
@@ -255,21 +307,24 @@ describe('useMentionMenu — update', () => {
     );
     const { text, editor, mention } = setup('@foo', searchFiles);
     mention.update();
+    await vi.advanceTimersByTimeAsync(70);
     expect(searchFiles).toHaveBeenCalledWith('foo', expect.anything());
     text.value = '@bar';
     editor.value = '@bar';
     editor.selectionStart = 4;
     mention.update();
+    await vi.advanceTimersByTimeAsync(70);
     text.value = '@foo';
     editor.value = '@foo';
     editor.selectionStart = 4;
     mention.update();
+    await vi.advanceTimersByTimeAsync(70);
     expect(searchFiles.mock.calls.map((call) => call[0])).toEqual(['foo', 'bar', 'foo']);
-    resolvers[0]!([{ path: 'src/stale.ts', name: 'stale.ts' }]);
+    resolvers[0]([{ path: 'src/stale.ts', name: 'stale.ts' }]);
     await vi.advanceTimersByTimeAsync(0);
     expect(mention.fileItems.value).toEqual([]);
     expect(mention.loading.value).toBe(true);
-    resolvers[2]!([{ path: 'src/fresh.ts', name: 'fresh.ts' }]);
+    resolvers[2]([{ path: 'src/fresh.ts', name: 'fresh.ts' }]);
     await vi.advanceTimersByTimeAsync(0);
     expect(mention.fileItems.value).toEqual([{ path: 'src/fresh.ts', name: 'fresh.ts' }]);
     expect(mention.loading.value).toBe(false);
@@ -289,7 +344,7 @@ describe('useMentionMenu — update', () => {
     expect(mention.items.value.map((item) => (item.kind === 'skill' ? item.skill.name : item.file.name)))
       .toEqual(['goal', 'git-review', 'wing', 'g.ts']);
     expect(mention.active.value).toBe(2);
-    const activeItem = mention.items.value[mention.active.value]!;
+    const activeItem = mention.items.value[mention.active.value];
     expect(activeItem.kind === 'skill' && activeItem.skill.name).toBe('wing');
   });
 
@@ -300,7 +355,8 @@ describe('useMentionMenu — update', () => {
     );
     const { text, editor, mention } = setup('@a', searchFiles);
     mention.update();
-    resolvers[0]!([{ path: 'src/a.ts', name: 'a.ts' }, { path: 'src/ab.ts', name: 'ab.ts' }]);
+    await vi.advanceTimersByTimeAsync(70);
+    resolvers[0]([{ path: 'src/a.ts', name: 'a.ts' }, { path: 'src/ab.ts', name: 'ab.ts' }]);
     await vi.advanceTimersByTimeAsync(0);
     expect(mention.fileItems.value).toHaveLength(2);
     mention.active.value = 1;
@@ -308,18 +364,121 @@ describe('useMentionMenu — update', () => {
     editor.value = '@ab';
     editor.selectionStart = 3;
     mention.update();
+    await vi.advanceTimersByTimeAsync(70);
     text.value = '@a';
     editor.value = '@a';
     editor.selectionStart = 2;
     mention.update();
+    await vi.advanceTimersByTimeAsync(70);
     expect(searchFiles).toHaveBeenCalledTimes(3);
-    resolvers[2]!([{ path: 'src/a.ts', name: 'a.ts' }]);
+    resolvers[2]([{ path: 'src/a.ts', name: 'a.ts' }]);
     await vi.advanceTimersByTimeAsync(0);
     expect(mention.fileItems.value).toEqual([{ path: 'src/a.ts', name: 'a.ts' }]);
     expect(mention.active.value).toBe(0);
   });
 
+  it('renders streaming preview updates while keeping loading true until final results land', async () => {
+    let emitPreview: ((items: FileItem[]) => void) | undefined;
+    let resolveFinal!: (items: FileItem[]) => void;
+    const searchFiles = vi.fn<FileSearch>((_q, options) => {
+      emitPreview = options?.onPreview;
+      return new Promise<FileItem[]>((resolve) => { resolveFinal = resolve; });
+    });
+    const { mention } = setup('@a', searchFiles);
+    mention.update();
+    await vi.advanceTimersByTimeAsync(70);
+
+    emitPreview?.([{ path: 'src/a.ts', name: 'a.ts' }, { path: 'src/ab.ts', name: 'ab.ts' }]);
+    await nextTick();
+    expect(mention.loading.value).toBe(true);
+    expect(mention.fileItems.value.map((item) => item.path)).toEqual(['src/a.ts', 'src/ab.ts']);
+
+    mention.navigate(1);
+    emitPreview?.([
+      { path: 'src/a.ts', name: 'a.ts' },
+      { path: 'src/aa.ts', name: 'aa.ts' },
+      { path: 'src/ab.ts', name: 'ab.ts' },
+    ]);
+    await nextTick();
+    expect(mention.active.value).toBe(2);
+
+    resolveFinal([{ path: 'src/ab.ts', name: 'ab.ts' }, { path: 'src/a.ts', name: 'a.ts' }]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mention.loading.value).toBe(false);
+    expect(mention.active.value).toBe(0);
+    expect(mention.items.value[mention.active.value]).toMatchObject({ file: { path: 'src/ab.ts' } });
+  });
+
+  it('drops stale previews from a superseded token', async () => {
+    const previews: Array<(items: FileItem[]) => void> = [];
+    const searchFiles = vi.fn<FileSearch>((_q, options) => {
+      if (options?.onPreview) previews.push(options.onPreview);
+      return new Promise<FileItem[]>(() => {});
+    });
+    const { text, editor, mention } = setup('@a', searchFiles);
+    mention.update();
+    await vi.advanceTimersByTimeAsync(70);
+    text.value = '@ab';
+    editor.value = '@ab';
+    editor.selectionStart = 3;
+    mention.update();
+    await vi.advanceTimersByTimeAsync(70);
+    expect(previews).toHaveLength(2);
+
+    previews[0]!([{ path: 'stale.ts', name: 'stale.ts' }]);
+    await nextTick();
+    expect(mention.fileItems.value).toEqual([]);
+
+    previews[1]!([{ path: 'src/ab.ts', name: 'ab.ts' }]);
+    await nextTick();
+    expect(mention.fileItems.value.map((item) => item.path)).toEqual(['src/ab.ts']);
+  });
+
+  it('treats subsequence filename matches as strong files above substring skills', async () => {
+    const searchFiles = vi.fn<FileSearch>(async () => [
+      { path: 'src/FileSystemSearch.ts', name: 'FileSystemSearch.ts' },
+    ]);
+    const { mention } = setup('@fss', searchFiles, {
+      skills: [{ name: 'x-fss-y', description: '', path: '/s/x-fss-y/SKILL.md', source: 'builtin' }],
+    });
+    mention.update();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(mention.items.value.map((item) => item.kind)).toEqual(['file', 'skill']);
+  });
+
   it('aborts the in-flight search when a newer keystroke supersedes it', async () => {
+    const signals: AbortSignal[] = [];
+    const queries: string[] = [];
+    const searchFiles = vi.fn<FileSearch>((q, options) => {
+      queries.push(q);
+      if (options?.signal) signals.push(options.signal);
+      return new Promise<FileItem[]>(() => {});
+    });
+    const { text, editor, mention } = setup('@a', searchFiles);
+    mention.update();
+    await vi.advanceTimersByTimeAsync(70);
+    expect(signals).toHaveLength(1);
+    expect(signals[0]!.aborted).toBe(false);
+
+    text.value = '@ab';
+    editor.value = '@ab';
+    editor.selectionStart = 3;
+    mention.update();
+    expect(signals[0]!.aborted).toBe(true);
+    expect(signals).toHaveLength(1);
+
+    await vi.advanceTimersByTimeAsync(30);
+    text.value = '@abc';
+    editor.value = '@abc';
+    editor.selectionStart = 4;
+    mention.update();
+    await vi.advanceTimersByTimeAsync(70);
+    expect(queries).toEqual(['a', 'abc']);
+    expect(signals).toHaveLength(2);
+    expect(signals[1]!.aborted).toBe(false);
+  });
+
+  it('aborts the in-flight search on close', async () => {
     const signals: AbortSignal[] = [];
     const searchFiles = vi.fn<FileSearch>((_q, options) => {
       if (options?.signal) signals.push(options.signal);
@@ -327,25 +486,28 @@ describe('useMentionMenu — update', () => {
     });
     const { text, editor, mention } = setup('@a', searchFiles);
     mention.update();
+    mention.close();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(searchFiles).not.toHaveBeenCalled();
+    expect(mention.open.value).toBe(false);
+    expect(mention.loading.value).toBe(false);
+
+    mention.update();
+    await vi.advanceTimersByTimeAsync(70);
+    expect(signals).toHaveLength(1);
+    mention.close();
+    expect(signals[0]!.aborted).toBe(true);
+
     text.value = '@ab';
     editor.value = '@ab';
     editor.selectionStart = 3;
     mention.update();
-    expect(signals).toHaveLength(2);
-    expect(signals[0]!.aborted).toBe(true);
-    expect(signals[1]!.aborted).toBe(false);
-  });
-
-  it('aborts the in-flight search on close', async () => {
-    let captured: AbortSignal | undefined;
-    const searchFiles = vi.fn<FileSearch>((_q, options) => {
-      captured = options?.signal;
-      return new Promise<FileItem[]>(() => {});
-    });
-    const { mention } = setup('@a', searchFiles);
+    mention.dismiss();
     mention.update();
-    mention.close();
-    expect(captured?.aborted).toBe(true);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(searchFiles).toHaveBeenCalledTimes(1);
+    expect(mention.open.value).toBe(false);
+    expect(mention.loading.value).toBe(false);
   });
 
   it('aborts the in-flight search when the @token is deleted mid-flight', async () => {
@@ -356,6 +518,7 @@ describe('useMentionMenu — update', () => {
     });
     const { text, editor, mention } = setup('@a', searchFiles);
     mention.update();
+    await vi.advanceTimersByTimeAsync(70);
     text.value = '';
     editor.value = '';
     editor.selectionStart = 0;
@@ -363,6 +526,27 @@ describe('useMentionMenu — update', () => {
     expect(captured?.aborted).toBe(true);
     expect(mention.loading.value).toBe(false);
     expect(mention.open.value).toBe(false);
+
+    const pendingScope = effectScope();
+    let pending!: ReturnType<typeof setup>;
+    pendingScope.run(() => {
+      pending = setup('@b', searchFiles);
+    });
+    pending.mention.update();
+    pendingScope.stop();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(searchFiles).toHaveBeenCalledTimes(1);
+
+    const inflightScope = effectScope();
+    let inflight!: ReturnType<typeof setup>;
+    inflightScope.run(() => {
+      inflight = setup('@b', searchFiles);
+    });
+    inflight.mention.update();
+    await vi.advanceTimersByTimeAsync(70);
+    expect(searchFiles).toHaveBeenCalledTimes(2);
+    inflightScope.stop();
+    expect(captured?.aborted).toBe(true);
   });
 
   it('swallows the aborted search rejection — not an error for the newest search', async () => {
@@ -372,15 +556,18 @@ describe('useMentionMenu — update', () => {
     );
     const { text, editor, mention } = setup('@a', searchFiles);
     mention.update();
+    await vi.advanceTimersByTimeAsync(70);
     text.value = '@ab';
     editor.value = '@ab';
     editor.selectionStart = 3;
     mention.update();
-    rejects[0]!(new DOMException('The operation was aborted.', 'AbortError'));
+    rejects[0](new DOMException('The operation was aborted.', 'AbortError'));
     await vi.advanceTimersByTimeAsync(0);
     expect(mention.loading.value).toBe(true);
     expect(mention.open.value).toBe(true);
     expect(mention.fileItems.value).toEqual([]);
+    await vi.advanceTimersByTimeAsync(70);
+    expect(rejects).toHaveLength(2);
   });
 });
 
@@ -472,7 +659,7 @@ describe('useMentionMenu — attachment section', () => {
       insertMention: (entry, range) => calls.push({ entry, range }),
     });
     mention.update();
-    const item = mention.items.value[0]!;
+    const item = mention.items.value[0];
 
     mention.complete(item);
 
@@ -518,14 +705,14 @@ describe('useMentionMenu — complete (Tab)', () => {
     const searchFiles = vi.fn().mockResolvedValue([{ path: 'Folder', name: 'Folder', kind: 'directory' as const }]);
     const { text, editor, mention } = setup('@fo', searchFiles);
     mention.update();
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(70);
     expect(mention.open.value).toBe(true);
-    mention.complete(mention.items.value[mention.active.value]!);
+    mention.complete(mention.items.value[mention.active.value]);
     expect(text.value).toBe('@Folder/');
     expect(mention.open.value).toBe(true);
     await nextTick();
     expect(editor.selectionStart).toBe('@Folder/'.length);
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(70);
     expect(searchFiles).toHaveBeenLastCalledWith('Folder/', expect.anything());
   });
 
@@ -748,7 +935,7 @@ describe('useMentionMenu — skills section', () => {
     ]);
     const { mention } = setup('@g', searchFiles, { skills: skillsRef });
     mention.update();
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(70);
     expect(mention.items.value.map((item) => (item.kind === 'skill' ? item.skill.name : item.file.name)))
       .toEqual(['g.ts', 'g2.ts']);
     mention.active.value = 1;
@@ -756,7 +943,7 @@ describe('useMentionMenu — skills section', () => {
     await nextTick();
     expect(mention.items.value.map((item) => (item.kind === 'skill' ? item.skill.name : item.file.name)))
       .toEqual(['goal', 'git-review', 'grammar', 'g.ts', 'g2.ts']);
-    const activeItem = mention.items.value[mention.active.value]!;
+    const activeItem = mention.items.value[mention.active.value];
     expect(activeItem.kind === 'file' && activeItem.file.name).toBe('g2.ts');
   });
 
@@ -771,11 +958,12 @@ describe('useMentionMenu — skills section', () => {
     mention.update();
     expect(mention.items.value).toHaveLength(1);
     mention.navigate(0);
-    resolvers[0]!([{ path: 'src/goal.ts', name: 'goal.ts' }]);
+    await vi.advanceTimersByTimeAsync(70);
+    resolvers[0]([{ path: 'src/goal.ts', name: 'goal.ts' }]);
     await vi.advanceTimersByTimeAsync(0);
     expect(mention.items.value.map((item) => (item.kind === 'skill' ? item.skill.name : item.file.name)))
       .toEqual(['goal.ts', 'x-goal']);
-    const activeItem = mention.items.value[mention.active.value]!;
+    const activeItem = mention.items.value[mention.active.value];
     expect(activeItem.kind === 'skill' && activeItem.skill.name).toBe('x-goal');
   });
 
@@ -790,7 +978,8 @@ describe('useMentionMenu — skills section', () => {
     ];
     const { text, editor, mention } = setup('@a', searchFiles, { skills });
     mention.update();
-    resolvers[0]!([{ path: 'src/a.ts', name: 'a.ts' }]);
+    await vi.advanceTimersByTimeAsync(70);
+    resolvers[0]([{ path: 'src/a.ts', name: 'a.ts' }]);
     await vi.advanceTimersByTimeAsync(0);
     expect(mention.items.value.map((item) => (item.kind === 'skill' ? item.skill.name : item.file.name)))
       .toEqual(['a.ts', 'goal', 'z-goal']);
@@ -802,10 +991,11 @@ describe('useMentionMenu — skills section', () => {
     expect(mention.items.value.map((item) => (item.kind === 'skill' ? item.skill.name : item.file.name)))
       .toEqual(['goal', 'z-goal']);
     mention.navigate(1);
+    await vi.advanceTimersByTimeAsync(70);
 
-    resolvers[1]!([{ path: 'src/b.ts', name: 'b.ts' }]);
+    resolvers[1]([{ path: 'src/b.ts', name: 'b.ts' }]);
     await vi.advanceTimersByTimeAsync(0);
-    const activeItem = mention.items.value[mention.active.value]!;
+    const activeItem = mention.items.value[mention.active.value];
     expect(activeItem.kind === 'skill' && activeItem.skill.name).toBe('z-goal');
   });
 
@@ -849,12 +1039,12 @@ describe('useMentionMenu — skills section', () => {
   });
 
   it('uses an in-place skill-list update on the next query derivation', () => {
-    const skillsRef = ref<AppSkill[]>([SKILLS[0]!]);
+    const skillsRef = ref([SKILLS[0]]);
     const { text, editor, mention } = setup('@g', undefined, { skills: skillsRef });
     mention.update();
     expect(mention.skillItems.value.map((s) => s.skill.name)).toEqual(['goal']);
 
-    skillsRef.value.push(SKILLS[1]!);
+    skillsRef.value.push(SKILLS[1]);
     text.value = '@rev';
     editor.value = '@rev';
     editor.selectionStart = 4;
@@ -929,6 +1119,12 @@ describe('useMentionMenu — skills section', () => {
     const searchFiles = vi.fn().mockResolvedValue([]);
     const { mention } = setup('@goal', searchFiles, { skills: skillsRef });
     mention.update();
+    mention.close();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(searchFiles).not.toHaveBeenCalled();
+
+    mention.update();
+    await vi.advanceTimersByTimeAsync(70);
     expect(searchFiles).toHaveBeenCalledTimes(1);
     mention.close();
     skillsRef.value = SKILLS;
@@ -1191,12 +1387,18 @@ describe('useMentionMenu — sessions', () => {
   });
 
   it('lists the Sessions entry after other results when the query matches a session', async () => {
-    const searchFiles = vi.fn().mockResolvedValue([{ path: 'src/login.ts', name: 'login.ts' }]);
-    const { mention } = setup('@login', searchFiles, { sessions: SESSIONS });
-    mention.update();
-    await Promise.resolve();
-    await nextTick();
-    expect(kinds(mention.items.value)).toEqual(['file', 'session-group']);
+    vi.useFakeTimers();
+    try {
+      const searchFiles = vi.fn().mockResolvedValue([{ path: 'src/login.ts', name: 'login.ts' }]);
+      const { mention } = setup('@login', searchFiles, { sessions: SESSIONS });
+      mention.update();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(kinds(mention.items.value)).toEqual(['session-group']);
+      await vi.advanceTimersByTimeAsync(70);
+      expect(kinds(mention.items.value)).toEqual(['file', 'session-group']);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('hides the Sessions entry when no session matches the query', () => {
@@ -1207,24 +1409,34 @@ describe('useMentionMenu — sessions', () => {
   });
 
   it('opens the session submenu from the entry and filters it by the query typed after @', async () => {
-    const searchFiles = vi.fn().mockResolvedValue([{ path: 'src/a.ts', name: 'a.ts' }]);
-    const target = setup('@', searchFiles, { sessions: SESSIONS });
-    const { mention } = target;
-    mention.update();
-    await Promise.resolve();
-    await nextTick();
-    searchFiles.mockClear();
+    vi.useFakeTimers();
+    try {
+      const searchFiles = vi.fn().mockResolvedValue([{ path: 'src/a.ts', name: 'a.ts' }]);
+      const target = setup('@', searchFiles, { sessions: SESSIONS });
+      const { mention } = target;
+      mention.update();
+      await vi.advanceTimersByTimeAsync(0);
+      searchFiles.mockClear();
 
-    mention.select(mention.items.value[0]!);
-    expect(mention.sessionMenuOpen.value).toBe(true);
-    expect(mention.open.value).toBe(true);
-    expect(mention.items.value.map((item) => item.kind === 'session' && item.session.id)).toEqual(['session_1', 'session_2']);
+      mention.select(mention.items.value[0]!);
+      expect(mention.sessionMenuOpen.value).toBe(true);
+      expect(mention.open.value).toBe(true);
+      expect(mention.items.value.map((item) => item.kind === 'session' && item.session.id)).toEqual(['session_1', 'session_2']);
 
-    typeToken(target, '@log');
-    expect(searchFiles).not.toHaveBeenCalled();
-    expect(mention.items.value).toEqual([
-      { kind: 'session', session: SESSIONS[0], matchPositions: [4, 5, 6] },
-    ]);
+      typeToken(target, '@log');
+      expect(searchFiles).not.toHaveBeenCalled();
+      expect(mention.items.value).toEqual([
+        { kind: 'session', session: SESSIONS[0], matchPositions: [4, 5, 6] },
+      ]);
+
+      mention.leaveSessionMenu();
+      mention.select({ kind: 'session-group' });
+      await vi.advanceTimersByTimeAsync(200);
+      expect(searchFiles).not.toHaveBeenCalled();
+      expect(mention.sessionMenuOpen.value).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('keeps the submenu open without matches so the user can step back', () => {
@@ -1245,7 +1457,7 @@ describe('useMentionMenu — sessions', () => {
     target.mention.update();
     target.mention.select({ kind: 'session-group' });
     typeToken(target, 'see @fix');
-    target.mention.select(target.mention.items.value[0]!);
+    target.mention.select(target.mention.items.value[0]);
 
     expect(calls).toEqual([{
       entry: { kind: 'session', name: 'Fix login redirect', path: 'session_1' },
@@ -1357,12 +1569,12 @@ describe('useMentionMenu — sessions', () => {
       expect(calls.map((call) => call.query)).toEqual(['au']);
 
       typeToken(target, '@aud');
-      expect(calls[0]!.signal.aborted).toBe(true);
+      expect(calls[0].signal.aborted).toBe(true);
       await vi.advanceTimersByTimeAsync(150);
       expect(calls.map((call) => call.query)).toEqual(['au', 'aud']);
 
-      calls[0]!.resolve([session('session_stale', 'Audit stale')]);
-      calls[1]!.resolve([session('session_audit', 'Audit trail')]);
+      calls[0].resolve([session('session_stale', 'Audit stale')]);
+      calls[1].resolve([session('session_audit', 'Audit trail')]);
       await vi.advanceTimersByTimeAsync(0);
       expect(sessionIds(target.mention.items.value)).toEqual(['session_audit']);
     });

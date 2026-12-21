@@ -141,7 +141,7 @@ export class SkillManager implements ISkillManager {
   }
 
   setEnabled(path: string, enabled: boolean): Promise<SkillEntry> {
-    const run = this.mutationTail.catch(() => undefined).then(async () => {
+    const run = this.mutationTail.catch(() => {}).then(async () => {
       const target = await this.findEntry(path);
       if (!target.toggleable || target.path === undefined) {
         throw new Error2(
@@ -153,8 +153,8 @@ export class SkillManager implements ISkillManager {
       return this.findEntry(target.path);
     });
     this.mutationTail = run.then(
-      () => undefined,
-      () => undefined,
+      () => {},
+      () => {},
     );
     return run;
   }

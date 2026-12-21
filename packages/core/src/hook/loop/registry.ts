@@ -5,10 +5,10 @@ import type {
   StepStartingDecision,
   StepStoppingVerdict,
   ToolBatchStartingDecision,
-} from '#/loop/contract/hook';
-import type { QueuedItem } from '#/loop/contract/inbox';
-import type { Cause } from '#/loop/contract/outcome';
-import { hookFailureCause } from '#/hook/loop/failure';
+} from '@moonshot-ai/core/loop/contract/hook';
+import type { QueuedItem } from '@moonshot-ai/core/loop/contract/inbox';
+import type { Cause } from '@moonshot-ai/core/loop/contract/outcome';
+import { hookFailureCause } from '@moonshot-ai/core/hook/loop/failure';
 import {
   isMessageAppendingDecision,
   isStepContinuingVerdict,
@@ -16,7 +16,7 @@ import {
   isStepStoppingVerdict,
   isToolBatchStartingDecision,
   isTurnStartingVerdict,
-} from '#/hook/loop/run';
+} from '@moonshot-ai/core/hook/loop/run';
 import {
   createHookRegistry,
   type HookChainControl,
@@ -24,8 +24,8 @@ import {
   type HookItem,
   type HookRegistrar,
   type HookRegistry,
-} from '#/hook/registry';
-import { isPromiseLike, wrapHookChainResult, type HookFailure } from '#/hook/result';
+} from '@moonshot-ai/core/hook/registry';
+import { isPromiseLike, wrapHookChainResult, type HookFailure } from '@moonshot-ai/core/hook/result';
 
 interface ItemRun<D> {
   decision?: D;

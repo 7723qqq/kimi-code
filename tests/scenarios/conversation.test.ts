@@ -201,7 +201,7 @@ describe('conversation over KAP', () => {
     const idle = await kap.waitIdle(session.id);
 
     expect(idle.last_turn_outcome).toBe('interrupted');
-    await poll(() => expect(model.request(0).state).toBe('aborted'));
+    await poll(() =>{  expect(model.request(0).state).toBe('aborted'); });
   });
 
   test('cancels a request while its script is preparing a reply and starts the next turn', async ({ kap, model }) => {
@@ -219,7 +219,7 @@ describe('conversation over KAP', () => {
     await expect(kap.cancel(session.id)).resolves.toEqual({ cancelled: true });
     await aborted;
     expect((await kap.waitIdle(session.id)).last_turn_outcome).toBe('interrupted');
-    await poll(() => expect(model.request(0).state).toBe('aborted'));
+    await poll(() =>{  expect(model.request(0).state).toBe('aborted'); });
     expect(model.request(0).step).toBeNull();
 
     await kap.prompt(session.id, 'continue');
@@ -522,7 +522,7 @@ describe('conversation over KAP', () => {
     expect(JSON.stringify(wire)).not.toContain('call_partial_never_ran');
   });
 
-  test('persists turn.ended before deferred token counting records and prompt.completed', async ({ kap, model }) => {
+  test('persists turn.ended before prompt.completed without deferred token counting records', async ({ kap, model }) => {
     model.script(withUsage({ input: 64, output: 12 }, say('counted answer')));
     const session = await kap.createSession();
     await kap.prompt(session.id, 'count this turn');
@@ -531,12 +531,11 @@ describe('conversation over KAP', () => {
     const wire = await readMainWireRecords(kap.home, session.id);
     const types = wire.map((record) => String(record['type']));
     const turnEnded = types.indexOf('turn.ended');
-    const tokenRecorded = types.indexOf('token_counting.turn_recorded');
     const promptCompleted = types.indexOf('prompt.completed');
     expect(turnEnded).toBeGreaterThanOrEqual(0);
-    expect(tokenRecorded).toBeGreaterThan(turnEnded);
-    expect(promptCompleted).toBeGreaterThan(tokenRecorded);
-    expect(types.slice(turnEnded, promptCompleted + 1)).toEqual(['turn.ended', 'token_counting.turn_recorded', 'prompt.completed']);
+    expect(promptCompleted).toBeGreaterThan(turnEnded);
+    expect(types.slice(turnEnded, promptCompleted + 1)).toEqual(['turn.ended', 'prompt.completed']);
+    expect(types.some((type) => type.startsWith('token_counting.'))).toBe(false);
   });
 
   test('replays identical turns after compaction, undo, fork and a server restart', async ({ kap, model }) => {

@@ -1,6 +1,12 @@
 import { z } from 'zod';
 
 import { camelToSnake, isPlainObject, plainObjectToToml, snakeToCamel } from '#/app/config/toml';
+import {
+  CONTROL_ROUTING_MODES,
+  type ControlRoutingMode,
+  resolveControlRouting,
+  resolveProviderWireCapabilities,
+} from '#/features/returnShaping/wireCapabilities';
 
 export const CompletionGuardModeSchema = z.enum([
   'off',
@@ -13,6 +19,16 @@ export const CompletionGuardModeSchema = z.enum([
 
 export type CompletionGuardMode = z.infer<typeof CompletionGuardModeSchema>;
 
+export const ACTIVATION_TIERS = {
+  OFF: 'off',
+  AUTO_LIGHT: 'auto_light',
+  QUEUE_DRIVEN: 'queue_driven',
+} as const;
+
+export const ActivationTierSchema = z.enum(['off', 'auto_light', 'queue_driven']);
+
+export type ActivationTier = z.infer<typeof ActivationTierSchema>;
+
 export const RewriteLanguageSchema = z.enum(['en', 'zh']);
 
 export type RewriteLanguage = z.infer<typeof RewriteLanguageSchema>;
@@ -23,6 +39,7 @@ export const ProviderGuardPolicySchema = z.object({
   preserveUnsignedThinking: z.boolean().optional(),
   mode: CompletionGuardModeSchema.optional(),
   rewriteLanguage: RewriteLanguageSchema.optional(),
+  refinerModel: z.string().min(1).optional(),
   allowModels: z.array(z.string().min(1)).optional(),
   denyModels: z.array(z.string().min(1)).optional(),
 });
@@ -44,6 +61,12 @@ export type CompletionGuardChecks = z.infer<typeof CompletionGuardChecksSchema>;
 export const CompletionGuardConfigSchema = z.object({
   enabled: z.boolean().optional(),
   mode: CompletionGuardModeSchema.optional(),
+  activationTier: ActivationTierSchema.optional(),
+  immutableOracle: z.boolean().optional(),
+  diffAntiCheat: z.boolean().optional(),
+  quarantineBreaker: z.boolean().optional(),
+  requiredToolChoice: z.boolean().optional(),
+  thinkingShaping: z.boolean().optional(),
   maxStopsWithoutProgress: z.number().int().min(1).max(20).optional(),
   maxAttemptsPerItem: z.number().int().min(1).max(10).optional(),
   stripPrematureText: z.boolean().optional(),
@@ -54,6 +77,8 @@ export const CompletionGuardConfigSchema = z.object({
   repeatActionThreshold: z.number().int().min(2).max(10).optional(),
   rehydrateAfterCompaction: z.boolean().optional(),
   injectHostVerifyResult: z.boolean().optional(),
+  refinerEnabled: z.boolean().optional(),
+  refinerModel: z.string().min(1).optional(),
   auditLog: z.string().optional(),
   stateFile: z.string().optional(),
   checks: CompletionGuardChecksSchema.optional(),
@@ -163,6 +188,14 @@ export interface EffectiveChecksConfig {
 export interface EffectiveGuardPolicy {
   readonly active: boolean;
   readonly mode: CompletionGuardMode;
+  readonly activationTier: ActivationTier;
+  readonly immutableOracle: boolean;
+  readonly diffAntiCheat: boolean;
+  readonly quarantineBreaker: boolean;
+  readonly requiredToolChoice: boolean;
+  readonly thinkingShaping: boolean;
+  readonly controlRoutingMode: ControlRoutingMode;
+  readonly stackRequiredToolChoice: boolean;
   readonly thinkingMutable: boolean;
   readonly supportsPrefill: boolean;
   readonly preserveUnsignedThinking: boolean;
@@ -177,6 +210,8 @@ export interface EffectiveGuardPolicy {
   readonly repeatActionThreshold: number;
   readonly rehydrateAfterCompaction: boolean;
   readonly injectHostVerifyResult: boolean;
+  readonly refinerEnabled: boolean;
+  readonly refinerModel: string | undefined;
   readonly auditLog: string | undefined;
   readonly stateFile: string | undefined;
   readonly checks: EffectiveChecksConfig;
@@ -208,7 +243,7 @@ export function resolveEffectivePolicy(
   config: CompletionGuardConfig | undefined,
   provider: string,
   model: string,
-  downgradedModels: ReadonlySet<string>,
+  downgradedModels: ReadonlySet<string> = new Set(),
   prefillDisabledModels: ReadonlySet<string> = new Set(),
 ): EffectiveGuardPolicy {
   const checks: EffectiveChecksConfig = {
@@ -231,6 +266,14 @@ export function resolveEffectivePolicy(
     return {
       active: false,
       mode: 'off',
+      activationTier: ACTIVATION_TIERS.OFF,
+      immutableOracle: false,
+      diffAntiCheat: false,
+      quarantineBreaker: false,
+      requiredToolChoice: false,
+      thinkingShaping: false,
+      controlRoutingMode: CONTROL_ROUTING_MODES.APPEND_ONLY_TAIL,
+      stackRequiredToolChoice: false,
       thinkingMutable: false,
       supportsPrefill: false,
       preserveUnsignedThinking: false,
@@ -245,6 +288,8 @@ export function resolveEffectivePolicy(
       repeatActionThreshold: config?.repeatActionThreshold ?? DEFAULT_REPEAT_ACTION_THRESHOLD,
       rehydrateAfterCompaction: config?.rehydrateAfterCompaction ?? true,
       injectHostVerifyResult: false,
+      refinerEnabled: false,
+      refinerModel: undefined,
       auditLog: config?.auditLog,
       stateFile: config?.stateFile,
       checks,
@@ -270,11 +315,19 @@ export function resolveEffectivePolicy(
   const modelKey = `${provider}:${model}`;
   const runtimeDowngraded = downgradedModels.has(modelKey);
   const prefillDisabled = prefillDisabledModels.has(modelKey);
+  const wireCaps = resolveProviderWireCapabilities(provider, model);
 
   let mode: CompletionGuardMode = denied ? 'off' : (mergedPolicy.mode ?? baseMode);
   let thinkingMutable = !denied && !allowFiltered && (mergedPolicy.thinkingMutable ?? false);
+   
+  const explicitGenericPrefillOptIn =
+    wireCaps.providerFamily === 'generic' && userPolicy?.supportsPrefill === true;
   const supportsPrefill =
-    !denied && !allowFiltered && !prefillDisabled && (mergedPolicy.supportsPrefill ?? false);
+    !denied &&
+    !allowFiltered &&
+    !prefillDisabled &&
+    (wireCaps.allowPrefillThinking || explicitGenericPrefillOptIn) &&
+    (mergedPolicy.supportsPrefill ?? false);
 
   if (mode === 'prefill_thinking' && !supportsPrefill) {
     mode = thinkingMutable ? 'thinking_and_msg' : 'msg_only';
@@ -288,9 +341,28 @@ export function resolveEffectivePolicy(
   }
 
   const active = mode !== 'off';
+  const activationTier: ActivationTier = !active
+    ? ACTIVATION_TIERS.OFF
+    : (config.activationTier ??
+      (checks.goalCheckCmd.length > 0 ? ACTIVATION_TIERS.QUEUE_DRIVEN : ACTIVATION_TIERS.AUTO_LIGHT));
+  const thinkingShaping = config.thinkingShaping ?? true;
+  const requiredToolChoice = config.requiredToolChoice ?? true;
+  const routing = resolveControlRouting(wireCaps, {
+    thinkingShapingEnabled: thinkingShaping && thinkingMutable,
+    requiredToolChoiceEnabled: requiredToolChoice,
+    thinkingDowngraded: runtimeDowngraded,
+  });
   return {
     active,
     mode,
+    activationTier,
+    immutableOracle: config.immutableOracle ?? true,
+    diffAntiCheat: config.diffAntiCheat ?? true,
+    quarantineBreaker: config.quarantineBreaker ?? true,
+    requiredToolChoice,
+    thinkingShaping,
+    controlRoutingMode: routing.mode,
+    stackRequiredToolChoice: routing.useThinkingShaping && routing.useRequiredToolChoice,
     thinkingMutable,
     supportsPrefill,
     preserveUnsignedThinking: mergedPolicy.preserveUnsignedThinking ?? thinkingMutable,
@@ -305,6 +377,8 @@ export function resolveEffectivePolicy(
     repeatActionThreshold: config.repeatActionThreshold ?? DEFAULT_REPEAT_ACTION_THRESHOLD,
     rehydrateAfterCompaction: config.rehydrateAfterCompaction ?? true,
     injectHostVerifyResult: config.injectHostVerifyResult ?? true,
+    refinerEnabled: config.refinerEnabled ?? false,
+    refinerModel: mergedPolicy.refinerModel ?? config.refinerModel,
     auditLog: config.auditLog,
     stateFile: config.stateFile,
     checks,

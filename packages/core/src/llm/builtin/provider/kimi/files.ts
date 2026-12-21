@@ -1,6 +1,6 @@
-import type { ResolvedEndpoint } from '#/llm/endpoint';
-import { errorStatusCode } from '#/llm/protocol/errors';
-import { uploadFilename } from '#/llm/protocol/kit/media';
+import type { ResolvedEndpoint } from '@moonshot-ai/core/llm/endpoint';
+import { errorStatusCode } from '@moonshot-ai/core/llm/protocol/errors';
+import { uploadFilename } from '@moonshot-ai/core/llm/protocol/kit/media';
 import {
   MediaUploadFailedError,
   type LlmFiles,

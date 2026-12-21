@@ -404,7 +404,15 @@ function buildConflictGroups(
     if (rootA < rootB) parent.set(rootB, rootA);
     else parent.set(rootA, rootB);
   }
+  const counts = new Map<string, number>();
+  for (const atom of atoms) {
+    const root = find(atom.id);
+    counts.set(root, (counts.get(root) ?? 0) + 1);
+  }
   const groups = new Map<string, string>();
-  for (const atom of atoms) groups.set(atom.id, find(atom.id));
+  for (const atom of atoms) {
+    const root = find(atom.id);
+    if ((counts.get(root) ?? 0) >= 2) groups.set(atom.id, root);
+  }
   return groups;
 }

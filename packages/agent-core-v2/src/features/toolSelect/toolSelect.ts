@@ -55,6 +55,8 @@ export interface IAgentToolSelectService {
 
   enabled(capabilities?: ToolSelectCapabilities): boolean;
 
+  pinDisclosureForRequest(modelKey: string, capabilities?: ToolSelectCapabilities): boolean;
+
   prepareForRequest(signal?: AbortSignal): Promise<void>;
 
   defaultTools(disclosure?: boolean): readonly Tool[];

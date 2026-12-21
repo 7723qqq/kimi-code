@@ -615,7 +615,7 @@ describe('McpConnectionManager', () => {
       jest.useFakeTimers();
       const statuses: string[] = [];
       const cm = createManager({
-        envLookup: () => undefined,
+        envLookup: () => {},
         reconnectRetryEnabled: true,
         resolveDefaults: () => ({ reconnectInitialDelayMs: 50, reconnectMaxDelayMs: 100 }),
       });
@@ -1595,7 +1595,7 @@ describe('McpConnectionManager', () => {
         hits += 1;
         if (hits <= 2) return { status: 500 };
         if (hits === 3) await thirdGate;
-        return undefined;
+        return;
       },
     });
 

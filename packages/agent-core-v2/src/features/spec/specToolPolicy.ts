@@ -18,9 +18,9 @@ export interface SpecToolPolicyDecision {
   readonly reason?: string;
 }
 
-const SHELL_TOOLS = new Set(['Bash', 'Shell', 'Terminal']);
+const SHELL_TOOLS = new Set(['Bash', 'PowerShell', 'run_code']);
 const READ_TOOLS = new Set(['Read', 'Grep', 'Glob']);
-const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit']);
+const WRITE_TOOLS = new Set(['Write', 'Edit']);
 
 export function isPathWithin(path: string, dir: string): boolean {
   const normalizedPath = path.replaceAll('\\', '/').replace(/\/+$/, '');

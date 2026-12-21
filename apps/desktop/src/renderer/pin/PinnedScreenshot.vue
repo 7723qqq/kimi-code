@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { Icon, IconButton } from '@moonshot-ai/app-ui';
 import type { PinBridge } from '../screenshot/types';
 import { pinResizeEdgeAt, type PinResizeEdge } from '../../shared/screenshot-pin';
 
 const params = new URLSearchParams(location.search);
+const { t } = useI18n();
 const source = computed(() => params.get('src') ?? '');
-const imageDescription = params.get('locale') === 'zh' ? '已贴图的截图' : 'Pinned screenshot';
-const closeLabel = params.get('locale') === 'zh' ? '关闭' : 'Close';
+const imageDescription = computed(() => t('screenshot.pin.imageDescription'));
+const closeLabel = computed(() => t('screenshot.pin.close'));
 const bridge = window.pinBridge as PinBridge | undefined;
 let drag: { pointerId: number; x: number; y: number; edge: PinResizeEdge | null } | null = null;
 const resizeEdge = ref<PinResizeEdge | null>(null);

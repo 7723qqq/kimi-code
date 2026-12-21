@@ -1,5 +1,8 @@
 /* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
+import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { join } from 'pathe';
 
 import { createDecorator } from '#/_base/di/instantiation';
 import { Disposable } from '#/_base/di/lifecycle';
@@ -38,8 +41,51 @@ export class CheckpointRestored extends Event2<CheckpointRestoredPayload> {
 }
 export interface CheckpointRestored extends CheckpointRestoredPayload {}
 
+export const ITEM_ROLLBACK_MODES = {
+  AUTO_LIGHT: 'auto_light',
+  QUEUE_DRIVEN: 'queue_driven',
+  WORKTREE: 'worktree',
+} as const;
+
+export type ItemRollbackMode = (typeof ITEM_ROLLBACK_MODES)[keyof typeof ITEM_ROLLBACK_MODES];
+
+export const ITEM_ROLLBACK_STATUSES = {
+  ROLLED_BACK: 'rolled_back',
+  REFUSED_MODE: 'refused_mode',
+  SNAPSHOT_NOT_FOUND: 'snapshot_not_found',
+  GIT_UNAVAILABLE: 'git_unavailable',
+} as const;
+
+export type ItemRollbackStatus =
+  (typeof ITEM_ROLLBACK_STATUSES)[keyof typeof ITEM_ROLLBACK_STATUSES];
+
+export interface ItemSnapshot {
+  readonly itemId: string;
+  readonly cwd: string;
+  readonly createdAt: string;
+  readonly baseRef: string;
+  readonly usedStashCreate: boolean;
+  readonly initialUntracked: readonly string[];
+  readonly initialTrackedDirty: readonly string[];
+}
+
+export interface ItemRollbackOptions {
+  readonly mode: ItemRollbackMode;
+  readonly patchLogDir?: string;
+}
+
+export interface ItemRollbackResult {
+  readonly status: ItemRollbackStatus;
+  readonly restoredTracked: readonly string[];
+  readonly removedUntracked: readonly string[];
+  readonly patchBackupPath?: string;
+  readonly reason?: string;
+}
+
 export interface IAgentCheckpointService {
   readonly _serviceBrand: undefined;
+  createItemSnapshot(itemId: string, cwd: string): Promise<ItemSnapshot | undefined>;
+  rollbackItemSnapshot(itemId: string, options: ItemRollbackOptions): Promise<ItemRollbackResult>;
 }
 
 export const IAgentCheckpointService =
@@ -64,6 +110,7 @@ export class AgentCheckpointService extends Disposable implements IAgentCheckpoi
   declare readonly _serviceBrand: undefined;
 
   private readonly checkpoints = new Map<number, CheckpointGroup>();
+  private readonly itemSnapshots = new Map<string, ItemSnapshot>();
   private readonly storageScope: string;
 
   constructor(
@@ -248,8 +295,37 @@ export class AgentCheckpointService extends Disposable implements IAgentCheckpoi
     }
   }
 
+  async createItemSnapshot(itemId: string, cwd: string): Promise<ItemSnapshot | undefined> {
+    const snapshot = await createItemSnapshot(itemId, cwd);
+    if (snapshot !== undefined) {
+      this.itemSnapshots.set(itemId, snapshot);
+    }
+    return snapshot;
+  }
+
+  async rollbackItemSnapshot(
+    itemId: string,
+    options: ItemRollbackOptions,
+  ): Promise<ItemRollbackResult> {
+    const snapshot = this.itemSnapshots.get(itemId);
+    if (snapshot === undefined) {
+      return {
+        status: ITEM_ROLLBACK_STATUSES.SNAPSHOT_NOT_FOUND,
+        restoredTracked: [],
+        removedUntracked: [],
+        reason: `No item snapshot recorded for ${itemId}`,
+      };
+    }
+    const result = await rollbackItemSnapshot(snapshot, options);
+    if (result.status === ITEM_ROLLBACK_STATUSES.ROLLED_BACK) {
+      this.itemSnapshots.delete(itemId);
+    }
+    return result;
+  }
+
   private async clearScope(): Promise<void> {
     this.checkpoints.clear();
+    this.itemSnapshots.clear();
     const keys = await this.storage.list(this.storageScope).catch(() => [] as string[]);
     for (const key of keys) {
       await this.storage.delete(this.storageScope, key).catch(() => {});
@@ -260,6 +336,183 @@ export class AgentCheckpointService extends Disposable implements IAgentCheckpoi
     super.dispose();
     return this.clearScope();
   }
+}
+
+interface GitExecResult {
+  readonly exitCode: number | null;
+  readonly stdout: string;
+  readonly stderr: string;
+}
+
+function runGitCommand(cwd: string, args: readonly string[]): Promise<GitExecResult> {
+  return new Promise<GitExecResult>((resolve) => {
+    const out: Buffer[] = [];
+    const err: Buffer[] = [];
+    const child = spawn('git', args, {
+      cwd,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+    child.stdout?.on('data', (chunk: Buffer) => out.push(chunk));
+    child.stderr?.on('data', (chunk: Buffer) => err.push(chunk));
+    child.on('error', (error) => {
+      resolve({
+        exitCode: null,
+        stdout: Buffer.concat(out).toString('utf8'),
+        stderr: error.message,
+      });
+    });
+    child.on('close', (code) => {
+      resolve({
+        exitCode: code,
+        stdout: Buffer.concat(out).toString('utf8'),
+        stderr: Buffer.concat(err).toString('utf8'),
+      });
+    });
+  });
+}
+
+function splitNonEmptyLines(raw: string): string[] {
+  return raw
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+}
+
+export async function createItemSnapshot(
+  itemId: string,
+  cwd: string,
+): Promise<ItemSnapshot | undefined> {
+  if (cwd.trim().length === 0) return undefined;
+  const headRes = await runGitCommand(cwd, ['rev-parse', '--verify', 'HEAD']);
+  if (headRes.exitCode !== 0) return undefined;
+  const headSha = headRes.stdout.trim();
+  if (headSha.length === 0) return undefined;
+
+  const stashRes = await runGitCommand(cwd, ['stash', 'create']);
+  const stashSha = stashRes.exitCode === 0 ? stashRes.stdout.trim() : '';
+  const usedStashCreate = stashSha.length > 0;
+  const baseRef = usedStashCreate ? stashSha : headSha;
+
+  const untrackedRes = await runGitCommand(cwd, ['ls-files', '--others', '--exclude-standard']);
+  const initialUntracked =
+    untrackedRes.exitCode === 0 ? splitNonEmptyLines(untrackedRes.stdout) : [];
+
+  const dirtyRes = await runGitCommand(cwd, ['diff', '--name-only', 'HEAD']);
+  const initialTrackedDirty = dirtyRes.exitCode === 0 ? splitNonEmptyLines(dirtyRes.stdout) : [];
+
+  return {
+    itemId,
+    cwd,
+    createdAt: new Date().toISOString(),
+    baseRef,
+    usedStashCreate,
+    initialUntracked,
+    initialTrackedDirty,
+  };
+}
+
+export async function rollbackItemSnapshot(
+  snapshot: ItemSnapshot,
+  options: ItemRollbackOptions,
+): Promise<ItemRollbackResult> {
+  if (options.mode === ITEM_ROLLBACK_MODES.AUTO_LIGHT) {
+    return {
+      status: ITEM_ROLLBACK_STATUSES.REFUSED_MODE,
+      restoredTracked: [],
+      removedUntracked: [],
+      reason: 'Auto-rollback is disabled in auto_light mode',
+    };
+  }
+
+  const verifyRes = await runGitCommand(snapshot.cwd, ['rev-parse', '--verify', snapshot.baseRef]);
+  if (verifyRes.exitCode !== 0) {
+    return {
+      status: ITEM_ROLLBACK_STATUSES.GIT_UNAVAILABLE,
+      restoredTracked: [],
+      removedUntracked: [],
+      reason: `Snapshot ref ${snapshot.baseRef} is no longer valid`,
+    };
+  }
+
+  const diffRes = await runGitCommand(snapshot.cwd, ['diff', '--no-color', snapshot.baseRef]);
+  let patchBackupPath: string | undefined;
+  if (
+    options.patchLogDir !== undefined &&
+    diffRes.exitCode === 0 &&
+    diffRes.stdout.trim().length > 0
+  ) {
+    await mkdir(options.patchLogDir, { recursive: true });
+    const safeId = snapshot.itemId.replaceAll(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 64);
+    const stamp = new Date().toISOString().replaceAll(/[:.]/g, '-');
+    patchBackupPath = join(options.patchLogDir, `${safeId}-${stamp}.patch`);
+    await writeFile(patchBackupPath, diffRes.stdout, 'utf8');
+  }
+
+  const changedTrackedRes = await runGitCommand(snapshot.cwd, [
+    'diff',
+    '--name-only',
+    snapshot.baseRef,
+  ]);
+  const changedTracked =
+    changedTrackedRes.exitCode === 0 ? splitNonEmptyLines(changedTrackedRes.stdout) : [];
+  const restoredTracked: string[] = [];
+  if (changedTracked.length > 0) {
+    const restoreRes = await runGitCommand(snapshot.cwd, [
+      'restore',
+      '--worktree',
+      `--source=${snapshot.baseRef}`,
+      '--',
+      ...changedTracked,
+    ]);
+    if (restoreRes.exitCode === 0) {
+      restoredTracked.push(...changedTracked);
+    } else {
+      const checkoutRes = await runGitCommand(snapshot.cwd, [
+        'checkout',
+        snapshot.baseRef,
+        '--',
+        ...changedTracked,
+      ]);
+      if (checkoutRes.exitCode === 0) {
+        restoredTracked.push(...changedTracked);
+      }
+    }
+  }
+
+  const currentUntrackedRes = await runGitCommand(snapshot.cwd, [
+    'ls-files',
+    '--others',
+    '--exclude-standard',
+  ]);
+  const currentUntracked =
+    currentUntrackedRes.exitCode === 0 ? splitNonEmptyLines(currentUntrackedRes.stdout) : [];
+  const initialUntrackedSet = new Set(snapshot.initialUntracked);
+  const patchDirPrefix =
+    options.patchLogDir === undefined
+      ? undefined
+      : options.patchLogDir.replaceAll('\\', '/').replace(/\/+$/, '');
+  const removedUntracked: string[] = [];
+  for (const relPath of currentUntracked) {
+    if (initialUntrackedSet.has(relPath)) continue;
+    const absPath = join(snapshot.cwd, relPath);
+    const normalizedAbs = absPath.replaceAll('\\', '/');
+    if (
+      patchDirPrefix !== undefined &&
+      (normalizedAbs === patchDirPrefix || normalizedAbs.startsWith(`${patchDirPrefix}/`))
+    ) {
+      continue;
+    }
+    await rm(absPath, { force: true }).catch(() => {});
+    removedUntracked.push(relPath);
+  }
+
+  return {
+    status: ITEM_ROLLBACK_STATUSES.ROLLED_BACK,
+    restoredTracked,
+    removedUntracked,
+    ...(patchBackupPath === undefined ? {} : { patchBackupPath }),
+  };
 }
 
 function collectWritePaths(

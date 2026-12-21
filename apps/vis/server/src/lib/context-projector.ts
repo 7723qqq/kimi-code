@@ -661,6 +661,17 @@ export function projectContext(
       case 'mcp.server_failure_resolved':
       case 'file_history.checkpoint':
       case 'file_history.tracked':
+      case 'spec_run.blocked':
+      case 'spec_run.cancelled':
+      case 'spec_run.completed':
+      case 'spec_run.preflight':
+      case 'spec_run.recovered':
+      case 'spec_run.resumed':
+      case 'spec_run.started':
+      case 'spec_run.submitted':
+      case 'spec_run.turn_started':
+      case 'spec_run.verification_errored':
+      case 'spec_run.verified':
         break;
       default: {
         const _exhaustive: never = rec;

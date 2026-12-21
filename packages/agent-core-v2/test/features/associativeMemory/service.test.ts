@@ -721,4 +721,56 @@ describe('AssociativeMemoryService', () => {
     expect(weakened.length).toBeGreaterThan(0);
     expect(weakened.length).toBeLessThanOrEqual(ASSOCIATIVE_MEMORY_PARAMS.interferenceMaxEdges);
   });
+
+  it('retries a transiently failed legacy entry without duplicating already-imported entries', async () => {
+    const first = {
+      path: 'global/first.md',
+      scope: 'global' as const,
+      scopeId: '',
+      type: 'note' as const,
+      title: 'first',
+      body: 'first legacy unique fact',
+      fingerprint: 'fp1',
+      updatedAt: 1,
+    };
+    const second = {
+      path: 'global/second.md',
+      scope: 'global' as const,
+      scopeId: '',
+      type: 'note' as const,
+      title: 'second',
+      body: 'second legacy unique fact',
+      fingerprint: 'fp2',
+      updatedAt: 2,
+    };
+    let failSecond = true;
+    const getCalls = new Map<string, number>();
+    const store = {
+      list: async () => [first.path, second.path],
+      get: async (path: string) => {
+        getCalls.set(path, (getCalls.get(path) ?? 0) + 1);
+        if (path === first.path) return first;
+        if (failSecond) throw new Error('transient read failure');
+        return second;
+      },
+      setReadOnly() {},
+    };
+    const h = build(true, [], store);
+    await h.service.writeNote('initial marker note', 'global');
+    const afterFirst = await h.service.list({ scope: 'global', kind: 'atom' });
+    const firstMatchesAfterFirst = afterFirst.atoms.filter((a) => a.text.includes('first legacy unique fact'));
+    const secondMatchesAfterFirst = afterFirst.atoms.filter((a) => a.text.includes('second legacy unique fact'));
+    expect(firstMatchesAfterFirst).toHaveLength(1);
+    expect(secondMatchesAfterFirst).toHaveLength(0);
+
+    failSecond = false;
+    await h.service.writeNote('second marker note', 'global');
+    const afterRetry = await h.service.list({ scope: 'global', kind: 'atom' });
+    const firstMatchesAfterRetry = afterRetry.atoms.filter((a) => a.text.includes('first legacy unique fact'));
+    const secondMatchesAfterRetry = afterRetry.atoms.filter((a) => a.text.includes('second legacy unique fact'));
+    expect(firstMatchesAfterRetry).toHaveLength(1);
+    expect(secondMatchesAfterRetry).toHaveLength(1);
+    expect(getCalls.get(first.path)).toBe(1);
+    expect(getCalls.get(second.path)).toBe(3);
+  });
 });

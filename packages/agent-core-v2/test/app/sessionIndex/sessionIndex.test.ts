@@ -2614,7 +2614,7 @@ describe('FileSessionIndex (read model)', () => {
     const page = await second.listRecent({ projectIds: [projectId] });
     expect(page.items.map((s) => s.id)).toEqual(['c', 'b', 'a']);
 
-    const disposeSecond = disposeHost ?? (() => undefined);
+    const disposeSecond = disposeHost ?? (() => {});
     disposeSecond();
     disposeHost = undefined;
     await drainSessionIndexMirror();

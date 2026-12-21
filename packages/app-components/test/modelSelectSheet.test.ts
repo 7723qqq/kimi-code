@@ -734,7 +734,7 @@ describe('ModelSelectSheet custom options', () => {
         { id: 'manage', label: '管理模型', value: '3', placement: 'actions' },
       ],
     });
-    const keys = [...host.querySelectorAll('[data-row-key]')].map((row) => row.getAttribute('data-row-key'));
+    const keys = [...host.querySelectorAll('[data-row-key]')].map((row) => row.dataset.rowKey);
     expect(keys.indexOf('option:follow')).toBeLessThan(keys.indexOf('recent:kimi/k2.5'));
     expect(keys.slice(-3)).toEqual(['action:provider', 'action:effort', 'option:manage']);
     const follow = host.querySelector<HTMLButtonElement>('[data-row-key="option:follow"]')!;

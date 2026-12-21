@@ -651,4 +651,33 @@ describe('live fold parity', () => {
     expect(texts(result)).toEqual(['note']);
     expect(result.foldedLength).toBe(1);
   });
+
+  it('clears held tool results and ordering state on context.clear so subsequent messages are not deferred', () => {
+    const result = reduceContextTranscript([
+      loopEvent({ type: 'step.begin', uuid: 's1' }),
+      loopEvent({
+        type: 'tool.call',
+        stepUuid: 's1',
+        toolCallId: 'c1',
+        callIndex: 1,
+        name: 'Bash',
+        args: {},
+      }),
+      loopEvent({
+        type: 'tool.result',
+        toolCallId: 'c1',
+        result: { output: 'stale-result' },
+      }),
+      { type: 'context.clear' },
+      appendMessage(userMessage('fresh-turn')),
+      loopEvent({ type: 'step.begin', uuid: 's2' }),
+      loopEvent({ type: 'content.part', stepUuid: 's2', part: { type: 'text', text: 'fresh-answer' } }),
+      loopEvent({ type: 'step.end', uuid: 's2' }),
+    ]);
+    expect(result.entries.slice(-2).map((entry) => entry.role)).toEqual(['user', 'assistant']);
+    expect(texts(result).slice(-2)).toEqual(['fresh-turn', 'fresh-answer']);
+    expect(
+      result.entries.some((entry) => entry.role === 'tool' && entry.toolCallId === 'c1'),
+    ).toBe(false);
+  });
 });

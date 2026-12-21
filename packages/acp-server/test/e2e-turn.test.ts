@@ -87,7 +87,7 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
       }
     }
     if (homeDir !== undefined) {
-      await rm(homeDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => undefined);
+      await rm(homeDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => {});
       homeDir = undefined;
     }
   });
@@ -140,8 +140,9 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     });
 
     const chunk = await c.waitForSessionUpdate('agent_message_chunk', 10_000);
-    const update = (chunk.params as { update?: { content?: { text?: string } } }).update;
+    const update = (chunk.params as { update?: { messageId?: string; content?: { text?: string } } }).update;
     expect(update?.content?.text).toContain('hello from the scripted model');
+    expect(update?.messageId).toBe('msg_0_1');
 
     const result = (await promptPromise) as { stopReason: string };
     expect(result.stopReason).toBe('end_turn');
@@ -768,8 +769,8 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
       step: 1,
       part: { type: 'function', id: 'call_step1', name: 'Bash', arguments: '', _streamIndex: 0 },
     });
-    emit({ type: 'llm.delta.part', turnId: 0, step: 1, part: { type: 'tool_call_part', index: 0, argumentsPart: '{"command":' } });
-    emit({ type: 'llm.delta.part', turnId: 0, step: 1, part: { type: 'tool_call_part', index: 0, argumentsPart: '"echo hi"}' } });
+    emit({ type: 'llm.delta.part', turnId: 0, step: 1, part: { type: 'tool_call_part', index: 0, argumentsPart: '{"command":', toolCallId: 'call_step1' } });
+    emit({ type: 'llm.delta.part', turnId: 0, step: 1, part: { type: 'tool_call_part', index: 0, argumentsPart: '"echo hi"}', toolCallId: 'call_step1' } });
 
     emit({
       type: 'llm.retry',
@@ -1123,7 +1124,7 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
         }));
 
         const failure = await prompt(c, 'Write the file.').then(
-          () => undefined,
+          () => {},
           (error: unknown) => error,
         );
         expect((failure as Error | undefined)?.message).toContain('session prompt failed');
@@ -1166,7 +1167,7 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
         expect(result.stopReason).toBe('cancelled');
         expect(c.received.filter((m) => m.method === 'session/request_permission')).toEqual([]);
         const stoppedContent = await readFile(join(homeDir!, 'stopped.txt'), 'utf8').catch(
-          () => undefined,
+          () => {},
         );
         expect(stoppedContent).toBeUndefined();
       } finally {
@@ -1211,7 +1212,7 @@ describe('acp-server prompt error hygiene', () => {
       client = undefined;
     }
     if (homeDir !== undefined) {
-      await rm(homeDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => undefined);
+      await rm(homeDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => {});
       homeDir = undefined;
     }
   });
@@ -1264,7 +1265,7 @@ describe('acp-server builtin slash commands (local execution, no LLM turn)', () 
       }
     }
     if (homeDir !== undefined) {
-      await rm(homeDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => undefined);
+      await rm(homeDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => {});
       homeDir = undefined;
     }
   });
@@ -1475,7 +1476,7 @@ describe('acp-server terminal reverse-RPC (clientCapabilities.terminal)', () => 
       }
     }
     if (homeDir !== undefined) {
-      await rm(homeDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => undefined);
+      await rm(homeDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => {});
       homeDir = undefined;
     }
   });

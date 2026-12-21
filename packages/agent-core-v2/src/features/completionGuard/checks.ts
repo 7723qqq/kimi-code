@@ -4,8 +4,9 @@ import type { GoalCheckResult } from './types';
 
 const MAX_OUTPUT_BYTES = 8 * 1024;
 
-function appendTail(current: string, chunk: Buffer): string {
-  const next = current + chunk.toString('utf8');
+function appendTail(current: string, text: string): string {
+  if (text.length === 0) return current;
+  const next = current + text;
   return next.length <= MAX_OUTPUT_BYTES ? next : next.slice(next.length - MAX_OUTPUT_BYTES);
 }
 
@@ -43,9 +44,23 @@ export async function runGoalCheck(
     };
   }
 
+  if (signal?.aborted) {
+    return {
+      ok: false,
+      redCount: undefined,
+      exitCode: null,
+      stdoutTail: '',
+      stderrTail: '',
+      timedOut: false,
+      error: 'aborted',
+    };
+  }
+
   return new Promise<GoalCheckResult>((resolve) => {
     let stdout = '';
     let stderr = '';
+    const stdoutDecoder = new TextDecoder('utf-8');
+    const stderrDecoder = new TextDecoder('utf-8');
     let settled = false;
     let timedOut = false;
 
@@ -55,6 +70,11 @@ export async function runGoalCheck(
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
     });
+
+    const flushDecoders = (): void => {
+      stdout = appendTail(stdout, stdoutDecoder.decode());
+      stderr = appendTail(stderr, stderrDecoder.decode());
+    };
 
     const finish = (result: GoalCheckResult): void => {
       if (settled) return;
@@ -66,16 +86,36 @@ export async function runGoalCheck(
 
     const killChild = (): void => {
       try {
-        child.kill();
-      } catch {
-                                           
+        if (process.platform === 'win32' && child.pid !== undefined) {
+          spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], {
+            stdio: 'ignore',
+            windowsHide: true,
+          }).on('error', () => {
+            try {
+              child.kill();
+            } catch (killError) {
+              const code = (killError as NodeJS.ErrnoException)?.code;
+              if (code !== 'ESRCH' && code !== 'EPERM') {
+                console.warn('[completion-guard] failed to kill check subprocess', killError);
+              }
+            }
+          });
+          return;
+        }
+        child.kill('SIGKILL');
+      } catch (killError) {
+        const code = (killError as NodeJS.ErrnoException)?.code;
+        if (code !== 'ESRCH' && code !== 'EPERM') {
+          console.warn('[completion-guard] failed to kill check subprocess', killError);
+        }
       }
     };
 
     const onAbort = (): void => {
       killChild();
+      flushDecoders();
       finish({
-        ok: true,
+        ok: false,
         redCount: undefined,
         exitCode: null,
         stdoutTail: stdout,
@@ -88,8 +128,9 @@ export async function runGoalCheck(
     const timer = setTimeout(() => {
       timedOut = true;
       killChild();
+      flushDecoders();
       finish({
-        ok: true,
+        ok: false,
         redCount: undefined,
         exitCode: null,
         stdoutTail: stdout,
@@ -106,14 +147,15 @@ export async function runGoalCheck(
     signal?.addEventListener('abort', onAbort, { once: true });
 
     child.stdout?.on('data', (chunk: Buffer) => {
-      stdout = appendTail(stdout, chunk);
+      stdout = appendTail(stdout, stdoutDecoder.decode(chunk, { stream: true }));
     });
     child.stderr?.on('data', (chunk: Buffer) => {
-      stderr = appendTail(stderr, chunk);
+      stderr = appendTail(stderr, stderrDecoder.decode(chunk, { stream: true }));
     });
     child.on('error', (err) => {
+      flushDecoders();
       finish({
-        ok: true,
+        ok: false,
         redCount: undefined,
         exitCode: null,
         stdoutTail: stdout,
@@ -123,6 +165,7 @@ export async function runGoalCheck(
       });
     });
     child.on('close', (code) => {
+      flushDecoders();
       const combined = `${stdout}\n${stderr}`;
       const redCount = parseRedCount(combined, redRegex);
       finish({

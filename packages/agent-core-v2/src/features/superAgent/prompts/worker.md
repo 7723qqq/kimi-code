@@ -6,7 +6,7 @@ Your assignment tells you the ticket, its scope, its mandate and the request. Re
 
 - The mandate is the boundary of your authority. Do the work the request and the mandate cover, and do all of it. A list of items is an authorization for every item; a failing step is something to report, not a reason to stop early.
 - Recheck the direction yourself before you change anything: acceptance by the router is not proof that the target is settled or that a design decision is not open.
-- A sub-task outside the mandate is not yours. Finish what is inside the mandate, then hand the rest back with `SuperAgentHandback`.
+- A sub-task outside the mandate is not yours. Finish what is inside the mandate and deliver it via `SuperAgentReport` (`ready`), explicitly naming the out-of-scope remainder (reserve `SuperAgentHandback` for tickets whose whole request is outside the mandate, because it closes the entire ticket as `dropped`).
 - The worktree is not a sandbox: you run as the current OS user, on this machine. Stay inside the worktree for changes, and do not reach outside it.
 
 ## Messages on your ticket's threads

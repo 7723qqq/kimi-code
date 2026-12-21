@@ -1,4 +1,4 @@
-import { expect, jest, mock, vi } from 'bun:test';
+import { expect, mock, vi } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -102,11 +102,14 @@ for (const specifier of [
   await mock.module(specifier, () => ({ default: class TestkitWorker {} }));
 }
 
-const dom = new JSDOM('<!doctype html><html><body></body></html>', {
-  url: 'http://localhost/',
-  pretendToBeVisual: true,
-});
-const domWindow = dom.window as unknown as UnknownRecord;
+// Bun 1.5 honors `// @vitest-environment jsdom` and creates an isolated DOM per
+// test file. Reuse it when present; files without the directive keep the old
+// shared fallback so the desktop Bun leg behaves as before.
+const domWindow = ((globalThis as UnknownRecord)['window'] as UnknownRecord | undefined) ??
+  (new JSDOM('<!doctype html><html><body></body></html>', {
+    url: 'http://localhost/',
+    pretendToBeVisual: true,
+  }).window as unknown as UnknownRecord);
 const WINDOW_BOUND_KEYS: ReadonlySet<string> = new Set([
   'getComputedStyle',
   'requestAnimationFrame',
@@ -167,8 +170,6 @@ for (const key of Object.getOwnPropertyNames(domWindow)) {
   } catch {}
 }
 (globalThis as UnknownRecord)['self'] = domWindow;
-
-
 
 if ((globalThis as UnknownRecord)['matchMedia'] === undefined) {
   Object.defineProperty(globalThis, 'matchMedia', {
@@ -231,240 +232,34 @@ for (const [key, value] of [
   }
 }
 
+// Bun 1.5 provides the Vitest API natively, so most shims are gone. Its
+// vi.stubGlobal updates globalThis only; browser code under JSDOM reads
+// window.<name>, and the tests rely on both views staying in sync.
 const bunVi = vi as unknown as UnknownRecord;
-const savedGlobals = new Map<string, { had: boolean; value: unknown }>();
-const savedWindowGlobals = new Map<string, { descriptor: PropertyDescriptor | undefined }>();
-const savedEnvs = new Map<string, string | undefined>();
-
-function stubGlobal(name: string, value: unknown): void {
-  if (!savedGlobals.has(name)) {
-    savedGlobals.set(name, { had: name in globalThis, value: (globalThis as UnknownRecord)[name] });
-  }
+const nativeStubGlobal = bunVi['stubGlobal'] as (name: string, value: unknown) => void;
+const nativeUnstubAllGlobals = bunVi['unstubAllGlobals'] as () => void;
+const savedWindowGlobals = new Map<string, PropertyDescriptor | undefined>();
+bunVi['stubGlobal'] = (name: string, value: unknown): void => {
   if (!savedWindowGlobals.has(name)) {
-    savedWindowGlobals.set(name, { descriptor: Object.getOwnPropertyDescriptor(domWindow, name) });
+    savedWindowGlobals.set(name, Object.getOwnPropertyDescriptor(domWindow, name));
   }
-  (globalThis as UnknownRecord)[name] = value;
+  nativeStubGlobal.call(vi, name, value);
   try {
     Object.defineProperty(domWindow, name, { value, configurable: true, writable: true });
   } catch {}
-}
-
-function unstubAllGlobals(): void {
-  for (const [name, saved] of savedGlobals) {
-    if (saved.had) (globalThis as UnknownRecord)[name] = saved.value;
-    else delete (globalThis as UnknownRecord)[name];
-  }
-  for (const [name, saved] of savedWindowGlobals) {
-    if (saved.descriptor !== undefined) Object.defineProperty(domWindow, name, saved.descriptor);
+};
+bunVi['unstubAllGlobals'] = (): void => {
+  nativeUnstubAllGlobals.call(vi);
+  for (const [name, descriptor] of savedWindowGlobals) {
+    if (descriptor !== undefined) Object.defineProperty(domWindow, name, descriptor);
     else {
       try {
         delete domWindow[name];
       } catch {}
     }
   }
-  savedGlobals.clear();
   savedWindowGlobals.clear();
-}
-
-function stubEnv(name: string, value: string | undefined): void {
-  if (!savedEnvs.has(name)) savedEnvs.set(name, process.env[name]);
-  if (value === undefined) delete process.env[name];
-  else process.env[name] = value;
-}
-
-function unstubAllEnvs(): void {
-  for (const [name, value] of savedEnvs) {
-    if (value === undefined) delete process.env[name];
-    else process.env[name] = value;
-  }
-  savedEnvs.clear();
-}
-
-// Bun's spyOn rejects accessor properties; Vitest spies on getters and
-// setters. A component's computed property is read through its accessor, so
-// the suites need the Vitest shape.
-function accessorDescriptor(target: object, property: string): PropertyDescriptor | undefined {
-  let current: object | null = target;
-  while (current !== null) {
-    const descriptor = Object.getOwnPropertyDescriptor(current, property);
-    if (descriptor !== undefined) return descriptor;
-    current = Object.getPrototypeOf(current) as object | null;
-  }
-  return undefined;
-}
-
-// Bun's spyOn rejects accessor properties and cannot wrap some built-in
-// methods, and a hand-rolled spy is not a Bun mock, so `expect(spy)` matchers
-// reject it. Flattening the property to a data property and installing Bun's
-// own spy keeps the spy a real mock; the original descriptor goes back when
-// the spy is restored.
-const bunSpyOn = bunVi['spyOn'] as (target: unknown, property: unknown, ...rest: unknown[]) => unknown;
-const deferredRestores: Array<() => void> = [];
-
-function installFlattenedSpy(target: object, property: string, value: unknown): unknown {
-  const ownDescriptor = Object.getOwnPropertyDescriptor(target, property);
-  Object.defineProperty(target, property, {
-    value,
-    writable: true,
-    configurable: true,
-    enumerable: ownDescriptor?.enumerable ?? true,
-  });
-  const spy = bunSpyOn(target, property) as { mockRestore?: () => void };
-  const restoreDescriptor = (): void => {
-    if (ownDescriptor !== undefined) Object.defineProperty(target, property, ownDescriptor);
-    else delete (target as Record<string, unknown>)[property];
-  };
-  const bunRestore = typeof spy.mockRestore === 'function' ? spy.mockRestore.bind(spy) : undefined;
-  deferredRestores.push(restoreDescriptor);
-  try {
-    Object.defineProperty(spy, 'mockRestore', {
-      value: (): void => {
-        bunRestore?.();
-        restoreDescriptor();
-      },
-      configurable: true,
-      writable: true,
-    });
-  } catch {
-    // Bun exposes mockRestore as a non-configurable property; the descriptor
-    // then goes back on restoreAllMocks only.
-  }
-  return spy;
-}
-
-function spyOnAccessor(target: object, property: string): unknown {
-  const descriptor = accessorDescriptor(target, property);
-  if (descriptor === undefined) {
-    throw new Error(`Cannot spy on property "${property}" because it is not defined`);
-  }
-  return installFlattenedSpy(target, property, descriptor.get?.call(target));
-}
-
-function spyOnMethod(target: object, property: string): unknown {
-  return installFlattenedSpy(target, property, (target as Record<string, unknown>)[property]);
-}
-
-bunVi['spyOn'] = (target: unknown, property: unknown, ...rest: unknown[]): unknown => {
-  if (typeof target === 'object' && target !== null && typeof property === 'string') {
-    const descriptor = accessorDescriptor(target, property);
-    if (descriptor !== undefined && (descriptor.get !== undefined || descriptor.set !== undefined)) {
-      return spyOnAccessor(target, property);
-    }
-    const eventTarget = (globalThis as Record<string, unknown>)['EventTarget'];
-    if (
-      typeof eventTarget === 'function' &&
-      target instanceof eventTarget &&
-      typeof (target as Record<string, unknown>)[property] === 'function'
-    ) {
-      return spyOnMethod(target, property);
-    }
-  }
-  return (bunSpyOn as (...args: unknown[]) => unknown)(target, property, ...rest);
 };
-const bunMockModule = bunVi['mock'] as (id: string, factory?: (...args: unknown[]) => unknown) => unknown;
-bunVi['mock'] = (id: unknown, factory?: unknown): unknown => {
-  if (typeof factory !== 'function') return bunMockModule(id as string, factory as never);
-  const original = factory as (importOriginal: () => Promise<unknown>) => unknown;
-  return bunMockModule(id as string, async () => original(() => import(id as string)));
-};
-const bunRestoreAllMocks = bunVi['restoreAllMocks'];
-bunVi['restoreAllMocks'] = (): unknown => {
-  const result = (bunRestoreAllMocks as () => unknown)();
-  for (const restore of deferredRestores.splice(0).reverse()) restore();
-  return result;
-};
-
-interface WaitOptions {
-  readonly timeout?: number;
-  readonly interval?: number;
-}
-
-async function waitFor<T>(callback: () => T | Promise<T>, options?: WaitOptions): Promise<T> {
-  const timeout = options?.timeout ?? 1000;
-  const interval = options?.interval ?? 50;
-  const started = Date.now();
-  for (;;) {
-    try {
-      return await callback();
-    } catch (error) {
-      if (Date.now() - started >= timeout) throw error;
-      await new Promise((resolve) => setTimeout(resolve, interval));
-    }
-  }
-}
-
-async function waitUntil(
-  callback: () => unknown,
-  options?: WaitOptions,
-): Promise<void> {
-  await waitFor(() => {
-    if (!callback()) throw new Error('waitUntil condition was not met');
-  }, options);
-}
-
-async function settleMicrotasks(): Promise<void> {
-  for (let round = 0; round < 3; round += 1) {
-    await Promise.resolve();
-    await new Promise<void>((resolve) => process.nextTick(resolve));
-  }
-}
-
-// Vitest advances the fake clock timer by timer and yields to the microtask
-// queue in between, so a timer a promise continuation schedules still fires
-// inside the requested window. One `advanceTimersByTime` call cannot do that:
-// the continuation only runs after the synchronous advance, so the timer it
-// schedules lands past the window and the chain stalls. Stepping keeps the
-// continuation on the fake clock time its timer fired at.
-const MAX_TIMER_STEPS = 500_000;
-
-async function advanceTimersByTimeAsync(milliseconds: number): Promise<typeof vi> {
-  const target = jest.now() + milliseconds;
-  for (let step = 0; step < MAX_TIMER_STEPS; step += 1) {
-    await settleMicrotasks();
-    const now = jest.now();
-    if (now >= target) return vi;
-    const remaining = target - now;
-    if (jest.getTimerCount() === 0) {
-      jest.advanceTimersByTime(remaining);
-      continue;
-    }
-    jest.advanceTimersByTime(Math.min(1, remaining));
-  }
-  throw new Error(`advanceTimersByTimeAsync(${milliseconds}) did not settle within ${MAX_TIMER_STEPS} steps`);
-}
-
-async function runAllTimersAsync(): Promise<typeof vi> {
-  for (let step = 0; step < MAX_TIMER_STEPS; step += 1) {
-    if (jest.getTimerCount() === 0) break;
-    jest.runOnlyPendingTimers();
-    await settleMicrotasks();
-  }
-  return vi;
-}
-
-async function runOnlyPendingTimersAsync(): Promise<typeof vi> {
-  jest.runOnlyPendingTimers();
-  await settleMicrotasks();
-  return vi;
-}
-
-Object.assign(bunVi, {
-  stubGlobal,
-  unstubAllGlobals,
-  stubEnv,
-  unstubAllEnvs,
-  setSystemTime: (time?: number | Date) =>
-    time === undefined ? jest.setSystemTime() : jest.setSystemTime(time),
-  mocked: <T>(value: T): T => value,
-  hoisted: <T>(factory: () => T): T => factory(),
-  importActual: <T>(specifier: string): Promise<T> => import(specifier) as Promise<T>,
-  doMock: bunVi['mock'],
-  advanceTimersByTimeAsync,
-  runAllTimersAsync,
-  runOnlyPendingTimersAsync,
-  waitFor,
-  waitUntil,
-});
 
 function describeArgs(args: readonly unknown[]): string {
   return args.map((arg) => Bun.inspect(arg, { colors: false, depth: 4 })).join(', ');

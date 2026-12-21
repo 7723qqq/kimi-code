@@ -55,10 +55,14 @@ export function distillProcedures(
       continue;
     }
     entry.count += 1;
-    if (note.createdAt >= entry.latest.createdAt) entry.latest = note;
+    if (note.createdAt >= entry.latest.createdAt) {
+      entry.latest = note;
+      entry.steps = noteAtoms;
+    }
   }
 
   const created: Procedure[] = [];
+  const existingById = new Map(existing.map((procedure) => [procedure.id, procedure]));
   const suppressedIds = new Set(
     existing.filter((procedure) => procedure.suppressed).map((procedure) => procedure.id),
   );
@@ -66,11 +70,13 @@ export function distillProcedures(
     a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0,
   )) {
     if (entry.count < params.procedureThreshold) continue;
-    if (suppressedIds.has(procedureId(signature))) continue;
+    const id = procedureId(signature);
+    if (suppressedIds.has(id)) continue;
+    const prev = existingById.get(id);
     const members = entry.steps;
     const vector = averageVector(members.map((atom) => atom.vector));
     created.push({
-      id: procedureId(signature),
+      id,
       scopeKey: entry.latest.scopeKey,
       label: topTerms(vector, 3).join(' '),
       terms: topTerms(vector, 5),
@@ -78,10 +84,10 @@ export function distillProcedures(
       stepIds: members.map((atom) => atom.id),
       sourceNoteId: entry.latest.id,
       frequency: entry.count,
-      pinned: false,
+      pinned: prev?.pinned ?? false,
       suppressed: false,
-      createdAt: now,
-      lastActivatedAt: now,
+      createdAt: prev?.createdAt ?? now,
+      lastActivatedAt: prev?.lastActivatedAt ?? now,
     });
   }
 

@@ -392,7 +392,11 @@ export function getRuntimeEnvironmentState(userDataDir?: string): RuntimeEnviron
     let rawJson: string | undefined;
     try {
       rawJson = readFileSync(runtimeEnvironmentFilePath(userDataDir), 'utf8');
-    } catch {}
+    } catch (readError) {
+      if ((readError as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+        console.warn('[runtime-environment] failed to read raw config for diagnostics', readError);
+      }
+    }
     return {
       available: true,
       enabled: appliedEnabled,

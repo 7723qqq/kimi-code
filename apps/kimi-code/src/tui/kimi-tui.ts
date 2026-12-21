@@ -109,6 +109,7 @@ import { SuperAgentAttentionDialogComponent } from './components/dialogs/superag
 import { TrustPromptComponent, type TrustPromptChoice } from './components/dialogs/trust-prompt';
 import {
   FileMentionProvider,
+  type MentionFileSuggest,
   type SlashAutocompleteCommand,
 } from './components/editor/file-mention-provider';
 import { AssistantMessageComponent } from './components/messages/assistant-message';
@@ -921,6 +922,31 @@ export class KimiTUI {
       };
     });
     const skillCommandNames = new Set(this.skillCommandMap.keys());
+    const mentionSuggest: MentionFileSuggest = (query, { signal }) => {
+      const workDir = this.state.appState.workDir;
+      const session = this.session;
+      if (session !== undefined) {
+        return this.harness.suggestFilesStream(workDir, {
+          query,
+          limit: 20,
+          sessionId: session.id,
+          followGitignore: false,
+          signal,
+        });
+      }
+      if (this.environmentIdOf(this.state.appState.environment) !== 'local') {
+        return (async function* () {
+          yield* [];
+        })();
+      }
+      return this.harness.suggestFilesStream(workDir, {
+        query,
+        limit: 20,
+        additionalDirs: this.state.appState.additionalDirs,
+        followGitignore: false,
+        signal,
+      });
+    };
     const provider = new FileMentionProvider(
       slashCommands,
       this.state.appState.workDir,
@@ -928,18 +954,7 @@ export class KimiTUI {
       this.state.appState.additionalDirs,
       () => this.state.appState.inputMode,
       skillCommandNames,
-      this.environmentIdOf(this.state.appState.environment) === 'local'
-        ? undefined
-        : async (query: string) => {
-            const session = this.session;
-            if (session === undefined) return undefined;
-            const result = await this.harness.suggestFiles(this.state.appState.workDir, {
-              query,
-              sessionId: session.id,
-              followGitignore: false,
-            });
-            return result?.items;
-          },
+      mentionSuggest,
       ({ commandName, path, start }) => {
         this.skillVariantPaths.set(start, {
           commandName: commandName.startsWith('skill:') ? commandName : `skill:${commandName}`,
@@ -6039,7 +6054,9 @@ export class KimiTUI {
     this.restoreEditor();
     try {
       await this.harness.trustWorkspace(workDir);
-    } catch {}
+    } catch (error) {
+      this.track('workspace_trust_failed', { message: formatErrorMessage(error) });
+    }
     return true;
   }
 

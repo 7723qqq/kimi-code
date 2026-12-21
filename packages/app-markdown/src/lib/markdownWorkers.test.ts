@@ -18,11 +18,8 @@ vi.mock('markstream-vue/workers/mermaidParser.worker?worker&type=module', () => 
   default: class FakeMermaidWorker {},
 }));
 
+vi.stubGlobal('Worker', class {});
 const { ensureMarkdownWorkers } = await import('./markdownWorkers');
-
-vi.hoisted(() => {
-  vi.stubGlobal('Worker', class {});
-});
 
 describe('ensureMarkdownWorkers', () => {
   it('registers the pair on module evaluation (before any explicit call)', () => {

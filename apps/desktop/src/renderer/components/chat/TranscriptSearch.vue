@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon, IconButton, Spinner, useImeComposition } from '@moonshot-ai/app-ui';
+import { Icon, IconButton, isImeKeyEvent, Spinner } from '@moonshot-ai/app-ui';
 import {
   clearSearchHighlights,
   collectMatchRanges,
@@ -21,7 +21,6 @@ const emit = defineEmits<{ close: [] }>();
 
 const { t } = useI18n();
 
-const { handleCompositionStart, handleCompositionEnd, isComposingKeyEvent } = useImeComposition();
 
 const SEARCH_DEBOUNCE_MS = 800;
 const MUTATION_DEBOUNCE_MS = 400;
@@ -204,7 +203,7 @@ function step(delta: number): void {
 
 function onInputKeydown(event: KeyboardEvent): void {
   if (event.key !== 'Enter') return;
-  if (isComposingKeyEvent(event)) return;
+  if (isImeKeyEvent(event)) return;
   event.preventDefault();
   if (searchTimer !== null) {
     runSearch(event.shiftKey ? 'backward' : 'first');
@@ -215,7 +214,7 @@ function onInputKeydown(event: KeyboardEvent): void {
 
 function onContainerKeydown(event: KeyboardEvent): void {
   if (event.key !== 'Escape') return;
-  if (isComposingKeyEvent(event)) return;
+  if (isImeKeyEvent(event)) return;
   event.preventDefault();
   event.stopPropagation();
   emit('close');
@@ -299,8 +298,6 @@ onUnmounted(() => {
         spellcheck="false"
         @input="onQueryInput"
         @keydown="onInputKeydown"
-        @compositionstart="handleCompositionStart"
-        @compositionend="handleCompositionEnd"
       />
       <span v-if="searching" class="tsearch-spin">
         <Spinner size="sm" :label="t('conversation.search.searching')" />

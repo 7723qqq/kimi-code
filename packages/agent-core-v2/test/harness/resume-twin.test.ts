@@ -88,15 +88,25 @@ fixtureTest('says when only the resumed agent ran a compaction before the reques
         await agent.untilTurnEnd();
       }
       agent.configure({ modelCapabilities: { maxContextSize: window }, preserveProfile: true });
-      const records: WireRecord[] = [];
-      for (const record of persistence.records) {
-        if (record.type === 'token_counting.measured' || record.type === 'token_counting.turn_recorded') {
-          records.push({ ...record, tokens: window - 1 } as WireRecord);
-        } else {
-          records.push(record);
-        }
-      }
-      persistence.rewrite(records);
+      persistence.rewrite(
+        persistence.records.map((record) => {
+          if (record.type !== 'context.append_loop_event') return record;
+          const event = record['event'] as { type?: string; usage?: unknown };
+          if (event.type !== 'step.end' || event.usage === undefined) return record;
+          return {
+            ...record,
+            event: {
+              ...event,
+              usage: {
+                inputOther: window - 1,
+                output: 1,
+                inputCacheRead: 0,
+                inputCacheCreation: 0,
+              },
+            },
+          } as WireRecord;
+        }),
+      );
     });
   });
   await expectRejects(run, /^The agent resumed from the wire breaks the prompt cache that the live agent keeps: messages\[1\] [^\n]* Only the resumed agent ran a compaction before that request\.\n/);

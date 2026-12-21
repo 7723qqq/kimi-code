@@ -25,10 +25,10 @@ import { AppendLogStore } from '#/persistence/backends/node-fs/appendLogStore';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
-import { IEventDispatcher } from '#/state/eventDispatcher';
+import type { IEventDispatcher } from '#/state/eventDispatcher';
 import type { DeepReadonly } from '#/state/state';
 import { AGENT_WIRE_RECORD_KEY, type WireRecord } from '#/wire/record';
-import { IWireService } from '#/wire/wire';
+import type { IWireService } from '#/wire/wire';
 import type { ContentPart } from '#human/llm/message';
 
 import {
@@ -172,11 +172,8 @@ const noopTokenCounting: ISessionTokenCountingService = {
   _serviceBrand: undefined,
   strategy: 'measured+estimated',
   get: () => ({ size: 0, measured: 0, estimated: 0 }),
-  measured: () => {},
   latestMeasured: () => 0,
   statusSize: () => 0,
-  recordTruncation: () => {},
-  rebase: () => {},
   requestSize: () => 0,
   estimateText: () => 0,
   estimateMessage: () => 0,
@@ -224,7 +221,7 @@ beforeEach(() => {
   blob = new StubBlobService();
 });
 
-afterEach(() => disposables.dispose());
+afterEach(() =>{  disposables.dispose(); });
 
 describe('AgentContextMemoryService (wire-backed)', () => {
   it('splice/append/undo/apply_compaction/clear/append_loop_event each update getState with a NEW reference and persist flat records', async () => {
@@ -263,7 +260,7 @@ describe('AgentContextMemoryService (wire-backed)', () => {
     );
     expect(model()).not.toBe(prev);
     expect(model()).toHaveLength(2);
-    expect(model()![0]).toMatchObject({
+    expect(model()[0]).toMatchObject({
       role: 'user',
       content: [{ type: 'text', text: 'sum' }],
       origin: { kind: 'compaction_summary' },

@@ -3,7 +3,7 @@ import type { ImageUploadInput, VideoUploadInput } from '#human/llm/media/upload
 import type { ResponseFormat } from '#human/llm/response-format';
 import type { ExtraParams } from '#human/llm/requester/requester';
 import type { ThinkingEffort } from '#human/llm/thinking';
-import type { TokenUsage } from '#human/llm/usage';
+import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 
 import type {
   Message,

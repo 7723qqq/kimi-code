@@ -352,9 +352,20 @@ export class MemoryStore extends Disposable implements IMemoryStore {
     if (docCount === 0) return [];
 
     const placeholders = qtokens.map(() => '?').join(', ');
-    const rows = db
-      .prepare(`SELECT term, path, tf, len FROM memory_postings WHERE term IN (${placeholders})`)
-      .all(...qtokens) as unknown as PostingRow[];
+    const rows = (
+      filter === undefined
+        ? db
+            .prepare(`SELECT term, path, tf, len FROM memory_postings WHERE term IN (${placeholders})`)
+            .all(...qtokens)
+        : db
+            .prepare(
+              `SELECT p.term, p.path, p.tf, p.len
+               FROM memory_postings p
+               JOIN memory_entries e ON e.path = p.path
+               WHERE p.term IN (${placeholders}) AND e.scope = ? AND e.scope_id = ?`,
+            )
+            .all(...qtokens, filter.scope, filter.scopeId)
+    ) as unknown as PostingRow[];
     if (rows.length === 0) return [];
 
     const termMaps = new Map<string, Map<string, { readonly tf: number; readonly len: number }>>();
@@ -386,12 +397,11 @@ export class MemoryStore extends Disposable implements IMemoryStore {
     }
     scored.sort((a, b) => b.score - a.score);
 
-    const overFetch = Math.min(limit * 3, 50);
     const selectEntry = db.prepare(
       'SELECT path, scope, scope_id, type, title, body, fingerprint, updated_at FROM memory_entries WHERE path = ?',
     );
     const results: MemorySearchResult[] = [];
-    for (const hit of scored.slice(0, overFetch)) {
+    for (const hit of scored) {
       const row = selectEntry.get(hit.path) as EntryRow | undefined;
       if (row === undefined) continue;
       const entry = rowToEntry(row);
@@ -445,8 +455,21 @@ export class MemoryStore extends Disposable implements IMemoryStore {
       if (parsed === undefined) continue;
 
       const fullPath = join(this.memoryBaseDir, relPath);
-      const body = await readFile(fullPath);
-      const statInfo = await stat(fullPath);
+      let body: string;
+      let statInfo: Awaited<ReturnType<typeof stat>>;
+      try {
+        body = await readFile(fullPath);
+        statInfo = await stat(fullPath);
+      } catch (error) {
+        const code =
+          typeof error === 'object' && error !== null && 'code' in error
+            ? (error as { readonly code?: unknown }).code
+            : undefined;
+        if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EISDIR') {
+          this.log.warn('memory.store.reconcile.readFailed', { path: relPath, error });
+        }
+        continue;
+      }
 
       const entry: MemoryEntry = {
         path: relPath,

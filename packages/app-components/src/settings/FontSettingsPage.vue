@@ -18,13 +18,14 @@ import {
   type FontTarget,
 } from '@moonshot-ai/app-core';
 import { bundledFontsOfKind, getBundledFont, isDesktop, isWindowsDesktop } from '@moonshot-ai/app-core/lib';
-import { installImeCompositionLatch, isImeKeyEvent, movedOrder } from '@moonshot-ai/app-client/lib';
+import { movedOrder } from '@moonshot-ai/app-client/lib';
 import { useFontMetadata, useWrapReorderDrag } from '@moonshot-ai/app-client/composables';
 import { track } from '@moonshot-ai/app-client/contracts';
 import {
   Badge,
   Icon,
   IconButton,
+  isImeKeyEvent,
   Menu,
   MenuItem,
   NumberInput,
@@ -50,7 +51,6 @@ const emit = defineEmits<{ back: [] }>();
 const { t, locale } = useI18n();
 const displayFamily = useFontFamilyLabel();
 const { fontMetadata, ensureFontMetadata } = useFontMetadata();
-installImeCompositionLatch();
 const { fontPrefs, setFontPref } = useFontPrefs();
 const { localFontFamilies, localFontsState, ensureLocalFonts } = useLocalFonts();
 

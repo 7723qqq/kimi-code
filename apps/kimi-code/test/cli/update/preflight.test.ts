@@ -1,26 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 import type * as ChildProcess from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { createRequire } from 'node:module';
 
 import { setEnv, restoreEnvs } from '../../helpers/stubs';
 
-const requireReal = createRequire(import.meta.url);
-
-import { readUpdateCache } from '#/cli/update/cache';
-import {
-  emptyUpdateInstallState,
-  readUpdateInstallState,
-  writeUpdateInstallState,
-} from '#/cli/update/install-state';
-import { installCommandFor, installUpdate, runUpdatePreflight } from '#/cli/update/preflight';
-import { runForcedUpgradePreflight } from '#/cli/update/forced';
-import * as actualPrompt from '#/cli/update/prompt';
-import { promptForInstallChoice } from '#/cli/update/prompt';
-import * as actualRefresh from '#/cli/update/refresh';
-import { refreshUpdateCache } from '#/cli/update/refresh';
-import * as actualRollout from '#/cli/update/rollout';
-import { detectInstallSource } from '#/cli/update/source';
 import {
   emptyUpdateCache,
   type ActionableUpdatePlan,
@@ -35,7 +18,12 @@ import { resetKimiRegionCache } from '#/utils/region';
 /** Set by a case that hands the preflight a never-settling refresh. */
 let releasePendingRefresh: (() => void) | undefined;
 
-const mocks = (() => ({
+const actualPrompt = { ...(await import('#/cli/update/prompt')) };
+const actualRefresh = { ...(await import('#/cli/update/refresh')) };
+const actualRollout = { ...(await import('#/cli/update/rollout')) };
+const actualChildProcess = { ...(await import('node:child_process')) };
+
+const mocks = {
   readUpdateCache: jest.fn(),
   readUpdateInstallState: jest.fn(),
   writeUpdateInstallState: jest.fn(),
@@ -52,21 +40,21 @@ const mocks = (() => ({
   // Identity by default: resolution is covered by resolve-command.test.ts;
   // here we only care which command string reaches spawn().
   resolveCommandPath: jest.fn((cmd: string) => cmd as string | undefined),
-}))();
+};
 
-jest.mock('#/utils/process/resolve-command', () => ({
+void mock.module('#/utils/process/resolve-command', () => ({
   resolveCommandPath: mocks.resolveCommandPath,
 }));
 
-jest.mock('../../../src/cli/update/cache', () => ({
+void mock.module('../../../src/cli/update/cache', () => ({
   readUpdateCache: mocks.readUpdateCache,
 }));
 
-jest.mock('../../../src/cli/update/install-lock', () => ({
+void mock.module('../../../src/cli/update/install-lock', () => ({
   tryAcquireUpdateInstallLock: mocks.tryAcquireUpdateInstallLock,
 }));
 
-jest.mock('../../../src/cli/update/install-state', () => ({
+void mock.module('../../../src/cli/update/install-state', () => ({
   emptyUpdateInstallState: () => ({
     active: null,
     lastFailure: null,
@@ -76,7 +64,7 @@ jest.mock('../../../src/cli/update/install-state', () => ({
   writeUpdateInstallState: mocks.writeUpdateInstallState,
 }));
 
-jest.mock('../../../src/tui/config', () => ({
+void mock.module('../../../src/tui/config', () => ({
   loadTuiConfig: mocks.loadTuiConfig,
   TuiConfigParseError: class TuiConfigParseError extends Error {
     readonly fallback: TuiConfig;
@@ -88,39 +76,53 @@ jest.mock('../../../src/tui/config', () => ({
   },
 }));
 
-jest.mock('../../../src/cli/update/source', () => ({
+void mock.module('../../../src/cli/update/source', () => ({
   detectInstallSource: mocks.detectInstallSource,
 }));
 
-jest.mock('../../../src/cli/update/prompt', () => ({
+void mock.module('../../../src/cli/update/prompt', () => ({
   ...actualPrompt,
   promptForInstallChoice: mocks.promptForInstallChoice,
 }));
 
-jest.mock('../../../src/cli/update/forced-prompt', () => ({
+void mock.module('../../../src/cli/update/forced-prompt', () => ({
   promptForForcedUpgradeChoice: mocks.promptForForcedUpgradeChoice,
 }));
 
-jest.mock('../../../src/utils/client-configs', () => ({
+void mock.module('../../../src/utils/client-configs', () => ({
   clientConfigs: { fetch: mocks.fetchClientConfig },
 }));
 
-jest.mock('../../../src/cli/update/refresh', () => ({
+void mock.module('../../../src/cli/update/refresh', () => ({
   ...actualRefresh,
   refreshUpdateCache: mocks.refreshUpdateCache,
 }));
 
-jest.mock('../../../src/cli/update/rollout', () => ({
+void mock.module('../../../src/cli/update/rollout', () => ({
   ...actualRollout,
   resolveUpdateDeviceId: mocks.resolveUpdateDeviceId,
   // Stubbed so preflight tests never write a real rollout.log.
   appendRolloutDecisionLog: mocks.appendRolloutDecisionLog,
 }));
 
-jest.mock('node:child_process', () => ({
-  ...requireReal('node:child_process'),
+void mock.module('node:child_process', () => ({
+  ...actualChildProcess,
   spawn: mocks.spawn,
 }));
+
+const { readUpdateCache } = await import('#/cli/update/cache');
+const {
+  emptyUpdateInstallState,
+  readUpdateInstallState,
+  writeUpdateInstallState,
+} = await import('#/cli/update/install-state');
+const { installCommandFor, installUpdate, runUpdatePreflight } = await import(
+  '#/cli/update/preflight'
+);
+const { runForcedUpgradePreflight } = await import('#/cli/update/forced');
+const { promptForInstallChoice } = await import('#/cli/update/prompt');
+const { refreshUpdateCache } = await import('#/cli/update/refresh');
+const { detectInstallSource } = await import('#/cli/update/source');
 
 function cacheWith(version: string): UpdateCache {
   return {

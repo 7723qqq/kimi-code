@@ -1,6 +1,6 @@
 import type { Message, ToolMessage } from '@moonshot-ai/core/llm/message';
-import type { ModelLegality } from '#/llm/protocol/rules/model';
-import type { Pattern } from '#/llm/protocol/pattern';
+import type { ModelLegality } from '@moonshot-ai/core/llm/protocol/rules/model';
+import type { Pattern } from '@moonshot-ai/core/llm/protocol/pattern';
 import { SyntaxRequestFormatError } from '@moonshot-ai/core/llm/protocol/errors';
 
 export const googleGenAIModelLegality: ModelLegality = {

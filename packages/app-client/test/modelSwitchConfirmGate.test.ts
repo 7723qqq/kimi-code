@@ -321,7 +321,7 @@ describe('model switch confirm gate', () => {
     clientApiMock.getClientConfig = vi.fn(
       () =>
         new Promise((resolve) => {
-          release = () => resolve(null);
+          release = () =>{  resolve(null); };
         }),
     );
 
@@ -341,7 +341,7 @@ describe('model switch confirm gate', () => {
     clientApiMock.getClientConfig = vi.fn(
       () =>
         new Promise((resolve) => {
-          release = () => resolve(null);
+          release = () =>{  resolve(null); };
         }),
     );
 
@@ -375,7 +375,7 @@ describe('model switch confirm gate', () => {
 
     const p = gate.client.selectModel('kimi-code/k3-256k');
     gate.msc.settle('compact');
-    await vi.waitFor(() => expect(clientApiMock.compactSession).toHaveBeenCalled());
+    await vi.waitFor(() =>{  expect(clientApiMock.compactSession).toHaveBeenCalled(); });
     expect(gate.updateSession).not.toHaveBeenCalled();
 
     gate.msc.noteCompactionSettled('sess-1', 'completed');
@@ -401,7 +401,7 @@ describe('model switch confirm gate', () => {
 
     const p = gate.client.selectModel('kimi-code/k3-256k');
     gate.msc.settle('compact');
-    await vi.waitFor(() => expect(gate.msc.hasCompactionWait('sess-1')).toBe(true));
+    await vi.waitFor(() =>{  expect(gate.msc.hasCompactionWait('sess-1')).toBe(true); });
     expect(clientApiMock.compactSession).not.toHaveBeenCalled();
 
     promptStore().noteCompactionSettled('sess-1');
@@ -413,9 +413,9 @@ describe('model switch confirm gate', () => {
       expect.objectContaining({ model: 'kimi-code/k3-256k' }),
     );
     const submitPrompt = clientApiMock.submitPrompt as ReturnType<typeof vi.fn>;
-    await vi.waitFor(() => expect(submitPrompt).toHaveBeenCalled());
-    expect(gate.updateSession.mock.invocationCallOrder[0]!).toBeLessThan(
-      submitPrompt.mock.invocationCallOrder[0]!,
+    await vi.waitFor(() =>{  expect(submitPrompt).toHaveBeenCalled(); });
+    expect(gate.updateSession.mock.invocationCallOrder[0]).toBeLessThan(
+      submitPrompt.mock.invocationCallOrder[0],
     );
   });
 
@@ -426,7 +426,7 @@ describe('model switch confirm gate', () => {
 
     const p = gate.client.selectModel('kimi-code/k3-256k');
     gate.msc.settle('compact');
-    await vi.waitFor(() => expect(clientApiMock.compactSession).toHaveBeenCalled());
+    await vi.waitFor(() =>{  expect(clientApiMock.compactSession).toHaveBeenCalled(); });
 
     gate.msc.noteCompactionSettled('sess-1', 'cancelled');
     await p;
@@ -447,7 +447,7 @@ describe('model switch confirm gate', () => {
 
     const first = gate.client.selectModel('kimi-code/k3-256k');
     gate.msc.settle('compact');
-    await vi.waitFor(() => expect(clientApiMock.compactSession).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() =>{  expect(clientApiMock.compactSession).toHaveBeenCalledTimes(1); });
 
     const second = gate.client.selectModel('kimi-code/k3-256k');
     gate.msc.settle('compact');
@@ -457,7 +457,7 @@ describe('model switch confirm gate', () => {
     promptStore().settleCompactStart('sess-1');
     const third = gate.client.selectModel('kimi-code/k3-256k');
     gate.msc.settle('compact');
-    await vi.waitFor(() => expect(clientApiMock.compactSession).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() =>{  expect(clientApiMock.compactSession).toHaveBeenCalledTimes(2); });
 
     gate.msc.noteCompactionSettled('sess-1', 'completed');
     await first;
@@ -499,7 +499,7 @@ describe('model switch confirm gate', () => {
 
     const first = gate.client.selectModel('kimi-code/k3-256k');
     gate.msc.settle('compact');
-    await vi.waitFor(() => expect(clientApiMock.compactSession).toHaveBeenCalled());
+    await vi.waitFor(() =>{  expect(clientApiMock.compactSession).toHaveBeenCalled(); });
 
     await gate.client.selectModel('kimi-code/k3');
 
@@ -520,7 +520,7 @@ describe('model switch confirm gate', () => {
 
     const first = gate.client.selectModel('kimi-code/k3-256k');
     gate.msc.settle('compact');
-    await vi.waitFor(() => expect(clientApiMock.compactSession).toHaveBeenCalled());
+    await vi.waitFor(() =>{  expect(clientApiMock.compactSession).toHaveBeenCalled(); });
 
     await gate.client.selectModel('kimi-code/k3');
 
@@ -649,7 +649,7 @@ describe('effort switch confirm gate', () => {
     clientApiMock.getClientConfig = vi.fn(
       () =>
         new Promise((resolve) => {
-          release = () => resolve(EFFORT_CLOUD_CONFIG);
+          release = () =>{  resolve(EFFORT_CLOUD_CONFIG); };
         }),
     );
 

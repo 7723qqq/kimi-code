@@ -32,7 +32,7 @@ function stateWith(entries: AttachmentEntry[]): EditorState {
 }
 
 function erroredClasses(state: EditorState): { from: number; to: number; class?: string }[] {
-  const plugin = state.plugins[0]!;
+  const plugin = state.plugins[0];
   const decos = plugin.props.decorations?.call(plugin, state) as DecorationSet | null | undefined;
   if (!decos) return [];
   return decos.find().map((deco: Decoration) => ({ from: deco.from, to: deco.to, class: deco.type.attrs.class as string | undefined }));
@@ -66,7 +66,7 @@ function commandState(text: string, reviveMentions = false, towerEnabled?: boole
 }
 
 function commandDecorationsIn(state: EditorState): Decoration[] {
-  const plugin = state.plugins[0]!;
+  const plugin = state.plugins[0];
   const decos = plugin.props.decorations?.call(null, state) as DecorationSet | null | undefined;
   return decos?.find() ?? [];
 }
@@ -128,7 +128,7 @@ describe('leading slash command decorations', () => {
     const docFor = (recognize: boolean): EditorState => EditorState.create({
       schema: composerSchema,
       doc: textToDoc('/compact tighten it'),
-      plugins: composerPlugins([], () => undefined, undefined, undefined, recognize),
+      plugins: composerPlugins([], () => {}, undefined, undefined, recognize),
     });
     const decorationsOf = (state: EditorState): number =>
       state.plugins.reduce((count, plugin) => {
@@ -211,11 +211,11 @@ describe('createAttachmentErrorDecorations', () => {
     ]);
     const decos = erroredClasses(state);
     expect(decos).toHaveLength(1);
-    expect(decos[0]!.class).toBe('attachment-error');
-    const node = state.doc.nodeAt(decos[0]!.from)!;
+    expect(decos[0].class).toBe('attachment-error');
+    const node = state.doc.nodeAt(decos[0].from)!;
     expect(node.type).toBe(composerSchema.nodes.attachment);
     expect(node.attrs.attId).toBe('aaaaaaaa');
-    expect(decos[0]!.to).toBe(decos[0]!.from + node.nodeSize);
+    expect(decos[0].to).toBe(decos[0].from + node.nodeSize);
   });
 
   it('returns no decorations when every pill has a healthy entry', () => {
@@ -229,8 +229,8 @@ describe('createAttachmentErrorDecorations', () => {
     const partialState = stateWith([entry()]);
     const partial = erroredClasses(partialState);
     expect(partial).toHaveLength(1);
-    expect(partial[0]!.class).toBe('attachment-missing');
-    expect(partialState.doc.nodeAt(partial[0]!.from)!.attrs.attId).toBe('bbbbbbbb');
+    expect(partial[0].class).toBe('attachment-missing');
+    expect(partialState.doc.nodeAt(partial[0].from)!.attrs.attId).toBe('bbbbbbbb');
   });
 
   it('marks every pill referencing the errored entry (refCount > 1) and unmarks on recovery', () => {
@@ -242,7 +242,7 @@ describe('createAttachmentErrorDecorations', () => {
       plugins: [createAttachmentErrorDecorations((attId) => entries.find((entry) => entry.attId === attId))],
     });
     expect(erroredClasses(errored)).toHaveLength(2);
-    entries[0] = { ...entries[0]!, uploading: true, error: undefined };
+    entries[0] = { ...entries[0], uploading: true, error: undefined };
     const recovered = errored.apply(errored.tr);
     expect(erroredClasses(recovered)).toEqual([]);
   });
@@ -272,7 +272,7 @@ describe('composerPlugins inventory rebuild', () => {
     const cleared = EditorState.create({
       schema: composerSchema,
       doc: textToDoc('[a.pdf](kimi-code-composer://attachments/1)', { reviveMentions: true }),
-      plugins: composerPlugins([], () => undefined),
+      plugins: composerPlugins([], () => {}),
     });
     expect(attachmentInventory(cleared).orderedIds).toEqual([]);
   });
@@ -348,7 +348,7 @@ describe('live editor registry', () => {
 describe('composerClipboardSerializer — quote pill HTML flavor', () => {
   it('serializes the FULL quote text, not the truncated pill label', () => {
     const long = '这是一段远超二十四字素截断上限的完整引用文本\n第二行也要完整保留';
-    const spec = composerClipboardSerializer.nodes.quote!;
+    const spec = composerClipboardSerializer.nodes.quote;
     const dom = spec(quoteNode({ text: long }), null as never);
     const serialized = JSON.stringify(dom);
     expect(serialized).toContain('这是一段远超二十四字素截断上限的完整引用文本');
@@ -357,7 +357,7 @@ describe('composerClipboardSerializer — quote pill HTML flavor', () => {
   });
 
   it('keeps line boundaries in the HTML flavor (pre-wrap — default white-space would collapse newlines)', () => {
-    const spec = composerClipboardSerializer.nodes.quote!;
+    const spec = composerClipboardSerializer.nodes.quote;
     const dom = spec(quoteNode({ text: '第一行\n第二行' }), null as never);
     expect(JSON.stringify(dom)).toContain('white-space: pre-wrap');
   });

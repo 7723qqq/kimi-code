@@ -9,12 +9,18 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { Readable } from 'node:stream';
 
 import { runPrompt } from '#/cli/run-prompt';
 import {
   configuredModel,
   installPromptTerminationCleanup,
+  readStdinText,
   requireConfiguredModel,
+  resolvePromptInput,
   signalExitCode,
   raceWithTimeout,
 } from '#/cli/run-prompt';
@@ -87,6 +93,28 @@ describe('runPrompt', () => {
     mocks.runV2Print.mockRejectedValueOnce(new Error('provider error'));
 
     await expect(runPrompt(opts(), '1.2.3-test')).rejects.toThrow('provider error');
+  });
+});
+
+describe('readStdinText / resolvePromptInput', () => {
+  it('reads UTF-8 text from a readable stream', async () => {
+    const stream = Readable.from([Buffer.from('hello '), 'world']);
+    await expect(readStdinText(stream)).resolves.toBe('hello world');
+  });
+
+  it('loads prompt text from --file and clears promptFile', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'kimi-prompt-file-'));
+    try {
+      const filePath = path.join(dir, 'prompt.txt');
+      await writeFile(filePath, 'prompt from file', 'utf8');
+      const resolved = await resolvePromptInput(
+        opts({ print: true, prompt: undefined, promptFile: filePath }),
+      );
+      expect(resolved.prompt).toBe('prompt from file');
+      expect(resolved.promptFile).toBeUndefined();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });
 

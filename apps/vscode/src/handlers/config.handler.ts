@@ -18,30 +18,35 @@ import { VSCodeSettings } from '../config/vscode-settings';
 import { t } from '../i18n';
 import type { Handler } from './types';
 
-const SLASH_COMMANDS: SlashCommandInfo[] = [
-  { name: 'init', aliases: [], description: 'Analyze the codebase and generate AGENTS.md' },
-  { name: 'compact', aliases: [], description: 'Compact the conversation context' },
-  { name: 'clear', aliases: ['reset'], description: 'Clear the context' },
-  {
-    name: 'yolo',
-    aliases: [],
-    description: 'Toggle YOLO mode (auto-approve tool actions; may still ask questions)',
-  },
-  {
-    name: 'auto',
-    aliases: ['afk'],
-    description:
-      'Toggle Auto mode (the agent will not ask questions; only plans in plan mode wait for your review)',
-  },
-  { name: 'plan', aliases: [], description: 'Toggle plan mode. Usage: /plan [on|off|view|clear]' },
-  {
-    name: 'add-dir',
-    aliases: [],
-    description: 'Add a directory to the workspace. Usage: /add-dir <path>',
-  },
-  { name: 'export', aliases: [], description: 'Export current session context to a markdown file' },
-  { name: 'import', aliases: [], description: 'Import context from a file or session ID' },
-];
+function slashCommands(): SlashCommandInfo[] {
+  return [
+    { name: 'init', aliases: [], description: t('slashCommands.initDesc') },
+    { name: 'compact', aliases: [], description: t('slashCommands.compactDesc') },
+    { name: 'clear', aliases: ['reset'], description: t('slashCommands.clearDesc') },
+    {
+      name: 'yolo',
+      aliases: [],
+      description: t('slashCommands.yoloDesc'),
+    },
+    {
+      name: 'auto',
+      aliases: ['afk'],
+      description: t('slashCommands.autoDesc'),
+    },
+    {
+      name: 'plan',
+      aliases: [],
+      description: t('slashCommands.planDesc'),
+    },
+    {
+      name: 'add-dir',
+      aliases: [],
+      description: t('slashCommands.addDirDesc'),
+    },
+    { name: 'export', aliases: [], description: t('slashCommands.exportDesc') },
+    { name: 'import', aliases: [], description: t('slashCommands.importDesc') },
+  ];
+}
 
 const saveConfig: Handler<SessionConfig, { ok: boolean }> = async (params, ctx) => {
   const effort = sessionConfigEffort(params);
@@ -91,7 +96,7 @@ const getModels: Handler<void, WebviewKimiConfig> = async (_, ctx) => {
 
 const getSlashCommands: Handler<void, SlashCommandInfo[]> = async (_, ctx) => {
   const commands: SlashCommandInfo[] = [
-    ...SLASH_COMMANDS,
+    ...slashCommands(),
     { name: 'goal', aliases: [], description: t('slashCommands.goal') },
   ];
   if (!ctx.workDir) return commands;

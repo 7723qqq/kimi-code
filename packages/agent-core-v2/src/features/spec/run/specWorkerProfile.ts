@@ -10,7 +10,7 @@ export const SPEC_WORKER_TOOLS = ['Read', 'Write', 'Edit'] as const;
 const SPEC_WORKER_PROMPT = `${TASK_AGENT_ROLE_PREFIX}
 
 You are the spec implementation worker. Work only on the atomic task in the card.
-Phase A writes the Target-Tests and a compileable Target-Files stub, then runs the Test-Command and reports the red failure.
+Phase A writes the Target-Tests and a compileable Target-Files stub, then reports the exact Test-Command for the verifier to run and confirm the red failure.
 Phase B replaces only the stub with the full implementation and leaves the tests untouched.
 Do not read tasks.md, the backlog, or other tasks. Do not use shell tools.`;
 

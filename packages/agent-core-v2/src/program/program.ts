@@ -111,7 +111,7 @@ export class Program {
     private readonly context: IProjectContext,
     private readonly dependencies: ProgramDependencies,
   ) {
-    this.registrySubscription = environments.onDidChange((change) => this.onEnvironmentChange(change));
+    this.registrySubscription = environments.onDidChange((change) =>{  this.onEnvironmentChange(change); });
     this.reconcileGeneration();
   }
 
@@ -173,7 +173,7 @@ export class Program {
   async reload(): Promise<void> {
     const generation = this.requireGeneration();
     await generation.workdirs.reload();
-    await generation.userAgentProfiles.reload().catch(() => undefined);
+    await generation.userAgentProfiles.reload().catch(() => {});
   }
 
   snapshot(): ProgramSnapshot {

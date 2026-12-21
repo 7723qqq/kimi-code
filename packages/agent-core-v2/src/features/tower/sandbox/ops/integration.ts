@@ -175,7 +175,10 @@ export class TowerRebaseOp implements ExecutableTool<TowerRebaseInput> {
             return {
               output: [
                 `rebase of mission ${mission.id} (${mission.branch}) onto "${state.base}" conflicted and was aborted — the mission is marked blocked.`,
-                `conflicted files: ${result.files?.join(', ') || '(none reported)'}`,
+                `conflicted files: ${(() => {
+                  const files = result.files?.join(', ');
+                  return files ? files : '(none reported)';
+                })()}`,
                 mission.kind === 'artifact'
                   ? `resume the worker in the background (foreground only when background task tools are unavailable) so it resolves the conflicts in its worktree; the moved tip then needs fresh artifact acceptance.`
                   : `resume the worker in the background (foreground only when background task tools are unavailable) so it resolves the conflicts in its worktree and requests a fresh review.`,

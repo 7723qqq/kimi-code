@@ -164,7 +164,7 @@ export async function githubRequest(
       if (shouldRetry(response, method)) {
         const delay = retryDelayMs(response);
         if (delay !== undefined) {
-          await response.body?.cancel().catch(() => undefined);
+          await response.body?.cancel().catch(() => {});
           await sleep(delay);
           response = await fetchImpl(url, init);
         }
@@ -184,7 +184,7 @@ export async function githubRequest(
     const rateReset =
       rateRemaining === 0 ? parseRateLimitReset(response.headers.get('x-ratelimit-reset')) : undefined;
     if (response.status === 304 && cacheKey !== undefined && cached !== undefined) {
-      await response.body?.cancel().catch(() => undefined);
+      await response.body?.cancel().catch(() => {});
       etagCache.delete(cacheKey);
       etagCache.set(cacheKey, cached);
       return {

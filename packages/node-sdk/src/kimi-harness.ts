@@ -49,6 +49,8 @@ import type {
   SkillSummary,
   SuggestFilesInput,
   SuggestFilesResult,
+  SuggestFilesStreamEvent,
+  SuggestFilesStreamInput,
   GitPullRequest,
   GitQueryInput,
   GitStatusSummary,
@@ -397,6 +399,13 @@ export class KimiHarness {
     return this.rpc.suggestFiles(workDir, input);
   }
 
+  suggestFilesStream(
+    workDir: string,
+    input: SuggestFilesStreamInput,
+  ): AsyncIterable<SuggestFilesStreamEvent> {
+    return this.rpc.suggestFilesStream(workDir, input);
+  }
+
   /**
    * Git working-tree summary of `workDir` on this machine, or of a live
    * session's working directory on the environment it runs on. `null` when
@@ -685,7 +694,7 @@ export class KimiHarness {
         options.signal,
       );
     } catch (error) {
-      await this.rpc.cancelGlobalMcpServerAuth(started.flowId).catch(() => undefined);
+      await this.rpc.cancelGlobalMcpServerAuth(started.flowId).catch(() => {});
       throw error;
     }
   }
@@ -715,7 +724,7 @@ export class KimiHarness {
         options.signal,
       );
     } catch (error) {
-      await this.rpc.cancelMcpServerAuth(started.flowId).catch(() => undefined);
+      await this.rpc.cancelMcpServerAuth(started.flowId).catch(() => {});
       throw error;
     }
   }
@@ -759,7 +768,7 @@ export class KimiHarness {
   ): Promise<void> {
     const dynamic = await Promise.resolve()
       .then(() => this.sessionStartedDynamicProperties?.({ sessionId: eventSessionId }))
-      .catch(() => undefined);
+      .catch(() => {});
     withTelemetryContext(this.telemetry, { sessionId: eventSessionId }).track('session_started', {
       ...this.sessionStartedProperties,
       ...sessionScoped,

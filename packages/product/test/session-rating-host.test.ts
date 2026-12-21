@@ -20,9 +20,10 @@ import {
   type IAgentScopeHandle,
   type ISessionScopeHandle,
   type Scope,
+  CoreLoopEvent,
+  TurnEnded,
+  TurnPrompt,
 } from '@moonshot-ai/agent-core-v2';
-import { CoreLoopEvent } from '@moonshot-ai/agent-core-v2/agent/loop/coreLoopEvent';
-import { TurnEnded, TurnPrompt } from '@moonshot-ai/agent-core-v2';
 
 import { SessionRatingHost } from '#/session-rating/node/index';
 

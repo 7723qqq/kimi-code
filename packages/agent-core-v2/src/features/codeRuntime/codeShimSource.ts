@@ -138,8 +138,10 @@ function createStdinLineReader() {
     queued.push(trimmed);
   };
 
+  const decoder = new TextDecoder('utf-8');
+
   const onData = (chunk) => {
-    buffer += chunk.toString('utf8');
+    buffer += typeof chunk === 'string' ? chunk : decoder.decode(chunk, { stream: true });
     let newline = buffer.indexOf('\n');
     while (newline >= 0) {
       pushLine(buffer.slice(0, newline));
@@ -150,6 +152,7 @@ function createStdinLineReader() {
 
   const onEnd = () => {
     ended = true;
+    buffer += decoder.decode();
     if (buffer.trim().length > 0) {
       pushLine(buffer);
       buffer = '';

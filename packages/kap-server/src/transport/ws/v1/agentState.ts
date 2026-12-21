@@ -7,6 +7,7 @@ import {
   IAgentStateService,
   IAgentSwarmService,
   IAgentTodoService,
+  IAgentToolPolicyService,
   IAgentTowerService,
   MAIN_AGENT_ID,
   planKey,
@@ -45,6 +46,7 @@ export function readAgentState(handle: IAgentScopeHandle | undefined, running: b
   const isMain = handle.id === MAIN_AGENT_ID;
   const missingModel = isMain && model !== '' ? missingConfiguredModelAlias(handle) : undefined;
   if (missingModel !== undefined) model = '';
+  const toolPolicy = optionalService(handle, IAgentToolPolicyService);
   const settings = {
     model: text(model),
     missing_model: missingModel,
@@ -56,6 +58,11 @@ export function readAgentState(handle: IAgentScopeHandle | undefined, running: b
     swarm_mode: optionalService(handle, IAgentSwarmService)?.isActive === true,
     hello_world_mode: optionalService(handle, IAgentHelloWorldService)?.isActive === true,
     tower_mode: optionalService(handle, IAgentTowerService)?.isActive === true,
+    plan_mode_available: isMain && toolPolicy?.isToolActive('ExitPlanMode') === true,
+    swarm_mode_available: toolPolicy?.isToolActive('AgentSwarm') === true,
+    tower_mode_available:
+      isMain && optionalService(handle, IAgentTowerService)?.toolsAvailable === true,
+    goal_mode_available: isMain && toolPolicy?.isToolActive('UpdateGoal') === true,
   };
   const compacting = optionalService(handle, IAgentFullCompactionService)?.compacting ?? null;
   return {

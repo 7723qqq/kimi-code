@@ -85,7 +85,7 @@ it('keeps the code block structure when a large answer finishes streaming', asyn
 
 it('syncs transcript layout after a streamed reply reaches the final renderer state', async () => {
   const streaming = ref(true);
-  const syncTranscript = vi.fn();
+  const syncTranscript = vi.fn<() => void>();
   const text = '目前可以确定这一件事：指定目录只有 wire.json、state.json 和 agent 目录。';
   mount(
     () => h(Markdown, { text, streaming: streaming.value }),
@@ -95,12 +95,12 @@ it('syncs transcript layout after a streamed reply reaches the final renderer st
   );
   await nextTick();
   streaming.value = false;
-  await vi.waitFor(() => expect(syncTranscript).toHaveBeenCalled());
+  await vi.waitFor(() =>{  expect(syncTranscript).toHaveBeenCalled(); });
 });
 
 function deferredResolver() {
   const pending: ((url: string) => void)[] = [];
-  return { resolve: () => new Promise<string>(done => pending.push(done)), settle: (url: string) => pending.splice(0).forEach(done => done(url)) };
+  return { resolve: () => new Promise<string>(done => pending.push(done)), settle: (url: string) =>{  pending.splice(0).forEach(done => done(url)); } };
 }
 
 function imageContainer(): HTMLElement {
@@ -142,7 +142,7 @@ it('reserves a placeholder for unresolved images and reuses the loaded size afte
 });
 
 it('holds a table in place when the user toggles its width', async () => {
-  const pin = vi.fn();
+  const pin = vi.fn<(el: HTMLElement, ms?: number) => void>();
   mount(() => h('div', { class: 'a-msg' }, [h('div', { class: 'msg' }, [h(Markdown, { text: '| A | B |\n| --- | --- |\n| 1 | 2 |' })])]), undefined, pin);
   let toggle: HTMLButtonElement | null = null;
   await vi.waitFor(async () => {

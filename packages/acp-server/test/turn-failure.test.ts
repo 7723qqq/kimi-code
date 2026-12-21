@@ -269,19 +269,21 @@ describe('a turn that fails after the editor asked to cancel it', () => {
     const session = Object.create(AcpSession.prototype) as AcpSession;
     const internals = session as unknown as {
       driver?: { turnId?: number };
-      agentStartedTurnId?: number;
+      agentStartedTurnIds: Set<number>;
       onTurnEnded(event: unknown): void;
     };
     Object.assign(session as unknown as Record<string, unknown>, {
       sessionId: 'session-test',
       skills: [],
       hostCommands: [],
+      agentStartedTurnIds: new Set<number>(),
       pendingPromptAborts: new Set(),
       toolCallStreamArgs: new Map(),
       toolLocations: new Map(),
       bashCallsAwaitingTerminal: new Map(),
       terminalBackedCalls: new Map(),
       terminalsAwaitingCall: [],
+      imageLimits: { maxEdgePx: () => 2048 },
       conn: { sessionUpdate: async () => {} },
       klient: { global: { kosong: { listModels: async () => [] } } },
       agent: {
@@ -299,7 +301,7 @@ describe('a turn that fails after the editor asked to cancel it', () => {
       cancels,
       promptSent: () => launch !== undefined,
       startTaskNotification: (turnId) => {
-        internals.agentStartedTurnId = turnId;
+        internals.agentStartedTurnIds.add(turnId);
       },
       launch: (launched) => {
         if (launch === undefined) throw new Error('the session has not launched a turn yet');

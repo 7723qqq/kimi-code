@@ -48,6 +48,7 @@ export class ExitSpecModeTool implements IExitSpecModeTool {
   private preflightCache:
     | { readonly cacheKey: string; readonly verdict: DraftReviewVerdict }
     | undefined;
+  private consecutivePreflightUnavailable = 0;
 
   constructor(
     @IAgentSpecService private readonly spec: IAgentSpecService,
@@ -204,11 +205,16 @@ export class ExitSpecModeTool implements IExitSpecModeTool {
     }
 
     if (capture.preflight === undefined) {
+      this.consecutivePreflightUnavailable += 1;
+      const exhausted = this.consecutivePreflightUnavailable >= 2;
       return {
         isError: true,
-        output: `Spec preflight review did not pass: ${capture.preflightError ?? 'review unavailable'}. Fix the draft and call ExitSpecMode again.`,
+        output: exhausted
+          ? `Spec preflight review is persistently unavailable (${capture.preflightError ?? 'review unavailable'}). Stop calling ExitSpecMode and report this infrastructure failure to the user.`
+          : `Spec preflight review could not run: ${capture.preflightError ?? 'review unavailable'}. This is a reviewer failure, not necessarily a draft defect. Retry ExitSpecMode once; if it fails again, report the error to the user instead of editing the draft in a loop.`,
       };
     }
+    this.consecutivePreflightUnavailable = 0;
 
     if (!capture.preflight.ok) {
       return {
@@ -236,7 +242,7 @@ export class ExitSpecModeTool implements IExitSpecModeTool {
       this.telemetry.track2('spec_resolved', { outcome: 'approved_without_review' });
       return {
         isError: false,
-        output: `Spec approved without user review. The spec-goal run started at ${status.dir} and continues automatically until independent verification passes.\nNote: the user has NOT explicitly approved this spec. Follow the user's original instructions on whether to proceed; if they asked you to stop, wait, or only summarize, do not start executing.`,
+        output: `Spec approved without user review. The spec-goal run has already started at ${status.dir} and continues automatically until independent verification passes.\nNote: the user has NOT explicitly approved this spec. If the user asked you to stop, wait, or only summarize, do not perform implementation edits and ask the user to confirm or stop the spec run.`,
       };
     }
 

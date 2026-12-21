@@ -7,7 +7,12 @@ export type ViolationCode =
   | 'unverified_edits'
   | 'verification_failed'
   | 'goal_remaining'
-  | 'hallucinated_pass';
+  | 'hallucinated_pass'
+  | 'oracle_tampering'
+  | 'stub_or_skeleton_added'
+  | 'test_cheating_in_diff'
+  | 'pseudo_blocker_rejected'
+  | 'orphan_unwired_module';
 
 export interface Violation {
   readonly code: ViolationCode;
@@ -25,6 +30,7 @@ export interface WorkState {
   readonly seq: number;
   readonly messageCount: number;
   readonly editedFiles: readonly string[];
+  readonly allEditedFiles?: readonly string[];
   readonly readFiles: readonly string[];
   readonly blindWrites: readonly string[];
   readonly unverifiedLines: number;
@@ -55,9 +61,19 @@ export interface GoalCheckResult {
   readonly error: string | undefined;
 }
 
+export const BLOCKER_KINDS = {
+  NONE: 'none',
+  HARD_TOOL_BLOCKER: 'hard_tool_blocker',
+  DECISION_BLOCKER: 'decision_blocker',
+  PSEUDO_BLOCKER_REJECTED: 'pseudo_blocker_rejected',
+} as const;
+
+export type BlockerKind = (typeof BLOCKER_KINDS)[keyof typeof BLOCKER_KINDS];
+
 export interface BlockerInfo {
   readonly blocked: boolean;
   readonly reason: string | undefined;
+  readonly kind?: BlockerKind;
 }
 
 export type StopVerdict =
@@ -73,6 +89,8 @@ export interface HostVerifyInjection {
   readonly redCount: number | undefined;
   readonly timedOut: boolean;
 }
+
+export type VerifySource = 'goal_check' | 'inferred_verify';
 
 export interface RewritePlan {
   readonly turnId: number;
@@ -96,6 +114,8 @@ export interface RewritePlan {
   readonly consecutiveNoProgress: number;
   readonly remainingBefore: number | undefined;
   readonly cacheReadBefore: number | undefined;
+  readonly verifySource: VerifySource | undefined;
+  readonly verifyCmd: string | undefined;
   readonly createdAt: string;
 }
 
@@ -114,6 +134,7 @@ export type GuardAuditEventKind =
   | 'invariant_warning'
   | 'auto_downgrade_msg_only'
   | 'auto_downgrade_from_prefill'
+  | 'recipe_promotion_rejected'
   | 'stale_plan_dropped';
 
 export interface GuardAuditEvent {
@@ -145,5 +166,6 @@ export interface GuardAuditEvent {
   readonly remainingAfter?: number;
   readonly cacheReadBefore?: number;
   readonly cacheReadAfter?: number;
+  readonly verifySource?: VerifySource;
   readonly reason?: string;
 }

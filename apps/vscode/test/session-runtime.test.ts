@@ -255,7 +255,7 @@ function createRuntime(legacyApproval = DEFAULT_LEGACY_APPROVAL, sessionDir?: st
     captureBaseline: (session, filePath, webviewIds) => {
       baselines.push({ session, filePath, webviewIds });
     },
-    log: () => undefined,
+    log: () => {},
   });
   runtime.subscribe('view-1');
   return { runtime, sdk, broadcasts, baselines };
@@ -1116,9 +1116,9 @@ describe('session runtime (adapts one SDK session for subscribed Webviews)', () 
         emitHostText: mock((text: string) => {
           emitted.push(text);
         }),
-        completeHostAction: mock(() => undefined),
-        failHostAction: mock(() => undefined),
-        releaseHostAction: mock(() => undefined),
+        completeHostAction: mock(() => {}),
+        failHostAction: mock(() => {}),
+        releaseHostAction: mock(() => {}),
         wasHostActionCancelled: mock(() => false),
       } as unknown as SessionRuntime;
 
@@ -1161,6 +1161,44 @@ describe('session runtime (adapts one SDK session for subscribed Webviews)', () 
       ]);
       expect(sdk.promptInputs).toEqual(['queued ship']);
       expect(await readGoalQueue(dir)).toEqual([]);
+    } finally {
+      await runtime.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('pauses the created goal, emits an error, and keeps the queue item when promotion prompt rejects', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'vscode-goal-promote-fail-'));
+    const { runtime, sdk, broadcasts } = createRuntime(DEFAULT_LEGACY_APPROVAL, dir);
+    try {
+      await appendGoalQueueItem(dir, {
+        objective: 'queued fail',
+        completionCriterion: 'tests pass',
+      });
+      sdk.rejectNextPrompt(new Error('prompt failed'));
+
+      sdk.emit({
+        type: 'goal.updated',
+        sessionId: 'session-1',
+        agentId: 'main',
+        snapshot: null,
+        change: { kind: 'completion', status: 'complete', reason: 'done' },
+      } as unknown as Event);
+
+      for (let attempt = 0; attempt < 100 && sdk.goalControls.length === 0; attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+
+      expect(sdk.goalCreations).toEqual([
+        { objective: 'queued fail', completionCriterion: 'tests pass' },
+      ]);
+      expect(sdk.goalControls).toEqual(['pause']);
+      expect(streamData(broadcasts)).toContainEqual(
+        expect.objectContaining({ type: 'error', phase: 'preflight', terminal: false }),
+      );
+      expect(await readGoalQueue(dir)).toMatchObject([
+        { objective: 'queued fail', completionCriterion: 'tests pass' },
+      ]);
     } finally {
       await runtime.close();
       await rm(dir, { recursive: true, force: true });

@@ -271,6 +271,13 @@ describe('AgentPermissionModeService (wire-backed)', () => {
     expect(providers).toHaveLength(1);
     expect(await run()).toContain('Unrestricted permission mode is active');
     expect(await run()).toContain('Unrestricted permission mode is active');
+    expect(
+      await providers[0]!({
+        injectedPositions: [3],
+        lastInjectedAt: 3,
+        isNewTurn: false,
+      }),
+    ).toBeUndefined();
     svc.setMode('manual');
     expect(await run()).toContain('Unrestricted permission mode is no longer active');
   });

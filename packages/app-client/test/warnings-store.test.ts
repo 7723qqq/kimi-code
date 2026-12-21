@@ -148,7 +148,7 @@ describe('useWarningActions refreshSessionWarnings', () => {
     expect(warningsStore().warnings).toEqual([]);
 
     refreshSessionWarnings('s1');
-    await waitFor(() => expect(warningsStore().warnings).toHaveLength(1));
+    await waitFor(() =>{  expect(warningsStore().warnings).toHaveLength(1); });
     expect(getSessionWarnings).toHaveBeenLastCalledWith('s1');
     refreshSessionWarnings('s1');
     await Promise.resolve();
@@ -237,7 +237,7 @@ describe('warningsStore list operations', () => {
 
 describe('warningDetail', () => {
   it('returns undefined for empty values and a labelled detail otherwise', () => {
-    expect(warningDetail('message', undefined)).toBeUndefined();
+    expect(warningDetail('message')).toBeUndefined();
     expect(warningDetail('message', '')).toBeUndefined();
     expect(warningDetail('code', 40913)).toEqual({ label: 'warnings.details.code', value: '40913' });
   });

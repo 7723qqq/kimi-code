@@ -3,6 +3,7 @@ import { describe, expect, it } from 'bun:test';
 import {
   sliceMainRecordsAtLatestTurn,
   sliceMainRecordsAtTurn,
+  sliceMainRecordsForFork,
   sliceMainRecordsForRunningFork,
   sliceRecordsBeforePendingWork,
 } from '#/wire/forkTurnSlice';
@@ -180,5 +181,95 @@ describe('sliceMainRecordsAtTurn', () => {
     expect(running.records.some((record) => record.type === 'context.append_loop_event')).toBe(
       false,
     );
+  });
+});
+
+describe('sliceMainRecordsForFork', () => {
+  it('keeps explicit turn ids after a modern in-turn steer when forking an active turn', () => {
+    const records: WireRecord[] = [
+      { type: 'metadata', protocol_version: '1.5', created_at: 1 },
+      {
+        type: 'turn.prompt',
+        turnId: 0,
+        promptId: 'p0',
+        input: [{ type: 'text', text: 'first' }],
+        origin: { kind: 'user' },
+        time: 2,
+      },
+      {
+        type: 'context.append_message',
+        message: {
+          role: 'user',
+          id: 'p0',
+          content: [{ type: 'text', text: 'first' }],
+          origin: { kind: 'user' },
+        },
+        time: 3,
+      },
+      {
+        type: 'turn.steer',
+        turnId: 0,
+        messageId: 's0',
+        promptIds: ['s0'],
+        input: [{ type: 'text', text: 'steered' }],
+        origin: { kind: 'user', inTurn: true },
+        time: 4,
+      },
+      {
+        type: 'context.append_message',
+        message: {
+          role: 'user',
+          id: 's0',
+          content: [{ type: 'text', text: 'steered' }],
+          origin: { kind: 'user', inTurn: true },
+        },
+        time: 5,
+      },
+      { type: 'turn.ended', turnId: 0, reason: 'completed', time: 6 },
+      {
+        type: 'turn.prompt',
+        turnId: 1,
+        promptId: 'p1',
+        input: [{ type: 'text', text: 'running' }],
+        origin: { kind: 'user' },
+        time: 7,
+      },
+      {
+        type: 'context.append_message',
+        message: {
+          role: 'user',
+          id: 'p1',
+          content: [{ type: 'text', text: 'running' }],
+          origin: { kind: 'user' },
+        },
+        time: 8,
+      },
+    ];
+
+    const slice = sliceMainRecordsForFork(records, 'example-source', undefined, {
+      activeTurnId: 1,
+      queuedPromptIds: [],
+    });
+
+    expect(slice.lastPrompt).toBe('running');
+    expect(slice.lastTurnReason).toBe('cancelled');
+    expect(
+      slice.records
+        .filter((record) => record.type === 'turn.prompt')
+        .map((record) => record['turnId']),
+    ).toEqual([0, 1]);
+    expect(slice.records.some((record) => record.type === 'turn.steer')).toBe(true);
+    expect(slice.records.slice(-3)).toMatchObject([
+      {
+        type: 'turn.prompt',
+        turnId: 1,
+        input: [{ type: 'text', text: 'running' }],
+      },
+      {
+        type: 'context.append_message',
+        message: { role: 'user', content: [{ type: 'text', text: 'running' }] },
+      },
+      { type: 'turn.ended', turnId: 1, reason: 'cancelled' },
+    ]);
   });
 });

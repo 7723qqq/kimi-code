@@ -46,6 +46,27 @@ const MODULES = [
  * for no reason; the enumeration itself is a few hundred milliseconds. One
  * process returns every module's functions in a single pass.
  */
+/**
+ * Ask a clean Bun process whether a missing member is really absent.
+ *
+ * Bun 1.5's test runner swaps node:console for its test console, which lacks
+ * console.timeStamp even though the real runtime exports it. In-process
+ * memberExists() would therefore report a false gap; only the rare missing
+ * candidate pays for a subprocess probe.
+ */
+function bunRuntimeHas(moduleName, memberName) {
+  const script = `
+    try {
+      const m = require(${JSON.stringify(moduleName)});
+      process.stdout.write(typeof m[${JSON.stringify(memberName)}]);
+    } catch {
+      process.stdout.write('error');
+    }
+  `;
+  const result = Bun.spawnSync([process.execPath, '-e', script]);
+  return result.stdout.toString() === 'function';
+}
+
 function nodeFunctionsByModule() {
   const script = `
     const modules = ${JSON.stringify(MODULES)};
@@ -87,7 +108,7 @@ describe('gap table matches the enumerated surface', () => {
     const unrecorded = [];
     for (const moduleName of MODULES) {
       for (const member of functionsByModule[moduleName] ?? []) {
-        if (memberExists(moduleName, member)) continue;
+        if (memberExists(moduleName, member) || bunRuntimeHas(moduleName, member)) continue;
         const recorded = KNOWN_NODE_GAPS.some(
           (gap) => gap.module === moduleName && gap.member === member,
         );
@@ -106,13 +127,11 @@ describe('gap table matches the enumerated surface', () => {
       'node:module#setSourceMapsSupport',
       'node:util#transferableAbortController',
       'node:util#transferableAbortSignal',
-      'node:util#diff',
       'node:util#getCallSite',
       'node:console#context',
       'node:console#createTask',
       'node:crypto#encapsulate',
       'node:crypto#decapsulate',
-      'node:dns#resolveTlsa',
       'node:domain#Domain',
       'node:v8#queryObjects',
     ];

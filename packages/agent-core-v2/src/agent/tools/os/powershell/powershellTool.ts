@@ -19,6 +19,7 @@ import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProce
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import { toInputJsonSchema } from '#/tool/input-schema';
+import { summarizePowerShellCommand } from '#/tool/commandSummary';
 import { ToolOutputAccumulator } from '#/tool/output-accumulator';
 import { literalRulePattern, matchesGlobRuleSubject } from '#/tool/rule-match';
 import {
@@ -129,6 +130,8 @@ export class PowerShellTool implements IPowerShellTool {
         command: args.command,
         cwd: this.executionCwd(args),
         description: args.description,
+        language: 'powershell',
+        summary: summarizePowerShellCommand(args.command),
       },
       approvalRule: literalRulePattern(this.name, args.command),
       matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, args.command),

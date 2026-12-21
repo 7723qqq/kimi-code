@@ -18,7 +18,7 @@ export class CompactionAuthorizationGuardPermissionPolicyService implements Perm
       .get()
       .some((message) => message.origin?.kind === 'compaction_summary');
     if (!compacted) return undefined;
-    if (context.toolCall.name !== 'Bash') return undefined;
+    if (context.toolCall.name !== 'Bash' && context.toolCall.name !== 'PowerShell') return undefined;
     const command = bashCommandText(context.args);
     if (command === undefined || !IRREVERSIBLE_COMMAND.test(command)) return undefined;
     return { kind: 'ask', reason: { compaction_authorization_required: true } };

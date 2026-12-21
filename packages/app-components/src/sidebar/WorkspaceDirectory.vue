@@ -5,7 +5,7 @@ import { nativePath } from '@moonshot-ai/app-core/lib';
 import { hostsStore, sessionViewsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import WorkspaceIcon from '../WorkspaceIcon.vue';
 import { useWorkspaceRename } from './useWorkspaceRename';
-import { Icon, IconButton, useImeComposition } from '@moonshot-ai/app-ui';
+import { Icon, IconButton, isImeKeyEvent } from '@moonshot-ai/app-ui';
 import { computed } from 'vue';
 
 const { t } = useI18n();
@@ -37,10 +37,8 @@ const {
   cancelRenameWorkspace,
 } = useWorkspaceRename();
 
-const { handleCompositionStart, handleCompositionEnd, isComposingKeyEvent } = useImeComposition();
-
 function onDirRenameEnter(e: KeyboardEvent): void {
-  if (isComposingKeyEvent(e)) return;
+  if (isImeKeyEvent(e)) return;
   confirmRenameWorkspace();
 }
 
@@ -80,8 +78,6 @@ function onWorkspaceMouseLeave(): void {
         type="text"
         @keydown.enter.stop="onDirRenameEnter"
         @keydown.esc.stop="cancelRenameWorkspace()"
-        @compositionstart="handleCompositionStart"
-        @compositionend="handleCompositionEnd"
         @blur="confirmRenameWorkspace()"
         @click.stop
       />

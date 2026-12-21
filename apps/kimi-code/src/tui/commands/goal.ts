@@ -593,7 +593,7 @@ async function resumeGoal(host: SlashCommandHost): Promise<void> {
   }
 
   try {
-    await host.requireSession().resumeGoal();
+    await host.requireSession().resumeGoal({ continueIfPaused: true, continueIfBlocked: true });
   } catch (error) {
     if (
       isKimiError(error) &&
@@ -606,7 +606,6 @@ async function resumeGoal(host: SlashCommandHost): Promise<void> {
     return;
   }
   host.track('goal_resume');
-  host.sendNormalUserInput(t('tui.statusMessages.resumeGoalInput'));
 }
 
 async function cancelGoal(host: SlashCommandHost): Promise<void> {

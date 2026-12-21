@@ -28,6 +28,7 @@ export class ExecBridge implements BytePipe {
   private readonly dataListeners = new Set<(chunk: Uint8Array) => void>();
   private readonly endListeners = new Set<() => void>();
   private readonly errorListeners = new Set<(error: Error) => void>();
+  private readonly stderrDecoder = new TextDecoder('utf-8');
   private stderrTail = '';
   private endFired = false;
   private stdinBroken = false;
@@ -42,7 +43,15 @@ export class ExecBridge implements BytePipe {
       this.fireEnd();
     });
     this.child.stderr!.on('data', (chunk: Buffer) => {
-      this.stderrTail = (this.stderrTail + chunk.toString('utf8')).slice(-DEFAULT_STDERR_LIMIT);
+      this.stderrTail = (this.stderrTail + this.stderrDecoder.decode(chunk, { stream: true })).slice(
+        -DEFAULT_STDERR_LIMIT,
+      );
+    });
+    this.child.stderr!.on('end', () => {
+      const tail = this.stderrDecoder.decode();
+      if (tail.length > 0) {
+        this.stderrTail = (this.stderrTail + tail).slice(-DEFAULT_STDERR_LIMIT);
+      }
     });
 
     if (this.child.stdin !== null) {

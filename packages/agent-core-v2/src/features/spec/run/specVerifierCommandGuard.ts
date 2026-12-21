@@ -2,7 +2,12 @@ const ALLOWED_PREFIXES = [
   'bun test',
   'bun run test',
   'bun run typecheck',
+  'bun run lint',
   'bun run check:lint',
+  'bun run check:no-comments',
+  'bun run check:t-coverage',
+  'bun run check:locale-keys',
+  'bun run check:locale-placeholders',
   'bun run check:deep-imports',
   'bun run check:boundaries',
   'bun run check:prompt-ownership',
@@ -17,7 +22,7 @@ const REJECTED = [
   /\bnode\s+-e\b/,
   /\bpython\s+-c\b/,
   /\b(?:sh|bash)\s+-c\b/,
-  /(^|[^>])>(?!>)/,
+  /(^|[^>&])>(?!>|&)/,
   /\btee\b/,
   /\brm\b/,
   /\bmv\b/,
@@ -39,14 +44,15 @@ export function isSpecVerifierCommandAllowed(
   workspace: string,
 ): SpecVerifierCommandDecision {
   const trimmed = command.trim();
-  if (trimmed === '') return { allowed: false, reason: 'empty command' };
+  const sanitized = trimmed.replaceAll(/\b2>&1\b/g, '').trim();
+  if (sanitized === '') return { allowed: false, reason: 'empty command' };
   for (const pattern of REJECTED) {
-    if (pattern.test(trimmed)) return { allowed: false, reason: 'command contains a forbidden operation' };
+    if (pattern.test(sanitized)) return { allowed: false, reason: 'command contains a forbidden operation' };
   }
-  if (/(^|\s)--output(?=^|\s|=)/.test(trimmed)) {
+  if (/(^|\s)(?:--output|--fix|--write)(?=$|\s|=)/.test(sanitized)) {
     return { allowed: false, reason: 'command contains a forbidden operation' };
   }
-  const cd = /^cd\s+(\S+)\s*&&\s*(.+)$/.exec(trimmed);
+  const cd = /^cd\s+(\S+)\s*&&\s*(.+)$/.exec(sanitized);
   if (cd !== null) {
     const target = cd[1] ?? '';
     const rest = cd[2] ?? '';
@@ -58,10 +64,10 @@ export function isSpecVerifierCommandAllowed(
     }
     return isSpecVerifierCommandAllowed(rest, workspace);
   }
-  if (SHELL_METACHARACTERS.test(trimmed)) {
+  if (SHELL_METACHARACTERS.test(sanitized)) {
     return { allowed: false, reason: 'command contains shell metacharacters' };
   }
-  if (!ALLOWED_PREFIXES.some((prefix) => trimmed === prefix || trimmed.startsWith(`${prefix} `))) {
+  if (!ALLOWED_PREFIXES.some((prefix) => sanitized === prefix || sanitized.startsWith(`${prefix} `))) {
     return { allowed: false, reason: 'command is not on the verifier allowlist' };
   }
   if (hasAbsolutePathOutside(trimmed, workspace)) {

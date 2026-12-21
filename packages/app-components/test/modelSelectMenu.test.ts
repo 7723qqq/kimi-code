@@ -543,7 +543,7 @@ describe('ModelSelectMenu custom options', () => {
     expect(body.firstElementChild?.classList.contains('mqm-options')).toBe(true);
     expect(body.children[1]?.classList.contains('mqm-divider')).toBe(true);
     expect(body.children[2]?.textContent?.trim()).toBe('最近使用');
-    const actionKeys = [...host.querySelectorAll('.mqm-actions .mqm-row')].map((row) => row.getAttribute('data-row-key'));
+    const actionKeys = [...host.querySelectorAll('.mqm-actions .mqm-row')].map((row) => row.dataset.rowKey);
     expect(actionKeys).toEqual(['action:provider', 'action:effort', 'option:manage']);
 
     const follow = host.querySelector<HTMLElement>('.mqm-options [data-row-key="option:follow"]')!;
@@ -583,7 +583,7 @@ describe('ModelSelectMenu custom options', () => {
       root.dispatchEvent(new KeyboardEvent('keydown', { key }));
       await nextTick();
     };
-    const activeKey = (): string | null => host.querySelector('.mqm-row.is-active')?.getAttribute('data-row-key') ?? null;
+    const activeKey = (): string | null => host.querySelector('.mqm-row.is-active').dataset.rowKey ?? null;
     await nextTick();
     expect(activeKey()).toBe('recent:kimi/k2.5');
 

@@ -1,7 +1,8 @@
 /**
  * Function signatures that differ, filtered to the ones a caller can be hurt by.
  *
- * The raw diff is large: 123 arity differences across 38 node: modules. Most are
+ * The raw diff is large: 111 arity differences across 38 node: modules on Bun
+ * 1.5.0 against Node 22.23.2 (123 on Bun 1.4.4 against Node 24.9). Most are
  * noise. `fs.promises` is implemented in Bun as `async function (...args)` that
  * forwards to the callback implementation, so its `length` comes from the inner
  * function rather than from a declared parameter list — calling it works, and
@@ -70,15 +71,6 @@ export const SIGNATURE_GAPS = [
     severity: 'silent',
   },
   {
-    module: 'node:crypto',
-    member: 'hash',
-    node: { length: 3, name: 'hash' },
-    bun: { length: 2, name: 'hash' },
-    impact: 'the outputEncoding parameter is no longer declared, so arity-driven wrappers omit it',
-    workaround: 'pass the encoding explicitly rather than relying on a default',
-    severity: 'silent',
-  },
-  {
     module: 'node:fs/promises',
     member: 'open',
     node: { length: 3, name: 'open' },
@@ -101,10 +93,10 @@ export const SIGNATURE_GAPS = [
 
 /** The arithmetic behind "most of the diff is noise", kept next to the table. */
 export const SIGNATURE_DIFF_SUMMARY = {
-  totalArityDifferences: 123,
-  bunDeclaresMoreParams: 95,
-  nodeDeclaresNone: 42,
-  nodeDeclaresMoreParams: 41,
+  totalArityDifferences: 111,
+  bunDeclaresMoreParams: 82,
+  nodeDeclaresNone: 41,
+  nodeDeclaresMoreParams: 29,
   curatedEntries: SIGNATURE_GAPS.length,
   reason:
     'Bun implements fs.promises as an async rest-argument wrapper around the callback API, so most arity differences describe the wrapper rather than a behaviour change; only the entries above feed a decision a caller can make',

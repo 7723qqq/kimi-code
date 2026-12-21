@@ -39,9 +39,27 @@ if (!result.success) {
   process.exit(1);
 }
 
-const compiled = Bun.spawnSync(
-  [process.execPath, 'build', '--compile', bundlePath, '--outfile', executablePath],
-  { cwd: root, stdout: 'inherit', stderr: 'inherit' },
-);
+// Bun 1.5 AOT cuts backend startup latency roughly in half. Dynamic plugin
+// entrypoints and external native modules still load from disk, so keep
+// code-from-disk enabled. AOT also flips dotenv/bunfig autoload defaults, so
+// spell them out to preserve the existing standalone-executable behavior.
+const compileArgs = [process.execPath, 'build', '--compile'];
+if (process.env.KIMI_CODE_BUN_DISABLE_AOT === '1') {
+  compileArgs.push(bundlePath);
+} else {
+  compileArgs.push(
+    '--aot',
+    '--aot-allow-code-from-disk',
+    '--compile-autoload-dotenv',
+    '--compile-autoload-bunfig',
+    bundlePath,
+  );
+}
+compileArgs.push('--outfile', executablePath);
+const compiled = Bun.spawnSync(compileArgs, {
+  cwd: root,
+  stdout: 'inherit',
+  stderr: 'inherit',
+});
 if (compiled.exitCode !== 0) process.exit(compiled.exitCode ?? 1);
 console.log(`[backend] ${executablePath}`);

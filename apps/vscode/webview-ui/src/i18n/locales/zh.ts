@@ -26,6 +26,37 @@ export default {
   },
   thinking: {
     thinking: '思考中',
+    effortTooltip: '思考强度：{{effort}}',
+    alwaysEnabled: '该模型始终启用思考模式',
+    enabled: '已启用思考模式',
+    enable: '启用思考模式',
+  },
+  compaction: {
+    compacting: '正在压缩上下文…',
+    compacted: '上下文已压缩',
+  },
+  planMode: {
+    activeTooltip: '计划模式已启用（点击退出）',
+    enterTooltip: '进入计划模式',
+  },
+  streamingConfirm: {
+    defaultDescription: '当前对话仍在生成回复。此操作将截断输出。确定要继续吗？',
+    continue: '继续',
+  },
+  media: {
+    failedProcess: '处理媒体文件失败',
+    failedPick: '选择媒体文件失败',
+    maxFiles: '最多允许 {{count}} 个媒体文件',
+    unsupportedFormat: '不支持的格式。请使用 PNG、JPEG、GIF、WebP、HEIC、MP4、WebM 或 MOV',
+    fileTooLarge: '文件超过 {{mb}}MB 限制',
+    totalTooLarge: '媒体总大小超过 {{mb}}MB 限制',
+  },
+  errors: {
+    failedToInitialize: '初始化失败',
+    bridgeTimeout: 'Bridge {{method}} 请求超时',
+    connectionTimeout: '连接超时。',
+    unableToSend: '无法发送消息。',
+    saveModelSettingsFailed: '保存模型设置失败：{{detail}}',
   },
   header: {
     session: '会话',
@@ -85,6 +116,9 @@ export default {
     deleteTitle: '删除 MCP 服务器？',
     deleteBody: '这将从你的配置中删除「{{name}}」。此操作无法撤销。',
     deleting: '删除中…',
+    recommendedPlaywright: '使用无头 Chrome 进行浏览器自动化与网页抓取',
+    recommendedContext7: '在提示中直接获取任意库的最新文档',
+    recommendedGithub: '仓库管理、文件操作与 GitHub API 集成',
   },
   filePicker: {
     selectMedia: '选择图片或视频…',
@@ -147,6 +181,12 @@ export default {
   inputArea: {
     exitPlanMode: '退出计划模式',
     addFilesOrMedia: '添加文件或媒体',
+    noModels: '暂无可用模型',
+    followUpPlaceholder: '添加后续消息…',
+    placeholder: '询问 Kimi Code…（/ 命令 · @ 文件 · Alt+K 代码）',
+    switchCacheNote: '注意：切换模型或思考强度会使现有提示缓存失效。开始新对话可避免额外的 token 费用。',
+    exitPlanConfirm: 'Agent 仍在工作。现在退出计划模式会影响当前回合。确定要立即退出计划模式吗？',
+    exitPlanNow: '立即退出',
   },
   displayBlocks: {
     shellCommand: 'Shell 命令',
@@ -156,6 +196,10 @@ export default {
   },
   approval: {
     respondFailed: '无法提交你的选择：{{detail}}',
+    allowAction: '允许此 {{action}}？',
+    yes: '是',
+    yesForSession: '是，本次会话内允许',
+    no: '否',
   },
   fileChanges: {
     undoAllConfirm: '撤销 {{count}} 个文件的改动？当前内容会先被保存一份。',
@@ -176,6 +220,17 @@ export default {
     unableToKeep: '无法保留改动：{{detail}}',
     fileCount: '{{count}} 个文件',
     filesCount: '{{count}} 个文件',
+  },
+  toolRenderers: {
+    todoUpdated: '待办列表已更新',
+    written: '✓ 已写入',
+    replaced: '✓ 替换成功',
+    subagentTask: '子代理任务',
+    updateTodos: '更新待办',
+    inDirectory: '位于 {{directory}}',
+    commandFallback: '命令',
+    fileFallback: '文件',
+    patternFallback: '匹配模式',
   },
   common: {
     retry: '重试',

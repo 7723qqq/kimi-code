@@ -18,7 +18,7 @@ function relativeLuminance(hex: string): number {
   const [r, g, b] = [1, 3, 5]
     .map((index) => Number.parseInt(hex.slice(index, index + 2), 16) / 255)
     .map((value) => (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4));
-  return r! * 0.2126 + g! * 0.7152 + b! * 0.0722;
+  return r * 0.2126 + g * 0.7152 + b * 0.0722;
 }
 
 function contrastRatio(a: string, b: string): number {
@@ -30,7 +30,7 @@ function contrastRatio(a: string, b: string): number {
 function collectCustomProperties(cssBlock: string): Map<string, string> {
   const props = new Map<string, string>();
   for (const match of cssBlock.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/gi)) {
-    props.set(match[1]!, match[2]!.trim());
+    props.set(match[1], match[2].trim());
   }
   return props;
 }
@@ -38,7 +38,7 @@ function collectCustomProperties(cssBlock: string): Map<string, string> {
 function extractThemeBlock(pattern: RegExp): Map<string, string> {
   const merged = new Map<string, string>();
   for (const match of styleCss.matchAll(pattern)) {
-    for (const [key, value] of collectCustomProperties(match[1]!)) {
+    for (const [key, value] of collectCustomProperties(match[1])) {
       merged.set(key, value);
     }
   }

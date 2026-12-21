@@ -165,7 +165,7 @@ describe('SessionHoverCard', () => {
     ];
     const card = await mountCard(row());
 
-    expect(directories(card).map((node) => node.getAttribute('data-directory'))).toEqual(stores.roots);
+    expect(directories(card).map((node) => node.dataset.directory)).toEqual(stores.roots);
     expect(directories(card).map((node) => textOf(node).includes(MAIN))).toEqual([true, false, false]);
     expect(textOf(directory(card, '/Users/other/extra'))).toBe('extra ~/extra codex/conflict-safety');
     expect(textOf(directory(card, '/srv/plain'))).toBe('plain /srv/plain');

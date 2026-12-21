@@ -1,8 +1,8 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
-import { Agent, EnvHttpProxyAgent, undiciFetch, type Dispatcher } from '#/utils/undici-npm';
+import { Agent, EnvHttpProxyAgent, undiciFetch, type Dispatcher } from '@moonshot-ai/core/utils/undici-npm';
 
-import { log } from '#/utils/log';
+import { log } from '@moonshot-ai/core/utils/log';
 
 export const LLM_HEADERS_TIMEOUT_ENV = 'KIMI_CODE_LLM_HEADERS_TIMEOUT_MS';
 

@@ -14,9 +14,9 @@ export interface TaskListEmits {
 }
 
 export function useTaskList(props: TaskListProps, t: (key: string) => string) {
-  const panelApi = inject(panelApiKey, undefined);
-  const modelDisplay = inject(ModelDisplayKey, undefined);
-  const subagentEffort = inject(SubagentEffortKey, undefined);
+  const panelApi = inject(panelApiKey);
+  const modelDisplay = inject(ModelDisplayKey);
+  const subagentEffort = inject(SubagentEffortKey);
 
   function isCancelling(task: TaskItem): boolean {
     return props.cancellingTaskIds?.[task.id] === true;

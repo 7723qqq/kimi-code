@@ -55,7 +55,7 @@ export function createMsys2PromptDeps(homeDir: string = resolveKimiHome()): Msys
           stdout: 'ignore',
           stderr: 'ignore',
           windowsHide: true,
-        }).exitCode;
+        }).exitCode ?? undefined;
       } catch {
         return undefined;
       }

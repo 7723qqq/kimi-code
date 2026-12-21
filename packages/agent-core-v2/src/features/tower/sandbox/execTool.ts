@@ -6,7 +6,10 @@ import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { agentTaskInfo } from '#/agent/task/handler';
 import { TaskStarted, TaskTerminated } from '#/agent/task/taskOps';
 import { IAgentToolExecutorService, type AgentToolExecutionHandler } from '#/agent/toolExecutor/toolExecutor';
-import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
+import {
+  extractToolResultFilePath,
+  IAgentToolResultTruncationService,
+} from '#/agent/toolResultTruncation/toolResultTruncation';
 import { ITowerRateLimitService } from '#/features/tower/towerRateLimit';
 import { IAgentTowerService, TOWER_SANDBOX_OP_METADATA, TOWER_WORKER_PROFILE } from '#/features/tower/tower';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
@@ -61,8 +64,9 @@ import {
 } from './ops/support';
 import DESCRIPTION from './exec.md?raw';
 import WORKER_DESCRIPTION from './worker-exec.md?raw';
+import type {
+  ITowerExecTool} from './exec';
 import {
-  ITowerExecTool,
   TOWER_EXEC_TOOL_NAME,
   TowerExecToolInputSchema,
   type TowerExecToolInput,
@@ -183,7 +187,12 @@ export class TowerExecTool implements ITowerExecTool {
     for (const { method, toolName, schema, create } of actionDefs) {
       this.actions.set(method, { toolName, schema });
       const adapter = new LegacyExecutableToolAdapter(create(instantiation), (input) =>
-        this.truncation.truncateForModel(input),
+        this.truncation.truncateForModel({
+          toolName: input.toolName,
+          toolCallId: input.toolCallId,
+          result: input.result,
+          filePath: extractToolResultFilePath(input.args),
+        }),
       );
       this.toolExecutor.executor.addExecute(adapter);
     }
@@ -272,7 +281,7 @@ export class TowerExecTool implements ITowerExecTool {
       },
       onInterrupt: (reason) => {
         for (const handler of inflight) {
-          interruptedStops.push(handler.stop(reason).catch(() => undefined));
+          interruptedStops.push(handler.stop(reason).catch(() => {}));
         }
       },
     });
@@ -378,7 +387,7 @@ export class TowerExecTool implements ITowerExecTool {
     inflight.add(handler);
     void handler
       .wait()
-      .catch(() => undefined)
+      .catch(() => {})
       .finally(() => {
         this.toolExecutor.release(handler.taskId);
       });
@@ -402,7 +411,7 @@ export class TowerExecTool implements ITowerExecTool {
           ).catch(onUnexpectedError);
           void handler
             .wait()
-            .catch(() => undefined)
+            .catch(() => {})
             .finally(() => {
               if (handler.snapshot().fields.task === undefined) return;
               void this.dispatcher.dispatch(

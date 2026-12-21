@@ -1,8 +1,8 @@
 import type { ContentPart, Message, ThinkPart, ToolMessage, UserMessage } from '@moonshot-ai/core/llm/message';
-import { mediaUrlOf } from '#/llm/protocol/kit/media';
+import { mediaUrlOf } from '@moonshot-ai/core/llm/protocol/kit/media';
 import { toolResultToPlainText } from '@moonshot-ai/core/llm/protocol/patterns';
-import type { Pattern } from '#/llm/protocol/pattern';
-import type { ToolMessageConversion } from '#/llm/protocol/protocol';
+import type { Pattern } from '@moonshot-ai/core/llm/protocol/pattern';
+import type { ToolMessageConversion } from '@moonshot-ai/core/llm/protocol/protocol';
 
 export const TOOL_RESULT_MEDIA_PROMPT = 'Attached media from tool result:';
 export const TOOL_RESULT_MEDIA_PLACEHOLDER = '(see attached media)';

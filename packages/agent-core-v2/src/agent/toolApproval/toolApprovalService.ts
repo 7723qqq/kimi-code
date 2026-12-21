@@ -31,7 +31,7 @@ import {
 } from '#/human/interaction/interaction';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { IEventDispatcher } from '#/state/eventDispatcher';
-import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
+import type { ApprovalPolicyReason, ToolInputDisplay } from '#/tool/toolInputDisplay';
 
 import { IAgentToolApprovalService } from './toolApproval';
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
@@ -115,23 +115,30 @@ export class AgentToolApprovalService extends Service implements IAgentToolAppro
   ): Promise<BeforeExecuteDecision | undefined> {
     const name = context.toolCall.name;
     if (this.bootstrap.args.nonInteractive === true) {
+      const detail =
+        result.reason === undefined ? '' : ` (reason: ${JSON.stringify(result.reason)})`;
       return this.resolvePermissionResolution(
         result.resolveNonInteractive?.() ?? {
           kind: 'deny',
-          message: `Tool "${name}" needs approval, but nobody can approve it in a non-interactive run.`,
+          message: `Tool "${name}" needs approval${detail}, but nobody can approve it in a non-interactive run.`,
         },
         context,
         origin,
       );
     }
     const action = context.execution.description ?? `Approve ${name}`;
-    const display =
+    const baseDisplay =
       context.execution.display ??
       ({
         kind: 'generic',
         summary: action,
         detail: context.args,
       } as ToolInputDisplay);
+    const approvalReason = toApprovalPolicyReason(origin, result.reason);
+    const display: ToolInputDisplay =
+      baseDisplay.kind === 'command'
+        ? { ...baseDisplay, approvalReason }
+        : baseDisplay;
     const approvalRequest = {
       id: `approval_${randomUUID()}`,
       sessionId: this.session.sessionId,
@@ -274,6 +281,42 @@ export class AgentToolApprovalService extends Service implements IAgentToolAppro
   private usesWorkerRejectionGuidance(): boolean {
     return this.scopeContext.agentId !== 'main';
   }
+}
+
+function toApprovalPolicyReason(
+  origin: string,
+  reason: Extract<PermissionPolicyResult, { kind: 'ask' }>['reason'],
+): ApprovalPolicyReason {
+  if (reason !== undefined) {
+    if (typeof reason['dangerous_command'] === 'string') {
+      return { kind: 'dangerous_command', detail: reason['dangerous_command'] };
+    }
+    if (reason['unanalyzable_command'] === true) {
+      return { kind: 'unanalyzable_command' };
+    }
+    if (typeof reason['sensitive_file'] === 'string') {
+      return { kind: 'sensitive_file', detail: reason['sensitive_file'] };
+    }
+    if (typeof reason['git_control_path'] === 'string') {
+      return { kind: 'git_control_path', detail: reason['git_control_path'] };
+    }
+    if (typeof reason['guardian'] === 'string') {
+      return { kind: 'guardian', detail: reason['guardian'] };
+    }
+    if (typeof reason['read_only_rejection'] === 'string') {
+      const executable = reason['executable_name'];
+      return {
+        kind: 'read_only_rejected',
+        detail: typeof executable === 'string' ? executable : reason['read_only_rejection'],
+      };
+    }
+  }
+  if (origin === 'user-configured-ask') return { kind: 'user_rule' };
+  if (origin === 'sensitive-file-access-ask') return { kind: 'sensitive_file' };
+  if (origin === 'git-control-path-access-ask') return { kind: 'git_control_path' };
+  if (origin === 'dangerous-command-ask') return { kind: 'dangerous_command' };
+  if (origin === 'guardian-review') return { kind: 'guardian' };
+  return { kind: 'fallback' };
 }
 
 registerScopedService(

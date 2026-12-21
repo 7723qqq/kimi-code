@@ -267,7 +267,7 @@ const lastAssistantGroup = computed<ChatTurn[] | undefined>(() => {
 });
 
 function groupSettled(group: readonly ChatTurn[]): boolean {
-  const state = group[group.length - 1]?.daemonTurnState;
+  const state = group.at(-1)?.daemonTurnState;
   if (state !== undefined) {
     return state === 'completed' || state === 'failed' || state === 'cancelled';
   }
@@ -340,14 +340,14 @@ const turnFileChangesById = computed(() => {
   return map;
 });
 
-const fetchTurnFileChanges = inject(FetchTurnFileChangesKey, undefined);
-const sessionRating = inject(SessionRatingKey, undefined);
+const fetchTurnFileChanges = inject(FetchTurnFileChangesKey);
+const sessionRating = inject(SessionRatingKey);
 const ratingTurnId = computed(() => {
   const last = props.turns.at(-1);
   return last?.role === 'assistant' ? last.id : undefined;
 });
 const ratingView = computed(() => {
-  if (sessionRating === undefined || !props.sessionId || props.inspector) return undefined;
+  if (sessionRating === undefined || !props.sessionId || props.inspector) return;
   const view = sessionRating.view(props.sessionId);
   return view.phase === 'closed' ? undefined : view;
 });
@@ -436,11 +436,11 @@ const latestSteer = computed(() => {
     if (turn.role !== 'user' || turn.steered !== true || turn.steerPhase === undefined) continue;
     for (let j = i + 1; j < props.turns.length; j++) {
       const after = props.turns[j]!;
-      if (after.role === 'user' && after.steered !== true) return undefined;
+      if (after.role === 'user' && after.steered !== true) return;
     }
     return { turn, index: i, phase: turn.steerPhase };
   }
-  return undefined;
+  return;
 });
 
 function steerContinuationStarted(index: number): boolean {
@@ -586,13 +586,13 @@ const emit = defineEmits<{
   quoteAction: [payload: SelectionActionPayload];
 }>();
 
-const panelApi = inject(panelApiKey, undefined);
+const panelApi = inject(panelApiKey);
 
 const onOpenMedia = (payload: OpenMediaRequest) =>
   emit('openMedia', { ...payload, images: payload.images ?? collectTurnImages(props.turns) });
 const onDetach = (toolCallId: string) => void client.detachTask(toolCallId);
 
-const selectionContextMenu = inject(SelectionContextMenuKey, undefined);
+const selectionContextMenu = inject(SelectionContextMenuKey);
 const tableSelectionMenuRef = ref<InstanceType<typeof TableSelectionContextMenu> | null>(null);
 const selectionBubble = ref<SelectionQuoteAnchor | null>(null);
 const selectionKeyboard = ref(false);
@@ -2530,13 +2530,6 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   }
 
   .a-msg .msg :deep(.table-node-wrapper.md-table-wide) {
-    --md-table-wide-full: calc(
-      100cqi - var(--space-5) - var(--space-5) - var(--markdown-code-action-size) - var(--markdown-code-action-gap)
-    );
-    --md-table-wide-width: min(var(--md-table-wide-full), var(--p-table-wide-max));
-    width: var(--md-table-wide-width);
-    min-width: min(100%, var(--md-table-wide-width));
-    max-width: var(--md-table-wide-width) !important;
     margin-left: calc(-0.5 * max(0px, (var(--markdown-code-action-size) + var(--markdown-code-action-gap)) - (var(--md-table-wide-full) - var(--md-table-wide-width))));
   }
 
@@ -2940,3 +2933,4 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 </style>
 
 <style scoped src="./clamp-toggle.css"></style>
+<style scoped src="./markdown-wide-table.css"></style>

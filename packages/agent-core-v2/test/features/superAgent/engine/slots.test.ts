@@ -158,4 +158,26 @@ describe('superagent engine worker slots', () => {
     expect(released.deferred).toBe(0);
     expect(harness.sessions.submittedOf('resume')).toHaveLength(3);
   });
+
+  it('rolls assignment state back to pending when launch submit fails so maxWorkers does not deadlock', async () => {
+    const harness = await startEngine({
+      policy: makePolicy(),
+      maxWorkers: 1,
+      slotRetryMs: 5_000,
+    });
+    const intake = await harness.engine.intake(
+      makeTrigger({ externalId: 'fail-launch-1', threadKey: 'issue#Fail' }),
+    );
+    const ticketId = intake.ticketId as string;
+
+    harness.sessions.submitError = new Error('transient submit failure');
+    const firstDrain = await harness.engine.drainEffects(harness.clock.now());
+    expect(firstDrain.deferred).toBe(0);
+    expect(harness.engine.snapshot().tickets[ticketId]?.assignment?.state).toBe('pending');
+
+    harness.sessions.submitError = undefined;
+    const secondDrain = await harness.engine.drainEffects(harness.clock.now() + 60_000);
+    expect(secondDrain.submitted).toBe(1);
+    expect(harness.engine.snapshot().tickets[ticketId]?.assignment?.state).toBe('running');
+  });
 });

@@ -27,8 +27,8 @@ describe('DaemonKimiWebApi.getConfig secondary_model', () => {
         envelope({
           providers: {},
           secondary_model: {
-            defaultModel: 'kimi/k2',
-            defaultEffort: 'high',
+            followMain: true,
+            rule: 'Cost first.',
             models: { 'kimi/k2': '' },
           },
         }),
@@ -38,8 +38,8 @@ describe('DaemonKimiWebApi.getConfig secondary_model', () => {
     const config = await makeApi().getConfig();
 
     expect(config.secondaryModel).toEqual({
-      defaultModel: 'kimi/k2',
-      defaultEffort: 'high',
+      followMain: true,
+      rule: 'Cost first.',
       models: { 'kimi/k2': '' },
     });
   });
@@ -56,21 +56,21 @@ describe('DaemonKimiWebApi.getConfig secondary_model', () => {
 describe('DaemonKimiWebApi.setConfig secondaryModel', () => {
   it('POSTs the secondary_model wire key and maps the echoed config', async () => {
     const fetchMock = vi.fn().mockResolvedValue(
-      envelope({ providers: {}, secondary_model: { defaultModel: 'kimi/k2', defaultEffort: 'high' } }),
+      envelope({ providers: {}, secondary_model: { followMain: true, rule: 'Cost first.' } }),
     );
     vi.stubGlobal('fetch', fetchMock);
 
     const config = await makeApi().setConfig({
-      secondaryModel: { defaultModel: 'kimi/k2', defaultEffort: 'high' },
+      secondaryModel: { followMain: true, rule: 'Cost first.' },
     });
 
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe('http://test.local/api/v1/config');
     expect(init.method).toBe('POST');
     expect(JSON.parse(init.body as string)).toEqual({
-      secondary_model: { defaultModel: 'kimi/k2', defaultEffort: 'high' },
+      secondary_model: { followMain: true, rule: 'Cost first.' },
     });
-    expect(config.secondaryModel).toEqual({ defaultModel: 'kimi/k2', defaultEffort: 'high' });
+    expect(config.secondaryModel).toEqual({ followMain: true, rule: 'Cost first.' });
   });
 
   it('POSTs null to clear the secondary model configuration', async () => {
@@ -116,9 +116,18 @@ describe('DaemonKimiWebApi.getMeta experimental_flags', () => {
     server_version: '1.0.0',
     server_id: 'srv_t',
     started_at: '2026-01-01T00:00:00Z',
+    home_dir: '/home/me/.kimi-code',
     capabilities: { websocket: true },
     backend: 'v2',
   };
+
+  it('maps home_dir to the server data directory', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(envelope(wireMeta)));
+
+    const meta = await makeApi().getMeta();
+
+    expect(meta.homeDir).toBe('/home/me/.kimi-code');
+  });
 
   it('maps experimental_flags when the server reports it', async () => {
     vi.stubGlobal(
@@ -141,85 +150,6 @@ describe('DaemonKimiWebApi.getMeta experimental_flags', () => {
     expect(meta.experimentalFlags).toEqual({});
   });
 
-  it('maps experimental_beta when the server reports it', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue(
-        envelope({
-          ...wireMeta,
-          experimental_beta: {
-            profile: 'desktop',
-            enabled: true,
-            source: 'config',
-            env: 'KIMI_CODE_EXPERIMENTAL_FLAG',
-            config_value: true,
-          },
-        }),
-      ),
-    );
-
-    const meta = await makeApi().getMeta();
-
-    expect(meta.experimentalBeta).toEqual({
-      profile: 'desktop',
-      enabled: true,
-      source: 'config',
-      env: 'KIMI_CODE_EXPERIMENTAL_FLAG',
-      configValue: true,
-    });
-  });
-
-  it('maps experimental_features when the server reports it', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue(
-        envelope({
-          ...wireMeta,
-          experimental_features: [
-            {
-              id: 'context_inspector',
-              title: 'Context usage',
-              description: 'Show context usage.',
-              stage: 'beta',
-              effect_timing: 'immediate',
-              env: 'KIMI_CODE_EXPERIMENTAL_CONTEXT_INSPECTOR',
-              enabled: true,
-              active: true,
-              source: 'beta-config',
-              config_value: false,
-            },
-          ],
-        }),
-      ),
-    );
-
-    const meta = await makeApi().getMeta();
-
-    expect(meta.experimentalFeatures).toEqual([
-      {
-        id: 'context_inspector',
-        title: 'Context usage',
-        description: 'Show context usage.',
-        stage: 'beta',
-        effectTiming: 'immediate',
-        env: 'KIMI_CODE_EXPERIMENTAL_CONTEXT_INSPECTOR',
-        enabled: true,
-        active: true,
-        source: 'beta-config',
-        configValue: false,
-      },
-    ]);
-  });
-
-  it('leaves experimentalBeta and experimentalFeatures undefined when omitted', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(envelope(wireMeta)));
-
-    const meta = await makeApi().getMeta();
-
-    expect(meta.experimentalBeta).toBeUndefined();
-    expect(meta.experimentalFeatures).toBeUndefined();
-  });
-
   it('maps web_title when the server reports it', async () => {
     vi.stubGlobal(
       'fetch',
@@ -237,6 +167,88 @@ describe('DaemonKimiWebApi.getMeta experimental_flags', () => {
     const meta = await makeApi().getMeta();
 
     expect(meta.webTitle).toBe('');
+    expect(meta.experimentalBeta).toBeUndefined();
+    expect(meta.experimentalFeatures).toBeUndefined();
+  });
+
+  it('maps experimental_beta and experimental_features wire fields to camelCase', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        envelope({
+          ...wireMeta,
+          experimental_beta: {
+            profile: 'desktop',
+            enabled: true,
+            source: 'config',
+            env: 'KIMI_CODE_EXPERIMENTAL_FLAG',
+            config_value: true,
+          },
+          experimental_features: [
+            {
+              id: 'notify_user',
+              title: 'NotifyUser tool',
+              description: 'Send structured updates.',
+              env: 'KIMI_CODE_EXPERIMENTAL_NOTIFY_USER',
+              stage: 'beta',
+              effect_timing: 'next-session',
+              enabled: true,
+              active: true,
+              source: 'beta-config',
+              config_value: false,
+            },
+            {
+              id: 'tower',
+              title: 'Tower mode',
+              description: 'Coordinate multiple agents.',
+              env: 'KIMI_CODE_EXPERIMENTAL_TOWER',
+              stage: 'experimental',
+              effect_timing: 'restart',
+              enabled: true,
+              active: false,
+              source: 'config',
+              config_value: true,
+            },
+          ],
+        }),
+      ),
+    );
+
+    const meta = await makeApi().getMeta();
+
+    expect(meta.experimentalBeta).toEqual({
+      profile: 'desktop',
+      enabled: true,
+      source: 'config',
+      env: 'KIMI_CODE_EXPERIMENTAL_FLAG',
+      configValue: true,
+    });
+    expect(meta.experimentalFeatures).toEqual([
+      {
+        id: 'notify_user',
+        title: 'NotifyUser tool',
+        description: 'Send structured updates.',
+        env: 'KIMI_CODE_EXPERIMENTAL_NOTIFY_USER',
+        stage: 'beta',
+        effectTiming: 'next-session',
+        enabled: true,
+        active: true,
+        source: 'beta-config',
+        configValue: false,
+      },
+      {
+        id: 'tower',
+        title: 'Tower mode',
+        description: 'Coordinate multiple agents.',
+        env: 'KIMI_CODE_EXPERIMENTAL_TOWER',
+        stage: 'experimental',
+        effectTiming: 'restart',
+        enabled: true,
+        active: false,
+        source: 'config',
+        configValue: true,
+      },
+    ]);
   });
 });
 
@@ -245,46 +257,24 @@ describe('host text editing', () => {
   const content = '\uFEFF  保留空白\r\n';
 
   it('reads exact UTF-8 bytes and sends plain text with the observed revision', async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(new Response(content))
-      .mockResolvedValueOnce(envelope({ revision: 'new' }));
+    const fetchMock = vi.fn().mockResolvedValueOnce(new Response(content)).mockResolvedValueOnce(envelope({ revision: 'new' }));
     vi.stubGlobal('fetch', fetchMock);
     const api = makeApi();
     const snapshot = await api.readHostTextFile(path);
     expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ cache: 'no-store' });
-    expect(snapshot).toEqual({
-      path,
-      content,
-      revision: 'b056f91e144410f5490747592a93165ef51b5835d75aadb8c0c2f439ded8b210',
-    });
-    await expect(api.writeHostTextFile(path, content, snapshot.revision)).resolves.toEqual({
-      revision: 'new',
-    });
+    expect(snapshot).toEqual({ path, content, revision: 'b056f91e144410f5490747592a93165ef51b5835d75aadb8c0c2f439ded8b210' });
+    await expect(api.writeHostTextFile(path, content, snapshot.revision)).resolves.toEqual({ revision: 'new' });
     const [url, init] = fetchMock.mock.calls[1] as [string, RequestInit];
     expect(new URL(url).pathname).toBe('/api/v1/fs:content');
     expect(new URL(url).searchParams.get('path')).toBe(path);
     expect(new URL(url).searchParams.get('revision')).toBe(snapshot.revision);
-    expect(init).toMatchObject({
-      method: 'PUT',
-      body: content,
-      headers: { 'Content-Type': 'text/plain; charset=utf-8' },
-    });
+    expect(init).toMatchObject({ method: 'PUT', body: content, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
   });
 
   it('only treats FS_PATH_NOT_FOUND as a missing file', async () => {
-    const response = (code: number) =>
-      new Response(JSON.stringify({ code, msg: 'failed', data: null }), { status: 404 });
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValueOnce(response(40409)).mockResolvedValueOnce(response(40411)),
-    );
-    await expect(makeApi().readHostTextFile(path)).resolves.toEqual({
-      path,
-      content: '',
-      revision: null,
-    });
+    const response = (code: number) => new Response(JSON.stringify({ code, msg: 'failed', data: null }), { status: 404 });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(response(40409)).mockResolvedValueOnce(response(40411)));
+    await expect(makeApi().readHostTextFile(path)).resolves.toEqual({ path, content: '', revision: null });
     await expect(makeApi().readHostTextFile(path)).rejects.toMatchObject({ code: 40411 });
   });
 });
-

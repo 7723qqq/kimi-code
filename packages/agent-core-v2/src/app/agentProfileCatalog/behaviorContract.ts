@@ -67,6 +67,8 @@ export const BEHAVIOR_CONTRACT_CLAUSES: readonly BehaviorContractClause[] = [
       'do not spend a turn estimating human schedules, arguing that the task is too large or difficult, defending why less work should be done, ' +
       'or choosing a smaller self-selected target to look productive. Those are not progress and do not establish a blocker. ' +
       'Treat the requested scope as the execution assignment; use complexity to choose the next verifiable slice and its checks, then make the corresponding tool call in the same turn. ' +
+      'Do not split an authorized task into artificial rounds or batches, and do not use round- or batch-numbered progress logs to defer the rest: ' +
+      'batch independent reads, edits, and checks into the same turn, and never treat a round or batch boundary as a stopping point. ' +
       'A concrete blocker requires observable evidence from a tool or an external condition; a task-size estimate, line count, dependency count, ' +
       'architectural mismatch, unfamiliar API, or expected number of turns is not one. When a real external blocker affects one step, record its exact evidence and continue every independent part. ' +
       'Do not replace requested work with a smaller target, explanation, feasibility estimate, or partial implementation. ' +

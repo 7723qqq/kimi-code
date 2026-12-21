@@ -27,6 +27,10 @@ import { collectNodeBindings, collectRequireBindings, ts } from './ast.mjs';
  * runs live, so a later Bun that closes a gap stops warning without a code
  * change. `workaround` is what a caller can do instead, because "missing" alone
  * is not actionable.
+ *
+ * Bun 1.5.0 closed node:util.diff, node:dns.resolveTlsa,
+ * node:dns/promises.resolveTlsa and node:diagnostics_channel.boundedChannel;
+ * their entries were retired.
  */
 export const KNOWN_NODE_GAPS = [
   {
@@ -101,12 +105,6 @@ export const KNOWN_NODE_GAPS = [
   },
   {
     module: 'node:util',
-    member: 'diff',
-    since: '1.4.4',
-    workaround: 'no Bun equivalent; use a diff library or inspect both values',
-  },
-  {
-    module: 'node:util',
     member: 'getCallSite',
     since: '1.4.4',
     workaround: 'read Error().stack, which Bun populates',
@@ -136,18 +134,6 @@ export const KNOWN_NODE_GAPS = [
     workaround: 'use crypto.subtle.decapsulate, which Bun implements for ML-KEM',
   },
   {
-    module: 'node:dns',
-    member: 'resolveTlsa',
-    since: '1.4.4',
-    workaround: 'resolve the TLSA record through a DNS library; Bun has no TLSA helper',
-  },
-  {
-    module: 'node:dns/promises',
-    member: 'resolveTlsa',
-    since: '1.4.4',
-    workaround: 'resolve the TLSA record through a DNS library; Bun has no TLSA helper',
-  },
-  {
     module: 'node:domain',
     member: 'Domain',
     since: '1.4.4',
@@ -158,12 +144,6 @@ export const KNOWN_NODE_GAPS = [
     member: 'queryObjects',
     since: '1.4.4',
     workaround: 'Bun.heapStats and the inspector protocol; there is no queryObjects',
-  },
-  {
-    module: 'node:diagnostics_channel',
-    member: 'boundedChannel',
-    since: '1.4.4',
-    workaround: 'use channel() and bound the queue yourself',
   },
 ];
 

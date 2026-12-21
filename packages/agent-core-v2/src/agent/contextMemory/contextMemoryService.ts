@@ -58,8 +58,8 @@ export class AgentContextMemoryService extends Disposable implements IAgentConte
   private get tokenEstimateFns(): TokenEstimate {
     return {
       text: (text) => this.tokenCounting.estimateText(text),
-      message: (message) => this.tokenCounting.estimateMessage(message),
-      messages: (messages) => this.tokenCounting.estimateMessages(messages),
+      message: (message) => this.tokenCounting.estimateMessage(message as never),
+      messages: (messages) => this.tokenCounting.estimateMessages(messages as never),
     };
   }
 
@@ -103,7 +103,7 @@ export class AgentContextMemoryService extends Disposable implements IAgentConte
     const deleteCount = this.get().length;
     if (deleteCount === 0) return;
     this.dispatchApplied(new ContextClear({ agentId: this.scopeContext.agentId }), () => {
-      this.tokenCounting.rebase(this.scopeContext.agentContext, {
+      this.tokenCounting.rebase?.(this.scopeContext.agentContext, {
         length: 0,
         tokens: 0,
         measured: true,
@@ -128,10 +128,13 @@ export class AgentContextMemoryService extends Disposable implements IAgentConte
         agentId: this.scopeContext.agentId,
         summary: result.summary,
         contextSummary: result.contextSummary,
+        inFlightTurn:
+          result.inFlightTurn === undefined ? undefined : [...result.inFlightTurn],
         compactedCount: result.compactedCount,
         tokensBefore: result.tokensBefore,
         tokensAfter: result.tokensAfter,
         summaryOutputTokens: input.summaryOutputTokens,
+        anchorInputTokens: result.anchorInputTokens,
         keptUserMessageCount: result.keptUserMessageCount,
         keptHeadUserMessageCount: result.keptHeadUserMessageCount,
         appendedInjectionCount: result.appendedInjectionCount,
@@ -142,7 +145,7 @@ export class AgentContextMemoryService extends Disposable implements IAgentConte
         wireLines: input.wireLines,
       }),
       () => {
-        this.tokenCounting.rebase(this.scopeContext.agentContext, {
+        this.tokenCounting.rebase?.(this.scopeContext.agentContext, {
           length: result.messages.length,
           tokens: result.tokensAfter,
           measured: false,
@@ -188,7 +191,7 @@ export class AgentContextMemoryService extends Disposable implements IAgentConte
   }
 
   private dispatchCutEvents(cutIndex: number): void {
-    this.tokenCounting.recordTruncation(this.scopeContext.agentContext, cutIndex);
+    this.tokenCounting.recordTruncation?.(this.scopeContext.agentContext, cutIndex);
   }
 }
 

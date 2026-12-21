@@ -7,14 +7,12 @@ export const meta = {
   phases: ['Plan', 'Search', 'Read', 'Group', 'Crosscheck', 'Report'],
 };
 
-// ── Tunables ──────────────────────────────────────────────────────
 const JURY_SIZE = 3;
 const REJECT_QUORUM = 2;
 const SOURCE_BUDGET = 12;
 const FACT_CAP = 25;
 const MAX_FETCH_SIZE = 50_000;
 
-// ── Structured output shapes ──────────────────────────────────────
 const PLAN_SHAPE = {
   type: 'object',
   properties: {
@@ -104,7 +102,6 @@ const REPORT_SHAPE = {
   required: ['answer', 'findings', 'limitations', 'followups'],
 };
 
-// ── Helpers ───────────────────────────────────────────────────────
 
 function canonURL(url) {
   try {
@@ -116,7 +113,6 @@ function canonURL(url) {
 }
 
 function extractText(html) {
-  // Crude HTML-to-text: strip tags, decode entities, collapse whitespace.
   return html
     .replaceAll(/<script[^>]*>[\s\S]*?<\/script>/gi, '')
     .replaceAll(/<style[^>]*>[\s\S]*?<\/style>/gi, '')
@@ -130,7 +126,6 @@ function extractText(html) {
     .trim();
 }
 
-// ── Main ──────────────────────────────────────────────────────────
 
 const question = typeof args === 'string' ? args : (args && args.question) || '';
 
@@ -138,7 +133,6 @@ if (!question) {
   return { error: 'No question provided. Pass a research question as args.' };
 }
 
-// Phase 1: Plan — use LLM to break the question into search lines.
 phase('Plan');
 const plan = await agent(
   `You are a research planner. Break this question into 3-6 complementary search queries that cover different facets.\n\nQuestion: ${question}\n\nReturn JSON with "question" (rephrased) and "lines" (array of 3-6 search queries).`,
@@ -151,7 +145,6 @@ if (!plan || !plan.lines || plan.lines.length === 0) {
 
 log(`Plan: ${plan.lines.length} search lines`);
 
-// Phase 2: Search — use native search() for all lines in parallel.
 phase('Search');
 const seenUrls = new Set();
 
@@ -165,12 +158,11 @@ const searchResults = await parallel(
         seenUrls.add(canon);
         return true;
       })
-      .slice(0, 5); // top 5 per line
+      .slice(0, 5);
     return { line, results: fresh };
   }),
 );
 
-// Collect unique sources, enforce budget.
 let candidates = [];
 for (const sr of searchResults) {
   for (const r of sr.results) {
@@ -192,7 +184,6 @@ if (candidates.length === 0) {
   };
 }
 
-// Phase 3: Read — fetch actual pages and extract facts.
 phase('Read');
 const allFacts = [];
 
@@ -237,7 +228,6 @@ if (allFacts.length === 0) {
   };
 }
 
-// Phase 4: Group — cluster similar facts.
 phase('Group');
 const topFacts = allFacts.slice(0, FACT_CAP);
 const grouped = await agent(
@@ -259,7 +249,6 @@ let groups =
 
 log(`Grouped into ${groups.length} clusters`);
 
-// Phase 5: Crosscheck (adversarial jury).
 phase('Crosscheck');
 const checked = await parallel(
   groups.map(
@@ -298,7 +287,6 @@ for (const { fact, rulings } of checked) {
 
 log(`Crosscheck: ${upheld.length} upheld, ${dropped.length} dropped`);
 
-// Phase 6: Report.
 phase('Report');
 const report = await agent(
   `Write a research report based on these upheld facts.\n\nQuestion: ${question}\n\nUpheld facts:\n${JSON.stringify(upheld, null, 2)}\n\nWrite a 3-5 sentence direct answer, then list findings with evidence, sources, and certainty. Note limitations and suggest 2-4 follow-up questions.`,

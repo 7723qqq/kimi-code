@@ -6,6 +6,7 @@ import * as vscode from 'vscode';
 import { Events, Methods } from '../../shared/bridge';
 import type { SessionInfo } from '../../shared/legacy-sdk';
 import type { BaselineSession } from '../managers/baseline.manager';
+import { t } from '../i18n';
 import { replaySessionToWebviewEvents } from '../runtime/replay-adapter';
 import { areSameFsPath, isFsPathInsideOrEqual } from '../utils/fs-path';
 import { NotificationAction } from '../utils/notification-actions';
@@ -94,27 +95,28 @@ export const sessionHandlers: Record<string, Handler<any, any>> = {
       ctx.logError('session.browseWorkDir', error);
     }
 
+    const browseLabel = t('session.workDirPickBrowse');
     const picked = await vscode.window.showQuickPick(
       [
-        { label: '$(folder) Browse...', description: 'Open folder picker', alwaysShow: true },
+        { label: browseLabel, description: t('session.workDirPickBrowseDescription'), alwaysShow: true },
         { label: '', kind: vscode.QuickPickItemKind.Separator },
         ...subdirectories.map((name) => ({
           label: `$(folder) ${name}`,
           description: path.join(ctx.workspaceRoot!, name),
         })),
       ],
-      { placeHolder: 'Select a subdirectory or browse...', title: 'Working Directory' },
+      { placeHolder: t('session.workDirPickPlaceholder'), title: t('session.workDirPickTitle') },
     );
     if (!picked) return { ok: false, workDir: null };
 
     let selectedUri: vscode.Uri;
-    if (picked.label === '$(folder) Browse...') {
+    if (picked.label === browseLabel) {
       const result = await vscode.window.showOpenDialog({
         canSelectFiles: false,
         canSelectFolders: true,
         canSelectMany: false,
         defaultUri: workspaceUri,
-        openLabel: 'Select Working Directory',
+        openLabel: t('session.selectWorkingDirectory'),
       });
       if (!result?.[0]) return { ok: false, workDir: null };
       selectedUri = result[0];
@@ -127,7 +129,7 @@ export const sessionHandlers: Record<string, Handler<any, any>> = {
     }
 
     if (!(await isWorkspacePathContained(workspaceUri, selectedUri))) {
-      await vscode.window.showWarningMessage('Selected directory must be within the workspace.');
+      await vscode.window.showWarningMessage(t('session.workDirMustBeWithinWorkspace'));
       return { ok: false, workDir: null };
     }
     const selected = selectedUri.fsPath;
@@ -140,14 +142,14 @@ export const sessionHandlers: Record<string, Handler<any, any>> = {
     const runtime = await ctx.resumeSession(params.kimiSessionId);
     if (!areSameFsPath(runtime.session.workDir, ctx.workDir)) {
       await ctx.closeSession();
-      throw new Error('The selected session belongs to a different working directory.');
+      throw new Error(t('runtime.sessionWorkDirMismatch'));
     }
 
     let history: ReturnType<typeof replaySessionToWebviewEvents>;
     try {
       const resumeState = runtime.session.getResumeState();
       if (resumeState?.agents['main'] === undefined) {
-        throw new Error('Session history is unavailable.');
+        throw new Error(t('session.historyUnavailable'));
       }
       history = replaySessionToWebviewEvents(resumeState, runtime.id);
     } catch (error) {
@@ -173,7 +175,7 @@ export const sessionHandlers: Record<string, Handler<any, any>> = {
       ctx.broadcast(Events.FileChangesUpdated, [], ctx.webviewId);
       void Promise.resolve(
         vscode.window.showWarningMessage(
-          'Kimi: This conversation opened, but its file change history is unavailable.',
+          t('session.fileHistoryUnavailable'),
           NotificationAction.SHOW_LOGS,
         ),
       )
@@ -236,7 +238,7 @@ export const sessionHandlers: Record<string, Handler<any, any>> = {
       const targetSummary = fork.summary;
       if (targetSummary === undefined) {
         await fork.close();
-        throw new Error('Forked session metadata is unavailable.');
+        throw new Error(t('session.forkMetadataUnavailable'));
       }
 
       let materializeError: unknown;
@@ -263,7 +265,7 @@ export const sessionHandlers: Record<string, Handler<any, any>> = {
         });
         throw materializeError instanceof Error
           ? materializeError
-          : new Error('Unable to materialize the forked session baseline.', {
+          : new Error(t('session.forkMaterializeFailed'), {
               cause: materializeError,
             });
       }

@@ -5,7 +5,10 @@ import type { LlmRemoteErrorMessage } from '#/llm/errors';
 import { createMessageAccumulator, createUserMessage } from '#/llm/message';
 import { createDecoder } from '@moonshot-ai/core/llm/builtin/protocol/anthropic/decode';
 import { encodeThinkingParams } from '@moonshot-ai/core/llm/builtin/protocol/anthropic/lower';
-import { createAnthropicRequester } from '#/llm/requester/bases/anthropic/requester';
+import {
+  createAnthropicRequester,
+  prepareAnthropicRequest,
+} from '#/llm/requester/bases/anthropic/requester';
 import type { LlmRequestEvent } from '#/llm/requester/requester';
 
 function parseErrorEvent(error: { type?: string; message?: string }): LlmRemoteErrorMessage {
@@ -140,5 +143,48 @@ describe('anthropic non-streaming replay', () => {
     expect(message.toolCalls).toEqual([
       expect.objectContaining({ id: 't1', name: 'read', arguments: '{"path":"x"}' }),
     ]);
+  });
+});
+
+describe('anthropic frozen prefix cache breakpoint', () => {
+  it('marks the frozen boundary message alongside system, tools, and tail', () => {
+    const request = prepareAnthropicRequest({
+      model: {
+        provider: 'anthropic',
+        model: 'claude-sonnet-4-6',
+        capability: UNKNOWN_CAPABILITY,
+      },
+      systemPrompt: 'sys',
+      tools: [{ name: 'bash', description: 'run', parameters: { type: 'object', properties: {} } }],
+      stream: false,
+      messages: [
+        createUserMessage('u1'),
+        { role: 'assistant', content: [{ type: 'text', text: 'a1' }], toolCalls: [] },
+        {
+          role: 'user',
+          content: [{ type: 'text', text: 'frozen boundary' }],
+          attributes: { frozenCacheBoundary: true },
+        },
+        { role: 'assistant', content: [{ type: 'text', text: 'a2' }], toolCalls: [] },
+        createUserMessage('u3'),
+      ],
+    } as never);
+    const params = request.params as unknown as {
+      system?: Array<{ cache_control?: unknown }>;
+      tools?: Array<{ cache_control?: unknown }>;
+      messages: Array<{ content: Array<{ cache_control?: unknown }> }>;
+    };
+    expect(params.system?.[0]?.cache_control).toEqual({ type: 'ephemeral' });
+    expect(params.tools?.[0]?.cache_control).toEqual({ type: 'ephemeral' });
+    expect(params.messages[2]?.content[0]?.cache_control).toEqual({ type: 'ephemeral' });
+    expect(params.messages[4]?.content[0]?.cache_control).toEqual({ type: 'ephemeral' });
+    expect(params.messages[1]?.content[0]?.cache_control).toBeUndefined();
+    let breakpoints = 0;
+    for (const message of params.messages) {
+      breakpoints += message.content.filter((block) => block.cache_control !== undefined).length;
+    }
+    breakpoints += (params.tools ?? []).filter((tool) => tool.cache_control !== undefined).length;
+    breakpoints += (params.system ?? []).filter((block) => block.cache_control !== undefined).length;
+    expect(breakpoints).toBe(4);
   });
 });

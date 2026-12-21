@@ -213,7 +213,7 @@ export class FileSessionIndex implements ISessionIndex {
         this.projectFlight,
         this.reconcileFlight,
         this.primaryRefreshTail,
-      ]).then(() => undefined);
+      ]).then(() => {});
     }
     return this.disposeFlight;
   }
@@ -323,7 +323,7 @@ export class FileSessionIndex implements ISessionIndex {
             if (error instanceof QueryStoreVersionMismatchError) throw error;
             const published = await this.queryStore
               .getCheckpoint(SESSION_INDEX_MANIFEST)
-              .catch(() => undefined);
+              .catch(() => {});
             if (published === undefined) throw error;
             this.log.warn(
               'session index startup reconciliation failed; serving the published generation',
@@ -460,7 +460,7 @@ export class FileSessionIndex implements ISessionIndex {
           manifest.schemaVersion === SESSION_INDEX_SCHEMA_VERSION &&
           (await this.manifestFresh(manifest))
         ) {
-          return undefined;
+          return;
         }
         const next = (manifest?.seq ?? 0) + 1;
         this.shutdown.signal.throwIfAborted();
@@ -491,7 +491,7 @@ export class FileSessionIndex implements ISessionIndex {
       }
       const published = await this.queryStore
         .getCheckpoint(SESSION_INDEX_MANIFEST)
-        .catch(() => undefined);
+        .catch(() => {});
       if (published !== undefined && published.schemaVersion === SESSION_INDEX_SCHEMA_VERSION) {
         this.generation = published.seq;
         this.markReady();

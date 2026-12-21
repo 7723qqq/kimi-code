@@ -37,7 +37,7 @@ For the full project map, see [DEVELOP.md](DEVELOP.md).
 
 ## Development Setup
 
-Prerequisites: Bun >= 1.4.5, Git. Node.js is no longer required for the Bun-based development workflow — the test suites run on Bun's native `bun test` (`bun run test` runs every package, and no Node install is needed). The Nix build path (`flake.nix`, `nix-build.yml`) still requires Node.js >= 24.16.0.
+Prerequisites: Bun >= 1.5.0, Git. Node.js is no longer required for the Bun-based development workflow — the test suites run on Bun's native `bun test` (`bun run test` runs every package, and no Node install is needed). The Nix build path (`flake.nix`, `nix-build.yml`) still requires Node.js >= 24.16.0.
 
 ```sh
 git clone https://github.com/7723qqq/kimi-code.git
@@ -46,7 +46,7 @@ bun install
 ```
 
 > **Bun version note:** the committed `bun.lock` is lockfileVersion 3
-> (required by the nested `overrides`), so Bun **>= 1.4** is mandatory —
+> (required by the nested `overrides`), so Bun **>= 1.5** is mandatory —
 > older Bun releases cannot read it.
 
 **Syncing upstream:** this fork deletes `packages/agent-core` (the v1 engine)
@@ -101,7 +101,7 @@ There are two ways to run a local build, and they are not interchangeable.
 
 ### Native build (self-contained binary)
 
-The native build compiles the CLI into a standalone single-file executable with Bun. Requires Bun >= 1.4.5 (`curl -fsSL https://bun.sh/install | bash`; see [bun.sh](https://bun.sh)); the build script itself runs under Bun as well.
+The native build compiles the CLI into a standalone single-file executable with Bun. Requires Bun >= 1.5.0 (`curl -fsSL https://bun.sh/install | bash`; see [bun.sh](https://bun.sh)); the build script itself runs under Bun as well.
 
 Windows (x64):
 

@@ -2,13 +2,7 @@ import type { Protocol } from '#/features/providerCatalog/catalog/protocol/proto
 import { getProviderDefinitions } from '../provider/provider-definition';
 import type { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
-export interface ThinkingConfig {
-  enabled?: boolean;
-  effort?: string;
-  persistent?: boolean;
-  forcedEffort?: string;
-  keep?: string;
-}
+export { type ThinkingConfig, wireHasProtocolThinkingDisable } from '#/llm-adapter/model/thinking';
 
 export function drivesThinkingThroughTraits(providerType: string | undefined): boolean {
   if (providerType === undefined) return false;
@@ -24,8 +18,4 @@ export function requiresStrictThinkingValidation(
 ): boolean {
   if (providerType === undefined) return false;
   return registry.resolveAdapterIdentity(protocol, providerType).strictThinkingValidation === true;
-}
-
-export function wireHasProtocolThinkingDisable(protocol: string | undefined): boolean {
-  return protocol === 'anthropic' || protocol === 'kimi';
 }

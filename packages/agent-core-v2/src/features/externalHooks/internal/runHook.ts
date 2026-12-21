@@ -136,7 +136,7 @@ export async function runHook(
       killProcess(proc);
       if (options.failClosed === true) {
         settle(
-          blockResult('Permission hook timed out', undefined, `${stderr} (timed out)`, truncated),
+          blockResult('Hook timed out', undefined, `${stderr} (timed out)`, truncated),
         );
         return;
       }
@@ -306,7 +306,7 @@ function failureResult(
   if (options.failClosed === true) {
     return {
       ...blockResult(
-        `Permission hook failed to run: ${input.error}`,
+        `Hook failed to run: ${input.error}`,
         input.stdout,
         input.stderr,
         input.outputTruncated,

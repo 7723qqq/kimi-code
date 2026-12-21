@@ -1,6 +1,6 @@
 {
   "name": "@moonshot-ai/kimi-code",
-  "version": "2.9.0",
+  "version": "2.10.1",
   "description": "The Starting Point for Next-Gen Agents",
   "keywords": [
     "agent",
@@ -74,7 +74,8 @@
     "build:plugin-marketplace": "bun scripts/build-plugin-marketplace-cdn.mjs",
     "dev:prod": "bun dist/main.mjs",
     "clean": "bun -e \"import { rmSync } from 'node:fs'; rmSync('dist', { recursive: true, force: true })\"",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck": "bun check --no-script -p tsconfig.json",
+    "check:native:aot": "bun scripts/native/check-aot.mjs",
     "test": "bun ../../scripts/run-package-tests.mjs --root=test",
     "e2e": "KIMI_E2E=1 bun test --isolate --timeout 30000 --path-ignore-patterns='**/node_modules/**' ./test/e2e",
     "e2e:real": "KIMI_E2E_REAL=1 bun test --isolate --timeout 30000 --path-ignore-patterns='**/node_modules/**' ./test/e2e/real-llm-smoke.e2e.test.ts",
@@ -119,6 +120,6 @@
     "@mariozechner/clipboard": "^0.3.9"
   },
   "engines": {
-    "bun": ">=1.4.5"
+    "bun": ">=1.5.0"
   }
 }

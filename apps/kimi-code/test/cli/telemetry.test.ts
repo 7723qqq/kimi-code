@@ -3,16 +3,13 @@
  * `kimi web` / `kimi server run` host wiring added in `cli/telemetry.ts`.
  */
 
-import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
-import { createRequire } from 'node:module';
+import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import { resetKimiRegionCache } from '#/utils/region';
 
 import { setEnv, restoreEnvs } from '../helpers/stubs';
 
-const requireReal = createRequire(import.meta.url);
-
-const mocks = (() => ({
+const mocks = {
   initializeTelemetry: jest.fn(),
   createKimiDeviceId: jest.fn(() => 'device-123'),
   resolveKimiHome: jest.fn(() => '/home/.kimi-code'),
@@ -27,9 +24,12 @@ const mocks = (() => ({
     }),
   ),
   getCachedAccessToken: jest.fn(async () => 'tok'),
-}))();
+};
 
-jest.mock('@moonshot-ai/kimi-telemetry', () => ({
+const realOAuth = { ...(await import('@moonshot-ai/kimi-code-oauth')) };
+const realSdk = { ...(await import('@moonshot-ai/kimi-code-sdk/lite')) };
+
+void mock.module('@moonshot-ai/kimi-telemetry', () => ({
   initializeTelemetry: mocks.initializeTelemetry,
   setTelemetryContext: jest.fn(),
   track: jest.fn(),
@@ -37,18 +37,13 @@ jest.mock('@moonshot-ai/kimi-telemetry', () => ({
   flushTelemetry: jest.fn(async () => {}),
 }));
 
-const realOAuth = requireReal('@moonshot-ai/kimi-code-oauth');
-const realSdk = requireReal('@moonshot-ai/kimi-code-sdk/lite');
-
-jest.mock('@moonshot-ai/kimi-code-oauth', () => ({
-  // Spread the real module: the SDK's v2 client pulls agent-core-v2 into the
-  // import graph, which subclasses KimiOAuthToolkit from this package.
+void mock.module('@moonshot-ai/kimi-code-oauth', () => ({
   ...realOAuth,
   createKimiDeviceId: mocks.createKimiDeviceId,
   KIMI_CODE_PROVIDER_NAME: 'managed:kimi-code',
 }));
 
-jest.mock('@moonshot-ai/kimi-code-sdk/lite', () => ({
+void mock.module('@moonshot-ai/kimi-code-sdk/lite', () => ({
   ...realSdk,
   resolveKimiHome: mocks.resolveKimiHome,
   resolveConfigPath: mocks.resolveConfigPath,

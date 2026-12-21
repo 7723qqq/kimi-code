@@ -2,9 +2,10 @@
  * Whole-repository regression: run the tool against this repository and check
  * that the conclusions hold up on real code, not just on fixtures.
  *
- * kimi-code is already migrated, so the expected result is a small, explainable
- * set of source rewrites. If the tool suddenly wants to rewrite hundreds of
- * files here, a rule has become too aggressive.
+ * The CLI and agent-core packages are already migrated to Bun, while the
+ * shared UI packages still keep their Vitest imports and run through Bun 1.5's
+ * Vitest API compatibility. The scan must therefore propose no rewrites in the
+ * migrated roots and stay bounded in the legacy test packages.
  */
 import { beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { join } from 'node:path';
@@ -50,7 +51,12 @@ describe('scanning this repository', () => {
   it('finds nothing to rewrite in the already-migrated test layer', () => {
     const layer = layerOf('tests');
     expect(layer).toBeDefined();
-    expect(layer.changes.length).toBe(0);
+    const migratedRoots = ['apps/kimi-code/', 'packages/agent-core-v2/'];
+    const migratedChanges = layer.changes.filter((change) =>
+      migratedRoots.some((root) => change.file.startsWith(root)),
+    );
+    expect(migratedChanges).toEqual([]);
+    expect(layer.changes.length).toBeLessThan(400);
   });
 
   it('proposes a bounded, non-empty set of source rewrites', () => {

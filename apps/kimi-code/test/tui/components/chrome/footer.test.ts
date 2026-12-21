@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, jest, onTestFinished } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, jest, mock, onTestFinished } from 'bun:test';
 import { join } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 
@@ -6,7 +6,7 @@ import type { ModelAlias } from '@moonshot-ai/kimi-code-sdk';
 import type { TuiMouseEvent } from '@moonshot-ai/pi-tui';
 import chalk from 'chalk';
 
-import { FooterComponent } from '#/tui/components/chrome/footer';
+import type { FooterComponent as FooterComponentType } from '#/tui/components/chrome/footer';
 import {
   BRAILLE_SPINNER_FRAMES,
   BRAILLE_SPINNER_INTERVAL_MS,
@@ -17,21 +17,23 @@ import { currentTheme, darkColors, lightColors } from '#/tui/theme';
 import type { AppState } from '#/tui/types';
 import { SYSTEM_RENDER_CLOCK } from '#/utils/render-clock';
 import { createEmptySessionStats } from '#/tui/utils/session-stats';
-import * as actualGitStatus from '#/utils/git/git-status';
 import { waitForAssertion } from '#test/helpers/waitFor';
 
 function lineAt(lines: readonly string[], index: number): string {
   return lines[index] ?? '';
 }
 
-const gitStatusMocks = (() => ({
+const gitStatusMocks = {
   createGitStatusCache: jest.fn(),
-}))();
+};
 
-jest.mock('#/utils/git/git-status', () => ({
+const actualGitStatus = { ...(await import('#/utils/git/git-status')) };
+void mock.module('#/utils/git/git-status', () => ({
   ...actualGitStatus,
   createGitStatusCache: gitStatusMocks.createGitStatusCache,
 }));
+
+const { FooterComponent } = await import('#/tui/components/chrome/footer');
 
 beforeEach(() => {
   gitStatusMocks.createGitStatusCache.mockClear();
@@ -57,7 +59,7 @@ function stripAnsi(text: string): string {
 }
 
 /** Line 2 of the footer at test width, where the transient hint renders. */
-function footerLine2(footer: FooterComponent): string {
+function footerLine2(footer: FooterComponentType): string {
   const [, line = ''] = footer.render(140);
   return stripAnsi(line);
 }
@@ -508,7 +510,7 @@ describe('FooterComponent ctrl+o hint', () => {
   function plain(text: string): string {
     return text.replaceAll(/\[[0-9;]*m/g, '');
   }
-  function line1(footer: FooterComponent, width = 160): string {
+  function line1(footer: FooterComponentType, width = 160): string {
     return plain(footer.render(width)[0] ?? '');
   }
 
@@ -578,7 +580,7 @@ describe('FooterComponent ctrl+o hint with a status_line command', () => {
 });
 
 describe('transcript grouping tip', () => {
-  function footerAt(state: AppState, fullscreen: boolean, step: number): FooterComponent {
+  function footerAt(state: AppState, fullscreen: boolean, step: number): FooterComponentType {
     const clock = { ...SYSTEM_RENDER_CLOCK, now: () => step * 10_000 };
     return new FooterComponent(state, () => {}, clock, fullscreen);
   }
@@ -751,14 +753,14 @@ describe('FooterComponent worktree location', () => {
     setRainbowDance(undefined);
   });
 
-  function firstLine(footer: FooterComponent): string {
+  function firstLine(footer: FooterComponentType): string {
     return lineAt(footer.render(160), 0);
   }
 
   function footerAt(
     state: Partial<AppState>,
     status: ReturnType<typeof statusOn> | null,
-  ): FooterComponent {
+  ): FooterComponentType {
     gitStatusMocks.createGitStatusCache.mockImplementation(() => ({
       getStatus: () => status,
       refresh: jest.fn(),

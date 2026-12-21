@@ -83,7 +83,7 @@ describe('refresh', () => {
     const getClientConfig = stubApi(
       () =>
         new Promise((resolve) => {
-          release = () => resolve(CLOUD_CONFIG);
+          release = () =>{  resolve(CLOUD_CONFIG); };
         }),
     );
 
@@ -131,9 +131,9 @@ describe('refresh', () => {
     const second = store.refresh({ signal: secondController.signal });
     expect(getClientConfig).toHaveBeenCalledTimes(2);
 
-    pending[1]!.resolve(CLOUD_CONFIG);
+    pending[1].resolve(CLOUD_CONFIG);
     await second;
-    pending[0]!.reject(new Error('aborted'));
+    pending[0].reject(new Error('aborted'));
     await first;
 
     expect(store.peek()).toEqual(CLOUD_CONFIG);

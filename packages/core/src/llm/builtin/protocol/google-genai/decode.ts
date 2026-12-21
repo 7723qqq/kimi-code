@@ -9,15 +9,15 @@ import {
 } from '@moonshot-ai/core/llm/response';
 import { v4 as randomUUID } from 'uuid';
 
-import { parseRetryAfterMs, requestIdFromHeader } from '#/llm/protocol/kit/http';
-import type { DecodeSink, Decoder } from '#/llm/protocol/protocol';
+import { parseRetryAfterMs, requestIdFromHeader } from '@moonshot-ai/core/llm/protocol/kit/http';
+import type { DecodeSink, Decoder } from '@moonshot-ai/core/llm/protocol/protocol';
 import {
   isTransientHttpStatus,
   isUnreachableConnection,
   sanitizeTransportErrorMessage,
   toLlmStatusErrorMessage,
   toLlmStreamErrorMessage,
-} from '#/llm/protocol/rules/status';
+} from '@moonshot-ai/core/llm/protocol/rules/status';
 
 function extractChunkFinishReason(response: Record<string, unknown>): unknown {
   const candidates = response['candidates'] as unknown[] | undefined;

@@ -267,7 +267,7 @@ describe('GitService', () => {
       const leaking = new GitService(resolver, new HostFileSystem());
 
       const outcome = await leaking.status(repo).then(
-        () => undefined,
+        () => {},
         (error: unknown) => error,
       );
 

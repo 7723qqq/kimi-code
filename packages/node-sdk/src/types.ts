@@ -113,6 +113,7 @@ export type {
   GoalStatus,
   GoalToolResult,
 } from '@moonshot-ai/agent-core-v2/contract';
+export type { ResumeGoalInput } from '@moonshot-ai/agent-core-v2/features/goal/goal';
 export type {
   PluginCommandDef,
   PluginGithubMetadata,
@@ -248,21 +249,28 @@ export interface SuggestFilesInput {
   readonly query: string;
   readonly limit?: number;
   readonly followGitignore?: boolean;
-  /** Complete against this live session's working directory, on the environment the session runs on. */
   readonly sessionId?: string;
+  readonly additionalDirs?: readonly string[];
 }
 
 export interface SuggestFilesItem {
   readonly path: string;
   readonly name: string;
   readonly kind: 'file' | 'directory' | 'symlink';
-  /** Matched-character offsets into `path`, for mention-style highlighting. */
   readonly matchPositions: readonly number[];
 }
 
 export interface SuggestFilesResult {
   readonly items: readonly SuggestFilesItem[];
   readonly truncated: boolean;
+}
+
+export interface SuggestFilesStreamInput extends SuggestFilesInput {
+  readonly signal?: AbortSignal;
+}
+
+export interface SuggestFilesStreamEvent extends SuggestFilesResult {
+  readonly phase: 'preview' | 'final';
 }
 
 /** Git query against a workspace root, or a live session's working directory. */

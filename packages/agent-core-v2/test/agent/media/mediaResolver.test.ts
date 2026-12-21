@@ -198,7 +198,7 @@ function stubMediaStore(sessionDir = '/nonexistent-session'): ISessionMediaStore
     put: async () => {
       throw new Error('unused');
     },
-    get: async () => undefined,
+    get: async () => {},
     pathFor: (fileId, ext) => join(sessionDir, 'media', `${fileId}${ext}`),
     resolveDisplayPath: async (fileId) => {
       const dir = join(sessionDir, 'media');
@@ -206,8 +206,8 @@ function stubMediaStore(sessionDir = '/nonexistent-session'): ISessionMediaStore
       const key = keys.find((name) => name === fileId || name.startsWith(`${fileId}.`));
       return key === undefined ? undefined : join(dir, key);
     },
-    read: async () => undefined,
-    open: async () => undefined,
+    read: async () => {},
+    open: async () => {},
     materialize: async () => {
       throw new Error('unused');
     },
@@ -2123,6 +2123,30 @@ describe('AgentMediaResolverService request media budget', () => {
     expect(warnings(events)).toHaveLength(1);
   });
 
+  it('keeps the newest message media when dropping older media already fits the high budget', async () => {
+    const files = imageFiles([
+      ['f1', SIX_MIB],
+      ['f2', SIX_MIB],
+      ['big', 12 * 1024 * 1024],
+    ]);
+    await plantCanonical('f1', '.png', files.get('f1')!.bytes);
+    await plantCanonical('f2', '.png', files.get('f2')!.bytes);
+    await plantCanonical('big', '.png', files.get('big')!.bytes);
+    const events: Event2[] = [];
+    const res = resolver(files, sessionDir, undefined, events);
+
+    const out = await resolveMedia(res, imageMessages(['f1', 'f2', 'big']), requester({}));
+
+    expect(partTypes(out).slice(0, 2)).toEqual(['text', 'text']);
+    const image = out[2]!.content.find((part) => part.type === 'image_url');
+    expect(image).toBeDefined();
+    const digest = (value: string) => createHash('sha256').update(value).digest('hex');
+    expect(digest((image as { imageUrl: { url: string } }).imageUrl.url)).toBe(
+      digest(`data:image/png;base64,${files.get('big')!.bytes.toString('base64')}`),
+    );
+    expect(warnings(events)).toHaveLength(1);
+  });
+
   it('evicts the next batch only after the budget is exceeded again', async () => {
     const files = imageFiles([
       ['f1', SIX_MIB],
@@ -2786,7 +2810,7 @@ describe('registerAgentMediaTools', () => {
     } as unknown as LlmRequest;
     return policy.resolvers[0]!.resolve(request, {
       signal: new AbortController().signal,
-      report: mock(() => undefined),
+      report: mock(() => {}),
       appliedRecoveries: [],
     });
   }
@@ -2833,7 +2857,7 @@ describe('registerAgentMediaTools', () => {
     ];
     const out = await resolveTools({ image_in: false, video_in: false }, messages);
     expect(out.profile?.tools).toEqual([tools[0]!]);
-    expect(out.profile?.tools?.[0]).toBe(tools[0]!);
+    expect(out.profile?.tools?.[0]).toBe(tools[0]);
     expect(out.content.messages).toEqual([
       {
         role: 'assistant',
@@ -2862,6 +2886,73 @@ describe('registerAgentMediaTools', () => {
         }],
       },
     ]);
+  });
+
+  it('keeps previously hidden media results hidden after the model gains image input and shows new ones', async () => {
+    const sticky = new Set<string>();
+    const policy = createPolicyRegistry();
+    registerAgentMediaTools(policy, sticky);
+    const resolveWith = (
+      capability: { image_in: boolean; video_in: boolean },
+      messages: readonly Message[],
+    ): Promise<LlmRequest> => {
+      const request = {
+        model: { spec: { capability } },
+        profile: { systemPrompt: '', tools },
+        content: { messages },
+      } as unknown as LlmRequest;
+      return policy.resolvers[0]!.resolve(request, {
+        signal: new AbortController().signal,
+        report: mock(() => {}),
+        appliedRecoveries: [],
+      });
+    };
+    const firstMessages: Message[] = [
+      {
+        role: 'assistant',
+        content: [{ type: 'text', text: 'reading image' }],
+        toolCalls: [{ type: 'function', id: 'call_img', name: 'Read', arguments: '{"path":"/tmp/a.png"}' }],
+      },
+      {
+        role: 'tool',
+        toolCallId: 'call_img',
+        content: [
+          { type: 'text', text: '<image path="/tmp/a.png">' },
+          { type: 'image_url', imageUrl: { url: PNG_DATA_URL } },
+          { type: 'text', text: '</image>' },
+        ],
+      },
+    ];
+    const hidden = await resolveWith({ image_in: false, video_in: false }, firstMessages);
+    expect(JSON.stringify(hidden.content.messages)).toContain('tool result was hidden');
+    expect(sticky.has('call_img')).toBe(true);
+
+    const vision = await resolveWith({ image_in: true, video_in: true }, firstMessages);
+    expect(vision.content.messages).toEqual(hidden.content.messages);
+
+    const newUrl = 'data:image/png;base64,QkJCQg==';
+    const withNew: Message[] = [
+      ...firstMessages,
+      {
+        role: 'assistant',
+        content: [{ type: 'text', text: 'reading another image' }],
+        toolCalls: [{ type: 'function', id: 'call_img_new', name: 'Read', arguments: '{"path":"/tmp/b.png"}' }],
+      },
+      {
+        role: 'tool',
+        toolCallId: 'call_img_new',
+        content: [
+          { type: 'text', text: '<image path="/tmp/b.png">' },
+          { type: 'image_url', imageUrl: { url: newUrl } },
+          { type: 'text', text: '</image>' },
+        ],
+      },
+    ];
+    const visionWithNew = await resolveWith({ image_in: true, video_in: true }, withNew);
+    const visionText = JSON.stringify(visionWithNew.content.messages);
+    expect(visionText).toContain(newUrl);
+    expect(visionText).toContain('tool result was hidden');
+    expect(visionText).not.toContain(PNG_DATA_URL);
   });
 });
 
@@ -3002,6 +3093,7 @@ describe('AgentMediaResolverService read-budget fitting', () => {
       {
         type: 'image_url',
         imageUrl: { url: `data:image/png;base64,${png.toString('base64')}` },
+        media: { byteLength: png.length, width: 300, height: 300 },
       },
     ]);
   });
@@ -3018,6 +3110,7 @@ describe('AgentMediaResolverService read-budget fitting', () => {
       {
         type: 'image_url',
         imageUrl: { url: `data:image/png;base64,${png.toString('base64')}` },
+        media: { byteLength: png.length, width: 64, height: 64 },
       },
     ]);
   });
@@ -3096,7 +3189,7 @@ describe('AgentMediaResolverService read-budget fitting', () => {
     const [message] = await resolveMedia(fittingResolver(store), [toolImage(readUrl)], requester({ uploadImage }));
 
     expect(message!.content).toEqual([
-      msImagePart('prov-img'),
+      { ...msImagePart('prov-img'), media: { byteLength: png.length, width: 300, height: 300 } },
     ]);
     expect(uploaded).toEqual([png]);
   });
@@ -3141,9 +3234,11 @@ describe('AgentMediaResolverService read-budget fitting', () => {
       requester({ uploadImage }),
     );
 
+    const actualUploaded = (first!.content[1] as ImageURLPart).media;
+    expect(actualUploaded).toEqual({ byteLength: expect.any(Number), width: 200, height: 200 });
     expect(first!.content).toEqual([
       { type: 'text', text: expect.stringMatching(/^<system>Image compressed to fit model limits: original 300x300 image\/png/) },
-      msImagePart('prov-img'),
+      { ...msImagePart('prov-img'), media: actualUploaded },
     ]);
     expect(fromHydratedState!.content).toEqual(first!.content);
     expect(fromBlobCache!.content).toEqual(first!.content);

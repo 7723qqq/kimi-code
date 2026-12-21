@@ -86,7 +86,7 @@ describe('CreateProgressBlock', () => {
   });
 
   it('expands by itself when creation fails, even after the user collapsed it, and shows the output', async () => {
-    const state = reactive<{ worktree: AppSessionWorktree }>({
+    const state = reactive({
       worktree: sessionWorktree('running', {}, { steps: [step('fetch', 'running', { ref: 'origin/main', command: 'git fetch' })] }),
     });
     const view = await mount(CreateProgressBlock, () => ({ worktree: state.worktree, sessionId: 's1' }));
@@ -110,7 +110,7 @@ describe('CreateProgressBlock', () => {
   });
 
   it('keeps showing the original creation while the worktree is recreated', async () => {
-    const state = reactive<{ worktree: AppSessionWorktree }>({
+    const state = reactive({
       worktree: sessionWorktree('ready', { path: '/w' }, { commandsRan: 1, steps: [step('create', 'done', { ref: 'main' })] }),
     });
     const view = await mount(CreateProgressBlock, () => ({ worktree: state.worktree, sessionId: 's1' }));

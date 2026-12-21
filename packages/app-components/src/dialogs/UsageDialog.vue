@@ -3,7 +3,13 @@ import { computed, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { getKimiWebApi, useKimiWebClient } from '@moonshot-ai/app-client/client';
 import type { AppSession, ManagedQuotaResult } from '@moonshot-ai/app-core/api';
-import { formatTokens } from '@moonshot-ai/app-core/lib';
+import {
+  firstTokenAverageMs,
+  formatStatDuration,
+  formatTokenSpeed,
+  formatTokens,
+  sessionCacheHitRate,
+} from '@moonshot-ai/app-core/lib';
 import { Banner, Button, Dialog, ProgressBar, Spinner } from '@moonshot-ai/app-ui';
 
 const props = defineProps<{
@@ -22,6 +28,15 @@ const loading = ref(false);
 const quota = ref<ManagedQuotaResult | null>(null);
 const fetchedSession = ref<AppSession | null>(null);
 const session = computed(() => fetchedSession.value);
+const stats = computed(() =>
+  props.sessionId !== null && props.sessionId === client.activeSessionId.value
+    ? client.sessionStats.value
+    : null,
+);
+const hitRate = computed(() => (stats.value === null ? null : sessionCacheHitRate(stats.value)));
+const firstTokenAvg = computed(() =>
+  stats.value === null ? null : firstTokenAverageMs(stats.value),
+);
 
 async function refresh(): Promise<void> {
   loading.value = true;
@@ -71,12 +86,43 @@ onMounted(() => {
         </div>
         <div class="usage-dialog__kv">
           <span>{{ t('settings.toolsDialogs.usageInputOutput') }}</span>
-          <strong>{{ formatTokens(session.usage.inputTokens) }} / {{ formatTokens(session.usage.outputTokens) }}</strong>
+          <strong v-if="stats">{{ formatTokens(stats.inputTokens) }} / {{ formatTokens(stats.outputTokens) }}</strong>
+          <strong v-else>{{ formatTokens(session.usage.inputTokens) }} / {{ formatTokens(session.usage.outputTokens) }}</strong>
         </div>
         <div class="usage-dialog__kv">
           <span>{{ t('settings.toolsDialogs.usageTurns') }}</span>
-          <strong>{{ session.usage.turnCount }}</strong>
+          <strong>{{ stats ? stats.turnCount : session.usage.turnCount }}</strong>
         </div>
+        <template v-if="stats">
+          <div v-if="hitRate !== null" class="usage-dialog__kv">
+            <span>{{ t('settings.toolsDialogs.usageCacheHit') }}</span>
+            <strong>{{ hitRate }}%</strong>
+          </div>
+          <div v-if="stats.cacheReadTokens > 0 || stats.cacheMissTokens > 0" class="usage-dialog__kv">
+            <span>{{ t('settings.toolsDialogs.usageCacheTokens') }}</span>
+            <strong>{{ formatTokens(stats.cacheReadTokens) }} / {{ formatTokens(stats.cacheMissTokens) }}</strong>
+          </div>
+          <div v-if="stats.llmTotalMs > 0 || stats.toolTotalMs > 0" class="usage-dialog__kv">
+            <span>{{ t('settings.toolsDialogs.usageTiming') }}</span>
+            <strong>{{ formatStatDuration(stats.llmTotalMs) }} / {{ formatStatDuration(stats.toolTotalMs) }}</strong>
+          </div>
+          <div v-if="firstTokenAvg !== null" class="usage-dialog__kv">
+            <span>{{ t('settings.toolsDialogs.usageFirstToken') }}</span>
+            <strong>{{ formatStatDuration(firstTokenAvg) }}</strong>
+          </div>
+          <div v-if="stats.tokenSpeedAverage !== null || stats.tokenSpeedStep !== null" class="usage-dialog__kv">
+            <span>{{ t('settings.toolsDialogs.usageSpeed') }}</span>
+            <strong>
+              <template v-if="stats.tokenSpeedStep !== null">{{ t('settings.toolsDialogs.usageTokenSpeed', { speed: formatTokenSpeed(stats.tokenSpeedStep) }) }}</template>
+              <template v-if="stats.tokenSpeedStep !== null && stats.tokenSpeedAverage !== null"> · </template>
+              <template v-if="stats.tokenSpeedAverage !== null">{{ t('settings.toolsDialogs.usageTokenSpeed', { speed: formatTokenSpeed(stats.tokenSpeedAverage) }) }}</template>
+            </strong>
+          </div>
+          <div v-if="client.sessionCost.value > 0" class="usage-dialog__kv">
+            <span>{{ t('settings.toolsDialogs.usageCost') }}</span>
+            <strong>${{ client.sessionCost.value.toFixed(4) }}</strong>
+          </div>
+        </template>
       </div>
 
       <div class="usage-dialog__card">
@@ -88,14 +134,14 @@ onMounted(() => {
         <div v-else class="usage-dialog__bars">
           <div v-if="quota.quota.usages.limit5h" class="usage-dialog__bar-row">
             <div class="usage-dialog__kv">
-              <span>5h</span>
+              <span>{{ t('settings.toolsDialogs.usageQuota5h') }}</span>
               <strong>{{ pct(quota.quota.usages.limit5h.usedRatio) }}%</strong>
             </div>
             <ProgressBar :value="pct(quota.quota.usages.limit5h.usedRatio)" />
           </div>
           <div v-if="quota.quota.usages.limit7d" class="usage-dialog__bar-row">
             <div class="usage-dialog__kv">
-              <span>7d</span>
+              <span>{{ t('settings.toolsDialogs.usageQuota7d') }}</span>
               <strong>{{ pct(quota.quota.usages.limit7d.usedRatio) }}%</strong>
             </div>
             <ProgressBar :value="pct(quota.quota.usages.limit7d.usedRatio)" />

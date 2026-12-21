@@ -6,7 +6,9 @@ import {
   type FsEntry,
   type KimiWebApi,
   type ReadRequestOptions,
+  type SuggestFilesOptions,
 } from '@moonshot-ai/app-core/api';
+import type { FileItem } from '@moonshot-ai/app-core/client';
 import {
   expandWorkspacePathTilde,
   fileUrlPath,
@@ -32,7 +34,7 @@ const IMAGE_BLOB_CACHE_MAX_BYTES = 64 * 1024 * 1024;
 const imageBlobCache = new Map<string, { url: string; bytes: number }>();
 let imageBlobCacheBytes = 0;
 
-type SuggestRequest = [input: { query: string; limit: number }, options: { signal?: AbortSignal }];
+type SuggestRequest = [input: { query: string; limit: number }, options: SuggestFilesOptions];
 type SuggestResult = Awaited<ReturnType<KimiWebApi['suggestFiles']>>;
 
 function sessionHostId(session: AppSession | undefined): string | undefined {
@@ -115,7 +117,9 @@ async function suggestAtRoots(
     const [workDir, ...additional] = roots as [string, ...string[]];
     const [input, options] = request;
     const reachable = await Promise.all(
-      additional.map((root) => api.suggestFilesAtRoots([root], { ...input, limit: 1 }, options).then(() => [root], () => [])),
+      additional.map((root) =>
+        api.suggestFilesAtRoots([root], { ...input, limit: 1 }, { signal: options.signal }).then(() => [root], () => []),
+      ),
     );
     return api.suggestFilesAtRoots([workDir, ...reachable.flat()], ...request);
   }
@@ -383,13 +387,22 @@ export function useWorkspaceFiles() {
     const targetWorkspaceId = workspaceId ?? '';
     if (!(root ?? targetWorkspaceId)) return [];
     const roots = root === undefined ? (session === undefined ? [] : rootsUnlessInPrimary(session)) : [root];
-    const request: SuggestRequest = [{ query, limit: 20 }, { signal: options?.signal }];
+    const mapItems = (items: SuggestResult['items']): FileItem[] =>
+      items.map((item) => ({ path: item.path, name: item.name, kind: item.kind, matchPositions: item.matchPositions }));
+    const onPreview = options?.onPreview;
+    const request: SuggestRequest = [
+      { query, limit: 20 },
+      {
+        signal: options?.signal,
+        onPreview: onPreview === undefined ? undefined : (result) => onPreview(mapItems(result.items)),
+      },
+    ];
     try {
       const { items } =
         roots.length > 0
           ? await suggestAtRoots(workspaceMachineApi(workspaceId), roots, ...request)
           : await suggestInWorkspace(targetWorkspaceId, ...request);
-      return items.map((item) => ({ path: item.path, name: item.name, kind: item.kind, matchPositions: item.matchPositions }));
+      return mapItems(items);
     } catch {
       return [];
     }

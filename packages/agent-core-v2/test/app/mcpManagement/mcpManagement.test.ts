@@ -182,7 +182,7 @@ describe('McpManagementService', () => {
       instance: { id: 'test-workspace' } as unknown as ProjectInstance,
       dispose: () => {},
     }));
-    findContaining = mock<IProjectInstanceManager['findContaining']>(() => undefined);
+    findContaining = mock<IProjectInstanceManager['findContaining']>(() => {});
     const hostProcess = new HostProcessService();
     const environment = Object.assign(
       new FakeEnvironment(
@@ -200,7 +200,7 @@ describe('McpManagementService', () => {
         reg.defineInstance(IFileSystemStorageService, storage);
         reg.definePartialInstance(IBootstrapService, {
           homeDir: home,
-          getEnv: () => undefined,
+          getEnv: () => {},
         });
         reg.define(IMcpConfigStore, McpConfigStore);
         reg.definePartialInstance(IPluginService, {
@@ -292,7 +292,10 @@ describe('McpManagementService', () => {
     httpServers.push({
       close: () =>
         new Promise<void>((resolve, reject) => {
-          httpServer.close((err) => (err === undefined || err === null ? resolve() : reject(err)));
+          httpServer.close((err) => {
+            if (err === undefined || err === null) resolve();
+            else reject(err);
+          });
         }),
     });
     const port = (httpServer.address() as HttpAddress).port;
@@ -319,7 +322,10 @@ describe('McpManagementService', () => {
     httpServers.push({
       close: () =>
         new Promise<void>((resolve, reject) => {
-          httpServer.close((err) => (err === undefined || err === null ? resolve() : reject(err)));
+          httpServer.close((err) => {
+            if (err === undefined || err === null) resolve();
+            else reject(err);
+          });
         }),
     });
     const port = (httpServer.address() as HttpAddress).port;
@@ -353,7 +359,10 @@ describe('McpManagementService', () => {
     httpServers.push({
       close: () =>
         new Promise<void>((resolve, reject) => {
-          httpServer.close((err) => (err === undefined || err === null ? resolve() : reject(err)));
+          httpServer.close((err) => {
+            if (err === undefined || err === null) resolve();
+            else reject(err);
+          });
         }),
     });
     const port = (httpServer.address() as HttpAddress).port;
@@ -859,7 +868,7 @@ describe('McpManagementService', () => {
       controller.abort();
 
       await expect(probe).rejects.toMatchObject({ name: 'AbortError' });
-      await waitForAssertion(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: 10_000 });
+      await waitForAssertion(() =>{  expect(() => process.kill(pid, 0)).toThrow(); }, { timeout: 10_000 });
     }, 20000);
 
     it('rejects an inline probe whose name disagrees with the server config', async () => {
@@ -903,13 +912,13 @@ describe('McpManagementService', () => {
     });
 
     it('waits for config and identity readiness before starting a probe', async () => {
-      let releaseConfig: () => void = () => undefined;
+      let releaseConfig: () => void = () => {};
       configReady = new Promise<void>((resolve) => {
         releaseConfig = resolve;
       });
-      let releaseIdentity: () => void = () => undefined;
+      let releaseIdentity: () => void = () => {};
       identityReady = new Promise<AgentIdentitySnapshot>((resolve) => {
-        releaseIdentity = () => resolve(identitySnapshot);
+        releaseIdentity = () =>{  resolve(identitySnapshot); };
       });
       const cwd = mkdtempSync(join(tmpdir(), 'kimi-mcp-management-ready-'));
       tempDirs.push(cwd);
@@ -1378,11 +1387,11 @@ describe('McpManagementService', () => {
         }),
         'utf8',
       );
-      const cancel = mock(async () => undefined);
+      const cancel = mock(async () => {});
       const begin = spyOn(oauth, 'beginAuthorization').mockResolvedValue({
         waitId: 'wait-1',
         authorizationUrl: new URL('https://project.example.test/authorize'),
-        complete: mock(async () => undefined),
+        complete: mock(async () => {}),
         cancel,
       });
 
@@ -1414,7 +1423,7 @@ describe('McpManagementService', () => {
         }),
         'utf8',
       );
-      const invalidate = spyOn(oauth, 'invalidate').mockResolvedValue(undefined);
+      const invalidate = spyOn(oauth, 'invalidate').mockResolvedValue();
 
       await management.resetServerAuth({ source: 'global', name: 'oauthable' }, { cwd: project });
 
@@ -1604,11 +1613,11 @@ describe('McpManagementService', () => {
         url: 'https://oauthable.example.test/mcp',
         auth: 'oauth',
       });
-      const cancel = mock(async () => undefined);
+      const cancel = mock(async () => {});
       const beginSpy = spyOn(oauth, 'beginAuthorization').mockResolvedValue({
         waitId: 'wait-1',
         authorizationUrl: new URL('https://oauthable.example.test/authorize'),
-        complete: mock(async () => undefined),
+        complete: mock(async () => {}),
         cancel,
       });
       try {

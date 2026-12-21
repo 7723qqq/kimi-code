@@ -1,4 +1,5 @@
 import { ref, shallowRef, type Ref } from 'vue';
+import { logWarn } from '@moonshot-ai/app-core/lib';
 import {
   isRuntimeEnvironmentKey,
   normalizePortableHomeSyntax,
@@ -106,7 +107,9 @@ export function createRuntimeEnvironmentController(
     try {
       const state = await bridge.getRuntimeEnvironmentState();
       applyState(state);
-    } catch {}
+    } catch (error) {
+      logWarn('[runtime-environment] failed to refresh state', error);
+    }
   };
 
   const save = async (nextEnabled: boolean, rawJson: string): Promise<RuntimeEnvironmentSaveResult> => {

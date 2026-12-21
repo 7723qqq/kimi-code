@@ -3,7 +3,7 @@ import Ajv2019 from 'ajv/dist/2019';
 import Ajv2020 from 'ajv/dist/2020';
 import addFormats from 'ajv-formats';
 
-import { log } from '#/utils/log';
+import { log } from '@moonshot-ai/core/utils/log';
 
 type AnyAjv = Ajv | Ajv2019 | Ajv2020;
 

@@ -25,6 +25,10 @@ import {
   type MediaPlaceholderReason,
   type Message,
 } from '@moonshot-ai/core/llm/message';
+import {
+  sniffMediaMetadataFromBytes,
+  type MediaMetadata,
+} from '@moonshot-ai/core/llm/media-metadata';
 import { inlineMediaOf, mediaFileIdOf, mediaUrlOf } from '@moonshot-ai/core/llm/protocol/kit/media';
 import { MediaUploadFailedError, type LlmRequest } from '@moonshot-ai/core/llm/request';
 import { requestModelOf, type RequestModel } from '#/features/providerCatalog/catalog/requester';
@@ -162,6 +166,7 @@ interface PendingFit {
 interface CachedUploadRecord {
   readonly llmFileId: string;
   readonly caption?: string;
+  readonly media?: MediaMetadata;
 }
 
 export class AgentMediaResolverService implements IAgentMediaResolverService {
@@ -399,7 +404,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     this.resolved.delete(coords.cacheKey);
     this.forgetInlineVideo(coords.cacheKey);
     await this.blobs.put(coords.scope, inlineOnlyUploadBlobKey(coords.cacheKey), new Uint8Array([1]))
-      .catch(() => undefined);
+      .catch(() => {});
   }
 
   private trackUploadedMedia(coords: UploadCoords, part: ContentPart): ContentPart {
@@ -432,13 +437,23 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     if (total <= REQUEST_MEDIA_BUDGET_BYTES) return;
 
     const droppedNow = new Set<string>();
-    for (const [key, bytes] of pending) {
-      if (total <= REQUEST_MEDIA_BUDGET_LOW_BYTES) break;
-      if (bytes === 0) continue;
-      dropped.add(key);
-      droppedNow.add(key);
-      total -= bytes;
+    const newestMessageIndex = entries[entries.length - 1]!.messageIndex;
+    const newestKeys = new Set<string>();
+    for (const entry of entries) {
+      if (entry.messageIndex === newestMessageIndex) newestKeys.add(entry.key);
     }
+    const dropEntries = (floorBytes: number, protectNewest: boolean): void => {
+      for (const [key, bytes] of pending) {
+        if (total <= floorBytes) break;
+        if (bytes === 0 || dropped.has(key)) continue;
+        if (protectNewest && newestKeys.has(key)) continue;
+        dropped.add(key);
+        droppedNow.add(key);
+        total -= bytes;
+      }
+    };
+    dropEntries(REQUEST_MEDIA_BUDGET_LOW_BYTES, true);
+    if (total > REQUEST_MEDIA_BUDGET_BYTES) dropEntries(REQUEST_MEDIA_BUDGET_BYTES, false);
     for (const entry of entries) {
       if (droppedNow.has(entry.key)) omit(entry);
     }
@@ -474,7 +489,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     const cached = this.localizedRemoteImages.get(url);
     if (cached !== undefined) return cached;
     const pending = this.downloadRemoteImage(url, model);
-    pending.catch(() => undefined);
+    pending.catch(() => {});
     this.localizedRemoteImages.set(url, pending);
     return pending;
   }
@@ -623,6 +638,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
       const part: ContentPart = {
         type: 'image_url',
         imageUrl: { url: `ms://${cachedUpload.llmFileId}`, id: cachedUpload.llmFileId },
+        ...(cachedUpload.media === undefined ? {} : { media: cachedUpload.media }),
       };
       if (mediaAcceptsSource(support, part)) {
         const caption = await this.readFitCaption(ref.fileId, uploadFit, () => cachedUpload.caption);
@@ -695,6 +711,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
           ? source
           : { bytes: uploadBytes, filename: fittedUploadFilename(source.filename, mimeType, uploadMime) },
         uploadMime,
+        sniffMediaMetadataFromBytes(uploadBytes, 'image'),
         fittedUpload?.caption,
         upload,
         support,
@@ -731,10 +748,12 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
         ),
       };
     }
+    const inlineMedia = sniffMediaMetadataFromBytes(bytes, 'image');
     const resolved: ResolvedMedia = {
       part: {
         type: 'image_url',
         imageUrl: { url: `data:${inlineMime};base64,${bytes.toString('base64')}` },
+        ...(inlineMedia === undefined ? {} : { media: inlineMedia }),
       },
       caption: fitted?.caption,
     };
@@ -885,6 +904,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     request: LlmRequest,
     source: { readonly bytes: Buffer; readonly filename: string },
     mimeType: string,
+    media: MediaMetadata | undefined,
     caption: string | undefined,
     upload: { readonly uploader: ImageUploader; readonly coords: UploadCoords },
     support: MediaKindSupport,
@@ -911,9 +931,12 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
       if (await this.isUploadInlineOnly(upload.coords)) return undefined;
       const llmFileId = mediaFileIdOf(uploaded) ?? msFileIdFromUrl(mediaUrlOf(uploaded));
       if (llmFileId !== undefined) {
-        await this.writeCachedUpload(upload.coords.scope, upload.coords.cacheKey, llmFileId, caption);
+        await this.writeCachedUpload(upload.coords.scope, upload.coords.cacheKey, llmFileId, caption, media);
       }
-      return this.trackUploadedMedia(upload.coords, uploaded);
+      return this.trackUploadedMedia(
+        upload.coords,
+        media === undefined ? uploaded : { ...uploaded, media },
+      );
     } catch (error) {
       if (signal?.aborted) throw error;
       if (isMediaUploadAuthError(error)) throw error;
@@ -1059,6 +1082,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
         const part: ContentPart = {
           type: 'video_url',
           videoUrl: { url: `ms://${cachedUpload.llmFileId}`, id: cachedUpload.llmFileId },
+          ...(cachedUpload.media === undefined ? {} : { media: cachedUpload.media }),
         };
         if (mediaAcceptsSource(support, part)) {
           return { part: this.trackUploadedMedia(coords, part), memoize: true };
@@ -1079,6 +1103,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
       return { part: videoTag(label), memoize: true };
     }
     const mimeType = fileType.mimeType;
+    const media = sniffMediaMetadataFromBytes(bytes, 'video');
 
     const inlineSupported =
       inlineVideoSupportedForProtocol(model.protocol) && support.sources.includes('inline');
@@ -1094,7 +1119,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
       : undefined;
     if (uploader === undefined) {
       return {
-        part: inlineSupported ? inlineVideoPart(bytes, mimeType) : videoTag(label),
+        part: inlineSupported ? inlineVideoPart(bytes, mimeType, media) : videoTag(label),
         memoize: true,
       };
     }
@@ -1112,13 +1137,16 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
           model: model.spec.name,
         });
         return {
-          part: inlineSupported ? inlineVideoPart(bytes, mimeType) : videoTag(label),
+          part: inlineSupported ? inlineVideoPart(bytes, mimeType, media) : videoTag(label),
           memoize: true,
         };
       }
       const llmFileId = mediaFileIdOf(uploaded) ?? msFileIdFromUrl(mediaUrlOf(uploaded));
-      if (llmFileId !== undefined) await this.writeCachedUpload(coords.scope, coords.cacheKey, llmFileId);
-      return { part: this.trackUploadedMedia(coords, uploaded), memoize: true };
+      if (llmFileId !== undefined) {
+        await this.writeCachedUpload(coords.scope, coords.cacheKey, llmFileId, undefined, media);
+      }
+      const part: ContentPart = media === undefined ? uploaded : { ...uploaded, media };
+      return { part: this.trackUploadedMedia(coords, part), memoize: true };
     } catch (error) {
       if (signal?.aborted) throw error;
       if (isMediaUploadAuthError(error)) throw error;
@@ -1130,7 +1158,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
       });
       if (error instanceof MediaUploadFailedError || isVideoUploadUnsupportedError(error)) {
         return {
-          part: inlineSupported ? inlineVideoPart(bytes, mimeType) : videoTag(label),
+          part: inlineSupported ? inlineVideoPart(bytes, mimeType, media) : videoTag(label),
           memoize: true,
         };
       }
@@ -1156,7 +1184,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
         return { bytes: Buffer.from(stored.bytes), filename: stored.filename };
       }
       const canonical = await this.mediaStore.read(ref.fileId);
-      if (canonical === undefined) throw new Error(`media ${ref.fileId} is unavailable`);
+      if (canonical === undefined) throw new Error(`media ${ref.fileId} is unavailable`, { cause: error });
       if (canonical.data.byteLength > MEDIA_READ_MAX_BYTES) throw new MediaTooLargeError();
       return { bytes: Buffer.from(canonical.data), filename: canonical.name };
     }
@@ -1166,7 +1194,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     scope: string,
     cacheKey: string,
   ): Promise<CachedUploadRecord | undefined> {
-    const data = await this.blobs.get(scope, blobKey(cacheKey)).catch(() => undefined);
+    const data = await this.blobs.get(scope, blobKey(cacheKey)).catch(() => {});
     if (data === undefined) return undefined;
     const text = textDecoder.decode(data);
     const newline = text.indexOf('\n');
@@ -1181,12 +1209,15 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     cacheKey: string,
     llmFileId: string,
     caption?: string,
+    media?: MediaMetadata,
   ): Promise<void> {
     if (!PROVIDER_ID_RE.test(llmFileId)) return;
-    const payload = caption === undefined ? llmFileId : `${llmFileId}
-${JSON.stringify({ caption })}`;
+    const extras: Record<string, unknown> = {};
+    if (caption !== undefined) extras['caption'] = caption;
+    if (media !== undefined) extras['media'] = media;
+    const payload = Object.keys(extras).length === 0 ? llmFileId : `${llmFileId}\n${JSON.stringify(extras)}`;
     await this.blobs.put(scope, blobKey(cacheKey), textEncoder.encode(payload)).catch(
-      () => undefined,
+      () => {},
     );
   }
 }
@@ -1330,10 +1361,25 @@ function parseCachedUploadExtras(raw: string): Omit<CachedUploadRecord, 'llmFile
     const record = value as Record<string, unknown>;
     const caption =
       typeof record['caption'] === 'string' && record['caption'].length > 0 ? record['caption'] : undefined;
-    return caption === undefined ? {} : { caption };
+    const media = parseMediaMetadata(record['media'] ?? record);
+    return {
+      ...(caption === undefined ? {} : { caption }),
+      ...(media === undefined ? {} : { media }),
+    };
   } catch {
     return {};
   }
+}
+
+function parseMediaMetadata(value: unknown): MediaMetadata | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  const media: { width?: number; height?: number; durationSeconds?: number; fps?: number; byteLength?: number } = {};
+  for (const key of ['width', 'height', 'durationSeconds', 'fps', 'byteLength'] as const) {
+    const field = record[key];
+    if (typeof field === 'number' && Number.isFinite(field) && field > 0) media[key] = field;
+  }
+  return Object.keys(media).length === 0 ? undefined : media;
 }
 
 function fittedUploadFilename(filename: string, originalMime: string, finalMime: string): string {

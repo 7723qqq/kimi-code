@@ -46,11 +46,12 @@ export {
   trackMenuSurface,
 } from './composables/menuStack';
 export { ensurePointerTracking, isSyntheticPointerMove } from './composables/pointerMovement';
-export { useImeComposition } from './composables/useImeComposition';
+export { isImeKeyEvent, resetImeComposition } from './composables/imeComposition';
 export { IconResolverKey, SIZE_PX, type IconSize } from './iconResolver';
 
 export { default as MetricBadge } from './components/ui/MetricBadge.vue';
 export { focusMenuContainerItem, menuNavigationIndex } from './composables/menuNavigation';
+export { computeSelectMenuLayout, shouldBlockBehindScroll } from './lib/selectMenu';
 export {
   readTerminalTheme,
   TERMINAL_ANSI_SLOTS,

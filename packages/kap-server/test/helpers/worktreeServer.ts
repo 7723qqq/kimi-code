@@ -225,7 +225,7 @@ export function useWorktreeServer(name: string, options: { extraConfig?: string 
     const worktreesHome = join(home, 'worktrees');
     const created = withResolvers<string>();
     const finished = withResolvers<T>();
-    created.promise.catch(() => undefined);
+    created.promise.catch(() => {});
     const manager = server.core.accessor.get(ISessionManager);
     const originalMove = manager.move.bind(manager);
     const move = spyOn(manager, 'move').mockImplementation(async (options) => {
@@ -234,7 +234,7 @@ export function useWorktreeServer(name: string, options: { extraConfig?: string 
       }
       return originalMove(options);
     });
-    onTestFinished(() => move.mockRestore());
+    onTestFinished(() =>{  move.mockRestore(); });
     try {
       const sessionId = await start();
       created.resolve(sessionId);
@@ -267,7 +267,7 @@ export function useWorktreeServer(name: string, options: { extraConfig?: string 
 
   async function stored(sessionId: string): Promise<StoredSessionWorktree | undefined> {
     return storedSessionWorktree(
-      (await patchSessionMetadata(server.core.accessor, sessionId, () => undefined))?.custom,
+      (await patchSessionMetadata(server.core.accessor, sessionId, () => {}))?.custom,
     );
   }
 
@@ -298,7 +298,7 @@ export function useWorktreeServer(name: string, options: { extraConfig?: string 
         const sessionId = frame.payload.sessionId;
         void get<Session>(`/sessions/${sessionId}`).then((res) => {
           if (res.code === 0) events.push({ type: 'session', change: 'updated', session: res.data });
-        }).catch(() => undefined);
+        }).catch(() => {});
       }
     });
     await new Promise<void>((resolve, reject) => {

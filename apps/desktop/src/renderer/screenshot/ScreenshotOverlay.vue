@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Button, Icon, IconButton, Kbd, SegmentedControl, Tooltip, useImeComposition } from '@moonshot-ai/app-ui';
+import { Button, Icon, IconButton, isImeKeyEvent, Kbd, resetImeComposition, SegmentedControl, Tooltip } from '@moonshot-ai/app-ui';
 import type { IconName } from '@moonshot-ai/app-ui/icons';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
@@ -36,70 +36,6 @@ interface DecodedFrame {
   bitmap: ImageBitmap | null;
 }
 
-const STRINGS = {
-  zh: {
-    writeComment: '写评论',
-    close: '退出截图',
-    move: '移动选区',
-    comment: '补充希望 Kimi 关注的内容（可选）',
-    add: '添加到对话',
-    addHint: 'Enter 添加 · Shift+Enter 换行',
-    copy: '复制',
-    save: '保存',
-    pin: '贴图',
-    reselectConfirm: '再次右键可重新框选，当前标注将被删除',
-    undo: '撤销',
-    redo: '重做',
-    deleteSelected: '删除选中标注',
-    clearAnnotations: '清空全部标注',
-    imageOnly: '本次操作仅生成图片，再点一次继续',
-    failed: '截图处理失败，请重试',
-    select: '选择',
-    rect: '矩形',
-    ellipse: '椭圆',
-    line: '直线',
-    arrow: '箭头',
-    pen: '画笔',
-    text: '文字',
-    number: '标号',
-    mosaic: '马赛克',
-    pixelSize: '色块大小',
-    fill: '填充',
-    width: '线宽',
-    fontSize: '字号',
-  },
-  en: {
-    writeComment: 'Add comment',
-    close: 'Cancel screenshot',
-    move: 'Move selection',
-    comment: 'Add what Kimi should focus on (optional)',
-    add: 'Add to conversation',
-    addHint: 'Enter to add · Shift+Enter for new line',
-    copy: 'Copy',
-    save: 'Save',
-    pin: 'Pin',
-    reselectConfirm: 'Right-click again to reselect. Current annotations will be deleted',
-    undo: 'Undo',
-    redo: 'Redo',
-    deleteSelected: 'Delete selected annotations',
-    clearAnnotations: 'Clear all annotations',
-    imageOnly: 'This action outputs only the image. Click again to continue.',
-    failed: 'Could not process the screenshot. Try again.',
-    select: 'Select',
-    rect: 'Rectangle',
-    ellipse: 'Ellipse',
-    line: 'Line',
-    arrow: 'Arrow',
-    pen: 'Pen',
-    text: 'Text',
-    number: 'Number',
-    mosaic: 'Pixelate',
-    pixelSize: 'Block size',
-    fill: 'Fill',
-    width: 'Width',
-    fontSize: 'Font size',
-  },
-} as const;
 
 const TOOL_KEYS: Array<{ tool: ScreenshotTool; icon: IconName }> = [
   { tool: 'select', icon: 'pointer' },
@@ -123,6 +59,7 @@ const COLORS = ['#ff3b30', '#ff9500', '#ffcc00', '#34c759', '#00c7be', '#1783ff'
 const bridge = window.shotBridge;
 const context = ref<ScreenshotOverlayContext | null>(null);
 const i18n = useI18n();
+const { t } = i18n;
 const frameReady = ref(false);
 const frameRef = ref<HTMLImageElement | null>(null);
 const canvasRef = ref<HTMLCanvasElement | null>(null);
@@ -136,7 +73,6 @@ const selectedTool = ref<ScreenshotTool | null>(null);
 const propertyTool = computed(() => tool.value === 'select' ? selectedTool.value ?? 'select' : tool.value);
 const style = ref<ScreenshotToolStyle>({ color: COLORS[0]!, width: 4, fill: false, fontSize: 24, pixelSize: 16 });
 const comment = ref('');
-const { handleCompositionStart, handleCompositionEnd, resetComposition, isComposingKeyEvent } = useImeComposition();
 const manipulatingSelection = ref(false);
 const toolbarSize = ref({ width: 552, height: 42, rowHeight: 42 });
 const toolbarAnchor = ref<Point | null>(null);
@@ -167,7 +103,37 @@ let resizingSelection: { handle: ResizeHandle; start: Point; pointer: Point; ini
 let armedImageOnlyAction: ScreenshotOutputAction | null = null;
 let reselectArmed = false;
 
-const s = computed(() => STRINGS[context.value?.locale ?? 'en']);
+const s = computed(() => ({
+  writeComment: t('screenshot.overlay.writeComment'),
+  close: t('screenshot.overlay.close'),
+  move: t('screenshot.overlay.move'),
+  comment: t('screenshot.overlay.comment'),
+  add: t('screenshot.overlay.add'),
+  addHint: t('screenshot.overlay.addHint'),
+  copy: t('screenshot.overlay.copy'),
+  save: t('screenshot.overlay.save'),
+  pin: t('screenshot.overlay.pin'),
+  reselectConfirm: t('screenshot.overlay.reselectConfirm'),
+  undo: t('screenshot.overlay.undo'),
+  redo: t('screenshot.overlay.redo'),
+  deleteSelected: t('screenshot.overlay.deleteSelected'),
+  clearAnnotations: t('screenshot.overlay.clearAnnotations'),
+  imageOnly: t('screenshot.overlay.imageOnly'),
+  failed: t('screenshot.overlay.failed'),
+  select: t('screenshot.overlay.select'),
+  rect: t('screenshot.overlay.rect'),
+  ellipse: t('screenshot.overlay.ellipse'),
+  line: t('screenshot.overlay.line'),
+  arrow: t('screenshot.overlay.arrow'),
+  pen: t('screenshot.overlay.pen'),
+  text: t('screenshot.overlay.text'),
+  number: t('screenshot.overlay.number'),
+  mosaic: t('screenshot.overlay.mosaic'),
+  pixelSize: t('screenshot.overlay.pixelSize'),
+  fill: t('screenshot.overlay.fill'),
+  width: t('screenshot.overlay.width'),
+  fontSize: t('screenshot.overlay.fontSize'),
+}));
 const ratioX = computed(() => context.value === null ? 1 : context.value.sourceSize.width / context.value.displaySize.width);
 const ratioY = computed(() => context.value === null ? 1 : context.value.sourceSize.height / context.value.displaySize.height);
 const sourceBounds = computed(() => ({ x: 0, y: 0, width: context.value?.sourceSize.width ?? 1, height: context.value?.sourceSize.height ?? 1 }));
@@ -609,7 +575,7 @@ function isEditableKeyTarget(target: EventTarget | null): boolean {
 }
 
 function onCommentKeydown(event: KeyboardEvent): void {
-  if (isComposingKeyEvent(event) || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.key !== 'Enter') return;
+  if (isImeKeyEvent(event) || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.key !== 'Enter') return;
   event.preventDefault();
   void perform('add');
 }
@@ -647,7 +613,7 @@ async function perform(action: ScreenshotOutputAction): Promise<void> {
 }
 
 function handleKey(event: KeyboardEvent): void {
-  if (isComposingKeyEvent(event)) return;
+  if (isImeKeyEvent(event)) return;
   if (event.key === 'Escape') {
     event.preventDefault();
     cancelCapture();
@@ -831,7 +797,7 @@ async function setContext(value: ScreenshotOverlayContext | null): Promise<void>
   pointer.value = null;
   previewEnabled.value = true;
   comment.value = '';
-  resetComposition();
+  resetImeComposition();
   busy.value = false;
   toolbarAnchor.value = null;
   message.value = '';
@@ -1068,7 +1034,7 @@ onBeforeUnmount(() => {
         </label>
       </div>
       <div class="shot__comment">
-        <textarea id="shot-comment" v-model="comment" rows="1" :disabled="busy" maxlength="20000" :aria-label="s.writeComment" :placeholder="s.comment" @keydown="onCommentKeydown" @compositionstart="handleCompositionStart" @compositionend="handleCompositionEnd" />
+        <textarea id="shot-comment" v-model="comment" rows="1" :disabled="busy" maxlength="20000" :aria-label="s.writeComment" :placeholder="s.comment" @keydown="onCommentKeydown" />
       </div>
       <div class="shot__conversation-actions" role="group" :aria-label="s.add">
         <Tooltip :text="s.addHint">

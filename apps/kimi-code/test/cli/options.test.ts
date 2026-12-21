@@ -573,6 +573,50 @@ describe('CLI options parsing', () => {
     });
   });
 
+  describe('--prompt with --stdin and --file', () => {
+    it('parses -p --stdin and -p --file into print mode', () => {
+      const stdinOpts = parse(['-p', '--stdin']);
+      expect(stdinOpts.print).toBe(true);
+      expect(stdinOpts.prompt).toBeUndefined();
+      expect(stdinOpts.promptStdin).toBe(true);
+      expect(validateOptions(stdinOpts, {}).uiMode).toBe('print');
+
+      const fileOpts = parse(['-p', '--file', 'prompt.txt']);
+      expect(fileOpts.print).toBe(true);
+      expect(fileOpts.prompt).toBeUndefined();
+      expect(fileOpts.promptFile).toBe('prompt.txt');
+      expect(validateOptions(fileOpts, {}).uiMode).toBe('print');
+    });
+
+    it('rejects --stdin or --file without --prompt', () => {
+      expect(() => validateOptions(parse(['--stdin']))).toThrow(
+        t('cli.errors.promptInputPromptOnly'),
+      );
+      expect(() => validateOptions(parse(['--file', 'prompt.txt']))).toThrow(
+        t('cli.errors.promptInputPromptOnly'),
+      );
+    });
+
+    it('rejects bare --prompt without inline text, --stdin, or --file', () => {
+      expect(() => validateOptions(parse(['-p']))).toThrow(t('cli.errors.promptRequiresInput'));
+    });
+
+    it('rejects combining inline prompt with --stdin or --file, and combining --stdin with --file', () => {
+      expect(() => validateOptions(parse(['-p', 'hi', '--stdin']))).toThrow(
+        t('cli.errors.cannotCombineInlinePromptWithInput'),
+      );
+      expect(() => validateOptions(parse(['-p', 'hi', '--file', 'prompt.txt']))).toThrow(
+        t('cli.errors.cannotCombineInlinePromptWithInput'),
+      );
+      expect(() => validateOptions(parse(['-p', '--stdin', '--file', 'prompt.txt']))).toThrow(
+        t('cli.errors.cannotCombineStdinAndFile'),
+      );
+      expect(() => validateOptions(parse(['-p', '--file', '   ']))).toThrow(
+        t('cli.errors.promptFileEmpty'),
+      );
+    });
+  });
+
   describe('sub-commands', () => {
     it('routes upgrade without calling the main action', () => {
       const upgradeYes: boolean[] = [];

@@ -122,7 +122,7 @@ it('reveals the picture file from the toolbar', async () => {
   open({ media: { ...shotA, path: '/srv/app/a.png' } }, true, reveal);
   await nextTick();
   toolbarButton('Reveal in folder')!.click();
-  await vi.waitFor(() => expect(reveal).toHaveBeenCalledExactlyOnceWith('/srv/app/a.png'));
+  await vi.waitFor(() =>{  expect(reveal).toHaveBeenCalledExactlyOnceWith('/srv/app/a.png'); });
 });
 
 it('keeps the context menu open on scroll and closes it on resize', async () => {

@@ -129,7 +129,7 @@ const grepChip: ChipProvider = (toolCall, result) => {
   // A paginated content result only shows the files on its page.
   if (stats.filesPartial) return matches;
   return stats.files === 1
-    ? `${matches} in 1 file`
+    ? t('tui.statusMessages.chipInOneFile', { matches })
     : `${matches} across ${pluralize(stats.files, 'file', undefined, stats.partial)}`;
 };
 

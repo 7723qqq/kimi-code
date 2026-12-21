@@ -1119,7 +1119,7 @@ describe('KimiAuthFacade telemetry', () => {
     let settled = false;
     void pending.then(() => {
       settled = true;
-      return undefined;
+      return;
     });
     await Promise.resolve();
     expect(settled).toBe(false);
@@ -1375,8 +1375,8 @@ describe('KimiAuthFacade inside the harness', () => {
     client = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
     try {
       const logoutError: unknown = await client.auth.logout().then(
-        () => undefined,
-        (caught: unknown) => caught,
+        () => {},
+        (error: unknown) => error,
       );
       expect(String(logoutError)).toContain(`Cannot change settings while ${configPath.replaceAll('\\', '/')} is invalid`);
       expect(await readFile(configPath, 'utf8')).toBe(text);
@@ -1416,8 +1416,8 @@ describe('KimiAuthFacade inside the harness', () => {
       shape['hooks'] = [];
 
       const writeError: unknown = await (async () => store.write(shape))().then(
-        () => undefined,
-        (caught: unknown) => caught,
+        () => {},
+        (error: unknown) => error,
       );
       expect(String(writeError)).toContain('hooks');
       expect(await readFile(configPath, 'utf8')).toBe(text);

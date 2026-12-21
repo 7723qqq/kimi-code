@@ -147,7 +147,7 @@ export async function discoverFileSkills(
       const mdLoaded = await Promise.all(
         mdCandidates.map(async (entry) => {
           const skillMdPath = path.join(dirPath, entry);
-          if (!(await isFile(skillMdPath))) return undefined;
+          if (!(await isFile(skillMdPath))) return;
           try {
             return {
               entry,

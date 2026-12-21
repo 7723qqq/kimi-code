@@ -10,7 +10,7 @@ describe('runWithCredentialRecovery', () => {
   it('returns the result without touching credentials on success', async () => {
     let invalidations = 0;
     const provider: LlmCredentialProvider = {
-      resolve: () => undefined,
+      resolve: () => {},
       canRecover: () => true,
       invalidate: () => (invalidations += 1),
     };
@@ -23,7 +23,7 @@ describe('runWithCredentialRecovery', () => {
     let invalidations = 0;
     let runs = 0;
     const provider: LlmCredentialProvider = {
-      resolve: () => undefined,
+      resolve: () => {},
       canRecover: (error) => error === unauthorized,
       invalidate: () => (invalidations += 1),
     };
@@ -38,7 +38,7 @@ describe('runWithCredentialRecovery', () => {
 
   it('rethrows when the error is not recoverable or the signal is aborted', async () => {
     const provider: LlmCredentialProvider = {
-      resolve: () => undefined,
+      resolve: () => {},
       canRecover: (error) => error === unauthorized,
       invalidate: () => {},
     };
@@ -55,7 +55,7 @@ describe('runWithCredentialRecovery', () => {
 
   it('propagates the failure of the retry attempt', async () => {
     const provider: LlmCredentialProvider = {
-      resolve: () => undefined,
+      resolve: () => {},
       canRecover: () => true,
       invalidate: () => {},
     };

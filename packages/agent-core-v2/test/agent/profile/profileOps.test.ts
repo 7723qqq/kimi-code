@@ -34,7 +34,7 @@ import { ISessionInstructionsProvider } from '#/session/sessionInstructions/inst
 import { ISessionToolPolicy } from '#/session/sessionToolPolicy/sessionToolPolicy';
 import { ISessionSnapshotService } from '#/session/sessionSnapshot/sessionSnapshot';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
-import { IEventDispatcher } from '#/state/eventDispatcher';
+import type { IEventDispatcher } from '#/state/eventDispatcher';
 import { AGENT_WIRE_RECORD_KEY, type WireRecord } from '#/wire/record';
 
 import { stubProviderDiscovery, type StubProviderDiscovery } from '../../stubs';
@@ -51,8 +51,8 @@ const KEY = 'profile-test';
 function createTelemetryStub(): ITelemetryService {
   return {
     _serviceBrand: undefined,
-    track2: () => undefined,
-    setContext: () => undefined,
+    track2: () => {},
+    setContext: () => {},
     getContext: () => ({}),
   } as unknown as ITelemetryService;
 }
@@ -140,12 +140,12 @@ function createProtocolRegistryStub(): IProtocolAdapterRegistry {
         providerType === 'kimi' && protocol === 'openai'
           ? [
               {
-                trait: { withThinking: () => undefined, strictThinkingValidation: true },
+                trait: { withThinking: () => {}, strictThinkingValidation: true },
                 context: {},
               },
             ]
           : providerType === 'kimi' && protocol === 'anthropic'
-            ? [{ trait: { withThinking: () => undefined }, context: {} }]
+            ? [{ trait: { withThinking: () => {} }, context: {} }]
             : [],
     }),
     resolveProviderBaseId: (protocol: Protocol) => protocol,
@@ -210,7 +210,7 @@ function buildHost(key: string): {
   host.stub(ISessionAgentProfileCatalog, {
     _serviceBrand: undefined,
     ready: Promise.resolve(),
-    get: () => undefined,
+    get: () => {},
     getDefault: () => {
       throw new Error('catalog resolution is not exercised');
     },
@@ -280,7 +280,7 @@ beforeEach(() => {
   log = host.log;
 });
 
-afterEach(() => disposables.dispose());
+afterEach(() =>{  disposables.dispose(); });
 
 async function readRecords(key = KEY): Promise<WireRecord[]> {
   await dispatcher.flush();
@@ -639,7 +639,7 @@ describe('AgentProfileService (wire-backed config.update)', () => {
       'kimi-code': createTestModel({ providerType: 'kimi' }),
     });
     const host = buildHost('profile-persistent-request-snapshot');
-    host.svc.configure({ emitStatusUpdated: () => undefined });
+    host.svc.configure({ emitStatusUpdated: () => {} });
     host.svc.update({ modelAlias: 'kimi-code', thinkingLevel: 'max' });
 
     const snapshot = host.svc.defaultProfile();
@@ -658,7 +658,7 @@ describe('AgentProfileService (wire-backed config.update)', () => {
       'kimi-code': createTestModel({ providerType: 'kimi' }),
     });
     const host = buildHost('profile-thinking-keep');
-    host.svc.configure({ emitStatusUpdated: () => undefined });
+    host.svc.configure({ emitStatusUpdated: () => {} });
     configValues['modelOverrides'] = { temperature: 0.3, thinkingKeep: 'all' };
 
     host.svc.update({ modelAlias: 'kimi-code', thinkingLevel: 'high' });
@@ -678,7 +678,7 @@ describe('AgentProfileService (wire-backed config.update)', () => {
       'claude-code': createTestModel({ id: 'claude-code', protocol: 'anthropic' }),
     });
     const host = buildHost('profile-provider-type');
-    host.svc.configure({ emitStatusUpdated: () => undefined });
+    host.svc.configure({ emitStatusUpdated: () => {} });
 
     expect(host.svc.getModelProviderType()).toBeUndefined();
     host.svc.update({ modelAlias: 'kimi-code' });
@@ -695,7 +695,7 @@ describe('AgentProfileService (wire-backed config.update)', () => {
       'claude-code': createTestModel({ id: 'claude-code', protocol: 'anthropic' }),
     });
     const host = buildHost('profile-provider-type-of-alias');
-    host.svc.configure({ emitStatusUpdated: () => undefined });
+    host.svc.configure({ emitStatusUpdated: () => {} });
     host.svc.update({ modelAlias: 'claude-code' });
 
     expect(host.svc.getModelProviderType('kimi-code')).toBe('kimi');
@@ -710,7 +710,7 @@ describe('AgentProfileService (wire-backed config.update)', () => {
     });
     configValues['defaultModel'] = 'kimi-code';
     const host = buildHost('profile-provider-type-default-fallback');
-    host.svc.configure({ emitStatusUpdated: () => undefined });
+    host.svc.configure({ emitStatusUpdated: () => {} });
 
     expect(host.svc.getModelProviderType()).toBe('kimi');
     host.svc.update({ modelAlias: 'claude-code' });
@@ -724,7 +724,7 @@ describe('AgentProfileService (wire-backed config.update)', () => {
     });
     configValues['defaultModel'] = 'claude-code';
     const host = buildHost('profile-provider-type-default-outside');
-    host.svc.configure({ emitStatusUpdated: () => undefined });
+    host.svc.configure({ emitStatusUpdated: () => {} });
 
     expect(host.svc.getModelProviderType()).toBeUndefined();
 
@@ -737,7 +737,7 @@ describe('AgentProfileService (wire-backed config.update)', () => {
       'kimi-code': createTestModel({ providerType: 'kimi' }),
     });
     const host = buildHost('profile-thinking-effort-resolved');
-    host.svc.configure({ emitStatusUpdated: () => undefined });
+    host.svc.configure({ emitStatusUpdated: () => {} });
     configValues['thinking'] = { effort: ' max ' };
 
     host.svc.update({ modelAlias: 'kimi-code', thinkingLevel: 'high' });
@@ -752,7 +752,7 @@ describe('AgentProfileService (wire-backed config.update)', () => {
       'kimi-code': createTestModel({ providerType: 'kimi' }),
     });
     const host = buildHost('profile-thinking-effort-force');
-    host.svc.configure({ emitStatusUpdated: () => undefined });
+    host.svc.configure({ emitStatusUpdated: () => {} });
     configValues['thinking'] = { effort: 'low', forcedEffort: ' max ' };
 
     host.svc.update({ modelAlias: 'kimi-code', thinkingLevel: 'high' });
@@ -771,7 +771,7 @@ describe('AgentProfileService (wire-backed config.update)', () => {
       'other-code': createTestModel({ id: 'other-code', protocol: 'anthropic' }),
     });
     const host = buildHost('profile-thinking-effort-force-switch');
-    host.svc.configure({ emitStatusUpdated: () => undefined });
+    host.svc.configure({ emitStatusUpdated: () => {} });
     configValues['thinking'] = { forcedEffort: 'max' };
 
     host.svc.update({ modelAlias: 'kimi-code', thinkingLevel: 'high' });
@@ -790,7 +790,7 @@ describe('AgentProfileService (wire-backed config.update)', () => {
       'claude-code': createTestModel({ id: 'claude-code', protocol: 'anthropic' }),
     });
     const host = buildHost('profile-thinking-keep-anthropic');
-    host.svc.configure({ emitStatusUpdated: () => undefined });
+    host.svc.configure({ emitStatusUpdated: () => {} });
     configValues['modelOverrides'] = { temperature: 0.3, thinkingKeep: 'all' };
 
     host.svc.update({ modelAlias: 'claude-code', thinkingLevel: 'high' });
@@ -809,7 +809,7 @@ describe('AgentProfileService (wire-backed config.update)', () => {
       'kimi-code': createTestModel({ protocol: 'anthropic', providerType: 'kimi' }),
     });
     const host = buildHost('profile-thinking-effort-force-anthropic');
-    host.svc.configure({ emitStatusUpdated: () => undefined });
+    host.svc.configure({ emitStatusUpdated: () => {} });
     configValues['thinking'] = { forcedEffort: 'max' };
 
     host.svc.update({ modelAlias: 'kimi-code', thinkingLevel: 'high' });
@@ -825,7 +825,7 @@ describe('AgentProfileService (wire-backed config.update)', () => {
       'kimi-code': createTestModel({ providerType: 'kimi' }),
     });
     const host = buildHost('profile-thinking-keep-default');
-    host.svc.configure({ emitStatusUpdated: () => undefined });
+    host.svc.configure({ emitStatusUpdated: () => {} });
 
     host.svc.update({ modelAlias: 'kimi-code', thinkingLevel: 'high' });
 
@@ -839,7 +839,7 @@ describe('AgentProfileService (wire-backed config.update)', () => {
       'kimi-code': createTestModel({ providerType: 'kimi' }),
     });
     const host = buildHost('profile-thinking-keep-env-off');
-    host.svc.configure({ emitStatusUpdated: () => undefined });
+    host.svc.configure({ emitStatusUpdated: () => {} });
     configValues['modelOverrides'] = { thinkingKeep: 'off' };
 
     host.svc.update({ modelAlias: 'kimi-code', thinkingLevel: 'high' });
@@ -855,7 +855,7 @@ describe('AgentProfileService (wire-backed config.update)', () => {
       'claude-code': createTestModel({ id: 'claude-code', protocol: 'anthropic' }),
     });
     const host = buildHost('profile-thinking-keep-anthropic-config');
-    host.svc.configure({ emitStatusUpdated: () => undefined });
+    host.svc.configure({ emitStatusUpdated: () => {} });
     configValues['thinking'] = { keep: 'config-keep' };
 
     host.svc.update({ modelAlias: 'claude-code', thinkingLevel: 'high' });
@@ -870,7 +870,7 @@ describe('AgentProfileService (wire-backed config.update)', () => {
       'kimi-code': createTestModel({ providerType: 'kimi' }),
     });
     const host = buildHost('profile-thinking-keep-off');
-    host.svc.configure({ emitStatusUpdated: () => undefined });
+    host.svc.configure({ emitStatusUpdated: () => {} });
     configValues['thinking'] = { forcedEffort: 'max' };
     configValues['modelOverrides'] = { temperature: 0.3, thinkingKeep: 'all' };
 
@@ -891,7 +891,7 @@ describe('AgentProfileService (wire-backed config.update)', () => {
       'kimi-code': createTestModel({ providerType: 'kimi' }),
     });
     const host = buildHost('profile-prompt-cache-key');
-    host.svc.configure({ emitStatusUpdated: () => undefined });
+    host.svc.configure({ emitStatusUpdated: () => {} });
 
     host.svc.update({ modelAlias: 'kimi-code', thinkingLevel: 'high' });
 
@@ -905,7 +905,7 @@ describe('AgentProfileService (wire-backed config.update)', () => {
       'claude-sonnet': createTestModel({ id: 'claude-sonnet', protocol: 'anthropic' }),
     });
     const host = buildHost('profile-prompt-cache-key-anthropic');
-    host.svc.configure({ emitStatusUpdated: () => undefined });
+    host.svc.configure({ emitStatusUpdated: () => {} });
 
     host.svc.update({ modelAlias: 'claude-sonnet', thinkingLevel: 'high' });
 

@@ -554,4 +554,49 @@ describe('PromptOptimizerController', () => {
 
     expect(h.activity.begin).not.toHaveBeenCalled();
   });
+
+  it('keeps inFlight busy during timeout picker and retries cleanly without clobbering the new attempt', async () => {
+    const h = createHarness();
+    h.optimizePrompt
+      .mockRejectedValueOnce(Object.assign(new Error('timed out'), { code: 'prompt_optimizer.timeout' }))
+      .mockResolvedValueOnce('Retried rewrite.');
+
+    const first = h.controller.optimize();
+    await waitForAssertion(() => expect(h.mount).toHaveBeenCalledTimes(1));
+    expect(h.host.state.activeDialog).toBe('prompt-optimize');
+
+    await h.controller.optimize();
+    expect(h.track).toHaveBeenCalledWith('prompt_optimize_busy');
+    expect(h.optimizePrompt).toHaveBeenCalledTimes(1);
+
+    h.lastPanel().handleInput(ENTER);
+    await first;
+
+    await waitForAssertion(() => expect(h.optimizePrompt).toHaveBeenCalledTimes(2));
+    await waitForAssertion(() => expect(h.mount).toHaveBeenCalledTimes(2));
+    expect(h.setEditorOptimizing).toHaveBeenLastCalledWith(false);
+    h.lastPanel().handleInput(ESC);
+    await waitForAssertion(() => expect(h.host.state.activeDialog).toBeNull());
+  });
+
+  it('clears inFlight and activeDialog when another panel displaces the timeout picker', async () => {
+    const h = createHarness();
+    h.optimizePrompt.mockRejectedValueOnce(
+      Object.assign(new Error('timed out'), { code: 'prompt_optimizer.timeout' }),
+    );
+
+    const pending = h.controller.optimize();
+    await waitForAssertion(() => expect(h.mount).toHaveBeenCalledTimes(1));
+    expect(h.host.state.activeDialog).toBe('prompt-optimize');
+
+    h.displace();
+    await pending;
+
+    expect(h.host.state.activeDialog).toBeNull();
+    h.optimizePrompt.mockResolvedValueOnce('After displace.');
+    const next = h.controller.optimize();
+    await waitForAssertion(() => expect(h.optimizePrompt).toHaveBeenCalledTimes(2));
+    h.lastPanel().handleInput(ESC);
+    await next;
+  });
 });

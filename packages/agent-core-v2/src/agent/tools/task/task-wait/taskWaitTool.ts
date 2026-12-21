@@ -391,7 +391,7 @@ export class WaitForTool implements IWaitForTool {
         '',
         '[completed_during_wait]',
         extras.map((extra) => formatTaskRecord(extra)).join('\n---\n'),
-        'Use TaskOutput with one of the task_id values above to read the full output.',
+        'Use TaskOutput with one of the task_id values above to read the tail preview of its output (or Read output_path for the full output).',
       );
     }
     const running = this.tasks.list(true);

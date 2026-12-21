@@ -1,6 +1,8 @@
 import {
   ErrorCodes,
+  isKimiError,
   type ExperimentalFeatureState,
+  type KimiConfig,
   type ModelAlias,
   type PermissionMode,
   type Session,
@@ -355,13 +357,76 @@ export async function handleModelCommand(host: SlashCommandHost, args: string): 
   showModelPicker(host, alias);
 }
 
+const SECONDARY_MODEL_FOLLOW_ARGS = new Set(['follow', 'reset', 'clear', 'off']);
+
+type SecondaryModelSaveTelemetryHost = {
+  track?: (event: string, props?: Record<string, unknown>) => void;
+};
+
+function trackSecondaryModelSaved(
+  host: SecondaryModelSaveTelemetryHost,
+  props: {
+    readonly follow_main: boolean;
+    readonly models: string;
+    readonly candidate_count: number;
+    readonly described_model_count: number;
+    readonly has_rule: boolean;
+    readonly mode: 'follow' | 'single';
+  },
+  error?: unknown,
+): void {
+  host.track?.('secondary_model_config_saved', {
+    ...props,
+    providers: '',
+    outcome: error === undefined ? 'ok' : 'error',
+    ...(error !== undefined && isKimiError(error) ? { error_code: error.code } : {}),
+  });
+}
+
+function currentSecondarySelection(secondary: KimiConfig['secondaryModel']): {
+  isPool: boolean;
+  alias: string;
+} {
+  const aliases = Object.keys(secondary?.models ?? {});
+  const isPool =
+    (secondary?.providers?.length ?? 0) > 0 ||
+    aliases.length > 1 ||
+    (secondary?.followMain === true && aliases.length > 0);
+  return { isPool, alias: isPool ? '' : (aliases[0] ?? '') };
+}
+
 export async function handleSecondaryModelCommand(
   host: SlashCommandHost,
   args: string,
 ): Promise<void> {
   const alias = args.trim();
+  const normalized = alias.toLowerCase();
   await refreshModelsForPicker(host);
   const models = pickerModelsForHost(host);
+  if (SECONDARY_MODEL_FOLLOW_ARGS.has(normalized) && models[alias] === undefined) {
+    const props = {
+      follow_main: true,
+      models: '',
+      candidate_count: 0,
+      described_model_count: 0,
+      has_rule: false,
+      mode: 'follow' as const,
+    };
+    try {
+      await host.harness.setConfig({ secondaryModel: null });
+    } catch (error) {
+      trackSecondaryModelSaved(host, props, error);
+      host.showError(
+        t('tui.messages.configSecondaryModelResetFailed', {
+          error: formatErrorMessage(error),
+        }),
+      );
+      return;
+    }
+    trackSecondaryModelSaved(host, props);
+    host.showStatus(t('tui.messages.configSecondaryModelFollowMain'), 'success');
+    return;
+  }
   if (Object.keys(models).length === 0) {
     host.showNotice(
       t('tui.statusMessages.noModelsConfigured'),
@@ -373,11 +438,13 @@ export async function handleSecondaryModelCommand(
     host.showError(t('tui.messages.configUnknownModelAlias', { alias }));
     return;
   }
-  const secondary = (await host.harness.getConfig()).secondaryModel;
-  // The v2 engine honors a lone legacy `model` key as the fallback pool
-  // default — reflect it as the picker's current value.
-  const current = secondary?.defaultModel ?? secondary?.model ?? '';
-  showSecondaryModelPicker(host, models, current, alias.length > 0 ? alias : undefined);
+  const { isPool, alias: current } = currentSecondarySelection(
+    (await host.harness.getConfig()).secondaryModel,
+  );
+  const title = isPool
+    ? t('tui.messages.configSecondaryModelPoolTitle')
+    : t('tui.dialogs.modelSelector.secondaryTitle');
+  showSecondaryModelPicker(host, models, current, alias.length > 0 ? alias : undefined, title);
 }
 
 export async function handleAdvisorCommand(host: SlashCommandHost, args: string): Promise<void> {
@@ -911,6 +978,7 @@ function showSecondaryModelPicker(
   models: Record<string, ModelAlias>,
   currentValue: string,
   selectedValue?: string,
+  title = t('tui.dialogs.modelSelector.secondaryTitle'),
 ): void {
   host.mountEditorReplacement(
     new TabbedModelSelectorComponent({
@@ -923,10 +991,8 @@ function showSecondaryModelPicker(
         host.state.dockContainer === undefined
           ? undefined
           : { maxBodyRows: DOCK_MODEL_SELECTOR_ROWS },
-      // Subagent pool bindings carry no explicit thinking level, so the picker
-      // hides the Thinking footer instead of offering a no-op choice.
       thinkingControl: false,
-      title: t('tui.dialogs.modelSelector.secondaryTitle'),
+      title,
       onSelect: ({ alias }) => {
         host.restoreEditor();
         void performSecondaryModelSave(host, alias);
@@ -938,28 +1004,42 @@ function showSecondaryModelPicker(
   );
 }
 
-/**
- * Persists `[secondary_model] default_model`. When a
- * `[secondary_model.models]` pool exists and does not list the alias yet, the
- * alias is added with an empty description — the engine requires the default
- * to be a pool key. Without a pool the default alone forms an implicit
- * single-entry pool, so nothing else is written. No live-apply step: the
- * engine resolves the pool per spawn, so the next subagent dispatch picks the
- * new value up on its own.
- */
 async function performSecondaryModelSave(host: SlashCommandHost, alias: string): Promise<void> {
   const displayName = modelDisplayName(alias, host.state.appState.availableModels[alias]);
+  let replacedPool = false;
+  const props = {
+    follow_main: false,
+    models: alias,
+    candidate_count: 1,
+    described_model_count: 0,
+    has_rule: false,
+    mode: 'single' as const,
+  };
   try {
     const config = await host.harness.getConfig({ reload: true });
-    const existing = config.secondaryModel?.models;
-    const patch: { defaultModel: string; models?: Record<string, string> } = {
-      defaultModel: alias,
+    const secondary = config.secondaryModel;
+    const existing = secondary?.models ?? {};
+    const existingKeys = Object.keys(existing);
+    const models: Record<string, (typeof existing)[string] | null> = {
+      [alias]: existing[alias] ?? '',
     };
-    if (existing !== undefined) {
-      patch.models = { ...existing, [alias]: existing[alias] ?? '' };
+    for (const key of existingKeys) {
+      if (key !== alias) models[key] = null;
     }
-    await host.harness.setConfig({ secondaryModel: patch });
+    replacedPool = currentSecondarySelection(secondary).isPool;
+    const entry = existing[alias];
+    const description = typeof entry === 'string' ? entry : (entry?.description ?? '');
+    props.described_model_count = description.trim().length > 0 ? 1 : 0;
+    props.has_rule = (secondary?.rule?.trim().length ?? 0) > 0;
+    await host.harness.setConfig({
+      secondaryModel: {
+        followMain: null,
+        providers: null,
+        models,
+      },
+    });
   } catch (error) {
+    trackSecondaryModelSaved(host, props, error);
     host.showError(
       t('tui.messages.configSecondaryModelSaveFailed', {
         error: formatErrorMessage(error),
@@ -967,7 +1047,13 @@ async function performSecondaryModelSave(host: SlashCommandHost, alias: string):
     );
     return;
   }
-  host.showStatus(t('tui.messages.configSecondaryModelSet', { model: displayName }), 'success');
+  trackSecondaryModelSaved(host, props);
+  host.showStatus(
+    replacedPool
+      ? t('tui.messages.configSecondaryModelPoolReplacedRunOnlyOn', { model: displayName })
+      : t('tui.messages.configSecondaryModelRunOnlyOn', { model: displayName }),
+    'success',
+  );
 }
 
 function showAdvisorModelPicker(
@@ -1974,7 +2060,7 @@ export async function showCompletionGuardSettingsPanel(host: SlashCommandHost): 
   const mode: CompletionGuardModeChoice = (
     COMPLETION_GUARD_MODES as readonly string[]
   ).includes(rawMode)
-    ? (rawMode as CompletionGuardModeChoice)
+    ? (rawMode)
     : 'prefill_thinking';
   host.mountEditorReplacement(
     new CompletionGuardSettingsComponent({

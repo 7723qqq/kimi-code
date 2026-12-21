@@ -144,7 +144,7 @@ function mountWorkspace(renderPanel?: () => ReturnType<typeof h>): void {
     takeoverExternalSession: vi.fn(),
     recentSessionsForWorkspace: () => [],
     activeSessionId: ref('session-1'),
-    sessionById: () => undefined,
+    sessionById: () => {},
     loadOlderMessages: vi.fn(),
     reorderQueuedPrompts: vi.fn(),
     editQueuedPrompt: vi.fn(),
@@ -183,7 +183,7 @@ function mountWorkspace(renderPanel?: () => ReturnType<typeof h>): void {
   app.provide(IconResolverKey, (name: string) => ({ render: () => h('svg', { 'data-icon': name }) }));
   app.provide(panelApiKey, undefined);
   app.provide(ModelDisplayKey, (alias: string | undefined) => alias);
-  app.provide(SubagentEffortKey, () => undefined);
+  app.provide(SubagentEffortKey, () => {});
   app.mount(host);
   pane = paneRef.value as unknown as ConversationPaneExposed;
 }
@@ -284,7 +284,7 @@ describe.each([
     await nextTick();
 
     expect(event.defaultPrevented).toBe(false);
-    expect(window.getSelection()?.toString() ?? '').not.toContain(FILE_LINES[0]!);
+    expect(window.getSelection()?.toString() ?? '').not.toContain(FILE_LINES[0]);
   });
 
   it('still selects the chat transcript when attending to the main conversation', async () => {
@@ -296,7 +296,7 @@ describe.each([
     expect(event.defaultPrevented).toBe(true);
     const text = window.getSelection()!.toString();
     expect(text).toContain('CHAT_TRANSCRIPT_SENTINEL');
-    expect(text).not.toContain(FILE_LINES[0]!);
+    expect(text).not.toContain(FILE_LINES[0]);
   });
 });
 

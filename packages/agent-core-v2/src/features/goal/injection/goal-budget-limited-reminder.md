@@ -1,4 +1,4 @@
-The current goal is blocked (its budget was exhausted). The goal is not automatically continuing.
+The current goal is blocked. The goal is not automatically continuing.
 
 <goal>
 <objective>${objective}</objective>
@@ -7,6 +7,6 @@ ${completion_criterion_block}
 <progress>${progress}</progress>
 </goal>
 
-The budget has been exhausted. You can:
+You can:
 1. Summarize what was accomplished and what remains.
-2. If the user wants to continue, they can set a new budget via SetGoalBudget or create a new goal.
+2. If the user wants to continue, they can resume with `/goal` or create a new goal.

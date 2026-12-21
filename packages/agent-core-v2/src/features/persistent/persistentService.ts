@@ -26,8 +26,9 @@ import { IEventDispatcher } from '#/state/eventDispatcher';
 import PERSISTENT_DISABLED_REMINDER from './injection/persistent-disabled.md?raw';
 import PERSISTENT_REMINDER from './injection/persistent-reminder.md?raw';
 import PERSISTENT_RENEWAL_REMINDER from './injection/persistent-renewal.md?raw';
+import type {
+  IAgentPersistentService} from './persistent';
 import {
-  IAgentPersistentService,
   planPersistentInjection,
   PERSISTENT_INJECTION_VARIANT,
   type PersistentInjectionDisclosure,
@@ -38,36 +39,6 @@ const PERSISTENT_WAIT_FOR_BULLET =
 
 const PERSISTENT_NOTIFY_USER_GUIDANCE =
   ' When a milestone is worth sharing, call NotifyUser and keep working.';
-
-let cachedDeadlineFormat:
-  | { readonly timeZone: string; readonly format: Intl.DateTimeFormat }
-  | undefined;
-
-function deadlineFormat(timeZone: string): Intl.DateTimeFormat {
-  if (cachedDeadlineFormat?.timeZone !== timeZone) {
-    cachedDeadlineFormat = {
-      timeZone,
-      format: new Intl.DateTimeFormat('en-US', {
-        timeZone,
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-        hour: '2-digit',
-        minute: '2-digit',
-        hourCycle: 'h23',
-      }),
-    };
-  }
-  return cachedDeadlineFormat.format;
-}
-
-function formatDeadline(clock: IHostClock, at: number): string {
-  const timeZone = clock.timeZone();
-  const parts = deadlineFormat(timeZone).formatToParts(new Date(at));
-  const part = (type: Intl.DateTimeFormatPartTypes): string =>
-    parts.find((candidate) => candidate.type === type)?.value ?? '';
-  return `${part('year')}-${part('month')}-${part('day')} ${part('hour')}:${part('minute')} (${timeZone})`;
-}
 
 function waitForBullet(runtime: AgentActorContext<null>): string {
   const enabled =
@@ -136,15 +107,13 @@ const persistentInjection = fromCallback(({
           rearmOnCompaction: true,
         };
       }
-      const deadline = formatDeadline(clock, plan.deadlineAt);
       const text =
         plan.kind === 'full'
           ? renderPrompt(PERSISTENT_REMINDER, {
-              deadline,
               notify_user_guidance: notifyUserGuidance(runtime),
               wait_for_bullet: waitForBullet(runtime),
             })
-          : renderPrompt(PERSISTENT_RENEWAL_REMINDER, { deadline });
+          : PERSISTENT_RENEWAL_REMINDER;
       return {
         content: {
           message: {

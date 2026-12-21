@@ -92,11 +92,20 @@ function makeAbabReminderText2(cycleCount: number): string {
   );
 }
 
+function makeAbabForceStopText(cycleCount: number): string {
+  return (
+    '\n\n' +
+    wrapSystemReminder(
+      `The same alternating A/B tool-call cycle persisted for ${String(cycleCount)} checks in a row, so this turn is being ended now. ` +
+        'Write your response in text only with the current blocker, what you tried, and what remains unfinished or unverified; do not claim the request is complete.',
+    )
+  );
+}
+
 const HANDOFF_VETO_TEXT =
-  'This turn was ended by the repeat breaker after the same tool call was issued ' +
-  `${String(REPEAT_FORCE_STOP_STREAK)} times in a row. This step accepts a text response only, ` +
-  'so the tool call was not executed. Reply in text with the current blocker, what you tried, ' +
-  'and what remains unfinished or unverified; do not claim the request is complete.';
+  'This turn was ended by the repeat breaker after repeating tool calls without breaking the loop. ' +
+  'This step accepts a text response only, so the tool call was not executed. Reply in text with the ' +
+  'current blocker, what you tried, and what remains unfinished or unverified; do not claim the request is complete.';
 
 const HANDOFF_VETO_RESULT: ToolDedupeResult = {
   output: HANDOFF_VETO_TEXT,
@@ -603,7 +612,7 @@ export class AgentToolDedupeService extends Service implements IAgentToolDedupeS
       } else if (!this.ababRemindedInStep && index === this.stepCalls.length - 1) {
         const abab = evaluateAbabOscillation(this.ababState, stepBatchSignature(this.stepCalls));
         if (abab.cycleCount >= ABAB_FORCE_STOP_CYCLES) {
-          finalResult = forceStopResult(finalResult, makeAbabReminderText2(abab.cycleCount));
+          finalResult = forceStopResult(finalResult, makeAbabForceStopText(abab.cycleCount));
           this.forceStoppedInStep = true;
           this.ababRemindedInStep = true;
         } else if (abab.cycleCount >= ABAB_REMINDER_2_START) {

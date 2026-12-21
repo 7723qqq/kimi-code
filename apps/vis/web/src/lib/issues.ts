@@ -83,7 +83,7 @@ export function computeIssues(entries: readonly WireEntry[], warnings: readonly 
               severity: 'warning',
               kind: 'missing_tool_result',
               lineNo,
-              summary: `orphan tool.result for #${idSuffix(ev.toolCallId)}`,
+              summary: t('issue.orphanToolResult', { id: idSuffix(ev.toolCallId) }),
               detail: t('wireRow.noPrecedingCall'),
             });
           }
@@ -97,7 +97,10 @@ export function computeIssues(entries: readonly WireEntry[], warnings: readonly 
               severity: 'error',
               kind: 'tool_error',
               lineNo,
-              summary: `${open?.name ?? 'tool'}#${idSuffix(ev.toolCallId)} returned an error`,
+              summary: t('issue.toolReturnedError', {
+                name: open?.name ?? 'tool',
+                id: idSuffix(ev.toolCallId),
+              }),
               detail: result.message ?? result.note,
             });
           }
@@ -106,8 +109,11 @@ export function computeIssues(entries: readonly WireEntry[], warnings: readonly 
               severity: 'info',
               kind: 'tool_truncated',
               lineNo,
-              summary: `${open?.name ?? 'tool'}#${idSuffix(ev.toolCallId)} output truncated`,
-              detail: 'the model saw a paged/dropped partial result',
+              summary: t('issue.toolOutputTruncated', {
+                name: open?.name ?? 'tool',
+                id: idSuffix(ev.toolCallId),
+              }),
+              detail: t('issue.truncatedDetail'),
             });
           }
         } else if (ev.type === 'step.begin') {
@@ -124,7 +130,7 @@ export function computeIssues(entries: readonly WireEntry[], warnings: readonly 
               severity: 'error',
               kind: 'model_filtered',
               lineNo,
-              summary: `step ${ev.step} response filtered by the provider`,
+              summary: t('issue.responseFiltered', { step: String(ev.step) }),
               detail: ev.rawFinishReason ?? ev.providerFinishReason,
             });
           } else if (ev.finishReason === 'max_tokens') {
@@ -132,8 +138,8 @@ export function computeIssues(entries: readonly WireEntry[], warnings: readonly 
               severity: 'warning',
               kind: 'model_max_tokens',
               lineNo,
-              summary: `step ${ev.step} hit the output token cap`,
-              detail: 'the response was cut short at max_tokens',
+              summary: t('issue.hitOutputCap', { step: String(ev.step) }),
+              detail: t('issue.maxTokensDetail'),
             });
           }
         }
@@ -185,8 +191,8 @@ export function computeIssues(entries: readonly WireEntry[], warnings: readonly 
       severity: 'warning',
       kind: 'orphan_tool_call',
       lineNo: info.lineNo,
-      summary: `${info.name}#${idSuffix(id)} has no tool.result`,
-      detail: 'tool.call recorded but no matching tool.result found',
+      summary: t('issue.missingToolResult', { name: info.name, id: idSuffix(id) }),
+      detail: t('issue.missingToolResultDetail'),
     });
   }
   for (const [uuid, info] of stepBeginByUuid) {
@@ -194,8 +200,8 @@ export function computeIssues(entries: readonly WireEntry[], warnings: readonly 
       severity: 'warning',
       kind: 'incomplete_step',
       lineNo: info.lineNo,
-      summary: `step ${info.step} (turn ${info.turnId}) has no step.end`,
-      detail: `uuid ${idSuffix(uuid)}`,
+      summary: t('issue.stepMissingEnd', { step: info.step, turn: info.turnId }),
+      detail: t('issue.uuidDetail', { id: idSuffix(uuid) }),
     });
   }
   if (lastCompactionBegin !== null) {
@@ -203,7 +209,7 @@ export function computeIssues(entries: readonly WireEntry[], warnings: readonly 
       severity: 'warning',
       kind: 'incomplete_compaction',
       lineNo: lastCompactionBegin.lineNo,
-      summary: `${lastCompactionBegin.source} compaction never completed`,
+      summary: t('issue.compactionIncomplete', { source: lastCompactionBegin.source }),
     });
   }
   if (lastPlanEnter !== null) {
@@ -211,7 +217,7 @@ export function computeIssues(entries: readonly WireEntry[], warnings: readonly 
       severity: 'info',
       kind: 'active_plan_mode',
       lineNo: lastPlanEnter.lineNo,
-      summary: `plan mode still active: ${lastPlanEnter.id}`,
+      summary: t('issue.planModeActive', { id: lastPlanEnter.id }),
     });
   }
 

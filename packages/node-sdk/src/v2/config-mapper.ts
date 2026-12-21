@@ -27,6 +27,7 @@ import type { ConfigDiagnostics, KimiConfig } from '#/types';
  */
 export const KIMI_CONFIG_DOMAINS = [
   'providers',
+  'providerRegistries',
   'defaultProvider',
   'defaultModel',
   'models',
@@ -101,6 +102,7 @@ export function diagnosticsToConfigDiagnostics(
 /** The writes needed to reproduce v1 `removeKimiProvider` semantics. */
 export interface ProviderRemovalPlan {
   readonly providers: Record<string, unknown>;
+  readonly providerRegistries?: Record<string, unknown>;
   readonly models: Record<string, unknown>;
   readonly clearDefaultModel: boolean;
   readonly clearDefaultProvider: boolean;
@@ -121,13 +123,42 @@ export interface ProviderRemovalPlan {
  */
 export function planProviderRemoval(input: {
   readonly providers: Record<string, unknown> | undefined;
+  readonly providerRegistries?: Record<string, unknown> | undefined;
   readonly models: Record<string, Record<string, unknown>> | undefined;
   readonly defaultModel: string | undefined;
   readonly defaultProvider: string | undefined;
   readonly providerId: string;
 }): ProviderRemovalPlan {
   const providers = { ...input.providers };
+  const removed = providers[input.providerId];
   delete providers[input.providerId];
+  const registryId =
+    typeof removed === 'object' && removed !== null
+      ? (removed as Record<string, unknown>)['registry']
+      : undefined;
+  const orphanedRegistry =
+    typeof registryId === 'string' &&
+    !Object.values(providers).some(
+      (provider) =>
+        typeof provider === 'object' &&
+        provider !== null &&
+        (provider as Record<string, unknown>)['registry'] === registryId,
+    );
+  let providerRegistries: Record<string, unknown> | undefined;
+  const registry = typeof registryId === 'string' ? input.providerRegistries?.[registryId] : undefined;
+  if (typeof registryId === 'string' && typeof registry === 'object' && registry !== null) {
+    providerRegistries = { ...input.providerRegistries };
+    if (orphanedRegistry) {
+      delete providerRegistries[registryId];
+    } else {
+      const exclude = (registry as { exclude?: unknown }).exclude;
+      const excluded = Array.isArray(exclude) ? exclude.filter((id) => typeof id === 'string') : [];
+      providerRegistries[registryId] = {
+        ...registry,
+        exclude: excluded.includes(input.providerId) ? excluded : [...excluded, input.providerId],
+      };
+    }
+  }
 
   const models: Record<string, unknown> = {};
   let removedDefault = false;
@@ -141,6 +172,7 @@ export function planProviderRemoval(input: {
 
   return {
     providers,
+    ...(providerRegistries === undefined ? {} : { providerRegistries }),
     models,
     clearDefaultModel: removedDefault,
     clearDefaultProvider: input.defaultProvider === input.providerId,

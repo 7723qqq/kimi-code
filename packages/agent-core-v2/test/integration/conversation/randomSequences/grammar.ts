@@ -194,7 +194,7 @@ export function sequenceCommands(config: SequenceConfig, ops: SequenceOps = 'pr'
   const prompt = config.images ? fc.constantFrom<TurnKind>('prompt', 'prompt', 'image') : fc.constant<TurnKind>('prompt');
   const reply = replyPlan(config, ops);
   const nightly: fc.WeightedArbitrary<SequenceCommand>[] = ops === 'nightly' ? [
-    { arbitrary: fc.constant<SequenceCommand>(new BackgroundTaskCommand()), weight: 2 },
+    { arbitrary: fc.constant(new BackgroundTaskCommand()), weight: 2 },
     { arbitrary: fc.tuple(fc.constantFrom<ToolResultCase>('read after write', 'invalid arguments'), fc.nat({ max: 999 })).map(([kind, value]) => new ToolResultCommand(kind, value)), weight: 1 },
   ] : [];
   const optional: fc.WeightedArbitrary<SequenceCommand>[] = config.thinking
@@ -212,10 +212,10 @@ export function sequenceCommands(config: SequenceConfig, ops: SequenceOps = 'pr'
       { arbitrary: fc.constant<SequenceCommand>(new DateChangeCommand()), weight: 1 },
       { arbitrary: mcpEvents(), weight: 1 },
       { arbitrary: fc.tuple(reply, holdPlan(ops)).map(([plan, hold]): SequenceCommand => new InterruptedPromptCommand(plan, hold)), weight: 4 },
-      { arbitrary: fc.constant<SequenceCommand>(new RestartCommand()), weight: 2 },
+      { arbitrary: fc.constant(new RestartCommand()), weight: 2 },
       { arbitrary: fc.tuple(fc.boolean(), fc.nat({ max: 15 })).map(([whole, pick]): SequenceCommand => new ForkCommand(whole, pick)), weight: 2 },
-      { arbitrary: fc.constant<SequenceCommand>(new UndoCommand()), weight: 2 },
-      { arbitrary: fc.constant<SequenceCommand>(new UndoResubmitCommand()), weight: 3 },
+      { arbitrary: fc.constant(new UndoCommand()), weight: 2 },
+      { arbitrary: fc.constant(new UndoResubmitCommand()), weight: 3 },
       { arbitrary: fc.boolean().map((rejected): SequenceCommand => new CompactCommand(rejected)), weight: 1 },
       { arbitrary: fc.constantFrom<PermissionMode>('manual', 'yolo', 'auto').map((mode): SequenceCommand => new PermissionCommand(mode)), weight: 1 },
       ...nightly,
@@ -226,7 +226,7 @@ export function sequenceCommands(config: SequenceConfig, ops: SequenceOps = 'pr'
 function planEvents(): fc.Arbitrary<SequenceCommand> {
   return fc.oneof(
     { arbitrary: fc.constant<SequenceCommand>(new PlanModeCommand()), weight: 3 },
-    { arbitrary: fc.constant<SequenceCommand>(new ClearPlanCommand()), weight: 1 },
+    { arbitrary: fc.constant(new ClearPlanCommand()), weight: 1 },
   );
 }
 
@@ -806,7 +806,7 @@ export class McpToolsCommand implements SequenceCommand {
       case 'add': {
         const name = `lookup${String(change)}`;
         await conversation.changeMcpTools(
-          (server) => server.addTool(mcpTool(name, `Look up page ${String(change)} of the docs.`)),
+          (server) =>{  server.addTool(mcpTool(name, `Look up page ${String(change)} of the docs.`)); },
           (tools) => tools.some((tool) => tool.name === name),
         );
         state.mcpTools.push(name);
@@ -816,7 +816,7 @@ export class McpToolsCommand implements SequenceCommand {
         const name = state.mcpTools.at(-1)!;
         const description = `Search the docs, revision ${String(change)}.`;
         await conversation.changeMcpTools(
-          (server) => server.updateTool(name, { description }),
+          (server) =>{  server.updateTool(name, { description }); },
           (tools) => tools.some((tool) => tool.name === name && tool.description === description),
         );
         return `the MCP server changes the description of ${name}`;
@@ -824,7 +824,7 @@ export class McpToolsCommand implements SequenceCommand {
       case 'remove': {
         const name = state.mcpTools.pop()!;
         await conversation.changeMcpTools(
-          (server) => server.removeTool(name),
+          (server) =>{  server.removeTool(name); },
           (tools) => !tools.some((tool) => tool.name === name),
         );
         return `the MCP server removes ${name}`;

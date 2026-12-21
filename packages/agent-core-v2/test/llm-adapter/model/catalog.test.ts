@@ -782,7 +782,7 @@ describe('ModelCatalog ping', () => {
       );
       const result = await catalog.ping('k1');
       expect(result).toMatchObject({ ok: true, text: 'pong', finishReason: 'completed' });
-      expect(result.usage).toEqual(emptyUsage());
+      expect(result.usage).toEqual({ ...emptyUsage(), cacheReported: true });
       expect(result.durationMs).toBeGreaterThanOrEqual(0);
     } finally {
       host.dispose();

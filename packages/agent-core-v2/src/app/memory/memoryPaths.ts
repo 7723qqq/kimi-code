@@ -71,10 +71,13 @@ export function extractTitle(body: string, fileName: string): string {
 }
 
 export function detectType(body: string): MemoryType {
-  const fmMatch = body.match(/^---[\s\S]*?type:\s*(\w+)/m);
-  if (fmMatch && fmMatch[1]) {
-    const t = fmMatch[1] as MemoryType;
-    if (isValidMemoryType(t)) return t;
+  const front = body.match(/^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/);
+  if (front !== null && front[1] !== undefined) {
+    const fmMatch = front[1].match(/^type:\s*(\w+)/m);
+    if (fmMatch && fmMatch[1]) {
+      const t = fmMatch[1] as MemoryType;
+      if (isValidMemoryType(t)) return t;
+    }
   }
   const headingMatch = body.match(/^##\s+(decision|pattern|lesson|reference)/im);
   if (headingMatch && headingMatch[1]) {
@@ -89,7 +92,7 @@ function isValidMemoryType(t: string): boolean {
 }
 
 export function parseAppliesTo(body: string): string[] {
-  const front = body.match(/^---[\s\S]*?\n---/);
+  const front = body.match(/^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/);
   if (front === null) return [];
   const block = front[0];
   const patterns: string[] = [];

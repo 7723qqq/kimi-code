@@ -11,6 +11,7 @@ import {
 import { withDesktopLoginSource } from '../../lib/loginSource';
 import { createDesktopAuthWake, createDesktopOAuthAutoOpen, createWebAuthWake, createWebOAuthAutoOpen, isHttpUrl } from '@moonshot-ai/app-client/lib';
 import { ActionCard, AuthStateIcon, Button, Dialog, Icon, Spinner } from '@moonshot-ai/app-ui';
+import { PlatformLoginOptions } from '@moonshot-ai/app-components';
 import BrandLogo from '../onboarding/BrandLogo.vue';
 
 const { t } = useI18n();
@@ -85,6 +86,11 @@ function startLogin(region?: OAuthRegion): void {
   void startFlow(region);
 }
 
+function onPlatformSuccess(): void {
+  emit('success');
+  emit('close');
+}
+
 async function copyLink(): Promise<void> {
   if (!flow.value) return;
   const ok = await copyTextToClipboard(verificationUriComplete.value);
@@ -113,19 +119,22 @@ function formatSeconds(s: number): string {
 <template>
   <Dialog v-model:open="open" :size="phase === 'choice' ? 'md' : 'sm'" :title="title ?? t('login.title')" :close-on-overlay="false" @close="close">
 
-    <div v-if="phase === 'choice'" class="nb-cards">
-      <ActionCard
-        v-for="card in loginCards"
-        :key="card.region ?? 'oauth'"
-        :disabled="card.disabled"
-        @select="startLogin(card.region)"
-      >
-        <template #leading><BrandLogo :size="40" /></template>
-        <i18n-t :keypath="card.titleKey" tag="span">
-          <template v-if="card.domain" #domain><span class="nb-domain">{{ card.domain }}</span></template>
-        </i18n-t>
-        <template v-if="card.hintKey" #hint>{{ t(card.hintKey) }}</template>
-      </ActionCard>
+    <div v-if="phase === 'choice'" class="nb-choice">
+      <div class="nb-cards">
+        <ActionCard
+          v-for="card in loginCards"
+          :key="card.region ?? 'oauth'"
+          :disabled="card.disabled"
+          @select="startLogin(card.region)"
+        >
+          <template #leading><BrandLogo :size="40" /></template>
+          <i18n-t :keypath="card.titleKey" tag="span">
+            <template v-if="card.domain" #domain><span class="nb-domain">{{ card.domain }}</span></template>
+          </i18n-t>
+          <template v-if="card.hintKey" #hint>{{ t(card.hintKey) }}</template>
+        </ActionCard>
+      </div>
+      <PlatformLoginOptions v-if="!props.remoteHost" @success="onPlatformSuccess" />
     </div>
 
     <!-- Starting (brief spinner) -->
@@ -216,11 +225,18 @@ function formatSeconds(s: number): string {
 </template>
 
 <style scoped>
+.nb-choice {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  max-height: 68vh;
+  overflow-y: auto;
+  padding: var(--space-2) 0 var(--space-4);
+}
 .nb-cards {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  padding: var(--space-2) 0 var(--space-4);
 }
 .nb-domain {
   font-weight: var(--weight-semibold);

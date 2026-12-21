@@ -22,7 +22,7 @@ function toggleTerminalPanel(): void {
   terminalStore.toggle(workspacesStore().activePanelRoot);
 }
 
-const panelApi = inject(panelApiKey, undefined);
+const panelApi = inject(panelApiKey);
 const panelOpen = computed(() => panelApi?.isVisible() ?? false);
 
 function toggleRightPanel(): void {

@@ -370,19 +370,20 @@ export class AgentPromptProjection {
     );
     const messageId = accepted.length === 1 ? accepted[0]!.id : newMessageId();
     const origin = accepted.length === 1 ? accepted[0]!.projection.origin : merged.origin;
+    const inTurnOrigin = markInTurnOrigin(origin);
     const message = {
       role: 'user',
       content: merged.content,
       attributes: {
         promptId: messageId,
-        origin: markInTurnOrigin(origin),
+        origin: inTurnOrigin,
       },
     } as UserMessage;
     const pending = {
       content: merged.content,
       promptIds,
       messageId,
-      origin,
+      origin: inTurnOrigin,
       message,
       turnSteerSent: turnId !== undefined,
     };

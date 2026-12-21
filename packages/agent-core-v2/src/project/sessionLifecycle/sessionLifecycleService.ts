@@ -72,7 +72,7 @@ import { IProjectContext } from "#/project/projectContext/projectContext";
 import { IProjectTrust } from "#/project/projectTrust/projectTrust";
 import { IUserAgentProfileLoader } from "#/project/projectAgentProfileLoader/userAgentProfileLoader";
 import { IPluginAgentProfileLoader } from "#/project/projectAgentProfileLoader/pluginAgentProfileLoader";
-import { IProjectMcpService } from "#/project/projectMcp/projectMcp";
+import type { IProjectMcpService } from "#/project/projectMcp/projectMcp";
 import { PLUGIN_SKILL_SOURCE_ID, MANAGED_PLUGIN_SKILL_SOURCE_ID } from "#/features/skill/catalog/skillSource";
 import { agentScopeOf, sessionDirOf, sessionScopeOf } from "./internal/addressing";
 import { SessionArchived, SessionDeleted, SessionRestored } from "./sessionLifecycleEvents";
@@ -93,7 +93,8 @@ import { IExplicitAgentProfileLoader } from "#/project/projectAgentProfileLoader
 import { IProjectService } from "#/app/project/project";
 import { IExtraAgentProfileLoader } from "#/project/projectAgentProfileLoader/extraAgentProfileLoader";
 import { assertForkTurnIndex, sliceMainRecordsForFork, sliceRecordsBeforePendingWork, sliceSubagentRecordsAtTime } from "#/wire/forkTurnSlice";
-import { type CreateChildSessionOptions, type CreateSessionOptions, type ForkSessionOptions, type MoveSessionOptions, type ResumeSessionOptions, type SessionArchivedEvent, type SessionClosedEvent, type SessionCloseReason, type SessionCreatedEvent, type SessionCreateSource, type SessionForkedEvent, type SessionWillCloseEvent, type SessionWillCreateEvent, ISessionLifecycleService } from "./sessionLifecycle";
+import type { ISessionLifecycleService } from "./sessionLifecycle";
+import { type CreateChildSessionOptions, type CreateSessionOptions, type ForkSessionOptions, type MoveSessionOptions, type ResumeSessionOptions, type SessionArchivedEvent, type SessionClosedEvent, type SessionCloseReason, type SessionCreatedEvent, type SessionCreateSource, type SessionForkedEvent, type SessionWillCloseEvent, type SessionWillCreateEvent } from "./sessionLifecycle";
 
 type MaterializeSessionOptions = Omit<CreateSessionOptions, 'sessionId'> & {
   readonly sessionId: string;
@@ -211,7 +212,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     const workdir = await this.openWorkdir(environment, workDir, true);
     await workdir.skills
       .reloadSources(SESSION_CREATE_RELOAD_SKILL_SOURCES)
-      .catch(() => undefined);
+      .catch(() => {});
     const handle = await this.materializeSession({ ...effective, sessionId }, environment, workdir);
     const clientKind = opts.clientKind ?? this.bootstrap.clientKind;
     const visibility = initialVisibility(clientKind);
@@ -248,7 +249,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
               environmentCwd: environment?.cwd,
             })
           : undefined;
-      const defaultPlanMode = this.config.get<boolean>(DEFAULT_PLAN_MODE_SECTION) === true;
+      const defaultPlanMode =  this.config.get<boolean>(DEFAULT_PLAN_MODE_SECTION);
       const defaultSwarmMode = parseBooleanEnv(this.bootstrap.getEnv(SWARM_MODE_ENV)) === true;
       if (defaultPlanMode || defaultSwarmMode) {
         const mainAgent = main ?? (await ensureMainAgent(handle));
@@ -390,7 +391,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         }).catch(() => {});
         throw error;
       });
-      await this.trackWorktreeRelocation(oldWorkDir, nextWorkDir, relocated).catch(() => undefined);
+      await this.trackWorktreeRelocation(oldWorkDir, nextWorkDir, relocated).catch(() => {});
       return relocated;
     } finally {
       lease.release();
@@ -784,14 +785,14 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
               accessor.get(ISessionMcpService);
             });
             container.anchorKernelEntry(
-              () => telemetryBinding.dispose(),
+              () =>{  telemetryBinding.dispose(); },
               'telemetry:session-context',
             );
             container.anchorKernelEntry(() => { workdir.dispose(); }, 'sessionLifecycle:workdir');
             const presence = container
               .invokeFunction((accessor) => accessor.get(ISessionPresence))
               .markOpen(sessionDir);
-            container.anchorKernelEntry(() => presence.dispose(), 'sessionLifecycle:presence');
+            container.anchorKernelEntry(() =>{  presence.dispose(); }, 'sessionLifecycle:presence');
             this._onWillCreateSession.fire({
               sessionId: opts.sessionId,
               onDidCreateScope: scopeCreated.event,
@@ -829,7 +830,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       ]);
     } catch (error) {
       void handle.dispose();
-      void this.explicitAgentProfileLoader.reload().catch(() => undefined);
+      void this.explicitAgentProfileLoader.reload().catch(() => {});
       throw error;
     }
     this.sessions.set(opts.sessionId, handle);
@@ -1140,7 +1141,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
   async delete(sessionId: string): Promise<void> {
     const inflight = this.resuming.get(sessionId);
     if (inflight !== undefined) {
-      await inflight.catch(() => undefined);
+      await inflight.catch(() => {});
     }
     const handle = this.sessions.get(sessionId);
     const summary = await this.index.get(sessionId);
@@ -1323,11 +1324,12 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
           hostFs: this.hostFs,
           workspaceId: this.workspaceId,
           sessionDir: targetSessionDir,
-          sessionId: targetId!,
+          sessionId: targetId,
         });
       }
 
-      const title = opts.title ?? `Fork: ${sourceMeta?.title || sourceId}`;
+      const sourceTitle = sourceMeta?.title;
+      const title = opts.title ?? `Fork: ${sourceTitle ? sourceTitle : sourceId}`;
       const now = Date.now();
       const agents: Record<string, AgentMeta> = {};
       for (const agentId of retainedAgentIds) {

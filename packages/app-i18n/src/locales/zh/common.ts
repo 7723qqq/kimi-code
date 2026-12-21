@@ -9,4 +9,7 @@ export default {
   increase: '增大',
   errorBoundaryTitle: '出错了',
   errorBoundaryRetry: '重试',
+  mascotLabel: 'Kimi 吉祥物',
+  browserControlTitle: 'Kimi 浏览器控制',
+  browserOverlayTitle: 'Kimi 浏览器浮层',
 } as const;

@@ -59,13 +59,14 @@ export class AgentTestScopeGuardService extends Disposable implements IAgentTest
   private async observe(ctx: ToolDidExecuteContext): Promise<void> {
     if (!this.enabled || this.warnedThisTurn) return;
     if (ctx.outcome !== 'executed') return;
-    if (ctx.toolCall.name !== 'Bash') return;
+    if (ctx.toolCall.name !== 'Bash' && ctx.toolCall.name !== 'PowerShell') return;
     const args = ctx.args as Record<string, unknown> | undefined;
     const command = typeof args?.['command'] === 'string' ? args['command'] : undefined;
     if (command === undefined) return;
+    const argCwd = typeof args?.['cwd'] === 'string' && args['cwd'].length > 0 ? args['cwd'] : undefined;
     const warning = wholeSuiteRunWarning({
       command,
-      cwd: this.sessionContext.cwd,
+      cwd: argCwd ?? this.sessionContext.cwd,
       workspaceRoot: await this.repositoryRoot(),
     });
     if (warning === undefined) return;

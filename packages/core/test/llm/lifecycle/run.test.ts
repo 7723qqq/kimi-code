@@ -77,7 +77,7 @@ describe('resolved context budget', () => {
   }];
 
   it.each([
-    { usedTokens: undefined, messages: undefined, maxTokens: 1017 },
+    { usedTokens: undefined, messages: undefined, maxTokens: 988 },
     { usedTokens: 0, messages: undefined, maxTokens: 1024 },
     { usedTokens: 800, messages: undefined, maxTokens: 224 },
     { usedTokens: 2048, messages: undefined, maxTokens: 1 },
@@ -90,7 +90,7 @@ describe('resolved context budget', () => {
         }),
         createUserMessage('hi'),
       ],
-      maxTokens: 217,
+      maxTokens: 195,
     },
   ])('budgets the resolved request with usage $usedTokens and output cap $maxTokens', async ({ usedTokens, messages, maxTokens }) => {
     const sentBodies: Record<string, unknown>[] = [];

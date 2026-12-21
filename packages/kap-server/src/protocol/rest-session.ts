@@ -513,6 +513,47 @@ export const optimizePromptSessionResponseSchema = z.object({
 });
 export type OptimizePromptSessionResponse = z.infer<typeof optimizePromptSessionResponseSchema>;
 
+export const shellCommandSessionRequestSchema = z
+  .object({
+    command: z.string().min(1),
+    command_id: z.string().min(1).optional(),
+  })
+  .strict();
+export type ShellCommandSessionRequest = z.infer<typeof shellCommandSessionRequestSchema>;
+
+export const shellCommandSessionResponseSchema = z.object({
+  stdout: z.string(),
+  stderr: z.string(),
+  is_error: z.boolean().optional(),
+  backgrounded: z.boolean().optional(),
+});
+export type ShellCommandSessionResponse = z.infer<typeof shellCommandSessionResponseSchema>;
+
+export const cancelShellCommandSessionRequestSchema = z
+  .object({
+    command_id: z.string().min(1),
+  })
+  .strict();
+export type CancelShellCommandSessionRequest = z.infer<typeof cancelShellCommandSessionRequestSchema>;
+
+export const cancelShellCommandSessionResponseSchema = z.object({
+  cancelled: z.literal(true),
+});
+export type CancelShellCommandSessionResponse = z.infer<typeof cancelShellCommandSessionResponseSchema>;
+
+export const superAgentModeSessionRequestSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+  })
+  .strict();
+export type SuperAgentModeSessionRequest = z.infer<typeof superAgentModeSessionRequestSchema>;
+
+export const superAgentModeSessionResponseSchema = z.object({
+  enabled: z.boolean(),
+  reason: z.string().optional(),
+});
+export type SuperAgentModeSessionResponse = z.infer<typeof superAgentModeSessionResponseSchema>;
+
 export const listSessionChildrenQuerySchema = cursorQuerySchema.and(
   z.object({
     busy: booleanQueryParam,

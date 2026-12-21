@@ -1,6 +1,6 @@
-import type { LlmRecovery } from '#/llm/policy/recovery';
+import type { LlmRecovery } from '@moonshot-ai/core/llm/policy/recovery';
 import type { LlmCredentialProvider } from '@moonshot-ai/core/llm/request';
-import { log } from '#/utils/log';
+import { log } from '@moonshot-ai/core/utils/log';
 
 export async function runWithCredentialRecovery<T>(
   credentialProvider: LlmCredentialProvider | undefined,

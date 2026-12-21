@@ -10,12 +10,12 @@ import {
   ignoredSamplingParamsForModel,
   reasoningEffortForModel,
   resolveModelFamily,
-} from '#/llm/modelFamily';
-import { mediaFileIdOf, mediaUrlOf } from '#/llm/protocol/kit/media';
-import { withExtras } from '#/llm/protocol/kit/params';
-import type { NativeModule, PipelineSpec } from '#/llm/protocol/pipeline';
-import type { LlmModule, ToolMessageConversion } from '#/llm/protocol/protocol';
-import type { MediaSupport } from '#/llm/protocol/rules/media';
+} from '@moonshot-ai/core/llm/modelFamily';
+import { mediaFileIdOf, mediaUrlOf } from '@moonshot-ai/core/llm/protocol/kit/media';
+import { withExtras } from '@moonshot-ai/core/llm/protocol/kit/params';
+import type { NativeModule, PipelineSpec } from '@moonshot-ai/core/llm/protocol/pipeline';
+import type { LlmModule, ToolMessageConversion } from '@moonshot-ai/core/llm/protocol/protocol';
+import type { MediaSupport } from '@moonshot-ai/core/llm/protocol/rules/media';
 
 import { sanitizeToolCallId } from '../tool-call-id';
 import type { OpenAIContentPart, OpenAIWireMessage, OpenAIWireToolCall } from './contract';
@@ -254,9 +254,11 @@ function encodeThinking(
   thinking: ThinkingRequestOptions | undefined,
   module: OpenAIModule,
 ): Partial<OpenAIParams> | undefined {
-  const effort = thinking === undefined ? undefined : resolveReasoningEffort(thinking, module.model.spec);
-  if (effort !== undefined) return { reasoning_effort: effort };
-  if (thinking?.effort === 'off' || !replaysThinkHistory(module)) return undefined;
+  if (thinking !== undefined) {
+    const effort = resolveReasoningEffort(thinking, module.model.spec);
+    return effort === undefined ? undefined : { reasoning_effort: effort };
+  }
+  if (!replaysThinkHistory(module)) return undefined;
   const capability = module.model.spec.capability;
   if (capability?.thinking === false) return undefined;
   return { reasoning_effort: reasoningEffortForModel(module.model.spec.name)?.historyDefault ?? 'medium' };

@@ -1,31 +1,40 @@
 import {
+  allocateProviderRegistryId,
   applyCustomRegistryEntries,
   credentialEnvHints,
   customRegistryReplacementKeys,
   CustomRegistryApiError,
   fetchCustomRegistry,
+  findProviderRegistryId,
   reconcileProviderCredentialUpdate,
+  resolveProviderRegistryApiKey,
   type CustomRegistryProviderEntry,
-  type CustomRegistrySource,
+  type CustomRegistryTarget,
   type ManagedKimiConfigShape,
 } from '@moonshot-ai/kimi-code-oauth';
+import { nonEmptyString } from '@moonshot-ai/kimi-code-oauth/provider-credential';
 
 import { Error2 } from '#/_base/errors/errors';
-import { isRecord } from '#/_base/utils/guards';
 import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
 import { IConfigService } from '#/app/config/config';
 import { IModelCatalog } from '#/llm-adapter/model/catalog';
 import { type ModelsSection } from '#/llm-adapter/model/model';
-import { type ProviderConfig, type ProvidersSection } from '#/llm-adapter/provider/provider';
+import {
+  type ProviderConfig,
+  type ProviderRegistriesSection,
+  type ProvidersSection,
+} from '#/llm-adapter/provider/provider';
 
 import {
   DEFAULT_MODEL_SECTION,
   DEFAULT_PROVIDER_SECTION,
   MODELS_SECTION,
+  PROVIDER_REGISTRIES_SECTION,
   PROVIDERS_SECTION,
   THINKING_SECTION,
 } from './configSection';
 import { ModelsDevImportErrors } from './errors';
+import { migrateLegacyRegistrySources } from './registryMigration';
 import { IKosongConfigService } from './kosongConfig';
 import { modelsDevProviderModels, resolveModelsDevImport } from './modelsDev';
 import {
@@ -207,16 +216,25 @@ export class ModelsDevImportService implements IModelsDevImportService {
   ): Promise<ImportCustomRegistryResult> {
     const { url } = options;
     const config = await this.readyConfig();
-    const initialProviders = config.inspect<ProvidersSection>(PROVIDERS_SECTION).userValue ?? {};
-    const source: CustomRegistrySource = {
-      kind: 'apiJson',
-      url,
-      apiKey: options.apiKey ?? registryKeyFromExisting(initialProviders, url) ?? '',
-    };
+    await migrateLegacyRegistrySources(config);
+    const initialRegistries =
+      config.inspect<ProviderRegistriesSection>(PROVIDER_REGISTRIES_SECTION).userValue ?? {};
+    const initialRegistryId = findProviderRegistryId(initialRegistries, url);
+    const submittedKey =
+      options.apiKey === undefined ? undefined : (nonEmptyString(options.apiKey) ?? '');
+    const registry =
+      submittedKey === undefined
+        ? initialRegistryId !== undefined
+          ? { ...initialRegistries[initialRegistryId]!, url, exclude: undefined }
+          : { url }
+        : submittedKey === ''
+          ? { url }
+          : { url, apiKey: submittedKey };
 
     let entries: Record<string, CustomRegistryProviderEntry>;
     try {
-      entries = await fetchCustomRegistry(source, {
+      const apiKey = resolveProviderRegistryApiKey(initialRegistryId ?? url, registry);
+      entries = await fetchCustomRegistry({ url, apiKey }, {
         fetchImpl: upstreamFetch() as unknown as typeof fetch,
         userAgent: await this.outboundUserAgent(),
         signal: AbortSignal.timeout(UPSTREAM_FETCH_TIMEOUT_MS),
@@ -243,6 +261,16 @@ export class ModelsDevImportService implements IModelsDevImportService {
 
     await config.reload();
     const providers = config.inspect<ProvidersSection>(PROVIDERS_SECTION).userValue ?? {};
+    const registries =
+      config.inspect<ProviderRegistriesSection>(PROVIDER_REGISTRIES_SECTION).userValue ?? {};
+    const currentRegistryId = findProviderRegistryId(registries, url);
+    const target: CustomRegistryTarget = {
+      id: currentRegistryId ?? allocateProviderRegistryId(registries, url),
+      registry:
+        submittedKey === undefined && currentRegistryId !== undefined
+          ? { ...registries[currentRegistryId]!, url, exclude: undefined }
+          : registry,
+    };
     for (const entry of Object.values(entries)) {
       if (providers[entry.id]?.oauth !== undefined) {
         throw new Error2(
@@ -258,14 +286,15 @@ export class ModelsDevImportService implements IModelsDevImportService {
       config.inspect<ManagedKimiConfigShape['thinking']>(THINKING_SECTION).userValue;
     const next = {
       providers: { ...providers },
+      providerRegistries: { ...registries },
       models: { ...config.inspect<ModelsSection>(MODELS_SECTION).userValue },
     } as ManagedKimiConfigShape;
     next.defaultModel = previousDefault;
     next['defaultProvider'] = previousDefaultProvider;
     next.thinking = previousThinking;
-    const replacementKeys = customRegistryReplacementKeys(next, entries, source);
+    const replacementKeys = customRegistryReplacementKeys(next, entries, target.id);
     try {
-      applyCustomRegistryEntries(next, entries, source);
+      applyCustomRegistryEntries(next, entries, target);
     } catch (error) {
       throw new Error2(
         codes.REGISTRY_IMPORT_INVALID,
@@ -286,6 +315,7 @@ export class ModelsDevImportService implements IModelsDevImportService {
     }
     const sections: Record<string, unknown> = {
       [PROVIDERS_SECTION]: next.providers,
+      [PROVIDER_REGISTRIES_SECTION]: next.providerRegistries,
       [MODELS_SECTION]: next.models,
     };
     const expectedValues: Record<string, unknown> = {};
@@ -334,18 +364,6 @@ async function seedDefaultModelWhenUnset(config: IConfigService, alias: string):
   const current = config.inspect<string>(DEFAULT_MODEL_SECTION).userValue;
   if (current !== undefined && current.trim() !== '') return;
   await config.replace(DEFAULT_MODEL_SECTION, alias);
-}
-
-function registryKeyFromExisting(providers: ProvidersSection, url: string): string | undefined {
-  for (const provider of Object.values(providers)) {
-    if (!isRecord(provider)) continue;
-    const source = provider['source'];
-    if (isRecord(source) && source['kind'] === 'apiJson' && source['url'] === url) {
-      const key = source['apiKey'];
-      if (typeof key === 'string' && key.length > 0) return key;
-    }
-  }
-  return undefined;
 }
 
 function truncateUpstreamMessage(err: unknown, limit = 300): string {

@@ -198,7 +198,7 @@ export class ConversationFeed implements IDisposable {
 
   undo(turnId: string): Promise<readonly string[]> {
     const run = this.undoQueue.then(() => this.undoNow(turnId));
-    this.undoQueue = run.catch(() => undefined);
+    this.undoQueue = run.catch(() => {});
     return run;
   }
 
@@ -245,7 +245,6 @@ export class ConversationFeed implements IDisposable {
     this.listeners.clear();
     this.live.clear();
     this.tools.clear();
-    this.streamToolIds.clear();
   }
 
   private async start(): Promise<void> {
@@ -267,15 +266,6 @@ export class ConversationFeed implements IDisposable {
         if (this.beforeReplay !== undefined || !this.started) return;
         const cleared = clearConversationRetry(this.state, event.turnId);
         if (cleared !== this.state) this.commit(cleared);
-      }),
-      onCoreLoopEvent(bus, 'step.ended', (event) => {
-        this.streamToolIds.delete(stepKey(event.turnId, event.step));
-      }),
-      onCoreLoopEvent(bus, 'turn.ended', (event) => {
-        const prefix = `${event.turnId}:`;
-        for (const key of this.streamToolIds.keys()) {
-          if (key.startsWith(prefix)) this.streamToolIds.delete(key);
-        }
       }),
       bus.subscribe(WarningIssued, (event) => {
         this.notify({ level: 'warning', title: event.message, code: event.code });
@@ -334,7 +324,6 @@ export class ConversationFeed implements IDisposable {
     this.beforeReplay ??= this.state;
     this.dropLive(() => true);
     this.tools.clear();
-    this.streamToolIds.clear();
   }
 
   private didReplay(replayed: ConversationState, ok: boolean): void {
@@ -426,7 +415,9 @@ export class ConversationFeed implements IDisposable {
         return;
       }
       case 'tool_call_part': {
-        const toolCallId = this.streamToolIds.get(stepKey(turnNumber, step))?.get(part.index);
+        const toolCallId =
+          part.toolCallId ??
+          this.streamToolIds.get(stepKey(turnNumber, step))?.get(part.index);
         if (toolCallId === undefined) return;
         this.onToolCallDelta(turnNumber, toolCallId, undefined, part.argumentsPart ?? undefined);
         return;
@@ -730,6 +721,7 @@ export class ConversationFeed implements IDisposable {
     }
   }
 }
+
 
 function stepKey(turnId: number, step: number): string {
   return `${turnId}:${step}`;

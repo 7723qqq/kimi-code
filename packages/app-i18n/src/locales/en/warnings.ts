@@ -49,6 +49,8 @@ export default {
   promptFailedMessage: "The message couldn't start. A hook or attachment may have failed. Check them and send again",
   providerRefreshFailedMessage: '{provider}: {reason}',
   providerRefreshFailedTitle: 'Model refresh failed',
+  modelMigrationRetiredTitle: 'Default model retired',
+  modelMigrationRetiredMessage: '{from} is no longer available as the default model; switch to {to}.',
   sendFailedTitle: 'Send failed',
   sendFailedNoDefaultModelMessage: 'No default model is configured. Choose a model again in Settings',
   modelUnavailable: {

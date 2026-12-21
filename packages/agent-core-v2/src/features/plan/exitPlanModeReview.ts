@@ -14,20 +14,25 @@ import type { IAgentPlanService } from './plan';
 function planPreflightResult(
   display: Extract<NonNullable<ResolvedToolExecutionHookContext['execution']['display']>, { kind: 'plan_review' }>,
 ): BeforeExecuteDecision {
-  const lines = ['Plan preflight review did not pass. Fix the findings and call ExitPlanMode again.'];
   const preflight = display.preflight;
   if (preflight === undefined) {
-    lines.push('- preflight review is unavailable');
-  } else {
-    for (const finding of preflight.findings) {
-      if (finding.severity !== 'blocking') continue;
-      lines.push(`- [${finding.area}] ${finding.finding}`);
-      if (finding.requiredFix !== undefined) {
-        lines.push(`  Required fix: ${finding.requiredFix}`);
-      }
-    }
-    if (lines.length === 1) lines.push(`- ${preflight.summary}`);
+    return {
+      veto: {
+        isError: true,
+        output:
+          'Plan preflight review is unavailable (reviewer failed or timed out). This is not necessarily a plan defect. Retry ExitPlanMode once; if it fails again, tell the user that plan review is unavailable instead of rewriting the plan in a loop.',
+      },
+    };
   }
+  const lines = ['Plan preflight review did not pass. Fix the findings and call ExitPlanMode again.'];
+  for (const finding of preflight.findings) {
+    if (finding.severity !== 'blocking') continue;
+    lines.push(`- [${finding.area}] ${finding.finding}`);
+    if (finding.requiredFix !== undefined) {
+      lines.push(`  Required fix: ${finding.requiredFix}`);
+    }
+  }
+  if (lines.length === 1) lines.push(`- ${preflight.summary}`);
   return { veto: { isError: false, output: lines.join('\n') } };
 }
 
@@ -35,6 +40,8 @@ const PLAN_REVIEW_NON_INTERACTIVE_MESSAGE =
   'Nobody can review this plan in a non-interactive run, so plan mode stays active for the rest of this run and you cannot edit files other than the plan file.';
 
 export class ExitPlanModeReview {
+  private consecutivePreflightUnavailable = 0;
+
   constructor(
     private readonly plan: IAgentPlanService,
     private readonly toolApproval: IAgentToolApprovalService,
@@ -47,7 +54,20 @@ export class ExitPlanModeReview {
     const display = context.execution.display;
     if (display?.kind !== 'plan_review') return undefined;
     if (display.plan.trim().length === 0) return undefined;
-    if (display.preflight === undefined || !display.preflight.ok) {
+    if (display.preflight === undefined) {
+      this.consecutivePreflightUnavailable += 1;
+      const exhausted = this.consecutivePreflightUnavailable >= 2;
+      return {
+        veto: {
+          isError: true,
+          output: exhausted
+            ? 'Plan preflight review is persistently unavailable. Stop calling ExitPlanMode and report this failure to the user.'
+            : 'Plan preflight review is unavailable (reviewer failed or timed out). This is not necessarily a plan defect. Retry ExitPlanMode once; if it fails again, tell the user that plan review is unavailable instead of rewriting the plan in a loop.',
+        },
+      };
+    }
+    this.consecutivePreflightUnavailable = 0;
+    if (!display.preflight.ok) {
       return planPreflightResult(display);
     }
     this.trackPlanTelemetry('plan_submitted', {

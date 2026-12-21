@@ -59,7 +59,7 @@ describe('FontUiPreview', () => {
     expect(root.querySelector('.fup-composer-gap')).not.toBeNull();
     expect(root.querySelector('.wordmark')).not.toBeNull();
     expect(root.querySelector('.mascot-peek')).not.toBeNull();
-    expect(root.textContent).toContain('选一个适合着陆的平坦区域');
+    expect(root.textContent).toContain('Pick a flat area suitable for landing');
     expect(root.textContent).toContain('Type a message…');
     expect(root.textContent).toContain('Always Ask');
     expect(icons(root)).toEqual(

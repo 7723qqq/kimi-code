@@ -67,7 +67,7 @@ export const waitForTool: ToolDefinition = defineTool({
         type: 'integer',
         minimum: 1,
         maximum: WAIT_FOR_MAX_TIMEOUT_S,
-        description: `Maximum time to wait, in seconds (1-${String(WAIT_FOR_MAX_TIMEOUT_S)}). A timeout is not an error: the tool returns the tasks that are still running, and you can call it again to keep waiting.`,
+        description: `Maximum time to wait, in seconds (1-${String(WAIT_FOR_MAX_TIMEOUT_S)}). A timeout is not an error: prefer continuing other work over repeatedly waiting.`,
       },
       task_id: {
         type: 'string',

@@ -18,7 +18,7 @@ import { canPickWorkspaceDirectory, pickNativeFile } from '../../lib/nativeWorks
 import { saveDefaultOpenInTarget, useDefaultOpenInTarget } from '@moonshot-ai/app-components';
 import { canSetDockIconChoice, useDockIconChoice, type DockIconChoice } from '../../lib/dockIconChoice';
 import {
-  buildSecondaryModelPatch,
+  groupModelsByProvider,
   logWarn,
   nativePath,
   workspaceRootKey,
@@ -38,9 +38,16 @@ import { isSleepPreventionMode } from '../../../shared/prevent-sleep';
 import { downloadTraceLog, isTraceEnabled, setTraceEnabled } from '@moonshot-ai/app-client/trace';
 import { useUpdateStatus, type UpdateCheckResult } from '@moonshot-ai/app-client/composables';
 import type { ColorScheme, FontScale } from '@moonshot-ai/app-client/client';
-import type { AppConfig, AppModel, ManagedQuotaResult, ManagedUserInfo } from '../../api/types';
+import type {
+  AppConfig,
+  AppConfigPatch,
+  AppModel,
+  ManagedQuotaResult,
+  ManagedUserInfo,
+  SecondaryModelConfigPatch,
+} from '../../api/types';
 import PlanUsageCard from './PlanUsageCard.vue';
-import { SecondaryModelPicker } from '@moonshot-ai/app-components';
+import { SecondaryModelSettings, SingleModelEffortPicker } from '@moonshot-ai/app-components';
 import { PlanUpgradeCard } from '@moonshot-ai/app-components';
 import { Avatar, Badge, Button, Dialog, Field, Icon, IconButton, Input, NumberInput, SegmentedControl, Select, Switch, Tooltip } from '@moonshot-ai/app-ui';
 import type { BrowserSettingsSection } from '../../../shared/browser-data';
@@ -244,22 +251,28 @@ async function onTowerChange(on: boolean): Promise<void> {
   }
 }
 
-const optimizerEffort = ref('medium');
-const optimizerTimeout = ref<number>(15000);
+const OPTIMIZER_FOLLOW_EFFORT = '__follow__';
+const optimizerEffort = ref(OPTIMIZER_FOLLOW_EFFORT);
+const optimizerTimeoutSeconds = ref<number | null>(null);
 const savingOptimizer = ref(false);
 
-const optimizerEffortOptions = [
-  { value: 'off', label: 'off' },
-  { value: 'low', label: 'low' },
-  { value: 'medium', label: 'medium' },
-  { value: 'high', label: 'high' },
-];
+const optimizerEffortOptions = computed(() => [
+  { value: OPTIMIZER_FOLLOW_EFFORT, label: t('settings.lab.promptOptimizerFollowMain') },
+  { value: 'off', label: t('settings.lab.promptOptimizerEffortOff') },
+  { value: 'on', label: t('settings.lab.promptOptimizerEffortOn') },
+  { value: 'low', label: t('providers.effort.low') },
+  { value: 'medium', label: t('providers.effort.medium') },
+  { value: 'high', label: t('providers.effort.high') },
+  { value: 'xhigh', label: t('providers.effort.xhigh') },
+  { value: 'max', label: t('providers.effort.max') },
+]);
 
 watch(
   () => configStore().config?.promptOptimizer,
   (po) => {
-    optimizerEffort.value = po?.effort ?? 'medium';
-    optimizerTimeout.value = po?.timeoutMs ?? 15000;
+    const effort = po?.effort;
+    optimizerEffort.value = effort ? effort : OPTIMIZER_FOLLOW_EFFORT;
+    optimizerTimeoutSeconds.value = po?.timeoutMs === undefined ? null : Math.round(po.timeoutMs / 1000);
   },
   { immediate: true },
 );
@@ -267,9 +280,10 @@ watch(
 async function onSaveOptimizer(): Promise<void> {
   savingOptimizer.value = true;
   try {
+    const seconds = optimizerTimeoutSeconds.value;
     await configStore().setPromptOptimizerConfig({
-      effort: optimizerEffort.value.trim() || undefined,
-      timeoutMs: optimizerTimeout.value > 0 ? optimizerTimeout.value : undefined,
+      effort: optimizerEffort.value === OPTIMIZER_FOLLOW_EFFORT ? undefined : optimizerEffort.value.trim() || undefined,
+      timeoutMs: seconds === null || seconds === undefined ? undefined : Math.round(seconds) * 1000,
     });
   } finally {
     savingOptimizer.value = false;
@@ -402,7 +416,7 @@ const emit = defineEmits<{
   setNotifySound: [on: boolean];
   login: [];
   logout: [];
-  updateConfig: [patch: Partial<AppConfig>];
+  updateConfig: [patch: AppConfigPatch];
   openBrowserUrl: [url: string];
   createProject: [hostId: string];
   close: [];
@@ -675,20 +689,9 @@ const modelOptions = computed<ModelOption[]>(() => {
   return Array.from(byId.values());
 });
 
-const modelGroups = computed<Array<{ provider: string; options: ModelOption[] }>>(() => {
-  const map = new Map<string, ModelOption[]>();
-  for (const option of modelOptions.value) {
-    const list = map.get(option.provider) ?? [];
-    list.push(option);
-    map.set(option.provider, list);
-  }
-  for (const list of map.values()) {
-    list.sort((a, b) => a.label.localeCompare(b.label));
-  }
-  return Array.from(map.entries())
-    .toSorted(([a], [b]) => a.localeCompare(b))
-    .map(([provider, options]) => ({ provider, options }));
-});
+const modelGroups = computed(() =>
+  groupModelsByProvider(modelOptions.value, t, providerCatalog.providers),
+);
 
 const defaultModelSelectOptions = computed(() => {
   const options: Array<{ value: string; label: string; group?: string; disabled?: boolean }> = modelGroups.value.flatMap((group) =>
@@ -742,37 +745,12 @@ function setDefaultPermissionMode(mode: 'manual' | 'auto' | 'yolo' | 'unrestrict
   emit('updateConfig', { defaultPermissionMode: mode });
 }
 
-const secondaryModel = computed(
-  () => props.config?.secondaryModel?.defaultModel ?? props.config?.secondaryModel?.model ?? '',
-);
-const secondaryModelEffort = computed(() => props.config?.secondaryModel?.defaultEffort ?? '');
-
 const modelInfoById = computed(() =>
   Object.fromEntries((props.models ?? []).map((model) => [model.id, model])),
 );
 
-async function setSecondaryModel(value: { model: string | null; effort?: string }): Promise<void> {
-  const model = value.model;
-  if (model === null) {
-    const current = props.config?.secondaryModel;
-    if (!current) return;
-    if (Object.keys(current.models ?? {}).length > 0) {
-      const confirmed = await confirm({
-        title: t('settings.secondaryModelClearPoolTitle'),
-        message: t('settings.secondaryModelClearPoolMessage'),
-        confirmLabel: t('settings.secondaryModelClearPoolConfirm'),
-      });
-      if (!confirmed) return;
-    }
-    emit('updateConfig', { secondaryModel: null });
-    return;
-  }
-  if (model === secondaryModel.value && (value.effort ?? '') === secondaryModelEffort.value) {
-    return;
-  }
-  emit('updateConfig', {
-    secondaryModel: buildSecondaryModelPatch(props.config?.secondaryModel, { ...value, model }),
-  });
+function updateSecondaryModel(patch: SecondaryModelConfigPatch | null): void {
+  emit('updateConfig', { secondaryModel: patch });
 }
 
 const advisorEnabled = computed(() => props.config?.advisor?.enabled === true);
@@ -1420,30 +1398,13 @@ defineExpose({ confirmDiscard });
           <GlobalAgentsMdSetting ref="globalAgentsMdSettingRef" @open-change="globalAgentsMdOpen = $event" />
 
           <div v-show="!globalAgentsMdOpen" class="panel-sections">
-          <section v-if="config" class="sec">
-            <div class="sec-head">
-              <h3 class="sec-title">{{ t('settings.secondaryModelSection') }}</h3>
-            </div>
-
-            <div class="settings-group">
-              <div class="row">
-                <span class="rlabel">
-                  {{ t('settings.secondaryModel') }}
-                  <span class="hint">{{ t(hostsStore().hosts.length > 0 ? 'settings.secondaryModelHintLocalOnly' : 'settings.secondaryModelHint') }}</span>
-                </span>
-                <div v-if="modelGroups.length > 0" class="select-wrap">
-                  <SecondaryModelPicker
-                    :model-value="secondaryModel"
-                    :effort="secondaryModelEffort"
-                    :groups="modelGroups"
-                    :model-info-by-id="modelInfoById"
-                    @select="setSecondaryModel"
-                  />
-                </div>
-                <span v-else class="rvalue mono">{{ secondaryModel || t('settings.noSecondaryModel') }}</span>
-              </div>
-            </div>
-          </section>
+          <SecondaryModelSettings
+            v-if="config"
+            :config="config.secondaryModel"
+            :groups="modelGroups"
+            :model-info-by-id="modelInfoById"
+            @update="updateSecondaryModel"
+          />
 
           <section v-if="config" class="sec">
             <div class="sec-head">
@@ -1469,7 +1430,7 @@ defineExpose({ confirmDiscard });
                   <span class="hint">{{ t('settings.advisorModelHint') }}</span>
                 </span>
                 <div v-if="modelGroups.length > 0" class="select-wrap">
-                  <SecondaryModelPicker
+                  <SingleModelEffortPicker
                     :model-value="advisorModel"
                     :effort="advisorEffort"
                     :groups="modelGroups"
@@ -2053,7 +2014,7 @@ defineExpose({ confirmDiscard });
             </div>
             <div class="row">
               <Field :label="t('settings.lab.promptOptimizerTimeout')">
-                <NumberInput v-model="optimizerTimeout" :min="1000" :max="120000" :step="1000" />
+                <NumberInput v-model="optimizerTimeoutSeconds" :min="10" :max="3600" :step="1" :placeholder="90" />
               </Field>
             </div>
             <div class="row">

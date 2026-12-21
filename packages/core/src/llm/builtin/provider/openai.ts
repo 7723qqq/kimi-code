@@ -3,9 +3,9 @@ import {
   openAIResponsesBackgroundRecovery,
   openAIResponsesProtocol,
   openAIResponsesToolOutputRecovery,
-} from '#/llm/builtin/protocol/openai-responses/index';
-import { openAIProtocol } from '#/llm/builtin/protocol/openai/index';
-import { createRequester } from '#/llm/requester';
+} from '@moonshot-ai/core/llm/builtin/protocol/openai-responses/index';
+import { openAIProtocol } from '@moonshot-ai/core/llm/builtin/protocol/openai/index';
+import { createRequester } from '@moonshot-ai/core/llm/requester';
 
 export const openAIRequester = createRequester().with({
   protocol: { base: openAIProtocol },

@@ -40,7 +40,7 @@ irm https://code.kimi.com/kimi-code/install.ps1 | iex
 
 ### 包管理器安装
 
-需要 Bun 1.4.5 或更高版本：
+需要 Bun 1.5.0 或更高版本：
 
 ```sh
 bun --version
@@ -58,7 +58,7 @@ bun add -g @moonshot-ai/kimi-code
 
 :::
 
-> CLI 本体运行在 Bun 上，而非 Node.js。用 npm 安装没有问题，但运行 `kimi` 时 `PATH` 中必须存在 Bun >= 1.4.5。尚未安装的请见 [bun.sh](https://bun.sh)。
+> CLI 本体运行在 Bun 上，而非 Node.js。用 npm 安装没有问题，但运行 `kimi` 时 `PATH` 中必须存在 Bun >= 1.5.0。尚未安装的请见 [bun.sh](https://bun.sh)。
 
 ## 第一次启动
 
@@ -116,8 +116,8 @@ Kimi Code CLI 会自动调用文件读取、搜索等工具浏览相关内容后
 
 Kimi Code CLI 会规划步骤、修改代码、运行测试，并在每一步告诉你它做了什么。
 
-::: tip 不知道能做什么？输入 `/help`
-随时在输入框输入 `/help`，可以打开内置的命令和快捷键面板，按 `↑`/`↓` 翻看，`Esc` 关闭。退出时输入 `/exit`，或按 `Ctrl-C` 两次，或在输入框为空时连按两次 `Ctrl-D`。
+::: tip 提示
+不知道能做什么？随时在输入框输入 `/help`，可以打开内置的命令和快捷键面板，按 `↑`/`↓` 翻看，`Esc` 关闭。退出时输入 `/exit`，或按 `Ctrl-C` 两次，或在输入框为空时连按两次 `Ctrl-D`。
 :::
 
 ## 常用命令与快捷键速查

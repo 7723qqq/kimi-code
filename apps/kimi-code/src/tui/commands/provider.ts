@@ -718,12 +718,9 @@ async function handleProviderEdit(host: SlashCommandHost, providerId: string): P
 }
 
 function registryEntryKey(provider: KimiConfig['providers'][string]): string | undefined {
-  const source = provider.source as
-    | { readonly kind?: unknown; readonly url?: unknown; readonly apiKey?: unknown }
-    | undefined;
-  if (source?.kind !== 'apiJson') return undefined;
-  if (typeof source.url !== 'string') return undefined;
-  return `${source.url}\u0000${typeof source.apiKey === 'string' ? source.apiKey : ''}`;
+  return typeof provider.registry === 'string' && provider.registry.length > 0
+    ? provider.registry
+    : undefined;
 }
 
 function customRegistrySiblingIds(

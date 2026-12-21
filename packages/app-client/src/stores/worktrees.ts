@@ -122,7 +122,8 @@ export const useWorktreesStore = defineStore('kimi.worktrees', () => {
     if (refreshSizes) refreshingSizes.value = true;
     const promise = (async () => {
       try {
-        const list = await getKimiWebApi().listWorktrees(refreshSizes ? { refreshSizes: true } : undefined);
+        const api = getKimiWebApi();
+        const list = await (refreshSizes ? api.listWorktrees({ refreshSizes: true }) : api.listWorktrees());
         if (seq !== listSeq) return false;
         items.value = list.items;
         setTotalSize(list.totalSizeBytes);

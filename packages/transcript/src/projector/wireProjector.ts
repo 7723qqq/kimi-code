@@ -260,7 +260,7 @@ function samePrefix(
 
 function scanRecord(scan: ColdScanState, record: HistoryWireRecord): void {
   if (record.type === 'context.undo') {
-    const count = typeof record['count'] === 'number' ? (record['count'] as number) : 0;
+    const count = typeof record['count'] === 'number' ? (record['count']) : 0;
     for (let i = 0; i < count && scan.anchorStack.length > scan.anchorFloor; i++) {
       const popped = scan.anchorStack.pop()!;
       scan.matchedSteers.length = popped.steerCount;

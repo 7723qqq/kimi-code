@@ -1,10 +1,10 @@
-import { estimateUsedContextTokens } from '#/llm/context-usage';
+import { estimateUsedContextTokens } from '@moonshot-ai/core/llm/context-usage';
 import type { ToolDescription } from '@moonshot-ai/core/llm/message';
-import { isAbortError, toLlmErrorMessage } from '#/llm/protocol/errors';
-import type { LlmRequest } from '#/llm/request';
-import type { LlmErrorMessage, LlmOutcome, LlmRunEvent, LlmRunRequested, LlmRunStarted } from '#/llm/response';
-import { sha256Hex } from '#/utils/hash';
-import { log } from '#/utils/log';
+import { isAbortError, toLlmErrorMessage } from '@moonshot-ai/core/llm/protocol/errors';
+import type { LlmRequest } from '@moonshot-ai/core/llm/request';
+import type { LlmErrorMessage, LlmOutcome, LlmRunEvent, LlmRunRequested, LlmRunStarted } from '@moonshot-ai/core/llm/response';
+import { sha256Hex } from '@moonshot-ai/core/utils/hash';
+import { log } from '@moonshot-ai/core/utils/log';
 
 import {
   createRecoveryLedger,
@@ -263,7 +263,11 @@ async function runAttempts(
   const ledger = createRecoveryLedger(recoveries.read(request));
   const confirmOnSuccess: LlmRecoveryEntry[] = [];
   let attempt = 1;
+  let recoveryCount = 0;
+  let totalAttempts = 0;
   const maxAttempts = resolveMaxAttempts(policy.retry);
+  const maxRecoveries = 12;
+  const maxTotalAttempts = maxAttempts * 8;
 
   while (!signal.aborted) {
     const recoveredRequest = ledger.apply(request);
@@ -293,7 +297,10 @@ async function runAttempts(
         ...resolvedRequest,
         content: {
           ...resolvedRequest.content,
-          usedTokens: estimateUsedContextTokens(resolvedRequest.content.messages, resolvedRequest.profile),
+          usedTokens: estimateUsedContextTokens(
+            resolvedRequest.content.messages,
+            resolvedRequest.profile,
+          ),
         },
       };
     }
@@ -330,22 +337,27 @@ async function runAttempts(
     }
     if (result.type === 'aborted') return result;
 
-    const proposal = await proposeFirst(listOf(policy.recoveries), {
-      error: result.error,
-      request: recoveryRequest,
-      resolvedRequest,
-      encodedRequest,
-      appliedRecoveries: ledger.applied,
-      endpoint: recoveryRequest.endpoint,
-      rawError: result.rawError,
-      warmTransportReset,
-      signal,
-    });
+    totalAttempts += 1;
+    const canRecover = recoveryCount < maxRecoveries && totalAttempts < maxTotalAttempts;
+    const proposal = canRecover
+      ? await proposeFirst(listOf(policy.recoveries), {
+          error: result.error,
+          request: recoveryRequest,
+          resolvedRequest,
+          encodedRequest,
+          appliedRecoveries: ledger.applied,
+          endpoint: recoveryRequest.endpoint,
+          rawError: result.rawError,
+          warmTransportReset,
+          signal,
+        })
+      : undefined;
     if (proposal !== undefined) {
       proposal.beforeNextAttempt?.();
       ledger.record(proposal);
       if (proposal.reuse?.when === 'success') confirmOnSuccess.push(proposal);
       else recoveries.record(request, proposal);
+      recoveryCount += 1;
       attempt = 1;
       const retry: LlmRunEvent = {
         type: 'llm.retry',

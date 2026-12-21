@@ -1,16 +1,47 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join, sep } from 'node:path';
+import { homedir, tmpdir } from 'node:os';
+import { join, resolve, sep } from 'node:path';
 
-import { FileMentionProvider } from '#/tui/components/editor/file-mention-provider';
+import { HostFileSystem, HostProcessService, WorkspaceFsService } from '@moonshot-ai/agent-core-v2';
+import { ENVIRONMENT_PATHS } from '@moonshot-ai/agent-core-v2/environment/environmentDefaults';
+
+import {
+  FileMentionProvider,
+  type MentionFileSuggest,
+} from '#/tui/components/editor/file-mention-provider';
 
 function ctrl(): AbortSignal {
   return new AbortController().signal;
 }
 
 const NO_FD = null;
+
+function engineSuggest(workDir: string, additionalDirs: readonly string[] = []): MentionFileSuggest {
+  const processService = new HostProcessService();
+  const environment = { path: ENVIRONMENT_PATHS[process.platform === 'win32' ? 'win32' : 'posix'], process: processService, host: { homeDir: homedir() } };
+  const resolver = {
+    inspect: () => environment,
+    acquire: () => ({ environment, track: (resource: unknown) => resource, dispose: () => {} }),
+  };
+  const fs = new WorkspaceFsService(
+    { workspaceId: 'test', cwd: workDir },
+    { primary: workDir, additionalDirs: additionalDirs.map((dir) => resolve(workDir, dir)) },
+    new HostFileSystem(),
+    resolver as never,
+    { track2: () => {} } as never,
+    {} as never,
+  );
+  Object.defineProperty(fs, 'fdResolution', { value: null });
+  Object.defineProperty(fs, 'rgResolution', { value: null });
+  return async function* (query, { signal }) {
+    for await (const event of fs.suggestStream({ query, limit: 50, follow_gitignore: false, show_hidden: false }, signal)) {
+      if (signal.aborted) return;
+      yield { phase: event.phase, items: event.response.items };
+    }
+  };
+}
 
 function resolveFdPath(): string | null {
   const command = process.platform === 'win32' ? 'where' : 'which';
@@ -235,10 +266,7 @@ describe('FileMentionProvider', () => {
 
   it('opens @ file mention when typed in the middle of a slash command argument', async () => {
     writeFileSync(join(workDir, 'README.md'), 'readme');
-    const provider = new FileMentionProvider([GOAL_COMMAND], workDir, NO_FD);
-    // Cursor sits in the middle of the /goal argument text, right after a
-    // freshly typed `@`. The slash-argument guard must not suppress the @
-    // file list here.
+    const provider = new FileMentionProvider([GOAL_COMMAND], workDir, NO_FD, [], () => 'prompt', undefined, engineSuggest(workDir));
     const line = '/goal Fix the @checkout docs';
     const result = await provider.getSuggestions([line], 0, '/goal Fix the @'.length, {
       signal: ctrl(),
@@ -407,13 +435,18 @@ describe('FileMentionProvider', () => {
     expect(result).toBeNull();
   });
 
-  it('maps remote @ mention candidates without scanning the local workspace', async () => {
+  it('maps engine @ mention candidates without scanning the local workspace', async () => {
     writeFileSync(join(workDir, 'local-only.ts'), 'local');
-    const remoteSuggest = mock(async () => [
-      { path: 'src/app.ts', kind: 'file' as const },
-      { path: 'src/components', kind: 'directory' as const },
-      { path: 'docs/with space.md', kind: 'file' as const },
-    ]);
+    const remoteSuggest = mock<MentionFileSuggest>(async function* () {
+      yield {
+        phase: 'final',
+        items: [
+          { path: 'src/app.ts', kind: 'file' as const },
+          { path: 'src/components', kind: 'directory' as const },
+          { path: 'docs/with space.md', kind: 'file' as const },
+        ],
+      };
+    });
     const provider = new FileMentionProvider(
       [],
       workDir,
@@ -426,7 +459,7 @@ describe('FileMentionProvider', () => {
 
     const result = await provider.getSuggestions(['@'], 0, 1, { signal: ctrl() });
 
-    expect(remoteSuggest).toHaveBeenCalledWith('');
+    expect(remoteSuggest).toHaveBeenCalledWith('', expect.objectContaining({ signal: expect.any(AbortSignal) }));
     expect(result).not.toBeNull();
     expect(result!.prefix).toBe('@');
     expect(result!.items.map((item) => item.value)).toEqual([
@@ -483,9 +516,77 @@ describe('FileMentionProvider', () => {
     expect(changedRoot).toBeNull();
   });
 
-  it('lets the event loop run while the filesystem fallback scans', async () => {
+  it('emits streaming preview updates before resolving the final @ mention list', async () => {
+    const updates: string[][] = [];
+    const streamSuggest: MentionFileSuggest = async function* () {
+      yield { phase: 'preview', items: [] };
+      yield { phase: 'preview', items: [{ path: 'README.md', kind: 'file' }] };
+      yield {
+        phase: 'final',
+        items: [{ path: 'README.md', kind: 'file' }, { path: 'docs/readme.md', kind: 'file' }],
+      };
+    };
+    const provider = new FileMentionProvider([], workDir, NO_FD, [], () => 'prompt', undefined, streamSuggest);
+
+    const result = await provider.getSuggestions(['@read'], 0, 5, {
+      signal: ctrl(),
+      onUpdate: (suggestions) => updates.push((suggestions?.items ?? []).map((item) => item.value)),
+    });
+
+    expect(updates).toEqual([['@README.md']]);
+    expect(result?.items.map((item) => item.value)).toEqual(['@README.md', '@docs/readme.md']);
+  });
+
+  it('clears stale preview items when the final frame is empty', async () => {
+    const updates: string[][] = [];
+    const streamSuggest: MentionFileSuggest = async function* () {
+      yield { phase: 'preview', items: [{ path: 'README.md', kind: 'file' }] };
+      yield { phase: 'final', items: [] };
+    };
+    const provider = new FileMentionProvider([], workDir, NO_FD, [], () => 'prompt', undefined, streamSuggest);
+
+    const result = await provider.getSuggestions(['@read'], 0, 5, {
+      signal: ctrl(),
+      onUpdate: (suggestions) => updates.push((suggestions?.items ?? []).map((item) => item.value)),
+    });
+
+    expect(updates).toEqual([['@README.md']]);
+    expect(result).toBeNull();
+  });
+
+  it('returns null instead of local candidates when engine suggestions are unavailable', async () => {
+    writeFileSync(join(workDir, 'local-only.ts'), 'local');
+    const unavailable = new FileMentionProvider(
+      [],
+      workDir,
+      NO_FD,
+      [],
+      () => 'prompt',
+      undefined,
+      async function* () {
+        yield* [];
+      },
+    );
+    const failing = new FileMentionProvider(
+      [],
+      workDir,
+      NO_FD,
+      [],
+      () => 'prompt',
+      undefined,
+      async function* () {
+        yield* [];
+        throw new Error('engine unavailable');
+      },
+    );
+
+    await expect(unavailable.getSuggestions(['@local'], 0, 6, { signal: ctrl() })).resolves.toBeNull();
+    await expect(failing.getSuggestions(['@local'], 0, 6, { signal: ctrl() })).resolves.toBeNull();
+  });
+
+  it('lets the event loop run while the engine scans', async () => {
     const fixture = ensureBigFixture();
-    const provider = new FileMentionProvider([], fixture.workDir, NO_FD, [fixture.extraDir]);
+    const provider = new FileMentionProvider([], fixture.workDir, NO_FD, [fixture.extraDir], () => 'prompt', undefined, engineSuggest(fixture.workDir, [fixture.extraDir]));
     const order: string[] = [];
 
     const pending = provider
@@ -498,15 +599,14 @@ describe('FileMentionProvider', () => {
     }, 0);
     await pending;
 
-    // A synchronous scan would resolve before the timer it was queued behind.
     expect(order[0]).toBe('timer');
   });
 
-  it('uses a filesystem fallback for @ mentions when fd is not available', async () => {
+  it('uses the unified engine for local @ mentions when fd is not available', async () => {
     mkdirSync(join(workDir, 'src', 'components'), { recursive: true });
     writeFileSync(join(workDir, 'src', 'components', 'Button.tsx'), 'export {};');
     writeFileSync(join(workDir, 'README.md'), 'readme');
-    const provider = new FileMentionProvider([], workDir, NO_FD);
+    const provider = new FileMentionProvider([], workDir, NO_FD, [], () => 'prompt', undefined, engineSuggest(workDir));
 
     const result = await provider.getSuggestions(['@but'], 0, 4, { signal: ctrl() });
 
@@ -515,11 +615,11 @@ describe('FileMentionProvider', () => {
     expect(result!.items.map((item) => item.value)).toContain('@src/components/Button.tsx');
   });
 
-  it('uses the filesystem fallback for additionalDirs when fd is unavailable', async () => {
+  it('uses the unified engine for additionalDirs when fd is unavailable', async () => {
     const extraDir = createExtraDir();
     mkdirSync(join(extraDir, 'src'), { recursive: true });
     writeFileSync(join(extraDir, 'src', 'Additional.ts'), 'export {};');
-    const provider = new FileMentionProvider([], workDir, join(workDir, 'missing-fd'), [extraDir]);
+    const provider = new FileMentionProvider([], workDir, NO_FD, [extraDir], () => 'prompt', undefined, engineSuggest(workDir, [extraDir]));
 
     const result = await provider.getSuggestions(['@add'], 0, 4, { signal: ctrl() });
 
@@ -531,7 +631,7 @@ describe('FileMentionProvider', () => {
 
   it('reaches an additional root even when the primary root exhausts the scan cap', async () => {
     const fixture = ensureBigFixture();
-    const provider = new FileMentionProvider([], fixture.workDir, NO_FD, [fixture.extraDir]);
+    const provider = new FileMentionProvider([], fixture.workDir, NO_FD, [fixture.extraDir], () => 'prompt', undefined, engineSuggest(fixture.workDir, [fixture.extraDir]));
 
     const result = await provider.getSuggestions(['@target-needle'], 0, '@target-needle'.length, {
       signal: ctrl(),
@@ -543,10 +643,10 @@ describe('FileMentionProvider', () => {
     );
   });
 
-  it('deduplicates a fallback root equal to the working directory', async () => {
+  it('deduplicates engine roots equal to the working directory', async () => {
     mkdirSync(join(workDir, 'deep'), { recursive: true });
     writeFileSync(join(workDir, 'deep', 'target-needle.ts'), 'export {};');
-    const provider = new FileMentionProvider([], workDir, join(workDir, 'missing-fd'), [workDir]);
+    const provider = new FileMentionProvider([], workDir, NO_FD, [workDir], () => 'prompt', undefined, engineSuggest(workDir, [workDir]));
 
     const result = await provider.getSuggestions(['@target-needle'], 0, '@target-needle'.length, {
       signal: ctrl(),
@@ -604,7 +704,7 @@ describe('FileMentionProvider', () => {
     const extraDir = createExtraDir();
     mkdirSync(join(extraDir, 'src'), { recursive: true });
     writeFileSync(join(extraDir, 'src', 'Additional.ts'), 'export {};');
-    const provider = new FileMentionProvider([], workDir, NO_FD, [extraDir]);
+    const provider = new FileMentionProvider([], workDir, NO_FD, [extraDir], () => 'prompt', undefined, engineSuggest(workDir, [extraDir]));
 
     const cwdResult = await provider.getSuggestions(['@cwd'], 0, 4, { signal: ctrl() });
     expect(cwdResult).not.toBeNull();
@@ -617,12 +717,12 @@ describe('FileMentionProvider', () => {
     );
   });
 
-  it('describes filesystem fallback @ mentions by the path they insert: relative in cwd, absolute in additionalDirs', async () => {
+  it('describes engine @ mentions by the path they insert: relative in cwd, absolute in additionalDirs', async () => {
     mkdirSync(join(workDir, 'src'), { recursive: true });
     writeFileSync(join(workDir, 'src', 'beta.ts'), 'export {};');
     const extraDir = createExtraDir();
     writeFileSync(join(extraDir, 'beta-extra.ts'), 'export {};');
-    const provider = new FileMentionProvider([], workDir, NO_FD, [extraDir]);
+    const provider = new FileMentionProvider([], workDir, NO_FD, [extraDir], () => 'prompt', undefined, engineSuggest(workDir, [extraDir]));
 
     const result = await provider.getSuggestions(['@beta'], 0, 5, { signal: ctrl() });
 
@@ -636,7 +736,7 @@ describe('FileMentionProvider', () => {
     const extraDir = join(workDir, 'extra');
     mkdirSync(join(extraDir, 'src'), { recursive: true });
     writeFileSync(join(extraDir, 'src', 'Overlap.ts'), 'export {};');
-    const provider = new FileMentionProvider([], workDir, NO_FD, [extraDir]);
+    const provider = new FileMentionProvider([], workDir, NO_FD, [extraDir], () => 'prompt', undefined, engineSuggest(workDir, [extraDir]));
 
     const result = await provider.getSuggestions(['@overlap'], 0, 8, { signal: ctrl() });
 
@@ -664,13 +764,13 @@ describe('FileMentionProvider', () => {
     },
   );
 
-  it('filesystem fallback ranks match quality before gitignored status and excludes .git', async () => {
+  it('engine-backed @ mentions rank match quality before gitignored status and exclude .git', async () => {
     expect(spawnSync('git', ['init', '--quiet'], { cwd: workDir }).status).toBe(0);
     mkdirSync(join(workDir, 'src'));
     writeFileSync(join(workDir, '.gitignore'), 'ignored.ts\n');
     writeFileSync(join(workDir, 'kept.ts'), 'kept');
     writeFileSync(join(workDir, 'ignored.ts'), 'ignored');
-    const provider = new FileMentionProvider([], workDir, NO_FD);
+    const provider = new FileMentionProvider([], workDir, NO_FD, [], () => 'prompt', undefined, engineSuggest(workDir));
 
     const result = await provider.getSuggestions(['@ts'], 0, 3, { signal: ctrl() });
 
@@ -687,10 +787,10 @@ describe('FileMentionProvider', () => {
     expect(exact?.items[0]?.value).toBe('@.tmp/');
   });
 
-  it('uses the filesystem fallback for an unclosed quoted @ mention', async () => {
+  it('completes an unclosed quoted @ mention through the engine', async () => {
     mkdirSync(join(workDir, 'actions'));
     mkdirSync(join(workDir, 'activity'));
-    const provider = new FileMentionProvider([], workDir, NO_FD);
+    const provider = new FileMentionProvider([], workDir, NO_FD, [], () => 'prompt', undefined, engineSuggest(workDir));
 
     const result = await provider.getSuggestions(['@"ac'], 0, 4, { signal: ctrl() });
 
@@ -701,9 +801,9 @@ describe('FileMentionProvider', () => {
     );
   });
 
-  it('filesystem fallback quotes paths with spaces', async () => {
+  it('quotes @ mention paths with spaces', async () => {
     mkdirSync(join(workDir, 'my folder'));
-    const provider = new FileMentionProvider([], workDir, NO_FD);
+    const provider = new FileMentionProvider([], workDir, NO_FD, [], () => 'prompt', undefined, engineSuggest(workDir));
 
     const result = await provider.getSuggestions(['@my'], 0, 3, { signal: ctrl() });
 
@@ -711,12 +811,10 @@ describe('FileMentionProvider', () => {
     expect(result!.items.map((item) => item.value)).toContain('@"my folder/"');
   });
 
-  it('filesystem fallback does not recurse into symlinked directories', async () => {
+  it('does not recurse into symlinked directories during @ mention', async () => {
     writeFileSync(join(workDir, 'target.txt'), 'target');
-    // A directory junction is the unprivileged equivalent of a directory
-    // symlink on Windows (plain symlinks need Developer Mode/admin).
     symlinkSync('.', join(workDir, 'current'), process.platform === 'win32' ? 'junction' : 'dir');
-    const provider = new FileMentionProvider([], workDir, NO_FD);
+    const provider = new FileMentionProvider([], workDir, NO_FD, [], () => 'prompt', undefined, engineSuggest(workDir));
 
     const result = await provider.getSuggestions(['@target'], 0, 7, { signal: ctrl() });
 

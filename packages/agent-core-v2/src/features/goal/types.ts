@@ -8,6 +8,8 @@ export type GoalStatus =
 
 export type GoalActor = 'user' | 'model' | 'runtime' | 'system';
 
+export const GOAL_BUDGET_BLOCK_PREFIX = 'Blocked after goal budget reached';
+
 export type GoalAccountingMode =
   | 'active_status_only'
   | 'active_only'

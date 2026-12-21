@@ -8,7 +8,7 @@ export const RunCodeInputSchema = z.object({
     .string()
     .min(1)
     .describe(
-      'The TypeScript/JavaScript program to run. The body executes as an async function, so top-level await and return work. console.log/info/warn/error/debug output is captured.',
+      'The JavaScript program to run (plain JS syntax, no TypeScript type annotations). The body executes as an async function, so top-level await and return work. console.log/info/warn/error/debug output is captured.',
     ),
   timeout_ms: z
     .number()
@@ -16,7 +16,7 @@ export const RunCodeInputSchema = z.object({
     .min(1_000)
     .max(120_000)
     .default(30_000)
-    .describe('Execution budget in milliseconds before the worker is terminated (default 30000).'),
+    .describe('Timeout in milliseconds before the worker is terminated (default 30000).'),
 });
 
 export interface RunCodeInput {

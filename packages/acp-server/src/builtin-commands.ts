@@ -7,6 +7,7 @@ import type {
   SessionHandle,
   UsageStatus,
 } from '@moonshot-ai/klient';
+import { t } from '@moonshot-ai/kimi-i18n';
 
 /**
  * ACP-owned built-in slash commands. Advertised in
@@ -14,39 +15,49 @@ import type {
  * {@link runBuiltinSlashCommand}) — they never reach the model as prompt
  * text.
  */
-export const ACP_BUILTIN_SLASH_COMMANDS = [
-  {
-    name: 'compact',
-    description: 'Compact the conversation context',
-    input: { hint: '<optional custom summarization instructions>' },
-  },
-  {
-    name: 'status',
-    description: 'Show current session status',
-  },
-  {
-    name: 'usage',
-    description: 'Show session token usage',
-  },
-  {
-    name: 'mcp',
-    description: 'Show MCP server status',
-  },
-  {
-    name: 'tasks',
-    description: 'List background tasks',
-  },
-  {
-    name: 'help',
-    description: 'Show available ACP commands',
-  },
-] as const satisfies readonly AvailableCommand[];
+export function acpBuiltinSlashCommands(): readonly AvailableCommand[] {
+  return [
+    {
+      name: 'compact',
+      description: t('acp.commands.compact.description'),
+      input: { hint: t('acp.commands.compact.hint') },
+    },
+    {
+      name: 'status',
+      description: t('acp.commands.status.description'),
+    },
+    {
+      name: 'usage',
+      description: t('acp.commands.usage.description'),
+    },
+    {
+      name: 'mcp',
+      description: t('acp.commands.mcp.description'),
+    },
+    {
+      name: 'tasks',
+      description: t('acp.commands.tasks.description'),
+    },
+    {
+      name: 'help',
+      description: t('acp.commands.help.description'),
+    },
+  ];
+}
 
-export type AcpBuiltinSlashCommandName = (typeof ACP_BUILTIN_SLASH_COMMANDS)[number]['name'];
+export type AcpBuiltinSlashCommandName = 'compact' | 'status' | 'usage' | 'mcp' | 'tasks' | 'help';
 
-export const ACP_BUILTIN_SLASH_COMMAND_NAMES = new Set<string>(
-  ACP_BUILTIN_SLASH_COMMANDS.map((command) => command.name),
-);
+export const ACP_BUILTIN_SLASH_COMMANDS: readonly AvailableCommand[] =
+  acpBuiltinSlashCommands();
+
+export const ACP_BUILTIN_SLASH_COMMAND_NAMES = new Set<string>([
+  'compact',
+  'status',
+  'usage',
+  'mcp',
+  'tasks',
+  'help',
+]);
 
 export function isAcpBuiltinSlashCommand(name: string): name is AcpBuiltinSlashCommandName {
   return ACP_BUILTIN_SLASH_COMMAND_NAMES.has(name);
@@ -106,15 +117,15 @@ export async function runBuiltinSlashCommand(
         instruction: args === '' ? undefined : args,
       });
       return started
-        ? 'Context compaction started — it runs in the background and the compacted context applies once it finishes.'
-        : 'A context compaction is already running.';
+        ? t('acp.commands.compact.started')
+        : t('acp.commands.compact.alreadyRunning');
     }
   }
 }
 
 function helpText(commands: readonly AvailableCommand[]): string {
   const lines = commands.map((command) => `/${command.name} — ${command.description}`);
-  return ['Available commands:', ...lines].join('\n');
+  return [t('acp.commands.help.availableCommands'), ...lines].join('\n');
 }
 
 function statusText(
@@ -122,13 +133,20 @@ function statusText(
   deps: BuiltinCommandDeps,
 ): string {
   const lines = [
-    `Session: ${deps.sessionId}`,
-    `Model: ${deps.modelId === '' ? '(unbound)' : deps.modelId} (thinking: ${deps.thinkingEnabled ? 'on' : 'off'})`,
-    `Mode: ${deps.modeId}`,
-    `Working directory: ${meta.cwd ?? '(unknown)'}`,
+    t('acp.commands.status.session', { id: deps.sessionId }),
+    t('acp.commands.status.model', {
+      model: deps.modelId === '' ? t('acp.commands.status.unbound') : deps.modelId,
+      thinking: deps.thinkingEnabled
+        ? t('acp.commands.status.thinkingOn')
+        : t('acp.commands.status.thinkingOff'),
+    }),
+    t('acp.commands.status.mode', { mode: deps.modeId }),
+    t('acp.commands.status.workingDirectory', {
+      cwd: meta.cwd ?? t('acp.commands.status.unknown'),
+    }),
   ];
   if (meta.title !== undefined && meta.title !== '') {
-    lines.splice(1, 0, `Title: ${meta.title}`);
+    lines.splice(1, 0, t('acp.commands.status.title', { title: meta.title }));
   }
   return lines.join('\n');
 }
@@ -140,31 +158,51 @@ function usageText(
 ): string {
   const lines = [
     contextSize !== undefined
-      ? `Context: ${context.tokenCount} / ${contextSize} tokens (${Math.round((context.tokenCount / contextSize) * 100)}%)`
-      : `Context: ${context.tokenCount} tokens`,
+      ? t('acp.commands.usage.contextWithLimit', {
+          used: context.tokenCount,
+          limit: contextSize,
+          percent: Math.round((context.tokenCount / contextSize) * 100),
+        })
+      : t('acp.commands.usage.context', { used: context.tokenCount }),
   ];
   const total = usage.total;
   if (total === undefined) {
-    lines.push('Session total: no LLM calls yet');
+    lines.push(t('acp.commands.usage.totalNone'));
   } else {
     const input =
       total.inputOther + (total.inputCacheRead ?? 0) + (total.inputCacheCreation ?? 0);
-    lines.push(`Session total: ${input} input, ${total.output} output`);
+    lines.push(
+      t('acp.commands.usage.total', {
+        input,
+        output: total.output,
+      }),
+    );
   }
   return lines.join('\n');
 }
 
 function tasksText(tasks: readonly AgentTaskInfo[]): string {
-  if (tasks.length === 0) return 'No background tasks.';
-  const lines = tasks.map((task) => `- ${task.taskId}: ${task.description} (${task.status})`);
-  return [`Background tasks (${tasks.length}):`, ...lines].join('\n');
+  if (tasks.length === 0) return t('acp.commands.tasks.none');
+  const lines = tasks.map((task) =>
+    t('acp.commands.tasks.line', {
+      id: task.taskId,
+      description: task.description,
+      status: task.status,
+    }),
+  );
+  return [t('acp.commands.tasks.header', { count: tasks.length }), ...lines].join('\n');
 }
 
 function mcpText(servers: readonly McpServerEntry[]): string {
-  if (servers.length === 0) return 'No MCP servers configured for this session.';
+  if (servers.length === 0) return t('acp.commands.mcp.none');
   const lines = servers.map((server) => {
-    const line = `- ${server.name} (${server.transport}): ${server.status}, ${server.toolCount} tools`;
+    const line = t('acp.commands.mcp.line', {
+      name: server.name,
+      transport: server.transport,
+      status: server.status,
+      count: server.toolCount,
+    });
     return server.error !== undefined && server.error !== '' ? `${line} — ${server.error}` : line;
   });
-  return [`MCP servers (${servers.length}):`, ...lines].join('\n');
+  return [t('acp.commands.mcp.header', { count: servers.length }), ...lines].join('\n');
 }

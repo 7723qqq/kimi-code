@@ -12,6 +12,7 @@ import {
 import { withDesktopLoginSource } from '../../lib/loginSource';
 import { createDesktopAuthWake, createDesktopOAuthAutoOpen, createWebAuthWake, createWebOAuthAutoOpen, isHttpUrl } from '@moonshot-ai/app-client/lib';
 import { ActionCard, AuthStateIcon, Button, Icon, Spinner } from '@moonshot-ai/app-ui';
+import { PlatformLoginOptions } from '@moonshot-ai/app-components';
 import BrandLogo from './BrandLogo.vue';
 
 const { t } = useI18n();
@@ -78,6 +79,10 @@ function startLogin(region?: OAuthRegion): void {
   void startFlow(region);
 }
 
+function onPlatformSuccess(): void {
+  emit('success');
+}
+
 function backToChoice(): void {
   cancelFlow();
   phase.value = 'choice';
@@ -131,6 +136,7 @@ function formatSeconds(s: number): string {
       {{ t('onboarding.login.customProviderTitle') }}
       <template #hint>{{ t('onboarding.login.customProviderHint') }}</template>
     </ActionCard>
+    <PlatformLoginOptions v-if="!isMobile" @success="onPlatformSuccess" />
   </div>
 
   <!-- Device-code flow -->

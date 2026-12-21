@@ -252,7 +252,7 @@ export const zh: DeepPartial<typeof import('./en').default> = {
     subagentWrongParent: '智能体实例 "{{agentId}}" 不属于此父智能体',
     subagentAlreadyRunning: '智能体实例 "{{agentId}}" 已在运行，无法并发执行',
     subagentDepthExceeded:
-      '子代理委托深度超出限制（最大 {{maxDepth}}）——请使用持久子代理或调整委托结构',
+      '子代理委托深度超出限制（最大 {{maxDepth}}）——请直接完成工作或调整委托结构',
     rgNotAvailable: 'PATH 中未找到 ripgrep (rg)',
     pathRejectedEmpty: '路径 "{{path}}" 被拒绝（为空）',
     pathRejectedAbsolute: '路径 "{{path}}" 被拒绝（绝对路径）',
@@ -617,7 +617,7 @@ export const zh: DeepPartial<typeof import('./en').default> = {
       mixedDenied:
         'AgentSwarm 必须是模型响应中唯一的工具调用。请单独重试一个 AgentSwarm 调用，然后在它返回后再调用其他工具。',
       agentDeniedInSwarmMode:
-        'Agent 工具在 swarm 模式下不可用。请改用 AgentSwarm 并行分发子智能体。如果只需要单个子智能体，请使用包含一个 item 或一个 resume_agent_ids 条目的 AgentSwarm。',
+        'Agent 工具在 swarm 模式下不可用。请改用 AgentSwarm 并行分发子智能体（至少 2 个 items，或至少 1 个 resume_agent_ids 条目）。若只有单个新任务，请直接执行或拆分为 2 个以上独立项。',
     },
     plugin: {
       cannotInstallLocal: '无法安装 {{path}} 处的插件: {{message}}',
@@ -753,6 +753,132 @@ export const zh: DeepPartial<typeof import('./en').default> = {
       aborted: '工具 "{{toolName}}" 已中止',
       emptyOutput: '工具输出为空。',
       nonTextOutput: '工具返回了非文本内容。',
+    },
+  },
+  acp: {
+    approval: {
+      approve: '批准',
+      reject: '拒绝',
+      revise: '修改',
+      rejectAndExit: '拒绝并退出',
+      approveOnce: '批准一次',
+      approveAlways: '本次会话内批准',
+      requestingApproval: '请求批准：{{action}}',
+      workingDirectory: '工作目录\n{{cwd}}',
+    },
+    auth: {
+      loginName: '使用 Kimi 账号登录',
+      loginDescription: '在终端中打开设备码登录流程。',
+    },
+    commands: {
+      compact: {
+        description: '压缩对话上下文',
+        hint: '<可选的自定义总结指令>',
+        started: '上下文压缩已开始，将在后台运行，完成后压缩后的上下文生效。',
+        alreadyRunning: '已有上下文压缩任务正在运行。',
+      },
+      status: {
+        description: '显示当前会话状态',
+        session: '会话：{{id}}',
+        title: '标题：{{title}}',
+        model: '模型：{{model}}（思考：{{thinking}}）',
+        unbound: '（未绑定）',
+        thinkingOn: '开启',
+        thinkingOff: '关闭',
+        mode: '模式：{{mode}}',
+        workingDirectory: '工作目录：{{cwd}}',
+        unknown: '（未知）',
+      },
+      usage: {
+        description: '显示会话 token 用量',
+        contextWithLimit: '上下文：{{used}} / {{limit}} tokens（{{percent}}%）',
+        context: '上下文：{{used}} tokens',
+        totalNone: '会话总计：暂无 LLM 调用',
+        total: '会话总计：输入 {{input}}，输出 {{output}}',
+      },
+      mcp: {
+        description: '显示 MCP 服务器状态',
+        none: '当前会话未配置 MCP 服务器。',
+        header: 'MCP 服务器（{{count}}）：',
+        line: '- {{name}}（{{transport}}）：{{status}}，{{count}} 个工具',
+      },
+      tasks: {
+        description: '列出后台任务',
+        none: '没有后台任务。',
+        header: '后台任务（{{count}}）：',
+        line: '- {{id}}：{{description}}（{{status}}）',
+      },
+      help: {
+        description: '显示可用的 ACP 命令',
+        availableCommands: '可用命令：',
+      },
+    },
+    modes: {
+      default: {
+        name: '默认',
+        description: '手动审批；工具正常执行。',
+      },
+      plan: {
+        name: '计划',
+        description: '只读规划；不执行工具。',
+      },
+      auto: {
+        name: '自动',
+        description: '无人值守运行，包括敏感操作，但遵守显式拒绝规则。',
+      },
+      yolo: {
+        name: 'YOLO',
+        description: '自动批准常规操作，敏感操作仍可能需要确认。',
+      },
+    },
+    config: {
+      model: '模型',
+      thinking: '思考',
+      mode: '模式',
+      thinkingFallback: '思考 {{level}}',
+      thinkingValues: {
+        off: '关闭',
+        on: '开启',
+        low: '低',
+        medium: '中',
+        high: '高',
+        xhigh: '极高',
+        max: '最高',
+      },
+    },
+    question: {
+      skip: '跳过',
+    },
+    convert: {
+      planSaved: '计划已保存至：{{path}}\n\n{{plan}}',
+    },
+    turn: {
+      failed: '本轮对话失败。',
+    },
+    retry: {
+      title: '模型请求失败，正在重试（第 {{attempt}} 次尝试）',
+      immediately: '立即',
+      inSeconds: '{{seconds}} 秒后',
+    },
+    session: {
+      staleSession: '会话已被另一个客户端更新。请关闭并重新打开会话后重试。',
+      promptFailed: '会话请求失败',
+      compactionCancelled: '上下文压缩已取消。',
+      compactionBlocked: '当前轮次正在运行，暂时无法压缩上下文；请等待轮次空闲后重试。',
+      unknownCommand: '未知的 ACP 命令：/{{name}}。使用 /help 查看可用命令。',
+      turnInProgress: '已有另一个轮次正在进行',
+      compacting: '正在压缩对话上下文…',
+      compactingWithInstruction: '正在按以下指令压缩对话上下文：{{instruction}}',
+      compactionCompleted: '上下文压缩完成。',
+      compactedMessages: '- 已压缩消息：{{count}}',
+      tokensBefore: '- 压缩前 tokens：{{count}}',
+      tokensAfter: '- 压缩后 tokens：{{count}}',
+    },
+    errors: {
+      unknownAuthMethod: '未知的认证方式：{{methodId}}',
+      unknownThinkingValue: '未知的思考强度：{{value}}',
+      unknownConfigId: '未知的配置项：{{configId}}',
+      setModelParams: 'session/set_model 需要 { sessionId: string, modelId: string }',
     },
   },
 };

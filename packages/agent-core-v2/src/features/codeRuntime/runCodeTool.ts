@@ -3,6 +3,7 @@ import { t } from '@moonshot-ai/kimi-i18n';
 import { IInstantiationService } from '#/_base/di/instantiation';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { IConfigService } from '#/app/config/config';
+import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import {
   ToolSideEffects,
@@ -33,6 +34,7 @@ export class RunCodeTool implements IRunCodeTool {
   constructor(
     @IConfigService private readonly config: IConfigService,
     @IInstantiationService private readonly instantiation?: IInstantiationService,
+    @ISessionContext private readonly sessionContext?: ISessionContext,
   ) {
     this.description = DESCRIPTION;
     this.parameters = toInputJsonSchema(RunCodeInputSchema);
@@ -54,7 +56,8 @@ export class RunCodeTool implements IRunCodeTool {
     args: RunCodeInput,
     ctx: Pick<ExecutableToolContext, 'signal' | 'turnId' | 'origin' | 'trace'>,
   ): Promise<ExecutableToolResult> {
-    const policy = resolveSandboxPolicy(this.config, process.cwd());
+    const cwd = this.sessionContext?.cwd ?? process.cwd();
+    const policy = resolveSandboxPolicy(this.config, cwd);
     if (policy.mode !== 'off') {
       return {
         isError: true,

@@ -28,7 +28,7 @@ import { ConversationToc, type ConversationTocItem } from '@moonshot-ai/app-comp
 import TranscriptSearch from './TranscriptSearch.vue';
 import { KimiCodeWordmark, KimiMascotPeek } from '@moonshot-ai/app-components';
 import { CreateEnvironmentPicker, CreateSourceBranchPicker } from '@moonshot-ai/app-components';
-import { Icon, Menu, MenuItem, MenuSearch, Spinner, Tooltip, menuNavigationIndex, useImeComposition } from '@moonshot-ai/app-ui';
+import { Icon, isImeKeyEvent, Menu, MenuItem, MenuSearch, Spinner, Tooltip, menuNavigationIndex, resetImeComposition } from '@moonshot-ai/app-ui';
 import { filterWorkspaces } from '@moonshot-ai/app-core/lib';
 import { safeRemove, STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
 import { isMacosDesktop } from '@moonshot-ai/app-core/lib';
@@ -100,7 +100,7 @@ const screenshotSupported = (
   window as { kimiDesktop?: { isScreenshotSupported?: () => boolean } }
 ).kimiDesktop?.isScreenshotSupported?.() === true;
 const captureScreenshotAction = screenshotSupported ? () => emit('screenshot') : undefined;
-const openShortcutSettings = inject(OpenShortcutSettingsKey, undefined);
+const openShortcutSettings = inject(OpenShortcutSettingsKey);
 const configureScreenshotShortcut = screenshotSupported && openShortcutSettings
   ? () => openShortcutSettings('captureScreenshot')
   : undefined;
@@ -415,6 +415,13 @@ function loadComposerForEdit(
   return true;
 }
 
+function optimizeComposerDraft(value?: string): boolean {
+  const composer = dockedComposerRef.value ?? emptyComposerRef.value;
+  if (!composer?.optimizeDraft) return false;
+  void composer.optimizeDraft(value);
+  return true;
+}
+
 function insertComposerQuote(quote: string, comment?: string, source?: string): boolean {
   const composer = dockedComposerRef.value ?? emptyComposerRef.value;
   if (!composer?.insertQuote) return false;
@@ -480,8 +487,8 @@ function resolveAgentTaskId(toolCallId: string): string | undefined {
   return undefined;
 }
 provide(ResolveAgentTaskIdKey, resolveAgentTaskId);
-const modelDisplay = inject(ModelDisplayKey, undefined);
-const subagentEffort = inject(SubagentEffortKey, undefined);
+const modelDisplay = inject(ModelDisplayKey);
+const subagentEffort = inject(SubagentEffortKey);
 function resolveAgentModel(
   toolCallId: string,
   agentId?: string,
@@ -584,7 +591,7 @@ const pendingQuestion = computed<UIQuestion | undefined>(() =>
 
 const questionBusyKind = computed<'answer' | 'dismiss' | undefined>(() => {
   const q = pendingQuestion.value;
-  if (!q) return undefined;
+  if (!q) return;
   return props.pendingQuestionActions?.[q.questionId];
 });
 
@@ -661,11 +668,12 @@ const {
   loadingMore,
   conversationTocItems,
   loadOlderMessages: (sessionId) => client.loadOlderMessages(sessionId),
-  keyScrollBlocked: (event) => isComposingKeyEvent(event) || anyOverlayOpen.value || composerPopupOpen(),
+  keyScrollBlocked: (event) => isImeKeyEvent(event) || anyOverlayOpen.value || composerPopupOpen(),
 });
 useTranscriptStabilityProbe(panesRef);
 type ComposerHandle = {
   loadForEdit: (value: string, snapshot?: ComposerDocumentSnapshot) => boolean | void;
+  optimizeDraft?: (text?: string) => Promise<void> | void;
   insertQuote?: (quote: string, comment?: string, source?: string) => boolean | void;
   insertPathMention?: (path: string, kind: 'file' | 'folder') => boolean | void;
   insertScreenshotAnnotation?: (file: File, comment: string) => boolean | void;
@@ -691,6 +699,10 @@ function bindChatDock(el: RefArg): void {
   ) {
     dockedComposerRef.value = {
       loadForEdit: el.loadForEdit.bind(el),
+      optimizeDraft:
+        'optimizeDraft' in el && typeof el.optimizeDraft === 'function'
+          ? el.optimizeDraft.bind(el)
+          : undefined,
       insertQuote:
         'insertQuote' in el && typeof el.insertQuote === 'function'
           ? el.insertQuote.bind(el)
@@ -800,7 +812,7 @@ function handleApproval(
 
 const interruptedTurnId = computed<string | null>(() => {
   if (turnEnd.value?.outcome !== 'interrupted' || props.working || turnActive.value) return null;
-  const last = turns.value[turns.value.length - 1];
+  const last = turns.value.at(-1);
   return last?.role === 'assistant' && turnHasOutput(last) ? last.id : null;
 });
 
@@ -844,7 +856,6 @@ function composerPopupOpen(): boolean {
   return (dockedComposerRef.value?.anyPopupOpen ?? emptyComposerRef.value?.anyPopupOpen) === true;
 }
 
-const { handleCompositionStart, handleCompositionEnd, isComposingKeyEvent } = useImeComposition();
 
 let lastPointerTarget: EventTarget | null = null;
 function onDocumentPointerDown(event: PointerEvent): void {
@@ -880,7 +891,7 @@ function onKeyDown(event: KeyboardEvent): void {
     !composerPopupOpen() &&
     !event.defaultPrevented &&
     !event.repeat &&
-    !isComposingKeyEvent(event)
+    !isImeKeyEvent(event)
   ) {
     if (interruptible.value) {
       event.preventDefault();
@@ -908,8 +919,8 @@ onMounted(() => {
     }
     document.addEventListener('keydown', onKeyDown);
     document.addEventListener('pointerdown', onDocumentPointerDown, true);
-    document.addEventListener('compositionstart', handleCompositionStart);
-    document.addEventListener('compositionend', handleCompositionEnd);
+    document.addEventListener('compositionstart', resetImeComposition);
+    document.addEventListener('compositionend', resetImeComposition);
   });
 });
 
@@ -919,8 +930,8 @@ onUnmounted(() => {
   if (typeof document !== 'undefined') {
     document.removeEventListener('keydown', onKeyDown);
     document.removeEventListener('pointerdown', onDocumentPointerDown, true);
-    document.removeEventListener('compositionstart', handleCompositionStart);
-    document.removeEventListener('compositionend', handleCompositionEnd);
+    document.removeEventListener('compositionstart', resetImeComposition);
+    document.removeEventListener('compositionend', resetImeComposition);
   }
 });
 
@@ -944,7 +955,7 @@ const showEmptyToggles = computed(
   () => !props.mobile && turns.value.length === 0 && !sessionLoading.value,
 );
 
-defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMention, insertScreenshotAnnotation, addComposerFiles, hasInsertableComposer, isComposerEmpty, clearComposerAfterDispatch, focusComposer, openModelMenu: (targetSid?: string) => (dockedComposerRef.value ?? emptyComposerRef.value)?.openModelMenu?.(targetSid), notifyUndone, selectAllRegion, focusGoal, closeDockPanel, composerPopupOpen });
+defineExpose({ loadComposerForEdit, optimizeComposerDraft, insertComposerQuote, insertComposerPathMention, insertScreenshotAnnotation, addComposerFiles, hasInsertableComposer, isComposerEmpty, clearComposerAfterDispatch, focusComposer, openModelMenu: (targetSid?: string) => (dockedComposerRef.value ?? emptyComposerRef.value)?.openModelMenu?.(targetSid), notifyUndone, selectAllRegion, focusGoal, closeDockPanel, composerPopupOpen });
 </script>
 
 <template>

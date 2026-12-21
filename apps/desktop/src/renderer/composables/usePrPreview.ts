@@ -1,4 +1,5 @@
 import { ref, shallowRef, type Ref } from 'vue';
+import { logWarn } from '@moonshot-ai/app-core/lib';
 import type {
   PrPreviewActiveInfo,
   PrPreviewBridge,
@@ -74,7 +75,9 @@ export function createPrPreviewController(bridge: PrPreviewBridge | undefined): 
       hostVersion.value = state.hostVersion;
       active.value = state.active;
       lastRollback.value = state.lastRollback;
-    } catch {}
+    } catch (error) {
+      logWarn('[pr-preview] failed to refresh preview state', error);
+    }
   };
 
   const openModal = (prefill?: string): void => {

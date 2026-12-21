@@ -10,7 +10,6 @@ import {
   ContextUndo,
 } from '#/agent/contextMemory/contextEvents';
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
-import { TokenCountingMeasured } from '#/features/tokenCounting/agent/tokenCountingOps';
 import { type Event2Class } from '#/app/event/event2';
 import { ToolsUpdateStore } from '#/features/todo/todoOps';
 import { getAgentProfileContributions } from '#/app/agentProfileCatalog/contribution';
@@ -124,13 +123,9 @@ const V2_RECORD_TYPES: ReadonlySet<string> = new Set([
   'prompt.aborted',
   'prompt.completed',
   'prompt.steered',
-  'token_counting.measured',
-  'token_counting.truncated',
-  'token_counting.rebased',
   'cron.add',
   'cron.delete',
   'cron.cursor',
-  'token_counting.turn_recorded',
   'turn.step.retrying',
   'turn.step.interrupted',
   'subagent.spawned',
@@ -652,14 +647,6 @@ describe('AgentRecords persistence metadata', () => {
     expect(restored.size).toBe(restored.estimated);
     expect(restored.size).toBeGreaterThan(0);
 
-    await ctx.dispatcher.dispatch(
-      new TokenCountingMeasured({ agentId: 'main', length: 1, tokens: 42 }),
-    );
-    expect(tokenCounting.get()).toEqual({
-      size: 42,
-      measured: 42,
-      estimated: 0,
-    });
   });
 });
 

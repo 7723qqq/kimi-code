@@ -3090,6 +3090,16 @@ export class SuperAgentEngine {
         effectId: effect.id,
       });
     } catch (error) {
+      await this.commit([
+        {
+          type: 'ticket.updated',
+          ticket: {
+            ...running,
+            updatedAt: this.now(),
+            assignment: { ...assignment, state: 'pending', startedAt: undefined, workerSessionId: sessionId },
+          },
+        },
+      ]);
       return {
         status: 'retried',
         error: messageOf(error),
@@ -3266,6 +3276,18 @@ export class SuperAgentEngine {
         effectId: effect.id,
       });
     } catch (error) {
+      if (assignment.state !== 'running') {
+        await this.commit([
+          {
+            type: 'ticket.updated',
+            ticket: {
+              ...ticket,
+              updatedAt: this.now(),
+              assignment: { ...assignment, workerSessionId: sessionId ?? assignment.workerSessionId },
+            },
+          },
+        ]);
+      }
       const detail = messageOf(error);
       await this.commit([
         {

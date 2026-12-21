@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 
 import { kimiOpenAIProtocol } from '#/llm/builtin/provider/kimi/protocol';
 import { openAIProtocol } from '#/llm/builtin/protocol/openai/index';
-import { createAssistantMessage } from '#/llm/message';
+import { createAssistantMessage, type Message } from '#/llm/message';
 import type { LlmModelSpec, LlmRequestModel, ModelThinkingMetadata } from '#/llm/request';
 import {
   defaultThinkingEffortForModel,
@@ -144,6 +144,37 @@ describe('thinking protocol encoding', () => {
       ),
     })).params;
     expect(off).toMatchObject({ reasoning_effort: 'none' });
+  });
+
+  it('as an OpenAI user, I want explicit thinking params to stay stable once the history contains reasoning', () => {
+    const withHistory = (thinking?: LlmRequestModel['thinking']) =>
+      openAIProtocol.encode(testModule({
+        model: requestModel(thinking),
+        messages: [createAssistantMessage([{ type: 'think', think: 'plan' }])],
+      })).params;
+    expect(withHistory({ effort: 'on' })).not.toHaveProperty('reasoning_effort');
+    expect(withHistory(undefined)).toMatchObject({ reasoning_effort: 'medium' });
+  });
+
+  it('as an OpenAI user, I want the history reasoning key to stay pinned once an earlier part declares one', () => {
+    const legacy = createAssistantMessage([
+      { type: 'think', think: 'legacy', reasoningKey: 'reasoning' },
+    ]);
+    const unmarked = createAssistantMessage([{ type: 'think', think: 'unmarked' }]);
+    const newer = createAssistantMessage([
+      { type: 'think', think: 'newer', reasoningKey: 'reasoning_content' },
+    ]);
+    const encode = (messages: readonly Message[]) =>
+      openAIProtocol.encode(testModule({
+        model: requestModel({ effort: 'off' }),
+        messages,
+      })).params.messages as unknown as readonly Record<string, unknown>[];
+    const before = encode([legacy, unmarked]);
+    expect(before[1]?.['reasoning']).toBe('unmarked');
+    expect('reasoning_content' in (before[1] ?? {})).toBe(false);
+    const after = encode([legacy, unmarked, newer]);
+    expect(after[1]?.['reasoning']).toBe('unmarked');
+    expect('reasoning_content' in (after[1] ?? {})).toBe(false);
   });
 
   it('as a user, I want history thinking preserved only when keep is all and thinking is enabled', () => {

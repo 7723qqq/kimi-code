@@ -620,8 +620,10 @@ describe('node: gap detection resolves a binding instead of matching text', () =
   });
 
   it('finds the call through a namespace import', () => {
-    const hits = detect("import * as util from 'node:util';\nutil.diff(a, b);\n");
-    expect(hits.some((hit) => hit.module === 'node:util' && hit.member === 'diff')).toBe(true);
+    const hits = detect("import * as util from 'node:util';\nutil.getCallSite();\n");
+    expect(hits.some((hit) => hit.module === 'node:util' && hit.member === 'getCallSite')).toBe(
+      true,
+    );
   });
 
   it('finds the call through an aliased import', () => {
@@ -635,8 +637,8 @@ describe('node: gap detection resolves a binding instead of matching text', () =
   });
 
   it('finds the call through a destructured require', () => {
-    const hits = detect("const { diff } = require('node:util');\ndiff(a, b);\n");
-    expect(hits.some((hit) => hit.member === 'diff')).toBe(true);
+    const hits = detect("const { getCallSite } = require('node:util');\ngetCallSite();\n");
+    expect(hits.some((hit) => hit.member === 'getCallSite')).toBe(true);
   });
 
   it('finds a nested constant through a named constants import', () => {

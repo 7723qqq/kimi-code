@@ -41,7 +41,7 @@ describe('SessionActivityView and SessionOutcomeMirror (engine)', () => {
       holds.push({ text, reached, released });
       return {
         reached,
-        release: () => released.resolve(),
+        release: () =>{  released.resolve(); },
       };
     };
 
@@ -59,7 +59,7 @@ describe('SessionActivityView and SessionOutcomeMirror (engine)', () => {
                 resolve();
                 return;
               }
-              control.signal.addEventListener('abort', () => resolve(), { once: true });
+              control.signal.addEventListener('abort', () =>{  resolve(); }, { once: true });
             }),
           ]);
           if (control.signal.aborted) {

@@ -188,6 +188,26 @@ export const useWarningsStore = defineStore('kimi.warnings', () => {
     }
   }
 
+  function pushWsError(message: string): void {
+    const title = t('warnings.wsTitle');
+    if (
+      warnings.value.some(
+        (warning) =>
+          warning.severity === 'error' && warning.title === title && warning.message === message,
+      )
+    ) {
+      return;
+    }
+    const detail = warningDetail('message', message);
+    pushWarning({
+      severity: 'error',
+      title,
+      message,
+      details: detail ? [detail] : [],
+      position: 'top-right',
+    });
+  }
+
   function pushOperationFailure(
     operation: string,
     err: unknown,
@@ -252,6 +272,7 @@ export const useWarningsStore = defineStore('kimi.warnings', () => {
     pushConfigWarnings,
     forgetConfigWarnings,
     dismissWarning,
+    pushWsError,
     dismissWsError,
     pushOperationFailure,
     resetWarnings,

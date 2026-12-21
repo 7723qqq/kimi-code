@@ -46,6 +46,7 @@ import inspector from './zh/inspector';
 import feedback from './zh/feedback';
 import worktree from './zh/worktree';
 import cliSessionImport from './zh/cliSessionImport';
+import screenshot from './zh/screenshot';
 
 export default {
   common,
@@ -96,6 +97,7 @@ export default {
   feedback,
   worktree,
   cliSessionImport,
+  screenshot,
 };
 
 

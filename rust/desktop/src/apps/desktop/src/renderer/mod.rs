@@ -1,0 +1,24 @@
+pub mod components;
+pub mod composables;
+pub mod inspector;
+pub mod lib;
+pub mod screenshot;
+#[path = "App.rs"]
+pub mod app;
+
+pub use app::*;
+pub mod api;
+#[path = "browser-control.rs"]
+pub mod browser_control;
+#[path = "browser-overlay.rs"]
+pub mod browser_overlay;
+#[path = "capture-host/mod.rs"]
+pub mod capture_host;
+pub mod debug;
+pub mod i18n;
+pub mod main;
+pub mod pin;
+pub mod types;
+pub mod uiPreferencesBoot;
+#[path = "web-stubs/mod.rs"]
+pub mod web_stubs;

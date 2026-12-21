@@ -173,7 +173,6 @@ describe('AgentProfileService.applyProfile', () => {
       agentService(IAgentChangeNotifierService, {
         _serviceBrand: undefined,
         notifyAgentsMdChanges: async () => {},
-        notifySkillChanges: async () => {},
         notifySubagentChanges: async () => {},
         notifyWorkspaceDirsChanges: async () => {},
         notifyAllChanges: async () => {},

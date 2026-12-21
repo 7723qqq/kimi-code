@@ -2,8 +2,8 @@ Run an async JavaScript script in the Tower sandbox (main agent only). All tower
 
 ## Rules
 
-- No fs, `process`, `require`, `fetch`, `eval`, or timers other than `sleep(ms)`. Budget: 64 `tower.*` calls, 500 stdout lines / 12,000 chars, 60s script time (`timeout_ms` up to 120s; host `tower.*` I/O time is not charged to this budget); keep loops bounded or `await` between iterations.
-- Actions resolve to `{ ok: boolean, output: string, fields, detached?: boolean }` (operational refusals set `ok: false`, not throw); read failures, invalid arguments, and budget/timeout errors throw.
+- No fs, `process`, `require`, `fetch`, `eval`, or timers other than `sleep(ms)`. Keep loops bounded or `await` between iterations.
+- Actions resolve to `{ ok: boolean, output: string, fields, detached?: boolean }` (operational refusals set `ok: false`, not throw); read failures, invalid arguments, and timeout errors throw.
 - Always `await` results you use; `Promise.all` runs independent calls concurrently while mutating actions in the same batch are serialized. Derive ids, branches, scopes, and verdicts from actual snapshot data.
 - `sleep(ms)` is only for short transient retries such as `worker-busy` or a branch lease (max 5,000ms per call, 15,000ms cumulative between tower actions). Never poll `status`/`gate`/`inbox.list` for workers or messages — end your turn; inbox, abnormal-death, and missing-completion wakes resume you automatically.
 - All protocol gates and human-approval rules still apply; never use a script to bypass or infer acceptance.
@@ -27,7 +27,7 @@ State view shared by `tower.status()` and `tower.missions()`: `{ base, mode: "br
   - `tasks`: verifiable checklist items; `context`: the user's key sentences verbatim, including `kimi-file://` attachment refs; `deps`: mission IDs that must merge first (does not block spawning).
   - `kind`: `"build"` (default, independent review), `"survey"` (read-only, zero-diff, no review), `"artifact"` (tower-recorded whole-tip acceptance).
 - `tower.spawn(input: { name: string, kind: "worker" | "reviewer", model?: string, mission_id?: string, review_target?: string, instructions?: string })`
-  - Workers require `mission_id`; reviewers require `review_target` (branch). Names are unique, no surrounding whitespace. Resolves on detach with `{ detached: true, fields: { task: { agentId } } }`; completion wakes you. Pass `model` only when the user explicitly requests one.
+  - Workers require `mission_id`; reviewers require `review_target` (branch). Names are unique, no surrounding whitespace. Resolves on detach with `{ detached: true, fields: { task: { agentId } } }`; completion wakes you. Follow the latest subagent model notice in `<system-reminder>`: when it lists several models, every worker spawn must pass `model` chosen from that list (not arbitrary `[models]` aliases); when there is no such notice or the notice says to omit `model`, omit it. A reviewer may always omit `model` to inherit the tower model.
 - `tower.review(input: { target: string, reviewed_tip?: string, status: "clean" | "p1-Nitems" | "p2-Nitems", merge: "merge" | "fix-then-merge" | "hold", findings: string, checks?: string[], decision: string, acceptance_tip?: string })`
   - `status`: `"clean"`, or `"p1-Nitems"` / `"p2-Nitems"` with `N` = finding count at that priority. `findings`: Markdown body of `## Findings` — a STRING, NOT an array (`"None"` when clean). `checks`: verified items rendered as `- [x] ...`. `decision`: Markdown body of `## Decision`.
   - Artifact acceptance requires `acceptance_tip` equal to the worker's latest completion tip. Tower-submitted build review is break-glass only. Reviews are bound to `reviewed_tip` (or the reviewer's spawn tip) and refused if `target` moved; `tower.rebase` refuses while a reviewer on that branch is mid-review.

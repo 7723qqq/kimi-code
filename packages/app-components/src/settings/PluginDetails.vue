@@ -34,12 +34,12 @@ const emit = defineEmits<{
 }>();
 const { t, locale } = useI18n();
 const { loadPluginCapabilities, pluginCommands, setMcpServerEnabled } = usePlugins({ locale });
-const revealInFolder = inject(RevealInFolderKey, undefined);
+const revealInFolder = inject(RevealInFolderKey);
 
 const effectiveHomepage = computed(() => props.row.catalogEntry?.homepage ?? pluginInfo.value?.homepage);
 const authorLabel = computed(() => {
   const author = pluginInfo.value?.author;
-  if (author === undefined) return undefined;
+  if (author === undefined) return;
   if (author.name && author.email) return `${author.name} <${author.email}>`;
   return author.name ?? author.email;
 });
@@ -92,7 +92,7 @@ const commandsForPlugin = computed(() => {
 
 const sourceSummary = computed(() => {
   const info = pluginInfo.value ?? props.row.installedPlugin;
-  if (info === undefined) return undefined;
+  if (info === undefined) return;
   if (info.github !== undefined) {
     return `${info.github.owner}/${info.github.repo} (${info.github.ref.kind}: ${info.github.ref.value})`;
   }

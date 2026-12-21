@@ -78,7 +78,9 @@ export function createProgram(
     .option('-y, --yolo', t('cli.optionDescriptions.yolo'), false)
     .option('--auto', t('cli.optionDescriptions.auto'), false)
     .addOption(new Option('-m, --model <model>', t('cli.optionDescriptions.model')))
-    .addOption(new Option('-p, --prompt <prompt>', t('cli.optionDescriptions.prompt')))
+    .addOption(new Option('-p, --prompt [prompt]', t('cli.optionDescriptions.prompt')))
+    .option('--stdin', t('cli.optionDescriptions.promptStdin'), false)
+    .option('--file <file-path>', t('cli.optionDescriptions.promptFile'))
     .addOption(
       new Option('--output-format <format>', t('cli.optionDescriptions.outputFormat')).choices([
         'text',
@@ -226,7 +228,10 @@ export function createProgram(
       plan: raw['plan'] as boolean,
       model: raw['model'] as string | undefined,
       outputFormat: raw['outputFormat'] as CLIOptions['outputFormat'],
-      prompt: raw['prompt'] as string | undefined,
+      print: raw['prompt'] !== undefined,
+      prompt: raw['prompt'] === true ? undefined : (raw['prompt'] as string | undefined),
+      promptStdin: raw['stdin'] === true,
+      promptFile: raw['file'] as string | undefined,
       skillsDirs: raw['skillsDir'] as string[],
       agent: raw['agent'] as string | undefined,
       agentFiles: raw['agentFile'] as string[],

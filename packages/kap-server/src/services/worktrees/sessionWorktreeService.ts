@@ -88,11 +88,11 @@ class SetupRecorder implements SetupProgress {
       this.flushInBackground();
       return;
     }
-    this.timer ??= setTimeout(() => this.flushInBackground(), OUTPUT_PUBLISH_INTERVAL_MS);
+    this.timer ??= setTimeout(() =>{  this.flushInBackground(); }, OUTPUT_PUBLISH_INTERVAL_MS);
   }
 
   private flushInBackground(): void {
-    this.flush().catch(() => undefined);
+    this.flush().catch(() => {});
   }
 
   claim(target: { path: string; branch: string }): Promise<void> {
@@ -121,7 +121,7 @@ class SetupRecorder implements SetupProgress {
     const run = this.writes.then(async () => {
       await writeStoredWorktree(this.core, this.sessionId, () => snapshot);
     });
-    this.writes = run.catch(() => undefined);
+    this.writes = run.catch(() => {});
     return run;
   }
 }
@@ -264,7 +264,7 @@ export class SessionWorktreeService {
           'worktree setup failed unexpectedly',
         );
         recorder.errorCode = error instanceof WorktreeError ? error.code : undefined;
-        await this.failUnexpectedly(recorder, error).catch(() => undefined);
+        await this.failUnexpectedly(recorder, error).catch(() => {});
       })
       .then(() => {
         const final = recorder.current.setup;
@@ -391,8 +391,8 @@ export class SessionWorktreeService {
     created: CreatedWorktree,
     reason: { readonly stopped: true } | { readonly error: unknown },
   ): Promise<void> {
-    const meta = await patchSessionMetadata(this.core.accessor, recorder.sessionId, () => undefined).catch(
-      () => undefined,
+    const meta = await patchSessionMetadata(this.core.accessor, recorder.sessionId, () => {}).catch(
+      () => {},
     );
     const movedTo = meta?.environmentCwd;
     if (movedTo !== undefined && (await canonical(movedTo)) === (await canonical(created.path))) {
@@ -400,7 +400,7 @@ export class SessionWorktreeService {
       await this.moveSession(recorder.sessionId, root).catch(() =>
         patchSessionMetadata(this.core.accessor, recorder.sessionId, (current) =>
           current.environmentCwd === movedTo ? { environmentCwd: undefined, cwd: root } : undefined,
-        ).catch(() => undefined),
+        ).catch(() => {}),
       );
     }
     await removeWorktreeArtifacts(recorder.current.repo_root, created, true);
@@ -459,8 +459,8 @@ export class SessionWorktreeService {
       this.actNow(sessionId, action, body),
     );
     const settled = result.then(
-      () => undefined,
-      () => undefined,
+      () => {},
+      () => {},
     );
     this.acting.set(sessionId, settled);
     void settled.then(() => {
@@ -554,7 +554,7 @@ export class SessionWorktreeService {
         await this.moveSession(sessionId, stored.repo_root);
         const localSetup = ended(stored.setup, 'local');
         await writeStoredWorktree(this.core, sessionId, (current) => {
-          if (current === undefined) return undefined;
+          if (current === undefined) return;
           const { path: _path, branch: _branch, base: _base, included_local_changes: _included, ...rest } = current;
           return { ...rest, setup: ended(current.setup, 'local') };
         });
@@ -604,7 +604,7 @@ export class SessionWorktreeService {
     let settledSetup: WorktreeSetup | undefined;
     try {
       await writeStoredWorktree(this.core, sessionId, (current) => {
-        if (current === undefined || current.setup.status !== 'running') return undefined;
+        if (current === undefined || current.setup.status !== 'running') return;
         leftovers = current;
         const settled = settleInterruptedSetup(current);
         settledSetup = settled.setup;
@@ -637,7 +637,7 @@ export class SessionWorktreeService {
       if (this.runs.has(summary.id)) continue;
       const stored = storedSessionWorktree(summary.custom);
       if (stored?.held_prompt !== undefined && stored.held_prompt.failure === undefined && !worktreeHoldsPrompts(stored)) {
-        await failInterruptedHeld(this.core, summary.id).catch(() => undefined);
+        await failInterruptedHeld(this.core, summary.id).catch(() => {});
       }
       if (stored?.setup.status !== 'running') continue;
       await this.settleInterrupted(summary.id).catch((error: unknown) => {
@@ -667,9 +667,9 @@ export class SessionWorktreeService {
   private recordBranch(sessionId: string, path: string, branch: string): void {
     void patchSessionMetadata(this.core.accessor, sessionId, (meta) => {
       const current = storedSessionWorktree(meta.custom);
-      if (current === undefined || current.path !== path || current.branch === branch) return undefined;
+      if (current === undefined || current.path !== path || current.branch === branch) return;
       return { custom: withStoredSessionWorktree(meta.custom, { ...current, branch }) };
-    }).catch(() => undefined);
+    }).catch(() => {});
   }
 
   async close(): Promise<void> {

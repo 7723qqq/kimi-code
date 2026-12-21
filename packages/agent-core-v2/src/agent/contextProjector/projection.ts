@@ -1,3 +1,5 @@
+import { TOOL_OUTPUT_EMPTY_TEXT } from '@moonshot-ai/core/llm/message';
+
 import { renderToolResultForModel } from '#/agent/contextMemory/toolResultRender';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { isVacuousContentPart } from '#/agent/contextMemory/vacuousContent';
@@ -374,7 +376,7 @@ function projectedContent(source: ContextMessage, onAnomaly?: OnAnomaly): Conten
       part?.type === 'text' &&
       part.meta === undefined &&
       part.text.trim().length > 0 &&
-      part.text.trim() !== 'Tool output is empty.'
+      part.text.trim() !== TOOL_OUTPUT_EMPTY_TEXT
     ) {
       return [part];
     }

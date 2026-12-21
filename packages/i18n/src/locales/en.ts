@@ -270,7 +270,7 @@ export const en = {
     subagentAlreadyRunning:
       'Agent instance "{{agentId}}" is already running and cannot run concurrently',
     subagentDepthExceeded:
-      'Subagent delegation depth exceeded (max {{maxDepth}}) — use a persistent subagent or restructure the delegation',
+      'Subagent delegation depth exceeded (max {{maxDepth}}) — complete the work directly or restructure the delegation',
     rgNotAvailable: 'ripgrep (rg) is not available on PATH',
     pathRejectedEmpty: 'path "{{path}}" rejected (empty)',
     pathRejectedAbsolute: 'path "{{path}}" rejected (absolute)',
@@ -677,7 +677,7 @@ export const en = {
       mixedDenied:
         'AgentSwarm must be the only tool call in a model response. Retry with a single AgentSwarm call by itself, then call any other tools after it returns.',
       agentDeniedInSwarmMode:
-        'The Agent tool is not available in swarm mode. Use AgentSwarm to dispatch subagents in parallel instead. If you need a single subagent, use AgentSwarm with one item or one resume_agent_ids entry.',
+        'The Agent tool is not available in swarm mode. Use AgentSwarm to dispatch subagents in parallel (at least 2 items, or 1+ resume_agent_ids entry). For a single new task, do it directly or split it into 2+ independent items.',
     },
     plugin: {
       cannotInstallLocal: 'Cannot install plugin at {{path}}: {{message}}',
@@ -823,6 +823,139 @@ export const en = {
       aborted: 'Tool "{{toolName}}" was aborted',
       emptyOutput: 'Tool output is empty.',
       nonTextOutput: 'Tool returned non-text content.',
+    },
+  },
+  acp: {
+    approval: {
+      approve: 'Approve',
+      reject: 'Reject',
+      revise: 'Revise',
+      rejectAndExit: 'Reject and Exit',
+      approveOnce: 'Approve once',
+      approveAlways: 'Approve for this session',
+      requestingApproval: 'Requesting approval to {{action}}',
+      workingDirectory: 'Working directory\n{{cwd}}',
+    },
+    auth: {
+      loginName: 'Login with Kimi account',
+      loginDescription: 'Open the device-code login flow in a terminal.',
+    },
+    commands: {
+      compact: {
+        description: 'Compact the conversation context',
+        hint: '<optional custom summarization instructions>',
+        started:
+          'Context compaction started — it runs in the background and the compacted context applies once it finishes.',
+        alreadyRunning: 'A context compaction is already running.',
+      },
+      status: {
+        description: 'Show current session status',
+        session: 'Session: {{id}}',
+        title: 'Title: {{title}}',
+        model: 'Model: {{model}} (thinking: {{thinking}})',
+        unbound: '(unbound)',
+        thinkingOn: 'on',
+        thinkingOff: 'off',
+        mode: 'Mode: {{mode}}',
+        workingDirectory: 'Working directory: {{cwd}}',
+        unknown: '(unknown)',
+      },
+      usage: {
+        description: 'Show session token usage',
+        contextWithLimit: 'Context: {{used}} / {{limit}} tokens ({{percent}}%)',
+        context: 'Context: {{used}} tokens',
+        totalNone: 'Session total: no LLM calls yet',
+        total: 'Session total: {{input}} input, {{output}} output',
+      },
+      mcp: {
+        description: 'Show MCP server status',
+        none: 'No MCP servers configured for this session.',
+        header: 'MCP servers ({{count}}):',
+        line: '- {{name}} ({{transport}}): {{status}}, {{count}} tools',
+      },
+      tasks: {
+        description: 'List background tasks',
+        none: 'No background tasks.',
+        header: 'Background tasks ({{count}}):',
+        line: '- {{id}}: {{description}} ({{status}})',
+      },
+      help: {
+        description: 'Show available ACP commands',
+        availableCommands: 'Available commands:',
+      },
+    },
+    modes: {
+      default: {
+        name: 'Default',
+        description: 'Manual approvals; tools execute normally.',
+      },
+      plan: {
+        name: 'Plan',
+        description: 'Read-only planning; no tool execution.',
+      },
+      auto: {
+        name: 'Auto',
+        description:
+          'Run unattended, including sensitive operations, while honoring explicit deny rules.',
+      },
+      yolo: {
+        name: 'YOLO',
+        description:
+          'Approve routine operations automatically. Sensitive actions can still require confirmation.',
+      },
+    },
+    config: {
+      model: 'Model',
+      thinking: 'Thinking',
+      mode: 'Mode',
+      thinkingFallback: 'Thinking {{level}}',
+      thinkingValues: {
+        off: 'Thinking Off',
+        on: 'Thinking On',
+        low: 'Thinking Low',
+        medium: 'Thinking Medium',
+        high: 'Thinking High',
+        xhigh: 'Thinking Xhigh',
+        max: 'Thinking Max',
+      },
+    },
+    question: {
+      skip: 'Skip',
+    },
+    convert: {
+      planSaved: 'Plan saved to: {{path}}\n\n{{plan}}',
+    },
+    turn: {
+      failed: 'The turn failed.',
+    },
+    retry: {
+      title: 'Model request failed; retrying (attempt {{attempt}})',
+      immediately: 'immediately',
+      inSeconds: 'in {{seconds}}s',
+    },
+    session: {
+      staleSession:
+        'Session was updated by another client. Close and reopen the session, then retry.',
+      promptFailed: 'session prompt failed',
+      compactionCancelled: 'Compaction cancelled.',
+      compactionBlocked:
+        'Compaction is blocked by the current turn; retry when the turn is idle.',
+      unknownCommand:
+        'Unknown ACP command: /{{name}}. Use /help to see available commands.',
+      turnInProgress: 'another turn is already in progress',
+      compacting: 'Compacting conversation context…',
+      compactingWithInstruction:
+        'Compacting conversation context with instruction: {{instruction}}',
+      compactionCompleted: 'Compaction completed.',
+      compactedMessages: '- Messages compacted: {{count}}',
+      tokensBefore: '- Tokens before: {{count}}',
+      tokensAfter: '- Tokens after: {{count}}',
+    },
+    errors: {
+      unknownAuthMethod: 'Unknown auth method: {{methodId}}',
+      unknownThinkingValue: 'Unknown thinking value: {{value}}',
+      unknownConfigId: 'Unknown configId: {{configId}}',
+      setModelParams: 'session/set_model expects { sessionId: string, modelId: string }',
     },
   },
 } as const;

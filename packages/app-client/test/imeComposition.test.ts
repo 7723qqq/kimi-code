@@ -11,6 +11,7 @@ function stubDocument(): {
     addEventListener: (type: string, fn: CompositionHandler) => {
       listeners.set(type, [...(listeners.get(type) ?? []), fn]);
     },
+    createElement: () => ({}),
   });
   return {
     fire(type) {

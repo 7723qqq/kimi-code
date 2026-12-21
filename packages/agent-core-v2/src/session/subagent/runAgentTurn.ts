@@ -77,7 +77,7 @@ export async function runAgentTurn(
   output.bind(turn.id);
 
   if (options.onReady !== undefined) {
-    void turn.ready.then(() => options.onReady?.()).catch(() => undefined);
+    void turn.ready.then(() => options.onReady?.()).catch(() => {});
   }
 
   let firstResult: TurnResult | undefined;
@@ -85,12 +85,12 @@ export async function runAgentTurn(
     (result) => {
       firstResult = result;
     },
-    () => undefined,
+    () => {},
   );
   const completion = watchRunCompletion(target, options.signal, () => firstResult).finally(() => {
     output.dispose();
   });
-  void completion.catch(() => undefined);
+  void completion.catch(() => {});
   return { agentId: target.id, turn, completion, partialOutput: () => output.text() };
 }
 
@@ -129,7 +129,7 @@ function watchRunCompletion(
           abortCleanup ??= stopChildTasks(tasks, loop, reason);
           await abortCleanup;
           await stopChildTasks(tasks, loop, reason);
-          await loop.settled().catch(() => undefined);
+          await loop.settled().catch(() => {});
           await stopChildTasks(tasks, loop, reason);
           if (disposed) return;
           dispose();

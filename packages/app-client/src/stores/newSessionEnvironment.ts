@@ -72,18 +72,18 @@ export interface NewSessionEnvironmentHost {
 }
 
 const detachedHost: NewSessionEnvironmentHost = {
-  workspace: () => undefined,
+  workspace: () => {},
   activeWorkspaceId: () => null,
 };
 
 export const useNewSessionEnvironmentStore = defineStore('kimi.newSessionEnvironment', () => {
-  const host = shallowRef<NewSessionEnvironmentHost>(detachedHost);
+  const host = shallowRef(detachedHost);
   const preferred = ref<NewSessionEnvironment>('local');
   const branchesByWorkspace = ref<Record<string, WorkspaceBranchesState>>({});
-  const sourceByWorkspace = ref<Record<string, WorktreeSourcePreference>>(
+  const sourceByWorkspace = ref(
     loadRecord(STORAGE_KEYS.worktreeSourceByWorkspace, acceptSource),
   );
-  const useRemoteByWorkspace = ref<Record<string, boolean>>(
+  const useRemoteByWorkspace = ref(
     loadRecord(STORAGE_KEYS.worktreeUseRemoteByWorkspace, (value) => (typeof value === 'boolean' ? value : undefined)),
   );
   const requestSeqByWorkspace = new Map<string, number>();

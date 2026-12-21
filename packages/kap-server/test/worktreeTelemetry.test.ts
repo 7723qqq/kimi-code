@@ -25,7 +25,7 @@ describe('server-v2 worktree telemetry', () => {
     const registration = fixture.server.core.accessor.get(ITelemetryService).addAppender({
       track: (record) => records.push(record),
     });
-    onTestFinished(() => registration.dispose());
+    onTestFinished(() =>{  registration.dispose(); });
     return records;
   }
 
@@ -218,7 +218,7 @@ describe('server-v2 worktree telemetry', () => {
     await writeFile(join(firstPath, 'uncommitted-secret.txt'), 'uncommitted\n');
     await closeSessionById(fixture.server.core.accessor, first.id);
     const inspectRemoval = spyOn(fixture.server.core.accessor.get(IWorktreeService), 'inspectRemoval');
-    onTestFinished(() => inspectRemoval.mockRestore());
+    onTestFinished(() =>{  inspectRemoval.mockRestore(); });
 
     const removed = await post('/worktrees:remove', { path: firstPath, delete_branch: true, batch_count: 3 });
     expect(removed, JSON.stringify(removed)).toMatchObject({ code: 0 });

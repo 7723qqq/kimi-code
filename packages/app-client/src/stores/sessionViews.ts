@@ -56,8 +56,8 @@ function documentHidden(): boolean {
 }
 
 export const useSessionViewsStore = defineStore('kimi.sessionViews', () => {
-  const unreadState = ref<Record<string, boolean>>(loadUnread());
-  const manualUnreadState = ref<Record<string, boolean>>(loadUnread(STORAGE_KEYS.manualUnread));
+  const unreadState = ref(loadUnread());
+  const manualUnreadState = ref(loadUnread(STORAGE_KEYS.manualUnread));
   const flatSessionsFrontier = ref<number | null>(null);
   const sessionTimeClock = ref(0);
   const localApprovalCounts = ref<Record<string, number>>({});

@@ -31,7 +31,7 @@ function goal(id: string, objective: string, completionCriterion?: string): Upco
 }
 
 const TAB = '\t';
-const BACKSPACE = '\u007f';
+const BACKSPACE = '\u007F';
 
 function snapshot(goals: readonly UpcomingGoal[]): GoalQueueSnapshot {
   return { goals };

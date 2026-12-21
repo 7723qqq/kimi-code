@@ -51,7 +51,10 @@ class FakeAgentBus {
         },
       };
     }
-    const key = typeof typeOrHandler === 'string' ? typeOrHandler : typeOrHandler.type;
+    const key: string =
+      typeof typeOrHandler === 'string'
+        ? typeOrHandler
+        : (typeOrHandler as { readonly type: string }).type;
     const list = this.perType.get(key) ?? [];
     list.push(handler!);
     this.perType.set(key, list);
@@ -386,10 +389,10 @@ describe('SessionEventWiring status snapshot fold', () => {
     const { sink } = collectingSink();
     const wiring = new SessionEventWiring(makeSession([main, sub]), sink);
     try {
-      expect(() => main.bus.emit({ type: 'agent.status.updated', usage: USAGE })).toThrow(
+      expect(() =>{  main.bus.emit({ type: 'agent.status.updated', usage: USAGE }); }).toThrow(
         'provider settings are invalid',
       );
-      expect(() => sub.bus.emit({ type: 'agent.status.updated', usage: USAGE })).toThrow(
+      expect(() =>{  sub.bus.emit({ type: 'agent.status.updated', usage: USAGE }); }).toThrow(
         'provider settings are invalid',
       );
     } finally {

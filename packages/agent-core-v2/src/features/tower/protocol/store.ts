@@ -728,7 +728,7 @@ export class TowerStore {
   async rebase(base: string): Promise<TowerReanchorDigest | undefined> {
     return this.withStateLock(async () => {
       const state = await this.load();
-      if (state.base === base) return undefined;
+      if (state.base === base) return;
       return (await this.reanchorLocked(state, base)).digest;
     });
   }
@@ -1094,11 +1094,11 @@ export class TowerStore {
         state.sessionId !== undefined &&
         state.sessionId !== sessionId
       ) {
-        return undefined;
+        return;
       }
       const index = state.roster.agents.findLastIndex((agent) => agent.agentId === agentId);
       const existing = state.roster.agents[index];
-      if (existing === undefined) return undefined;
+      if (existing === undefined) return;
       if (existing.diedAt !== undefined) return existing;
       const entry: TowerRosterEntry = {
         ...existing,
@@ -2042,7 +2042,7 @@ export class TowerStore {
     return readMarkdownDirCached(this.abs(INBOX_DIR), (file, text) => {
       const rel = join(INBOX_DIR, file);
       const { fields, body } = parseFrontmatter(text);
-      if (fields['type'] !== 'inbox') return undefined;
+      if (fields['type'] !== 'inbox') return;
       return {
         messageId: fields['message_id'] ?? rel,
         file: rel,
@@ -2581,7 +2581,7 @@ export class TowerStore {
 
   private async hasActivityLogRef(action: string, rel: string): Promise<boolean> {
     const handle = await open(this.abs(ACTIVITY_LOG), 'r').catch((error: NodeJS.ErrnoException) => {
-      if (error.code === 'ENOENT') return undefined;
+      if (error.code === 'ENOENT') return;
       throw error;
     });
     if (handle === undefined) return false;

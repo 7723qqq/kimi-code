@@ -6,8 +6,8 @@ import {
   type TokenUsage,
 } from '@moonshot-ai/core/llm/response';
 import type { StreamedMessagePart } from '@moonshot-ai/core/llm/message';
-import type { DecodeSink, Decoder } from '#/llm/protocol/protocol';
-import { isTransientHttpStatus, toLlmStreamErrorMessage } from '#/llm/protocol/rules/status';
+import type { DecodeSink, Decoder } from '@moonshot-ai/core/llm/protocol/protocol';
+import { isTransientHttpStatus, toLlmStreamErrorMessage } from '@moonshot-ai/core/llm/protocol/rules/status';
 
 import {
   isContextOverflowErrorCode,

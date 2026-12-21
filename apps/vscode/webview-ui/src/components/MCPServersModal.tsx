@@ -598,7 +598,7 @@ function RecommendedItem({
             </a>
           )}
         </div>
-        <p className="text-[10px] text-muted-foreground truncate">{server.description}</p>
+        <p className="text-[10px] text-muted-foreground truncate">{t(server.descriptionKey)}</p>
       </div>
       <Button
         variant="outline"

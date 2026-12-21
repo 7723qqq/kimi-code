@@ -55,9 +55,17 @@ const HISTORICAL_OR_HEADER_TYPES = new Set([
   // wrote it, but agent-core-v2 (and therefore the wire manifest) does not
   // declare it.
   'context.replace_tool_result',
+  // Records the engine declares but this viewer has no dedicated card for yet.
+  'permission.rules.add',
   // v2-dropped durable record: old wires still contain it, but the loop-side
   // prompt admission facility that declared it is gone from agent-core-v2.
   'prompt.accepted',
+  'turn.step.interrupted',
+  'turn.step.retrying',
+  'token_counting.measured',
+  'token_counting.rebased',
+  'token_counting.truncated',
+  'token_counting.turn_recorded',
 ]);
 
 describe('wire renderers', () => {

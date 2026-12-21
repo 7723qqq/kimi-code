@@ -91,19 +91,19 @@ describe('the rewritten import is removed in every layout', () => {
       'package.json': MANIFEST(DEPS),
       'src/a.js': [
         'import {',
-        '  parse,',
+        '  parse as parseA,',
         "} from 'yaml';",
         'import {',
-        '  stringify,',
+        '  parse as parseB,',
         "} from 'yaml';",
-        'export const a = (t) => parse(t);',
-        'export const b = (v) => stringify(v);',
+        'export const a = (t) => parseA(t);',
+        'export const b = (v) => parseB(v);',
         '',
       ].join('\n'),
     });
     expect(output['src/a.js'].includes("from 'yaml'")).toBe(false);
     expect(output['src/a.js']).toContain('Bun.YAML.parse');
-    expect(output['src/a.js']).toContain('Bun.YAML.stringify');
+    expect(output['src/a.js'].match(/Bun\.YAML\.parse/g)).toHaveLength(2);
   });
 
   it('keeps a default binding beside a removed named one', () => {
@@ -187,9 +187,19 @@ describe('binding collection', () => {
 
 describe('safety assessment', () => {
   it('passes a package whose whole surface is verified', () => {
-    const verdict = assessImport('smol-toml', ['parse']);
+    const verdict = assessImport('yaml', ['parse']);
     expect(verdict.safe).toBe(true);
     expect(verdict.unverified).toEqual([]);
+  });
+
+  it('refuses output-sensitive members such as yaml.stringify and smol-toml', () => {
+    const yamlStringify = assessImport('yaml', ['stringify']);
+    expect(yamlStringify.safe).toBe(false);
+    expect(yamlStringify.unverified).toEqual(['stringify']);
+
+    const tomlParse = assessImport('smol-toml', ['parse']);
+    expect(tomlParse.safe).toBe(false);
+    expect(tomlParse.replacement.effect).toBe('report-only');
   });
 
   it('refuses a named import that Bun does not implement', () => {
@@ -202,6 +212,14 @@ describe('safety assessment', () => {
     const verdict = assessImport('semver', ['satisfies']);
     expect(verdict.safe).toBe(false);
     expect(verdict.replacement.effect).toBe('report-only');
+  });
+
+  it('records Bun 1.5 archive, diff, jsonc and glob candidates as report-only', () => {
+    for (const name of ['diff', 'jsonc-parser', 'tar', 'yauzl', 'yazl', 'picomatch']) {
+      const entry = replacementFor(name);
+      expect(entry?.effect).toBe('report-only');
+      expect(entry?.verified.length).toBeGreaterThan(0);
+    }
   });
 
   it('refuses a package Bun has no replacement for', () => {
@@ -222,7 +240,7 @@ describe('safety assessment', () => {
 });
 
 describe('rewriting a whole file', () => {
-  it('rewrites every call and removes the emptied import', () => {
+  it('rewrites verified calls and keeps output-sensitive imports', () => {
     const output = migrate({
       'package.json': MANIFEST({ yaml: '^2.0.0' }),
       'src/a.ts': [
@@ -233,8 +251,8 @@ describe('rewriting a whole file', () => {
       ].join('\n'),
     });
     expect(output['src/a.ts']).toContain('Bun.YAML.parse');
-    expect(output['src/a.ts']).toContain('Bun.YAML.stringify');
-    expect(output['src/a.ts']).not.toContain("from 'yaml'");
+    expect(output['src/a.ts']).not.toContain('Bun.YAML.stringify');
+    expect(output['src/a.ts']).toContain("import { stringify } from 'yaml';");
   });
 
   it('keeps the members of a shared import that were not rewritten', () => {
@@ -283,17 +301,14 @@ describe('the rewritten code actually runs', () => {
     const root = project({
       'package.json': MANIFEST({
         yaml: '^2.0.0',
-        'smol-toml': '^1.0.0',
         'strip-ansi': '^7.0.0',
         json5: '^2.0.0',
       }),
       'src/a.ts': [
         "import { parse as yamlParse } from 'yaml';",
-        "import { parse as tomlParse } from 'smol-toml';",
         "import { parse as json5Parse } from 'json5';",
         "import stripAnsi from 'strip-ansi';",
         "export const y = yamlParse('a: 1');",
-        "export const t = tomlParse('b = 2');",
         "export const j = json5Parse('{ c: 3 }');",
         "export const s = stripAnsi('\\u001B[31mz\\u001B[0m');",
         '',
@@ -309,8 +324,8 @@ describe('the rewritten code actually runs', () => {
       writeFileSync(
         runner,
         [
-          "import { y, t, j, s } from './src/a.ts';",
-          'console.log(JSON.stringify({ y, t, j, s }));',
+          "import { y, j, s } from './src/a.ts';",
+          'console.log(JSON.stringify({ y, j, s }));',
           '',
         ].join('\n'),
         'utf8',
@@ -319,7 +334,6 @@ describe('the rewritten code actually runs', () => {
       expect(result.exitCode).toBe(0);
       const parsed = JSON.parse(result.stdout.toString().trim());
       expect(parsed.y).toEqual({ a: 1 });
-      expect(parsed.t).toEqual({ b: 2 });
       expect(parsed.j).toEqual({ c: 3 });
       expect(parsed.s).toBe('z');
     } finally {

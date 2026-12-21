@@ -1,4 +1,4 @@
-import { log } from '#/utils/log';
+import { log } from '@moonshot-ai/core/utils/log';
 
 export interface Event {
   readonly type: string;

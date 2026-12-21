@@ -17,7 +17,7 @@ withDefaults(defineProps<{
     :target="external ? '_blank' : undefined"
     :rel="external ? 'noopener noreferrer' : undefined"
   ><slot /></a>
-  <span v-else class="ui-link" :class="`ui-link--${variant}`"><slot /></span>
+  <button v-else type="button" class="ui-link" :class="`ui-link--${variant}`"><slot /></button>
 </template>
 
 <style scoped>

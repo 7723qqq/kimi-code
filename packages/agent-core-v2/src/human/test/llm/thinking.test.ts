@@ -284,6 +284,32 @@ describe('openai requester thinking', () => {
     expect(client.body()['thinking']).toBeUndefined();
   });
 
+  it('keeps explicit on request params stable when the history gains think parts', async () => {
+    const client = stubOpenAIClient(chatCompletionChunks());
+    const requester = createOpenAIRequester({ clientFactory: client.clientFactory });
+    const signal = new AbortController().signal;
+    await requester.generate(
+      { model, thinking: { effort: 'on' } },
+      { messages },
+      { signal },
+    );
+    expect(client.body()['reasoning_effort']).toBeUndefined();
+    await requester.generate(
+      { model, thinking: { effort: 'on' } },
+      {
+        messages: [
+          createUserMessage('hi'),
+          createAssistantMessage([
+            { type: 'think', think: 'abc' },
+            { type: 'text', text: 'hello' },
+          ]),
+        ],
+      },
+      { signal },
+    );
+    expect(client.body()['reasoning_effort']).toBeUndefined();
+  });
+
   function syntaxErrorMessage(events: LlmRequestEvent[]): string {
     const failed = events.find((event) => event.type === 'llm.failed.syntax');
     if (failed?.type !== 'llm.failed.syntax') throw new Error('expected llm.failed.syntax');
@@ -385,6 +411,37 @@ describe('openai requester thinking', () => {
       { signal: new AbortController().signal },
     );
     expect(client.body()['reasoning_effort']).toBe('medium');
+  });
+
+  it('keeps the first detected reasoning key when later responses use another field', async () => {
+    let call = 0;
+    const captured: Record<string, unknown>[] = [];
+    const clientFactory = () => {
+      call += 1;
+      const chunks =
+        call === 1
+          ? chatCompletionChunks([{ role: 'assistant', content: 'hi', reasoning: 'first' }])
+          : call === 2
+            ? chatCompletionChunks([
+                { role: 'assistant', content: 'hi', reasoning_content: 'second' },
+              ])
+            : chatCompletionChunks();
+      return openAIClient(chunks, captured) as never;
+    };
+    const requester = createOpenAIRequester({ clientFactory });
+    const signal = new AbortController().signal;
+    await requester.generate({ model }, { messages }, { signal });
+    const history: readonly Message[] = [
+      createUserMessage('hi'),
+      createAssistantMessage([{ type: 'think', think: 'unmarked' }]),
+    ];
+    await requester.generate({ model, thinking: { effort: 'off' } }, { messages: history }, { signal });
+    await requester.generate({ model, thinking: { effort: 'off' } }, { messages: history }, { signal });
+    const second = bodyMessages(captured[1])[1]!;
+    const third = bodyMessages(captured[2])[1]!;
+    expect(second['reasoning']).toBe('unmarked');
+    expect(third['reasoning']).toBe('unmarked');
+    expect('reasoning_content' in third).toBe(false);
   });
 
   it('echoes think parts under reasoning_content by default and restores marked reasoning_details', async () => {

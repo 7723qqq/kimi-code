@@ -156,18 +156,29 @@ async function buildBunNative() {
 
   const outfile = nativeBinPath(target);
   mkdirSync(dirname(outfile), { recursive: true });
-  // Bytecode is on by default: on Bun 1.4.4 it takes this executable's
-  // `--version` median from ~548ms to ~177ms (30 samples, native driver) and
-  // startup peak working set from ~233MiB to ~170MiB, for ~+21% binary size.
-  // The "no startup gain" this comment used to record was measured on Bun
-  // 1.4.2; that result no longer holds on the 1.4.4 floor. ESM and CJS cost the
-  // same at startup, so the ESM forcing below stays. Set
-  // KIMI_CODE_BUN_DISABLE_BYTECODE=1 to build without it.
-  const useBytecode = process.env.KIMI_CODE_BUN_DISABLE_BYTECODE !== '1';
-  console.log(`==> bun build --compile --target=${bunTarget}${useBytecode ? ' --bytecode' : ''}`);
-  const buildArgs = ['build', '--compile', '--target', bunTarget];
-  if (useBytecode) {
-    buildArgs.push('--bytecode', '--format', 'esm');
+  // Bun 1.5's AOT compiler produces smaller, faster-starting executables on
+  // the build host. It cannot cross-compile, so non-host targets keep the
+  // portable bytecode build, and KIMI_CODE_BUN_DISABLE_AOT=1 opts out.
+  // --aot-allow-code-from-disk is required: user plugins and workers are loaded
+  // from disk at runtime rather than bundled into the executable.
+  const hostTarget = `${process.platform}-${process.arch}`;
+  const useAot = target === hostTarget && process.env.KIMI_CODE_BUN_DISABLE_AOT !== '1';
+  // Bytecode remains the fallback for cross-compiles and AOT opt-outs on
+  // Bun 1.5 (replacing the 1.4-era default only where JIT startup matters).
+  const useBytecode = !useAot && process.env.KIMI_CODE_BUN_DISABLE_BYTECODE !== '1';
+  console.log(
+    useAot
+      ? `==> bun build --compile --aot (host target ${target})`
+      : `==> bun build --compile --target=${bunTarget}${useBytecode ? ' --bytecode' : ''}`,
+  );
+  const buildArgs = ['build', '--compile'];
+  if (useAot) {
+    buildArgs.push('--aot', '--aot-allow-code-from-disk');
+  } else {
+    buildArgs.push('--target', bunTarget);
+    if (useBytecode) {
+      buildArgs.push('--bytecode', '--format', 'esm');
+    }
   }
   // Compiled executables would otherwise autoload .env / bunfig.toml from the
   // user's cwd at runtime — surprising behavior for a standalone CLI that

@@ -28,3 +28,27 @@ export function resolveOAuthLoginCards(
   }
   return regionCards.map((card) => ({ ...card, disabled: support === 'pending' }));
 }
+
+export interface OpenPlatformLoginOption {
+  readonly id: string;
+  readonly name: string;
+  readonly consoleHost: string;
+}
+
+export const OPEN_PLATFORM_LOGIN_OPTIONS: readonly OpenPlatformLoginOption[] = [
+  {
+    id: 'moonshot-cn',
+    name: 'Kimi Platform (API key · platform.kimi.com)',
+    consoleHost: 'platform.kimi.com',
+  },
+  {
+    id: 'moonshot-ai',
+    name: 'Kimi Platform (API key · platform.kimi.ai)',
+    consoleHost: 'platform.kimi.ai',
+  },
+  {
+    id: 'google-aistudio',
+    name: 'Google AI Studio (API key · aistudio.google.com)',
+    consoleHost: 'aistudio.google.com',
+  },
+];

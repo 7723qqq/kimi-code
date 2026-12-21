@@ -20,7 +20,7 @@ import {
 import { arbitrateMcpSources, MCP_SOURCE_PRIORITY, type McpSource } from '#/session/mcp/mcpSource';
 import { MergedMcpConnectionView } from '#/session/mcp/mergedConnectionView';
 
-import { IProjectMcpService } from './projectMcp';
+import type { IProjectMcpService } from './projectMcp';
 
 interface ProjectMcpSourceRuntime {
   readonly source: McpSource & {
@@ -200,7 +200,7 @@ export class WorkspaceMcpService extends Disposable implements IProjectMcpServic
   }
 
   private mutate(work: () => Promise<void>): Promise<void> {
-    const tail = this.mutationTail.catch(() => undefined).then(work);
+    const tail = this.mutationTail.catch(() => {}).then(work);
     this.mutationTail = tail;
     return tail;
   }

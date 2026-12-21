@@ -55,7 +55,6 @@ export default {
         {
           role: 'user',
           parts: [
-            { text: 'Thanks' },
             {
               functionResponse: {
                 id: 'native-call',
@@ -66,6 +65,7 @@ export default {
             },
             { inlineData: { mimeType: 'image/gif', data: 'BBBB' } },
             { inlineData: { mimeType: 'audio/wav', data: 'CCCC' } },
+            { text: 'Thanks', thoughtSignature: undefined },
           ],
         },
       ],

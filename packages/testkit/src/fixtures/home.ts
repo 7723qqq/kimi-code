@@ -107,7 +107,7 @@ function sessionRecordName(file: string): string | undefined {
 }
 
 async function productRecord(home: TestHome, name: string, path: string): Promise<ProductRecord | undefined> {
-  const file = await open(path).catch(() => undefined);
+  const file = await open(path).catch(() => {});
   if (file === undefined) return undefined;
   try {
     const { size } = await file.stat();

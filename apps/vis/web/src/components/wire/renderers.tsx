@@ -174,15 +174,15 @@ function checkpointPhase(value: unknown): { label: string; tone: PillTone } {
 
 function trackedStatus(value: unknown): { label: string; tone: PillTone } {
   const entry = asObject(value);
-  if (entry === undefined) return { label: 'entry unavailable', tone: 'warning' };
+  if (entry === undefined) return { label: t('wireRenderer.entryUnavailable'), tone: 'warning' };
   if (entry.oversize === true) return { label: 'oversize', tone: 'warning' };
   if (entry.oversize !== undefined && typeof entry.oversize !== 'boolean') {
-    return { label: 'invalid entry', tone: 'warning' };
+    return { label: t('wireRenderer.invalidEntry'), tone: 'warning' };
   }
   if (entry.key === null) return { label: 'new', tone: 'info' };
-  if (typeof entry.key !== 'string') return { label: 'invalid entry', tone: 'warning' };
+  if (typeof entry.key !== 'string') return { label: t('wireRenderer.invalidEntry'), tone: 'warning' };
   if (typeof entry.version !== 'number' || !Number.isFinite(entry.version)) {
-    return { label: 'invalid version', tone: 'warning' };
+    return { label: t('wireRenderer.invalidVersion'), tone: 'warning' };
   }
   return { label: `v${entry.version}`, tone: 'tools' };
 }
@@ -190,7 +190,7 @@ function trackedStatus(value: unknown): { label: string; tone: PillTone } {
 function snapshotKey(entry: UnknownObject | undefined): { label: string; dim: boolean } {
   if (entry === undefined) return { label: '(entry unavailable)', dim: true };
   if (entry.oversize === true) return { label: '(not captured: oversized)', dim: true };
-  if (entry.key === null) return { label: '(file did not exist)', dim: true };
+  if (entry.key === null) return { label: t('wireRenderer.fileDidNotExist'), dim: true };
   if (typeof entry.key === 'string') return { label: entry.key, dim: false };
   return { label: invalidValue(entry.key), dim: true };
 }
@@ -250,7 +250,7 @@ export const WIRE_RENDERERS: RendererMap = {
             <Mono>turn {numberValue(record.turnId)}</Mono>
             <Dim>
               {count === undefined
-                ? 'entries unavailable'
+                ? t('wireRenderer.entriesUnavailable')
                 : `${count} file${count === 1 ? '' : 's'}`}
             </Dim>
           </span>
@@ -434,7 +434,7 @@ export const WIRE_RENDERERS: RendererMap = {
       if (r.activeToolNames !== undefined) {
         parts.push(`${r.activeToolNames.length} tools`);
       } else {
-        parts.push('all tools');
+        parts.push(t('wireRenderer.allTools'));
       }
       return {
         main: (
@@ -1143,6 +1143,127 @@ export const WIRE_RENDERERS: RendererMap = {
     }),
   },
 
+  'spec_run.blocked': {
+    tone: 'lifecycle',
+    label: 'spec·blocked',
+    headline: (r) => ({
+      main: (
+        <span className="flex items-center gap-2 min-w-0">
+          <Mono>{r.id ?? t('wireRenderer.latest')}</Mono>
+        </span>
+      ),
+    }),
+  },
+  'spec_run.cancelled': {
+    tone: 'lifecycle',
+    label: 'spec·cancelled',
+    headline: (r) => ({
+      main: (
+        <span className="flex items-center gap-2 min-w-0">
+          <Mono>{r.id ?? t('wireRenderer.latest')}</Mono>
+        </span>
+      ),
+    }),
+  },
+  'spec_run.completed': {
+    tone: 'lifecycle',
+    label: 'spec·completed',
+    headline: (r) => ({
+      main: (
+        <span className="flex items-center gap-2 min-w-0">
+          <Mono>{r.id ?? t('wireRenderer.latest')}</Mono>
+        </span>
+      ),
+    }),
+  },
+  'spec_run.preflight': {
+    tone: 'lifecycle',
+    label: 'spec·preflight',
+    headline: (r) => ({
+      main: (
+        <span className="flex items-center gap-2 min-w-0">
+          <Mono>{r.id ?? t('wireRenderer.latest')}</Mono>
+        </span>
+      ),
+    }),
+  },
+  'spec_run.recovered': {
+    tone: 'lifecycle',
+    label: 'spec·recovered',
+    headline: (r) => ({
+      main: (
+        <span className="flex items-center gap-2 min-w-0">
+          <Mono>{r.id ?? t('wireRenderer.latest')}</Mono>
+        </span>
+      ),
+    }),
+  },
+  'spec_run.resumed': {
+    tone: 'lifecycle',
+    label: 'spec·resumed',
+    headline: (r) => ({
+      main: (
+        <span className="flex items-center gap-2 min-w-0">
+          <Mono>{r.id ?? t('wireRenderer.latest')}</Mono>
+        </span>
+      ),
+    }),
+  },
+  'spec_run.started': {
+    tone: 'lifecycle',
+    label: 'spec·started',
+    headline: (r) => ({
+      main: (
+        <span className="flex items-center gap-2 min-w-0">
+          <Mono>{r.id ?? t('wireRenderer.latest')}</Mono>
+        </span>
+      ),
+    }),
+  },
+  'spec_run.submitted': {
+    tone: 'lifecycle',
+    label: 'spec·submitted',
+    headline: (r) => ({
+      main: (
+        <span className="flex items-center gap-2 min-w-0">
+          <Mono>{r.id ?? t('wireRenderer.latest')}</Mono>
+        </span>
+      ),
+    }),
+  },
+  'spec_run.turn_started': {
+    tone: 'lifecycle',
+    label: 'spec·turn started',
+    headline: (r) => ({
+      main: (
+        <span className="flex items-center gap-2 min-w-0">
+          <Mono>{r.id ?? t('wireRenderer.latest')}</Mono>
+        </span>
+      ),
+    }),
+  },
+  'spec_run.verification_errored': {
+    tone: 'lifecycle',
+    label: 'spec·verification errored',
+    headline: (r) => ({
+      main: (
+        <span className="flex items-center gap-2 min-w-0">
+          <Mono>{r.id ?? t('wireRenderer.latest')}</Mono>
+        </span>
+      ),
+    }),
+  },
+  'spec_run.verified': {
+    tone: 'lifecycle',
+    label: 'spec·verified',
+    headline: (r) => ({
+      main: (
+        <span className="flex items-center gap-2 min-w-0">
+          <Mono>{r.id ?? t('wireRenderer.latest')}</Mono>
+        </span>
+      ),
+    }),
+  },
   'spec_mode.exit': {
     tone: 'success',
     label: 'spec✓',
@@ -1340,7 +1461,7 @@ export const WIRE_RENDERERS: RendererMap = {
       if (r.turnStep !== undefined) parts.push(`step ${r.turnStep}`);
       if (r.attempt !== undefined) parts.push(`attempt ${r.attempt}`);
       parts.push(`${r.messageCount} msgs`);
-      if (r.maxTokens !== undefined) parts.push(`max ${r.maxTokens} tok`);
+      if (r.maxTokens !== undefined) parts.push(t('wireRenderer.maxTokens', { count: r.maxTokens }));
       return {
         main: (
           <span className="flex items-center gap-2 min-w-0">

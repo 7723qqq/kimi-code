@@ -33,20 +33,14 @@ export function readLegacyStatus(agent: IAgentScopeHandle): LegacyStatusSnapshot
   const contextTokens = tokenCounting.statusSize(context);
   const model = profile.getModel();
   let capabilities: ReturnType<IAgentProfileService['getModelCapabilities']> | undefined;
-  let missingModel = false;
   try {
     capabilities = profile.getModelCapabilities();
   } catch (error) {
     if (!isMissingConfiguredModel(error, model)) throw error;
-    missingModel = true;
   }
   let maxContextTokens = capabilities?.max_input_tokens ?? capabilities?.max_context_tokens;
   if (maxContextTokens === 0 || maxContextTokens === undefined) {
-    if (model === '' || missingModel) {
-      maxContextTokens = defaultModelContextTokens(agent) ?? 0;
-    } else {
-      maxContextTokens = 0;
-    }
+    maxContextTokens = defaultModelContextTokens(agent) ?? 0;
   }
   return {
     usage,

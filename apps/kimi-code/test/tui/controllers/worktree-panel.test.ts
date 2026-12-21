@@ -103,7 +103,7 @@ describe('WorktreePanelController telemetry', () => {
     const firstRow = await panel();
     firstRow.handleInput?.(ARROW_DOWN);
     firstRow.handleInput?.(CTRL_X);
-    await waitForAssertion(() => expect(removalCalls(host)).toHaveLength(1));
+    await waitForAssertion(() =>{  expect(removalCalls(host)).toHaveLength(1); });
 
     expect(removalCalls(host)[0]).toMatchObject({
       trigger: 'cli_panel',
@@ -127,7 +127,7 @@ describe('WorktreePanelController telemetry', () => {
       expect(await panel()).not.toBe(list);
     });
     displace();
-    await waitForAssertion(() => expect(removalCalls(host)).toHaveLength(1));
+    await waitForAssertion(() =>{  expect(removalCalls(host)).toHaveLength(1); });
 
     expect(removalCalls(host)[0]).toMatchObject({
       trigger: 'cli_panel',
@@ -151,7 +151,7 @@ describe('WorktreePanelController telemetry', () => {
     });
     const confirm = await panel();
     confirm.handleInput?.(ENTER);
-    await waitForAssertion(() => expect(removalCalls(host)).toHaveLength(1));
+    await waitForAssertion(() =>{  expect(removalCalls(host)).toHaveLength(1); });
 
     expect(removalCalls(host)[0]).toMatchObject({
       trigger: 'cli_panel',
@@ -180,7 +180,7 @@ describe('WorktreePanelController telemetry', () => {
     });
     const confirm = await removedRun.panel();
     for (const key of [ARROW_DOWN, ENTER]) confirm.handleInput?.(key);
-    await waitForAssertion(() => expect(removalCalls(removedRun.host)).toHaveLength(1));
+    await waitForAssertion(() =>{  expect(removalCalls(removedRun.host)).toHaveLength(1); });
     await removedRun.controller.waitForPendingDeletes();
 
     expect(removalCalls(removedRun.host)[0]).toMatchObject({
@@ -205,7 +205,7 @@ describe('WorktreePanelController telemetry', () => {
     });
     const failedConfirm = await failedRun.panel();
     for (const key of [ARROW_DOWN, ENTER]) failedConfirm.handleInput?.(key);
-    await waitForAssertion(() => expect(removalCalls(failedRun.host)).toHaveLength(1));
+    await waitForAssertion(() =>{  expect(removalCalls(failedRun.host)).toHaveLength(1); });
     await failedRun.controller.waitForPendingDeletes();
 
     expect(removalCalls(failedRun.host)[0]).toMatchObject({

@@ -34,7 +34,7 @@ export function useWarningActions() {
           store.pushWarning({ severity: warning.severity, title: `${label}: ${warning.message}` });
         }
       })
-      .catch(() => undefined);
+      .catch(() => {});
   }
 
   return {

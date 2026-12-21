@@ -205,7 +205,7 @@ export {
   type VideoURLPart,
 } from '#human/llm/message';
 export type { ToolDescription as Tool } from '#human/llm/message';
-export { addUsage, emptyUsage, grandTotal, inputTotal, type TokenUsage } from '#human/llm/usage';
+export { addUsage, emptyUsage, grandTotal, inputTotal, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 export type { FinishReason } from '@moonshot-ai/core/llm/response';
 export type {
   JsonObjectResponseFormat,
@@ -282,6 +282,7 @@ import '#/llm-adapter/model/errors';
 export {
   MODEL_CATALOG_SECTION,
   ModelCatalogConfigSchema,
+  PROVIDER_REGISTRIES_SECTION,
   type ModelCatalogConfig,
 } from '#/features/providerCatalog/config/configSection';
 export * from '#/features/providerCatalog/config/kosongConfig';
@@ -533,6 +534,7 @@ export * from '#/features/tower/sandbox/ops/statusReader';
 import '#/features/tower/flag';
 import '#/features/tower/towerFeature';
 export * from '#/features/usage/agent/usage';
+export { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 export * from '#/features/usage/agent/cacheBreak';
 export * from '#/features/usage/agent/cacheBreakService';
 export * from '#/features/usage/agent/cacheProbe';
@@ -819,6 +821,7 @@ export * from '#/features/web/app/web';
 export * from '#/features/web/app/webService';
 export * from '#/features/web/app/providers/local-fetch-url';
 export * from '#/features/web/app/providers/moonshot-fetch-url';
+export * from '#/features/web/app/urlMetadata';
 
 export * from '#/agent/blob/agentBlobService';
 export * from '#/agent/blob/agentBlobServiceImpl';
@@ -851,9 +854,7 @@ export * from '#/agent/contextProjector/contextProjectorService';
 export * from '#/agent/contextProjector/mediaProjection';
 export * from '#/agent/contextProjector/requestSize';
 export * from '#/features/tokenCounting/agent/tokenCounting';
-export * from '#/features/tokenCounting/agent/tokenCountingOps';
 export * from '#/features/tokenCounting/session/sessionTokenCounting';
-export * from '#/features/tokenCounting/session/tokenCountingAgentModel';
 export * from '#/features/tokenCounting/session/sessionTokenCountingService';
 import '#/features/tokenCounting/tokenCountingFeature';
 export * from '#/features/tokenCounting/flag';
@@ -914,6 +915,7 @@ export * from '#/features/completionGuard/ledger';
 export * from '#/features/completionGuard/stateStore';
 export * from '#/features/completionGuard/types';
 import '#/features/completionGuard/completionGuardFeature';
+export * from '#/features/returnShaping/index';
 export * from '#/agent/mcp/mcp';
 export * from '#/agent/mcp/mcpService';
 export * from '#/agent/mcp/mcpDiscoveryOps';

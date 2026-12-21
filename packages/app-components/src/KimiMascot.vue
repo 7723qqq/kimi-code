@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { useIsDark } from '@moonshot-ai/app-core';
 import rivUrl from './assets/mascot/kimi_avatar_default.riv?inline';
 import { bindRivePlayback, fireTrigger, setInputValue, type RiveLike } from '@moonshot-ai/app-core/lib';
@@ -15,6 +16,7 @@ type MascotRive = RiveLike & {
   cleanup: () => void;
 };
 
+const { t } = useI18n();
 const ready = ref(false);
 const canvasRef = ref<HTMLCanvasElement | null>(null);
 const isDark = useIsDark();
@@ -91,7 +93,7 @@ function onClick(): void {
   <div
     class="mascot-host"
     role="img"
-    aria-label="Kimi mascot"
+    :aria-label="t('common.mascotLabel')"
     @pointerenter="onHover(true)"
     @pointerleave="onHover(false)"
     @click="onClick"

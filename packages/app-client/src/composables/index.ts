@@ -51,6 +51,7 @@ export * from './useFontMetadata';
 export * from './useTerminalFonts';
 export * from './useNewSessionEnvironment';
 export * from './useSessionInfo';
+export * from './useProviderRegistryActions';
 export * from './useWorktreeManageDialogs';
 export * from './useDeviceFs';
 export * from './useWorkspaceLoader';

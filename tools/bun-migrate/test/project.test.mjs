@@ -348,6 +348,26 @@ describe('test layer keeps the file runnable', () => {
   });
 });
 
+describe('scanner respects .gitignore', () => {
+  it('skips files and directories excluded from git', () => {
+    const root = makeProject({
+      'package.json': '{"name":"t","version":"1.0.0"}\n',
+      '.gitignore': 'ignored/\n',
+      'src/live.test.ts': "import { it } from 'vitest';\nit('live', () => {});\n",
+      'ignored/old.test.ts': "import { it } from 'vitest';\nit('old', () => {});\n",
+    });
+    const init = Bun.spawnSync(['git', 'init', '-q'], { cwd: root });
+    expect(init.exitCode).toBe(0);
+    const result = run('scan', '--root', root, '--json', '--only', 'tests');
+    expect(result.code).toBe(0);
+    const report = JSON.parse(result.out);
+    const layer = report.layers.find((item) => item.name === 'tests');
+    const files = layer.changes.map((change) => change.file);
+    expect(files).toContain('src/live.test.ts');
+    expect(files).not.toContain('ignored/old.test.ts');
+  });
+});
+
 function readdirName(directory, suffix) {
   if (!existsSync(directory)) return undefined;
   return readdirSync(directory).find((name) => name.endsWith(suffix));

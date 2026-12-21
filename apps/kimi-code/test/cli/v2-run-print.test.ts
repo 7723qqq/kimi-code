@@ -1,6 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -10,8 +9,6 @@ import { normalize } from 'pathe';
 import { t } from '#/i18n';
 
 import { setEnv, restoreEnvs } from '../helpers/stubs';
-
-const requireReal = createRequire(import.meta.url);
 
 import {
   IAgentCronService,
@@ -63,10 +60,14 @@ import {
 
 import { CLI_SHUTDOWN_TIMEOUT_MS, CLI_USER_AGENT_PRODUCT } from '#/constant/app';
 
-import { runV2Print } from '../../src/cli/v2/run-v2-print';
 import { resetKimiRegionCache } from '../../src/utils/region';
 
-const mocks = (() => ({
+const realAgentCore = { ...(await import('@moonshot-ai/agent-core-v2')) };
+const realOAuth = { ...(await import('@moonshot-ai/kimi-code-oauth')) };
+const realSdkLite = { ...(await import('@moonshot-ai/kimi-code-sdk/lite')) };
+const realTelemetry = { ...(await import('@moonshot-ai/kimi-telemetry')) };
+
+const mocks = {
   bootstrap: jest.fn(),
   ensureMainAgent: jest.fn(),
   loadMcpServersDetailed: jest.fn(async () => ({
@@ -86,35 +87,35 @@ const mocks = (() => ({
   setTelemetryContext: jest.fn(),
   setTelemetryModel: jest.fn(),
   shutdownTelemetry: jest.fn(async () => {}),
-}))();
+};
 
-jest.mock('@moonshot-ai/agent-core-v2', () => ({
-  ...requireReal('@moonshot-ai/agent-core-v2'),
+void mock.module('@moonshot-ai/agent-core-v2', () => ({
+  ...realAgentCore,
   bootstrap: mocks.bootstrap,
   ensureMainAgent: mocks.ensureMainAgent,
 }));
 
-jest.mock('@moonshot-ai/agent-core-v2/app/mcpConfig/configLoader', () => ({
+void mock.module('@moonshot-ai/agent-core-v2/app/mcpConfig/configLoader', () => ({
   loadMcpServersDetailed: mocks.loadMcpServersDetailed,
   resolveMcpJsonPaths: mocks.resolveMcpJsonPaths,
 }));
 
-jest.mock('@moonshot-ai/kimi-code-oauth', () => ({
-  ...requireReal('@moonshot-ai/kimi-code-oauth'),
+void mock.module('@moonshot-ai/kimi-code-oauth', () => ({
+  ...realOAuth,
   createKimiDefaultHeaders: mocks.createKimiDefaultHeaders,
   createKimiDeviceId: mocks.createKimiDeviceId,
 }));
 
-jest.mock('@moonshot-ai/kimi-code-sdk/lite', () => ({
-  ...requireReal('@moonshot-ai/kimi-code-sdk/lite'),
+void mock.module('@moonshot-ai/kimi-code-sdk/lite', () => ({
+  ...realSdkLite,
   resolveKimiHome: mocks.resolveKimiHome,
 }));
 
-jest.mock('@moonshot-ai/kimi-telemetry', () => ({
+void mock.module('@moonshot-ai/kimi-telemetry', () => ({
   // Keep the real `shouldEnableTelemetry` so the tests exercise the actual
   // KIMI_DISABLE_TELEMETRY semantics; only the side-effecting entry points
   // are stubbed.
-  ...requireReal('@moonshot-ai/kimi-telemetry'),
+  ...realTelemetry,
   initializeTelemetry: mocks.initializeTelemetry,
   setCrashPhase: mocks.setCrashPhase,
   setTelemetryContext: mocks.setTelemetryContext,
@@ -123,6 +124,8 @@ jest.mock('@moonshot-ai/kimi-telemetry', () => ({
   track: jest.fn(),
   withTelemetryContext: jest.fn(() => ({ track: jest.fn() })),
 }));
+
+const { runV2Print } = await import('../../src/cli/v2/run-v2-print');
 
 interface FakeScope {
   readonly id: string;
@@ -406,10 +409,10 @@ function makeFakeHarness() {
           platform: 'test_platform',
         },
         osHomeDir: '/home/test',
-        getEnv: () => undefined,
+        getEnv: () => {},
       },
     ],
-    [IOAuthToolkit, { getCachedAccessToken: jest.fn(async () => undefined) }],
+    [IOAuthToolkit, { getCachedAccessToken: jest.fn(async () => {}) }],
     [
       IRegionService,
       {

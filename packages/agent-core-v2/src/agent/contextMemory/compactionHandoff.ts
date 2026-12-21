@@ -1,3 +1,4 @@
+import { grandTotal, usageSourceOf, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { wrapSystemReminder } from '#/features/reminder/systemReminder';
 import {
   buildCompactionContinuationText,
@@ -5,7 +6,9 @@ import {
 } from '#/llm-adapter/contract/compaction';
 
 import {
+  boundInFlightTurn,
   defaultTokenEstimate,
+  IN_FLIGHT_TURN_MAX_TOKENS,
   isRealUserInput,
   resolveCompactionRetentionStrategy,
   type CompactionRetentionStrategy,
@@ -25,6 +28,8 @@ export {
   COMPACTION_ELISION_VARIANT,
   COMPACTION_SUFFIX_ELISION_VARIANT,
   HEAD_TAIL_RETENTION_STRATEGY_ID,
+  IN_FLIGHT_TURN_MAX_TOKENS,
+  boundInFlightTurn,
   buildCompactionElisionText,
   collectCompactableUserMessages,
   compactionUserMessageDisposition,
@@ -55,8 +60,7 @@ export interface ContextCompactionShapeInput {
   readonly compactedCount: number;
   readonly tokensBefore: number;
   readonly tokensAfter?: number;
-  readonly summaryOutputTokens?: number;
-  readonly requestOverheadTokens?: number;
+  readonly anchorInputTokens?: number;
   readonly keptUserMessageCount?: number;
   readonly keptHeadUserMessageCount?: number;
   readonly droppedCount?: number;
@@ -72,6 +76,7 @@ export interface ContextCompactionShape {
   readonly compactedCount: number;
   readonly tokensBefore: number;
   readonly tokensAfter: number;
+  readonly anchorInputTokens?: number;
   readonly keptUserMessageCount: number;
   readonly keptHeadUserMessageCount?: number;
   readonly appendedInjectionCount: number;
@@ -79,6 +84,7 @@ export interface ContextCompactionShape {
   readonly postCompactionBudget?: number;
   readonly protectedTailStart?: number;
   readonly retentionStrategy?: string;
+  readonly inFlightTurn?: ContextMessage[];
   readonly messages: readonly ContextMessage[];
 }
 
@@ -126,27 +132,45 @@ export function buildContextCompactionShape(
     estimate,
   });
   const retainedInFlight = (message: ContextMessage): boolean =>
+    !isAssistantPlaceholder(message) &&
+    message.origin?.kind !== 'compaction_summary' &&
     !(message.origin?.kind === 'injection' && message.origin.rearmOnCompaction === true);
-  const inFlightTurn = (input.inFlightTurn ?? []).filter(retainedInFlight);
+  const inFlightBudget =
+    input.postCompactionBudget === undefined || !Number.isFinite(input.postCompactionBudget)
+      ? IN_FLIGHT_TURN_MAX_TOKENS
+      : Math.min(IN_FLIGHT_TURN_MAX_TOKENS, Math.max(0, input.postCompactionBudget));
+  const inFlightTurn = boundInFlightTurn(
+    (input.inFlightTurn ?? []).filter(retainedInFlight),
+    inFlightBudget,
+    estimate,
+  );
   const inFlightMessages = new Set<ContextMessage>(inFlightTurn);
   const suffix = [...retained.afterSummary, ...exemptTail].filter(
     (message) =>
       !inFlightMessages.has(message) &&
       (message.origin?.kind !== 'injection' || retainedInFlight(message)),
   );
-  const postSummary = withContinuationReminder(suffix);
+  let effectiveSuffix = suffix;
+  let appliedAnchorInputTokens: number | undefined;
+  if (input.anchorInputTokens !== undefined) {
+    const anchor = refreshRetainedAnchor(suffix[0], input.anchorInputTokens);
+    if (anchor !== undefined) {
+      effectiveSuffix = [anchor, ...suffix.slice(1)];
+      appliedAnchorInputTokens = input.anchorInputTokens;
+    }
+  }
+  const postSummary = withContinuationReminder(effectiveSuffix);
   const keptUserMessageCount = input.keptUserMessageCount ?? retained.keptUserMessageCount;
   const keptHeadUserMessageCount =
     input.keptHeadUserMessageCount ?? retained.keptHeadUserMessageCount;
-  const appendedInjectionCount = suffix.filter(
+  const appendedInjectionCount = effectiveSuffix.filter(
     (message) => message.origin?.kind === 'injection',
   ).length;
-  const messages = [...retained.beforeSummary, ...inFlightTurn, summaryMessage, ...postSummary];
-  const tokensAfter =
-    input.tokensAfter ??
-    (input.requestOverheadTokens ?? 0) +
-      (input.summaryOutputTokens ?? estimate.text(contextSummary)) +
-      estimate.messages([...retained.beforeSummary, ...inFlightTurn, ...postSummary]);
+  const placedSummary = postSummary.length === 0
+    ? summaryMessage
+    : { ...summaryMessage, compactionRetainedAfter: postSummary.length };
+  const messages = [...retained.beforeSummary, ...inFlightTurn, placedSummary, ...postSummary];
+  const tokensAfter = input.tokensAfter ?? projectCompactedTokens(messages, estimate);
 
   return {
     summary: input.summary,
@@ -154,6 +178,7 @@ export function buildContextCompactionShape(
     compactedCount: input.compactedCount,
     tokensBefore: input.tokensBefore,
     tokensAfter,
+    ...(appliedAnchorInputTokens === undefined ? {} : { anchorInputTokens: appliedAnchorInputTokens }),
     keptUserMessageCount,
     keptHeadUserMessageCount,
     appendedInjectionCount,
@@ -161,6 +186,7 @@ export function buildContextCompactionShape(
     postCompactionBudget: input.postCompactionBudget,
     protectedTailStart: input.protectedTailStart,
     retentionStrategy: input.retentionStrategy,
+    ...(inFlightTurn.length === 0 ? {} : { inFlightTurn }),
     messages,
   };
 }
@@ -202,6 +228,34 @@ function isToolExchangeClosed(messages: readonly ContextMessage[]): boolean {
   if (assistant?.role !== 'assistant') return true;
   const answered = messages.slice(index + 1).filter((message) => message.role === 'tool').length;
   return assistant.toolCalls.length <= answered;
+}
+
+function projectCompactedTokens(
+  messages: readonly ContextMessage[],
+  estimate: TokenEstimate,
+): number {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i]!;
+    if (message.role !== 'assistant' || message.usage === undefined) continue;
+    const total = grandTotal(message.usage);
+    if (!Number.isFinite(total) || total <= 0) continue;
+    return total + estimate.messages(messages.slice(i + 1));
+  }
+  return estimate.messages(messages);
+}
+
+function refreshRetainedAnchor(
+  message: ContextMessage | undefined,
+  inputTokens: number,
+): ContextMessage | undefined {
+  if (message?.role !== 'assistant' || message.usage === undefined) return undefined;
+  const usage: TokenUsage = {
+    inputOther: inputTokens,
+    output: message.usage.output,
+    inputCacheCreation: 0,
+    source: usageSourceOf(message.usage) === 'estimated' ? 'estimated' : 'partial',
+  };
+  return { ...message, usage };
 }
 
 export function buildCompactionSummaryText(summary: string): string {

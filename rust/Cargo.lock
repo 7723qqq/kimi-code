@@ -4344,13 +4344,18 @@ version = "0.1.0"
 dependencies = [
  "alacritty_terminal",
  "conversation-rs",
+ "encoding_rs",
+ "flate2",
  "getrandom 0.3.4",
  "gpui-kit",
  "gpui-webview",
  "portable-pty",
  "reqwest",
+ "semver",
  "serde_json",
  "sha2 0.10.9",
+ "unicode-segmentation",
+ "url",
  "wry",
 ]
 

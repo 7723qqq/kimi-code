@@ -133,6 +133,25 @@ describe('ProviderManagerComponent', () => {
     expect(onDeleteSource).toHaveBeenCalledWith(['acme']);
   });
 
+  it('groups the providers of one provider registry into a single row deleted together', () => {
+    const onDeleteSource = mock();
+    const component = makeComponent({
+      providers: {
+        'corp-openai': { baseUrl: 'https://corp.test/v1', registry: 'corp-test' },
+        'corp-claude': { baseUrl: 'https://corp.test/anthropic', registry: 'corp-test' },
+        acme: { baseUrl: 'https://acme.test' },
+      } as unknown as Record<string, ProviderConfig>,
+      onDeleteSource,
+    });
+    const plain = rendered(component);
+    expect(plain).toContain('corp-test');
+    expect(plain).not.toContain('corp-openai');
+    expect(plain).not.toContain('corp-claude');
+    component.handleInput('D');
+    component.handleInput('y');
+    expect(onDeleteSource).toHaveBeenCalledWith(['corp-openai', 'corp-claude']);
+  });
+
   it('closes on Esc', () => {
     const onClose = mock();
     const component = makeComponent({

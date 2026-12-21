@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { WorkspaceView } from '@moonshot-ai/app-core/client/types';
 import type { AppWorktreeManaged, AppWorktreeRemovalCheck } from '@moonshot-ai/app-core/api';
+import { logWarn } from '@moonshot-ai/app-core/lib';
 import { Banner, Button, Checkbox, Dialog, EmptyState, Input, Spinner } from '@moonshot-ai/app-ui';
 
 import { useWorktrees } from '@moonshot-ai/app-client/composables';
@@ -101,8 +102,9 @@ async function openSession(worktree: AppWorktreeManaged): Promise<void> {
       worktree.path,
     );
     emit('session-opened', created.id);
-  } catch {
+  } catch (error) {
     // The composable records the failure for the dialog's error banner.
+    logWarn('[worktree-dialog] openSession failed', error);
   } finally {
     actionBusy.value = false;
   }

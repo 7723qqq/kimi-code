@@ -209,6 +209,23 @@ packages/klient/examples/model-requester-boundary.ts llm-adapter/contract/errors
 packages/klient/examples/model-requester-boundary.ts llm-adapter/model/catalog
 packages/klient/examples/model-requester-boundary.ts llm-adapter/model/model-requester-impl
 packages/klient/examples/model-requester-boundary.ts llm-adapter/protocol/protocolAdapterRegistry
+# Ported config/event surfaces and the boundary example reach narrow modules the
+# root entry does not re-export; the SDK stays entry-light and the example runs
+# outside the published bundle.
+packages/klient/examples/model-requester-boundary.ts human/llm/errors
+packages/klient/src/transports/memory/dispatcher.ts human/message
+packages/node-sdk/src/config/schema.ts agent/loop/loopControlConfig
+packages/node-sdk/src/config/schema.ts agent/permissionRules/permissionConfig
+packages/node-sdk/src/config/schema.ts agent/permissionRules/permissionRuleSchema
+packages/node-sdk/src/config/schema.ts features/externalHooks/hookConfig
+packages/node-sdk/src/config/schema.ts features/providerCatalog/catalog/protocol/protocol
+packages/node-sdk/src/config/schema.ts features/providerCatalog/config/providerRegistryConfig
+packages/node-sdk/src/config/schema.ts session/subagent/secondaryModelSchema
+packages/node-sdk/src/config/toml.ts agent/loop/loopControlConfig
+packages/node-sdk/src/config/toml.ts agent/permissionRules/permissionConfig
+packages/node-sdk/src/config/toml.ts features/externalHooks/hookConfig
+packages/node-sdk/src/config/toml.ts session/subagent/secondaryModelSchema
+packages/node-sdk/src/v2/event-mapper.ts human/message
 packages/klient/src/core/facade/agent.ts human/llm/message
 packages/klient/src/core/facade/agent.ts llm-adapter/contract/message
 packages/klient/src/transports/memory/dispatcher.ts agent/loop/loop
@@ -299,6 +316,7 @@ packages/migration-legacy/src/steps/config.ts app/hostsConfig/configSection
 packages/migration-legacy/src/steps/config.ts app/update/configSection
 packages/migration-legacy/src/steps/config.ts app/watch/configSection
 packages/migration-legacy/src/steps/config.ts features/advisor/configSection
+packages/migration-legacy/src/steps/config.ts features/completionGuard/completionGuardConfigSection
 packages/migration-legacy/src/steps/config.ts features/cron/configSection
 packages/migration-legacy/src/steps/config.ts features/draftReview/configSection
 packages/migration-legacy/src/steps/config.ts features/lsp/configSection
@@ -387,10 +405,12 @@ packages/migration-legacy/test/resume.integration.test.ts _base/utils/workdir-sl
 apps/desktop/tests/backend/browser/browser-agent-tool.test.ts agent/loop/history
 
 packages/kap-server/src/routes/config.ts app/config/toml
+packages/kap-server/src/routes/config.ts session/subagent/secondaryModelTelemetry
 packages/kap-server/src/routes/fs.ts app/project/implicitProject
 packages/remote-control/src/lock.ts _base/utils/processLiveness
 apps/kimi-code/src/cli/update/install-lock.ts _base/utils/processLiveness
 apps/kimi-code/test/cli/update/install-lock.test.ts _base/utils/processLiveness
+apps/kimi-code/test/tui/components/editor/file-mention-provider.test.ts environment/environmentDefaults
 
 packages/acp-server/src/replay.ts agent/contextMemory/hookParts
 packages/acp-server/test/replay.test.ts agent/contextMemory/hookParts

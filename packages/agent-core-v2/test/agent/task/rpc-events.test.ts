@@ -1324,6 +1324,8 @@ describe('AgentTaskService — notification delivery', () => {
       ctx.mockNextResponse({ type: 'text', text: 'turn completed' });
       release();
       await expect(active.result).resolves.toMatchObject({ type: 'completed' });
+      console.error('[ctx origins]', JSON.stringify(ctx.context.get().map((m) => ({ role: m.role, origin: m.origin, text: m.content.find((c) => c.type === 'text')?.text?.slice(0, 60) }))));
+      await new Promise((resolve) => setTimeout(resolve, 100));
       expect(ctx.context.get().filter((message) => message.origin?.kind === 'task')).toEqual([
         expect.objectContaining({
           origin: expect.objectContaining({ taskId, status: 'completed' }),

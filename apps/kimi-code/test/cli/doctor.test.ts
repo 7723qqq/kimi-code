@@ -529,6 +529,28 @@ state_file = "${norm(stateFile)}"
             updatedAt: '2026-12-19T06:00:00Z',
           },
         },
+        modelStatsByKey: {
+          'minimax-cn-coding-plan:DeepSeek-Flash': {
+            samples: 4,
+            hallucinatedPassRate: 0.25,
+            blindWriteFailRate: 0,
+            prefillDriftRate: 0,
+            stallRate: 0,
+            lastUpdatedAt: '2026-12-19T06:00:00Z',
+          },
+        },
+        verifiedRecipesByScope: {
+          'main::/repo': [
+            {
+              id: 'rec_1',
+              scopeKey: 'main::/repo',
+              errorSig: 'NameError EXPIRY_MARGIN_MS',
+              hint: 'Define EXPIRY_MARGIN_MS',
+              confirmedCount: 2,
+              updatedAt: '2026-12-19T06:00:00Z',
+            },
+          ],
+        },
       }),
       'utf-8',
     );
@@ -596,6 +618,8 @@ state_file = "${norm(stateFile)}"
       prefillDisabledModels: string[];
       datasetPairCount: number;
       avgRewardDeltaRemaining: number;
+      verifiedRecipeCount: number;
+      modelStats: Record<string, { samples: number; hallucinatedPassRate: number }>;
       exportedDatasetPath: string;
       ledgers: { scope: string; done: number }[];
     };
@@ -603,6 +627,8 @@ state_file = "${norm(stateFile)}"
     expect(report.mode).toBe('prefill_thinking');
     expect(report.prefillDisabledModels).toEqual(['foo:bar']);
     expect(report.ledgers[0]?.done).toBe(1);
+    expect(report.verifiedRecipeCount).toBe(1);
+    expect(report.modelStats['minimax-cn-coding-plan:DeepSeek-Flash']?.samples).toBe(4);
     expect(report.datasetPairCount).toBe(1);
     expect(report.avgRewardDeltaRemaining).toBe(1);
     expect(report.exportedDatasetPath).toBe(resolve(datasetOut));

@@ -39,7 +39,10 @@ import {
   legacyResultToToolResult,
   type LegacyAfterContext,
 } from '#/agent/toolExecutor/legacyHooks';
-import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
+import {
+  extractToolResultFilePath,
+  IAgentToolResultTruncationService,
+} from '#/agent/toolResultTruncation/toolResultTruncation';
 import { AgentEvent2 } from '#/app/event/event2';
 import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
 import { toKimiErrorPayload } from '#/errors';
@@ -510,6 +513,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
       toolName: ctx.toolCall.name,
       toolCallId: ctx.toolCall.id,
       result: { ...ctx.result, output: replacedOutput },
+      filePath: extractToolResultFilePath(ctx.args),
     });
     if (context.prepared?.kind === 'execute' || context.prepared?.kind === 'synthetic') {
       context.prepared.result = replaced;

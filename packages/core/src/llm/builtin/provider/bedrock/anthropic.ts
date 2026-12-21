@@ -1,11 +1,11 @@
 import Anthropic from '@anthropic-ai/sdk';
 
-import type { ResolvedEndpoint } from '#/llm/endpoint';
+import type { ResolvedEndpoint } from '@moonshot-ai/core/llm/endpoint';
 import {
   anthropicProtocol,
   buildDefaultHeaders,
-} from '#/llm/builtin/protocol/anthropic/index';
-import { createRequester } from '#/llm/requester';
+} from '@moonshot-ai/core/llm/builtin/protocol/anthropic/index';
+import { createRequester } from '@moonshot-ai/core/llm/requester';
 
 function createClient(endpoint: ResolvedEndpoint): Anthropic {
   const defaultHeaders = buildDefaultHeaders(endpoint.headers);

@@ -48,6 +48,7 @@ export interface DesktopBackend {
   close(): Promise<void>;
   killChildProcessesSync(): void;
   stopEngine(): Promise<void>;
+  recoverHosts(): void;
 }
 
 function tokenService(token: string): DesktopBackendAuth {
@@ -203,5 +204,8 @@ export async function startDesktopBackend(options: DesktopBackendOptions = {}): 
     close,
     killChildProcessesSync,
     stopEngine,
+    recoverHosts: () => {
+      handle.hostBridges.recover();
+    },
   };
 }

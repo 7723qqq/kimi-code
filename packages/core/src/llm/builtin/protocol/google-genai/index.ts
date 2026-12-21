@@ -1,8 +1,8 @@
 import { GoogleGenAI as GenAIClient, type GenerateContentParameters } from '@google/genai';
 
-import type { LlmFetch, ResolvedEndpoint } from '#/llm/endpoint';
-import { headersToRecord, requestIdFromHeader } from '#/llm/protocol/kit/http';
-import { defineProtocol } from '#/llm/protocol/protocol';
+import type { LlmFetch, ResolvedEndpoint } from '@moonshot-ai/core/llm/endpoint';
+import { headersToRecord, requestIdFromHeader } from '@moonshot-ai/core/llm/protocol/kit/http';
+import { defineProtocol } from '@moonshot-ai/core/llm/protocol/protocol';
 
 import { getGoogleGenAIModelCapability } from './capability';
 import { attachResponseHeaders, createDecoder, decodeError, replay } from './decode';

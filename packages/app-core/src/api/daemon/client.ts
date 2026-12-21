@@ -16,6 +16,7 @@ import type {
   AddProviderModelInput,
   AppCatalogProvider,
   AppConfig,
+  AppConfigPatch,
   AppHost,
   AppHostConnectFailure,
   AppHostDefinition,
@@ -109,6 +110,7 @@ import type {
   GitStatusQuery,
   GitStatusBatchResult,
   PullRequestBatchResult,
+  UrlMetadataResult,
   PullRequestResult,
   AppWorktreeSetupRequest,
   DeleteSessionInput,
@@ -144,15 +146,21 @@ import type {
   AppSuperAgentHealth,
   AppSuperAgentPolicy,
   AppSuperAgentSource,
+  AppSuperAgentSpace,
+  AppSuperAgentSpaceView,
   AppSuperAgentStatus,
   AppSuperAgentTicket,
+  AppOpenPlatformModel,
+  AppGoogleAIPlanLoginState,
   SuperAgentSocketConnection,
   SuperAgentSocketHandlers,
+  SuggestFilesOptions,
+  SuggestFilesResult,
 } from '../types';
 import type { RcDeviceList } from '../../lib/rcDevicesApi';
 import { DaemonHttpClient, FORK_TIMEOUT_MS, type RestQuery } from './http';
 import { SuperAgentSocket } from './superagentWs';
-import { FileTooLargeError, isDaemonApiError } from '../errors';
+import { DaemonApiError, FileTooLargeError, isDaemonApiError } from '../errors';
 
 const HOST_READ_MAX_BYTES = 10_485_760;
 
@@ -480,6 +488,24 @@ interface WireSearchFilesResult {
     match_positions: number[];
   }>;
   truncated: boolean;
+}
+
+type WireSuggestStreamFrame =
+  | (WireSearchFilesResult & { phase: 'preview' | 'final' })
+  | WireSearchFilesResult
+  | { phase: 'error'; error: { code: number; message: string } };
+
+function mapSuggestResult(data: WireSearchFilesResult): SuggestFilesResult {
+  return {
+    items: data.items.map((item) => ({
+      path: item.path,
+      name: item.name,
+      kind: item.kind,
+      score: item.score,
+      matchPositions: item.match_positions,
+    })),
+    truncated: data.truncated,
+  };
 }
 
 interface WireGrepFilesResult {
@@ -1651,69 +1677,64 @@ export class DaemonKimiWebApi implements KimiWebApi {
   async suggestFiles(
     workspace: string,
     input: { query: string; limit?: number; showHidden?: boolean },
-    opts?: { signal?: AbortSignal },
-  ): Promise<{
-    items: Array<{
-      path: string;
-      name: string;
-      kind: 'file' | 'directory' | 'symlink';
-      score: number;
-      matchPositions: number[];
-    }>;
-    truncated: boolean;
-  }> {
+    opts?: SuggestFilesOptions,
+  ): Promise<SuggestFilesResult> {
     const body: Record<string, unknown> = { workspace, query: input.query };
     if (input.limit !== undefined) body['limit'] = input.limit;
     if (input.showHidden !== undefined) body['show_hidden'] = input.showHidden;
-    const data = await this.http.post<WireSearchFilesResult>(
-      `/workspace/fs:suggest`,
-      body,
-      { signal: opts?.signal },
-    );
-    return {
-      items: data.items.map((item) => ({
-        path: item.path,
-        name: item.name,
-        kind: item.kind,
-        score: item.score,
-        matchPositions: item.match_positions,
-      })),
-      truncated: data.truncated,
-    };
+    return this.requestSuggest(`/workspace/fs:suggest`, body, opts);
   }
 
   async suggestFilesAtRoots(
     roots: readonly string[],
     input: { query: string; limit?: number; showHidden?: boolean },
-    opts?: { signal?: AbortSignal },
-  ): Promise<{
-    items: Array<{
-      path: string;
-      name: string;
-      kind: 'file' | 'directory' | 'symlink';
-      score: number;
-      matchPositions: number[];
-    }>;
-    truncated: boolean;
-  }> {
+    opts?: SuggestFilesOptions,
+  ): Promise<SuggestFilesResult> {
     const body: Record<string, unknown> = { roots: [...roots], query: input.query };
     if (input.limit !== undefined) body['limit'] = input.limit;
     if (input.showHidden !== undefined) body['show_hidden'] = input.showHidden;
-    const data = await this.http.post<WireSearchFilesResult>(
-      `/fs:suggest`,
-      body,
-      { signal: opts?.signal },
+    return this.requestSuggest(`/fs:suggest`, body, opts);
+  }
+
+  private async requestSuggest(
+    path: string,
+    body: Record<string, unknown>,
+    opts?: SuggestFilesOptions,
+  ): Promise<SuggestFilesResult> {
+    if (opts?.onPreview === undefined) {
+      const data = await this.http.post<WireSearchFilesResult>(path, body, { signal: opts?.signal });
+      return mapSuggestResult(data);
+    }
+    const { onPreview } = opts;
+    let finalResult: SuggestFilesResult | undefined;
+    await this.http.postStream(
+      path,
+      { ...body, stream: true },
+      {
+        signal: opts.signal,
+        onEvent: (data) => {
+          const frame = data as WireSuggestStreamFrame;
+          if ('error' in frame && frame.phase === 'error') {
+            throw new DaemonApiError({
+              code: frame.error.code,
+              msg: frame.error.message,
+              requestId: '',
+              timestamp: Date.now(),
+            });
+          }
+          if (!('phase' in frame)) {
+            finalResult = mapSuggestResult(frame);
+            return;
+          }
+          if (frame.phase === 'preview') {
+            if (frame.items.length > 0) onPreview(mapSuggestResult(frame));
+            return;
+          }
+          finalResult = mapSuggestResult(frame);
+        },
+      },
     );
-    return {
-      items: data.items.map((item) => ({
-        path: item.path,
-        name: item.name,
-        kind: item.kind,
-        score: item.score,
-        matchPositions: item.match_positions,
-      })),
-      truncated: data.truncated,
-    };
+    return finalResult ?? { items: [], truncated: false };
   }
 
   async grepFiles(
@@ -2082,6 +2103,10 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return { deleted: id };
   }
 
+  async deleteProviderRegistry(id: string): Promise<void> {
+    await this.http.delete<null>(`/provider_registries/${encodeURIComponent(id)}`);
+  }
+
   async listCatalogProviders(): Promise<AppCatalogProvider[]> {
     const data = await this.http.get<{ items: WireCatalogProvider[] }>('/catalog/providers');
     return data.items.map(toAppCatalogProvider);
@@ -2167,7 +2192,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return toAppConfig(data);
   }
 
-  async setConfig(patch: Partial<AppConfig>): Promise<AppConfig> {
+  async setConfig(patch: AppConfigPatch): Promise<AppConfig> {
     const wirePatch: Record<string, unknown> = {};
     const keyMap: Partial<Record<keyof AppConfig, string>> = {
       providers: 'providers',
@@ -2204,8 +2229,8 @@ export class DaemonKimiWebApi implements KimiWebApi {
         if (key === 'promptOptimizer' && value && typeof value === 'object') {
           const po = value as { timeoutMs?: number; effort?: string };
           const wirePo: Record<string, unknown> = {};
-          if (po.timeoutMs !== undefined) wirePo['timeout_ms'] = po.timeoutMs;
-          if (po.effort !== undefined) wirePo['effort'] = po.effort;
+          if ('timeoutMs' in po) wirePo['timeout_ms'] = po.timeoutMs ?? null;
+          if ('effort' in po) wirePo['effort'] = po.effort ?? null;
           wirePatch[wireKey] = wirePo;
         } else if (key === 'advisor' && value && typeof value === 'object') {
           const adv = value as { enabled?: boolean; model?: string; effort?: string; timeoutMs?: number };
@@ -2389,6 +2414,53 @@ export class DaemonKimiWebApi implements KimiWebApi {
     }
   }
 
+  async listOpenPlatformModels(
+    platformId: string,
+    apiKey: string,
+  ): Promise<AppOpenPlatformModel[]> {
+    const data = await this.http.post<{ models: WireOpenPlatformModel[] }>(
+      '/oauth/open-platform/models',
+      { platform_id: platformId, api_key: apiKey },
+    );
+    return data.models.map(toAppOpenPlatformModel);
+  }
+
+  async applyOpenPlatformLogin(input: {
+    platformId: string;
+    apiKey: string;
+    modelId: string;
+    thinking?: boolean;
+    effort?: string;
+  }): Promise<{ defaultModel: string; defaultThinking: boolean }> {
+    const body: Record<string, unknown> = {
+      platform_id: input.platformId,
+      api_key: input.apiKey,
+      model_id: input.modelId,
+    };
+    if (input.thinking !== undefined) body['thinking'] = input.thinking;
+    if (input.effort !== undefined) body['effort'] = input.effort;
+    const data = await this.http.post<{ default_model: string; default_thinking: boolean }>(
+      '/oauth/open-platform/apply',
+      body,
+      { timeoutMs: 60_000 },
+    );
+    return { defaultModel: data.default_model, defaultThinking: data.default_thinking };
+  }
+
+  async startGoogleAIPlanLogin(): Promise<AppGoogleAIPlanLoginState> {
+    const data = await this.http.post<WireGoogleAIPlanLoginState>('/oauth/google-ai-plan/login', {});
+    return toAppGoogleAIPlanLoginState(data);
+  }
+
+  async pollGoogleAIPlanLogin(): Promise<AppGoogleAIPlanLoginState> {
+    const data = await this.http.get<WireGoogleAIPlanLoginState>('/oauth/google-ai-plan/login');
+    return toAppGoogleAIPlanLoginState(data);
+  }
+
+  async cancelGoogleAIPlanLogin(): Promise<void> {
+    await this.http.delete<{ cancelled: true }>('/oauth/google-ai-plan/login');
+  }
+
   async getClientConfig(name: string, options?: ReadRequestOptions): Promise<unknown> {
     const data = await this.http.get<{ name: string; config: unknown }>(
       `/client-configs/${encodeURIComponent(name)}`,
@@ -2400,6 +2472,15 @@ export class DaemonKimiWebApi implements KimiWebApi {
 
   getUiPreferences(): Promise<AppUiPreferences> {
     return this.http.get<AppUiPreferences>('/ui-preferences', undefined, { background: true });
+  }
+
+  async getUrlMetadata(url: string): Promise<UrlMetadataResult> {
+    const data = await this.http.get<{ url: string; title: string | null; site_name: string | null }>(
+      '/url-metadata',
+      { url },
+      { timeoutMs: 8_000 },
+    );
+    return { url: data.url, title: data.title, siteName: data.site_name };
   }
 
   patchUiPreferences(
@@ -2563,15 +2644,51 @@ export class DaemonKimiWebApi implements KimiWebApi {
   optimizePrompt(
     sessionId: string,
     input: { text: string; recentTurns?: string[]; timeoutMs?: number; thinking?: string },
+    opts?: { signal?: AbortSignal },
   ): Promise<{ prompt: string }> {
     const body: Record<string, unknown> = { text: input.text };
     if (input.recentTurns !== undefined) body['recent_turns'] = input.recentTurns;
     if (input.timeoutMs !== undefined) body['timeout_ms'] = input.timeoutMs;
     if (input.thinking !== undefined) body['thinking'] = input.thinking;
+    const serverTimeoutMs = input.timeoutMs ?? 90_000;
     return this.http.post<{ prompt: string }>(
       `/sessions/${encodeURIComponent(sessionId)}:optimize`,
       body,
+      { signal: opts?.signal, timeoutMs: Math.max(serverTimeoutMs + 30_000, 30_000) },
     );
+  }
+
+  async runShellCommand(
+    sessionId: string,
+    input: { command: string; commandId?: string },
+    opts?: { signal?: AbortSignal },
+  ): Promise<{ stdout: string; stderr: string; isError?: boolean; backgrounded?: boolean }> {
+    const body: Record<string, unknown> = { command: input.command };
+    if (input.commandId !== undefined) body['command_id'] = input.commandId;
+    const data = await this.http.post<{
+      stdout: string;
+      stderr: string;
+      is_error?: boolean;
+      backgrounded?: boolean;
+    }>(
+      `/sessions/${encodeURIComponent(sessionId)}:shell`,
+      body,
+      { signal: opts?.signal, timeoutMs: 11 * 60_000 },
+    );
+    return {
+      stdout: data.stdout,
+      stderr: data.stderr,
+      isError: data.is_error,
+      backgrounded: data.backgrounded,
+    };
+  }
+
+  async cancelShellCommand(sessionId: string, commandId: string): Promise<{ cancelled: true }> {
+    const data = await this.http.post<{ cancelled: true }>(
+      `/sessions/${encodeURIComponent(sessionId)}:cancel-shell`,
+      { command_id: commandId },
+    );
+    return { cancelled: data.cancelled };
   }
 
   async listSessionOperations(
@@ -2962,6 +3079,70 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return data.tickets;
   }
 
+  listSuperAgentSpaces(): Promise<AppSuperAgentSpaceView[]> {
+    return this.http
+      .get<{ spaces: WireSuperAgentSpaceView[] }>('/superagent/spaces')
+      .then((data) => data.spaces.map(toAppSuperAgentSpaceView));
+  }
+
+  async createSuperAgentSpace(input: {
+    name: string;
+    goal?: string;
+    projects?: string[];
+    context?: string;
+  }): Promise<AppSuperAgentSpace> {
+    const body: Record<string, unknown> = { name: input.name };
+    if (input.goal !== undefined) body['goal'] = input.goal;
+    if (input.projects !== undefined) body['projects'] = input.projects;
+    if (input.context !== undefined) body['context'] = input.context;
+    const data = await this.http.post<{ space: WireSuperAgentSpace }>('/superagent/spaces', body);
+    return toAppSuperAgentSpace(data.space);
+  }
+
+  async updateSuperAgentSpace(
+    id: string,
+    input: { name?: string; goal?: string; projects?: string[]; context?: string },
+  ): Promise<AppSuperAgentSpace> {
+    const body: Record<string, unknown> = {};
+    if (input.name !== undefined) body['name'] = input.name;
+    if (input.goal !== undefined) body['goal'] = input.goal;
+    if (input.projects !== undefined) body['projects'] = input.projects;
+    if (input.context !== undefined) body['context'] = input.context;
+    const data = await this.http.patch<{ space: WireSuperAgentSpace }>(
+      `/superagent/spaces/${encodeURIComponent(id)}`,
+      body,
+    );
+    return toAppSuperAgentSpace(data.space);
+  }
+
+  writeSuperAgentSpaceContext(
+    id: string,
+    input: { context: string; revision: string },
+  ): Promise<{ context?: string; revision: string }> {
+    return this.http.post<{ context?: string; revision: string }>(
+      `/superagent/spaces/${encodeURIComponent(id)}/context`,
+      { context: input.context, revision: input.revision },
+    );
+  }
+
+  async getSuperAgentMode(sessionId: string): Promise<{ enabled: boolean }> {
+    const data = await this.http.post<{ enabled: boolean; reason?: string }>(
+      `/sessions/${encodeURIComponent(sessionId)}:superagent-mode`,
+      {},
+    );
+    return { enabled: data.enabled };
+  }
+
+  setSuperAgentMode(
+    sessionId: string,
+    enabled: boolean,
+  ): Promise<{ enabled: boolean; reason?: string }> {
+    return this.http.post<{ enabled: boolean; reason?: string }>(
+      `/sessions/${encodeURIComponent(sessionId)}:superagent-mode`,
+      { enabled },
+    );
+  }
+
   async getSuperAgentTicket(id: string): Promise<AppSuperAgentTicket> {
     const data = await this.http.get<{ ticket: AppSuperAgentTicket }>(
       `/superagent/tickets/${encodeURIComponent(id)}`,
@@ -3296,6 +3477,14 @@ function toProviderRefreshResult(data: WireProviderRefreshResult): ProviderRefre
     })),
     unchanged: data.unchanged,
     failed: data.failed,
+    retiredDefault:
+      data.retired_default === undefined
+        ? undefined
+        : {
+            from: data.retired_default.from,
+            to: data.retired_default.to,
+            fromDisplayName: data.retired_default.from_display_name,
+          },
   };
 }
 
@@ -3355,5 +3544,87 @@ function toWireHostDefinition(definition: AppHostDefinition): WireHostDefinition
     remote_bin: definition.remoteBin,
     name: definition.name,
     enabled: definition.enabled,
+  };
+}
+interface WireSuperAgentSpace {
+  id: string;
+  name: string;
+  goal?: string;
+  projects?: string[];
+  context?: string;
+  context_revision?: string;
+  created_at: number;
+  updated_at: number;
+}
+
+interface WireSuperAgentSpaceView {
+  space: WireSuperAgentSpace;
+  counts: { open: number; ended: number };
+}
+
+function toAppSuperAgentSpace(wire: WireSuperAgentSpace): AppSuperAgentSpace {
+  return {
+    id: wire.id,
+    name: wire.name,
+    goal: wire.goal,
+    projects: wire.projects,
+    context: wire.context,
+    contextRevision: wire.context_revision,
+    createdAt: wire.created_at,
+    updatedAt: wire.updated_at,
+  };
+}
+
+function toAppSuperAgentSpaceView(wire: WireSuperAgentSpaceView): AppSuperAgentSpaceView {
+  return {
+    space: toAppSuperAgentSpace(wire.space),
+    counts: { open: wire.counts.open, ended: wire.counts.ended },
+  };
+}
+interface WireOpenPlatformModel {
+  id: string;
+  display_name?: string;
+  context_length: number;
+  supports_reasoning: boolean;
+  supports_image_in: boolean;
+  supports_video_in: boolean;
+  supports_tool_use?: boolean;
+  supports_thinking_type?: 'only' | 'both' | 'no';
+  support_efforts?: string[];
+  default_effort?: string;
+}
+
+interface WireGoogleAIPlanLoginState {
+  status: 'idle' | 'pending' | 'authenticated' | 'failed' | 'cancelled';
+  auth_url?: string;
+  email?: string;
+  error?: string;
+  default_model?: string;
+}
+
+function toAppOpenPlatformModel(wire: WireOpenPlatformModel): AppOpenPlatformModel {
+  return {
+    id: wire.id,
+    contextLength: wire.context_length,
+    supportsReasoning: wire.supports_reasoning,
+    supportsImageIn: wire.supports_image_in,
+    supportsVideoIn: wire.supports_video_in,
+    ...(wire.display_name === undefined ? {} : { displayName: wire.display_name }),
+    ...(wire.supports_tool_use === undefined ? {} : { supportsToolUse: wire.supports_tool_use }),
+    ...(wire.supports_thinking_type === undefined
+      ? {}
+      : { supportsThinkingType: wire.supports_thinking_type }),
+    ...(wire.support_efforts === undefined ? {} : { supportEfforts: wire.support_efforts }),
+    ...(wire.default_effort === undefined ? {} : { defaultEffort: wire.default_effort }),
+  };
+}
+
+function toAppGoogleAIPlanLoginState(wire: WireGoogleAIPlanLoginState): AppGoogleAIPlanLoginState {
+  return {
+    status: wire.status,
+    ...(wire.auth_url === undefined ? {} : { authUrl: wire.auth_url }),
+    ...(wire.email === undefined ? {} : { email: wire.email }),
+    ...(wire.error === undefined ? {} : { error: wire.error }),
+    ...(wire.default_model === undefined ? {} : { defaultModel: wire.default_model }),
   };
 }

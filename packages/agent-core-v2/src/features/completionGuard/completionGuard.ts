@@ -6,6 +6,12 @@ import type {
   StepStoppingVerdict,
 } from '@moonshot-ai/core/loop/contract/hook';
 
+import type {
+  AdaptiveModelStats,
+  AdaptivePolicyOverrides,
+  FactCard,
+  HandoffBundle,
+} from '#/features/returnShaping/types';
 import type { CompletionGuardMode } from './completionGuardConfig';
 import type { ExecutionLedgerSnapshot } from './ledger';
 
@@ -22,8 +28,12 @@ export interface CompletionGuardDiagnostics {
   readonly compactionRehydrations: number;
   readonly hostVerifyInjections: number;
   readonly quarantinedCount: number;
+  readonly recipeCount: number;
   readonly stateFile: string | undefined;
   readonly ledger: ExecutionLedgerSnapshot;
+  readonly modelStats: AdaptiveModelStats | undefined;
+  readonly adaptivePolicy: AdaptivePolicyOverrides;
+  readonly recentFactCards: readonly FactCard[];
 }
 
 export const ICompletionGuardService = createDecorator<ICompletionGuardService>(
@@ -47,4 +57,6 @@ export interface ICompletionGuardService {
   exportLedgerSnapshot(): ExecutionLedgerSnapshot;
 
   restoreLedgerSnapshot(snapshot: ExecutionLedgerSnapshot): void;
+
+  buildHandoffBundle(cue?: string): HandoffBundle;
 }

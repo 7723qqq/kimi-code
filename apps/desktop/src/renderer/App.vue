@@ -7,6 +7,7 @@ import { watchBrowserControlPresentation } from './lib/browserControlPresentatio
 import { showBrowserTab, openBrowserLinkTab } from './lib/browserTabVisibility';
 import { browserControlOutOfView, createBrowserLiveView } from './lib/browserLiveView';
 import { browserFaviconSignature, createBrowserFaviconSource } from './lib/browserFavicons';
+import { setBrowserSeeThroughCovered } from './lib/browserSeeThrough';
 import { commandArgumentText, commandPromptContent, composerSnapshotFromMetadata, helloWorldRunSubcommand, resolveWorkflowCommand, undoChoicesOf } from '@moonshot-ai/app-client/lib';
 import type { ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
 import { BrowserFaviconSourceKey, BrowserLiveViewKey, BrowserReceiptReaderKey, ComposerBrowserReferenceHostKey, ComposerNativeMenuHostKey } from '@moonshot-ai/app-components';
@@ -43,8 +44,9 @@ import UpdateDialog from './components/UpdateDialog.vue';
 import PrPreviewModal from './components/PrPreviewModal.vue';
 import { usePrPreview } from './composables/usePrPreview';
 import { AddWorkspaceDialog, WorkspaceEditDialog } from '@moonshot-ai/app-components';
-import { CliSessionImportDialog, ConfirmDialogHost, PastedTextDialog, WorktreeManageDialogHost, openPastedTextDialog, usePastedTextStats, type CliSessionImportDialogTrack } from '@moonshot-ai/app-components';
+import { CliSessionImportDialog, ConfirmDialogHost, LinkCardHost, PastedTextDialog, WorktreeManageDialogHost, mountLinkCard, openPastedTextDialog, usePastedTextStats, type CliSessionImportDialogTrack } from '@moonshot-ai/app-components';
 import BrowserOverlayConfirmHost from './components/browser-overlay/BrowserOverlayConfirmHost.vue';
+import BrowserOverlayHostConfirm from './components/browser-overlay/BrowserOverlayHostConfirm.vue';
 import { StatusPanel } from '@moonshot-ai/app-components';
 import {
   CronDialog,
@@ -62,7 +64,7 @@ import { useMsys2Prompt } from './composables/useMsys2Prompt';
 import { DesktopFeedbackKey, useDesktopFeedback, type GlobalFeedbackTarget } from './composables/useDesktopFeedback';
 import { useSessionBusyLongtasks } from './composables/useSessionBusyLongtasks';
 import type { AppHelloWorldRunItemId, AppHelloWorldStage, SuperAgentSocketConnection } from '@moonshot-ai/app-core/api';
-import { copyTextToClipboard, normalizeSlashAlias, SLASH_COMMANDS } from '@moonshot-ai/app-core/lib';
+import { copyTextToClipboard, logWarn, normalizeSlashAlias, SLASH_COMMANDS } from '@moonshot-ai/app-core/lib';
 import MobileSwitcherSheet from './components/mobile/MobileSwitcherSheet.vue';
 import MobileSettingsSheet from './components/mobile/MobileSettingsSheet.vue';
 import OnboardingWizard from './components/onboarding/OnboardingWizard.vue';
@@ -86,14 +88,14 @@ import { usePanelTabs } from '@moonshot-ai/app-client/composables';
 import { panelApiKey, type PanelApi, type BrowserTabPayload, type BtwTabPayload, type CompactionTabPayload, type FileTabPayload, type PanelLauncherType, type TermTabPayload, type TurnDiffTabPayload, DRAFT_CONTEXT_KEY_PREFIX } from '@moonshot-ai/app-client/panel';
 import { panelLauncherItems } from './lib/panelLauncher';
 import { useIsMobile } from '@moonshot-ai/app-client/composables';
-import { createAppViewportVarsWriter, installImeCompositionLatch, openFileAttachment, restoreSendDraftAtOrigin } from '@moonshot-ai/app-client/lib';
+import { createAppViewportVarsWriter, openFileAttachment, restoreSendDraftAtOrigin } from '@moonshot-ai/app-client/lib';
 import type { FilePreviewRequest, SwarmMember } from '@moonshot-ai/app-core/client';
 import { collectTurnAttachmentImages } from '@moonshot-ai/app-core/client';
 import ServerAuthDialog from './components/ServerAuthDialog.vue';
 import { getCredential, initServerAuth, isAbsoluteLocalPath, onAuthRequired, pathRelativeTo, resolveLocalPath } from '@moonshot-ai/app-core/lib';
 import { clearEmbeddedServerCredential } from './lib/embeddedServerAuth';
 import { canPickWorkspaceDirectory, pickNativeDirectory, pickNativeFile, pickWorkspaceDirectoryWithFallback } from './lib/nativeWorkspacePicker';
-import type { AppConfig, OAuthRegion, ThinkingLevel } from './api/types';
+import type { AppConfig, AppConfigPatch, OAuthRegion, ThinkingLevel } from './api/types';
 import { commitLevel, effectiveThinkingLevel, segmentsFor } from '@moonshot-ai/app-core/lib';
 import { buildSecondaryModelPatch, isPurePreviewFile, modelDisplayName, providerDisplayName, subagentEffortSuffix } from '@moonshot-ai/app-core/lib';
 import { stripSkillPrefix, skillCommandArgs } from '@moonshot-ai/app-core/lib';
@@ -554,8 +556,8 @@ async function notifyPluginUpdatesOnce(): Promise<void> {
     }
     try {
       localStorage.setItem(NOTIFIED_PLUGIN_UPDATES_KEY, JSON.stringify(notified));
-    } catch {
-      // ignore storage failures
+    } catch (error) {
+      logWarn('[plugin-updates] failed to persist notified versions', error);
     }
     toast({
       variant: 'info',
@@ -573,8 +575,8 @@ async function notifyPluginUpdatesOnce(): Promise<void> {
         },
       ],
     });
-  } catch {
-    // ignore background update check failures
+  } catch (error) {
+    logWarn('[plugin-updates] background update check failed', error);
   }
 }
 
@@ -592,7 +594,6 @@ onMounted(() => {
   window.visualViewport?.addEventListener('scroll', syncAppHeight);
   window.addEventListener('resize', syncAppHeight);
   window.addEventListener('resize', onTerminalWindowResize);
-  installImeCompositionLatch();
   window.addEventListener('keydown', onShortcutKeydown);
   window.addEventListener('mouseup', onHistoryMouseButton);
   offMenuAction =
@@ -1200,13 +1201,7 @@ const stopBrowserControlPresentation = watchBrowserControlPresentation(() => {
     const payload = tab.payload as BrowserTabPayload;
     const execution = client.getSessionExecutionState(sessionId);
     const controller = payload.controlled?.controller;
-    return {
-      browserId: payload.browserId,
-      sessionId,
-      turnId: controller === undefined ? execution.turnId : String(controller.run.turnId),
-      status: payload.controlled?.status ?? 'idle' as const,
-      ...(controller === undefined ? {} : { controller }),
-    };
+    return Object.assign({browserId:payload.browserId,sessionId,turnId:controller===undefined?execution.turnId:String(controller.run.turnId),status:payload.controlled?.status??`idle` as const}, controller===undefined?{}:{controller});
   }));
 }, t, state => {
   for (const sessionId of state.sessionIds) {
@@ -1560,6 +1555,7 @@ onMounted(() => {
     copyQuoteLabel: () => t('selection.copyQuote'),
     viewPastedTextLabel: () => t('composer.viewPastedText'),
     openPastedText: openPastedTextDialog,
+    mountLinkCard,
     pastedTextStats,
     copyCommentLabel: () => t('selection.copyComment'),
     quoteBlockLabel: () => t('selection.quoteLabel'),
@@ -1787,7 +1783,7 @@ const offQuitConfirm = useQuitConfirm({
   confirmWithCheckbox,
   cancelCurrent: () => settleConfirm(false),
   isBusy: () => confirmBusy.value,
-  isOverlayOpen: () => interruptiveOverlayOpen.value,
+  isBlockingOverlayOpen: () => showOnboarding.value || showLogin.value || showServerAuth.value,
   t: (key, params) => (params === undefined ? t(key) : t(key, params)),
 });
 onUnmounted(offQuitConfirm);
@@ -1905,7 +1901,13 @@ const browserConfirmUsesNativeSurface = computed(
     panel.panelVisible.value &&
     panel.activeTab.value?.type === 'browser',
 );
-const browserOccluded = computed(() => interruptiveOverlayOpen.value);
+watch(
+  initialized,
+  ready => setBrowserSeeThroughCovered(!ready),
+  { immediate: true, flush: 'sync' },
+);
+onUnmounted(() => setBrowserSeeThroughCovered(false));
+const browserOccluded = computed(() => !initialized.value || interruptiveOverlayOpen.value);
 
 
 async function confirmLogout(): Promise<void> {
@@ -1942,9 +1944,9 @@ const openSessionFromMention = (sessionId: string): void => {
 provide(OpenSessionLinkKey, () => (sessionMentions.value ? openSessionFromMention : undefined));
 provide(OpenLocalHtmlFileKey, localHtmlLinkHandler(localHtmlOpener, (target) => panel.openFilePreview(target), closeDockWorkPanel));
 provide(OpenHtmlFileInPanelKey, () => {
-  if (!canOpenBrowserTab.value) return undefined;
+  if (!canOpenBrowserTab.value) return;
   localPagesCapability.probe();
-  if (!localPagesCapability.allowed.value) return undefined;
+  if (!localPagesCapability.allowed.value) return;
   return (target) => {
     reportLocalHtmlOpenFailure(
       localHtmlOpener.open(target.path, target.urlSuffix),
@@ -1954,7 +1956,7 @@ provide(OpenHtmlFileInPanelKey, () => {
 });
 
 provide(OpenSidebarBrowserUrlKey, () => {
-  if (!canOpenBrowserTab.value) return undefined;
+  if (!canOpenBrowserTab.value) return;
   return (url) => {
     void panelTabsRef.value?.openBrowserUrl(url);
   };
@@ -2010,7 +2012,7 @@ async function confirmDeleteWorkspace(id: string): Promise<void> {
   terminalStore.destroySession(terminalBucketKey('', id));
 }
 
-async function handleUpdateConfig(patch: Partial<AppConfig>): Promise<void> {
+async function handleUpdateConfig(patch: AppConfigPatch): Promise<void> {
   configSaving.value = true;
   try {
     const saved = await client.updateConfig(patch);
@@ -2218,7 +2220,7 @@ const activeQuotePath = computed(() => {
   }
   if (active?.type === 'diff') return client.selectedDiffPath.value ?? undefined;
   if (active?.type === 'turn-diff') return (active.payload as TurnDiffTabPayload).change.path;
-  return undefined;
+  return;
 });
 const {
   selectionBubble: previewSelectionBubble,
@@ -2345,7 +2347,7 @@ function errorMessageOf(err: unknown): string {
 
 function resolveAppModel(value: string) {
   const target = value.trim();
-  if (!target) return undefined;
+  if (!target) return;
   return (
     client.models.value.find((model) => model.id === target || model.model === target) ??
     activeModels.value.find((model) => model.id === target || model.model === target)
@@ -2487,10 +2489,7 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
     }
     const current = configStore().config?.secondaryModel;
     const saved = await configStore().updateConfig({
-      secondaryModel: buildSecondaryModelPatch(current, {
-        model: target.id,
-        ...(current?.defaultEffort === undefined ? {} : { effort: current.defaultEffort }),
-      }),
+      secondaryModel: buildSecondaryModelPatch(current, { model: target.id }),
     });
     if (saved) {
       client.notify({
@@ -3051,16 +3050,8 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
       client.notify({ severity: 'warning', title: t('commands.optimize.empty') });
       return;
     }
-    client.notify({ severity: 'info', title: t('commands.optimize.running') });
-    try {
-      const res = await client.optimizePrompt(draft);
-      if (res?.prompt) {
-        conversationPaneRef.value?.loadComposerForEdit(res.prompt, []);
-        focusComposerAfterDraft();
-        client.notify({ severity: 'info', title: t('commands.optimize.done') });
-      }
-    } catch (error) {
-      client.notify({ severity: 'warning', title: t('commands.optimize.failed', { message: errorMessageOf(error) }) });
+    if (conversationPaneRef.value?.optimizeComposerDraft(draft) === false) {
+      client.notify({ severity: 'warning', title: t('commands.optimize.failed', { message: t('commands.optimize.noComposer') }) });
     }
     return;
   }
@@ -3793,7 +3784,7 @@ function openPr(url: string): void {
         @add-workspace="requestWorkspaceDialog()"
         @edit-workspace="openWorkspaceEditor($event)"
         @add-workspace-paths="void handleDropWorkspacePaths($event)"
-        @generate-title="(id, done) => void regenerateSessionTitle(id).then(done)"
+        @generate-title="(id: string, done: () => void) => void regenerateSessionTitle(id).then(done)"
         @delete-workspace="confirmDeleteWorkspace($event)"
         @open-settings="openSettingsFromButton"
         @open-feedback="openGlobalFeedback('user_menu')"        @login="openLogin"
@@ -4111,10 +4102,12 @@ function openPr(url: string): void {
 
     <!-- Global modal-confirmation host (driven by useConfirmDialog) -->
     <BrowserOverlayConfirmHost :active="browserConfirmUsesNativeSurface" />
+    <BrowserOverlayHostConfirm />
     <ConfirmDialogHost v-if="!browserConfirmUsesNativeSurface" />
     <CliSessionImportDialog :on-track="onCliSessionImportTrack" />
     <WorktreeManageDialogHost />
     <PastedTextDialog />
+    <LinkCardHost />
 
     <!-- Mobile switcher bottom-sheet: workspace groups + sessions (mirrors the
          desktop sidebar) -->

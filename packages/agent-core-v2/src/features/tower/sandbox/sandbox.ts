@@ -43,10 +43,10 @@ export interface RunTowerSandboxOptions {
 type HostFunction = (this: unknown, ...args: never[]) => unknown;
 
 function protectHostFunction<T extends HostFunction>(fn: T): T {
-  const guarded = (...args: never[]): unknown => Reflect.apply(fn, undefined, args) as unknown;
+  const guarded = (...args: never[]): unknown => Reflect.apply(fn, undefined, args);
   return new Proxy(guarded, {
     get: (target, prop, receiver) => {
-      if (prop === 'constructor' || prop === 'prototype' || prop === '__proto__') return undefined;
+      if (prop === 'constructor' || prop === 'prototype' || prop === '__proto__') return;
       return Reflect.get(target, prop, receiver);
     },
     getPrototypeOf: () => null,
@@ -178,7 +178,7 @@ export async function runTowerSandbox(options: RunTowerSandboxOptions): Promise<
   const readsSinceProgress = new Map<string, number>();
   const pendingSleeps = new Set<() => void>();
   const { promise: interruptedPromise, reject: rejectInterrupted } = Promise.withResolvers<never>();
-  void interruptedPromise.catch(() => undefined);
+  void interruptedPromise.catch(() => {});
 
   let budgetTimer: ReturnType<typeof setTimeout> | undefined;
   let remainingMs = budget.timeoutMs;
@@ -303,7 +303,7 @@ export async function runTowerSandbox(options: RunTowerSandboxOptions): Promise<
     }
     if (interruptedReason !== undefined) {
       const refused = Promise.reject(new SandboxTimeoutError(interruptedReason));
-      void refused.catch(() => undefined);
+      void refused.catch(() => {});
       return refused;
     }
     pendingWaitMs += requested;
@@ -320,7 +320,7 @@ export async function runTowerSandbox(options: RunTowerSandboxOptions): Promise<
       };
       pendingSleeps.add(cancel);
     });
-    void promise.catch(() => undefined);
+    void promise.catch(() => {});
     return promise;
   });
 

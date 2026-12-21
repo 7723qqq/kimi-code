@@ -235,7 +235,7 @@ export declare const en: {
     readonly subagentNotSubagent: 'Agent instance "{{agentId}}" is not a subagent';
     readonly subagentWrongParent: 'Agent instance "{{agentId}}" does not belong to this parent agent';
     readonly subagentAlreadyRunning: 'Agent instance "{{agentId}}" is already running and cannot run concurrently';
-    readonly subagentDepthExceeded: 'Subagent delegation depth exceeded (max {{maxDepth}}) — use a persistent subagent or restructure the delegation';
+    readonly subagentDepthExceeded: 'Subagent delegation depth exceeded (max {{maxDepth}}) — complete the work directly or restructure the delegation';
     readonly rgNotAvailable: 'ripgrep (rg) is not available on PATH';
     readonly pathRejectedEmpty: 'path "{{path}}" rejected (empty)';
     readonly pathRejectedAbsolute: 'path "{{path}}" rejected (absolute)';
@@ -569,7 +569,7 @@ export declare const en: {
       readonly multipleDenied: 'AgentSwarm must be called one swarm at a time. Multiple AgentSwarm calls are not forbidden, but issue them sequentially: call one AgentSwarm, wait for its result, then call the next; or merge the work into a single AgentSwarm when one swarm can cover it.';
       readonly multipleDeniedMixed: 'AgentSwarm must be called one swarm at a time. Multiple AgentSwarm calls are not forbidden, but issue them sequentially: call one AgentSwarm, wait for its result, then call the next; or merge the work into a single AgentSwarm when one swarm can cover it. AgentSwarm also must not be combined with other tools in the same response.';
       readonly mixedDenied: 'AgentSwarm must be the only tool call in a model response. Retry with a single AgentSwarm call by itself, then call any other tools after it returns.';
-      readonly agentDeniedInSwarmMode: 'The Agent tool is not available in swarm mode. Use AgentSwarm to dispatch subagents in parallel instead. If you need a single subagent, use AgentSwarm with one item or one resume_agent_ids entry.';
+      readonly agentDeniedInSwarmMode: 'The Agent tool is not available in swarm mode. Use AgentSwarm to dispatch subagents in parallel (at least 2 items, or 1+ resume_agent_ids entry). For a single new task, do it directly or split it into 2+ independent items.';
     };
     readonly plugin: {
       readonly cannotInstallLocal: 'Cannot install plugin at {{path}}: {{message}}';

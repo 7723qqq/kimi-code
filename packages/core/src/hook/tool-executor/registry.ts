@@ -4,7 +4,7 @@ import type {
   ToolExecutorHook,
   ToolResult,
   ToolStartingDecision,
-} from '#/tool/types';
+} from '@moonshot-ai/core/tool/types';
 import {
   createHookRegistry,
   type HookChainControl,
@@ -12,9 +12,9 @@ import {
   type HookItem,
   type HookRegistrar,
   type HookRegistry,
-} from '#/hook/registry';
-import { isPromiseLike } from '#/hook/result';
-import { log } from '#/utils/log';
+} from '@moonshot-ai/core/hook/registry';
+import { isPromiseLike } from '@moonshot-ai/core/hook/result';
+import { log } from '@moonshot-ai/core/utils/log';
 
 export type ToolExecutorHookMap<TContext = unknown, TPrepared = unknown> = Required<
   ToolExecutorHook<TContext, TPrepared>

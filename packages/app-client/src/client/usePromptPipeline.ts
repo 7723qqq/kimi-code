@@ -234,7 +234,9 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     const sid = sessionId ?? sessionsStore().activeSessionId;
     if (sid !== undefined && worktreeBlocksSend(sid)) return false;
     if (sid !== undefined && worktreeGated(sid) && !(await whenWorktreeSettles(sid))) return false;
-    return modelProvider.activateSkill(skillName, args, attachments, sid, opts);
+    return opts === undefined
+      ? modelProvider.activateSkill(skillName, args, attachments, sid)
+      : modelProvider.activateSkill(skillName, args, attachments, sid, opts);
   }
 
   function applyWorktreeSession(session: AppSession): void {
@@ -252,10 +254,15 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     input?: SessionWorktreeRetryInput,
   ): Promise<boolean> {
     try {
-      applyWorktreeSession(await getKimiWebApi().sessionWorktreeAction(sid, action, input));
+      const api = getKimiWebApi();
+      applyWorktreeSession(
+        await (input === undefined
+          ? api.sessionWorktreeAction(sid, action)
+          : api.sessionWorktreeAction(sid, action, input)),
+      );
       return true;
-    } catch (err) {
-      pushOperationFailure('sessionWorktree', err, { sessionId: sid });
+    } catch (error) {
+      pushOperationFailure('sessionWorktree', error, { sessionId: sid });
       return false;
     }
   }
@@ -298,19 +305,19 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     try {
       try {
         session = await api.createSession({ ...request, cwd, workspaceId });
-      } catch (err) {
-        if (!isDaemonApiError(err) || err.code !== WORKSPACE_NOT_FOUND_CODE) throw err;
+      } catch (error) {
+        if (!isDaemonApiError(error) || error.code !== WORKSPACE_NOT_FOUND_CODE) throw error;
         session = await api.createSession({ ...request, workspaceId: undefined });
       }
-    } catch (err) {
+    } catch (error) {
       if (
         worktree !== undefined &&
-        isDaemonApiError(err) &&
-        (err.code === VALIDATION_FAILED_CODE || err.code === WORKTREE_UNSUPPORTED_CODE)
+        isDaemonApiError(error) &&
+        (error.code === VALIDATION_FAILED_CODE || error.code === WORKTREE_UNSUPPORTED_CODE)
       ) {
         void useNewSessionEnvironment().refreshBranches(ws.id);
       }
-      throw err;
+      throw error;
     }
     return { session, workspaceId: session.workspaceId };
   }
@@ -413,8 +420,8 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
       createdId = sid;
       const outcome = await submitPromptInternal(sid, prompt, { throughWorktreeHold: true });
       return { sessionId: sid, promptRejected: outcome === 'rejected' };
-    } catch (err) {
-      pushOperationFailure('startSessionAndSendPrompt', err);
+    } catch (error) {
+      pushOperationFailure('startSessionAndSendPrompt', error);
       return { sessionId: createdId, promptRejected: false };
     } finally {
       promptStore().endStartingFirstPrompt(workspaceId);
@@ -438,8 +445,8 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
       createdId = sid;
       const activated = await modelProvider.activateSkill(skillName, args, attachments, sid, { snapshot: savedSnapshot, skillPath });
       return { sessionId: sid, activated };
-    } catch (err) {
-      pushOperationFailure('startSessionAndActivateSkill', err);
+    } catch (error) {
+      pushOperationFailure('startSessionAndActivateSkill', error);
       return { sessionId: createdId, activated: false };
     } finally {
       promptStore().endStartingFirstPrompt(workspaceId);
@@ -462,8 +469,8 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
         sideChatDrafts.set(result.target.agentId, prompt);
       }
       return { sessionId: sid, target: result.target, sent: result.sent };
-    } catch (err) {
-      pushOperationFailure('startSessionAndOpenSideChat', err);
+    } catch (error) {
+      pushOperationFailure('startSessionAndOpenSideChat', error);
       return createdId ? { sessionId: createdId, target: null, sent: false } : null;
     } finally {
       promptStore().endStartingFirstPrompt(workspaceId);
@@ -536,7 +543,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
       promise: new Promise<void>((resolve) => {
         resolveSubmitReady = resolve;
       }),
-      resolve: () => resolveSubmitReady(),
+      resolve: () =>{  resolveSubmitReady(); },
     };
     pendingSubmitBySession.set(sid, submitReady);
     const { text, skills } = prompt;
@@ -609,11 +616,11 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
 
       outcome = 'ok';
       return outcome;
-    } catch (err) {
+    } catch (error) {
       const withdrawn = withdraw();
       if (withdrawn === 'ok') return withdrawn;
-      const dismissedOccupied = opts?.recoverConflicts === true && isSessionOccupiedError(err);
-      if (!dismissedOccupied) pushSendFailure('sendPrompt', err, sid);
+      const dismissedOccupied = opts?.recoverConflicts === true && isSessionOccupiedError(error);
+      if (!dismissedOccupied) pushSendFailure('sendPrompt', error, sid);
       return withdrawn;
     } finally {
       unsentPrompts.delete(promptId);
@@ -756,21 +763,21 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
 
         try {
           const steerResult = await api.steerPrompts(sid, [promptId]);
-          if (steerResult.steered !== true || !steerResult.promptIds.includes(promptId)) {
+          if (!steerResult.steered || !steerResult.promptIds.includes(promptId)) {
             promptStore().patchOptimisticMessage(sid, tempId, { 'kimiWeb.steered': undefined, 'kimiWeb.steerPhase': undefined });
           } else {
             promptStore().patchOptimisticMessage(sid, tempId, { 'kimiWeb.steerPhase': 'accepted' });
           }
-        } catch (err) {
-          if (isDaemonApiError(err) && err.code === 40402) {
+        } catch (error) {
+          if (isDaemonApiError(error) && error.code === 40402) {
             promptStore().patchOptimisticMessage(sid, tempId, { 'kimiWeb.steered': undefined });
           }
         }
         steerOutcome = 'ok';
         return steerOutcome;
-      } catch (err) {
+      } catch (error) {
         promptStore().removeOptimisticMessage(sid, tempId);
-        pushSendFailure('steer', err, sid);
+        pushSendFailure('steer', error, sid);
         steerOutcome = 'rejected';
         return steerOutcome;
       } finally {
@@ -914,9 +921,9 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
       const hostId = workspacesStore().visibleWorkspace?.hostId;
       const result = await api.uploadFile({ file, name, hostId, onProgress, signal });
       return { fileId: result.id, name: result.name, mediaType: result.mediaType };
-    } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') return null;
-      pushOperationFailure('uploadImage', err);
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') return null;
+      pushOperationFailure('uploadImage', error);
       return null;
     }
   }
@@ -978,19 +985,19 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     void getKimiWebApi()
       .compactSession(sid, item.instruction)
       .then(
-        () => promptStore().holdCompactStartGrace(sid),
-        (err) => {
+        () =>{  promptStore().holdCompactStartGrace(sid); },
+        (error) => {
           promptStore().settleCompactStart(sid);
           if (!promptStore().releaseCompactFlush(sid)) return;
           const retries = (item.compactRetries ?? 0) + 1;
           if (retries >= MAX_QUEUE_FLUSH_FAILURES) {
             modelSwitchConfirmStore().noteCompactionSettled(sid, 'request-failed');
-            pushOperationFailure('compact', err, { sessionId: sid });
+            pushOperationFailure('compact', error, { sessionId: sid });
             flushQueueHead(sid);
             return;
           }
           promptStore().restoreQueueEntry(sid, { ...item, compactRetries: retries });
-          setTimeout(() => resumeQueueIfIdle(sid), COMPACT_RETRY_DELAY_MS);
+          setTimeout(() =>{  resumeQueueIfIdle(sid); }, COMPACT_RETRY_DELAY_MS);
         },
       );
   }
@@ -1031,9 +1038,9 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
         promptStore().setOptimisticMessages(sid, pending.filter((msg) => msg.metadata?.['kimiWeb.promptId'] !== promptId));
         resumeQueueIfIdle(sid);
         return true;
-      } catch (err) {
-        if (!isDaemonApiError(err) || err.code !== PROMPT_NOT_FOUND_CODE) {
-          pushOperationFailure('abortCurrentPrompt', err, { sessionId: sid });
+      } catch (error) {
+        if (!isDaemonApiError(error) || error.code !== PROMPT_NOT_FOUND_CODE) {
+          pushOperationFailure('abortCurrentPrompt', error, { sessionId: sid });
         }
         return false;
       }
@@ -1042,9 +1049,9 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     if (!mainBusy(sid)) return false;
     try {
       const result = await api.cancelSession(sid);
-      return result.cancelled === true;
-    } catch (err) {
-      pushOperationFailure('abortCurrentPrompt', err, { sessionId: sid });
+      return  result.cancelled;
+    } catch (error) {
+      pushOperationFailure('abortCurrentPrompt', error, { sessionId: sid });
       return false;
     }
   }

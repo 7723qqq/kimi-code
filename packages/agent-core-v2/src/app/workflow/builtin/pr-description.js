@@ -7,12 +7,10 @@ export const meta = {
   phases: ['Analyze', 'Categorize', 'Describe', 'Review'],
 };
 
-// ── Tunables ──────────────────────────────────────────────────────
 const MAX_FILES = 30;
 const MAX_DIFF_LINES = 500;
 const MAX_CHUNK_LINES = 100;
 
-// ── Structured output shapes ──────────────────────────────────────
 const ANALYSIS_SHAPE = {
   type: 'object',
   properties: {
@@ -83,7 +81,6 @@ const REVIEW_GUIDE_SHAPE = {
   required: ['focus_areas', 'risks', 'test_instructions', 'changelog_entry'],
 };
 
-// ── Main ──────────────────────────────────────────────────────────
 const input =
   typeof args === 'string'
     ? {

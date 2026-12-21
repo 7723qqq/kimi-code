@@ -46,6 +46,7 @@ import inspector from './en/inspector';
 import feedback from './en/feedback';
 import worktree from './en/worktree';
 import cliSessionImport from './en/cliSessionImport';
+import screenshot from './en/screenshot';
 
 export default {
   common,
@@ -96,6 +97,7 @@ export default {
   feedback,
   worktree,
   cliSessionImport,
+  screenshot,
 };
 
 

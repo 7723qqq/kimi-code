@@ -349,9 +349,15 @@ export class GlobTool implements IGlobTool {
       if (characterLimited)
         lines.push('Character limit reached; only complete paths are returned.');
       if (truncated) {
-        lines.push(`Continue with the same search arguments and offset=${String(offset + count)}.`);
-        if (!characterLimited)
-          lines.push('To remove the match-count limit, omit offset and use head_limit=0.');
+        if (partial) {
+          lines.push(
+            'Result set is partial because the search timed out or hit the output limit; narrow `path` or `pattern` instead of paging with `offset`.',
+          );
+        } else {
+          lines.push(`Continue with the same search arguments and offset=${String(offset + count)}.`);
+          if (!characterLimited)
+            lines.push('To remove the match-count limit, omit offset and use head_limit=0.');
+        }
       }
       if (filteredSensitive > 0 && (kept.length > 0 || partial)) {
         footer.push(`Filtered ${String(filteredSensitive)} sensitive file(s).`);

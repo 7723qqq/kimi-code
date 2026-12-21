@@ -45,7 +45,7 @@ function drain(stream: Readable, onChunk: (chunk: string) => void): Promise<void
   return new Promise((resolve) => {
     stream.setEncoding('utf-8');
     stream.on('data', onChunk);
-    stream.on('error', () => undefined);
+    stream.on('error', () => {});
     stream.once('close', resolve);
   });
 }
@@ -78,13 +78,13 @@ export async function runCommand(
     options.onOutput?.(output);
   };
   const kill = (): void => {
-    void proc.kill('SIGKILL').catch(() => undefined);
+    void proc.kill('SIGKILL').catch(() => {});
   };
   const onAbort = (): void => {
     aborted = true;
     kill();
   };
-  proc.stdin.on('error', () => undefined);
+  proc.stdin.on('error', () => {});
   proc.stdin.end();
   const timer =
     options.timeoutMs === undefined

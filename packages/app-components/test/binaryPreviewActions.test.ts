@@ -35,7 +35,7 @@ function binaryFile(path: string): FileData {
 function mount(file: FileData | null, openWithDefaultApp?: (path: string) => Promise<boolean>, extra: { error?: string; displayPath?: string } = {}) {
   app = createApp({ render: () => h(FilePreview, { file, loading: false, ...extra }) });
   app.use(createKimiI18n({ locale: 'en' }));
-  app.provide(OpenInServiceKey, undefined);
+  app.provide(OpenInServiceKey);
   if (openWithDefaultApp !== undefined) app.provide(OpenWithDefaultAppKey, openWithDefaultApp);
   app.mount(host);
   return host;
@@ -49,7 +49,7 @@ describe('binary document preview actions', () => {
     const button = [...el.querySelectorAll<HTMLButtonElement>('button')].find((candidate) => candidate.textContent?.includes('Open in default app'));
     expect(button).toBeDefined();
     button!.click();
-    await vi.waitFor(() => expect(openWithDefaultApp).toHaveBeenCalledExactlyOnceWith(path));
+    await vi.waitFor(() =>{  expect(openWithDefaultApp).toHaveBeenCalledExactlyOnceWith(path); });
   });
 
   it('keeps the default-app action when an Office file is too large to preview', async () => {
@@ -59,7 +59,7 @@ describe('binary document preview actions', () => {
     const button = [...el.querySelectorAll<HTMLButtonElement>('button')].find((candidate) => candidate.textContent?.includes('Open in default app'));
     expect(button).toBeDefined();
     button!.click();
-    await vi.waitFor(() => expect(openWithDefaultApp).toHaveBeenCalledExactlyOnceWith(path));
+    await vi.waitFor(() =>{  expect(openWithDefaultApp).toHaveBeenCalledExactlyOnceWith(path); });
   });
 
   it.each(['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx'])('offers the default-app action for .%s documents', (extension) => {
@@ -92,10 +92,10 @@ describe('unsupported image preview', () => {
   }
 
   it('replaces an image the browser cannot decode with a message, and shows the next image again', async () => {
-    const file = ref<FileData>(imageFile('/work/photo.heic'));
+    const file = ref(imageFile('/work/photo.heic'));
     app = createApp({ render: () => h(FilePreview, { file: file.value, loading: false }) });
     app.use(createKimiI18n({ locale: 'en' }));
-    app.provide(OpenInServiceKey, undefined);
+    app.provide(OpenInServiceKey);
     app.mount(host);
 
     host.querySelector('img')!.dispatchEvent(new Event('error'));

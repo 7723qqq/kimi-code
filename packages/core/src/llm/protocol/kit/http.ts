@@ -1,4 +1,4 @@
-import { headerValue, type ResolvedEndpoint } from '#/llm/endpoint';
+import { headerValue, type ResolvedEndpoint } from '@moonshot-ai/core/llm/endpoint';
 
 const MAX_ENDPOINT_CLIENTS = 16;
 
@@ -6,7 +6,7 @@ function endpointCacheKey(endpoint: ResolvedEndpoint, extraKey: string | undefin
   const headers =
     endpoint.headers === undefined
       ? null
-      : Object.entries(endpoint.headers).sort(([left], [right]) =>
+      : Object.entries(endpoint.headers).toSorted(([left], [right]) =>
           left < right ? -1 : left > right ? 1 : 0,
         );
   return JSON.stringify([endpoint.baseUrl ?? null, endpoint.apiKey ?? null, headers, extraKey ?? null]);

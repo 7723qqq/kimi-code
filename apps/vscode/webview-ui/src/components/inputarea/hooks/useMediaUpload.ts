@@ -2,6 +2,7 @@ import { v4 as randomUUID } from 'uuid';
 import { useCallback, useEffect } from 'react';
 
 import { toast } from '@/components/ui/sonner';
+import { t } from '@/i18n';
 import {
   validateMediaFile,
   validateTotalSize,
@@ -51,7 +52,7 @@ export function useMediaUpload(): UseMediaUploadResult {
         updateDraftMedia(id, dataUri);
       } catch {
         removeDraftMedia(id);
-        toast.error('Failed to process media file');
+        toast.error(t('media.failedProcess'));
       }
     },
     [draftMedia.length, addDraftMedia, updateDraftMedia, removeDraftMedia, getExistingDataUris],
@@ -109,7 +110,7 @@ export function useMediaUpload(): UseMediaUploadResult {
         addDraftMedia(randomUUID(), dataUri);
       }
     } catch {
-      toast.error('Failed to pick media');
+      toast.error(t('media.failedPick'));
     }
   }, [hasProcessing, draftMedia.length, addDraftMedia, getExistingDataUris]);
 
@@ -136,7 +137,7 @@ export function useMediaUpload(): UseMediaUploadResult {
         return;
       }
       if (draftMedia.length >= MEDIA_CONFIG.maxCount) {
-        toast.error(`Maximum ${MEDIA_CONFIG.maxCount} media files allowed`);
+        toast.error(t('media.maxFiles', { count: MEDIA_CONFIG.maxCount }));
         return;
       }
 

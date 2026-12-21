@@ -1,13 +1,13 @@
 import type { ContentPart, Message, ThinkPart } from '@moonshot-ai/core/llm/message';
-import type { ModelLegality } from '#/llm/protocol/rules/model';
-import type { Pattern } from '#/llm/protocol/pattern';
+import type { ModelLegality } from '@moonshot-ai/core/llm/protocol/rules/model';
+import type { Pattern } from '@moonshot-ai/core/llm/protocol/pattern';
 
 import { KNOWN_REASONING_KEYS, REASONING_DETAILS_KEY } from './decode';
 
 function historyReasoningKey(messages: readonly Message[]): string | undefined {
-  for (let i = messages.length - 1; i >= 0; i--) {
+  for (let i = 0; i < messages.length; i++) {
     const content = messages[i]!.content;
-    for (let j = content.length - 1; j >= 0; j--) {
+    for (let j = 0; j < content.length; j++) {
       const part = content[j]!;
       if (
         part.type === 'think' &&

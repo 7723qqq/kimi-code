@@ -1,6 +1,6 @@
 {
   "name": "@moonshot-ai/kimi-code-sdk",
-  "version": "0.25.0",
+  "version": "0.26.1",
   "private": true,
   "description": "TypeScript SDK for the Kimi Code Agent",
   "keywords": [
@@ -94,7 +94,7 @@
   "scripts": {
     "build": "tsdown && bun run build:dts",
     "build:dts": "bun scripts/build-dts.mjs",
-    "typecheck": "tsc -p tsconfig.typecheck.json --noEmit",
+    "typecheck": "bun check --no-script -p tsconfig.typecheck.json",
     "test": "KIMI_LOG_LEVEL=off bun ../../scripts/run-package-tests.mjs --root=test --test-timeout=1000 --per-file",
     "clean": "rm -rf dist .tmp-api-extractor"
   },
@@ -108,12 +108,12 @@
     "zod": "catalog:"
   },
   "devDependencies": {
+    "@anthropic-ai/sdk": "^0.95.2",
+    "@google/genai": "^1.49.0",
     "@moonshot-ai/agent-core-v2": "workspace:^",
     "@moonshot-ai/kimi-code-oauth": "workspace:^",
     "@moonshot-ai/kimi-code-product": "workspace:^",
     "@moonshot-ai/kimi-i18n": "workspace:^",
-    "@anthropic-ai/sdk": "^0.95.2",
-    "@google/genai": "^1.49.0",
     "@moonshot-ai/klient": "workspace:^",
     "@types/yazl": "^2.4.6",
     "openai": "^6.34.0"

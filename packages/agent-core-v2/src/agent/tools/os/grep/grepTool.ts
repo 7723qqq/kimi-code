@@ -267,7 +267,7 @@ export class GrepTool implements IGrepTool {
       const nextOffset = offset + headLimit;
       const paginationNotice =
         bufferTruncated || timedOut
-          ? `Results truncated to ${String(headLimit)} lines (total: ${String(total)} of a partial result set). Use offset=${String(nextOffset)} to see more.`
+          ? `Results truncated to ${String(headLimit)} lines (total: ${String(total)} of a partial result set). Narrow path, glob, or pattern instead of paging with offset.`
           : `Results truncated to ${String(headLimit)} lines (total: ${String(total)}). Use offset=${String(nextOffset)} to see more.`;
       if (mode === 'count_matches') {
         headerLines.push(paginationNotice);

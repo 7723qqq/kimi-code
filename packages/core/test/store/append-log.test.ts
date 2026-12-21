@@ -45,7 +45,7 @@ const KEY = 'wire.jsonl';
 
 function chunkedStorage(chunks: Uint8Array[]): Storage {
   return {
-    read: async () => undefined,
+    read: async () => {},
     readStream: async function* () {
       for (const c of chunks) yield c;
     },
@@ -54,10 +54,10 @@ function chunkedStorage(chunks: Uint8Array[]): Storage {
     append: async () => {},
     list: async () => [],
     delete: async () => {},
-    size: async () => undefined,
-    sizeSync: () => undefined,
-    mtime: async () => undefined,
-    pathFor: () => undefined,
+    size: async () => {},
+    sizeSync: () => {},
+    mtime: async () => {},
+    pathFor: () => {},
     flush: async () => {},
     close: async () => {},
   };
@@ -97,9 +97,9 @@ describe('AppendLogStore', () => {
   });
 
   it('append + read round-trips records in order', async () => {
-    record.append<Rec>(SCOPE, KEY, { n: 1 });
-    record.append<Rec>(SCOPE, KEY, { n: 2 });
-    record.append<Rec>(SCOPE, KEY, { n: 3 });
+    record.append(SCOPE, KEY, { n: 1 });
+    record.append(SCOPE, KEY, { n: 2 });
+    record.append(SCOPE, KEY, { n: 3 });
     expect(await collect<Rec>(SCOPE, KEY)).toEqual([{ n: 1 }, { n: 2 }, { n: 3 }]);
   });
 
@@ -111,7 +111,7 @@ describe('AppendLogStore', () => {
       return original(...args);
     };
 
-    for (let n = 0; n < 10; n++) record.append<Rec>(SCOPE, KEY, { n });
+    for (let n = 0; n < 10; n++) record.append(SCOPE, KEY, { n });
     await record.flush();
 
     expect(await collect<Rec>(SCOPE, KEY)).toHaveLength(10);
@@ -318,8 +318,8 @@ describe('AppendLogStore', () => {
   });
 
   it('rewrite atomically replaces the whole log', async () => {
-    record.append<Rec>(SCOPE, KEY, { n: 1 });
-    record.append<Rec>(SCOPE, KEY, { n: 2 });
+    record.append(SCOPE, KEY, { n: 1 });
+    record.append(SCOPE, KEY, { n: 2 });
     await record.flush();
 
     await record.rewrite<Rec>(SCOPE, KEY, [{ n: 9 }, { n: 8 }]);
@@ -342,7 +342,7 @@ describe('AppendLogStore', () => {
       return originalWrite(...args);
     };
     const replacement = [{ n: 9 }];
-    record.append<Rec>(SCOPE, KEY, { n: 2 });
+    record.append(SCOPE, KEY, { n: 2 });
 
     const rewrite = record.rewrite<Rec>(SCOPE, KEY, replacement);
     await writeStarted;
@@ -374,7 +374,7 @@ describe('AppendLogStore', () => {
       return originalAppend(...args);
     };
     const replacement = [{ n: 9 }];
-    record.append<Rec>(SCOPE, KEY, { n: 2 });
+    record.append(SCOPE, KEY, { n: 2 });
     await appendStarted;
 
     const rewrite = record.rewrite<Rec>(SCOPE, KEY, replacement);
@@ -409,7 +409,7 @@ describe('AppendLogStore', () => {
       }
       return originalAppend(...args);
     };
-    record.append<Rec>(SCOPE, KEY, { n: 2 });
+    record.append(SCOPE, KEY, { n: 2 });
     await appendStarted;
 
     const rewrite = record.rewrite<Rec>(SCOPE, KEY, [{ n: 9 }]);
@@ -442,7 +442,7 @@ describe('AppendLogStore', () => {
     storage.write = async () => {
       throw failure;
     };
-    record.append<Rec>(SCOPE, KEY, { n: 2 });
+    record.append(SCOPE, KEY, { n: 2 });
     await appendStarted;
 
     const rewriting = record.rewrite<Rec>(SCOPE, KEY, [{ n: 9 }]);
@@ -470,7 +470,7 @@ describe('AppendLogStore', () => {
       await appendGate;
       return originalAppend(...args);
     };
-    record.append<Rec>(SCOPE, KEY, { n: 2 });
+    record.append(SCOPE, KEY, { n: 2 });
     await appendStarted;
 
     const invalidRewrite = record.rewrite<unknown>(SCOPE, KEY, [{ n: 9n }]);
@@ -514,7 +514,7 @@ describe('AppendLogStore', () => {
       if (writeAttempts === 1) throw failure;
       return originalWrite(...args);
     };
-    record.append<Rec>(SCOPE, KEY, { n: 2 });
+    record.append(SCOPE, KEY, { n: 2 });
     await appendStarted;
 
     const failedRewrite = record.rewrite<Rec>(SCOPE, KEY, [{ n: 9 }]);
@@ -587,10 +587,10 @@ describe('AppendLogStore', () => {
       return originalWrite(...args);
     };
 
-    record.append<Rec>(SCOPE, KEY, { n: 1 });
+    record.append(SCOPE, KEY, { n: 1 });
     await record.flush();
     const rewrite = record.rewrite<Rec>(SCOPE, KEY, [{ n: 9 }]);
-    record.append<Rec>(SCOPE, KEY, { n: 2 });
+    record.append(SCOPE, KEY, { n: 2 });
     releaseWrite();
     await rewrite;
     await record.flush();
@@ -609,7 +609,7 @@ describe('AppendLogStore', () => {
       return originalWrite(...args);
     };
 
-    record.append<Rec>(SCOPE, KEY, { n: 1 });
+    record.append(SCOPE, KEY, { n: 1 });
     await record.flush();
     const rewrite = record.rewrite<Rec>(SCOPE, KEY, [{ n: 9 }]);
     const flushed = record.flush();
@@ -645,7 +645,7 @@ describe('AppendLogStore', () => {
     };
 
     const rewrite = record.rewrite<Rec>(SCOPE, KEY, [{ n: 9 }]);
-    record.append<Rec>(SCOPE, KEY, { n: 2 });
+    record.append(SCOPE, KEY, { n: 2 });
     const flushed = record.flush();
     let flushSettled = false;
     void flushed.then(() => {
@@ -665,8 +665,8 @@ describe('AppendLogStore', () => {
   });
 
   it('logs addressed by different scope/key are independent', async () => {
-    record.append<Rec>('a', 'l', { n: 1 });
-    record.append<Rec>('b', 'l', { n: 2 });
+    record.append('a', 'l', { n: 1 });
+    record.append('b', 'l', { n: 2 });
     expect(await collect<Rec>('a', 'l')).toEqual([{ n: 1 }]);
     expect(await collect<Rec>('b', 'l')).toEqual([{ n: 2 }]);
   });
@@ -964,7 +964,7 @@ describe('AppendLogStore', () => {
     const events: string[] = [];
     record.onDidWrite((write) => events.push(`${write.scope}/${write.key}`));
 
-    record.append<Rec>(SCOPE, KEY, { n: 1 });
+    record.append(SCOPE, KEY, { n: 1 });
     await record.flush();
     expect(events).toEqual([`${SCOPE}/${KEY}`]);
 
@@ -983,13 +983,13 @@ describe('AppendLogStore', () => {
     storage.append = async (scope, key, data, options) => {
       calls += 1;
       const result = await original(scope, key, data, options);
-      if (calls === 1) record.append<Rec>(scope, key, { n: 2 });
+      if (calls === 1) record.append(scope, key, { n: 2 });
       if (calls === 2) throw failure;
       if (calls === 3) retryData = data;
       return result;
     };
 
-    record.append<Rec>(SCOPE, KEY, { n: 1 });
+    record.append(SCOPE, KEY, { n: 1 });
     await expect(record.flush()).rejects.toBe(failure);
     expect(events).toEqual([`${SCOPE}/${KEY}`]);
 
@@ -1036,7 +1036,7 @@ describe('AppendLogStore session lock integration', () => {
     await readAll();
     expect(log.externallyModified(SCOPE, KEY)).toBe(false);
 
-    log.append<Rec>(SCOPE, KEY, { n: 2 });
+    log.append(SCOPE, KEY, { n: 2 });
     await log.flush();
     expect(log.externallyModified(SCOPE, KEY)).toBe(false);
 
@@ -1050,7 +1050,7 @@ describe('AppendLogStore session lock integration', () => {
       if (failAppend) throw failure;
       return originalAppend(...args);
     };
-    log.append<Rec>(SCOPE, KEY, { n: 4 });
+    log.append(SCOPE, KEY, { n: 4 });
     await expect(log.flush()).rejects.toBe(failure);
     expect(log.externallyModified(SCOPE, KEY)).toBe(true);
 
@@ -1085,7 +1085,7 @@ describe('AppendLogStore session lock integration', () => {
       const originalReadStream = storage.readStream.bind(storage);
       storage.readStream = async function* (scope, key, range) {
         yield* originalReadStream(scope, key, range);
-        log.append<Rec>(SCOPE, KEY, { n: 2 });
+        log.append(SCOPE, KEY, { n: 2 });
         await log.flush();
       };
 
@@ -1103,7 +1103,7 @@ describe('AppendLogStore session lock integration', () => {
     const originalReadStream = storage.readStream.bind(storage);
     storage.readStream = async function* (scope, key, range) {
       yield* originalReadStream(scope, key, range);
-      log.append<Rec>(SCOPE, KEY, { n: 2 });
+      log.append(SCOPE, KEY, { n: 2 });
       await log.flush();
       appendFileSync(path, `${JSON.stringify({ n: 3 })}\n`);
     };
@@ -1187,7 +1187,7 @@ describe('AppendLogStore session lock integration', () => {
       const firstRead = readAll();
       await firstReading;
       if (kind === 'own') {
-        log.append<Rec>(SCOPE, KEY, { n: 2 });
+        log.append(SCOPE, KEY, { n: 2 });
         await log.flush();
       } else {
         appendFileSync(path, `${JSON.stringify({ n: 2 })}\n`);
@@ -1203,7 +1203,7 @@ describe('AppendLogStore session lock integration', () => {
   );
 
   it('resets known length after rewrite', async () => {
-    log.append<Rec>(SCOPE, KEY, { n: 1 });
+    log.append(SCOPE, KEY, { n: 1 });
     await log.flush();
     await readAll();
     appendFileSync(join(homeDir, SCOPE, KEY), `${JSON.stringify({ n: 2 })}\n`);
@@ -1214,11 +1214,11 @@ describe('AppendLogStore session lock integration', () => {
   });
 
   it('keeps writes in memory while the session lock binding rejects, then flushes when released', async () => {
-    const warn = spyOn(console, 'warn').mockImplementation(() => undefined);
+    const warn = spyOn(console, 'warn').mockImplementation(() => {});
     let acquired = false;
     const binding = log.bindWriteGuard(SCOPE, KEY, () => acquired);
 
-    log.append<Rec>(SCOPE, KEY, { n: 1 });
+    log.append(SCOPE, KEY, { n: 1 });
     await log.flush();
     expect(existsSync(join(homeDir, SCOPE, KEY))).toBe(false);
     expect(warn).toHaveBeenCalledOnce();
@@ -1246,7 +1246,7 @@ describe('AppendLogStore session lock integration', () => {
     };
 
     await readAll();
-    log.append<Rec>(SCOPE, KEY, { n: 1 });
+    log.append(SCOPE, KEY, { n: 1 });
     const flushing = log.flush();
     await waitFor(() => {
       expect(existsSync(join(homeDir, SCOPE, KEY))).toBe(true);
@@ -1269,7 +1269,7 @@ describe('AppendLogStore session lock integration', () => {
     };
 
     await readAll();
-    log.append<Rec>(SCOPE, KEY, { n: 1 });
+    log.append(SCOPE, KEY, { n: 1 });
     const flushing = log.flush();
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(log.externallyModified(SCOPE, KEY)).toBe(false);
@@ -1292,7 +1292,7 @@ describe('AppendLogStore session lock integration', () => {
     };
 
     await readAll();
-    log.append<Rec>(SCOPE, KEY, { n: 1234567 });
+    log.append(SCOPE, KEY, { n: 1234567 });
     const flushing = log.flush();
     await waitFor(() => {
       expect(existsSync(join(homeDir, SCOPE, KEY))).toBe(true);
@@ -1350,7 +1350,7 @@ describe('AppendLogStore storage failure handling', () => {
         return backing.sizeSync(scope, key);
       },
       mtime: (scope, key) => backing.mtime(scope, key),
-      pathFor: (scope, key) => backing.pathFor(scope, key),
+      pathFor: (scope, key) =>{  backing.pathFor(scope, key); },
       flush: () => backing.flush(),
       close: () => backing.close(),
     };
@@ -1365,12 +1365,12 @@ describe('AppendLogStore storage failure handling', () => {
       storageFailureRetryMs: 20,
     });
 
-    store.append<Rec>(SCOPE, KEY, { n: 0 });
+    store.append(SCOPE, KEY, { n: 0 });
     await Bun.sleep(20);
 
     let rejected = false;
     try {
-      for (let n = 1; n <= 20_000; n += 1) store.append<Rec>(SCOPE, KEY, { n });
+      for (let n = 1; n <= 20_000; n += 1) store.append(SCOPE, KEY, { n });
     } catch {
       rejected = true;
     }

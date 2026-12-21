@@ -433,7 +433,7 @@ describe('AgentProfileService.bind', () => {
     const svc = ctx.get(IAgentProfileService);
 
     const bound = svc.bind({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
-    setTimeout(() => deferred.freeze(), 20);
+    setTimeout(() =>{  deferred.freeze(); }, 20);
     await bound;
 
     expect(svc.data().modelAlias).toBe(MOCK_MODEL);
@@ -518,7 +518,7 @@ describe('AgentProfileService.bind', () => {
       _serviceBrand: undefined,
       ready: Promise.resolve(),
       onDidChange: Event.None,
-      get: () => undefined,
+      get: () => {},
       getDefault: () => ({
         name: DEFAULT_AGENT_PROFILE_NAME,
         tools: undefined,
@@ -875,7 +875,7 @@ describe('AgentToolPolicyService tool denylist', () => {
       _serviceBrand: undefined,
       ready: Promise.resolve(),
       onDidChange: Event.None,
-      get: () => undefined,
+      get: () => {},
       getDefault: () => ({
         name: DEFAULT_AGENT_PROFILE_NAME,
         tools: undefined,
@@ -1091,7 +1091,7 @@ describe('AgentToolPolicyService.setSessionDisabledTools', () => {
       _serviceBrand: undefined,
       ready: Promise.resolve(),
       onDidChange: Event.None,
-      get: () => undefined,
+      get: () => {},
       getDefault: () => ({
         name: DEFAULT_AGENT_PROFILE_NAME,
         tools: undefined,
@@ -1681,7 +1681,6 @@ describe('change-notifier belief seeding', () => {
       agentService(IAgentChangeNotifierService, {
         _serviceBrand: undefined,
         notifyAgentsMdChanges: async () => {},
-        notifySkillChanges: async () => {},
         notifySubagentChanges: async () => {},
         notifyWorkspaceDirsChanges: async () => {},
         notifyAllChanges: async () => {},

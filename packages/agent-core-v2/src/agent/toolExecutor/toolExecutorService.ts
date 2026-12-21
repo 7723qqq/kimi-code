@@ -14,7 +14,10 @@ import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentToolRegistryService, type ToolRegistryChange } from '#/agent/toolRegistry/toolRegistry';
-import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
+import {
+  extractToolResultFilePath,
+  IAgentToolResultTruncationService,
+} from '#/agent/toolResultTruncation/toolResultTruncation';
 import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
 import { isConcurrencySafe, type ExecutableTool, type ToolSource } from '#/tool/toolContract';
 import type { ToolCall, ContentPart } from '@moonshot-ai/core/llm/message';
@@ -164,7 +167,7 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
           const reason = guard({ name: context.call.name, source });
           if (reason !== undefined) return { reject: reason };
         }
-        return undefined;
+        return;
       },
       beforeExecute: async (context) => {
         if (context.prepared.kind !== 'execute') return;
@@ -211,7 +214,7 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
         if (context.signal.aborted) {
           this.settleTicket(context.taskId, context.signal.reason);
         } else {
-          ticket.abortListener = () => this.settleTicket(context.taskId, context.signal.reason);
+          ticket.abortListener = () =>{  this.settleTicket(context.taskId, context.signal.reason); };
           context.signal.addEventListener('abort', ticket.abortListener, { once: true });
           this.drainBatch(ticket.batch);
         }
@@ -223,7 +226,7 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
           this.leases.delete(context.taskId);
         };
       },
-      observe: (event) => this.observe(event),
+      observe: (event) =>{  this.observe(event); },
     };
     const hooks = this.toolHooks;
     const buildHook = () => {
@@ -257,7 +260,7 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
       if (tool !== undefined) this.registerTool(tool);
     }
     this._register(this.legacyStarting);
-    this._register(registry.onDidChange((change) => this.registryChanged(change)));
+    this._register(registry.onDidChange((change) =>{  this.registryChanged(change); }));
   }
 
   private get toolCallDupTypes(): Map<string, ToolCallDupType> {
@@ -427,11 +430,11 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
       stop();
       return;
     }
-    const listener = (): void => stop();
+    const listener = (): void =>{  stop(); };
     signal.addEventListener('abort', listener, { once: true });
     void entry.handler.then(
-      () => signal.removeEventListener('abort', listener),
-      () => signal.removeEventListener('abort', listener),
+      () =>{  signal.removeEventListener('abort', listener); },
+      () =>{  signal.removeEventListener('abort', listener); },
     );
   }
 
@@ -563,9 +566,9 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
         ticket.abortListener = undefined;
       }
       void batch.scheduler.lease(ticket.concurrencySafe, ticket.signal).then(
-        (release) => ticket.leased.resolve(release),
-        (error: unknown) =>
-          ticket.leased.reject(error instanceof Error ? error : new Error(toErrorMessage(error))),
+        (release) =>{  ticket.leased.resolve(release); },
+        (error: unknown) =>{ 
+          ticket.leased.reject(error instanceof Error ? error : new Error(toErrorMessage(error))); },
       );
     }
   }
@@ -593,9 +596,13 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
   }
 
   private registerTool(tool: ExecutableTool): void {
-    const adapter = new LegacyExecutableToolAdapter(
-      tool,
-      (input) => this.truncation.truncateForModel(input),
+    const adapter = new LegacyExecutableToolAdapter(tool, (input) =>
+      this.truncation.truncateForModel({
+        toolName: input.toolName,
+        toolCallId: input.toolCallId,
+        result: input.result,
+        filePath: extractToolResultFilePath(input.args),
+      }),
     );
     this.adapters.set(tool.name, { tool, adapter });
     this.executor.addExecute(adapter);
@@ -636,7 +643,7 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
       };
       batch.tickets.push(ticket);
       this.tickets.set(handler.taskId, ticket);
-      void handler.wait().catch(() => this.release(handler.taskId));
+      void handler.wait().catch(() =>{  this.release(handler.taskId); });
       return;
     }
     this.announce(event);
@@ -839,6 +846,9 @@ function coreResultFromLegacy(
   const content: ContentPart[] = typeof output === 'string'
     ? [{ type: 'text', text: output }]
     : [...output];
+  if (typeof result.note === 'string' && result.note.length > 0) {
+    content.push({ type: 'text', text: result.note });
+  }
   const text = typeof output === 'string'
     ? output
     : output

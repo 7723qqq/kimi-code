@@ -126,7 +126,7 @@ const installedSections = computed(() => [
 
 const customBusy = computed(() => state.busy[busyKey(CUSTOM_INSTALL_ROW_ID, 'install')] === true);
 const customError = computed(() => pluginErrorMessage(state.rowErrors[CUSTOM_INSTALL_ROW_ID], t));
-const pickPluginPath = inject(PickPluginPathKey, undefined);
+const pickPluginPath = inject(PickPluginPathKey);
 
 async function browseCustomFolder(): Promise<void> {
   const picked = await pickPluginPath?.('directory');

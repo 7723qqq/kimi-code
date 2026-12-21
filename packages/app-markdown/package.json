@@ -43,7 +43,8 @@
       "src/MarkdownCodeWrap.test.ts",
       "src/Markdown.test.ts",
       "src/MarkdownDiffCopy.test.ts",
-      "src/MarkdownImageEpoch.test.ts"
+      "src/MarkdownImageEpoch.test.ts",
+      "src/lib/markdownWorkers.test.ts"
     ]
   }
 }

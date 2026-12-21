@@ -36,13 +36,13 @@ function client(workspaces: AppWorkspace[], overrides: Record<string, unknown> =
     api: {
       listHosts: vi.fn(async () => [] as AppHost[]),
       listHostSshConfig: vi.fn(async () => ({ configPath: '', exists: false, hosts: [] })),
-      connectHost: vi.fn(async () => undefined),
+      connectHost: vi.fn(async () => {}),
       listWorkspaces: vi.fn(async () => workspaces),
       listModels: vi.fn(async () => [{ id: 'model' }]),
       readHostFileContent: vi.fn(async () => ({ content: 'file' })),
       uploadFile: vi.fn(async () => ({ id: 'file' })),
       getFileUrl: vi.fn(() => 'url'),
-      putHost: vi.fn(async () => undefined),
+      putHost: vi.fn(async () => {}),
       testHost: vi.fn(async () => ({ connected: true })),
       submitPrompt: vi.fn(async () => ({})),
       updateSession: vi.fn(async () => ({})),
@@ -61,8 +61,8 @@ function client(workspaces: AppWorkspace[], overrides: Record<string, unknown> =
         }),
       ),
       getUsage: vi.fn(async () => ({})),
-      deleteWorkspace: vi.fn(async () => undefined),
-      openInApp: vi.fn(async () => undefined),
+      deleteWorkspace: vi.fn(async () => {}),
+      openInApp: vi.fn(async () => {}),
       getConfig: vi.fn(async () => ({ providers: {}, defaultModel: 'local-model' })),
       setConfig: vi.fn(async () => ({ providers: {} })),
       addWorkspace: vi.fn(async () => workspace('created', '/created')),
@@ -90,14 +90,14 @@ async function setup(records: AppHost[] = [host('dev')], remoteWorkspaces = [wor
   local.api.listHosts.mockResolvedValue(records);
   const remote = client(remoteWorkspaces);
   const router = new HostRouter(local.api as unknown as DaemonKimiWebApi, () => remote.api as unknown as DaemonKimiWebApi);
-  const api = router.createApi() as KimiWebApi & HostRoutingControls;
+  const api = router.createApi();
   return { local, remote, api };
 }
 
 describe('HostRouter', () => {
   it('sends plain calls to this machine without waiting for host discovery', async () => {
     const { api, local } = await setup();
-    local.api.listHosts.mockReturnValue(new Promise(() => undefined) as never);
+    local.api.listHosts.mockReturnValue(new Promise(() => {}) as never);
 
     await api.readHostFileContent('/file');
 
@@ -196,7 +196,7 @@ describe('HostRouter', () => {
     await api.listWorkspaces();
 
     await api.deviceApi('dev').browseFs('/srv');
-    await api.deviceApi(undefined).browseFs('/home');
+    await api.deviceApi().browseFs('/home');
 
     expect(remote.api.browseFs).toHaveBeenCalledWith('/srv');
     expect(local.api.browseFs).toHaveBeenCalledWith('/home');
@@ -282,7 +282,7 @@ describe('HostRouter', () => {
     expect(api.getSessionMediaUrl('remote-session', 'image.png')).toBe('local-media-url');
     expect(api.getFileDownloadUrl('unknown-session', 'a.md')).toBe('local-download-url');
 
-    await vi.waitFor(() => expect(api.getSessionMediaUrl('remote-session', 'image.png')).toBe('remote-media-url'));
+    await vi.waitFor(() =>{  expect(api.getSessionMediaUrl('remote-session', 'image.png')).toBe('remote-media-url'); });
     expect(remote.api.getSessionMediaUrl).toHaveBeenCalledWith('remote-session', 'image.png');
   });
 
@@ -385,7 +385,7 @@ describe('HostRouter', () => {
     await api.listWorkspaces();
     const handlers = { onEvent: vi.fn(), onError: vi.fn(), onConnectionChange: vi.fn() } as unknown as KimiEventHandlers;
     api.connectEvents(handlers);
-    const hostHandlers = (remote.api.connectEvents.mock.calls as unknown as [KimiEventHandlers][])[0]![0];
+    const hostHandlers = (remote.api.connectEvents.mock.calls as unknown as [KimiEventHandlers][])[0][0];
 
     hostHandlers.onEvent({ type: 'configChanged', changedFields: ['providers'], config: { providers: {} } }, { sessionId: '' });
     hostHandlers.onEvent({ type: 'modelCatalogChanged', changed: [], unchanged: [], failed: [] }, { sessionId: '' });
@@ -411,7 +411,7 @@ describe('HostRouter', () => {
     });
 
     api.connectEvents(handlers);
-    const hostHandlers = (remote.api.connectEvents.mock.calls as unknown as [KimiEventHandlers][])[0]![0];
+    const hostHandlers = (remote.api.connectEvents.mock.calls as unknown as [KimiEventHandlers][])[0][0];
     hostHandlers.onConnectionChange(true);
     expect(handlers.onConnectionChange).not.toHaveBeenCalled();
 
@@ -438,7 +438,7 @@ describe('HostRouter', () => {
     });
 
     api.connectEvents(handlers);
-    const hostHandlers = (remote.api.connectEvents.mock.calls as unknown as [KimiEventHandlers][])[0]![0];
+    const hostHandlers = (remote.api.connectEvents.mock.calls as unknown as [KimiEventHandlers][])[0][0];
     localHandlers!.onConnectionChange(false);
     hostHandlers.onConnectionChange(true);
 
@@ -450,8 +450,8 @@ describe('HostRouter', () => {
     const handlers = { onEvent: vi.fn(), onError: vi.fn(), onConnectionChange: vi.fn() } as unknown as KimiEventHandlers;
 
     api.connectEvents(handlers);
-    const hostHandlers = (remote.api.connectEvents.mock.calls as unknown as [KimiEventHandlers][])[0]![0];
-    const localHandlers = (local.api.connectEvents.mock.calls as unknown as [KimiEventHandlers][])[0]![0];
+    const hostHandlers = (remote.api.connectEvents.mock.calls as unknown as [KimiEventHandlers][])[0][0];
+    const localHandlers = (local.api.connectEvents.mock.calls as unknown as [KimiEventHandlers][])[0][0];
     localHandlers.onConnectionChange(true);
     hostHandlers.onConnectionChange(false);
     hostHandlers.onConnectionChange(true);

@@ -1,4 +1,7 @@
+import { type LiveRef, ref } from '#/_base/di/instantiation';
 import type { IDisposable } from '#/_base/di/lifecycle';
+import { ICompletionGuardService } from '#/features/completionGuard/completionGuard';
+import { prependPinnedLedgerToSummary } from '#/features/returnShaping/factCard';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { Service } from '#/_base/di/service';
 import { Emitter, type Event } from '#/_base/event';
@@ -42,11 +45,12 @@ import { toLlmMessage, type Message } from '#/llm-adapter/contract/message';
 import type { LLMRequestTrace } from '#/llm-adapter/contract/request-trace';
 import { ISessionRunGate } from '#/session/sessionActivity/sessionRunGate';
 import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
+import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { defineState } from '#/state/state';
 import { IWireService } from '#/wire/wire';
 import type { ToolDescription as Tool } from '#human/llm/message';
-import { inputTotal, type TokenUsage } from '#human/llm/usage';
+import { inputTotal, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 
 import { renderCompactionInstruction } from './compactionInstruction';
 import { generateCompactionSummary } from './compactionGeneration';
@@ -100,6 +104,7 @@ interface ActiveCompaction extends FullCompactionTask {
   trace?: LLMRequestTrace;
   blockedByTurn: boolean;
   historyChanged: boolean;
+  stateChanged: boolean;
 }
 
 export const fullCompactionCompactionCountInTurnKey = defineState<number>(
@@ -133,6 +138,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
 
   private readonly strategy: CompactionStrategy;
   private _compacting: ActiveCompaction | null = null;
+  private inFlightTurnStart: number | undefined;
 
   constructor(
     @IAgentContextMemoryService private readonly context: IAgentContextMemoryService,
@@ -151,6 +157,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     @ISessionRunGate private readonly runGate: ISessionRunGate,
     @IAssociativeMemoryService private readonly associativeMemory: IAssociativeMemoryService,
     @ILogService private readonly log: ILogService,
+    @ref(ICompletionGuardService) private readonly completionGuard?: LiveRef<ICompletionGuardService>,
   ) {
     super();
     this.states.contributeState(fullCompactionKey);
@@ -171,9 +178,11 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     );
     this._register(
       onCoreTurnLifecycle(this.eventBus, {
-        onStarted: () => this.resetForTurn(),
+        onStarted: (_turnId, _envelope, started) =>{  this.resetForTurn(started.promptId); },
         onEnded: () => {
           this.activeTurnId = undefined;
+          this.inFlightTurnStart = undefined;
+          this.consecutiveOverflowCompactions = 0;
         },
       }),
     );
@@ -287,7 +296,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     for (let i = messages.length - 1; i >= 0; i--) {
       const usageTokens = assistantUsageTotal(messages[i]!);
       if (usageTokens !== undefined) {
-        return usageTokens + this.tokenCounting.estimateMessages(messages.slice(i + 1));
+        return usageTokens + this.tokenCounting.estimateMessages(messages.slice(i + 1) as never);
       }
     }
     return undefined;
@@ -354,8 +363,6 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     if (data.source === 'manual') {
       this.runGate.begin();
     }
-    if (!this.reserveCompactionSlot(data.source)) return false;
-
     const tokenCount = this.validateCompactionStart(data.source);
     const quiescence =
       data.source === 'manual' ? this.loopService.tryAcquireHold('quiescence') : undefined;
@@ -364,6 +371,10 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         ErrorCodes.COMPACTION_UNABLE,
         'Cannot compact while a turn is active or another context change is running. Wait for it to finish, then retry.',
       );
+    }
+    if (!this.reserveCompactionSlot(data.source)) {
+      quiescence?.dispose();
+      return false;
     }
     try {
       this.dispatch(new FullCompactionBegin({ ...data, agentId: this.agent.agentId }));
@@ -381,7 +392,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         { once: true },
       );
       void this.compactionWorker(active.task, data).then(active.resolve, active.reject);
-      void active.task.promise.catch(() => undefined);
+      void active.task.promise.catch(() => {});
       return true;
     } catch (error) {
       quiescence?.dispose();
@@ -443,6 +454,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         },
         blockedByTurn: false,
         historyChanged: false,
+        stateChanged: false,
       },
       resolve,
       reject,
@@ -489,16 +501,27 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
   private dispatch(event: Event2<any>): void {
     void this.dispatcher
       .dispatch(event)
-      .catch((error: unknown) => this.log.warn('fullCompaction.dispatchFailed', {
+      .catch((error: unknown) =>{  this.log.warn('fullCompaction.dispatchFailed', {
         event: event.type,
         error,
-      }));
+      }); });
   }
 
-  private resetForTurn(): void {
+  private resetForTurn(promptId?: string): void {
     this.compactionCountInTurn = 0;
     this.lastCompactedTokenCount = null;
     this.consecutiveOverflowCompactions = 0;
+    this.inFlightTurnStart = this.turnStartIndex(promptId);
+  }
+
+  private turnStartIndex(promptId?: string): number | undefined {
+    if (promptId === undefined) return undefined;
+    const history = this.context.get();
+    for (let index = history.length - 1; index >= 0; index--) {
+      const message = history[index];
+      if (message?.role === 'user' && message.id === promptId) return index + 1;
+    }
+    return undefined;
   }
 
   private async recoverFromContextOverflow(context: LoopErrorContext): Promise<boolean> {
@@ -536,8 +559,16 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
   }
 
   private async afterStep(): Promise<void> {
-    this.consecutiveOverflowCompactions = 0;
-    if (!this.profile.hasModel()) return;
+    if (!this.profile.hasModel()) {
+      this.consecutiveOverflowCompactions = 0;
+      return;
+    }
+    const usedTokens = latestAssistantUsageTotal(this.loopService.rawHistory() as unknown as Message[]) ?? 0;
+    const estimatedTokens = this.tokenCounting.statusSize(agentContextOfScope(this.agent));
+    const currentTokens = Math.max(usedTokens, estimatedTokens);
+    if (!this.strategy.shouldCompact(currentTokens)) {
+      this.consecutiveOverflowCompactions = 0;
+    }
     if (this.strategy.checkAfterStep) {
       this.checkAutoCompaction(false);
     }
@@ -546,13 +577,12 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
   private checkAutoCompaction(throwOnLimit = true): boolean {
     if (this._compacting) return true;
     if (!this.profile.hasModel()) return false;
-    if (
-      this.lastCompactedTokenCount !== null &&
-      this.tokenCountWithPending() <= this.lastCompactedTokenCount
-    ) {
+    const usedTokens = latestAssistantUsageTotal(this.loopService.rawHistory() as unknown as Message[]);
+    if (usedTokens === undefined || usedTokens <= 0) return false;
+    if (this.lastCompactedTokenCount !== null && usedTokens <= this.lastCompactedTokenCount) {
       return false;
     }
-    if (!this.strategy.shouldCompact(this.tokenCountWithPending())) return false;
+    if (!this.strategy.shouldCompact(usedTokens)) return false;
     return this.beginAutoCompaction(throwOnLimit);
   }
 
@@ -595,7 +625,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
       return false;
     } catch (error) {
       if (this.wasBlockingWaitAborted(active, signal, error)) return false;
-      if (active.historyChanged) return true;
+      if (active.historyChanged || (active.trigger === 'auto' && active.stateChanged)) return true;
       throw error;
     }
   }
@@ -713,7 +743,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
       const tokenProfile = buildHistoryTokenProfile(
         historyToSummarize,
         this.requestTokens([]),
-        (message) => this.tokenCounting.estimateMessage(message),
+        (message) => this.tokenCounting.estimateMessage(message as never),
       );
 
       const maxAttempts = resolvedModel.compactionMaxAttempts ?? MAX_COMPACTION_RETRY_ATTEMPTS;
@@ -737,7 +767,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         resolveMaxOutputTokens: (maxOutputSize) => this.loopService.resolveMaxOutputTokens(maxOutputSize),
         shouldRecoverFromContextOverflow: (error, estimatedTokens) =>
           this.shouldRecoverFromContextOverflow(error, estimatedTokens),
-        observeContextOverflow: (estimatedTokens) => this.observeContextOverflow(estimatedTokens),
+        observeContextOverflow: (estimatedTokens) =>{  this.observeContextOverflow(estimatedTokens); },
         setTrace: (trace) => {
           active.trace = trace;
         },
@@ -751,10 +781,11 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
       );
       const budget = this.strategy.postCompactionMessageBudget(this.postCompactionOverheadTokens());
       const postCompactionBudget = Number.isFinite(budget) ? budget : undefined;
+      const attemptSummary = this.attachPinnedLedger(attempt.summary);
       const apply = await applyCompactionRound(
         applyDeps,
         {
-          attemptSummary: attempt.summary,
+          attemptSummary,
           attemptSummaryOutputTokens: attempt.summaryOutputTokens,
           attemptUsage: attempt.usage,
           originalHistory,
@@ -775,22 +806,38 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
           if (!historySafeToCompact(this.context.get(), capturedHistory)) {
             throw this.discardForChangedHistory(active);
           }
+          active.stateChanged = true;
           this.cancelActive(active);
           throw compactionCancelledReason(active);
         },
       );
-      const result = {
-        summary: apply.summary,
-        tokensBefore: apply.tokensBefore,
-        tokensAfter: apply.tokensAfter,
-        compactedCount: apply.compactedCount,
-        droppedCount: apply.droppedCount,
-      };
       await this.dispatcher.flush();
-      this.loopService.replaceHistory(
+      const replaced = this.loopService.replaceHistory(
         historyFromContextPreservingToolNotes(apply.messages),
         'compaction',
       );
+      if (!replaced) {
+        this.log.warn('compaction.loop.replaceHistoryRejected', { agentId: this.agent.agentId });
+        throw new Error2(
+          ErrorCodes.COMPACTION_UNABLE,
+          'Compaction could not update the active loop history.',
+        );
+      }
+      this.inFlightTurnStart = this.context.get().length;
+      const tokensAfter = this.tokenCounting.statusSize(agentContextOfScope(this.agent));
+      void this.dispatcher.dispatch(
+        new AgentStatusUpdated({
+          agentId: this.agent.agentId,
+          contextTokens: tokensAfter,
+        }),
+      );
+      const result = {
+        summary: apply.summary,
+        tokensBefore: apply.tokensBefore,
+        tokensAfter,
+        compactedCount: apply.compactedCount,
+        droppedCount: apply.droppedCount,
+      };
 
       const properties: CompactionFinishedEvent = {
         turn_id: active.originTurnId,
@@ -835,22 +882,47 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
 
   private inFlightTurnOf(history: readonly ContextMessage[]): ContextMessage[] {
     if (this.loopService.snapshot().state !== 'running') return [];
-    let lastUserIndex = -1;
-    for (let i = (history as never as unknown[]).length - 1; i >= 0; i--) {
-      if (isRealUserInput(history[i]!)) {
-        lastUserIndex = i;
-        break;
-      }
-    }
-    if (lastUserIndex === -1) return [];
-    return closeTrailingOpenToolExchange(history.slice(lastUserIndex + 1));
+    const start = this.inFlightTurnStart;
+    if (start === undefined || start >= history.length) return [];
+    return closeTrailingOpenToolExchange(history.slice(start));
   }
 
-  private tokenCountWithPending(): number {
-    const counted = this.tokenCounting.get(agentContextOfScope(this.agent)).size;
-    const usageAnchored = this.usageAnchoredRequestTokens(this.context.get());
-    return usageAnchored === undefined ? counted : Math.max(counted, usageAnchored);
+  private attachPinnedLedger(summary: string): string {
+    try {
+      const guard = this.completionGuard?.current;
+      if (guard === undefined) return summary;
+      const diag = guard.getDiagnostics();
+      if (!diag.active) return summary;
+      const snap = diag.ledger;
+      const quarantinedIds = snap.items
+        .filter((item) => item.status === 'quarantined')
+        .map((item) => item.id);
+      const activeItem = snap.activeItemId !== undefined
+        ? snap.items.find((item) => item.id === snap.activeItemId)?.label
+        : undefined;
+      const caps = this.profile.data().modelCapabilities;
+      const contextWindowTokens = caps.max_input_tokens ?? caps.max_context_tokens;
+      return prependPinnedLedgerToSummary(summary, {
+        remainingCount: snap.remainingCount,
+        unverifiedFiles: snap.unverifiedFiles,
+        quarantinedIds,
+        activeItemLabel: activeItem,
+        recentFactCards: diag.recentFactCards,
+        contextWindowTokens,
+      });
+    } catch {
+      return summary;
+    }
   }
+
+}
+
+function latestAssistantUsageTotal(messages: readonly Message[]): number | undefined {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const total = assistantUsageTotal(messages[i]!);
+    if (total !== undefined) return total;
+  }
+  return undefined;
 }
 
 function hasOrphanedToolResult(history: readonly ContextMessage[]): boolean {

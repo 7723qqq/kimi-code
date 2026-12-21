@@ -1,5 +1,5 @@
-import { createAbortScope, withAbort } from '#/utils/abort';
-import { waitEvent, type WaitOpts } from '#/utils/wait';
+import { createAbortScope, withAbort } from '@moonshot-ai/core/utils/abort';
+import { waitEvent, type WaitOpts } from '@moonshot-ai/core/utils/wait';
 import type {
   Actor,
   ActorControl,

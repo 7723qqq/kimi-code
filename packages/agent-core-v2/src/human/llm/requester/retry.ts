@@ -44,7 +44,9 @@ export function shouldRetry(
   attempt: number,
   error: LlmErrorMessage,
 ): boolean {
-  if (options?.infiniteRetry === true) return true;
+  if (options?.infiniteRetry === true) {
+    return error.kind !== 'syntax' && error.kind !== 'abort' && error.kind !== 'context_overflow';
+  }
   return isRetryableError(error) && attempt < resolveMaxAttempts(options);
 }
 

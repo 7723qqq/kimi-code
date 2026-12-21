@@ -34,7 +34,7 @@ async function resolveMarkdownImage(src: string): Promise<string> {
   return resolved;
 }
 provide(ResolveImageKey, resolveMarkdownImage);
-const parentOpenImage = inject(OpenMarkdownImageKey, undefined);
+const parentOpenImage = inject(OpenMarkdownImageKey);
 provide(
   OpenMarkdownImageKey,
   parentOpenImage &&
@@ -299,10 +299,10 @@ const fileTitle = computed(() => stripLeadingSlash(props.displayPath || props.fi
 
 const openTargetPath = computed(() => props.displayPath || props.file?.path || '');
 
-const openInService = inject(OpenInServiceKey, undefined);
+const openInService = inject(OpenInServiceKey);
 const localFiles = computed(() => workspacesStore().isLocalWorkspace);
 const hostActions = computed(() => Boolean(props.externalActions) && localFiles.value);
-const openWithDefaultApp = inject(OpenWithDefaultAppKey, undefined);
+const openWithDefaultApp = inject(OpenWithDefaultAppKey);
 const warningsStore = useWarningsStore();
 const canOpenInDefaultApp = computed(
   () => openWithDefaultApp !== undefined && isOfficeDocumentPath(openTargetPath.value),

@@ -15,7 +15,7 @@ import {
 import { ISessionSubagentService } from '#/session/subagent/subagent';
 import { IAgentSpecService } from '#/features/spec/spec';
 import { IEventDispatcher } from '#/state/eventDispatcher';
-import type { TokenUsage } from '#human/llm/usage';
+import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 
 import { resolveDraftReviewTimeoutMs } from './configSection';
 import {
@@ -236,7 +236,9 @@ function parseDraftVerdict(text: string): DraftReviewVerdict {
       const parsed: unknown = JSON.parse(candidate);
       const verdict = normalizeVerdict(parsed);
       if (verdict !== undefined) return verdict;
-    } catch {}
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+    }
   }
   throw new Error(`Draft reviewer returned no valid JSON verdict: ${trimmed.slice(0, 200)}`);
 }

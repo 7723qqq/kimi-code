@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import type { LlmCredentialProvider } from '#human/llm/requester/requester';
-import type { TokenUsage } from '#human/llm/usage';
+import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 
 import type { ModelCapability } from '../contract/capability';
 import type { Protocol, ProtocolProviderOptions } from '../protocol/protocol';
@@ -71,6 +71,13 @@ export type ModelCatalogItem = z.infer<typeof modelCatalogItemSchema>;
 export const providerCatalogStatusSchema = z.enum(['connected', 'error', 'unconfigured']);
 export type ProviderCatalogStatus = z.infer<typeof providerCatalogStatusSchema>;
 
+export const providerRegistryRefSchema = z.object({
+  id: z.string().min(1),
+  url: z.string().min(1),
+  excluded: z.array(z.string()),
+});
+export type ProviderRegistryRef = z.infer<typeof providerRegistryRefSchema>;
+
 export const providerCatalogItemSchema = z.object({
   id: z.string().min(1),
   display_name: z.string().min(1).optional(),
@@ -83,6 +90,7 @@ export const providerCatalogItemSchema = z.object({
   has_api_key: z.boolean(),
   status: providerCatalogStatusSchema,
   models: z.array(z.string().min(1)).optional(),
+  registry: providerRegistryRefSchema.optional(),
 });
 export type ProviderCatalogItem = z.infer<typeof providerCatalogItemSchema>;
 
@@ -149,6 +157,7 @@ export function toProtocolProvider(
   models: Readonly<Record<string, ModelRecord>>,
   globalDefaultModel: string | undefined,
   credential: ProviderCredentialState,
+  registry?: ProviderRegistryRef,
 ): ProviderCatalogItem {
   const providerModels = modelIdsForProvider(models, providerId);
   const defaultModel =
@@ -175,6 +184,7 @@ export function toProtocolProvider(
         ? 'connected'
         : 'unconfigured',
     models: providerModels,
+    ...(registry === undefined ? {} : { registry }),
   };
 }
 

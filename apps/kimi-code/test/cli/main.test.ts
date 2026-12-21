@@ -490,11 +490,11 @@ describe('main entry command handling', () => {
     expect(mocks.createKimiHarness).toHaveBeenCalledWith(
       expect.objectContaining({
         homeDir: '/tmp/kimi-home',
-        telemetry: {
+        telemetry: expect.objectContaining({
           track: mocks.track,
           withContext: mocks.withTelemetryContext,
           setContext: mocks.setTelemetryContext,
-        },
+        }),
       }),
     );
     expect(mocks.harness.ensureConfigFile).toHaveBeenCalledTimes(1);

@@ -9,7 +9,8 @@ import { sessionsStore } from '../../../../packages/app-client/src/stores/sessio
 
 vi.mock('@moonshot-ai/app-client/stores', async () => {
   const { sessionInfoStore } = await import('../../../../packages/app-client/src/stores/sessionInfo');
-  return { sessionInfoStore };
+  const { sessionsStore } = await import('../../../../packages/app-client/src/stores/sessions');
+  return { sessionInfoStore, sessionsStore };
 });
 
 import SessionInfoPanel from '../../src/renderer/components/chat/SessionInfoPanel.vue';

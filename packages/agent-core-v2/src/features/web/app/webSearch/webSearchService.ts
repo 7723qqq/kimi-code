@@ -102,7 +102,13 @@ export class WebSearchProviderService implements IWebSearchProviderService {
     const resolved = this.modelSearchProvider(modelAlias);
     if (resolved === undefined) return undefined;
     const { modelId, model, providerName, provider, searchUrl } = resolved;
-    const auth = resolveModelAuthMaterial({ modelId, model, provider, providerName });
+    const auth = resolveModelAuthMaterial({
+      modelId,
+      model,
+      provider,
+      providerName,
+      registry: this.providers.getProviderRegistry?.(provider.registry),
+    });
     return new MoonshotWebSearchProvider({
       baseUrl: searchUrl,
       tokenProvider: this.providerTokenProvider(providerName, auth),

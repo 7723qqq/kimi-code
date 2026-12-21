@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, nextTick, ref, type App } from 'vue';
+import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import ScreenshotLoupe from '../../src/renderer/screenshot/ScreenshotLoupe.vue';
 import { LOUPE_PANEL_SIZE, LOUPE_PIXELS, LOUPE_SIZE, loupePosition, loupeScale, rgbHex, rgbaColor, sourcePixel } from '../../src/renderer/screenshot/loupe';
 import type { LoupeTile } from '../../src/renderer/screenshot/loupe-pixels';
@@ -47,6 +48,7 @@ function mount(pointer = { x: 100, y: 100 }, locale: 'zh' | 'en' = 'zh', allowFo
     pointer,
     allowFormatToggle,
   });
+  app.use(createKimiI18n({ locale: 'en' }));
   app.mount(host);
 }
 
@@ -61,6 +63,7 @@ function mountReactive(): { move: (x: number, y: number) => void; setCaptureId: 
     setup() { return { context: currentContext, frame, pointer }; },
     template: '<ScreenshotLoupe :context="context" :frame="frame" :pointer="pointer" />',
   }));
+  app.use(createKimiI18n({ locale: 'en' }));
   app.mount(host);
   return {
     move: (x, y) => { pointer.value = { x, y }; },

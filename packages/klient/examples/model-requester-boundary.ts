@@ -62,8 +62,8 @@ import {
   APIStatusError,
   ChatProviderError,
   isAbortError,
-  isToolExchangeAdjacencyError,
 } from '@moonshot-ai/agent-core-v2/llm-adapter/contract/errors';
+import { isToolExchangeAdjacencyStatusError } from '@moonshot-ai/agent-core-v2/human/llm/errors';
 import { IModelCatalog } from '@moonshot-ai/agent-core-v2/llm-adapter/model/catalog';
 import { ModelRequesterImpl } from '@moonshot-ai/agent-core-v2/llm-adapter/model/model-requester-impl';
 import { ProtocolAdapterRegistry } from '@moonshot-ai/agent-core-v2/llm-adapter/protocol/protocolAdapterRegistry';
@@ -756,8 +756,13 @@ async function probeBoundaries(): Promise<void> {
         isError2(error) && error.code === 'provider.api_error',
         'adjacency 400 -> provider.api_error',
       );
+      const cause = chatProviderCause(error.cause);
       assert(
-        isToolExchangeAdjacencyError(chatProviderCause(error.cause)),
+        cause instanceof APIStatusError && cause.statusCode !== undefined,
+        'adjacency 400 wraps an APIStatusError with a status code',
+      );
+      assert(
+        isToolExchangeAdjacencyStatusError(cause.statusCode, cause.message),
         'adjacency classification survives the ChatProvider wrap',
       );
       report('toolcall-adjacency-400', outcome, wrappedBy);

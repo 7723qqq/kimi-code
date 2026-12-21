@@ -7,12 +7,10 @@ export const meta = {
   phases: ['Analyze', 'Plan', 'Generate', 'Validate'],
 };
 
-// ── Tunables ──────────────────────────────────────────────────────
 const MAX_SOURCES = 6;
 const MAX_LINES = 300;
 const COVERAGE_TARGET = 80;
 
-// ── Structured output shapes ──────────────────────────────────────
 const ANALYSIS_SHAPE = {
   type: 'object',
   properties: {
@@ -111,7 +109,6 @@ function truncateSource(content, maxLines) {
   return lines.slice(0, maxLines).join('\n') + `\n// ... [${lines.length - maxLines} more lines]`;
 }
 
-// ── Main ──────────────────────────────────────────────────────────
 const input =
   typeof args === 'string'
     ? {

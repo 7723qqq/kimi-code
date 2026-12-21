@@ -189,7 +189,7 @@ export class ShellToolResults {
     let truncationNotice = '';
     if (foregroundOutput.length < retainedOutput.length) {
       const fullOutputHint = this.allowBackground()
-        ? `use TaskOutput(task_id="${taskId}") to read the full output, including output produced after this message`
+        ? `wait for the completion notification (and Read output_path after completion for the full output)`
         : 'you will be automatically notified when it completes';
       truncationNotice =
         `\n[foreground output truncated: ${String(builder.totalChars)} characters were produced ` +

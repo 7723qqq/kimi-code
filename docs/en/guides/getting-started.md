@@ -16,8 +16,8 @@ The CLI is written in TypeScript, distributed via npm, and runs on Bun.
 
 Two installation options are available: the official install script (recommended, no pre-installed runtime required) and a global install via npm or Bun.
 
-::: tip Before you install
-Kimi Code CLI is a fully interactive TUI application. For the best visual experience, run it in a terminal with true-color and ligature support, such as [Kitty](https://sw.kovidgoyal.net/kitty/) or [Ghostty](https://ghostty.org/).
+::: tip
+Before you install: Kimi Code CLI is a fully interactive TUI application. For the best visual experience, run it in a terminal with true-color and ligature support, such as [Kitty](https://sw.kovidgoyal.net/kitty/) or [Ghostty](https://ghostty.org/).
 :::
 
 ### Install script (recommended)
@@ -40,7 +40,7 @@ The script automatically downloads the latest release, verifies the checksum, an
 
 ### Package manager installation
 
-Requires Bun 1.4.5 or later:
+Requires Bun 1.5.0 or later:
 
 ```sh
 bun --version
@@ -58,7 +58,7 @@ bun add -g @moonshot-ai/kimi-code
 
 :::
 
-> The CLI itself runs on Bun, not Node.js. Installing with npm works fine, but Bun >= 1.4.5 must be present on your `PATH` to run `kimi`. If you don't have it yet, see [bun.sh](https://bun.sh).
+> The CLI itself runs on Bun, not Node.js. Installing with npm works fine, but Bun >= 1.5.0 must be present on your `PATH` to run `kimi`. If you don't have it yet, see [bun.sh](https://bun.sh).
 
 ## First launch
 
@@ -94,8 +94,8 @@ On first launch you need to configure an API source. In the interactive UI, ente
 
 To sign out, enter `/logout` to clear the current credentials.
 
-::: tip Using other AI providers
-If you want to connect Anthropic, OpenAI, Google, or other providers, edit `~/.kimi-code/config.toml` directly to configure the API key. See [Providers and models](../configuration/providers.md) for details. For the full reference of all config options, see [Configuration files](../configuration/config-files.md), [Environment variables](../configuration/env-vars.md), and [Configuration overrides](../configuration/overrides.md).
+::: tip
+Using other AI providers: if you want to connect Anthropic, OpenAI, Google, or other providers, edit `~/.kimi-code/config.toml` directly to configure the API key. See [Providers and models](../configuration/providers.md) for details. For the full reference of all config options, see [Configuration files](../configuration/config-files.md), [Environment variables](../configuration/env-vars.md), and [Configuration overrides](../configuration/overrides.md).
 :::
 
 ## Your first conversation
@@ -116,8 +116,8 @@ Add a function in src/utils that converts any string to kebab-case, and add a un
 
 Kimi Code CLI plans the steps, modifies the code, runs the tests, and tells you what it did at each step.
 
-::: tip Not sure what to do? Type `/help`
-Type `/help` at any time to open the built-in command and keyboard shortcut panel. Use `↑`/`↓` to browse and `Esc` to close. To exit, type `/exit`, press `Ctrl-C` twice, or press `Ctrl-D` twice with the input box empty.
+::: tip
+Not sure what to do? Type `/help` at any time to open the built-in command and keyboard shortcut panel. Use `↑`/`↓` to browse and `Esc` to close. To exit, type `/exit`, press `Ctrl-C` twice, or press `Ctrl-D` twice with the input box empty.
 :::
 
 ## Common commands and keyboard shortcuts

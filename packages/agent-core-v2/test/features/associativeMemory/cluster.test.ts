@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 
 import { clusterIncremental } from '#/features/associativeMemory/cluster';
 import { ASSOCIATIVE_MEMORY_PARAMS } from '#/features/associativeMemory/params';
-import type { AssociativeMemoryParams, Atom, Cooccurrence, Concept } from '#/features/associativeMemory/types';
+import type { AssociativeMemoryParams, Atom, Cooccurrence, Concept, Edge } from '#/features/associativeMemory/types';
 
 function atom(id: string, vector: Record<string, number>): Atom {
   return {
@@ -135,5 +135,105 @@ describe('clusterIncremental', () => {
     );
     const merged = result.concepts.find((concept) => concept.id === 'c1');
     expect(merged?.atomIds).toEqual(['a4', 'a1', 'a2']);
+  });
+
+  it('deduplicates atomIds and preserves llm labels when re-merging concepts', () => {
+    const atoms = [atom('a1', { x: 1 }), atom('a2', { x: 1 })];
+    const existing: Concept = {
+      id: 'c1',
+      scopeKey: 'proj',
+      nodeType: 'concept',
+      label: 'Custom LLM Label',
+      labelSource: 'llm',
+      terms: ['x'],
+      vector: { x: 1 },
+      denseVector: undefined,
+      atomIds: ['a1', 'a2'],
+      load: 2,
+      readiness: 1 / (1 + 2 / params().loadRef),
+      pinned: false,
+      suppressed: false,
+      validFrom: 0,
+      validUntil: undefined,
+      createdAt: 0,
+      lastActivatedAt: 0,
+    };
+    const result = clusterIncremental(
+      atoms,
+      [cooc('a1', 'a2', 3)],
+      [existing],
+      params({ clusterMinSize: 2 }),
+      10,
+    );
+    const merged = result.concepts.find((concept) => concept.id === 'c1');
+    expect(merged?.atomIds).toEqual(['a1', 'a2']);
+    expect(merged?.label).toBe('Custom LLM Label');
+  });
+
+  it('preserves existing concept-edge metadata and keeps non-overlapping atoms when owner is full', () => {
+    const atoms = [
+      atom('a1', { x: 1 }),
+      atom('a2', { x: 1 }),
+      atom('a3', { y: 1 }),
+    ];
+    const existingOwner: Concept = {
+      id: 'c1',
+      scopeKey: 'proj',
+      nodeType: 'concept',
+      label: 'owner',
+      labelSource: 'deterministic_v1',
+      terms: ['x'],
+      vector: { x: 1 },
+      denseVector: undefined,
+      atomIds: ['a1', 'a2'],
+      load: 2,
+      readiness: 1 / (1 + 2 / params().loadRef),
+      pinned: false,
+      suppressed: false,
+      validFrom: 0,
+      validUntil: undefined,
+      createdAt: 0,
+      lastActivatedAt: 0,
+    };
+    const existingFullOverlap: Concept = {
+      ...existingOwner,
+      id: 'c2',
+      label: 'Custom C2',
+      labelSource: 'llm',
+      atomIds: ['a1', 'a3'],
+    };
+    const existingEdge: Edge = {
+      id: 'c1>a1',
+      from: 'c1',
+      to: 'a1',
+      kind: 'concept',
+      weight: 0.77,
+      strengthenCount: 4,
+      validFrom: 2,
+      validUntil: undefined,
+      createdAt: 3,
+      lastUsedAt: 5,
+    };
+    const result = clusterIncremental(
+      atoms,
+      [],
+      [existingOwner, existingFullOverlap],
+      params({ clusterMaxSize: 2, clusterMinSize: 2 }),
+      100,
+      [existingEdge],
+    );
+    const owner = result.concepts.find((concept) => concept.id === 'c1');
+    const kept = result.concepts.find((concept) => concept.id === 'c2');
+    expect(owner?.atomIds).toEqual(['a1', 'a2']);
+    expect(kept?.atomIds).toEqual(['a3']);
+    expect(kept?.label).toBe('Custom C2');
+    expect(kept?.load).toBe(1);
+    expect(kept?.readiness).toBeCloseTo(1 / (1 + 1 / params().loadRef), 8);
+    const preserved = result.edges.find((edge) => edge.id === 'c1>a1');
+    expect(preserved?.weight).toBe(0.77);
+    expect(preserved?.strengthenCount).toBe(4);
+    expect(preserved?.validFrom).toBe(2);
+    expect(preserved?.createdAt).toBe(3);
+    expect(preserved?.lastUsedAt).toBe(5);
   });
 });

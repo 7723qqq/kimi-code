@@ -18,7 +18,7 @@ import { StatsRegion } from '#/tui/components/chrome/status-surface/regions/stat
 import { ApprovalPanelComponent } from '#/tui/components/dialogs/approval-panel';
 import type { ApprovalPanelData } from '#/tui/reverse-rpc/types';
 
-const strip = (value: string): string => value.replace(/\u001b\[[0-9;]*m/g, '');
+const strip = (value: string): string => value.replaceAll(/\u001B\[[0-9;]*m/g, '');
 
 /**
  * A minimal right-hand region: enough to make the surface plan a real second
@@ -476,7 +476,7 @@ describe('ApprovalRegion', () => {
   });
 
   describe('mouse', () => {
-    afterEach(() => setSystemTime());
+    afterEach(() =>{  setSystemTime(); });
 
     it('answers with a click on the printed option number', () => {
       // The defect this replaces: the surface consumed the click for focus and
@@ -981,7 +981,7 @@ describe('ApprovalRegion', () => {
   });
 
   describe('a long review keeps its answer surface', () => {
-    afterEach(() => setSystemTime());
+    afterEach(() =>{  setSystemTime(); });
 
     function reviewPayload(): ApprovalPanelData {
       const lines = (prefix: string): string =>

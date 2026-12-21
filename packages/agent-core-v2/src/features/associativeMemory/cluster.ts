@@ -27,6 +27,7 @@ export function clusterIncremental(
   concepts: readonly Concept[],
   params: AssociativeMemoryParams,
   now: number,
+  existingEdges: readonly Edge[] = [],
 ): ClusterResult {
   const atomById = new Map(atoms.map((atom) => [atom.id, atom]));
   const parent = new Map<string, string>();
@@ -106,20 +107,23 @@ export function clusterIncremental(
   }
 
   const deduped = mergeOverlapping(working, atomById, params);
+  const existingEdgeById = new Map(existingEdges.map((edge) => [edge.id, edge]));
   const finalEdges: Edge[] = [];
   for (const concept of deduped) {
     for (const atomId of concept.atomIds) {
+      const id = `${concept.id}>${atomId}`;
+      const prev = existingEdgeById.get(id);
       finalEdges.push({
-        id: `${concept.id}>${atomId}`,
+        id,
         from: concept.id,
         to: atomId,
         kind: 'concept',
-        weight: 1,
-        strengthenCount: 1,
-        validFrom: now,
-        validUntil: undefined,
-        createdAt: now,
-        lastUsedAt: now,
+        weight: prev?.weight ?? 1,
+        strengthenCount: prev?.strengthenCount ?? 1,
+        validFrom: prev?.validFrom ?? now,
+        validUntil: prev?.validUntil,
+        createdAt: prev?.createdAt ?? now,
+        lastUsedAt: prev?.lastUsedAt ?? now,
       });
     }
   }
@@ -149,8 +153,39 @@ function mergeOverlapping(
     const extra = concept.atomIds.filter((id) => !owner.atomIds.includes(id));
     if (extra.length === 0) continue;
     const room = Math.max(0, params.clusterMaxSize - owner.atomIds.length);
-    if (room === 0) continue;
-    merged.set(owner.id, mergeConcept(owner, extra.slice(0, room), atomById, params));
+    const absorbed = extra.slice(0, room);
+    const remainder = extra.slice(room);
+    if (absorbed.length > 0) {
+      merged.set(owner.id, mergeConcept(owner, absorbed, atomById, params));
+    }
+    if (remainder.length > 0) {
+      const remainingMembers = remainder
+        .filter((id) => atomById.has(id))
+        .map((id) => atomById.get(id)!);
+      if (remainingMembers.length > 0) {
+        merged.set(concept.id, {
+          ...concept,
+          label: concept.labelSource === 'llm' ? concept.label : labelFromAtoms(remainingMembers),
+          terms: topTerms(
+            averageVector(remainingMembers.map((member) => member.vector)),
+            CONCEPT_TERM_LIMIT,
+          ),
+          vector: undefined,
+          hubAtomId: remainingMembers.reduce((best, atom) =>
+            best === undefined || atom.baseWeight > best.baseWeight ? atom : best,
+            undefined as Atom | undefined,
+          )?.id,
+          denseVector: averageDense(
+            remainingMembers
+              .map((member) => member.denseVector)
+              .filter((vec): vec is readonly number[] => vec !== undefined),
+          ),
+          atomIds: remainingMembers.map((member) => member.id),
+          load: remainingMembers.length,
+          readiness: 1 / (1 + remainingMembers.length / params.loadRef),
+        });
+      }
+    }
   }
   return [...merged.values()];
 }
@@ -161,11 +196,11 @@ function mergeConcept(
   atomById: ReadonlyMap<string, Atom>,
   params: AssociativeMemoryParams,
 ): Concept {
-  const mergedIds = [...candidate.atomIds, ...chunk].filter((id) => atomById.has(id));
+  const mergedIds = [...new Set([...candidate.atomIds, ...chunk])].filter((id) => atomById.has(id));
   const members = mergedIds.map((id) => atomById.get(id)!);
   return {
     ...candidate,
-    label: labelFromAtoms(members),
+    label: candidate.labelSource === 'llm' ? candidate.label : labelFromAtoms(members),
     terms: topTerms(averageVector(members.map((member) => member.vector)), CONCEPT_TERM_LIMIT),
     vector: undefined,
     hubAtomId: members.reduce((best, atom) =>

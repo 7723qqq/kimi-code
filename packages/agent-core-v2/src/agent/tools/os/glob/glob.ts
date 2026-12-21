@@ -46,8 +46,7 @@ export const DEFAULT_HEAD_LIMIT = 100;
 export const WINDOWS_PATH_HINT =
   '\n\nWindows note: the `path` argument accepts both Windows paths ' +
   '(e.g. `C:\\Users\\foo`) and POSIX-style paths (e.g. `/c/Users/foo`). Matched paths are ' +
-  'returned in Windows backslash form; convert them to forward slashes before ' +
-  'using them in a Bash command.';
+  'normalized with forward slashes.';
 
 export interface IGlobTool extends AgentTool<GlobInput> {
   readonly _serviceBrand: undefined;

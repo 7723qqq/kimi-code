@@ -31,13 +31,13 @@ export async function holdPromptForWorktree(
     core,
     sessionId,
     (current) => {
-      if (current === undefined) return undefined;
+      if (current === undefined) return;
       if (!worktreeHoldsPrompts(current)) {
         return current.held_prompt?.failure === undefined ? undefined : withoutHeldPrompt(current);
       }
       if (current.held_prompt !== undefined && current.held_prompt.failure === undefined) {
         result.outcome = current.held_prompt.prompt_id === held.prompt_id ? 'held' : 'busy';
-        return undefined;
+        return;
       }
       result.outcome = 'held';
       if (stoppedBeforeHold()) return;
@@ -78,8 +78,8 @@ export async function failInterruptedHeld(core: Scope, sessionId: string): Promi
     core,
     sessionId,
     (current) => {
-      if (current?.held_prompt === undefined || current.held_prompt.failure !== undefined) return undefined;
-      if (worktreeHoldsPrompts(current)) return undefined;
+      if (current?.held_prompt === undefined || current.held_prompt.failure !== undefined) return;
+      if (worktreeHoldsPrompts(current)) return;
       return {
         ...current,
         held_prompt: {
@@ -132,9 +132,9 @@ export class HeldPromptRelease {
     let request: HeldPromptRequest | undefined;
     let settle = (): void => undefined;
     await writeStoredWorktree(this.core, sessionId, (current) => {
-      if (current === undefined || worktreeHoldsPrompts(current)) return undefined;
-      if (current.held_prompt === undefined || current.held_prompt.failure !== undefined) return undefined;
-      if (sendingHeldPrompts.has(sendingKey(sessionId, current.held_prompt.prompt_id))) return undefined;
+      if (current === undefined || worktreeHoldsPrompts(current)) return;
+      if (current.held_prompt === undefined || current.held_prompt.failure !== undefined) return;
+      if (sendingHeldPrompts.has(sendingKey(sessionId, current.held_prompt.prompt_id))) return;
       held = current.held_prompt;
       request = current.held_request;
       sendingHeldPrompts.set(
@@ -143,7 +143,7 @@ export class HeldPromptRelease {
           settle = resolve;
         }),
       );
-      return undefined;
+      return;
     });
     if (held === undefined) return;
     const promptId = held.prompt_id;
@@ -172,7 +172,7 @@ export class HeldPromptRelease {
       this.core,
       sessionId,
       (current) => {
-        if (current?.held_prompt?.prompt_id !== promptId) return undefined;
+        if (current?.held_prompt?.prompt_id !== promptId) return;
         return failure === undefined
           ? withoutHeldPrompt(current)
           : { ...current, held_prompt: { ...current.held_prompt, failure } };

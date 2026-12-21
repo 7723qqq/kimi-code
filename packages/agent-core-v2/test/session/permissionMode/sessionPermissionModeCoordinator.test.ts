@@ -87,7 +87,7 @@ describe('SessionPermissionModeCoordinator', () => {
     coordinator = sessionIx.get(ISessionPermissionModeCoordinator);
   });
 
-  afterEach(() => disposables.dispose());
+  afterEach(() =>{  disposables.dispose(); });
 
   it('broadcasts to every joined agent and persists permission.set_mode', () => {
     const main = addAgent('main', { profileName: 'agent' });

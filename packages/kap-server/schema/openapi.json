@@ -3064,11 +3064,25 @@
                   "minimum": 1,
                   "type": "integer"
                 },
+                "max_output_size": {
+                  "maximum": 9007199254740991,
+                  "minimum": 1,
+                  "type": "integer"
+                },
                 "name": {
+                  "type": "string"
+                },
+                "off_effort": {
                   "type": "string"
                 },
                 "reasoning": {
                   "type": "boolean"
+                },
+                "support_efforts": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
                 }
               },
               "required": [
@@ -3300,6 +3314,7 @@
                 },
                 "type": "object"
               },
+              "provider_registries": {},
               "providers": {
                 "additionalProperties": {
                   "additionalProperties": false,
@@ -3976,6 +3991,31 @@
         },
         "type": "array"
       },
+      "GetProvidersResponseOkRegistry": {
+        "additionalProperties": false,
+        "properties": {
+          "excluded": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "id": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "url": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "url",
+          "excluded"
+        ],
+        "type": "object"
+      },
       "GetRemoteControlResponse": {
         "additionalProperties": false,
         "properties": {
@@ -4115,34 +4155,43 @@
             "type": "string"
           },
           "timing": {
-            "additionalProperties": false,
-            "properties": {
-              "client_blocked_ms": {
-                "type": "number"
-              },
-              "client_consume_ms": {
-                "type": "number"
-              },
-              "first_token_ms": {
-                "type": "number"
-              },
-              "request_build_ms": {
-                "type": "number"
-              },
-              "server_decode_ms": {
-                "type": "number"
-              },
-              "server_first_token_ms": {
-                "type": "number"
-              },
-              "stream_ms": {
-                "type": "number"
-              }
-            },
-            "type": "object"
+            "$ref": "#/components/schemas/GetSessionsAgentsTurnsResponseOkTurnStepTiming"
           },
           "usage": {
             "$ref": "#/components/schemas/GetSessionsAgentsTurnsResponseOkTurnUsage"
+          }
+        },
+        "type": "object"
+      },
+      "GetSessionsAgentsTurnsResponseOkTurnStepTiming": {
+        "additionalProperties": false,
+        "properties": {
+          "client_blocked_ms": {
+            "type": "number"
+          },
+          "client_consume_ms": {
+            "type": "number"
+          },
+          "first_token_ms": {
+            "type": "number"
+          },
+          "first_token_offset_ms": {
+            "type": "number"
+          },
+          "last_token_offset_ms": {
+            "type": "number"
+          },
+          "request_build_ms": {
+            "type": "number"
+          },
+          "server_decode_ms": {
+            "type": "number"
+          },
+          "server_first_token_ms": {
+            "type": "number"
+          },
+          "stream_ms": {
+            "type": "number"
           }
         },
         "type": "object"
@@ -7565,6 +7614,16 @@
         ],
         "type": "string"
       },
+      "PostConfigRequestPromptOptimizerEffort": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
       "PostFeedbackAttachmentsResponseOk": {
         "additionalProperties": false,
         "properties": {
@@ -8333,6 +8392,62 @@
           }
         ]
       },
+      "PostOauthGoogleAiPlanLoginResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              0
+            ],
+            "type": "number"
+          },
+          "data": {
+            "additionalProperties": false,
+            "properties": {
+              "auth_url": {
+                "type": "string"
+              },
+              "default_model": {
+                "type": "string"
+              },
+              "email": {
+                "type": "string"
+              },
+              "error": {
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "idle",
+                  "pending",
+                  "authenticated",
+                  "failed",
+                  "cancelled"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "status"
+            ],
+            "type": "object"
+          },
+          "details": {},
+          "msg": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data",
+          "request_id"
+        ],
+        "type": "object"
+      },
       "PostPluginsResponseOk": {
         "additionalProperties": false,
         "properties": {
@@ -8596,6 +8711,9 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "registry": {
+            "$ref": "#/components/schemas/GetProvidersResponseOkRegistry"
           },
           "status": {
             "enum": [
@@ -10928,7 +11046,7 @@
         ]
       },
       "post": {
-        "description": "Update the global Kimi configuration (merge semantics)",
+        "description": "Update the global Kimi configuration (merge semantics; null deletes a secondary_model key or pool entry)",
         "requestBody": {
           "content": {
             "application/json": {
@@ -11126,16 +11244,24 @@
                   "prompt_optimizer": {
                     "properties": {
                       "effort": {
-                        "type": "string"
+                        "$ref": "#/components/schemas/PostConfigRequestPromptOptimizerEffort"
                       },
                       "timeout_ms": {
-                        "exclusiveMinimum": 0,
-                        "maximum": 9007199254740991,
-                        "type": "integer"
+                        "anyOf": [
+                          {
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991,
+                            "type": "integer"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
                       }
                     },
                     "type": "object"
                   },
+                  "provider_registries": {},
                   "providers": {
                     "additionalProperties": {},
                     "propertyNames": {
@@ -11238,6 +11364,11 @@
                           "desktop",
                           "web"
                         ],
+                        "type": "string"
+                      },
+                      "contact": {
+                        "maxLength": 254,
+                        "minLength": 1,
                         "type": "string"
                       },
                       "content": {
@@ -11505,6 +11636,11 @@
                   {
                     "additionalProperties": false,
                     "properties": {
+                      "contact": {
+                        "maxLength": 254,
+                        "minLength": 1,
+                        "type": "string"
+                      },
                       "content": {
                         "maxLength": 2000,
                         "minLength": 1,
@@ -15542,6 +15678,99 @@
         ]
       }
     },
+    "/api/v1/oauth/google-ai-plan/login": {
+      "delete": {
+        "description": "Cancel the Google AI Plan OAuth login flow",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        0
+                      ],
+                      "type": "number"
+                    },
+                    "data": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "cancelled": {
+                          "enum": [
+                            true
+                          ],
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "cancelled"
+                      ],
+                      "type": "object"
+                    },
+                    "details": {},
+                    "msg": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "msg",
+                    "data",
+                    "request_id"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "auth"
+        ]
+      },
+      "get": {
+        "description": "Poll the Google AI Plan OAuth login flow",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostOauthGoogleAiPlanLoginResponse"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "auth"
+        ]
+      },
+      "post": {
+        "description": "Start the Google AI Plan OAuth login flow",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostOauthGoogleAiPlanLoginResponse"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/api/v1/oauth/login": {
       "delete": {
         "description": "Cancel the current OAuth device-code flow",
@@ -15956,6 +16185,230 @@
                       "$ref": "#/components/schemas/ErrorInternalError"
                     }
                   ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/oauth/open-platform/apply": {
+      "post": {
+        "description": "Configure a provider from an open platform API key and selected model",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "api_key": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "effort": {
+                    "type": "string"
+                  },
+                  "model_id": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "platform_id": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "thinking": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "platform_id",
+                  "api_key",
+                  "model_id"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        0
+                      ],
+                      "type": "number"
+                    },
+                    "data": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "default_model": {
+                          "type": "string"
+                        },
+                        "default_thinking": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "default_model",
+                        "default_thinking"
+                      ],
+                      "type": "object"
+                    },
+                    "details": {},
+                    "msg": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "msg",
+                    "data",
+                    "request_id"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/oauth/open-platform/models": {
+      "post": {
+        "description": "Verify an open platform API key and list its available models",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "api_key": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "platform_id": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "platform_id",
+                  "api_key"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        0
+                      ],
+                      "type": "number"
+                    },
+                    "data": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "models": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "context_length": {
+                                "type": "number"
+                              },
+                              "default_effort": {
+                                "type": "string"
+                              },
+                              "display_name": {
+                                "type": "string"
+                              },
+                              "id": {
+                                "type": "string"
+                              },
+                              "support_efforts": {
+                                "items": {
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              },
+                              "supports_image_in": {
+                                "type": "boolean"
+                              },
+                              "supports_reasoning": {
+                                "type": "boolean"
+                              },
+                              "supports_thinking_type": {
+                                "enum": [
+                                  "only",
+                                  "both",
+                                  "no"
+                                ],
+                                "type": "string"
+                              },
+                              "supports_tool_use": {
+                                "type": "boolean"
+                              },
+                              "supports_video_in": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "context_length",
+                              "supports_reasoning",
+                              "supports_image_in",
+                              "supports_video_in"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "models"
+                      ],
+                      "type": "object"
+                    },
+                    "details": {},
+                    "msg": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "msg",
+                    "data",
+                    "request_id"
+                  ],
+                  "type": "object"
                 }
               }
             },
@@ -17828,6 +18281,58 @@
         ]
       }
     },
+    "/api/v1/provider_registries/{registry_id}": {
+      "delete": {
+        "description": "Delete a provider registry (an imported api.json source, `registry_id` as in `provider.registry.id`) together with every provider that belongs to it and their model aliases (204, no body). Like provider deletion, the global default_provider/default_model pointers are left untouched.",
+        "operationId": "deleteProviderRegistry",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "registry_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/DeleteProvidersResponseOk"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProviderNotFound"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          },
+          "204": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Provider registry deleted."
+                }
+              }
+            },
+            "description": "Provider registry deleted."
+          }
+        },
+        "tags": [
+          "providers"
+        ]
+      }
+    },
     "/api/v1/providers": {
       "get": {
         "description": "List configured providers",
@@ -18000,7 +18505,7 @@
     },
     "/api/v1/providers/{provider_id}": {
       "delete": {
-        "description": "Delete a provider and all of its model aliases (204, no body). The global default_provider/default_model pointers are left untouched — they are the user's settings, not this endpoint's to garbage-collect. OAuth-managed providers are rejected: log out via /oauth/logout instead.",
+        "description": "Delete a provider and all of its model aliases (204, no body). The global default_provider/default_model pointers are left untouched — they are the user's settings, not this endpoint's to garbage-collect. OAuth-managed providers are rejected: log out via /oauth/logout instead. Deleting a provider that belongs to a provider registry records its id in the registry's `exclude` list so refreshes do not bring it back (re-importing the registry URL clears the list); deleting the last provider of a registry removes the registry too.",
         "operationId": "deleteProvider",
         "parameters": [
           {
@@ -18053,7 +18558,7 @@
         ]
       },
       "get": {
-        "description": "Get a configured provider by ID. Unlike the list route, the response reveals the stored `api_key` when one is set, so local clients can prefill an edit form.",
+        "description": "Get a configured provider by ID. Unlike the list route, the response reveals the stored `api_key` when one is set, so local clients can prefill an edit form. For a provider that belongs to a provider registry this is the registry key.",
         "parameters": [
           {
             "in": "path",
@@ -18127,6 +18632,9 @@
                               },
                               "type": "array"
                             },
+                            "registry": {
+                              "$ref": "#/components/schemas/GetProvidersResponseOkRegistry"
+                            },
                             "status": {
                               "enum": [
                                 "connected",
@@ -18182,7 +18690,7 @@
         ]
       },
       "put": {
-        "description": "Replace a provider in one save (type + base_url + model list). `display_name` is tri-state: omitted keeps the stored name, \"\" clears it so clients show the key, any other value replaces it; clients rename a provider by changing this name. `new_id` is deprecated: it renames the provider key itself, and the providers key, its model aliases, default_provider and a default_model pointing at an old alias all migrate; sessions and other references to the old aliases are not migrated. `api_key` is tri-state: omitted keeps the stored key, \"\" clears it, any other value replaces it. `api_key_env` (name of an environment variable to read the key from instead of storing it) is likewise tri-state and mutually exclusive with `api_key` — setting one clears the other, submitting both fails validation. The provider's models are rebuilt from `models`: without `new_id`, a model already configured keeps its alias key and a new one gets `<provider>/<model>`; with `new_id`, every alias becomes `<new_id>/<model>`. For a model already configured, a `display_name` that differs from its stored name is saved as a user override, so provider model refreshes keep it; an omitted `display_name` clears both. Aliases no longer listed disappear from config.toml, other providers' aliases are untouched, and a rebuild that would reuse another provider's alias key or give two models the same key fails validation. Beyond the `new_id` migration, the global default pointers are never modified. Answers 200 with `{provider}`. OAuth-managed providers are rejected: log out via /oauth/logout instead.",
+        "description": "Replace a provider in one save (type + base_url + model list). `display_name` is tri-state: omitted keeps the stored name, \"\" clears it so clients show the key, any other value replaces it; clients rename a provider by changing this name. `new_id` is deprecated: it renames the provider key itself, and the providers key, its model aliases, default_provider and a default_model pointing at an old alias all migrate; sessions and other references to the old aliases are not migrated. `api_key` is tri-state: omitted keeps the stored key, \"\" clears it, any other value replaces it. `api_key_env` (name of an environment variable to read the key from instead of storing it) is likewise tri-state and mutually exclusive with `api_key` — setting one clears the other, submitting both fails validation. The provider's models are rebuilt from `models`: without `new_id`, a model already configured keeps its alias key and a new one gets `<provider>/<model>`; with `new_id`, every alias becomes `<new_id>/<model>`. For a model already configured, a `display_name` that differs from its stored name is saved as a user override, so provider model refreshes keep it; an omitted `display_name` clears both. Aliases no longer listed disappear from config.toml, other providers' aliases are untouched, and a rebuild that would reuse another provider's alias key or give two models the same key fails validation. Beyond the `new_id` migration, the global default pointers are never modified. Answers 200 with `{provider}`. OAuth-managed providers are rejected: log out via /oauth/logout instead. A provider that belongs to a provider registry (imported from an api.json registry) is partly owned by that registry: `api_key` / `api_key_env` update the registry credential, which every provider of the registry shares; `display_name` and `default_model` apply as usual; `type`, `base_url`, `new_id` and the set of model ids must match the stored values or the call fails validation, and per-model fields are left to the registry.",
         "operationId": "replaceProvider",
         "parameters": [
           {
@@ -18208,14 +18716,7 @@
                     "type": "string"
                   },
                   "base_url": {
-                    "anyOf": [
-                      {
-                        "type": "string"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
+                    "$ref": "#/components/schemas/PostConfigRequestPromptOptimizerEffort"
                   },
                   "custom_headers": {
                     "additionalProperties": {
@@ -18588,7 +19089,7 @@
     },
     "/api/v1/providers{action}": {
       "post": {
-        "description": "Provider collection actions. Use `:refresh` for all providers or `:refresh_oauth` for OAuth-backed providers only. Use `:import_catalog` to import a models.dev directory entry as a configured provider (201): the wire protocol and endpoint come from the catalog resolution (`base_url` overrides it; required when the entry resolves to needs-base-url), all catalogued models are written as aliases, and importing an id that already exists is a refresh — the provider entry and its aliases are rewritten from the catalog (OAuth-managed providers are rejected instead). `id` overrides the catalog id as the local provider id. `display_name` is tri-state: omitted keeps the name an existing provider already has, \"\" clears it, any other value sets it. Use `:import_registry` to import a models.dev-shaped private registry (api.json `url` + optional Bearer `api_key`, 201): every listed provider is written with a `source` blob so scheduled refreshes rediscover it, and re-importing the same URL removes providers that disappeared upstream (the URL is the stable registry identity). For both imports the global default_provider/default_model pointers are never modified — except that a default_model is seeded from the first imported model when none is configured at all (fresh setup).",
+        "description": "Provider collection actions. Use `:refresh` for all providers or `:refresh_oauth` for OAuth-backed providers only. Use `:import_catalog` to import a models.dev directory entry as a configured provider (201): the wire protocol and endpoint come from the catalog resolution (`base_url` overrides it; required when the entry resolves to needs-base-url), all catalogued models are written as aliases, and importing an id that already exists is a refresh — the provider entry and its aliases are rewritten from the catalog (OAuth-managed providers are rejected instead). `id` overrides the catalog id as the local provider id. `display_name` is tri-state: omitted keeps the name an existing provider already has, \"\" clears it, any other value sets it. Use `:import_registry` to import a models.dev-shaped private registry (api.json `url` + optional Bearer `api_key`, 201): the URL and key are stored once under `[provider_registries.<id>]` and every listed provider is written with `registry = \"<id>\"`, so scheduled refreshes rediscover them and all of them read that one key; re-importing the same URL reuses the registry, replaces its key when `api_key` is sent (keeping the stored credential otherwise), and removes providers that disappeared upstream (the URL is the stable registry identity). For both imports the global default_provider/default_model pointers are never modified — except that a default_model is seeded from the first imported model when none is configured at all (fresh setup).",
         "operationId": "providerCollectionAction",
         "parameters": [
           {
@@ -20776,6 +21277,9 @@
                                           "type": "string"
                                         },
                                         "started_at": {},
+                                        "timing": {
+                                          "$ref": "#/components/schemas/GetSessionsAgentsTurnsResponseOkTurnStepTiming"
+                                        },
                                         "usage": {
                                           "$ref": "#/components/schemas/GetSessionsAgentsTurnsResponseOkTurnUsage"
                                         }
@@ -33058,6 +33562,90 @@
         },
         "tags": [
           "ui-preferences"
+        ]
+      }
+    },
+    "/api/v1/url-metadata": {
+      "get": {
+        "description": "Fetch page title metadata for an http(s) URL",
+        "operationId": "getUrlMetadata",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "url",
+            "required": true,
+            "schema": {
+              "maxLength": 8192,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "site_name": {
+                              "nullable": true,
+                              "type": "string"
+                            },
+                            "title": {
+                              "nullable": true,
+                              "type": "string"
+                            },
+                            "url": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "url",
+                            "title",
+                            "site_name"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "url-metadata"
         ]
       }
     },

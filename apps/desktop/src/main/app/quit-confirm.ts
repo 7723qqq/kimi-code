@@ -39,6 +39,8 @@ interface QuitConfirmStrings {
   detailBoth: string;
   cancel: string;
   quit: string;
+  restartTitle: string;
+  restartConfirm: string;
   updateTitle: string;
   updateDetail: string;
   updateDetailSessions: string;
@@ -56,6 +58,8 @@ const QUIT_CONFIRM_STRINGS: Record<TrayLocale, QuitConfirmStrings> = {
     detailBoth: appZh.quitConfirmMessageBusyAndRemoteControl,
     cancel: appZh.quitConfirmCancel,
     quit: appZh.quitConfirmQuit,
+    restartTitle: appZh.restartConfirmTitle,
+    restartConfirm: appZh.restartConfirmAction,
     updateTitle: appZh.updateRestartTitle,
     updateDetail: appZh.updateRestartMessage,
     updateDetailSessions: appZh.updateRestartMessageSessions,
@@ -71,6 +75,8 @@ const QUIT_CONFIRM_STRINGS: Record<TrayLocale, QuitConfirmStrings> = {
     detailBoth: appEn.quitConfirmMessageBusyAndRemoteControl,
     cancel: appEn.quitConfirmCancel,
     quit: appEn.quitConfirmQuit,
+    restartTitle: appEn.restartConfirmTitle,
+    restartConfirm: appEn.restartConfirmAction,
     updateTitle: appEn.updateRestartTitle,
     updateDetail: appEn.updateRestartMessage,
     updateDetailSessions: appEn.updateRestartMessageSessions,
@@ -165,7 +171,7 @@ async function queryBusySessions(
 ): Promise<{ busy: boolean; sessions: BusySession[] }> {
   const [payload, sessions] = await Promise.all([
     requestJson(busySessionsUrl(origin), token),
-    purpose === 'update' ? listSessionsToShow(origin, token) : Promise.resolve<BusySession[]>([]),
+    purpose !== 'quit' ? listSessionsToShow(origin, token) : Promise.resolve<BusySession[]>([]),
   ]);
   return { busy: hasBusySession(payload) || sessions.length > 0, sessions };
 }
@@ -320,13 +326,24 @@ function updateRestartDetail(locale: TrayLocale, prompt: QuitConfirmPrompt): str
 
 function quitConfirmDialogOptions(locale: TrayLocale, prompt: QuitConfirmPrompt): MessageBoxOptions {
   const strings = quitConfirmStrings(locale);
-  const update = prompt.purpose === 'update';
   const checkboxLabel = offersSessionContinue(prompt) ? strings.updateContinueSessions : undefined;
+  const message =
+    prompt.purpose === 'update'
+      ? strings.updateTitle
+      : prompt.purpose === 'restart'
+        ? strings.restartTitle
+        : strings.title;
+  const confirmLabel =
+    prompt.purpose === 'update'
+      ? strings.updateConfirm
+      : prompt.purpose === 'restart'
+        ? strings.restartConfirm
+        : strings.quit;
   return {
     type: 'warning',
-    message: update ? strings.updateTitle : strings.title,
-    detail: update ? updateRestartDetail(locale, prompt) : quitConfirmDetail(locale, prompt.reasons),
-    buttons: [strings.cancel, update ? strings.updateConfirm : strings.quit],
+    message,
+    detail: prompt.purpose === 'quit' ? quitConfirmDetail(locale, prompt.reasons) : updateRestartDetail(locale, prompt),
+    buttons: [strings.cancel, confirmLabel],
     defaultId: 0,
     cancelId: 0,
     noLink: true,
@@ -381,6 +398,11 @@ export async function shouldBlockQuit(
   options: { interceptWindowClose?: boolean } = {},
 ): Promise<boolean> {
   const answer = await runQuitConfirmation(win, 'quit', options.interceptWindowClose ?? true);
+  return answer !== null && !answer.quit;
+}
+
+export async function shouldBlockRelaunch(win: BaseWindow | null): Promise<boolean> {
+  const answer = await runQuitConfirmation(win, 'restart', false);
   return answer !== null && !answer.quit;
 }
 

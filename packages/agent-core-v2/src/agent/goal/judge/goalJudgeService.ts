@@ -39,7 +39,7 @@ import {
   buildJudgeVerificationPrompt,
 } from './judgePrompt';
 
-const RETRY_SYSTEM_PROMPT = `You are a judge. Return ONLY a JSON object with fields "ok" (boolean) and "reason" (string). No other text.`;
+const RETRY_SYSTEM_PROMPT = `You are a judge. Return ONLY a JSON object with fields "ok" (boolean), optional "impossible" (boolean, true only for genuine impossibility or unresolvable external blockers), and "reason" (string). No other text.`;
 
 const DEFAULT_SUBAGENT_VERIFIER_TIMEOUT_MS = 120_000;
 
@@ -256,7 +256,7 @@ export class AgentGoalJudgeService extends Disposable implements IAgentGoalJudge
         {
           kind: 'prompt',
           prompt: [
-            'Your previous answer was not valid JSON. Return ONLY one JSON object: {"ok": true, "reason": "..."} or {"ok": false, "reason": "..."}.',
+            'Your previous answer was not valid JSON. Return ONLY one JSON object: {"ok": true, "reason": "..."}, {"ok": false, "reason": "..."}, or {"ok": false, "impossible": true, "reason": "..."} (use impossible: true only for genuine impossibility or an unresolvable external blocker).',
             'Previous answer:',
             completion.summary.slice(0, 4000),
           ].join('\n'),
@@ -397,7 +397,7 @@ export class AgentGoalJudgeService extends Disposable implements IAgentGoalJudge
       const retryUserPrompt =
         `The goal objective is: ${goal.objective}\n` +
         (goal.completionCriterion ? `Completion criterion: ${goal.completionCriterion}\n` : '') +
-        'Based on the conversation transcript above, is this goal complete? Return ONLY {"ok": true/false, "reason": "..."}';
+        'Based on the conversation transcript above, is this goal complete? Return ONLY {"ok": true/false, "reason": "..."} (or {"ok": false, "impossible": true, "reason": "..."} only if genuinely impossible or externally blocked).';
       retryFinish = await runOperationRequest(
         this.loopService.requester,
         {

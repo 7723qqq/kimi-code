@@ -118,8 +118,8 @@ describe('completionGuard settings panel', () => {
       onCancel: () => {},
     });
     panel.handleInput(' '); // toggle enabled -> true
-    panel.handleInput('\x1b[B'); // down -> mode
-    panel.handleInput('\x1b[C'); // right -> thinking_and_msg
+    panel.handleInput('\x1B[B'); // down -> mode
+    panel.handleInput('\x1B[C'); // right -> thinking_and_msg
     panel.handleInput('\r'); // enter -> save
     expect(saved).toEqual({
       enabled: true,

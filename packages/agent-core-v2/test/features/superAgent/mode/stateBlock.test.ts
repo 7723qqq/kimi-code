@@ -114,7 +114,7 @@ describe('superagent state block', () => {
       reminder,
       { isActive: true } as unknown as IAgentSuperAgentModeService,
       { get: () => history } as unknown as IAgentContextMemoryService,
-      () => undefined,
+      () => {},
     );
     void injection;
     const provider = providers.get('superagent_mode');
@@ -128,7 +128,7 @@ describe('superagent state block', () => {
     if (initial === undefined) throw new Error('expected initial SuperAgent mode reminder');
     const initialResult =
       typeof initial === 'object' && 'content' in initial
-        ? (initial as ContextInjectionResult)
+        ? (initial)
         : { content: initial };
     disclosure = initialResult.disclosure;
     history.push({
@@ -164,7 +164,7 @@ describe('superagent state block', () => {
       if (injection === undefined) continue;
       const result =
         typeof injection === 'object' && 'content' in injection
-          ? (injection as ContextInjectionResult)
+          ? (injection)
           : { content: injection };
       const text = typeof result.content === 'string' ? result.content : '';
       if (turn === 2 || turn === 4) expect(text).toContain('SuperAgent mode still active');

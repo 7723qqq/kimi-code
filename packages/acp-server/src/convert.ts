@@ -9,6 +9,7 @@ import {
 } from '@moonshot-ai/agent-core-v2';
 import type { ToolResultEvent } from '@moonshot-ai/agent-core-v2/contract';
 import type { ToolInputDisplay } from '@moonshot-ai/agent-core-v2/contract';
+import { t } from '@moonshot-ai/kimi-i18n';
 
 import { log } from './log';
 import { isHideOutputMarker } from './marker';
@@ -305,7 +306,7 @@ function composePlanContent(
 ): string | null {
   if (block.plan.trim().length === 0) return null;
   if (block.path !== undefined) {
-    return `Plan saved to: ${block.path}\n\n${block.plan}`;
+    return t('acp.convert.planSaved', { path: block.path, plan: block.plan });
   }
   return block.plan;
 }

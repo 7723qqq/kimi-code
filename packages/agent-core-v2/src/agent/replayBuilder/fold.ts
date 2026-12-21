@@ -15,7 +15,10 @@ import type {
   GoalStatus,
 } from '#/features/goal/types';
 import { createToolMessage } from '#/llm-adapter/contract/message';
-import { estimateTokens, estimateTokensForMessages } from '#/llm-adapter/contract/tokens';
+import {
+  estimateMessagesTokens as estimateTokensForMessages,
+  estimateTextTokens as estimateTokens,
+} from '@moonshot-ai/core/llm/context-usage';
 import {
   isNewerWireVersion,
   migrateV1_4ToV1_5,
@@ -30,6 +33,10 @@ import { matchWireTurnInputRecords, wireRecordObject } from '#/wire/turnInput';
 import type { AgentReplayRecord, AgentReplayRecordPayload } from './types';
 
 export { matchWireTurnInputRecords, type WireTurnInputMatch } from '#/wire/turnInput';
+
+function estimateMessagesTokensCompat(messages: readonly ContextMessage[]): number {
+  return estimateTokensForMessages(messages as never);
+}
 
 export interface WireReplayFold {
   readonly replay: readonly AgentReplayRecord[];
@@ -507,7 +514,7 @@ class WireReplayFoldState {
       tokensBefore: readNumber(record, 'tokensBefore') ?? 0,
       tokensAfter:
         readNumber(record, 'tokensAfter') ??
-        estimateTokens(contextSummary) + estimateTokensForMessages(keptTail),
+        estimateTokens(contextSummary) + estimateMessagesTokensCompat(keptTail),
       keptUserMessageCount: readNumber(record, 'keptUserMessageCount') ?? keptTail.length,
       keptHeadUserMessageCount: readNumber(record, 'keptHeadUserMessageCount'),
       droppedCount: readNumber(record, 'droppedCount'),
@@ -549,7 +556,7 @@ class WireReplayFoldState {
     let remaining = COMPACT_USER_MESSAGE_MAX_TOKENS;
     for (let i = compactable.length - 1; i >= 0 && remaining > 0; i--) {
       const message = compactable[i]!;
-      const tokens = estimateTokensForMessages([message]);
+      const tokens = estimateMessagesTokensCompat([message]);
       selected.unshift(message);
       if (tokens > remaining) break;
       remaining -= tokens;

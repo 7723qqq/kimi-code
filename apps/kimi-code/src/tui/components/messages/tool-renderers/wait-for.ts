@@ -93,6 +93,15 @@ export const waitForChip = (_toolCall: ToolCallBlockData, result: ToolResultBloc
   return formatGoalElapsed(view.waitedMs);
 };
 
+function stillRunningLabel(count: number): string {
+  return t(
+    count === 1
+      ? 'tui.messages.waitForStillRunning_one'
+      : 'tui.messages.waitForStillRunning_other',
+    { count },
+  );
+}
+
 function glanceLines(view: WaitForResultView): string[] {
   switch (view.status) {
     case 'no_tasks':
@@ -100,7 +109,7 @@ function glanceLines(view: WaitForResultView): string[] {
     case 'timed_out':
     case 'interrupted': {
       if (view.runningCount === 0) return [];
-      const summary = `${pluralizeTasks(view.runningCount)} still running`;
+      const summary = stillRunningLabel(view.runningCount);
       if (view.runningSamples.length === 0) return [summary];
       const remaining = view.runningCount - view.runningSamples.length;
       const tail = remaining > 0 ? `, +${String(remaining)} more` : '';
@@ -116,17 +125,14 @@ function glanceLines(view: WaitForResultView): string[] {
           : ` · ${truncateOneLine(view.finishedDescription, DESCRIPTION_MAX)}`;
       const lines = [`${marker} ${taskId} ${status}${description}`];
       const parts: string[] = [];
-      if (view.extraCount > 0) parts.push(`+${String(view.extraCount)} more finished during wait`);
-      if (view.runningCount > 0) parts.push(`${pluralizeTasks(view.runningCount)} still running`);
+      if (view.extraCount > 0) parts.push(t('tui.messages.waitForMoreFinished', { count: view.extraCount }));
+      if (view.runningCount > 0) parts.push(stillRunningLabel(view.runningCount));
       if (parts.length > 0) lines.push(parts.join(' · '));
       return lines;
     }
   }
 }
 
-function pluralizeTasks(count: number): string {
-  return `${String(count)} background task${count === 1 ? '' : 's'}`;
-}
 
 export function parseWaitForOutput(output: string): WaitForResultView | undefined {
   const status = field(output, 'wait_status');

@@ -202,10 +202,10 @@ function toWireCheck(check: WorktreeRemovalCheck): WorkspaceWorktreeRemovalCheck
 
 async function readSessionWire(core: Scope, worktrees: SessionWorktreeService, sessionId: string) {
   const summary = await core.accessor.get(ISessionIndex).get(sessionId);
-  if (summary === undefined) return undefined;
+  if (summary === undefined) return;
   const cwd =
     summary.cwd ?? (await core.accessor.get(IProjectService).get(summary.projectId))?.root;
-  if (cwd === undefined) return undefined;
+  if (cwd === undefined) return;
   await worktrees.refreshFacts([summary]);
   const workspaceRoot = await workspaceRootOf(core, summary.projectId);
   const facts = await resolveSessionFactsAsync(core, sessionId);

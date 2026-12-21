@@ -11,7 +11,7 @@ function createClient() {
     activeAppTasks: ref([]),
     activeSessionId: ref<string | null>('session-a'),
     activeWorkspaceId: ref<string | null>('workspace-1'),
-    auxiliaryConversations: { getEntry: () => undefined, activate: vi.fn<() => void>(), deactivate: vi.fn<() => void>(), loadOlder: vi.fn<() => void>() },
+    auxiliaryConversations: { getEntry: () => {}, activate: vi.fn<() => void>(), deactivate: vi.fn<() => void>(), loadOlder: vi.fn<() => void>() },
     loadGitStatus: vi.fn<() => Promise<void>>(async () => {}),
     loadFileDiff: vi.fn<() => Promise<void>>(async () => {}),
     clearFileDiff: vi.fn<() => void>(),
@@ -186,7 +186,7 @@ describe('layout motion', () => {
     test.panel.hidePanel();
     await nextTick();
     await vi.advanceTimersByTimeAsync(320);
-    test.panel.withoutMotion(() => test.panel.activateTab(tab.id));
+    test.panel.withoutMotion(() =>{  test.panel.activateTab(tab.id); });
     await nextTick();
     expect(test.panel.panelVisible.value).toBe(true);
     expect(test.motion.layoutMoving.value).toBe(false);

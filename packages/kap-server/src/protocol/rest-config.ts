@@ -30,6 +30,7 @@ export const configResponseSchema = z
     default_provider: z.string().optional(),
     default_model: z.string().optional(),
     models: z.record(z.string(), z.unknown()).optional(),
+    provider_registries: z.unknown().optional(),
     thinking: z.unknown().optional(),
     plan_mode: z.boolean().optional(),
     yolo: z.boolean().optional(),
@@ -111,6 +112,7 @@ export const patchConfigRequestSchema = z
     default_provider: z.string().optional(),
     default_model: z.string().optional(),
     models: z.record(z.string(), z.unknown()).optional(),
+    provider_registries: z.unknown().optional(),
     thinking: z.unknown().optional(),
     plan_mode: z.boolean().optional(),
     yolo: z.boolean().optional(),
@@ -152,8 +154,8 @@ export const patchConfigRequestSchema = z
     experimental: experimentalConfigSchema.optional(),
     prompt_optimizer: z
       .object({
-        timeout_ms: z.number().int().positive().optional(),
-        effort: z.string().optional(),
+        timeout_ms: z.number().int().positive().nullable().optional(),
+        effort: z.string().nullable().optional(),
       })
       .optional(),
     advisor: z

@@ -1,10 +1,64 @@
+export type CommandIntentAction =
+  | 'fork_bomb'
+  | 'disk_write'
+  | 'system_power'
+  | 'download_and_execute'
+  | 'delete_recursive'
+  | 'git_destructive'
+  | 'git_push_force'
+  | 'privilege_escalate'
+  | 'dynamic'
+  | 'unanalyzable'
+  | 'change_permissions'
+  | 'change_owner'
+  | 'write_file'
+  | 'delete'
+  | 'move'
+  | 'git_push'
+  | 'git_commit'
+  | 'install_packages'
+  | 'download'
+  | 'run_script'
+  | 'copy'
+  | 'build'
+  | 'run_tests'
+  | 'run_command';
+
+export type CommandRiskLevel = 'high' | 'medium' | 'low';
+
+export interface CommandApprovalSummary {
+  action: CommandIntentAction;
+  target?: string;
+  commandCount: number;
+  risk: CommandRiskLevel;
+  commandName?: string;
+  privileged?: boolean;
+}
+
+export type ApprovalPolicyReasonKind =
+  | 'dangerous_command'
+  | 'unanalyzable_command'
+  | 'read_only_rejected'
+  | 'sensitive_file'
+  | 'git_control_path'
+  | 'guardian'
+  | 'user_rule'
+  | 'fallback';
+
+export interface ApprovalPolicyReason {
+  kind: ApprovalPolicyReasonKind;
+  detail?: string;
+}
+
 export type ToolInputDisplay =
   | {
       kind: 'command';
       command: string;
       cwd?: string | undefined;
       description?: string | undefined;
-      language?: 'bash' | undefined;
+      language?: 'bash' | 'powershell' | undefined;
+      summary?: CommandApprovalSummary;
+      approvalReason?: ApprovalPolicyReason;
     }
   | {
       kind: 'file_io';

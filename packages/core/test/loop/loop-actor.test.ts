@@ -7,6 +7,7 @@ import { createLoop } from '#/loop/index';
 import type { LoopLlmRequester } from '#/loop/request';
 import type { TurnOutcome } from '#/loop/contract/outcome';
 import type { LlmOutcome } from '#/llm/response';
+import { emptyUsage } from '@moonshot-ai/core/llm/usage';
 import type {
   ToolDetachAck,
   ToolExecutionHandler,
@@ -19,11 +20,13 @@ function legacy(outcome: () => LlmOutcome): LoopLlmRequester {
 }
 
 function textOutcome(text: string): LlmOutcome {
-  return { type: 'done', message: createAssistantMessage([{ type: 'text', text }]) };
+  const usage = emptyUsage();
+  return { type: 'done', message: createAssistantMessage([{ type: 'text', text }], [], { usage }), usage };
 }
 
 function toolCallOutcome(call: ToolCall): LlmOutcome {
-  return { type: 'done', message: createAssistantMessage([], [call]) };
+  const usage = emptyUsage();
+  return { type: 'done', message: createAssistantMessage([], [call], { usage }), usage };
 }
 
 function snapshotOf(call: ToolCall, taskId: string) {

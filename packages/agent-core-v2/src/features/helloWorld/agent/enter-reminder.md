@@ -33,5 +33,5 @@ Every checked item records its evidence. The user can also advance the run manua
 - Follow the current stage script; do not jump stages on your own.
 - Read the code and the nearest `DEVELOP.md` / `CONVENTIONS.md` before changing behavior.
 - Keep each change focused on the current stage and finish it completely; do not stop after one small step while stage work remains.
-- Verify inside the owning package (`bun test --isolate <paths>`, `bun run typecheck`) or from the repo root as the stage script says.
+- After completing the stage's changes, verify inside the owning package (`bun test --isolate <paths>`, `bun run typecheck`) or from the repo root as the stage script says.
 - The run ends when the user turns the mode off; that is when the closing summary is written.

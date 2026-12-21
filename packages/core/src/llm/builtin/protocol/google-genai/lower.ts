@@ -4,13 +4,13 @@ import { shake } from 'radashi';
 import type { Message, TextPart, ToolDescription } from '@moonshot-ai/core/llm/message';
 import type { LlmSampling, ResponseFormat, ThinkingEffort } from '@moonshot-ai/core/llm/request';
 import { SyntaxRequestFormatError, ThinkingConfigError } from '@moonshot-ai/core/llm/protocol/errors';
-import { mediaUrlOf } from '#/llm/protocol/kit/media';
-import { withExtras } from '#/llm/protocol/kit/params';
+import { mediaUrlOf } from '@moonshot-ai/core/llm/protocol/kit/media';
+import { withExtras } from '@moonshot-ai/core/llm/protocol/kit/params';
 import { mergeConsecutiveUsers } from '@moonshot-ai/core/llm/protocol/patterns';
-import type { NativeModule, PipelineSpec } from '#/llm/protocol/pipeline';
-import type { LlmModule } from '#/llm/protocol/protocol';
-import type { Pattern } from '#/llm/protocol/pattern';
-import type { MediaSupport } from '#/llm/protocol/rules/media';
+import type { NativeModule, PipelineSpec } from '@moonshot-ai/core/llm/protocol/pipeline';
+import type { LlmModule } from '@moonshot-ai/core/llm/protocol/protocol';
+import type { Pattern } from '@moonshot-ai/core/llm/protocol/pattern';
+import type { MediaSupport } from '@moonshot-ai/core/llm/protocol/rules/media';
 
 import type { GoogleContent, GooglePart } from './contract';
 import { googleGenAIModelLegality, sortToolRunByCallOrder } from './legalize';
@@ -251,16 +251,7 @@ const mergeTurnPatterns: readonly Pattern<NativeMessage>[] = [
   mergeConsecutiveUsers({
     isUser: (content) => content.role === 'user',
     isToolResultOnly: (content) => content.parts[0]?.functionResponse !== undefined,
-    merge: (last, next) => {
-      const lastStartsWithFunctionResponse = last.parts[0]?.functionResponse !== undefined;
-      const nextHasFunctionResponse = next.parts.some(
-        (part) => part.functionResponse !== undefined,
-      );
-      if (lastStartsWithFunctionResponse && !nextHasFunctionResponse) {
-        return { ...next, parts: [...next.parts, ...last.parts] };
-      }
-      return { ...last, parts: [...last.parts, ...next.parts] };
-    },
+    merge: (last, next) => ({ ...last, parts: [...last.parts, ...next.parts] }),
   }),
 ];
 

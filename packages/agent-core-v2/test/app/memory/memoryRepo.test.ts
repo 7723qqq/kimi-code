@@ -73,6 +73,44 @@ describe('memory repo', () => {
     expect(await repo.revert('0'.repeat(40))).toBe(false);
   });
 
+  it('rejects an invalid sha and skips revert --abort when REVERT_HEAD is absent', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'memoryrepo-revert-guard-'));
+    const memoryDir = join(homeDir, 'memory');
+    await mkdir(join(memoryDir, '.git'), { recursive: true });
+    const calls: string[][] = [];
+    const process = {
+      spawn: (_cmd: string, args: readonly string[]) => {
+        const callArgs = [...args];
+        calls.push(callArgs);
+        const isRevert = callArgs.includes('revert');
+        return Promise.resolve({
+          pid: 1,
+          exitCode: null,
+          stdin: { end() {} },
+          stdout: (async function* () {
+            yield Buffer.from('');
+            await Promise.resolve();
+          })(),
+          stderr: (async function* () {})(),
+          wait: () => Promise.resolve(isRevert ? 1 : 0),
+          kill: async () => {},
+          dispose: () => {},
+        });
+      },
+    } as unknown as IHostProcessService;
+    const repo = new MemoryRepo(
+      process,
+      { homeDir } as never,
+      { debug() {}, warn() {}, error() {}, info() {} } as never,
+    );
+
+    expect(await repo.revert('--no-edit')).toBe(false);
+    expect(calls).toHaveLength(0);
+
+    expect(await repo.revert('0'.repeat(40))).toBe(false);
+    expect(calls.some((args) => args.includes('--abort'))).toBe(false);
+  });
+
   it('serialises concurrent commits', async () => {
     const { repo, memoryDir } = await makeRepo();
     await writeFile(join(memoryDir, 'note.md'), 'x\n', 'utf-8');

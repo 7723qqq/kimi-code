@@ -59,7 +59,7 @@ function model(partial: ModelThinkingInfo): ModelThinkingInfo {
 describe('modelThinking', () => {
   describe('modelThinkingAvailability', () => {
     it('defaults to toggle when model is unknown', () => {
-      expect(modelThinkingAvailability(undefined)).toBe('toggle');
+      expect(modelThinkingAvailability()).toBe('toggle');
     });
 
     it('detects always_thinking capability', () => {
@@ -204,9 +204,9 @@ describe('modelThinking', () => {
     });
 
     it('falls back to the model default when there is no preference', () => {
-      expect(effectiveThinkingLevel(effortModel, undefined)).toBe('high');
-      expect(effectiveThinkingLevel(booleanModel, undefined)).toBe('on');
-      expect(effectiveThinkingLevel(unsupportedModel, undefined)).toBe('off');
+      expect(effectiveThinkingLevel(effortModel)).toBe('high');
+      expect(effectiveThinkingLevel(booleanModel)).toBe('on');
+      expect(effectiveThinkingLevel(unsupportedModel)).toBe('off');
     });
   });
 
@@ -426,8 +426,8 @@ describe('useModelProviderState thinking on model selection', () => {
           session.id === id ? update(session) : session,
         );
       },
-      loadConfig: vi.fn().mockResolvedValue(undefined),
-      checkAuth: vi.fn().mockResolvedValue(undefined),
+      loadConfig: vi.fn().mockResolvedValue(),
+      checkAuth: vi.fn().mockResolvedValue(),
       ...depOverrides,
     };
     const provider = useModelProviderState(state, deps);
@@ -641,7 +641,7 @@ describe('useModelProviderState thinking on model selection', () => {
     warningsStore().resetWarnings();
 
     const pending = provider.activateSkill('example-skill', 'retry this');
-    await vi.waitFor(() => expect(useConfirmDialog().current.value).not.toBeNull());
+    await vi.waitFor(() =>{  expect(useConfirmDialog().current.value).not.toBeNull(); });
     expect(promptStore().optimisticMessagesBySession['session-1']).toHaveLength(1);
     const renderedBubbleCounts: number[] = [];
     const stopBubble = watch(
@@ -705,9 +705,9 @@ describe('useModelProviderState thinking on model selection', () => {
       { attId: 'shot', key: 'blob:shot', kind: 'image', name: 'shot.png', purpose: 'browser-screenshot', fileId: 'shot-file', uploading: false, refCount: 0 },
     ], ['m1', 'shot'], { references: [{ id: 'ref-example', captureId: capture.id, comment: 'Rename it' }], captures: [capture] });
     const pending = provider.activateSkill('example-skill', 'Use [Image 1](kimi-code-composer://attachments/m1) with [Save](kimi-code-composer://browser-references/ref-example)', [{ clientId: 'm1', kind: 'image', fileId: 'image-a', name: 'first.png' }, { clientId: 'shot', kind: 'image', fileId: 'shot-file' }], undefined, { snapshot });
-    snapshot.browserReferences![0]!.comment = 'later mutation';
+    snapshot.browserReferences![0].comment = 'later mutation';
     await expect(pending).resolves.toBe(true);
-    const [sid, skill, args, attachments, options] = apiMock.activateSkill.mock.calls[0]!;
+    const [sid, skill, args, attachments, options] = apiMock.activateSkill.mock.calls[0];
     expect([sid, skill, args]).toEqual(['session-1', 'example-skill', 'Use Image 1 with <browser_ref id="ref-example">Save</browser_ref>']);
     expect(promptStore().optimisticMessagesBySession['session-1']?.at(-1)?.metadata?.['origin']).toMatchObject({ skillArgs: args });
     expect(options.metadata.kimi_code_composer.browserReferences[0].comment).toBe('Rename it');
@@ -736,7 +736,7 @@ describe('useModelProviderState thinking on model selection', () => {
     const provider = createModelProvider(state, { whenSessionProfileSettled });
 
     const activating = provider.activateSkill('gen-changesets');
-    await vi.waitFor(() => expect(whenSessionProfileSettled).toHaveBeenCalledWith('session-1'));
+    await vi.waitFor(() =>{  expect(whenSessionProfileSettled).toHaveBeenCalledWith('session-1'); });
     expect(apiMock.activateSkill).not.toHaveBeenCalled();
 
     settle(true);
@@ -1186,15 +1186,15 @@ describe('useModelProviderState provider refresh failures', () => {
     const provider = useModelProviderState(state, {
       api,
       pushOperationFailure,
-      refreshSessionStatus: vi.fn().mockResolvedValue(undefined),
+      refreshSessionStatus: vi.fn().mockResolvedValue(),
       persistSessionProfile: vi.fn().mockResolvedValue(true),
       whenSessionProfileSettled: vi.fn(async () => true),
       savePlanModeToStorage: vi.fn(),
       saveTowerModeToStorage: vi.fn(),
       activity: computed(() => 'idle'),
       updateSession: vi.fn(),
-      loadConfig: vi.fn().mockResolvedValue(undefined),
-      checkAuth: vi.fn().mockResolvedValue(undefined),
+      loadConfig: vi.fn().mockResolvedValue(),
+      checkAuth: vi.fn().mockResolvedValue(),
     });
     return { provider, pushOperationFailure };
   }

@@ -242,7 +242,7 @@ describe('ChatPane with the transcript list', () => {
 
   it('settles the streamed reply through the pause transition without losing its message row', async () => {
     const active = ref(true);
-    const liveTurns = ref<ChatTurn[]>([
+    const liveTurns = ref([
       {
         id: 'a-live',
         role: 'assistant',
@@ -257,7 +257,7 @@ describe('ChatPane with the transcript list', () => {
     app = createApp({
       setup() {
         scroll = useTranscriptScroll({ sessionId: () => 's1' });
-        return () => h('div', { ref: (el: unknown) => scroll.bindScroller(el as HTMLElement | null) }, [
+        return () => h('div', { ref: (el: unknown) =>{  scroll.bindScroller(el as HTMLElement | null); } }, [
           h(ChatPane, {
             turns: liveTurns.value,
             sessionId: 's1',
@@ -274,13 +274,13 @@ describe('ChatPane with the transcript list', () => {
     await nextTick();
 
     expect(host.querySelector('.turn-fold.streaming')).not.toBeNull();
-    expect(host.querySelector('.a-msg .msg')?.textContent).toContain('目前可以确定');
+    expect(host.querySelector('.a-msg')?.textContent).toContain('目前可以确定');
 
     active.value = false;
     await nextTick();
     await nextTick();
 
     expect(host.querySelector('.turn-fold.streaming')).toBeNull();
-    expect(host.querySelector('.a-msg .msg')?.textContent).toContain('目前可以确定');
+    expect(host.querySelector('.a-msg')?.textContent).toContain('目前可以确定');
   });
 });

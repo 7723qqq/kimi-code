@@ -75,7 +75,8 @@ import { RPCError } from '@moonshot-ai/klient';
 
 import type { AcpClient } from './acp-client';
 import type { IAcpConnection } from './acp-fs';
-import { buildTerminalAuthMethod, TERMINAL_AUTH_METHOD } from './auth-methods';
+import { t } from '@moonshot-ai/kimi-i18n';
+import { buildTerminalAuthMethod } from './auth-methods';
 import { acpMcpServersToConfigRecord } from './convert';
 import { log } from './log';
 import { isAcpModeId, type AcpModeId } from './modes';
@@ -253,7 +254,7 @@ export class AcpServer {
               env: this.terminalAuthEnv,
               legacyCommand: this.terminalAuthLegacyCommand,
             })
-          : TERMINAL_AUTH_METHOD,
+          : buildTerminalAuthMethod(),
       ],
       ...(this.agentInfo ? { agentInfo: this.agentInfo } : {}),
     };
@@ -313,10 +314,10 @@ export class AcpServer {
 
   async loadSession(params: LoadSessionRequest): Promise<LoadSessionResponse> {
     await this.ensureAuthed();
-    this.warnIgnoredAdditionalDirs('session/load', params.additionalDirectories);
     const acpSession = await this.resumeAcpSession(
       params.sessionId,
       acpMcpServersToConfigRecord(params.mcpServers),
+      params.additionalDirectories,
     );
     // Replay the persisted history as an ordered batch of `session/update`
     // notifications BEFORE settling, so the client re-renders prior turns
@@ -334,10 +335,10 @@ export class AcpServer {
 
   async resumeSession(params: ResumeSessionRequest): Promise<ResumeSessionResponse> {
     await this.ensureAuthed();
-    this.warnIgnoredAdditionalDirs('session/resume', params.additionalDirectories);
     const acpSession = await this.resumeAcpSession(
       params.sessionId,
       acpMcpServersToConfigRecord(params.mcpServers),
+      params.additionalDirectories,
     );
     this.scheduleAvailableCommandsUpdate(acpSession);
     return { configOptions: await acpSession.configOptions(), modes: acpSession.modeState() };
@@ -431,7 +432,7 @@ export class AcpServer {
     if (params.methodId !== 'login') {
       throw RequestError.invalidParams(
         { methodId: params.methodId },
-        `Unknown auth method: ${params.methodId}`,
+        t('acp.errors.unknownAuthMethod', { methodId: params.methodId }),
       );
     }
     // Re-check the gate; clients spawn `kimi login` themselves via the
@@ -549,7 +550,7 @@ export class AcpServer {
         if (!accepted) {
           throw RequestError.invalidParams(
             { configId: params.configId, value },
-            `Unknown thinking value: ${String(value)}`,
+            t('acp.errors.unknownThinkingValue', { value: String(value) }),
           );
         }
         break;
@@ -557,7 +558,7 @@ export class AcpServer {
       default:
         throw RequestError.invalidParams(
           { configId: params.configId },
-          `Unknown configId: ${params.configId}`,
+          t('acp.errors.unknownConfigId', { configId: params.configId }),
         );
     }
     return { configOptions: await acpSession.configOptions() };
@@ -591,10 +592,9 @@ export class AcpServer {
   private async resumeAcpSession(
     sessionId: string,
     mcpServers?: SessionRestoreOptions['mcpServers'],
+    additionalDirs?: SessionRestoreOptions['additionalDirs'],
   ): Promise<AcpSession> {
-    // `restore` re-materializes a persisted session (a live one passes
-    // through) and reports `false` only when the id no longer exists.
-    const restored = await this.klient.session(sessionId).restore({ mcpServers });
+    const restored = await this.klient.session(sessionId).restore({ mcpServers, additionalDirs });
     if (!restored) {
       throw RequestError.invalidParams({ sessionId }, `Unknown sessionId: ${sessionId}`);
     }
@@ -791,7 +791,7 @@ function parseSetSessionModelParams(params: unknown): SetSessionModelParams {
   if (typeof sessionId !== 'string' || typeof modelId !== 'string') {
     throw RequestError.invalidParams(
       params,
-      'session/set_model expects { sessionId: string, modelId: string }',
+      t('acp.errors.setModelParams'),
     );
   }
   return { sessionId, modelId };

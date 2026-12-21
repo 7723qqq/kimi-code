@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { createApp, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import PinnedScreenshot from '../../src/renderer/pin/PinnedScreenshot.vue';
 import type { PinBridge } from '../../src/renderer/screenshot/types';
 
@@ -23,6 +24,7 @@ beforeEach(() => {
   host = document.createElement('div');
   document.body.append(host);
   app = createApp(PinnedScreenshot);
+  app.use(createKimiI18n({ locale: 'en' }));
   app.mount(host);
   pin = host.querySelector('main')!;
   pin.setPointerCapture = setPointerCapture;
@@ -56,6 +58,7 @@ describe('pinned screenshot interaction', () => {
     app.unmount();
     window.history.replaceState({}, '', `/?locale=${locale}`);
     app = createApp(PinnedScreenshot);
+    app.use(createKimiI18n({ locale: locale as 'zh' | 'en' }));
     app.mount(host);
     expect(host.querySelector('img')?.alt).toBe(description);
   });

@@ -15,7 +15,6 @@ import { makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStateService } from '#/agent/state/agentStateService';
 import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
-import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import type {
   BeforeExecuteDecision,
@@ -32,8 +31,9 @@ import { IConfigService } from '#/app/config/config';
 import { IEventBus } from '#/app/event/eventBus';
 import { EventBusService } from '#/app/event/eventBusService';
 import { LifecycleScope } from '#/app/scopes';
-import { ITelemetryService } from '#/app/telemetry/telemetry';
+import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 import { Error2, ErrorCodes } from '#/errors';
+import { type IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { wrapSystemReminder } from '#/features/reminder/systemReminder';
 import type { ContextInjectionProvider, ContextInjectionResult } from '#/features/reminder/types';
@@ -159,7 +159,6 @@ function mockModeMutex(swarmMode: ReturnType<typeof mockSwarmMode>) {
 
 function stubConfig(section?: {
   timeoutMs?: number;
-  defaultModel?: string;
   models?: Record<string, string>;
 }): IConfigService {
   return {
@@ -276,6 +275,23 @@ function realSubagents(
       return { id: alias } as Model;
     },
   } as unknown as IModelCatalog;
+  const providerCatalog = {
+    _serviceBrand: undefined,
+    aliases: () => [...SWARM_MODEL_ALIASES],
+    providerIds: () => [],
+    lookup: (alias: string) =>
+      SWARM_MODEL_ALIASES.has(alias) ? { id: alias, spec: { provider: 'test', name: alias } } : undefined,
+    get: (alias: string) => {
+      if (!SWARM_MODEL_ALIASES.has(alias)) {
+        throw new Error2(
+          ErrorCodes.CONFIG_INVALID,
+          `Model "${alias}" is not configured in config.toml.`,
+          { details: { model: alias } },
+        );
+      }
+      return { id: alias, spec: { provider: 'test', name: alias } };
+    },
+  } as unknown as IProviderCatalogService;
   const sessionContext = { _serviceBrand: undefined, cwd: '/repo' } as unknown as ISessionContext;
   const sessionMetadata = {
     _serviceBrand: undefined,
@@ -293,6 +309,7 @@ function realSubagents(
     catalog,
     config,
     modelCatalog,
+    providerCatalog,
     sessionContext,
     stubLog(),
     sessionMetadata,
@@ -306,7 +323,6 @@ describe('AgentSwarmService', () => {
   let permissionGateRan: boolean;
   let formatDenyMessage: Mock<(message: string) => string>;
   let telemetryTrack2: Mock<(event: string, properties?: unknown) => void>;
-  let agentSwarmActive: boolean;
 
   beforeEach(() => {
     disposables = new DisposableStore();
@@ -378,10 +394,6 @@ describe('AgentSwarmService', () => {
     executorEvents = stubToolExecutorEvents();
     permissionGateRan = false;
     ix.stub(IAgentToolExecutorService, executorEvents.executor);
-    agentSwarmActive = true;
-    ix.stub(IAgentToolPolicyService, {
-      isToolActive: (name: string) => name !== 'AgentSwarm' || agentSwarmActive,
-    } as unknown as IAgentToolPolicyService);
     formatDenyMessage = mock((message: string) => message);
     ix.stub(IAgentToolApprovalService, { formatDenyMessage });
     telemetryTrack2 = mock();
@@ -405,16 +417,6 @@ describe('AgentSwarmService', () => {
     );
     return executorEvents.fireBeforeExecute(ctx);
   }
-
-  it('rejects entry when AgentSwarm is unavailable', () => {
-    agentSwarmActive = false;
-    const swarm = ix.get(IAgentSwarmService);
-
-    expect(() => {
-      swarm.enter('manual');
-    }).toThrow('Swarm mode requires the AgentSwarm tool');
-    expect(swarm.isActive).toBe(false);
-  });
 
   it('enter / exit toggle isActive and emit agent.status.updated via wire', () => {
     const swarm = ix.get(IAgentSwarmService);
@@ -769,14 +771,12 @@ describe('AgentSwarmTool', () => {
       makeAgentScopeContext({ agentId: host.callerAgentId, agentScope: '' }),
       swarmMode,
       stubConfig({
-        defaultModel: 'provider/fast',
-        models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' },
+        models: { 'provider/fast': 'fast and cheap' },
       }),
       realSubagents(
         stubSwarmCatalog(),
         stubConfig({
-          defaultModel: 'provider/fast',
-          models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' },
+          models: { 'provider/fast': 'fast and cheap' },
         }),
         stubCallerProfile(),
       ),
@@ -846,7 +846,7 @@ describe('AgentSwarmTool', () => {
               profileName: 'explore',
               model: 'provider/fast',
               modelSource: 'secondary_pool',
-              thinking: undefined,
+              thinking: 'off',
             },
           },
           {
@@ -870,7 +870,7 @@ describe('AgentSwarmTool', () => {
               profileName: 'explore',
               model: 'provider/fast',
               modelSource: 'secondary_pool',
-              thinking: undefined,
+              thinking: 'off',
             },
           },
         ],
@@ -1372,28 +1372,26 @@ describe('AgentSwarmTool', () => {
     );
   });
 
-  it('resolves spawn task plans from the configured model pool default', async () => {
+  it('auto-binds a single-candidate pool and requires model when multiple candidates exist', async () => {
     const host = mockSwarmHost();
-    const tool = new AgentSwarmTool(
+    const singleTool = new AgentSwarmTool(
       host.swarmService,
       makeAgentScopeContext({ agentId: host.callerAgentId, agentScope: '' }),
       mockSwarmMode(),
       stubConfig({
-        defaultModel: 'provider/fast',
-        models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' },
+        models: { 'provider/fast': 'fast and cheap' },
       }),
       realSubagents(
         stubSwarmCatalog(),
         stubConfig({
-          defaultModel: 'provider/fast',
-          models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' },
+          models: { 'provider/fast': 'fast and cheap' },
         }),
         stubCallerProfile({ modelAlias: 'main-model', thinkingLevel: 'high' }),
       ),
     );
 
     await executeTool(
-      tool,
+      singleTool,
       context({
         description: 'Review files',
         prompt_template: 'Review {{item}}',
@@ -1409,7 +1407,7 @@ describe('AgentSwarmTool', () => {
               profileName: 'coder',
               model: 'provider/fast',
               modelSource: 'secondary_pool',
-              thinking: undefined,
+              thinking: 'off',
             },
           }),
           expect.objectContaining({
@@ -1417,11 +1415,39 @@ describe('AgentSwarmTool', () => {
               profileName: 'coder',
               model: 'provider/fast',
               modelSource: 'secondary_pool',
-              thinking: undefined,
+              thinking: 'off',
             },
           }),
         ],
       }),
+    );
+
+    const multiTool = new AgentSwarmTool(
+      host.swarmService,
+      makeAgentScopeContext({ agentId: host.callerAgentId, agentScope: '' }),
+      mockSwarmMode(),
+      stubConfig({
+        models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' },
+      }),
+      realSubagents(
+        stubSwarmCatalog(),
+        stubConfig({
+          models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' },
+        }),
+        stubCallerProfile({ modelAlias: 'main-model', thinkingLevel: 'high' }),
+      ),
+    );
+    const omitted = await executeTool(
+      multiTool,
+      context({
+        description: 'Review files',
+        prompt_template: 'Review {{item}}',
+        items: ['src/a.ts', 'src/b.ts'],
+      }),
+    );
+    expect(omitted.isError).toBe(true);
+    expect(omitted.output).toContain(
+      'The model parameter is required because multiple subagent models are configured.',
     );
   });
 
@@ -1432,13 +1458,11 @@ describe('AgentSwarmTool', () => {
       makeAgentScopeContext({ agentId: host.callerAgentId, agentScope: '' }),
       mockSwarmMode(),
       stubConfig({
-        defaultModel: 'provider/fast',
         models: { 'provider/fast': 'fast and cheap', 'main-model': 'hard tasks' },
       }),
       realSubagents(
         stubSwarmCatalog(),
         stubConfig({
-          defaultModel: 'provider/fast',
           models: { 'provider/fast': 'fast and cheap', 'main-model': 'hard tasks' },
         }),
         stubCallerProfile({ modelAlias: 'main-model', thinkingLevel: 'high' }),
@@ -1463,7 +1487,7 @@ describe('AgentSwarmTool', () => {
               profileName: 'coder',
               model: 'main-model',
               modelSource: 'secondary_pool',
-              thinking: undefined,
+              thinking: 'off',
             },
           }),
           expect.objectContaining({
@@ -1471,7 +1495,7 @@ describe('AgentSwarmTool', () => {
               profileName: 'coder',
               model: 'main-model',
               modelSource: 'secondary_pool',
-              thinking: undefined,
+              thinking: 'off',
             },
           }),
         ],
@@ -1486,13 +1510,11 @@ describe('AgentSwarmTool', () => {
       makeAgentScopeContext({ agentId: host.callerAgentId, agentScope: '' }),
       mockSwarmMode(),
       stubConfig({
-        defaultModel: 'provider/fast',
         models: { 'provider/fast': 'fast and cheap', 'main-model': 'the main model' },
       }),
       realSubagents(
         stubSwarmCatalog(),
         stubConfig({
-          defaultModel: 'provider/fast',
           models: { 'provider/fast': 'fast and cheap', 'main-model': 'the main model' },
         }),
         stubCallerProfile({ modelAlias: 'main-model' }),

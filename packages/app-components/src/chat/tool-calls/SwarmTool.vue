@@ -16,7 +16,7 @@ const { t } = useI18n();
 
 const props = withDefaults(defineProps<{ tool: ToolCall; mobile?: boolean }>(), { mobile: false });
 
-const panelApi = inject(panelApiKey, undefined);
+const panelApi = inject(panelApiKey);
 
 interface SwarmInput {
   description?: string;
@@ -38,7 +38,7 @@ function parseInput(arg: string): SwarmInput {
 }
 
 const resolveSwarmMembers =
-  inject(ResolveSwarmMembersKey, undefined);
+  inject(ResolveSwarmMembersKey);
 
 const input = computed(() => parseInput(props.tool.arg));
 const label = computed(() => toolLabel(t, props.tool.name));
@@ -46,8 +46,8 @@ const description = computed(() => input.value.description ?? '');
 const members = computed(() => resolveSwarmMembers?.(props.tool.id) ?? []);
 const result = computed(() => parseSwarmResult(props.tool.output));
 
-const modelDisplay = inject(ModelDisplayKey, undefined);
-const subagentEffort = inject(SubagentEffortKey, undefined);
+const modelDisplay = inject(ModelDisplayKey);
+const subagentEffort = inject(SubagentEffortKey);
 const swarmModelLabel = computed(() => {
   let label: string | undefined;
   for (const member of members.value) {
@@ -59,16 +59,16 @@ const swarmModelLabel = computed(() => {
     if (label === undefined) {
       label = current;
     } else if (label !== current) {
-      return undefined;
+      return;
     }
   }
   return label;
 });
 const swarmAgentType = computed(() => {
   const list = members.value;
-  if (list.length === 0) return undefined;
+  if (list.length === 0) return;
   const first = list[0]?.subagentType;
-  if (first === undefined) return undefined;
+  if (first === undefined) return;
   return list.every((member) => member.subagentType === first) ? first : undefined;
 });
 const headerMeta = computed(() => [swarmAgentType.value, swarmModelLabel.value].filter(Boolean).join(' · '));

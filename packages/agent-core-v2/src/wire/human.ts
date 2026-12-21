@@ -96,6 +96,10 @@ export function normalizeLegacyTurnSteerRecords(records: readonly WireRecord[]):
       continue;
     }
     if (record.type === 'turn.steer') {
+      if (asRecord(record['origin'])?.['inTurn'] === true) {
+        normalized.push(record);
+        continue;
+      }
       const sourceTurnId = recordTurnId(record) ?? active?.sourceTurnId;
       const current = sourceTurnId === undefined ? active : segments.get(sourceTurnId);
       if (current !== undefined) {
@@ -179,4 +183,10 @@ export function normalizeLegacyTurnSteerRecords(records: readonly WireRecord[]):
     normalized.push(record);
   }
   return normalized;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
 }

@@ -97,7 +97,7 @@ function session(id: string): AppSession {
   };
 }
 
-async function boot(opts: { deferPages?: boolean; sessionIds?: string[]; promptPrediction?: boolean } = {}) {
+async function boot(opts: { deferPages?: boolean; sessionIds?: string[]; promptPrediction?: boolean; models?: Array<{ id: string; provider: string; model: string; maxContextSize: number }> } = {}) {
   vi.stubGlobal('WebSocket', class {});
   vi.resetModules();
   const sessions = (opts.sessionIds ?? ['s1']).map(session);
@@ -138,7 +138,7 @@ async function boot(opts: { deferPages?: boolean; sessionIds?: string[]; promptP
       backend: 'v2' as const,
     })),
     getConfig: vi.fn(async () => ({ providers: {}, defaultModel: 'model-1' })),
-    listModels: vi.fn(async () => []),
+    listModels: vi.fn(async () => opts.models ?? []),
     listProviders: vi.fn(async () => []),
     listWorkspaces: vi.fn(async () => [{ id: 'workspace-1', root: '/workspace', name: 'Workspace', sessionCount: sessions.length }]),
     getWorkspaceTrust: vi.fn(async () => ({ trusted: true })),
@@ -182,7 +182,7 @@ async function boot(opts: { deferPages?: boolean; sessionIds?: string[]; promptP
   const client = useKimiWebClient();
   await client.load();
   await client.selectSession('s1');
-  if (opts.deferPages !== true) await vi.waitFor(() => expect(client.sessionLoading.value).toBe(false));
+  if (opts.deferPages !== true) await vi.waitFor(() =>{  expect(client.sessionLoading.value).toBe(false); });
 
   const frame = (sid: string, next: ConversationFrame) => handlers!.onConversation?.(sid, 'main', next);
   const agentStatus = (sid: string, status: AppAgentState['status'] | 'compacting', extra: Partial<AppAgentState> = {}) =>
@@ -219,10 +219,10 @@ async function boot(opts: { deferPages?: boolean; sessionIds?: string[]; promptP
     frame(sid, { type: 'turn.ended', turn: header(ordinal, outcome, id, { continuation }) });
     agentStatus(sid, 'idle');
   };
-  const sentPromptId = (index: number) => submitPrompt.mock.calls[index]![1].promptId!;
+  const sentPromptId = (index: number) => submitPrompt.mock.calls[index][1].promptId!;
 
   const turnEndReads = { getGitStatus, getSessionWarnings, listSkills, generateSessionTitle };
-  const event = (sid: string, appEvent: AppEvent) => handlers!.onEvent(appEvent, { sessionId: sid });
+  const event = (sid: string, appEvent: AppEvent) =>{  handlers!.onEvent(appEvent, { sessionId: sid }); };
 
   return { client, submitPrompt, frame, startTurn, endTurn, agentStatus, event, sentPromptId, warningsStore, turnEndReads };
 }
@@ -281,10 +281,10 @@ describe('conversation events in the client', () => {
     const noteTurnEnded = vi.spyOn(sessionRatingStore(), 'noteMainTurnEnded');
     let answer!: () => void;
     h.submitPrompt.mockImplementationOnce((_sid, input) => new Promise((resolve) => {
-      answer = () => resolve({ promptId: input.promptId!, userMessageId: input.promptId!, status: 'running' });
+      answer = () =>{  resolve({ promptId: input.promptId!, userMessageId: input.promptId!, status: 'running' }); };
     }));
     void h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'quick work' }));
-    await vi.waitFor(() => expect(h.submitPrompt).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() =>{  expect(h.submitPrompt).toHaveBeenCalledTimes(1); });
     void h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'behind it' }));
 
     const promptId = h.sentPromptId(0);
@@ -303,8 +303,8 @@ describe('conversation events in the client', () => {
     expect(h.turnEndReads.listSkills).toHaveBeenCalled();
 
     answer();
-    await vi.waitFor(() => expect(h.submitPrompt).toHaveBeenCalledTimes(2));
-    expect(h.submitPrompt.mock.calls[1]![1].content).toEqual([{ type: 'text', text: 'behind it' }]);
+    await vi.waitFor(() =>{  expect(h.submitPrompt).toHaveBeenCalledTimes(2); });
+    expect(h.submitPrompt.mock.calls[1][1].content).toEqual([{ type: 'text', text: 'behind it' }]);
   });
 
   it('suppresses completion while another turn follows, notifying on background, none, and legacy frames', async () => {
@@ -342,13 +342,13 @@ describe('conversation events in the client', () => {
     const { sessionRatingStore } = await import('../src/stores/sessionRating');
     const noteTurnEnded = vi.spyOn(sessionRatingStore(), 'noteMainTurnEnded');
     void h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'quick work' }));
-    await vi.waitFor(() => expect(h.submitPrompt).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() =>{  expect(h.submitPrompt).toHaveBeenCalledTimes(1); });
     const promptId = h.sentPromptId(0);
     for (const read of Object.values(h.turnEndReads)) read.mockClear();
 
     h.frame('s1', { type: 'turns', turns: [endedTurn(0, { items: [opener(promptId, 'quick work')] })], has_more: false });
 
-    await vi.waitFor(() => expect(noteTurnEnded).toHaveBeenCalledWith('s1', 't0', expect.any(Function)));
+    await vi.waitFor(() =>{  expect(noteTurnEnded).toHaveBeenCalledWith('s1', 't0', expect.any(Function)); });
     expect(h.turnEndReads.generateSessionTitle).toHaveBeenCalledWith('s1', { source: 'first_turn' });
     expect(h.turnEndReads.getGitStatus).toHaveBeenCalled();
     expect(h.turnEndReads.getSessionWarnings).toHaveBeenCalled();
@@ -366,8 +366,8 @@ describe('conversation events in the client', () => {
     expect(h.submitPrompt).toHaveBeenCalledTimes(1);
     h.frame('s1', { type: 'turns', turns: [], has_more: false });
 
-    await vi.waitFor(() => expect(h.submitPrompt).toHaveBeenCalledTimes(2));
-    expect(h.submitPrompt.mock.calls[1]![1].content).toEqual([{ type: 'text', text: 'next' }]);
+    await vi.waitFor(() =>{  expect(h.submitPrompt).toHaveBeenCalledTimes(2); });
+    expect(h.submitPrompt.mock.calls[1][1].content).toEqual([{ type: 'text', text: 'next' }]);
   });
 
   it('sends a message queued while the session row showed a running turn once the agent frame says idle', async () => {
@@ -378,8 +378,8 @@ describe('conversation events in the client', () => {
 
     h.frame('s1', { type: 'turns', turns: [endedTurn(0)], has_more: false });
     h.agentStatus('s1', 'idle');
-    await vi.waitFor(() => expect(h.submitPrompt).toHaveBeenCalledTimes(1));
-    expect(h.submitPrompt.mock.calls[0]![1].content).toEqual([{ type: 'text', text: 'after the reload' }]);
+    await vi.waitFor(() =>{  expect(h.submitPrompt).toHaveBeenCalledTimes(1); });
+    expect(h.submitPrompt.mock.calls[0][1].content).toEqual([{ type: 'text', text: 'after the reload' }]);
   });
 
   it('rolls back a prompt only after every resend failed on the network, and the queue still drains', async () => {
@@ -401,8 +401,8 @@ describe('conversation events in the client', () => {
     h.startTurn('s1', 0, 'msg_from_another_client', 'theirs');
     await expect(h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'after theirs' }))).resolves.toBe('queued');
     h.endTurn('s1', 0);
-    await vi.waitFor(() => expect(h.submitPrompt).toHaveBeenCalledTimes(4));
-    expect(h.submitPrompt.mock.calls[3]![1].content).toEqual([{ type: 'text', text: 'after theirs' }]);
+    await vi.waitFor(() =>{  expect(h.submitPrompt).toHaveBeenCalledTimes(4); });
+    expect(h.submitPrompt.mock.calls[3][1].content).toEqual([{ type: 'text', text: 'after theirs' }]);
   });
 
   it('rolls back a prompt the server failed before it started a turn', async () => {
@@ -429,10 +429,10 @@ describe('conversation events in the client', () => {
     const h = await boot();
     await h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'hello there' }));
     const userTexts = () => h.client.turns.value.filter((turn) => turn.role === 'user').map((turn) => turn.text);
-    await vi.waitFor(() => expect(userTexts()).toEqual(['hello there']));
+    await vi.waitFor(() =>{  expect(userTexts()).toEqual(['hello there']); });
 
     h.startTurn('s1', 0, h.sentPromptId(0), 'hello there');
-    await vi.waitFor(() => expect(h.client.turns.value[0]?.id).toBe(h.sentPromptId(0)));
+    await vi.waitFor(() =>{  expect(h.client.turns.value[0]?.id).toBe(h.sentPromptId(0)); });
     expect(userTexts()).toEqual(['hello there']);
   });
 
@@ -462,19 +462,19 @@ describe('conversation events in the client', () => {
     expect(h.client.working.value).toBe(true);
 
     h.frame('s1', { type: 'turn.ended', turn: { ...running, status: 'ended', outcome: 'completed' } });
-    await vi.waitFor(() => expect(h.client.working.value).toBe(false));
+    await vi.waitFor(() =>{  expect(h.client.working.value).toBe(false); });
     expect(h.client.activity.value).toBe('idle');
   });
 
   it('stops counting a running conversation turn once the conversation failed to load and the agent is idle', async () => {
     const h = await boot();
     h.startTurn('s1', 0, 'msg_before_restart', 'work');
-    await vi.waitFor(() => expect(h.client.turns.value.some((turn) => turn.role === 'user')).toBe(true));
+    await vi.waitFor(() =>{  expect(h.client.turns.value.some((turn) => turn.role === 'user')).toBe(true); });
     expect(h.client.working.value).toBe(true);
 
     h.frame('s1', { type: 'turns.failed', code: 'internal', msg: 'conversation unavailable' });
     h.agentStatus('s1', 'idle');
-    await vi.waitFor(() => expect(h.client.working.value).toBe(false));
+    await vi.waitFor(() =>{  expect(h.client.working.value).toBe(false); });
     expect(h.client.activity.value).toBe('idle');
   });
 
@@ -493,7 +493,7 @@ describe('conversation events in the client', () => {
     };
     h.frame('s1', { type: 'turn.started', turn: running });
     h.frame('s1', { type: 'item.ended', turn_id: 't0', item: opener(h.sentPromptId(0), 'first') });
-    await vi.waitFor(() => expect(h.client.turns.value[0]?.id).toBe(h.sentPromptId(0)));
+    await vi.waitFor(() =>{  expect(h.client.turns.value[0]?.id).toBe(h.sentPromptId(0)); });
 
     await expect(h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'second' }))).resolves.toBe('queued');
     expect(h.client.queued.value.map((entry) => entry.text)).toEqual(['second']);
@@ -503,8 +503,8 @@ describe('conversation events in the client', () => {
     expect(h.submitPrompt).toHaveBeenCalledTimes(1);
 
     h.frame('s1', { type: 'turn.ended', turn: { ...running, status: 'ended', outcome: 'completed' } });
-    await vi.waitFor(() => expect(h.submitPrompt).toHaveBeenCalledTimes(2));
-    expect(h.submitPrompt.mock.calls[1]![1].content).toEqual([{ type: 'text', text: 'second' }]);
+    await vi.waitFor(() =>{  expect(h.submitPrompt).toHaveBeenCalledTimes(2); });
+    expect(h.submitPrompt.mock.calls[1][1].content).toEqual([{ type: 'text', text: 'second' }]);
   });
 
   it('reads the main turn state and drives the prompt prediction lifecycle after a normal turn', async () => {
@@ -533,7 +533,7 @@ describe('conversation events in the client', () => {
     predict.mockResolvedValueOnce('next step');
     h.startTurn('s1', 0, 'msg_remote', 'work');
     h.endTurn('s1', 0);
-    await vi.waitFor(() => expect(h.client.promptPrediction.value?.text).toBe('next step'));
+    await vi.waitFor(() =>{  expect(h.client.promptPrediction.value?.text).toBe('next step'); });
     expect(h.client.promptPredictionHasTurn.value).toBe(true);
     expect(predict).toHaveBeenCalledWith('s1', {
       predictionId: expect.any(String),
@@ -544,7 +544,7 @@ describe('conversation events in the client', () => {
     expect(h.client.promptPrediction.value).toBeNull();
     expect(h.client.acceptPromptPrediction('tab')).toBeNull();
     modeStore().setPlanMode(false);
-    await vi.waitFor(() => expect(h.client.promptPrediction.value?.text).toBe('next step'));
+    await vi.waitFor(() =>{  expect(h.client.promptPrediction.value?.text).toBe('next step'); });
     expect(h.client.acceptPromptPrediction('tab')).toBe('next step');
     expect(h.client.promptPrediction.value).toMatchObject({ accepted: true });
     h.client.handlePromptPredictionInput();
@@ -559,11 +559,11 @@ describe('conversation events in the client', () => {
     predict.mockReturnValueOnce(latePrediction);
     h.startTurn('s1', 1, 'msg_next', 'next');
     h.endTurn('s1', 1);
-    await vi.waitFor(() => expect(predict).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() =>{  expect(predict).toHaveBeenCalledTimes(2); });
     h.client.handlePromptPredictionInput();
     expect(cancel).not.toHaveBeenCalled();
     resolvePrediction('late result');
-    await vi.waitFor(() => expect(h.client.promptPrediction.value?.text).toBe('late result'));
+    await vi.waitFor(() =>{  expect(h.client.promptPrediction.value?.text).toBe('late result'); });
     h.endTurn('s1', 1);
     expect(predict).toHaveBeenCalledTimes(2);
 
@@ -573,7 +573,7 @@ describe('conversation events in the client', () => {
     h.endTurn('s1', 2);
     expect(predict).toHaveBeenCalledTimes(2);
     promptStore().inFlightBySession['s1'] = false;
-    await vi.waitFor(() => expect(predict).toHaveBeenCalledTimes(3));
+    await vi.waitFor(() =>{  expect(predict).toHaveBeenCalledTimes(3); });
 
     const storage = new Map<string, string>();
     vi.stubGlobal('localStorage', {
@@ -642,7 +642,7 @@ describe('conversation events in the client', () => {
     expect(directController.accept('tab')).toBeNull();
     expect(directController.active.value).toMatchObject({ parked: true, acceptKey: 'tab' });
     resolveFirstSession('pending result');
-    await vi.waitFor(() => expect(directController.suggestion.value).toMatchObject({ text: 'pending result', accepted: true }));
+    await vi.waitFor(() =>{  expect(directController.suggestion.value).toMatchObject({ text: 'pending result', accepted: true }); });
     expect(directPredict).toHaveBeenCalledTimes(2);
     directController.handleSubmit('pending result');
     expect(directController.suggestion.value).toBeNull();
@@ -650,20 +650,20 @@ describe('conversation events in the client', () => {
     activeSession = 's2';
     directController.handleTurnEnded('s2', 'second', 0, true);
     directController.refresh();
-    await vi.waitFor(() => expect(directPredict).toHaveBeenCalledTimes(3));
+    await vi.waitFor(() =>{  expect(directPredict).toHaveBeenCalledTimes(3); });
     expect(directPredict).toHaveBeenNthCalledWith(3, 's2', {
       predictionId: expect.any(String),
       expectedTurnId: 0,
     });
     directController.handleTurnEnded('s2', 'replacement', 0, true);
-    await vi.waitFor(() => expect(directPredict).toHaveBeenCalledTimes(4));
+    await vi.waitFor(() =>{  expect(directPredict).toHaveBeenCalledTimes(4); });
     expect(directPredict).toHaveBeenNthCalledWith(4, 's2', {
       predictionId: expect.any(String),
       expectedTurnId: 0,
     });
     directPredict.mockResolvedValueOnce(null);
     directController.handleTurnEnded('s2', 'empty', 1, true);
-    await vi.waitFor(() => expect(directPredict).toHaveBeenCalledTimes(5));
+    await vi.waitFor(() =>{  expect(directPredict).toHaveBeenCalledTimes(5); });
     await Promise.resolve();
     await Promise.resolve();
     expect(directController.active.value).toBeUndefined();
@@ -695,15 +695,15 @@ describe('conversation events in the client', () => {
       turns: [endedTurn(0), endedTurn(1, { outcome: 'interrupted', end_reason: 'user_cancelled' })],
       has_more: false,
     });
-    await vi.waitFor(() =>
-      expect(h.client.activeTurnEnd.value).toMatchObject({ outcome: 'interrupted', end_reason: 'user_cancelled' }),
+    await vi.waitFor(() =>{ 
+      expect(h.client.activeTurnEnd.value).toMatchObject({ outcome: 'interrupted', end_reason: 'user_cancelled' }); },
     );
 
     h.frame('s1', { type: 'turns.removed', turn_ids: [endedTurn(1).turn_id] });
-    await vi.waitFor(() => expect(h.client.activeTurnEnd.value).toMatchObject({ outcome: 'completed' }));
+    await vi.waitFor(() =>{  expect(h.client.activeTurnEnd.value).toMatchObject({ outcome: 'completed' }); });
 
     h.startTurn('s1', 1, 'msg_next', 'next');
-    await vi.waitFor(() => expect(h.client.activeTurnEnd.value).toBeUndefined());
+    await vi.waitFor(() =>{  expect(h.client.activeTurnEnd.value).toBeUndefined(); });
   });
 
   it('settles a compaction from its item or the cancel notice, never from the agent frame', async () => {
@@ -966,7 +966,7 @@ describe('model availability notices', () => {
   });
 
   it('keeps unavailable state after a failed profile write', async () => {
-    const h = await boot();
+    const h = await boot({ models: [{ id: 'stub', provider: 'p', model: 'stub', maxContextSize: 0 }] });
     h.frame('s1', { type: 'notice', level: 'warning', code: 'model.not_configured', title: 'old-model' });
     expect(h.client.status.value.model).toBe('—');
 
@@ -979,7 +979,7 @@ describe('model availability notices', () => {
   });
 
   it('clears unavailable state after a successful write or a valid agent state', async () => {
-    const h = await boot();
+    const h = await boot({ models: [{ id: 'stub', provider: 'p', model: 'stub', maxContextSize: 0 }] });
     h.frame('s1', { type: 'notice', level: 'warning', code: 'model.not_configured', title: 'old-model' });
     clientApiMock['updateSession'] = vi.fn<() => Promise<{ id: string }>>(async () => {
       await Promise.resolve();
@@ -1012,7 +1012,7 @@ describe('echoed steer prompt pruning', () => {
     h.frame('s1', { type: 'item.ended', turn_id: 't0', item: opener('u0', 'initial prompt') });
 
     await expect(h.client.steerPromptDirect(h.client.createPromptEnvelope({ text: 'first steer' }))).resolves.toBe('ok');
-    const firstPromptId = steerPrompt.mock.calls[0]![1].promptId!;
+    const firstPromptId = steerPrompt.mock.calls[0][1].promptId!;
     expect(promptStore().optimisticMessagesBySession['s1']).toHaveLength(1);
 
     h.frame('s1', {
@@ -1023,7 +1023,7 @@ describe('echoed steer prompt pruning', () => {
     expect(promptStore().optimisticMessagesBySession['s1']).toBeUndefined();
 
     await expect(h.client.steerPromptDirect(h.client.createPromptEnvelope({ text: 'second steer' }))).resolves.toBe('ok');
-    const secondPromptId = steerPrompt.mock.calls[1]![1].promptId!;
+    const secondPromptId = steerPrompt.mock.calls[1][1].promptId!;
     expect(promptStore().optimisticMessagesBySession['s1']).toHaveLength(1);
 
     h.frame('s1', {

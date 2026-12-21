@@ -105,10 +105,11 @@ export function readContextCompactionShapeInput(
     summary: readContextCompactionRawSummary(fields),
     legacySummaryMessage: readLegacySummaryMessage(fields),
     contextSummary: readOptionalString(fields, 'contextSummary'),
+    inFlightTurn: readContextMessageArray(fields, 'inFlightTurn'),
     compactedCount: readContextCompactedCount(fields),
     tokensBefore: readOptionalNumber(fields, 'tokensBefore') ?? 0,
     tokensAfter: readOptionalNumber(fields, 'tokensAfter'),
-    summaryOutputTokens: readOptionalNumber(fields, 'summaryOutputTokens'),
+    anchorInputTokens: readOptionalNumber(fields, 'anchorInputTokens'),
     keptUserMessageCount,
     keptHeadUserMessageCount: readOptionalNumber(fields, 'keptHeadUserMessageCount'),
     droppedCount: readOptionalNumber(fields, 'droppedCount'),
@@ -199,6 +200,16 @@ function readOptionalBoolean(record: UnknownRecord, key: string): boolean | unde
   return typeof value === 'boolean' ? value : undefined;
 }
 
+function readContextMessageArray(
+  record: UnknownRecord,
+  key: string,
+): readonly ContextMessage[] | undefined {
+  const value = record[key];
+  if (!Array.isArray(value)) return undefined;
+  const messages = value.filter(isContextMessage);
+  return messages.length === value.length ? messages : undefined;
+}
+
 function textOf(message: ContextMessage): string {
   let text = '';
   for (const part of message.content) {
@@ -224,10 +235,24 @@ export function computeUndoCut(state: readonly ContextMessage[], count: number):
   let cutIndex = -1;
   let removedCount = 0;
   let stoppedAtCompaction = false;
+  let compactionBoundary = -1;
+  for (let i = state.length - 1; i >= 0; i--) {
+    const message = state[i];
+    if (message?.origin?.kind !== 'compaction_summary') continue;
+    const retained = Math.max(0, message.compactionRetainedAfter ?? 0);
+    compactionBoundary = Math.min(i + retained, state.length - 1);
+    break;
+  }
   for (let i = state.length - 1; i >= 0 && remaining > 0; i--) {
     const message = state[i];
-    if (message === undefined || message.origin?.kind === 'injection') continue;
-    if (message.origin?.kind === 'compaction_summary') {
+    if (message === undefined || message.origin?.kind === 'injection') {
+      if (i === compactionBoundary) {
+        stoppedAtCompaction = true;
+        break;
+      }
+      continue;
+    }
+    if (i === compactionBoundary || message.origin?.kind === 'compaction_summary') {
       stoppedAtCompaction = true;
       break;
     }

@@ -1,8 +1,8 @@
 import Anthropic from '@anthropic-ai/sdk';
 
-import type { ResolvedEndpoint } from '#/llm/endpoint';
-import { headersToRecord, requestIdFromHeader } from '#/llm/protocol/kit/http';
-import { defineProtocol } from '#/llm/protocol/protocol';
+import type { ResolvedEndpoint } from '@moonshot-ai/core/llm/endpoint';
+import { headersToRecord, requestIdFromHeader } from '@moonshot-ai/core/llm/protocol/kit/http';
+import { defineProtocol } from '@moonshot-ai/core/llm/protocol/protocol';
 
 import { getAnthropicModelCapability } from './capability';
 import { createDecoder, decodeError, replay, type RawChunk, type RawResponse } from './decode';

@@ -236,7 +236,7 @@ describe('AgentGoalJudgeService', () => {
       stubLog(),
       subagents as never,
       {} as never,
-      { current: { handleOf: () => undefined }, onDidChange: () => ({ dispose: () => {} }) } as never,
+      { current: { handleOf: () => {} }, onDidChange: () => ({ dispose: () => {} }) } as never,
     );
 
     expect(await service.evaluate(goal, { mode: 'completion', useSubagent: true })).toEqual({

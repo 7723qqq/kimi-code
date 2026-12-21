@@ -206,7 +206,7 @@ describe('registerDeepLinkScheme', () => {
     mocks.app.setAsDefaultProtocolClient.mockImplementationOnce(() => {
       throw new Error('registry write failed');
     });
-    expect(() => registerDeepLinkScheme()).not.toThrow();
+    expect(() =>{  registerDeepLinkScheme(); }).not.toThrow();
   });
 });
 

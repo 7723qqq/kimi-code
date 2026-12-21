@@ -2,10 +2,11 @@ import { createHash } from 'node:crypto';
 import { abortable } from '#/_base/utils/abort';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IBlobStore } from '#/persistence/interface/blobStore';
+import type {
+  IAgentBlobService} from './agentBlobService';
 import {
   BLOBREF_PROTOCOL,
   type DehydratedParts,
-  IAgentBlobService,
   MISSING_MEDIA_PLACEHOLDER,
   type PendingBlob,
 } from './agentBlobService';
@@ -128,7 +129,7 @@ export class AgentBlobServiceImpl implements IAgentBlobService {
     const cached = this.cache.get(hash);
     if (cached !== undefined) return cached;
 
-    const read = this.blobs.get(this.storageScope, hash).catch(() => undefined);
+    const read = this.blobs.get(this.storageScope, hash).catch(() => {});
     const payload = signal === undefined ? await read : await abortable(read, signal);
     signal?.throwIfAborted();
     if (payload === undefined) return undefined;

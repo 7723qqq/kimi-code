@@ -4,7 +4,7 @@ import type { LlmRequest } from '@moonshot-ai/core/llm/request';
 import { describe, expect, it } from 'bun:test';
 
 import type { IDisposable } from '#/_base/di/lifecycle';
-import { IEventBus } from '#/app/event/eventBus';
+import type { IEventBus } from '#/app/event/eventBus';
 import {
   event2FromRecord,
   type Event2,

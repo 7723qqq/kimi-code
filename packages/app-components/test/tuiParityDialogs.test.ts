@@ -63,6 +63,8 @@ vi.mock('@moonshot-ai/app-client/client', () => ({
   }),
   useKimiWebClient: () => ({
     getUsage: apiMocks.getUsage,
+    activeSessionId: ref(null),
+    sessionStats: ref(null),
   }),
 }));
 

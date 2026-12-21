@@ -18,7 +18,6 @@ import { createToolSelectResolver } from "./toolSelectPolicy";
 import { createManagedInstructionsResolver } from "./managedInstructionsPolicy";
 import { RequestMetadataTracker, createRequestMetadataResolver } from "./requestMetadata";
 import { IAgentMediaResolverService } from "#/agent/media/mediaResolver";
-import { ISessionTokenCountingService } from "#/features/tokenCounting/session/sessionTokenCounting";
 import { IAgentToolSelectService } from "#/features/toolSelect/toolSelect";
 import { IAgentToolActivationService } from "#/agent/toolActivation/toolActivation";
 import { ISessionRequestAttributionService } from "#/session/requestAttribution/requestAttribution";
@@ -61,7 +60,7 @@ import { IAgentGoalService } from "#/features/goal/goalService";
 import { GoalUpdated } from "#/features/goal/goalOps";
 import { ICompletionGuardService } from "#/features/completionGuard/completionGuard";
 import { IAgentCacheBreakService } from "#/features/usage/agent/cacheBreak";
-import { emptyUsage as emptyHumanUsage, usageFromCore } from "#/human/llm/usage";
+import { emptyUsage } from "@moonshot-ai/core/llm/usage";
 import { IAgentContextMemoryService } from "#/agent/contextMemory/contextMemory";
 import { AgentSpaceImpl } from "#/agent/agentContext/agentSpace";
 import { IAgentScopeContext } from "#/agent/scopeContext/scopeContext";
@@ -94,12 +93,11 @@ import { IProviderCatalogService } from "#/features/providerCatalog/catalog/prov
 import { requestModelOf } from "#/features/providerCatalog/catalog/requester";
 import { sessionHeaderEntries } from "#/features/providerCatalog/catalog/session-header";
 import { IManagedPolicyService, withManagedInstructions } from "#/app/managedPolicy/managedPolicy";
-import { createUserMessage, type ContentPart, type Message, type SystemMessage, type ToolDescription as Tool, type UserMessage } from "@moonshot-ai/core/llm/message";
+import { createUserMessage, isVacuousContentPart, type ContentPart, type Message, type SystemMessage, type ToolDescription as Tool, type UserMessage } from "@moonshot-ai/core/llm/message";
 import { IAgentProfileService, type ApplyProfileOptions, type BindAgentInput, type ProfileBindingSnapshot, type ProfileData, type ProfileModelContext, type ProfileSetModelResult, type ProfileUpdateData, type ResolvedAgentProfile, type SystemPromptContext } from "#/agent/profile/profile";
 import type { LlmRequest, LlmRequestModel, ThinkingEffort } from "@moonshot-ai/core/llm/request";
 import { requesterContents, type InitializedLlmRequester, type InitializedLlmRequestPart, type LlmRequestPart } from "@moonshot-ai/core/llm/requester";
 import { createLlmRequesterExecution } from "@moonshot-ai/core/llm/policy/policy";
-import { withCompactionUsageBudget } from "#/agent/fullCompaction/compactionBudget";
 import { IAgentLoopSeed, IAgentLoopService, type LoopCancelOptions, type LoopCancelTarget, type LoopDetachedTask, type LoopErrorHandler, type LoopErrorHandlerRegistrationOptions, type LoopNotify, type LoopNotifyMessage, type LoopNotifyHandle, type LoopRequestContent, type LoopSnapshot, type LoopSubmitOptions, type LoopSubmitResult, type PromptAdmission, type PromptCompletion, type PromptHandle, type PromptLaunchOutcome, type PromptLaunchResult, type PromptPayload, type PromptSnapshot, type PromptSubmitContext, type PromptWaitMode, type PromptWaitOptions, type SteerResult, type Turn, type TurnResult } from "./loop";
 import { EMPTY_LOOP_PROMPT, contextFromHistoryEntry, historyFromContext, historyFromContextPreservingToolNotes } from "./history";
 import { createLoop, createMaxStepsHook, normalizeLlmOutcome, outcomeForError, pairedRequestMessages, type Loop, type LoopEmitted, type LoopGate, type LoopHold, type LoopHoldKind, type QuiesceAndCloseOptions, type FullLoopLlmRequester, type LoopHooks, type MessageAppendingEvent, type TurnStartingEvent } from "@moonshot-ai/core/loop/index";
@@ -138,6 +136,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   private readonly errorHandlers: LoopErrorHandler[] = [];
   private readonly clientPromptAdmissions: ClientPromptAdmission[] = [];
   private readonly suppressedTaskNotifications = new Set<string>();
+  private readonly hiddenReadMediaCallIds = new Set<string>();
   private readonly promptWaitListeners = new Set<() => void>();
   private taskReconciliation: Promise<void> | undefined;
   readonly loop: Loop;
@@ -175,7 +174,6 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     @IAgentStateService private readonly states: IAgentStateService,
     @IWireService private readonly wire: IWireService,
     @IInstantiationService private readonly instantiation: IInstantiationService,
-    @ISessionTokenCountingService private readonly tokenCounting: ISessionTokenCountingService,
     @IProviderCatalogService private readonly providerCatalog: IProviderCatalogService,
     @IBootstrapService private readonly bootstrap: IBootstrapService,
     @ISessionRequestAttributionService attribution: ISessionRequestAttributionService,
@@ -191,6 +189,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     @IManagedPolicyService private readonly managedPolicy: IManagedPolicyService,
     @ref(IAgentGoalService) private readonly goal?: LiveRef<IAgentGoalService>,
     @ref(ICompletionGuardService) private readonly completionGuard?: LiveRef<ICompletionGuardService>,
+    @ref(IAgentTaskService) private readonly taskService?: LiveRef<IAgentTaskService>,
   ) {
     super();
     this.activeGoal = this.isActiveGoal();
@@ -300,6 +299,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     const loop = createLoop({
       llmObserver: this.observer,
       shouldQueueTaskNotification: (taskId) => !this.suppressedTaskNotifications.has(taskId),
+      hasRunningBackgroundTasks: () => this.hasRunningBackgroundTasks(),
       completionMessage: (input: ToolCompletionInput) => {
         const handler = this.toolExecutor.handlerForCall(input.toolCall.id);
         if (handler?.snapshot().fields.task === undefined) {
@@ -665,7 +665,6 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
         providerType: model.providerType,
       },
       policy: {
-        resolvers: [{ id: 'compaction-budget', resolve: async (request: LlmRequest) => withCompactionUsageBudget(request) }],
         retry: {
           maxAttemptsPerStep: this.config.get<LoopControl>(LOOP_CONTROL_SECTION)?.maxAttemptsPerStep,
           infiniteRetry: this.infiniteRetryEnabled,
@@ -689,7 +688,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     policy.addRecovery(transportRecovery);
     policy.addRecovery(createStructureRecovery(structurePolicy));
     policy.addResolver(createToolSelectResolver(() => this.toolSelect));
-    registerAgentMediaTools(policy);
+    registerAgentMediaTools(policy, this.hiddenReadMediaCallIds);
     policy.addResolver(createStructureResolver(structurePolicy));
     registerAgentMediaPolicy(policy, this.mediaResolver);
     policy.addResolver(createRequestBudgetResolver({ config: this.config, logger: this.logger }));
@@ -828,36 +827,44 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       .invokeFunction((accessor) => accessor.get(IAgentContextMemoryService))
       .get();
     const messages = loop.state.messages;
+    const normalized = historyFromContextPreservingToolNotes(context).filter(
+      (message) => !isVacuousPartialAssistant(message),
+    );
+    const merged: Message[] = [];
     let cursor = 0;
     let subsequence = true;
     for (const message of messages) {
-      while (cursor < context.length) {
-        const candidate = context[cursor];
+      while (cursor < normalized.length) {
+        const candidate = normalized[cursor];
         if (candidate !== undefined && sameContextMessage(message, candidate)) break;
+        if (candidate !== undefined) merged.push(candidate);
         cursor += 1;
       }
-      if (cursor === context.length) {
+      if (cursor === normalized.length) {
         subsequence = false;
         break;
       }
+      merged.push(message);
       cursor += 1;
     }
     if (subsequence) {
-      if (context.length !== messages.length) {
-        const ack = loop.setContext(historyFromContextPreservingToolNotes(context), 'append');
+      while (cursor < normalized.length) {
+        const candidate = normalized[cursor];
+        if (candidate !== undefined) merged.push(candidate);
+        cursor += 1;
+      }
+      if (merged.length !== messages.length) {
+        const ack = loop.setContext(merged, 'append');
         if (ack?.type === 'context.settled') this.replacedHistory = undefined;
       }
       return;
     }
     if (loop.state.turn !== undefined) return;
     const known = new Set(messages.map(messageSignature));
-    const missing = context.filter((message) => !known.has(messageSignature(message)));
+    const missing = normalized.filter((message) => !known.has(messageSignature(message)));
     if (missing.length === 0) return;
     this.replacedHistory = undefined;
-    loop.setContext(
-      [...messages, ...historyFromContextPreservingToolNotes(missing)],
-      'compaction',
-    );
+    loop.setContext([...messages, ...missing], 'compaction');
   }
 
   replaceHistory(messages: readonly Message[], reason?: string, onAccepted?: () => void): boolean {
@@ -989,6 +996,12 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     return parseBooleanEnv(this.bootstrap.getEnv(KIMI_CODE_INFINITE_RETRY_ENV)) === true;
   }
 
+  private hasRunningBackgroundTasks(): boolean {
+    const taskService = this.taskService?.current;
+    if (taskService === undefined) return false;
+    return taskService.list(true).some((task) => task.detached === true);
+  }
+
   private projectTaskEvent(event: LoopEmitted): void {
     if (event.type === 'tool.ended' && event.detached && event.taskId !== undefined) {
       const handler = this.toolExecutor.handler(event.taskId);
@@ -1022,9 +1035,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     let cacheBreak: CoreLoopEvent['cacheBreak'];
     if (enriched.type === 'llm.ended' && enriched.outcome.type === 'done') {
       cache = this.observer.lastTurnCache();
-      const usage = enriched.outcome.usage === undefined
-        ? emptyHumanUsage()
-        : (usageFromCore(enriched.outcome.usage) ?? emptyHumanUsage());
+      const usage = enriched.outcome.usage ?? emptyUsage();
       cacheBreak = this.cacheBreak.observe({
         usage,
         cache,
@@ -1779,6 +1790,15 @@ function createThrowingRequester(error: unknown): FullLoopLlmRequester {
   return requester;
 }
 
+function isVacuousPartialAssistant(message: Message): boolean {
+  return (
+    message.role === 'assistant' &&
+    message.attributes?.partial === true &&
+    message.toolCalls.length === 0 &&
+    message.content.every(isVacuousContentPart)
+  );
+}
+
 function sameContextMessage(
   left: Message,
   right: { readonly role?: string; readonly content?: unknown; readonly toolCalls?: unknown; readonly toolCallId?: string },
@@ -1793,5 +1813,16 @@ function messageSignature(message: {
   readonly toolCalls?: unknown;
   readonly toolCallId?: string;
 }): string {
-  return JSON.stringify([message.role, message.content, message.toolCalls ?? [], message.toolCallId]);
+  return stableJson([message.role, message.content, message.toolCalls ?? [], message.toolCallId]);
+}
+
+function stableJson(value: unknown): string {
+  return JSON.stringify(value, (_key, item: unknown) => {
+    if (item === null || typeof item !== 'object' || Array.isArray(item)) return item;
+    return Object.fromEntries(
+      Object.entries(item)
+        .filter(([, entry]) => entry !== undefined)
+        .toSorted(([left], [right]) => left.localeCompare(right)),
+    );
+  });
 }

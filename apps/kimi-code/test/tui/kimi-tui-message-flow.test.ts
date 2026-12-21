@@ -25,6 +25,7 @@ import {
   type Component,
   type TuiMouseEvent,
 } from '@moonshot-ai/pi-tui';
+import { call, held, say, startFakeModel } from '@moonshot-ai/testkit/model';
 import chalk from 'chalk';
 
 import { kimiCodePluginMarketplaceUrl } from '#/constant/region-urls';
@@ -65,9 +66,9 @@ import { OAUTH_LOGIN_REQUIRED_CODE } from '#/tui/constant/kimi-tui';
 import { MOON_SPINNER_FRAMES } from '#/tui/constant/rendering';
 import { STREAMING_UI_FLUSH_MS } from '#/tui/constant/streaming';
 import type { FollowUpBehavior, FollowUpDelivery } from '#/tui/config';
-import { SessionReplayRenderer } from '#/tui/controllers/session-replay';
+import type { SessionReplayRenderer } from '#/tui/controllers/session-replay';
 import { StreamingUIController, type StreamingUIHost } from '#/tui/controllers/streaming-ui';
-import { SurveyController } from '#/tui/controllers/survey-controller';
+import type { SurveyController } from '#/tui/controllers/survey-controller';
 import { KimiTUI, type KimiTUIStartupInput, type TUIState } from '#/tui/kimi-tui';
 import {
   type InlineSkillActivation,
@@ -75,7 +76,7 @@ import {
   type TranscriptEntry,
   isPromptQueuedMessage,
 } from '#/tui/types';
-import { ImageAttachmentStore } from '#/tui/utils/image-attachment-store';
+import type { ImageAttachmentStore } from '#/tui/utils/image-attachment-store';
 import { extractMediaAttachments, type ExtractionResult } from '#/tui/utils/image-placeholder';
 import { firstTokenAverageMs, formatStatDuration } from '#/tui/utils/session-stats';
 import {
@@ -97,9 +98,9 @@ import type { RenderTimerHandle } from '#/utils/render-clock';
 void mock.module('#/utils/client-configs', () => ({
   clientConfigs: {
     region: mock(() => 'mainland-cn'),
-    get: mock(async () => undefined),
-    fetch: mock(async () => undefined),
-    peek: mock(() => undefined),
+    get: mock(async () => {}),
+    fetch: mock(async () => {}),
+    peek: mock(() => {}),
     reset: mock(),
   },
 }));
@@ -2804,7 +2805,7 @@ describe('KimiTUI message flow', () => {
     await (
       driver as unknown as { refreshSkillCommands(s: unknown): Promise<void> }
     ).refreshSkillCommands(session);
-    const emit = (event: Event) => driver.sessionEventHandler.handleEvent(event, () => {});
+    const emit = (event: Event) =>{  driver.sessionEventHandler.handleEvent(event, () => {}); };
     driver.appendTranscriptEntry({
       id: 'previous-user',
       kind: 'user',
@@ -3024,8 +3025,8 @@ describe('KimiTUI message flow', () => {
     expect(driver.streamingUI.getTurnContext()).toEqual({ turnId: undefined, step: 3 });
 
     driver.handleUserInput('/effort low');
-    await waitForAssertion(() =>
-      expect(stripSgr(renderTranscript(driver))).toContain('Thinking set to low.'),
+    await waitForAssertion(() =>{ 
+      expect(stripSgr(renderTranscript(driver))).toContain('Thinking set to low.'); },
     );
     expect(session.setThinking).toHaveBeenCalledWith('low');
     expect(stripSgr(renderTranscript(driver))).not.toContain('Takes effect from the next turn.');
@@ -3037,8 +3038,8 @@ describe('KimiTUI message flow', () => {
     expect(driver.streamingUI.getTurnContext()).toEqual({ turnId: '2', step: 0 });
 
     driver.handleUserInput('/effort high');
-    await waitForAssertion(() =>
-      expect(stripSgr(renderTranscript(driver))).toContain('Thinking set to high.'),
+    await waitForAssertion(() =>{ 
+      expect(stripSgr(renderTranscript(driver))).toContain('Thinking set to high.'); },
     );
     expect(session.setThinking).toHaveBeenCalledWith('high');
     expect(stripSgr(renderTranscript(driver))).not.toContain('Takes effect from the next turn.');
@@ -3050,10 +3051,10 @@ describe('KimiTUI message flow', () => {
     expect(driver.streamingUI.getTurnContext()).toEqual({ turnId: '2', step: 1 });
 
     driver.handleUserInput('/effort max');
-    await waitForAssertion(() =>
+    await waitForAssertion(() =>{ 
       expect(stripSgr(renderTranscript(driver))).toContain(
         'Thinking set to max. Takes effect from the next turn.',
-      ),
+      ); },
     );
     expect(session.setThinking).toHaveBeenCalledWith('max');
   });
@@ -3127,8 +3128,8 @@ describe('KimiTUI message flow', () => {
     ]);
 
     resolveSetModel();
-    await waitForAssertion(() =>
-      expect(session.prompt).toHaveBeenCalledWith('after switch', { promptId: expect.any(String) }),
+    await waitForAssertion(() =>{ 
+      expect(session.prompt).toHaveBeenCalledWith('after switch', { promptId: expect.any(String) }); },
     );
     expect(calls).toEqual([
       'compact',
@@ -3207,8 +3208,8 @@ describe('KimiTUI message flow', () => {
     ]);
 
     resolveSetModel();
-    await waitForAssertion(() =>
-      expect(session.prompt).toHaveBeenCalledWith('first after', { promptId: expect.any(String) }),
+    await waitForAssertion(() =>{ 
+      expect(session.prompt).toHaveBeenCalledWith('first after', { promptId: expect.any(String) }); },
     );
   });
 
@@ -3251,8 +3252,8 @@ describe('KimiTUI message flow', () => {
 
     driver.drainQueueIfIdle();
 
-    await waitForAssertion(() =>
-      expect(session.prompt).toHaveBeenCalledWith('after switch', { promptId: expect.any(String) }),
+    await waitForAssertion(() =>{ 
+      expect(session.prompt).toHaveBeenCalledWith('after switch', { promptId: expect.any(String) }); },
     );
     expect(session.setModel).not.toHaveBeenCalled();
   });
@@ -4070,9 +4071,34 @@ command = "vim"
       }),
       'k2',
     );
+    expect(harness.submitFeedback).toHaveBeenCalledWith(
+      expect.not.objectContaining({ contact: expect.anything() }),
+      'k2',
+    );
     expect(harness.track).toHaveBeenCalledWith('feedback_submitted', undefined);
     const transcript = stripSgr(renderTranscript(driver));
     expect(transcript).toContain('Feedback ID: 3');
+  });
+
+  it('forwards optional contact email from promptFeedbackInput to submitFeedback', async () => {
+    const { driver, harness } = await makeDriver(makeSession());
+    const feedbackDriver = driver as unknown as FeedbackDriver;
+    promptFeedbackInputMock.mockImplementation(async () => ({
+      value: 'useful feedback',
+      contact: 'user@example.com',
+    }));
+    promptFeedbackAttachmentMock.mockImplementation(async () => 'logs');
+    harness.submitFeedback.mockResolvedValueOnce({ kind: 'ok', feedbackId: 8 });
+
+    await handleFeedbackCommand(feedbackDriver as any);
+
+    expect(harness.submitFeedback).toHaveBeenCalledWith(
+      expect.objectContaining({
+        content: 'useful feedback',
+        contact: 'user@example.com',
+      }),
+      'k2',
+    );
   });
 
   it('forwards the selected attachment level and surfaces partial attachment upload failures', async () => {
@@ -4142,7 +4168,7 @@ command = "vim"
   it('does not track feedback when the dialog is cancelled', async () => {
     const { driver, harness } = await makeDriver(makeSession());
     const feedbackDriver = driver as unknown as FeedbackDriver;
-    promptFeedbackInputMock.mockImplementation(async () => undefined);
+    promptFeedbackInputMock.mockImplementation(async () => {});
     harness.track.mockClear();
 
     await handleFeedbackCommand(feedbackDriver as any);
@@ -6047,7 +6073,7 @@ command = "vim"
       await writeFile(sourcePath, 'example video');
       const promptWithSkills = mock(async (_input: unknown) => {})
         .mockRejectedValueOnce(new Error('Skill dispatch failed'))
-        .mockResolvedValue(undefined);
+        .mockResolvedValue();
       const session = makeSession({
         promptWithSkills,
         listSkills: mock(async () => [
@@ -6669,14 +6695,14 @@ command = "vim"
         steer: mock(
           () =>
             new Promise<PromptSubmissionResult>((resolve) => {
-              resolveSteer = () =>
+              resolveSteer = () =>{ 
                 resolve({
                   promptId: 'prompt-transformed',
                   createdAt: '2026-01-01T00:00:00.000Z',
                   state: 'running',
                   steered: true,
                   turnId: 1,
-                });
+                }); };
             }),
         ),
       });
@@ -7759,7 +7785,7 @@ command = "vim"
         content: [{ type: 'text', text: 'msg1' }],
         queueLength: 2,
       } as Event,
-      (item) => driver.sendQueuedMessage(session, item),
+      (item) =>{  driver.sendQueuedMessage(session, item); },
     );
 
     expect(driver.state.queuedMessages).toEqual([]);
@@ -8020,7 +8046,7 @@ command = "vim"
           }),
       ),
     });
-    return { session, resolve: () => resolve(), reject: (error) => reject(error) };
+    return { session, resolve: () =>{  resolve(); }, reject: (error) =>{  reject(error); } };
   }
 
   it('steers fresh input into the running turn while a WaitFor call is running', async () => {
@@ -8435,7 +8461,7 @@ command = "vim"
     expect(stats.stepCount).toBe(latencies.length);
     expect(firstTokenAverageMs(stats)).toBe(reference);
 
-    const rendered = stripSgr(driver.state.statusSurface.render(120).join('\n')).replace(
+    const rendered = stripSgr(driver.state.statusSurface.render(120).join('\n')).replaceAll(
       /\s+/g,
       ' ',
     );
@@ -9041,6 +9067,297 @@ capabilities = ["image_in", "video_in"]
       }
     },
   );
+
+  it('resumes a blocked or paused goal during and after live turns with the real engine', async () => {
+    const homeDir = await makeTempHome();
+    const workDir = await mkdtemp(join(tmpdir(), 'kimi-code-tui-goal-resume-'));
+    tempDirs.push(workDir);
+    const model = await startFakeModel();
+    model.lane('subagent').unscripted({ reply: say('{"ok": false, "reason": "The goal is blocked waiting for the API token."}') });
+    model.script(
+      call('UpdateGoal', { status: 'blocked' }),
+      say('Blocked: waiting for an API token.'),
+      held('normal-turn-1', say('Token accepted, working on the feature.')),
+      call('UpdateGoal', { status: 'blocked' }),
+      say('Blocked again: waiting for the design spec.'),
+      held('normal-turn-2', say('Reviewing the design spec.')),
+      held('normal-turn-3', say('Checking the remaining edge cases.')),
+      held('continuation-after-idle-resume', say('Making progress after idle resume.')),
+      call('UpdateGoal', { status: 'blocked' }),
+      say('Blocked for a shell check.'),
+      call('UpdateGoal', { status: 'blocked' }),
+      say('Blocked for SDK shell check.'),
+      call('UpdateGoal', { status: 'blocked' }),
+      say('Blocked for final review.'),
+      held('final-user-turn', say('Reviewing the final diff.')),
+      call('UpdateGoal', { status: 'complete' }),
+      say('Feature shipped, goal complete.'),
+    );
+    await writeFile(
+      join(homeDir, 'config.toml'),
+      `
+default_model = "stub"
+
+[providers.stub]
+type = "kimi"
+base_url = "${model.baseUrl}"
+api_key = "test-key"
+
+[models.stub]
+provider = "stub"
+model = "stub"
+max_context_size = 262144
+`,
+      'utf-8',
+    );
+
+    let harness: ReturnType<typeof createKimiHarness> | undefined;
+    let driver: MessageDriver | undefined;
+    try {
+      harness = createKimiHarness({
+        homeDir,
+        identity: { productName: 'kimi-code-cli', version: '0.0.0-test', platform: 'kimi_code_cli' },
+      });
+      const startupInput = { ...makeStartupInput(), workDir };
+      startupInput.cliOptions.model = 'stub';
+      driver = new KimiTUI(harness, startupInput) as unknown as MessageDriver;
+      spyOn(driver.state.ui, 'requestRender').mockImplementation(() => {});
+      spyOn(driver.state.terminal, 'setProgress').mockImplementation(() => {});
+      driver.persistInputHistory = mock(async () => {});
+      await driver.init();
+      const session = await harness.createSession({ workDir, permission: 'auto' });
+      await driver.setSession(session);
+      await driver.syncRuntimeState(session);
+      driver.sessionEventHandler.startSubscription();
+
+      const startedTurns = new Map<number, Extract<Event, { type: 'turn.started' }>>();
+      let shellStarts = 0;
+      session.onEvent((event) => {
+        if (event.type === 'turn.started') { startedTurns.set(event.turnId, event); console.error('[turn] start', (event as any).agentId, event.turnId, JSON.stringify(event.origin)); }
+        if (event.type === 'turn.ended') console.error('[turn] end', (event as any).agentId, event.turnId, event.reason, event.continuation, JSON.stringify(event.error?.code));
+        if (event.type === 'shell.started') shellStarts += 1;
+      });
+      const continuationTurns = () =>
+        [...startedTurns.values()].filter(
+          (event) => event.origin?.kind === 'system_trigger' && event.origin.name === 'goal_continuation',
+        );
+      const userTurns = () =>
+        [...startedTurns.values()].filter((event) => event.origin?.kind === 'user' && event.prompt !== undefined);
+      const transcriptText = (): string => {
+        driver!.state.transcriptContainer.invalidate();
+        return renderTranscript(driver!);
+      };
+
+      driver.handleUserInput('/goal Ship feature X');
+      await waitForAssertion(() => {
+        console.error('[check]', driver!.state.appState.streamingPhase, driver!.state.appState.goal?.status);
+        expect(driver!.state.appState.streamingPhase).toBe('idle');
+        expect(driver!.state.appState.goal?.status).toBe('blocked');
+        expect(transcriptText()).toContain('Blocked: waiting for an API token.');
+      });
+      expect((await session.getGoal()).goal).toMatchObject({ status: 'blocked', turnsUsed: 1 });
+      expect(model.requests('main')).toHaveLength(2);
+      expect(userTurns().map((event) => event.prompt)).toEqual(['Ship feature X']);
+      expect(continuationTurns()).toHaveLength(0);
+
+      driver.handleUserInput('I added the API token, please continue.');
+      const firstLiveRequest = await model.hold('normal-turn-1').reached();
+      await waitForAssertion(() => {
+        expect(driver!.state.appState.streamingPhase).not.toBe('idle');
+      });
+      expect(firstLiveRequest.remindersSinceReply.join('\n')).toContain(
+        'If the user does ask you to work on it, call UpdateGoal with `active` before resuming goal-driven work.',
+      );
+      expect(driver.state.appState.goal?.status).toBe('blocked');
+
+      driver.handleUserInput('/goal resume');
+      await waitForAssertion(() => {
+        expect(driver!.state.appState.goal?.status).toBe('active');
+      });
+      expect(driver.state.editor.getText()).toBe('');
+      expect(driver.state.queuedMessages).toEqual([]);
+      expect(renderTranscript(driver)).not.toContain('Cannot /goal while streaming');
+      expect(renderTranscript(driver)).toContain('Goal resumed by the user.');
+      expect(model.requests('main')).toHaveLength(3);
+      expect(continuationTurns()).toHaveLength(0);
+
+      model.hold('normal-turn-1').release();
+      await waitForAssertion(() => {
+        expect(driver!.state.appState.streamingPhase).toBe('idle');
+        expect(driver!.state.appState.goal?.status).toBe('blocked');
+        expect(transcriptText()).toContain('Blocked again: waiting for the design spec.');
+      });
+      expect(continuationTurns()).toHaveLength(1);
+      expect(userTurns()).toHaveLength(2);
+      expect(model.requests('main')).toHaveLength(5);
+      expect((await session.getGoal()).goal).toMatchObject({ status: 'blocked', turnsUsed: 3 });
+      expect(driver.state.queuedMessages).toEqual([]);
+      expect(
+        driver.state.transcriptEntries.some(
+          (entry) => entry.kind === 'user' && entry.content === 'Resume the active goal.',
+        ),
+      ).toBe(false);
+
+      driver.handleUserInput('Here is the design spec, take another look.');
+      await model.hold('normal-turn-2').reached();
+      driver.handleUserInput('/goal resume');
+      await waitForAssertion(() => {
+        expect(driver!.state.appState.goal?.status).toBe('active');
+      });
+      expect(driver.state.editor.getText()).toBe('');
+      expect(driver.state.queuedMessages).toEqual([]);
+
+      driver.state.editor.onEscape?.();
+      await waitForAssertion(async () => {
+        expect(driver!.state.appState.streamingPhase).toBe('idle');
+        expect((await session.getGoal()).goal).toMatchObject({
+          status: 'paused',
+          terminalReason: 'Paused after interruption',
+          turnsUsed: 3,
+        });
+        expect(model.requests('main')).toHaveLength(6);
+        expect(model.requests('main')[5]?.state).toBe('aborted');
+      });
+      expect(transcriptText()).toContain("Goal paused due to user's interruption");
+      expect(continuationTurns()).toHaveLength(1);
+      expect(driver.state.queuedMessages).toEqual([]);
+
+      driver.handleUserInput('One more check before resuming.');
+      await model.hold('normal-turn-3').reached();
+      driver.handleUserInput('/goal resume');
+      await waitForAssertion(() => {
+        expect(driver!.state.appState.goal?.status).toBe('active');
+      });
+      driver.state.editor.onEscape?.();
+      await waitForAssertion(async () => {
+        expect(driver!.state.appState.streamingPhase).toBe('idle');
+        expect((await session.getGoal()).goal).toMatchObject({
+          status: 'paused',
+          terminalReason: 'Paused after interruption',
+          turnsUsed: 3,
+        });
+        expect(model.requests('main')).toHaveLength(7);
+        expect(model.requests('main')[6]?.state).toBe('aborted');
+      });
+      expect(continuationTurns()).toHaveLength(1);
+      expect(driver.state.queuedMessages).toEqual([]);
+
+      driver.handleUserInput('/goal resume');
+      await model.hold('continuation-after-idle-resume').reached();
+      expect(model.requests('main')[7]?.metadata?.turnTrigger).toBe('goal_continuation');
+      expect(continuationTurns()).toHaveLength(2);
+      expect(userTurns()).toHaveLength(4);
+      expect((await session.getGoal()).goal).toMatchObject({ status: 'active', turnsUsed: 4 });
+      expect(driver.state.queuedMessages).toEqual([]);
+
+      driver.handleUserInput('/goal pause');
+      await waitForAssertion(async () => {
+        expect((await session.getGoal()).goal?.status).toBe('paused');
+        expect(model.requests('main')[7]?.state).toBe('aborted');
+        expect(transcriptText()).toContain('Goal paused. Use `/goal resume` to continue.');
+      });
+      driver.handleUserInput('/goal resume');
+      await waitForAssertion(async () => {
+        expect(driver!.state.appState.streamingPhase).toBe('idle');
+        expect((await session.getGoal()).goal).toMatchObject({ status: 'blocked', turnsUsed: 5 });
+        expect(transcriptText()).toContain('Blocked for a shell check.');
+        expect(model.requests('main')).toHaveLength(10);
+      });
+      expect(continuationTurns()).toHaveLength(3);
+      expect(userTurns()).toHaveLength(4);
+      expect(model.requests('main')[7]?.state).toBe('aborted');
+
+      driver.state.editor.inputMode = 'bash';
+      driver.state.appState.inputMode = 'bash';
+      driver.handleUserInput('sleep 0.2');
+      await waitForAssertion(() => {
+        expect(driver!.state.appState.streamingPhase).toBe('shell');
+        expect(shellStarts).toBe(1);
+      });
+      driver.handleUserInput('/goal resume');
+      await waitForAssertion(() => {
+        expect(driver!.state.appState.goal?.status).toBe('active');
+      });
+      expect(driver.state.editor.getText()).toBe('');
+      expect(driver.state.queuedMessages).toEqual([]);
+      expect(continuationTurns()).toHaveLength(3);
+
+      await waitForAssertion(async () => {
+        expect(driver!.state.appState.streamingPhase).toBe('idle');
+        expect((await session.getGoal()).goal).toMatchObject({ status: 'blocked', turnsUsed: 6 });
+        expect(transcriptText()).toContain('Blocked for SDK shell check.');
+        expect(model.requests('main')).toHaveLength(12);
+      });
+      expect(continuationTurns()).toHaveLength(4);
+      expect(model.requests('main')[10]?.metadata?.turnTrigger).toBe('goal_continuation');
+      expect(model.requests('main')[10]?.texts('user').join('\n')).toContain('<bash-stdout>');
+
+      const sdkShell = session.runShellCommand('sleep 0.21');
+      await waitForAssertion(async () => {
+        const context = await session.getContext();
+        expect(JSON.stringify(context.history)).toContain('sleep 0.21');
+      });
+      expect(shellStarts).toBe(1);
+      driver.handleUserInput('/goal resume');
+      await waitForAssertion(() => {
+        expect(driver!.state.appState.goal?.status).toBe('active');
+      });
+      expect(continuationTurns()).toHaveLength(4);
+      await sdkShell;
+
+      await waitForAssertion(async () => {
+        expect(driver!.state.appState.streamingPhase).toBe('idle');
+        expect((await session.getGoal()).goal).toMatchObject({ status: 'blocked', turnsUsed: 7 });
+        expect(transcriptText()).toContain('Blocked for final review.');
+        expect(model.requests('main')).toHaveLength(14);
+      });
+      expect(continuationTurns()).toHaveLength(5);
+      expect(model.requests('main')[12]?.metadata?.turnTrigger).toBe('goal_continuation');
+
+      driver.handleUserInput('Review the final diff.');
+      await model.hold('final-user-turn').reached();
+      driver.handleUserInput('/goal resume');
+      await waitForAssertion(() => {
+        expect(driver!.state.appState.goal?.status).toBe('active');
+      });
+      const pausedBeforeCancel = new Promise<void>((resolve) => {
+        const unsubscribe = session.onEvent((event) => {
+          if (
+            event.type === 'goal.updated' &&
+            event.change?.kind === 'lifecycle' &&
+            event.change.status === 'paused' &&
+            event.change.actor === 'user'
+          ) {
+            unsubscribe();
+            resolve();
+          }
+        });
+      });
+      driver.handleUserInput('/goal pause');
+      await pausedBeforeCancel;
+      driver.handleUserInput('/goal resume');
+      await waitForAssertion(async () => {
+        expect(driver!.state.appState.streamingPhase).toBe('idle');
+        expect((await session.getGoal()).goal).toBeNull();
+        expect(model.requests('main')).toHaveLength(17);
+      });
+      expect(model.requests('main')[14]?.state).toBe('aborted');
+      expect(continuationTurns()).toHaveLength(6);
+      expect(userTurns()).toHaveLength(5);
+      expect(transcriptText()).toContain('Feature shipped, goal complete.');
+      expect(
+        model
+          .requests('main')
+          .every((request) => !request.texts('user').some((text) => text.includes('Resume the active goal.'))),
+      ).toBe(true);
+      model.verify();
+    } finally {
+      driver?.state.activitySpinner?.instance.stop();
+      await driver?.closeSession('test').catch(() => {});
+      await harness?.close();
+      await model.close();
+    }
+  }, 20_000);
 
   it('clears streaming editor text before cancelling the active turn on Ctrl-C', async () => {
     const { driver, session } = await makeDriver();
@@ -9748,7 +10065,7 @@ capabilities = ["image_in", "video_in"]
 
   it('keeps the previous turn’s final answer mounted when a cron turn completes', async () => {
     const { driver } = await makeDriver();
-    const emit = (event: Event) => driver.sessionEventHandler.handleEvent(event, () => {});
+    const emit = (event: Event) =>{  driver.sessionEventHandler.handleEvent(event, () => {}); };
     let entrySeq = 0;
     const entry = (kind: 'user' | 'assistant', content: string, turnId?: string) => {
       entrySeq += 1;
@@ -9795,7 +10112,7 @@ capabilities = ["image_in", "video_in"]
 
   it('keeps the in-flight answer mounted when a cron fires mid-turn', async () => {
     const { driver } = await makeDriver();
-    const emit = (event: Event) => driver.sessionEventHandler.handleEvent(event, () => {});
+    const emit = (event: Event) =>{  driver.sessionEventHandler.handleEvent(event, () => {}); };
     let entrySeq = 0;
     const entry = (kind: 'user' | 'assistant', content: string, turnId?: string) => {
       entrySeq += 1;
@@ -9837,7 +10154,7 @@ capabilities = ["image_in", "video_in"]
 
   it('keeps the previous turn’s final answer mounted when a task-notification turn completes', async () => {
     const { driver } = await makeDriver();
-    const emit = (event: Event) => driver.sessionEventHandler.handleEvent(event, () => {});
+    const emit = (event: Event) =>{  driver.sessionEventHandler.handleEvent(event, () => {}); };
     let entrySeq = 0;
     const entry = (kind: 'user' | 'assistant', content: string, turnId?: string) => {
       entrySeq += 1;
@@ -9889,7 +10206,7 @@ capabilities = ["image_in", "video_in"]
 
   it('keeps the previous turn’s final answer mounted when a background-agent notification turn completes', async () => {
     const { driver } = await makeDriver();
-    const emit = (event: Event) => driver.sessionEventHandler.handleEvent(event, () => {});
+    const emit = (event: Event) =>{  driver.sessionEventHandler.handleEvent(event, () => {}); };
     let entrySeq = 0;
     const entry = (kind: 'user' | 'assistant', content: string, turnId?: string) => {
       entrySeq += 1;
@@ -9976,7 +10293,7 @@ capabilities = ["image_in", "video_in"]
 
   it('anchors the fold boundary to the notification turn when another task terminates mid-turn', async () => {
     const { driver } = await makeDriver();
-    const emit = (event: Event) => driver.sessionEventHandler.handleEvent(event, () => {});
+    const emit = (event: Event) =>{  driver.sessionEventHandler.handleEvent(event, () => {}); };
     let entrySeq = 0;
     const entry = (kind: 'user' | 'assistant', content: string, turnId?: string) => {
       entrySeq += 1;
@@ -9988,7 +10305,7 @@ capabilities = ["image_in", "video_in"]
         content,
       });
     };
-    const terminate = (taskId: string) =>
+    const terminate = (taskId: string) =>{ 
       emit({
         type: 'background.task.terminated',
         agentId: 'main',
@@ -10001,7 +10318,7 @@ capabilities = ["image_in", "video_in"]
           startedAt: 0,
           endedAt: 1,
         },
-      } as unknown as Event);
+      } as unknown as Event); };
     const taskOrigin = (taskId: string) => ({
       kind: 'task',
       taskId,
@@ -10051,7 +10368,7 @@ capabilities = ["image_in", "video_in"]
 
   it('anchors the fold boundary by mounting a card when an abnormally terminated agent left none', async () => {
     const { driver } = await makeDriver();
-    const emit = (event: Event) => driver.sessionEventHandler.handleEvent(event, () => {});
+    const emit = (event: Event) =>{  driver.sessionEventHandler.handleEvent(event, () => {}); };
     let entrySeq = 0;
     const entry = (kind: 'user' | 'assistant', content: string, turnId?: string) => {
       entrySeq += 1;
@@ -12042,7 +12359,7 @@ capabilities = ["image_in", "video_in"]
   });
 
   it('renders an ended marker when a one-shot /swarm task exits', async () => {
-    const { driver, session } = await makeDriver(undefined);
+    const { driver, session } = await makeDriver();
     driver.state.appState.permissionMode = 'auto';
 
     driver.handleUserInput('/swarm Ship feature X');
@@ -14954,7 +15271,7 @@ max_context_size = 262144
 
   it('resends a stop pressed before the engine accepted the prompt for that prompt only', async () => {
     const { driver, session } = await makeDriver();
-    session.cancel.mockResolvedValueOnce(undefined).mockRejectedValueOnce(
+    session.cancel.mockResolvedValueOnce().mockRejectedValueOnce(
       Object.assign(new Error('prompt not found'), { code: 'prompt.not_found' }),
     );
 
@@ -15962,7 +16279,7 @@ describe('KimiTUI session rating survey', () => {
       process.env['KIMI_CODE_HOME'] = await makeTempHome();
       spyOn(Math, 'random').mockReturnValue(0);
       try {
-        const session = makeSession({ getResumeState: mock(() => undefined) });
+        const session = makeSession({ getResumeState: mock(() => {}) });
         const startup = makeStartupInput();
         startup.cliOptions.model = 'k2';
         const { driver, harness } = await makeDriver(session, {}, startup);
@@ -16559,7 +16876,7 @@ describe('transcript fold block clicks', () => {
       unhandledClick: (index: number) => unknown;
     };
     const realFallback = container.unhandledClick;
-    const fallback = mock(() => undefined);
+    const fallback = mock(() => {});
     container.unhandledClick = fallback;
 
     try {
@@ -17219,7 +17536,7 @@ describe('KimiTUI follow-up delivery', () => {
           }),
       ),
     });
-    return { session, resolve: () => resolve(), reject: (error) => reject(error) };
+    return { session, resolve: () =>{  resolve(); }, reject: (error) =>{  reject(error); } };
   }
 
   async function busyDriver(followUpBehavior: FollowUpBehavior | undefined) {

@@ -50,6 +50,7 @@ function finish(
   toolCalls: PredictionOutcome['message']['toolCalls'] = [],
   finishReason: NonNullable<PredictionOutcome['finish']>['finishReason'] = 'completed',
 ): PredictionOutcome {
+  const usage = { inputOther: 3, output: 2, inputCacheRead: 5, inputCacheCreation: 1 };
   return {
     type: 'done',
     finish: { finishReason, rawFinishReason: finishReason },
@@ -57,8 +58,9 @@ function finish(
       role: 'assistant',
       content: text.length === 0 ? [] : [{ type: 'think', think: 'reasoning' }, { type: 'text', text }],
       toolCalls,
+      attributes: { usage },
     },
-    usage: { inputOther: 3, output: 2, inputCacheRead: 5, inputCacheCreation: 1 },
+    usage,
     timing: {
       firstTokenLatencyMs: 120,
       streamDurationMs: 230,

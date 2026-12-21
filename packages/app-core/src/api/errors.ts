@@ -139,6 +139,12 @@ export function isPageTokenMismatchError(error: unknown): boolean {
 
 export const SESSION_STALE_CODE = 40932;
 
+export const PROMPT_OPTIMIZER_TIMEOUT_CODE = 40948;
+
+export function isPromptOptimizerTimeoutError(error: unknown): boolean {
+  return isDaemonApiError(error) && error.code === PROMPT_OPTIMIZER_TIMEOUT_CODE;
+}
+
 export const SESSION_OCCUPIED_CODE = 40931;
 
 export const FS_VALIDATION_FAILED_CODE = 40001;

@@ -7,13 +7,127 @@ export function codeAllowsEmbeddings(code: MemoryCode): boolean {
   return !code.rules.some((rule) => rule.action === 'block_embed');
 }
 
+const MAX_REGEX_PATTERN_LENGTH = 256;
+const compiledRegexCache = new Map<string, RegExp | null>();
+
+function readQuantifierEnd(pattern: string, start: number): number | undefined {
+  const ch = pattern[start];
+  if (ch === '+' || ch === '*' || ch === '?') {
+    let end = start + 1;
+    if (pattern[end] === '?') end += 1;
+    return end;
+  }
+  if (ch === '{') {
+    const match = /^\{\d+(?:,\d*)?\}/.exec(pattern.slice(start));
+    if (match !== null) {
+      let end = start + match[0].length;
+      if (pattern[end] === '?') end += 1;
+      return end;
+    }
+  }
+  return undefined;
+}
+
+function isRepeatingQuantifier(token: string): boolean {
+  if (token.startsWith('+') || token.startsWith('*')) return true;
+  const match = /^\{(\d+)(,(\d*))?\}/.exec(token);
+  if (match === null) return false;
+  if (match[2] === undefined) return Number(match[1]) > 1;
+  return match[3] === '' || Number(match[3]) > 1;
+}
+
+export function isSafeRegexPattern(pattern: string): boolean {
+  if (pattern.length === 0 || pattern.length > MAX_REGEX_PATTERN_LENGTH) return false;
+  const stack: Array<{ hasQuantifier: boolean; hasAlternation: boolean }> = [
+    { hasQuantifier: false, hasAlternation: false },
+  ];
+  let inClass = false;
+  let lastWasQuantified = false;
+  for (let i = 0; i < pattern.length; i += 1) {
+    const ch = pattern[i]!;
+    if (ch === '\\') {
+      const next = pattern[i + 1];
+      if (next === undefined) return false;
+      if (!inClass && next >= '1' && next <= '9') return false;
+      lastWasQuantified = false;
+      i += 1;
+      continue;
+    }
+    if (inClass) {
+      if (ch === ']') inClass = false;
+      continue;
+    }
+    if (ch === '[') {
+      inClass = true;
+      lastWasQuantified = false;
+      continue;
+    }
+    if (ch === '(') {
+      stack.push({ hasQuantifier: false, hasAlternation: false });
+      lastWasQuantified = false;
+      continue;
+    }
+    if (ch === ')') {
+      const group = stack.pop();
+      if (group === undefined || stack.length === 0) return false;
+      const quantEnd = readQuantifierEnd(pattern, i + 1);
+      if (quantEnd !== undefined) {
+        const token = pattern.slice(i + 1, quantEnd);
+        if (isRepeatingQuantifier(token) && (group.hasQuantifier || group.hasAlternation)) {
+          return false;
+        }
+        stack[stack.length - 1]!.hasQuantifier = true;
+        lastWasQuantified = true;
+        i = quantEnd - 1;
+      } else {
+        if (group.hasQuantifier) stack[stack.length - 1]!.hasQuantifier = true;
+        lastWasQuantified = false;
+      }
+      continue;
+    }
+    if (ch === '|') {
+      stack[stack.length - 1]!.hasAlternation = true;
+      lastWasQuantified = false;
+      continue;
+    }
+    const quantEnd = readQuantifierEnd(pattern, i);
+    if (quantEnd !== undefined) {
+      if (lastWasQuantified) return false;
+      const token = pattern.slice(i, quantEnd);
+      if (isRepeatingQuantifier(token)) {
+        stack[stack.length - 1]!.hasQuantifier = true;
+      }
+      lastWasQuantified = true;
+      i = quantEnd - 1;
+      continue;
+    }
+    lastWasQuantified = false;
+  }
+  return !inClass && stack.length === 1;
+}
+
+function getCachedRegex(pattern: string): RegExp | null {
+  let cached = compiledRegexCache.get(pattern);
+  if (cached !== undefined) return cached;
+  if (!isSafeRegexPattern(pattern)) {
+    cached = null;
+  } else {
+    try {
+      cached = new RegExp(pattern, 'i');
+    } catch {
+      cached = null;
+    }
+  }
+  if (compiledRegexCache.size >= 512) compiledRegexCache.clear();
+  compiledRegexCache.set(pattern, cached);
+  return cached;
+}
+
 export function ruleMatches(rule: HardRule, text: string): boolean {
   if (rule.regex) {
-    try {
-      return new RegExp(rule.pattern, 'i').test(text);
-    } catch {
-      return text.toLowerCase().includes(rule.pattern.toLowerCase());
-    }
+    const compiled = getCachedRegex(rule.pattern);
+    if (compiled === null) return false;
+    return compiled.test(text);
   }
   return text.toLowerCase().includes(rule.pattern.toLowerCase());
 }

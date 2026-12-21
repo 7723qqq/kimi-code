@@ -12,6 +12,7 @@ export interface PrPreviewRuntimeContext {
   nativeDir: string | null;
   backendExecutable: string;
   active: PrPreviewActiveInfo;
+  requestExit?: () => Promise<unknown>;
 }
 
 const GLOBAL_RUNTIME_KEY = '__KIMI_PR_PREVIEW_RUNTIME__' as const;

@@ -61,9 +61,11 @@ export interface ContextClear {
 
 const contextCompactionBaseShape = {
   agentId: z.string(),
+  inFlightTurn: z.array(contextMessageSchema).optional(),
   tokensBefore: z.number().optional(),
   tokensAfter: z.number().optional(),
   summaryOutputTokens: z.number().optional(),
+  anchorInputTokens: z.number().optional(),
   keptUserMessageCount: z.number().optional(),
   keptHeadUserMessageCount: z.number().optional(),
   appendedInjectionCount: z.number().optional(),

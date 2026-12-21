@@ -7,12 +7,10 @@ export const meta = {
   phases: ['Analyze', 'Identify', 'Assess', 'Plan'],
 };
 
-// ── Tunables ──────────────────────────────────────────────────────
 const MAX_FILES = 20;
 const MAX_LINES = 250;
 const MAX_OPPORTUNITIES = 15;
 
-// ── Structured output shapes ──────────────────────────────────────
 const STRUCTURE_SHAPE = {
   type: 'object',
   properties: {
@@ -120,7 +118,6 @@ function truncate(content, maxLines) {
   return lines.slice(0, maxLines).join('\n') + `\n// ... [${lines.length - maxLines} more lines]`;
 }
 
-// ── Main ──────────────────────────────────────────────────────────
 const input =
   typeof args === 'string'
     ? {

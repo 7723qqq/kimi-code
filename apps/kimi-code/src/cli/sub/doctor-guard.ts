@@ -17,6 +17,8 @@ import {
 } from '@moonshot-ai/agent-core-v2';
 import { parse as parseToml } from 'smol-toml';
 
+import { t } from '#/i18n';
+
 import type { DoctorDeps } from './doctor';
 
 export interface DoctorGuardOptions {
@@ -32,6 +34,7 @@ export interface DoctorGuardReport {
   readonly injectHostVerifyResult: boolean;
   readonly proactiveCheckpoints: boolean;
   readonly rehydrateAfterCompaction: boolean;
+  readonly refinerEnabled: boolean;
   readonly auditLog: string | undefined;
   readonly stateFile: string | undefined;
   readonly downgradedModels: readonly string[];
@@ -46,6 +49,19 @@ export interface DoctorGuardReport {
     readonly remainingCount: number | undefined;
     readonly activeItemId: string | undefined;
   }[];
+  readonly modelStats: Readonly<
+    Record<
+      string,
+      {
+        readonly samples: number;
+        readonly hallucinatedPassRate: number;
+        readonly blindWriteFailRate: number;
+        readonly prefillDriftRate: number;
+        readonly stallRate: number;
+      }
+    >
+  >;
+  readonly verifiedRecipeCount: number;
   readonly auditEventCounts: Readonly<Record<string, number>>;
   readonly datasetPairCount: number;
   readonly avgRewardDeltaRemaining: number | undefined;
@@ -84,13 +100,21 @@ function readGuardConfig(
           fileConfig = result.data;
         } else {
           warnings.push(
-            `Invalid [completion_guard] in ${configPath}: ${result.error.issues.map((i) => `${i.path.join('.') || '<root>'}: ${i.message}`).join('; ')}`,
+            t('tui.statusMessages.doctorGuardInvalidConfig', {
+              path: configPath,
+              error: result.error.issues
+                .map((i) => `${i.path.join('.') || '<root>'}: ${i.message}`)
+                .join('; '),
+            }),
           );
         }
       }
     } catch (error) {
       warnings.push(
-        `Failed to read ${configPath}: ${error instanceof Error ? error.message : String(error)}`,
+        t('tui.statusMessages.doctorGuardConfigReadFailed', {
+          path: configPath,
+          error: error instanceof Error ? error.message : String(error),
+        }),
       );
     }
   }
@@ -126,14 +150,17 @@ function readAuditEvents(auditLog: string | undefined, warnings: string[]): Guar
       if (line.trim().length === 0) continue;
       try {
         events.push(JSON.parse(line) as GuardAuditEvent);
-      } catch {
-        // Skip partial/corrupt trailing line safely.
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error;
       }
     }
     return events;
   } catch (error) {
     warnings.push(
-      `Failed to read audit log ${auditLog}: ${error instanceof Error ? error.message : String(error)}`,
+      t('tui.statusMessages.doctorGuardAuditLogReadFailed', {
+        path: auditLog,
+        error: error instanceof Error ? error.message : String(error),
+      }),
     );
     return [];
   }
@@ -159,7 +186,10 @@ export async function inspectCompletionGuard(
     stateFile !== undefined && existsSync(stateFile)
       ? loadPersistedStateSync(stateFile, (error) => {
           warnings.push(
-            `Failed to read guard state ${stateFile}: ${error instanceof Error ? error.message : String(error)}`,
+            t('tui.statusMessages.doctorGuardStateReadFailed', {
+              path: stateFile,
+              error: error instanceof Error ? error.message : String(error),
+            }),
           );
         })
       : undefined;
@@ -198,6 +228,23 @@ export async function inspectCompletionGuard(
     exportedDatasetPath = outPath;
   }
 
+  const modelStats = Object.fromEntries(
+    Object.entries(persisted?.modelStatsByKey ?? {}).map(([k, s]) => [
+      k,
+      {
+        samples: s.samples,
+        hallucinatedPassRate: s.hallucinatedPassRate,
+        blindWriteFailRate: s.blindWriteFailRate,
+        prefillDriftRate: s.prefillDriftRate,
+        stallRate: s.stallRate,
+      },
+    ]),
+  );
+  const verifiedRecipeCount = Object.values(persisted?.verifiedRecipesByScope ?? {}).reduce(
+    (sum, list) => sum + list.length,
+    0,
+  );
+
   return {
     configPath,
     enabled,
@@ -205,11 +252,14 @@ export async function inspectCompletionGuard(
     injectHostVerifyResult: config?.injectHostVerifyResult ?? true,
     proactiveCheckpoints: config?.proactiveCheckpoints ?? true,
     rehydrateAfterCompaction: config?.rehydrateAfterCompaction ?? true,
+    refinerEnabled: config?.refinerEnabled ?? false,
     auditLog: config?.auditLog,
     stateFile,
     downgradedModels: persisted?.downgradedModels ?? [],
     prefillDisabledModels: persisted?.prefillDisabledModels ?? [],
     ledgers,
+    modelStats,
+    verifiedRecipeCount,
     auditEventCounts,
     datasetPairCount: pairs.length,
     avgRewardDeltaRemaining,
@@ -223,7 +273,7 @@ export function formatDoctorGuardReport(report: DoctorGuardReport): string {
     'completion_guard diagnostics',
     `  config: ${report.configPath}`,
     `  enabled: ${String(report.enabled)}  mode: ${report.mode}`,
-    `  host_verify: ${String(report.injectHostVerifyResult)}  proactive: ${String(report.proactiveCheckpoints)}  rehydrate: ${String(report.rehydrateAfterCompaction)}`,
+    `  host_verify: ${String(report.injectHostVerifyResult)}  proactive: ${String(report.proactiveCheckpoints)}  rehydrate: ${String(report.rehydrateAfterCompaction)}  refiner: ${String(report.refinerEnabled)}`,
     `  audit_log: ${report.auditLog ?? '(none)'}`,
     `  state_file: ${report.stateFile ?? '(none)'}`,
     `  downgraded_models: ${report.downgradedModels.length > 0 ? report.downgradedModels.join(', ') : '(none)'}`,
@@ -237,6 +287,16 @@ export function formatDoctorGuardReport(report: DoctorGuardReport): string {
       );
     }
   }
+  const statsEntries = Object.entries(report.modelStats);
+  if (statsEntries.length > 0) {
+    lines.push('  model_stats:');
+    for (const [key, s] of statsEntries) {
+      lines.push(
+        `    - ${key}: n=${s.samples} hall=${s.hallucinatedPassRate} blind_fail=${s.blindWriteFailRate} drift=${s.prefillDriftRate} stall=${s.stallRate}`,
+      );
+    }
+  }
+  lines.push(`  verified_recipes: ${report.verifiedRecipeCount}`);
   const counts = Object.entries(report.auditEventCounts);
   if (counts.length > 0) {
     lines.push(`  audit_events: ${counts.map(([k, v]) => `${k}=${v}`).join(' ')}`);

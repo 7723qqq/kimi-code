@@ -315,7 +315,7 @@ describe('createWebModelsFetchImpl', () => {
   it('maps daemon http errors without leaking the api key or envelope codes as http status', async () => {
     const webFetch = createWebModelsFetchImpl({
       fetchProviderModels: vi
-        .fn()
+        .fn<() => Promise<never>>()
         .mockRejectedValueOnce(
           new DaemonApiError({ code: 502, msg: 'Bad Gateway', requestId: 'req_2' }),
         )
@@ -343,7 +343,7 @@ describe('createWebModelsFetchImpl', () => {
   it('maps daemon transport timeouts and network failures', async () => {
     const webFetch = createWebModelsFetchImpl({
       fetchProviderModels: vi
-        .fn()
+        .fn<() => Promise<never>>()
         .mockRejectedValueOnce(
           new DaemonNetworkError({
             message: 'Network error calling POST /providers:fetch_models',
@@ -367,7 +367,7 @@ describe('createWebModelsFetchImpl', () => {
   });
 
   it('never falls back to raw browser fetch when neither bridge nor daemon is available', async () => {
-    const browserFetch = vi.fn();
+    const browserFetch = vi.fn<typeof fetch>();
     vi.stubGlobal('fetch', browserFetch);
     vi.stubGlobal('window', {});
     const result = await fetchProviderModels(input);

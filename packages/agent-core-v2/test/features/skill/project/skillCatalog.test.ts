@@ -12,7 +12,8 @@ import {
   resetUnexpectedErrorHandler,
   setUnexpectedErrorHandler,
 } from '#/_base/errors/unexpectedError';
-import { AsyncEmitter, Emitter, Event } from '#/_base/event';
+import type { Event } from '#/_base/event';
+import { AsyncEmitter, Emitter } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
@@ -190,7 +191,7 @@ function configStub(): IConfigService & {
           ...skillsConfig,
         };
       }
-      return undefined;
+      return;
     },
     inspect: () => ({
       value: undefined,
@@ -268,7 +269,7 @@ function pluginStub(
     enabledHooks: async () => [],
     enabledManagedHooks: () => Promise.resolve([]),
     hasLoadedSnapshot: () => true,
-    enabledPluginIds: () => undefined,
+    enabledPluginIds: () => {},
   };
 }
 
@@ -816,15 +817,15 @@ describe('WorkspaceSkillCatalogService', () => {
           else store.setExtraSkills([existingSkill, addedSkill]);
           expect(catalog.catalog.getSkill('added-skill')).toBeUndefined();
 
-          watchReady.resolve(undefined);
+          watchReady.resolve();
           await waitForAssertion(() => {
             expect(catalog.catalog.getSkill('added-skill')?.description).toBe(
               addedSkill.description,
             );
           });
         } finally {
-          watchReady.resolve(undefined);
-          await loaded.catch(() => undefined);
+          watchReady.resolve();
+          await loaded.catch(() => {});
           host.dispose();
         }
       });
@@ -996,7 +997,7 @@ describe('WorkspaceSkillCatalogService', () => {
       get: (domain: string) => {
         if (domain === EXTRA_SKILL_DIRS_SECTION) return ready ? ['/'] : [];
         if (domain === MERGE_ALL_AVAILABLE_SKILLS_SECTION) return true;
-        return undefined;
+        return;
       },
     } as unknown as IConfigService;
     const store = new InMemorySkillDiscovery();
@@ -1318,11 +1319,11 @@ describe('WorkspaceSkillCatalogService', () => {
       load: () => {
         loadCount += 1;
         if (loadCount === 1) {
-          initialStarted.resolve(undefined);
+          initialStarted.resolve();
           return initialLoad.promise;
         }
         if (loadCount === 2) {
-          refreshedStarted.resolve(undefined);
+          refreshedStarted.resolve();
           return refreshedLoad.promise;
         }
         throw new Error('unexpected plugin source load');
@@ -1535,7 +1536,7 @@ describe('WorkspaceSkillCatalogService', () => {
         handles.length === 0 ? Promise.resolve() : replacementReady.promise,
       );
       handles.push(handle);
-      if (handles.length === 2) replacementStarted.resolve(undefined);
+      if (handles.length === 2) replacementStarted.resolve();
       return handle;
     };
     let scans = 0;
@@ -1578,7 +1579,7 @@ describe('WorkspaceSkillCatalogService', () => {
 
       expect(initialHandle.disposed).toBe(false);
 
-      replacementReady.resolve(undefined);
+      replacementReady.resolve();
       const contribution = await loading;
 
       expect(initialHandle.disposed).toBe(true);
@@ -1816,7 +1817,7 @@ describe('WorkspaceSkillCatalogService', () => {
         return new Promise<string>((resolve) => {
           if (heldBatch === undefined) {
             heldBatch = [];
-            batchStarted.resolve(undefined);
+            batchStarted.resolve();
           }
           heldBatch.push({ path: filePath, resolve });
         });
@@ -1864,7 +1865,7 @@ describe('WorkspaceSkillCatalogService', () => {
       config.setSkillsConfig({ config: [{ name: 'review', enabled: false }] });
       config.fireSectionChange(SKILLS_SECTION);
 
-      await new Promise<void>((resolve) => queueMicrotask(() => queueMicrotask(resolve)));
+      await new Promise<void>((resolve) =>{  queueMicrotask(() => queueMicrotask(resolve)); });
       const batch = heldBatch ?? [];
       heldBatch = undefined;
       gating = false;
@@ -2101,10 +2102,10 @@ describe('WorkspaceSkillCatalogService', () => {
 
 function makeSkillSourceConfig(state: { fails: boolean }): IConfigService {
   return {
-    onDidSectionChange: () => ({ dispose: () => undefined }),
+    onDidSectionChange: () => ({ dispose: () => {} }),
     get: () => {
       if (state.fails) throw new Error('config unavailable');
-      return undefined;
+      return;
     },
   } as unknown as IConfigService;
 }

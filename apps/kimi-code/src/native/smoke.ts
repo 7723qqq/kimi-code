@@ -30,7 +30,7 @@ function smokePiTuiNativeLoad(): void {
     getImage?: unknown;
   };
   if (typeof helper.getText !== 'function' || typeof helper.getImage !== 'function') {
-    throw new TypeError(`pi-tui native helper exports are unexpected: ${rel}`);
+    throw new TypeError(t('tui.statusMessages.nativePiTuiUnexpectedExports', { path: rel }));
   }
 }
 
@@ -40,12 +40,14 @@ function smokeSqlite(): string {
   try {
     db = new DatabaseSync(join(dir, 'smoke.sqlite'));
     db.exec('PRAGMA journal_mode = WAL; CREATE TABLE t (id TEXT PRIMARY KEY, body TEXT);');
-    db.prepare('INSERT INTO t (id, body) VALUES (?, ?)').run('row-1', 'sqlite ok');
+    db.prepare('INSERT INTO t (id, body) VALUES (?, ?)').run('row-1', 'sqlite-ok');
     const row = db.prepare('SELECT body FROM t WHERE id = ?').get('row-1') as
       | { body?: string }
       | undefined;
-    if (row?.body !== 'sqlite ok') {
-      throw new Error(`Unexpected SQLite smoke result: ${JSON.stringify(row)}`);
+    if (row?.body !== 'sqlite-ok') {
+      throw new Error(
+        t('tui.statusMessages.nativeSqliteSmokeUnexpected', { row: JSON.stringify(row) }),
+      );
     }
     const versionRow = db.prepare('SELECT sqlite_version() AS v').get() as { v?: string };
     return versionRow.v ?? 'unknown';
@@ -60,13 +62,18 @@ function runSmoke(): void {
   if (manifest === null) throw new Error(t('tui.statusMessages.nativeManifestNotAvailable'));
   for (const packageName of smokePackages) {
     if (getNativePackageRoot(packageName, { manifest }) === null) {
-      throw new Error(`Native package is not available: ${packageName}`);
+      throw new Error(
+        t('tui.statusMessages.nativePackageUnavailable', { packageName }),
+      );
     }
   }
   smokePiTuiNativeLoad();
   const sqliteVersion = smokeSqlite();
   process.stdout.write(
-    `Native asset smoke passed: ${manifest.target}; SQLite native smoke passed: ${sqliteVersion}\n`,
+    `${t('tui.statusMessages.nativeAssetSmokePassed', {
+      target: manifest.target,
+      version: sqliteVersion,
+    })}\n`,
   );
 }
 
@@ -77,7 +84,9 @@ export function runNativeAssetSmokeIfRequested(): boolean {
     process.exit(0);
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : String(error);
-    process.stderr.write(`Native asset smoke failed: ${message}\n`);
+    process.stderr.write(
+      `${t('tui.statusMessages.nativeAssetSmokeFailed', { message })}\n`,
+    );
     process.exit(1);
   }
 }

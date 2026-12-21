@@ -1,7 +1,7 @@
 import type { AgentTaskStatus } from '#/agent/task/task';
 import type { ContentPart, Message } from '#/llm-adapter/contract/message';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
-import type { TokenUsage } from '#human/llm/usage';
+import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 
 export type SkillSource = 'project' | 'user' | 'extra' | 'builtin';
 
@@ -146,6 +146,7 @@ export type ContextMessage = Message & {
   readonly llmTiming?: ContextMessageTiming;
   readonly contentTimings?: readonly (ContextContentTiming | undefined)[];
   readonly durationMs?: number;
+  readonly compactionRetainedAfter?: number;
 };
 
 export interface UserMessageRecord {

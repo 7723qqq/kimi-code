@@ -1,4 +1,4 @@
-import { log, type LogImpl } from '#/utils/log';
+import { log, type LogImpl } from '@moonshot-ai/core/utils/log';
 
 import {
   isStorageError,
@@ -161,7 +161,7 @@ export class AppendLogStore {
     this.logger = options.logger ?? log;
     this.createStorageError = options.createStorageError ?? ((code, message, errorOptions) => new StorageError(code, message, errorOptions));
     this.createCorruptedError = options.createCorruptedError ?? ((scope, key, lineNumber, cause) => new AppendLogCorruptedError(scope, key, lineNumber, cause));
-    this.unexpectedError = options.onUnexpectedError ?? ((error) => log.error({ err: error }, 'append log listener failed'));
+    this.unexpectedError = options.onUnexpectedError ?? ((error) =>{  log.error({ err: error }, 'append log listener failed'); });
     this.storageFailureRetryMs = options.storageFailureRetryMs ?? STORAGE_FAILURE_RETRY_MS;
   }
 
@@ -344,8 +344,8 @@ export class AppendLogStore {
     state.cutoverEpoch++;
     const prior = state.flushPromise ?? state.ready;
     const priorSettled = prior.then(
-      () => undefined,
-      () => undefined,
+      () => {},
+      () => {},
     );
     const rewrite = priorSettled.then(async () => {
       try {
@@ -493,7 +493,7 @@ export class AppendLogStore {
     state.refCount--;
     if (state.refCount > 0) return;
     state.retired = true;
-    const retirement = this.settleRetiredState(scope, key, state).catch(() => undefined);
+    const retirement = this.settleRetiredState(scope, key, state).catch(() => {});
     state.retirement = retirement;
     pendingRetirements.add(retirement);
     void retirement.finally(() => pendingRetirements.delete(retirement));

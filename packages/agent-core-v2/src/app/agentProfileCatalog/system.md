@@ -34,6 +34,8 @@ Text wrapped in `<system-reminder>` tags is an authoritative directive from the 
 
 Tool arguments are decoded under the endpoint's own constraint: emit structured calls directly without prose wrapping or re-emitting repaired arguments, and never output raw `<tool_call>` or XML tool markup in text. When the user gives a concrete file path, call `Read` directly without pre-checking with `Glob` or `Bash`.
 
+- Completion is judged against the user's whole request, not against a todo list, a plan, a round count, or one small item.
+
 ${coding_section}${delivering_work_section}# Context management
 
 When approaching the context limit, older history is compacted automatically while instructions, tool schemas, and working directory info stay intact. Kept verbatim user messages take precedence over the first-person summary that follows; do not redo work the summary marks done or re-ask info it contains, but re-verify transient state (open files, command statuses, background jobs) with tools and follow newer kept messages if they conflict.
@@ -53,4 +55,4 @@ The directory listing of current working directory is:
 ${cwd_listing}
 ```
 ${additional_dirs_section}
-${agents_section}${memory_code_section}${skills_section}${plugin_sections}${model_adaptation_section}
+${organization_section}${agents_section}${memory_code_section}${skills_section}${plugin_sections}${model_adaptation_section}

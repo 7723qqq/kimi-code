@@ -13,7 +13,12 @@ import { ConfigRegistry } from '#/app/config/configService';
 import { IEventService } from '#/app/event/event';
 import '#/app/feature/featureManagerService';
 import '#/features/featureAssemblyService';
-import { MODEL_CATALOG_SECTION } from '#/features/providerCatalog/config/configSection';
+import {
+  MODEL_CATALOG_SECTION,
+  MODELS_SECTION,
+  PROVIDER_REGISTRIES_SECTION,
+  PROVIDERS_SECTION,
+} from '#/features/providerCatalog/config/configSection';
 import { IProviderDiscoveryService, type RetiredModel } from '#/features/providerCatalog/config/discovery';
 import { IKosongConfigService } from '#/features/providerCatalog/config/kosongConfig';
 import '#/features/providerCatalog/providerCatalogFeature';
@@ -158,16 +163,12 @@ describe('refreshProviderModels modelSource short-circuit', () => {
     setGlobal('fetch', fetchMock);
 
     const { host, config, discovery, events, providers, models } = await createHost({
+      providerRegistries: { reg: { url: 'https://registry.example.test/api.json', apiKey: 'sk-registry' } },
       providers: {
         ...staticProviders,
         acme: {
           type: 'openai',
-          apiKey: 'sk-acme',
-          source: {
-            kind: 'apiJson',
-            url: 'https://registry.example.test/api.json',
-            apiKey: 'sk-registry',
-          },
+          registry: 'reg',
         },
       },
       models: staticModels,
@@ -235,16 +236,12 @@ describe('refreshProviderModels modelSource short-circuit', () => {
     setGlobal('fetch', fetchMock);
 
     const { host, config, discovery, events, models } = await createHost({
+      providerRegistries: { reg: { url: 'https://registry.example.test/api.json', apiKey: 'sk-registry' } },
       providers: {
         ...staticProviders,
         acme: {
           type: 'openai',
-          apiKey: 'sk-acme',
-          source: {
-            kind: 'apiJson',
-            url: 'https://registry.example.test/api.json',
-            apiKey: 'sk-registry',
-          },
+          registry: 'reg',
         },
       },
       models: {
@@ -312,16 +309,12 @@ describe('refreshProviderModels modelSource short-circuit', () => {
     }
 
     const retiringSections: Record<string, unknown> = {
+      providerRegistries: { reg: { url: 'https://registry.example.test/api.json', apiKey: 'sk-registry' } },
       providers: {
         ...staticProviders,
         acme: {
           type: 'openai',
-          apiKey: 'sk-acme',
-          source: {
-            kind: 'apiJson',
-            url: 'https://registry.example.test/api.json',
-            apiKey: 'sk-registry',
-          },
+          registry: 'reg',
         },
       },
       models: {
@@ -483,15 +476,11 @@ describe('refreshProviderModels write behavior', () => {
     setGlobal('fetch', fetchMock);
 
     const { host, discovery } = await createHost({
+      providerRegistries: { reg: { url: 'https://registry.example.test/api.json', apiKey: 'sk-registry' } },
       providers: {
         acme: {
           type: 'openai',
-          apiKey: 'sk-acme',
-          source: {
-            kind: 'apiJson',
-            url: 'https://registry.example.test/api.json',
-            apiKey: 'sk-registry',
-          },
+          registry: 'reg',
         },
       },
       models: {},
@@ -644,7 +633,6 @@ describe('refreshProviderModels write behavior', () => {
         'my-kimi/kimi-k2': { provider: 'my-kimi', model: 'kimi-k2', maxContextSize: 262144 },
       },
       secondaryModel: {
-        defaultModel: 'my-kimi/kimi-k2',
         models: { 'my-kimi/kimi-k2': 'fast and cheap' },
       },
     });
@@ -655,7 +643,6 @@ describe('refreshProviderModels write behavior', () => {
         { provider_id: 'my-kimi', provider_name: 'my-kimi', added: 1, removed: 1 },
       ]);
       expect(config.get('secondaryModel')).toEqual({
-        defaultModel: 'my-kimi/kimi-k2',
         models: { 'my-kimi/kimi-k2': 'fast and cheap' },
       });
     } finally {
@@ -663,7 +650,7 @@ describe('refreshProviderModels write behavior', () => {
     }
   });
 
-  it('leaves the whole pool untouched even when a refresh drops a non-default entry', async () => {
+  it('leaves the whole pool untouched even when a refresh drops one of several entries', async () => {
     const baseUrl = 'https://api.managed.example.test/coding/v1';
     setEnv('KIMI_CODE_BASE_URL', baseUrl);
     const fetchMock = jest.fn(
@@ -687,7 +674,6 @@ describe('refreshProviderModels write behavior', () => {
         'my-kimi/kimi-k2': { provider: 'my-kimi', model: 'kimi-k2', maxContextSize: 262144 },
       },
       secondaryModel: {
-        defaultModel: 's1',
         models: { s1: 'static fallback', 'my-kimi/kimi-k2': 'managed' },
       },
     });
@@ -698,7 +684,6 @@ describe('refreshProviderModels write behavior', () => {
         { provider_id: 'my-kimi', provider_name: 'my-kimi', added: 1, removed: 1 },
       ]);
       expect(config.get('secondaryModel')).toEqual({
-        defaultModel: 's1',
         models: { s1: 'static fallback', 'my-kimi/kimi-k2': 'managed' },
       });
     } finally {
@@ -725,15 +710,11 @@ describe('refreshProviderModels write behavior', () => {
     setGlobal('fetch', fetchMock);
 
     const { host, config, discovery, providers, models } = await createHost({
+      providerRegistries: { reg: { url: 'https://registry.example.test/api.json', apiKey: 'sk-registry' } },
       providers: {
         acme: {
           type: 'openai',
-          apiKey: 'sk-acme',
-          source: {
-            kind: 'apiJson',
-            url: 'https://registry.example.test/api.json',
-            apiKey: 'sk-registry',
-          },
+          registry: 'reg',
         },
       },
       models: {
@@ -794,6 +775,7 @@ describe('refreshProviderModels api_key_env credentials', () => {
     });
     setGlobal('fetch', fetchMock);
     const { host, discovery, models } = await createHost({
+      providerRegistries: { reg: { url: 'https://registry.example.test/api.json', apiKey: 'sk-registry' } },
       providers: {
         'moonshot-cn': {
           type: 'kimi',
@@ -802,12 +784,7 @@ describe('refreshProviderModels api_key_env credentials', () => {
         },
         acme: {
           type: 'openai',
-          apiKey: 'sk-acme',
-          source: {
-            kind: 'apiJson',
-            url: 'https://registry.example.test/api.json',
-            apiKey: 'sk-registry',
-          },
+          registry: 'reg',
         },
       },
       models: {},

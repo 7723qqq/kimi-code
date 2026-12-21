@@ -236,7 +236,7 @@ describe('runTowerSandbox', () => {
   it('aborts promptly when the outer signal fires', async () => {
     const controller = new AbortController();
     const onInterrupt = mock();
-    setTimeout(() => controller.abort(new Error('user cancelled')), 10);
+    setTimeout(() =>{  controller.abort(new Error('user cancelled')); }, 10);
     const result = await runTowerSandbox(makeOptions('await tower.hang();', {
       onInterrupt,
       signal: controller.signal,
@@ -304,8 +304,8 @@ describe('runTowerSandbox', () => {
         { budget: { timeoutMs: 500, syncTimeoutMs: 100, maxOutputChars: 1000 } },
       ));
       expect(result.truncated).toBe(true);
-      const retained = pushed.reduce<number>(
-        (total, item) => total + (typeof item === 'string' ? item.length : 0),
+      const retained = pushed.reduce(
+        (total: number, item) => total + (typeof item === 'string' ? item.length : 0),
         0,
       );
       expect(retained).toBeLessThanOrEqual(1000);
@@ -437,8 +437,8 @@ describe('runTowerSandbox', () => {
     expect(result.isError).toBe(false);
     expect(result.returnValue).toBe('1');
     const payload = JSON.parse(await reported) as [{ escaped: boolean; message: string }];
-    expect(payload[0]!.escaped).toBe(false);
-    expect(payload[0]!.message).toBe('sleep interrupted');
+    expect(payload[0].escaped).toBe(false);
+    expect(payload[0].message).toBe('sleep interrupted');
     await Promise.resolve();
   });
 

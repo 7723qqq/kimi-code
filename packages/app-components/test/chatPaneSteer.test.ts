@@ -145,7 +145,7 @@ afterEach(() => {
 
 describe('ChatPane steer progress', () => {
   it('hides the read receipt and returns to the regular working label when continuation output arrives', async () => {
-    const turns = ref<ChatTurn[]>([previousAssistant, injectedSteer]);
+    const turns = ref([previousAssistant, injectedSteer]);
     const active = ref(true);
     mount(turns, undefined, active);
     await nextTick();
@@ -195,7 +195,7 @@ describe('ChatPane steer progress', () => {
       steered: true,
       steerPhase: 'injected',
     });
-    const turns = ref<ChatTurn[]>([opener, steer1]);
+    const turns = ref([opener, steer1]);
     mount(turns, undefined, true);
     await nextTick();
     expect([...host.querySelectorAll('.u-steer-receipt')].map((el) => el.textContent)).toEqual(['Read']);
@@ -301,7 +301,7 @@ describe('ChatPane steer progress', () => {
 
     const sessionId = ref('sess-remount-a');
     const sessionLoading = ref(false);
-    const turns = ref<ChatTurn[]>([opener, steer1, step2Thinking]);
+    const turns = ref([opener, steer1, step2Thinking]);
 
     app = createApp({
       setup() {
@@ -502,7 +502,7 @@ describe('ChatPane final summary', () => {
     const onCopied = vi.fn();
     paneRef.value?.copyFinalSummary(onCopied);
 
-    await vi.waitFor(() => expect(clipboard.copy).toHaveBeenCalledWith('Latest final'));
+    await vi.waitFor(() =>{  expect(clipboard.copy).toHaveBeenCalledWith('Latest final'); });
     expect(onCopied).toHaveBeenCalledWith(true);
   });
 });
@@ -568,7 +568,7 @@ describe('ChatPane assistant footers', () => {
       app = createApp({
         setup() {
           scroll = useTranscriptScroll({ sessionId: () => 's-fold' });
-          return () => h('div', { ref: (el: unknown) => scroll.bindScroller(el as HTMLElement | null) }, [
+          return () => h('div', { ref: (el: unknown) =>{  scroll.bindScroller(el as HTMLElement | null); } }, [
             h(ChatPane, { turns: [foldedHeavy, ...tailTurns], sessionId: 's-fold', windowHistory: true }),
           ]);
         },
@@ -688,7 +688,7 @@ describe('ChatPane continuous turn chrome', () => {
     };
     const fetchChanges = Object.assign(
       vi.fn(async (turnId: number) => stats[turnId]),
-      { getSignal: () => undefined },
+      { getSignal: () => {} },
     ) satisfies FetchTurnFileChanges;
     const openTurnDiff = vi.fn<PanelApi['openTurnDiff']>();
     const first = turn({
@@ -714,7 +714,7 @@ describe('ChatPane continuous turn chrome', () => {
       daemonTurnState: 'running',
       blocks: [{ kind: 'tool', tool: { id: 'edit-2', name: 'Write', arg: '{}', status: 'ok' } }],
     });
-    const turns = ref<ChatTurn[]>([first, steerOpener, runningTail]);
+    const turns = ref([first, steerOpener, runningTail]);
     const working = ref(true);
     app = createApp({
       setup() {
@@ -755,7 +755,7 @@ describe('ChatPane continuous turn chrome', () => {
     const card = host.querySelector('.turn-files')!;
     expect(card.closest('.a-msg')?.querySelector('.a-msg-ft')).not.toBeNull();
     const rows = [...card.querySelectorAll<HTMLButtonElement>('button.tf-file')];
-    expect(rows.map((row) => row.getAttribute('data-file-path'))).toEqual([
+    expect(rows.map((row) => row.dataset.filePath)).toEqual([
       '/work/alpha.ts',
       '/work/shared.ts',
       '/work/beta.ts',

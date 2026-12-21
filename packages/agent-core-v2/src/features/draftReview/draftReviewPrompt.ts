@@ -62,7 +62,7 @@ export function buildDraftReviewPrompt(input: {
     escapeDraftData(input.draft),
     '</untrusted_draft>',
     '',
-    '## Investigation budget',
+    '## Investigation approach',
     '',
     '- Check the riskiest claims first; do not re-read a file you have already read.',
     '- Prefer a targeted Grep with a path or a specific pattern over a broad scan.',

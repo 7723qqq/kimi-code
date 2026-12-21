@@ -220,7 +220,7 @@ describe('usePlugins', () => {
     expect(state.catalogError).toBe('catalog offline');
     expect(rows.value.map((row) => row.id)).toEqual(['kimi-webbridge']);
     expect(installedRows.value.map((row) => row.id)).toEqual(['kimi-webbridge']);
-    const installedOnly = rows.value[0]!;
+    const installedOnly = rows.value[0];
     expect(installedOnly.catalogEntry).toBeUndefined();
     expect(pluginRowShowsInstall(installedOnly)).toBe(false);
 
@@ -261,7 +261,7 @@ describe('usePlugins', () => {
     expect(state.catalogError).toBe('refresh offline');
     expect(rows.value.map((row) => row.id)).toEqual(['kimi-webbridge']);
     expect(rows.value[0]?.catalogEntry).toBeUndefined();
-    expect(pluginRowShowsInstall(rows.value[0]!)).toBe(false);
+    expect(pluginRowShowsInstall(rows.value[0])).toBe(false);
 
     await installRow(staleCapabilityRow);
     await install(entryVercel);
@@ -337,7 +337,7 @@ describe('usePlugins', () => {
       .mockResolvedValue({ id: 'vercel-plugin', enabled: true, version: '3.0.0' });
     const { state, rows, install, refresh } = usePlugins();
     await refresh();
-    const staleEntry = rows.value[0]!.catalogEntry!;
+    const staleEntry = rows.value[0].catalogEntry!;
 
     await install(staleEntry);
 
@@ -797,7 +797,7 @@ describe('usePlugins', () => {
 
   it('arms the settle waiter before starting a capability install', async () => {
     apiMock.installCapability.mockImplementation(() => {
-      queueMicrotask(() => emitCapabilitySettled('kimi-cu'));
+      queueMicrotask(() =>{  emitCapabilitySettled('kimi-cu'); });
       return Promise.resolve({ install: { running: true } });
     });
     apiMock.getCapability.mockResolvedValue({ id: 'kimi-cu', install: { running: false } });
@@ -915,7 +915,7 @@ describe('usePlugins', () => {
 
     expect(officialRows.value).toHaveLength(1);
     expect(officialRows.value[0]?.capabilityUnavailable).toBe(true);
-    expect(pluginRowShowsInstall(officialRows.value[0]!)).toBe(false);
+    expect(pluginRowShowsInstall(officialRows.value[0])).toBe(false);
     expect(installedRows.value.map((row) => row.id)).toEqual(['kimi-webbridge']);
     expect(state.capabilitiesUnsupported).toBe(true);
   });
@@ -1002,7 +1002,7 @@ describe('usePlugins', () => {
     expect(state.capabilitiesLoadFailed).toBe(true);
     expect(officialRows.value).toHaveLength(1);
     expect(officialRows.value[0]?.capabilityUnavailable).toBe(true);
-    expect(pluginRowShowsInstall(officialRows.value[0]!)).toBe(false);
+    expect(pluginRowShowsInstall(officialRows.value[0])).toBe(false);
   });
 
   it('keeps waiting when the deadline passes mid-install (no premature settle)', async () => {
@@ -1078,12 +1078,12 @@ describe('usePlugins', () => {
     await refresh();
 
     const installDone = install(entryVercel);
-    await vi.waitFor(() => expect(stalled.length).toBeGreaterThanOrEqual(1));
+    await vi.waitFor(() =>{  expect(stalled.length).toBeGreaterThanOrEqual(1); });
     const removeDone = remove('vercel-plugin');
     stalled.shift()?.([entryVercel]);
     await Promise.all([installDone, removeDone]);
     for (const resolve of stalled.splice(0)) resolve([entryVercel]);
-    await vi.waitFor(() => expect(entriesCalls).toBeGreaterThanOrEqual(3));
+    await vi.waitFor(() =>{  expect(entriesCalls).toBeGreaterThanOrEqual(3); });
 
     expect(state.installed).toEqual([]);
   });
@@ -1153,7 +1153,7 @@ describe('usePlugins', () => {
 
     const row = capabilityRows.value[0];
     expect(row?.installedPlugin).toBeUndefined();
-    expect(pluginRowShowsInstall(row!)).toBe(true);
+    expect(pluginRowShowsInstall(row)).toBe(true);
     expect(apiMock.installPlugin).not.toHaveBeenCalled();
   });
 
@@ -1227,11 +1227,11 @@ describe('usePlugins', () => {
     await refresh();
 
     const force = refresh(true);
-    await vi.waitFor(() => expect(stalled.length).toBe(1));
+    await vi.waitFor(() =>{  expect(stalled.length).toBe(1); });
     handlePluginsShelfEvent({ type: 'pluginsChanged' });
     for (const resolve of stalled.splice(0)) resolve([entryVercel]);
     await force;
-    await vi.waitFor(() => expect(pluginCalls).toBeGreaterThanOrEqual(3));
+    await vi.waitFor(() =>{  expect(pluginCalls).toBeGreaterThanOrEqual(3); });
 
     expect(state.installed.map((p) => p.id)).toEqual(['vercel-plugin']);
     expect(state.installed[0]?.enabled).toBe(true);
@@ -1263,7 +1263,7 @@ describe('usePlugins', () => {
 
     expect(capabilityRows.value).toHaveLength(1);
     expect(officialRows.value).toHaveLength(1);
-    expect(pluginRowShowsInstall(officialRows.value[0]!)).toBe(false);
+    expect(pluginRowShowsInstall(officialRows.value[0])).toBe(false);
     expect(installedRows.value.map((row) => row.id)).toEqual(['kimi-webbridge']);
   });
 
@@ -1284,7 +1284,7 @@ describe('usePlugins', () => {
       'vercel-plugin',
     ]);
     expect(officialRows.value[1]?.capabilityUnavailable).toBe(true);
-    expect(pluginRowShowsInstall(officialRows.value[1]!)).toBe(false);
+    expect(pluginRowShowsInstall(officialRows.value[1])).toBe(false);
   });
 
   it('re-reads the catalog when a live reconcile finds a version mismatch', async () => {
@@ -1344,7 +1344,7 @@ describe('usePlugins', () => {
     let currentLocale = 'zh-CN';
     const { rows, loadPluginCapabilities, refresh } = usePlugins({ locale: () => currentLocale });
     await refresh();
-    const row = rows.value[0]!;
+    const row = rows.value[0];
 
     await expect(loadPluginCapabilities(row, 'installed')).resolves.toEqual({
       skills: [{ name: 'local-skill' }],
@@ -1386,7 +1386,7 @@ describe('usePlugins', () => {
     const { rows, loadPluginCapabilities, refresh } = usePlugins();
     await refresh();
 
-    await expect(loadPluginCapabilities(rows.value[0]!, 'marketplace')).resolves.toEqual({
+    await expect(loadPluginCapabilities(rows.value[0], 'marketplace')).resolves.toEqual({
       skills: [{ name: 'local-skill' }],
       mcpServers: [],
     });
@@ -1404,7 +1404,7 @@ describe('usePlugins', () => {
     apiMock.previewPlugin.mockResolvedValue({ skills: [{ name: 'preview-skill' }], mcpServers: [] });
     const { rows, loadPluginCapabilities, refresh } = usePlugins();
     await refresh();
-    const row = rows.value[0]!;
+    const row = rows.value[0];
 
     await expect(loadPluginCapabilities(row, 'marketplace')).resolves.toEqual({
       skills: [{ name: 'preview-skill' }],
@@ -1521,7 +1521,7 @@ describe('usePlugins', () => {
     await refresh();
 
     expect(rows.value).toHaveLength(1);
-    const row = rows.value[0]!;
+    const row = rows.value[0];
     expect(row.catalogEntry?.id).toBe('kimi-browser-extension');
     expect(row.installedPlugin?.id).toBe('kimi-webbridge');
     expect(row.installedPlugin?.enabled).toBe(false);
@@ -1752,7 +1752,7 @@ describe('usePlugins', () => {
     await refresh();
 
     expect(officialRows.value[0]?.installedPlugin).toBeUndefined();
-    expect(pluginRowShowsInstall(officialRows.value[0]!)).toBe(true);
+    expect(pluginRowShowsInstall(officialRows.value[0])).toBe(true);
 
     apiMock.listPlugins.mockResolvedValue([
       {
@@ -1793,7 +1793,7 @@ describe('usePlugins', () => {
     await refresh();
 
     expect(officialRows.value[0]?.cloudOnly).toBe(false);
-    expect(pluginRowShowsInstall(officialRows.value[0]!)).toBe(true);
+    expect(pluginRowShowsInstall(officialRows.value[0])).toBe(true);
     await install(localEntry);
 
     expect(apiMock.installPlugin).toHaveBeenCalledWith({
@@ -2162,7 +2162,7 @@ describe('usePlugins extended management actions', () => {
     expect(state.marketplaceSource).toBe('https://custom.market/index.json');
     expect(apiMock.listPluginMarketplace).toHaveBeenCalledWith('https://custom.market/index.json');
 
-    await loadPluginCapabilities(officialRows.value[0]!, 'marketplace');
+    await loadPluginCapabilities(officialRows.value[0], 'marketplace');
     expect(apiMock.previewPlugin).toHaveBeenCalledWith({
       marketplaceId: 'vercel-plugin',
       expectedVersion: '2.0.0',
@@ -2171,7 +2171,7 @@ describe('usePlugins extended management actions', () => {
       locale: 'en',
     });
 
-    await installRow(officialRows.value[0]!);
+    await installRow(officialRows.value[0]);
     expect(apiMock.installPlugin).toHaveBeenCalledWith({
       marketplaceId: 'vercel-plugin',
       expectedVersion: '2.0.0',
@@ -2297,14 +2297,14 @@ describe('usePlugins extended management actions', () => {
 
     const { installedRows, refresh, checkUpdates, installRow } = usePlugins();
     await refresh();
-    expect(canUpdateCustomPlugin(installedRows.value[0]!)).toBe(false);
-    expect(pluginRowShowsInstall(installedRows.value[0]!)).toBe(false);
+    expect(canUpdateCustomPlugin(installedRows.value[0])).toBe(false);
+    expect(pluginRowShowsInstall(installedRows.value[0])).toBe(false);
 
     await checkUpdates();
-    expect(canUpdateCustomPlugin(installedRows.value[0]!)).toBe(true);
-    expect(pluginRowShowsInstall(installedRows.value[0]!)).toBe(true);
+    expect(canUpdateCustomPlugin(installedRows.value[0])).toBe(true);
+    expect(pluginRowShowsInstall(installedRows.value[0])).toBe(true);
 
-    const outcome = await installRow(installedRows.value[0]!);
+    const outcome = await installRow(installedRows.value[0]);
     expect(outcome).toBe('installed');
     expect(apiMock.installPlugin).toHaveBeenCalledWith('https://github.com/octo/gh-plugin');
   });

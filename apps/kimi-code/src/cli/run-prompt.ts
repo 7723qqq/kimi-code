@@ -10,7 +10,9 @@
  * (`requireConfiguredModel` / `configuredModel`).
  */
 
+import { readFile } from 'node:fs/promises';
 import os from 'node:os';
+import type { Readable } from 'node:stream';
 
 import { t } from '#/i18n';
 import {
@@ -22,6 +24,44 @@ import {
 import type { CLIOptions } from './options';
 
 export type PromptClock = Pick<RenderClock, 'setTimeout' | 'clearTimeout'>;
+
+export async function readStdinText(stdin: Readable = process.stdin): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of stdin as AsyncIterable<Buffer | string>) {
+    chunks.push(typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk);
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+export async function resolvePromptInput(opts: CLIOptions): Promise<CLIOptions> {
+  if (opts.promptStdin === true) {
+    let prompt: string;
+    try {
+      prompt = await readStdinText();
+    } catch (error) {
+      throw new Error(
+        t('cli.errors.readPromptStdinFailed', {
+          error: error instanceof Error ? error.message : String(error),
+        }),
+        { cause: error },
+      );
+    }
+    return { ...opts, prompt, promptStdin: false };
+  }
+  const path = opts.promptFile;
+  if (path === undefined) return opts;
+  try {
+    return { ...opts, prompt: await readFile(path, 'utf8'), promptFile: undefined };
+  } catch (error) {
+    throw new Error(
+      t('cli.errors.readPromptFileFailed', {
+        path,
+        error: error instanceof Error ? error.message : String(error),
+      }),
+      { cause: error },
+    );
+  }
+}
 
 /**
  * Await `promise`, but stop waiting after `timeoutMs`.

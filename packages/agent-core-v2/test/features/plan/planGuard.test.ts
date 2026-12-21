@@ -656,5 +656,24 @@ describe('AgentPlanService plan-guard listener', () => {
       expect(decision).toBeUndefined();
       expect(permissionRan).toBe(true);
     });
+
+    it('stops retrying when plan preflight review is persistently unavailable', async () => {
+      await enterPlan();
+      const unavailableDisplay: ToolInputDisplay = {
+        kind: 'plan_review',
+        plan: '# Plan',
+        path: PLAN_PATH,
+      };
+
+      const first = await run(hookContext('ExitPlanMode', { display: unavailableDisplay }));
+      expect(first?.veto?.isError).toBe(true);
+      expect(first?.veto?.output).toContain('Retry ExitPlanMode once');
+
+      const second = await run(hookContext('ExitPlanMode', { display: unavailableDisplay }));
+      expect(second?.veto?.isError).toBe(true);
+      expect(second?.veto?.output).toContain('persistently unavailable');
+      expect(second?.veto?.output).toContain('Stop calling ExitPlanMode');
+      expect(requests).toHaveLength(0);
+    });
   });
 });

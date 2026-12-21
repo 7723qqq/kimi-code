@@ -6,8 +6,15 @@ const CMD_EXE = 'cmd.exe';
 const REG_EXE = 'reg.exe';
 const QUERY_TIMEOUT_MS = 2000;
 
+const UNSAFE_CMD_ARG_RE = /[\r\n\0"&|<>^%!]/;
+
 export function buildRegQueryCommand(args: string[]): string {
-  const quoted = args.map((arg) => (arg.includes(' ') ? `"${arg}"` : arg));
+  const quoted = args.map((arg) => {
+    if (UNSAFE_CMD_ARG_RE.test(arg)) {
+      throw new Error(`Unsafe registry query argument: ${arg}`);
+    }
+    return arg.includes(' ') ? `"${arg}"` : arg;
+  });
   return `chcp 65001>nul & ${REG_EXE} ${quoted.join(' ')}`;
 }
 

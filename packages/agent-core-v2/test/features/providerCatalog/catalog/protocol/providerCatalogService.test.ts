@@ -393,17 +393,17 @@ describe('kimi provider definitions', () => {
     });
     expect(getProviderDefinition('pair-vendor', 'openai')).toBeDefined();
     expect(getProviderDefinition('pair-vendor', 'anthropic')).toBeDefined();
-    expect(() =>
+    expect(() =>{ 
       registerProviderDefinition({
         id: 'pair-vendor',
         baseProtocol: 'openai',
-      }),
+      }); },
     ).toThrow(/already registered/);
-    expect(() =>
+    expect(() =>{ 
       registerProviderDefinition({
         id: 'kimi',
         baseProtocol: 'openai',
-      }),
+      }); },
     ).toThrow(/already registered/);
   });
 });

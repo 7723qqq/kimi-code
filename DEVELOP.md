@@ -52,8 +52,8 @@ User-level global instructions (`~/.kimi-code/AGENTS.md`) and a local `SYSTEM.md
 |-------|-----------|
 | Primary language | **TypeScript** 6.0.2 (strict mode) — the JavaScript-API compiler the desktop test preload loads via `createRequire`; the `typescript-legacy` alias pins the same version for `scripts/check-no-comments.mjs`, which parses with the TS 6 compiler API |
 | Module system | ESM (`"type": "module"` in every package) |
-| Dev runtime | **Bun** >= 1.4.5 — install, build, lint, typecheck, and the test suites (`bun run test`) all run through bun |
-| Published CLI runtime | **Bun** >= 1.4.5 (`engines` floor of the published package) |
+| Dev runtime | **Bun** >= 1.5.0 — install, build, lint, typecheck, and the test suites (`bun run test`) all run through bun |
+| Published CLI runtime | **Bun** >= 1.5.0 (`engines` floor of the published package) |
 | Web UIs | **Vue 3.5** + **Vite** — the `apps/desktop` renderer and the shared `app-*` packages; **React 19** + **Vite** — `apps/vis/web` and the VS Code webview |
 | VS Code extension | **React 19** + **TailwindCSS 4** + **shadcn/ui** |
 
@@ -61,7 +61,7 @@ User-level global instructions (`~/.kimi-code/AGENTS.md`) and a local `SYSTEM.md
 
 | Tool | Purpose |
 |------|---------|
-| **Bun** >= 1.4 | Package manager and script runner (hoisted workspace via root package.json; `bun.lock` is the lockfile). Also compiles the release binary (`build-bun.mjs`) |
+| **Bun** >= 1.5 | Package manager and script runner (hoisted workspace via root package.json; `bun.lock` is the lockfile). Also compiles the release binary (`build-bun.mjs`) |
 | **tsdown** 0.23.1 | ESM bundler for TypeScript packages |
 | **vite** 6.x | Web app bundler (desktop renderer/web build, vis-web, vscode webview) |
 | **Nix flake** | Reproducible builds for Linux/macOS |
@@ -72,7 +72,7 @@ User-level global instructions (`~/.kimi-code/AGENTS.md`) and a local `SYSTEM.md
 |------|---------|
 | **oxlint** 1.59.0 | Linter — correctness (error), suspicious (warn), pedantic (warn), perf (warn) |
 | **oxfmt** | Formatter — 100 print width, single quotes, trailing commas, sorted imports |
-| **bun:test** (Bun 1.4.5) | Test runner and coverage (`bun test --coverage`, lcov) |
+| **bun:test** (Bun 1.5.0) | Test runner and coverage (`bun test --coverage`, lcov) |
 | **simple-git-hooks** | Pre-commit hooks (runs `lint-staged`) |
 | **lint-staged** | Lint staged files with `check-no-comments`, `anti-shell`, and `oxlint --type-aware --deny-warnings` |
 | **changesets** | Version management and changelog generation |
@@ -444,9 +444,9 @@ the `cwd` its script expects — `bun run` resolves relative to the package — 
 
 ## Environment Requirements
 
-- **Bun**: `>= 1.4.5` — required. Package manager, script runner, and dev-toolchain runtime (`bun.lock` is the lockfile, specified via `bunVersion` in `flake.nix`); build, lint, typecheck, locale checks, and the test suites (`bun run test`) all run through bun.
+- **Bun**: `>= 1.5.0` — required. Package manager, script runner, and dev-toolchain runtime (`bun.lock` is the lockfile, specified via `bunVersion` in `flake.nix`); build, lint, typecheck, locale checks, and the test suites (`bun run test`) all run through bun.
 - **Node.js**: not required for the Bun-based dev workflow — build, lint, typecheck, the native pipeline, and the test suites all run under Bun (pi-tui's bun:test suite included), and no CI job installs Node. The Nix build path is the exception: `flake.nix` pins `minNodeVersion = "24.16.0"` and fails evaluation below it, keeps `nodejs` in the derivation's `nativeBuildInputs` and the devShell for `npm_config_nodedir` and the native add-ons that build against Node headers, and runs the web-assets check with Bun, so `nix-build.yml` still needs Node on every PR.
-- **Published package engines**: the published package declares `"bun": ">=1.4.5"` — the same floor the dev toolchain requires.
+- **Published package engines**: the published package declares `"bun": ">=1.5.0"` — the same floor the dev toolchain requires.
 - **Git for Windows** (Windows only): Optional; used as the POSIX shell fallback when PowerShell is unavailable. Set `KIMI_SHELL_PATH` to pin a specific shell.
 
 ---
@@ -597,7 +597,7 @@ The macOS and Windows signing steps degrade safely when their secrets are unset:
 
 ### Test Framework
 
-- **`bun:test`** for every TypeScript/JavaScript suite in the workspace except `apps/desktop`, whose main-process and composable suites are written for Vitest 4 (`apps/desktop/vitest.config.ts`) and run under Bun with `bun --bun vitest run --configLoader native`; the config disables `deps.interopDefault` under Bun because Bun's CJS module shape otherwise hides zod's named exports. Its Vue/web suites run under the Bun compatibility preload. Bun 1.4.5 is the runtime and runner for everything else.
+- **`bun:test`** for every TypeScript/JavaScript suite in the workspace except `apps/desktop`, whose main-process and composable suites are written for Vitest 4 (`apps/desktop/vitest.config.ts`) and run under Bun with `bun --bun vitest run --configLoader native`; the config disables `deps.interopDefault` under Bun because Bun's CJS module shape otherwise hides zod's named exports. Its Vue/web suites run under the Bun compatibility preload. Bun 1.5.0 is the runtime and runner for everything else.
 - **Most package `test` scripts are a one-line delegation to `scripts/run-package-tests.mjs`.** Each package passes only `--root=<dir>` (default `test`, plus `src/human/test` for `agent-core-v2`) and, where it wants a different bound, `--test-timeout`. By default the wrapper runs `bun test --parallel=<n> --timeout <n> ./<root>...`: Bun spawns `min(n, files)` worker processes once and feeds them file paths, each worker reusing its process for its slice. The per-file path (one `bun test --isolate --timeout <n> ./<file>` spawn per file) is used only for `--shard`, `--timings`, `--file-timeout`, `--retry`, `--report-slowest` and `--per-file`, and as the fallback when a pooled run fails — it re-runs each failing file alone to separate contention from a real failure. `pi-tui` is the exception — its suites mutate process-wide state, so it needs one process per test file and keeps its own `bun test --isolate --timeout 1000`, with its `bunfig.toml` supplying the test preload. `app-i18n`, `core`, `testkit` and `vite-preset` run plain `bun test`; the six Vue/web client packages delegate to `scripts/run-split-suite.mjs` (next bullet). `apps/desktop` is the other exception: its `test` script runs `scripts/test.mjs`, which runs the Vitest main/composable suites and the Bun-preloaded Vue/web suites in one command.
 - **Six client packages split their files between the two runners.** `app-core`, `app-client`, `app-components`, `app-composer`, `app-ui` and `app-markdown` delegate to `scripts/run-split-suite.mjs` instead: every file that calls `vi.resetModules()`, plus whatever the package lists under `kimi.vitestSuites` in its `package.json`, goes to Vitest with `kimi.vitestEnvironment` as its environment; the rest run on `bun:test` with the compatibility preload, one process per file so a partial `vi.mock()` cannot leak into the next file. Both legs bound a test with `DEFAULT_TEST_TIMEOUT_MS` (30s) from `scripts/lib/test-timeout-guard.mjs` — the same default the package runner documents — and `--timeout=MS` overrides it on both legs. A timeout marker aborts the leg with exit 125 on the spot; the split runner does not retry, because at 30s a legitimate test has headroom and a second attempt could only mask a real failure.
 - **Isolation.** In the pooled default Bun's `--parallel` implies `--isolate`, so each test file still gets a fresh global and module registry; the worker process and its module cache are what is reused across files. In the per-file path every file gets its own process.

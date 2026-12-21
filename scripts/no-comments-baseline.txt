@@ -20,7 +20,7 @@
 # SCOPE. This ledger covers three packages — agent-core-v2, kap-server,
 # transcript — under their src/, test/ and scripts/ directories, and nothing
 # else. An empty body therefore means "zero comment violations in those three
-# packages", not "zero comments in the repository": kosong, klient, node-sdk,
+# packages", not "zero comments in the repository": klient, node-sdk,
 # telemetry, the apps/, and the root scripts/ directory are out of scope and are
 # allowed to carry explanatory comments. Do not read this file's emptiness as
 # evidence about them.

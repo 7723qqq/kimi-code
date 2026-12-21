@@ -1,6 +1,10 @@
 import {
   CoreLoopEvent,
+  IBootstrapService,
   IConfigService,
+  ISessionIndex,
+  isVisibleToClient,
+  visibilityClientKind,
   isInstantiationServiceDisposedError,
   lastUserMessage,
   subscribeLegacyTurnEvents,
@@ -69,8 +73,9 @@ import { toWireWorkspace } from '../../../routes/workspaces';
 import {
   type ConversationEvent,
 } from '../../../services/conversation/conversationFeed';
+import type {
+  ConversationService} from '../../../services/conversation/conversationService';
 import {
-  ConversationService,
   type ConversationFeedCreated,
 } from '../../../services/conversation/conversationService';
 import {
@@ -191,6 +196,7 @@ async function disposeSessionState(state: SessionState): Promise<void> {
 export class SessionEventBroadcaster {
   private readonly sessions = new Map<string, SessionState>();
   private readonly globalTargets = new Set<BroadcastTarget>();
+  private readonly deletedSessionTargets = new Map<string, Set<BroadcastTarget>>();
   private readonly pendingStates = new Map<string, Promise<SessionState | undefined>>();
   private readonly evictions = new Map<string, Promise<void>>();
   private readonly coreEventSubscription: IDisposable;
@@ -212,6 +218,11 @@ export class SessionEventBroadcaster {
   ) {
     const sessionManager = opts.core.accessor.get(ISessionManager);
     this.deletionSubscription = sessionManager.onWillDeleteSession?.((event) => {
+      const state = this.sessions.get(event.sessionId);
+      this.deletedSessionTargets.set(
+        event.sessionId,
+        new Set(state?.targets.keys() ?? []),
+      );
       event.waitUntil(this.purgeSession(event.sessionId));
     });
     this.feedSubscription = opts.conversations.onDidCreateFeed((created) => {
@@ -241,7 +252,7 @@ export class SessionEventBroadcaster {
     });
     this.coreEventSubscription = opts.core.accessor
       .get(IEventService)
-      .subscribe((event) => this.onCoreEvent(event));
+      .subscribe((event) =>{  this.onCoreEvent(event); });
   }
 
   publishUiPreferencesChanged(event: Omit<UiPreferencesGlobalEvent, 'type'>): void {
@@ -766,10 +777,10 @@ export class SessionEventBroadcaster {
     }
     this.sessions.clear();
     await Promise.all(
-      [...this.pendingStates.values()].map((pending) => pending.catch(() => undefined)),
+      [...this.pendingStates.values()].map((pending) => pending.catch(() => {})),
     );
     await Promise.all(
-      [...this.evictions.values()].map((eviction) => eviction.catch(() => undefined)),
+      [...this.evictions.values()].map((eviction) => eviction.catch(() => {})),
     );
     await Promise.all(disposals);
   }
@@ -803,7 +814,7 @@ export class SessionEventBroadcaster {
     pending: Promise<SessionState | undefined> | undefined,
   ): Promise<void> {
     if (pending !== undefined) {
-      await pending.catch(() => undefined);
+      await pending.catch(() => {});
       const late = this.sessions.get(sessionId);
       if (late !== undefined) this.sessions.delete(sessionId);
       await this.disposeEvicted(sessionId, state ?? late);
@@ -815,7 +826,7 @@ export class SessionEventBroadcaster {
   private async disposeEvicted(sessionId: string, state: SessionState | undefined): Promise<void> {
     if (state !== undefined) {
       state.targets.clear();
-      await state.queue.catch(() => undefined);
+      await state.queue.catch(() => {});
       await state.promotion?.catch(() => {});
       await state.reattaching?.catch(() => {});
       await disposeSessionState(state);
@@ -898,7 +909,7 @@ export class SessionEventBroadcaster {
     if (existing !== undefined) {
       if (existing.detached !== true) return existing;
       await this.reattachSession(sessionId);
-      return existing.detached === true ? undefined : existing;
+      return  existing.detached ? undefined : existing;
     }
     let pending = this.pendingStates.get(sessionId);
     if (pending === undefined) {
@@ -1158,14 +1169,22 @@ export class SessionEventBroadcaster {
     if (event.type === 'event.session.deleted') {
       const payload = sessionLifecyclePayload(corePayload);
       if (payload === undefined) return;
-      void this.dispatchGlobal({
-        type: 'event.session.deleted',
-        workspace_id: payload.workspaceId,
-        agentId: 'main',
-        sessionId: payload.sessionId,
-      } as Event).catch((error: unknown) => {
+      void (async () => {
+        const indexed = await Promise.resolve(
+          this.opts.core.accessor.get(ISessionIndex).get(payload.sessionId),
+        ).catch(() => undefined);
+        await this.dispatchGlobal(
+          {
+            type: 'event.session.deleted',
+            workspace_id: payload.workspaceId,
+            agentId: 'main',
+            sessionId: payload.sessionId,
+          } as Event,
+          undefined,
+          indexed?.visibility,
+        );
+      })().catch((error: unknown) => {
         this.logDispatchError(GLOBAL_SESSION_ID, 'event.session.deleted', error);
-
       });
       return;
     }
@@ -1175,25 +1194,30 @@ export class SessionEventBroadcaster {
       const type = event.type;
       void (async () => {
         const wire = await toWireWorkspace(this.opts.core, workspace);
-        await this.dispatchGlobal({
+        const globalEvent = {
           type,
           workspace: wire,
           agentId: 'main',
           sessionId: GLOBAL_SESSION_ID,
-        } as Event);
+        } as Event;
+        await this.dispatchGlobal(globalEvent, undefined, workspace.visibility);
       })().catch((error: unknown) => { this.logDispatchError(GLOBAL_SESSION_ID, type, error); });
       return;
     }
     if (event.type === 'event.workspace.deleted') {
       const payload = workspaceDeletedPayload(corePayload);
       if (payload === undefined) return;
-      void this.dispatchGlobal({
+      const globalEvent = {
         type: 'event.workspace.deleted',
         workspace_id: payload.workspaceId,
         root: payload.root,
         agentId: 'main',
         sessionId: GLOBAL_SESSION_ID,
-      } as Event).catch((error: unknown) => {
+      } as Event;
+      const deletedVisibility = (
+        corePayload as { workspace?: { visibility?: readonly ('desktop' | 'cli' | 'vscode' | 'acp')[] } }
+      )?.workspace?.visibility;
+      void this.dispatchGlobal(globalEvent, undefined, deletedVisibility).catch((error: unknown) => {
         this.logDispatchError(GLOBAL_SESSION_ID, 'event.workspace.deleted', error);
 
       });
@@ -1204,12 +1228,13 @@ export class SessionEventBroadcaster {
       if (payload === undefined) return;
       const sessionId = sessionMetaUpdatedSessionId(corePayload);
       if (sessionId === undefined) return;
-      void this.dispatchSessionEvent(sessionId, {
+      const metaEvent = {
         type: 'session.meta.updated',
         ...payload,
         agentId: 'main',
         sessionId,
-      } as Event).catch((error: unknown) => {
+      } as Event;
+      void this.dispatchSessionEvent(sessionId, metaEvent).catch((error: unknown) => {
         this.logDispatchError(sessionId, 'session.meta.updated', error);
 
       });
@@ -1315,18 +1340,25 @@ export class SessionEventBroadcaster {
     })();
   }
 
-  private async dispatchGlobal(event: Event, onlyTarget?: BroadcastTarget): Promise<void> {
+  private async dispatchGlobal(
+    event: Event,
+    onlyTarget?: BroadcastTarget,
+    visibility?: readonly ('desktop' | 'cli' | 'vscode' | 'acp')[],
+  ): Promise<void> {
     const state = await this.ensureGlobalState();
     if (state === undefined) return;
     state.queue = state.queue
       .then(() => {
-        this.dispatch(state, event, isVolatileEventType(event.type), onlyTarget);
+        this.dispatch(state, event, isVolatileEventType(event.type), onlyTarget, visibility);
         return true;
       })
       .catch((error: unknown) => { this.logDispatchDropped(state.sessionId, event.type, error); });
   }
 
   private async dispatchSessionEvent(sessionId: string, event: Event): Promise<void> {
+    const indexed = await Promise.resolve(
+      this.opts.core.accessor.get(ISessionIndex).get(sessionId),
+    ).catch(() => undefined);
     let state: SessionState | undefined;
     try {
       state = await this.ensureState(sessionId);
@@ -1339,7 +1371,7 @@ export class SessionEventBroadcaster {
     if (state === undefined) return;
     state.queue = state.queue
       .then(() => {
-        this.dispatch(state, event, isVolatileEventType(event.type));
+        this.dispatch(state, event, isVolatileEventType(event.type), undefined, indexed?.visibility);
         return true;
       })
       .catch((error: unknown) => { this.logDispatchDropped(state.sessionId, event.type, error); });
@@ -1426,7 +1458,7 @@ export class SessionEventBroadcaster {
       }),
     ];
 
-    return { dispose: () => disposables.forEach((disposable) => disposable.dispose()) };
+    return { dispose: () =>{  disposables.forEach((disposable) =>{  disposable.dispose(); }); } };
   }
 
   private onAgentEvent(sessionId: string, agentId: string, event: Event2<any>): void {
@@ -1627,14 +1659,18 @@ export class SessionEventBroadcaster {
     externalOwner?: ExternalLockFacts | null,
   ): void {
     state.queue = state.queue
-      .then(() =>
+      .then(() => {
+        const pendingInteraction =
+          externalOwner !== undefined && externalOwner !== null
+            ? work.pendingInteraction
+            : currentPendingInteraction(state.sessionId, work.pendingInteraction);
         this.dispatch(
           state,
           {
             type: 'event.session.work_changed',
             busy: work.busy,
             main_turn_active: work.mainTurnActive,
-            pending_interaction: work.pendingInteraction,
+            pending_interaction: pendingInteraction,
             last_turn_reason: work.lastTurnReason,
             ...(externalOwner === undefined
               ? {}
@@ -1652,11 +1688,10 @@ export class SessionEventBroadcaster {
             sessionId: state.sessionId,
           } as Event,
           false,
-        ),
-      )
+        );
+      })
       .catch((error: unknown) => {
         this.logDispatchDropped(state.sessionId, 'event.session.work_changed', error);
-
       });
   }
 
@@ -1682,6 +1717,7 @@ export class SessionEventBroadcaster {
     event: Event,
     volatile: boolean,
     onlyTarget?: BroadcastTarget,
+    visibility?: readonly ('desktop' | 'cli' | 'vscode' | 'acp')[],
   ): void {
     const { targets, sessionId } = state;
 
@@ -1695,10 +1731,29 @@ export class SessionEventBroadcaster {
           if (target !== onlyTarget) recipients.delete(target);
         }
       }
+      const clientKind = visibilityClientKind(
+        this.opts.core.accessor.get(IBootstrapService).clientKind,
+      );
+      const sessionVisibility =
+        globalEventSessionVisibility(event) ?? visibility;
+      const workspaceVisibility =
+        globalEventWorkspaceVisibility(event) ?? visibility;
+      const hiddenSession =
+        sessionVisibility !== undefined && !isVisibleToClient(sessionVisibility, clientKind);
+      const hiddenWorkspace =
+        workspaceVisibility !== undefined && !isVisibleToClient(workspaceVisibility, clientKind);
+      const deletedTargets = this.deletedSessionTargets.get(eventSessionId(event) ?? '');
       for (const target of recipients) {
+        if (target.viaHostBridge !== true) {
+          if (hiddenWorkspace) continue;
+          if (hiddenSession && deletedTargets?.has(target) !== true) continue;
+        }
         try {
           target.send(envelope, 'immediate');
         } catch {}
+      }
+      if (event.type === 'event.session.deleted') {
+        this.deletedSessionTargets.delete(eventSessionId(event) ?? '');
       }
     } else {
       for (const [target, sub] of targets) {
@@ -1771,6 +1826,29 @@ function legacyTaskEvent(
   const legacyType =
     event.type === 'task.started' ? 'background.task.started' : 'background.task.terminated';
   return Object.assign({}, event, { type: legacyType, agentId, sessionId }) as unknown as Event;
+}
+
+function eventSessionId(event: Event): string | undefined {
+  const value = (event as { sessionId?: unknown }).sessionId;
+  return typeof value === 'string' && value.length > 0 ? value : undefined;
+}
+
+function globalEventSessionVisibility(
+  event: Event,
+): readonly ('desktop' | 'cli' | 'vscode' | 'acp')[] | undefined {
+  const session = (event as { session?: { visibility?: unknown } }).session;
+  return Array.isArray(session?.visibility)
+    ? (session.visibility as readonly ('desktop' | 'cli' | 'vscode' | 'acp')[])
+    : undefined;
+}
+
+function globalEventWorkspaceVisibility(
+  event: Event,
+): readonly ('desktop' | 'cli' | 'vscode' | 'acp')[] | undefined {
+  const workspace = (event as { workspace?: { visibility?: unknown } }).workspace;
+  return Array.isArray(workspace?.visibility)
+    ? (workspace.visibility as readonly ('desktop' | 'cli' | 'vscode' | 'acp')[])
+    : undefined;
 }
 
 function isGlobalEvent(type: string): boolean {
@@ -1876,6 +1954,20 @@ function pendingInteractionsOf(sessionId: string): readonly Interaction[] {
     resolved: false,
     tags: { [INTERACTION_TAG_SESSION_ID]: sessionId },
   });
+}
+
+function currentPendingInteraction(
+  sessionId: string,
+  fallback: SessionActivityState['pendingInteraction'],
+): SessionActivityState['pendingInteraction'] {
+  try {
+    const pending = pendingInteractionsOf(sessionId);
+    if (pending.some((item) => item.kind === 'approval')) return 'approval';
+    if (pending.some((item) => item.kind === 'question')) return 'question';
+    return 'none';
+  } catch {
+    return fallback;
+  }
 }
 
 function interactionMessage(
@@ -2010,7 +2102,7 @@ function sessionLifecyclePayload(
   return { sessionId: candidate.sessionId, workspaceId: candidate.workspaceId };
 }
 
-function workspaceLifecyclePayload(payload: unknown): Project | undefined {
+function workspaceLifecyclePayload(payload: unknown): (Project & { visibility?: readonly ('desktop' | 'cli' | 'vscode' | 'acp')[] }) | undefined {
   if (typeof payload !== 'object' || payload === null) return undefined;
   const candidate = (payload as { workspace?: unknown }).workspace;
   if (typeof candidate !== 'object' || candidate === null || Array.isArray(candidate)) {
@@ -2031,6 +2123,9 @@ function workspaceLifecyclePayload(payload: unknown): Project | undefined {
       : [],
     createdAt: ws.createdAt,
     lastOpenedAt: ws.lastOpenedAt,
+    ...(Array.isArray(ws.visibility)
+      ? { visibility: ws.visibility as readonly ('desktop' | 'cli' | 'vscode' | 'acp')[] }
+      : {}),
   };
 }
 

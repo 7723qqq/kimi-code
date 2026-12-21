@@ -512,7 +512,7 @@ function sumUsage(
     (total, usage) => ({
       inputOther: total.inputOther + usage.inputOther,
       output: total.output + usage.output,
-      inputCacheRead: total.inputCacheRead + usage.inputCacheRead,
+      inputCacheRead: (total.inputCacheRead ?? 0) + (usage.inputCacheRead ?? 0),
       inputCacheCreation: total.inputCacheCreation + usage.inputCacheCreation,
     }),
     { inputOther: 0, output: 0, inputCacheRead: 0, inputCacheCreation: 0 },

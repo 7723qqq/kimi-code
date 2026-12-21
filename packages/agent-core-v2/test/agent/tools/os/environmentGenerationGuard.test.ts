@@ -415,7 +415,7 @@ describe('Bash environment generation guard', () => {
       }),
       IProjectContext('/workspace'),
       {} as never,
-      toolPolicy,
+      {} as never,
       stubConfigService(),
     );
   }

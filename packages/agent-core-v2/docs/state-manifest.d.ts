@@ -1314,7 +1314,19 @@ export interface AgentStateSnapshot {
       command: string;
       cwd?: string;
       description?: string;
-      language?: 'bash';
+      language?: 'bash' | 'powershell';
+      summary?: /* CommandApprovalSummary — packages/agent-core-v2/src/tool/toolInputDisplay.ts */ {
+        action: /* CommandIntentAction — packages/agent-core-v2/src/tool/toolInputDisplay.ts */ 'delete' | 'fork_bomb' | 'disk_write' | 'system_power' | 'download_and_execute' | 'delete_recursive' | 'git_destructive' | 'git_push_force' | 'privilege_escalate' | 'dynamic' | 'unanalyzable' | 'change_permissions' | 'change_owner' | 'write_file' | 'move' | 'git_push' | 'git_commit' | 'install_packages' | 'download' | 'run_script' | 'copy' | 'build' | 'run_tests' | 'run_command';
+        target?: string;
+        commandCount: number;
+        risk: /* CommandRiskLevel — packages/agent-core-v2/src/tool/toolInputDisplay.ts */ 'high' | 'medium' | 'low';
+        commandName?: string;
+        privileged?: boolean;
+      };
+      approvalReason?: /* ApprovalPolicyReason — packages/agent-core-v2/src/tool/toolInputDisplay.ts */ {
+        kind: /* ApprovalPolicyReasonKind — packages/agent-core-v2/src/tool/toolInputDisplay.ts */ 'dangerous_command' | 'unanalyzable_command' | 'read_only_rejected' | 'sensitive_file' | 'git_control_path' | 'guardian' | 'user_rule' | 'fallback';
+        detail?: string;
+      };
     } | {
       kind: 'file_io';
       operation: 'read' | 'write' | 'edit' | 'glob' | 'grep';
@@ -1417,11 +1429,13 @@ export interface AgentStateSnapshot {
       detail?: unknown;
     }>;
     readonly note?: string;
-    readonly usage?: /* TokenUsage — packages/agent-core-v2/src/human/llm/usage.ts */ {
+    readonly usage?: /* TokenUsage — packages/core/src/llm/usage.ts */ {
       inputOther: number;
       output: number;
-      inputCacheRead: number;
+      inputCacheRead?: number;
       inputCacheCreation: number;
+      source?: 'partial' | 'remote' | 'estimated';
+      cacheReported?: boolean;
       raw?: Record<string, unknown>;
     };
     readonly llmTiming?: /* ContextMessageTiming — packages/agent-core-v2/src/agent/contextMemory/types.ts */ {
@@ -1433,6 +1447,7 @@ export interface AgentStateSnapshot {
       readonly durationMs?: number;
     } | undefined)[];
     readonly durationMs?: number;
+    readonly compactionRetainedAfter?: number;
   })[];
   // src/agent/contextProjector/contextProjectorService.ts
   'contextProjector.lastRepairSignature': string | null;
@@ -1485,6 +1500,8 @@ export interface AgentStateSnapshot {
       output: number;
       inputCacheRead?: number;
       inputCacheCreation: number;
+      source?: 'partial' | 'remote' | 'estimated';
+      cacheReported?: boolean;
       raw?: Record<string, unknown>;
     };
     readonly systemPromptHash: string;
@@ -1565,6 +1582,13 @@ export interface AgentStateSnapshot {
     };
     omitted?: 'degraded' | 'stripped' | 'budget' | 'unsupported' | 'protocol_unsupported' | 'unavailable';
     blockIndex?: number;
+    media?: /* MediaMetadata — packages/core/src/llm/media-metadata.ts */ {
+      readonly width?: number;
+      readonly height?: number;
+      readonly durationSeconds?: number;
+      readonly fps?: number;
+      readonly byteLength?: number;
+    };
   } | /* AudioURLPart — packages/core/src/llm/message.ts */ {
     type: 'audio_url';
     audioUrl: {
@@ -1573,6 +1597,13 @@ export interface AgentStateSnapshot {
     };
     omitted?: 'degraded' | 'stripped' | 'budget' | 'unsupported' | 'protocol_unsupported' | 'unavailable';
     blockIndex?: number;
+    media?: /* MediaMetadata — packages/core/src/llm/media-metadata.ts */ {
+      readonly width?: number;
+      readonly height?: number;
+      readonly durationSeconds?: number;
+      readonly fps?: number;
+      readonly byteLength?: number;
+    };
   } | /* VideoURLPart — packages/core/src/llm/message.ts */ {
     type: 'video_url';
     videoUrl: {
@@ -1582,6 +1613,13 @@ export interface AgentStateSnapshot {
     };
     omitted?: 'degraded' | 'stripped' | 'budget' | 'unsupported' | 'protocol_unsupported' | 'unavailable';
     blockIndex?: number;
+    media?: /* MediaMetadata — packages/core/src/llm/media-metadata.ts */ {
+      readonly width?: number;
+      readonly height?: number;
+      readonly durationSeconds?: number;
+      readonly fps?: number;
+      readonly byteLength?: number;
+    };
   } | /* DocumentURLPart — packages/core/src/llm/message.ts */ {
     type: 'document_url';
     documentUrl: {

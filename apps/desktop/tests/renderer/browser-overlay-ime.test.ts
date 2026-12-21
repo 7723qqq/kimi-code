@@ -2,7 +2,10 @@ import { createRenderer, defineComponent, h, ssrContextKey } from 'vue';
 import { afterEach, expect, it, vi } from 'vitest';
 import BrowserOverlayMenu from '../../src/renderer/components/browser-overlay/BrowserOverlayMenu.vue';
 
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }));
+vi.mock('vue-i18n', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('vue-i18n')>()),
+  useI18n: () => ({ t: (key: string) => key }),
+}));
 
 interface HostNode {
   tag?: string;

@@ -7,7 +7,7 @@ import { isProviderRateLimitError } from '#/llm-adapter/contract/errors';
 import type { IHostClock } from '#/os/interface/hostClock';
 import type { IHostTimers, IHostTimerHandle } from '#/os/interface/hostTimers';
 import type { SubagentSpawnPlan } from '#/session/subagent/spawn';
-import { type TokenUsage } from '#human/llm/usage';
+import { type TokenUsage } from '@moonshot-ai/core/llm/usage';
 
 import type { SessionSwarmRunResult, SessionSwarmTask } from './sessionSwarm';
 
@@ -395,7 +395,7 @@ export class AgentRunBatch<T> {
 
     if ('status' in outcome) {
       this.results[attempt.state.index] = outcome;
-    } else if (this.isOnlyUnfinishedTask(attempt.state)) {
+    } else if (this.isOnlyUnfinishedTask(attempt.state) || attempt.state.retryCount >= 12) {
       this.launcher.abandoned?.({
         task: attempt.state.task,
         agentId: outcome.agentId,
@@ -448,7 +448,7 @@ export class AgentRunBatch<T> {
     state.retryCount += 1;
     const retryDelay = retry.createTimeout(Math.max(0, state.retryCount - 1), {
       minTimeout: RATE_LIMIT_RETRY_BASE_MS,
-      maxTimeout: Number.POSITIVE_INFINITY,
+      maxTimeout: 5 * 60_000,
       factor: RATE_LIMIT_RETRY_FACTOR,
       randomize: false,
     });
@@ -519,10 +519,11 @@ export class AgentRunBatch<T> {
 
   private scheduleRateLimitWakeup(wakeupAt: number, now: number): void {
     if (!Number.isFinite(wakeupAt) || wakeupAt <= now) return;
+    const delayMs = Math.min(wakeupAt - now, 2 ** 31 - 1);
     this.rateLimitLaunchTimer = this.timers.setTimeout(() => {
       this.rateLimitLaunchTimer = undefined;
       this.schedule();
-    }, wakeupAt - now);
+    }, delayMs);
   }
 
   private scheduleNextRateLimitWakeup(now: number): void {
