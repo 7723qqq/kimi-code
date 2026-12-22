@@ -137,6 +137,8 @@ import { IAgentEnvironmentBindingSeed, IAgentEnvironmentBindingService } from '#
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import type { EnvironmentBinding, EnvironmentLease } from '#/environment/environment';
 import { LocalEnvironment } from '#/environment/localEnvironment';
+import { HostEnvironmentService } from '#/os/backends/host/hostEnvironmentService';
+import { HostProcessService } from '#/os/backends/host/hostProcessService';
 import { IAgentToolDedupeService } from '#/agent/toolDedupe/toolDedupe';
 import type {
   ExecutableTool,
@@ -697,6 +699,28 @@ export function homeDirServices(homeDir: string | undefined): TestAgentServiceOv
       reg.define(IBlobStore, BlobStoreService);
     }
   });
+}
+
+export async function realHostServices(): Promise<TestAgentServiceOverride> {
+  const host = new HostEnvironmentService();
+  await host.ready;
+  return appService(IHostEnvironment, host);
+}
+
+function agentProcessRunner(host: IHostEnvironment, runner: IHostProcessService): IHostProcessService {
+  if (host instanceof HostEnvironmentService || !(runner instanceof HostProcessService)) return runner;
+  return {
+    _serviceBrand: undefined,
+    async spawn(command, args, options) {
+      if (command === host.shellPath) {
+        throw new Error(
+          `Cannot launch a real shell on a simulated ${host.osKind} host (${host.pathClass}, ${command}, cwd ${options?.cwd ?? process.cwd()}). `
+            + 'Use await realHostServices() or inject a processRunner with execEnvServices().',
+        );
+      }
+      return runner.spawn(command, args, options);
+    },
+  };
 }
 
 export function hostEnvironmentServices(homeDir: string): TestAgentServiceOverride {
@@ -1571,9 +1595,11 @@ export class AgentTestContext {
               bind: (environmentId: string, cwd?: string) => ({ ...harnessBinding, environmentId, cwd }),
               rebindLocalWorkDir: ({ cwd }) => Promise.resolve({ environmentId: 'local', cwd }),
             });
-            const environment = new LocalEnvironment(this.root.accessor.get(IHostEnvironment),
+            const host = this.root.accessor.get(IHostEnvironment);
+            const environment = new LocalEnvironment(
+              host,
               this.root.accessor.get(IHostFileSystem),
-              this.root.accessor.get(IHostProcessService),
+              agentProcessRunner(host, this.root.accessor.get(IHostProcessService)),
             );
             reg.defineInstance<IAgentEnvironmentService>(IAgentEnvironmentService, {
               _serviceBrand: undefined,
