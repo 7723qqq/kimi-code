@@ -232,7 +232,7 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
     const buildHook = () => {
       if (this.cachedHook !== undefined) return this.cachedHook;
       const registry = createToolExecutorHookRegistry<LegacyToolAgentContext, LegacyToolPreparation>();
-      for (const hook of [resetHook, legacyHook, ...hooks, forkHook, internalHook]) {
+      for (const hook of [resetHook, legacyHook, forkHook, ...hooks, internalHook]) {
         if (hook.validating !== undefined) registry.addToolHook({ point: 'validating', hook: hook.validating.bind(hook) });
         if (hook.starting !== undefined) registry.addToolHook({ point: 'starting', hook: hook.starting.bind(hook) });
         if (hook.permitting !== undefined) registry.addToolHook({ point: 'permitting', hook: hook.permitting.bind(hook) });

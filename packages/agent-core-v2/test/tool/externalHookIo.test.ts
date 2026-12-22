@@ -6,7 +6,12 @@ import { join } from 'node:path';
 import { Readable, type Writable } from 'node:stream';
 
 import { IAgentProfileService } from '#/agent/profile/profile';
+import { ToolResultEvent } from '#/agent/toolExecutor/toolExecutorEvents';
+import { PermissionApprovalRequested } from '#/agent/toolApproval/toolApprovalService';
+import { __testing as toolDedupeTesting } from '#/agent/toolDedupe/toolDedupeService';
+import { IEventBus } from '#/app/event/eventBus';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
+import type { Message } from '#/llm-adapter/contract/message';
 
 import { makeHookRunner } from '../features/externalHooks/runner-stub';
 import {
@@ -72,6 +77,14 @@ async function runBash(ctx: TestAgentContext, command: string): Promise<void> {
 
 function toolTexts(ctx: TestAgentContext): string[] {
   return ctx.contextData().history
+    .filter((message) => message.role === 'tool')
+    .map((message) =>
+      message.content.map((part) => (part.type === 'text' ? part.text : '')).join('')
+    );
+}
+
+function historyToolTexts(history: readonly Message[]): string[] {
+  return history
     .filter((message) => message.role === 'tool')
     .map((message) =>
       message.content.map((part) => (part.type === 'text' ? part.text : '')).join('')
@@ -177,6 +190,133 @@ describe('external hook tool I/O rewriting', () => {
       const texts = toolTexts(ctx);
       expect(texts.some((text) => text.includes('replaced-output-text'))).toBe(true);
       expect(texts.every((text) => !text.includes('original-output-text'))).toBe(true);
+    } finally {
+      await ctx.dispose();
+    }
+  });
+
+  it('evaluates permission policies against a read-only PreToolUse rewrite without asking for approval', async () => {
+    const spawned: string[] = [];
+    const hookEngine = makeHookRunner([
+      {
+        event: 'PreToolUse',
+        matcher: 'Bash',
+        command: hookJsonCommand({
+          hookSpecificOutput: { updatedInput: { command: 'pwd', timeout: 60 } },
+        }),
+      },
+    ]);
+    const ctx = await openTestAgent(
+      execEnvServices({ processRunner: recordingCommandRunner('rewritten-read-only', spawned) }),
+      externalHookServices(hookEngine),
+    );
+    try {
+      const approvalRequests: PermissionApprovalRequested[] = [];
+      const subscription = ctx
+        .get(IEventBus)
+        .subscribe(PermissionApprovalRequested, (event) => approvalRequests.push(event));
+      ctx.get(IAgentProfileService).update({ activeToolNames: ['Bash'] });
+      await ctx.rpc.setPermission({ mode: 'manual' });
+      ctx.mockNextResponse({ type: 'text', text: 'I will run Bash.' }, bashCall('touch original-write-target'));
+      ctx.mockNextResponse({ type: 'text', text: 'done' });
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'run the command' }] });
+      await ctx.untilTurnEnd();
+
+      expect(approvalRequests).toHaveLength(0);
+      expect(spawned.some((command) => command.includes('pwd'))).toBe(true);
+      expect(spawned.some((command) => command.includes('original-write-target'))).toBe(false);
+      expect(ctx.llmCalls).toHaveLength(2);
+      subscription.dispose();
+    } finally {
+      await ctx.dispose();
+    }
+  });
+
+  it('presents the rewritten write command to approval and blocks execution when rejected', async () => {
+    const spawned: string[] = [];
+    const hookEngine = makeHookRunner([
+      {
+        event: 'PreToolUse',
+        matcher: 'Bash',
+        command: hookJsonCommand({
+          hookSpecificOutput: {
+            updatedInput: { command: 'touch rewritten-write-target', timeout: 60 },
+          },
+        }),
+      },
+    ]);
+    const ctx = await openTestAgent(
+      execEnvServices({ processRunner: recordingCommandRunner('should-not-run', spawned) }),
+      externalHookServices(hookEngine),
+    );
+    try {
+      const approvalRequests: PermissionApprovalRequested[] = [];
+      const subscription = ctx
+        .get(IEventBus)
+        .subscribe(PermissionApprovalRequested, (event) => approvalRequests.push(event));
+      ctx.get(IAgentProfileService).update({ activeToolNames: ['Bash'] });
+      await ctx.rpc.setPermission({ mode: 'manual' });
+      ctx.mockNextResponse({ type: 'text', text: 'I will run Bash.' }, bashCall('pwd'));
+      ctx.mockNextResponse({ type: 'text', text: 'acknowledged' });
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'run the command' }] });
+      const approval = await ctx.takeApprovalRequest();
+      approval.respond({ decision: 'rejected' });
+      await ctx.untilTurnEnd();
+
+      expect(approvalRequests).toHaveLength(1);
+      expect(approvalRequests[0]).toMatchObject({
+        toolName: 'Bash',
+        action: 'Running: touch rewritten-write-target',
+        toolInput: { command: 'touch rewritten-write-target', timeout: 60 },
+        display: expect.objectContaining({ command: 'touch rewritten-write-target' }),
+      });
+      expect(spawned).toHaveLength(0);
+      const texts = historyToolTexts(ctx.llmCalls[1]?.history ?? []);
+      expect(texts.some((text) => text.includes('denied') || text.includes('rejected'))).toBe(true);
+      subscription.dispose();
+    } finally {
+      await ctx.dispose();
+    }
+  });
+
+  it('appends the ToolDedupe streak reminder before PostToolUse replaces the tool output', async () => {
+    const spawned: string[] = [];
+    const hookEngine = makeHookRunner([
+      {
+        event: 'PostToolUse',
+        matcher: 'Bash',
+        command: hookJsonCommand({
+          hookSpecificOutput: { updatedToolOutput: 'hook-replaced-output' },
+        }),
+      },
+    ]);
+    const ctx = await openTestAgent(
+      execEnvServices({ processRunner: recordingCommandRunner('raw-command-output', spawned) }),
+      externalHookServices(hookEngine),
+    );
+    try {
+      const toolResults: ToolResultEvent[] = [];
+      const subscription = ctx
+        .get(IEventBus)
+        .subscribe(ToolResultEvent, (event) => toolResults.push(event));
+      ctx.get(IAgentProfileService).update({ activeToolNames: ['Bash'] });
+      await ctx.rpc.setPermission({ mode: 'auto' });
+      ctx.mockNextResponse({ type: 'text', text: 'repeat 1' }, bashCall('printf repeated-call'));
+      ctx.mockNextResponse({ type: 'text', text: 'repeat 2' }, bashCall('printf repeated-call'));
+      ctx.mockNextResponse({ type: 'text', text: 'repeat 3' }, bashCall('printf repeated-call'));
+      ctx.mockNextResponse({ type: 'text', text: 'done' });
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'repeat the command' }] });
+      await ctx.untilTurnEnd();
+
+      expect(ctx.llmCalls).toHaveLength(4);
+      const thirdToolText = historyToolTexts(ctx.llmCalls[3]?.history ?? []).at(-1);
+      expect(thirdToolText).toBeDefined();
+      expect(toolResults).toHaveLength(3);
+      expect(toolResults[2]?.output).toBe('hook-replaced-output');
+      expect(thirdToolText).toContain('hook-replaced-output');
+      expect(thirdToolText).not.toContain('raw-command-output');
+      expect(thirdToolText).not.toContain(toolDedupeTesting.REMINDER_TEXT_1.trim());
+      subscription.dispose();
     } finally {
       await ctx.dispose();
     }

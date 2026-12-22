@@ -260,12 +260,8 @@ export class BashTool implements IBashTool {
       physicalPath !== undefined
         ? outputContext.taskId
         : undefined;
-    const externalHandle =
-      candidateExternalTaskId !== undefined ? outputContext?.useOutputFile?.() : undefined;
     const candidateOutputFile =
-      candidateExternalTaskId !== undefined &&
-      externalHandle !== undefined &&
-      physicalPath !== undefined
+      candidateExternalTaskId !== undefined && physicalPath !== undefined
         ? physicalPath(candidateExternalTaskId)
         : undefined;
 
@@ -289,6 +285,8 @@ export class BashTool implements IBashTool {
       proc.outputFile !== undefined && candidateExternalTaskId !== undefined
         ? proc.outputFile
         : undefined;
+    const externalHandle =
+      externalOutputFile !== undefined ? outputContext?.useOutputFile?.() : undefined;
     let collectForegroundOutput = !startsInBackground;
     let foregroundOutputPersisted = false;
     let foregroundTaskId: string | undefined;

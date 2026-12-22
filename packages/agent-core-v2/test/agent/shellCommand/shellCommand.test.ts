@@ -151,11 +151,14 @@ describe('AgentShellCommandService', () => {
     };
     const registry = {
       _serviceBrand: undefined,
+      revision: 0,
       register: () => ({ dispose: () => {} }),
       list: () => [fakeBash],
-      listReferences: () => [],
+      listReferences: () => [{ name: 'Bash', source: 'builtin' }],
       onDidChange: () => ({ dispose: () => {} }),
       resolve: () => fakeBash,
+      reserve: () => ({ dispose: () => {} }),
+      isReserved: () => false,
     } as unknown as IAgentToolRegistryService;
     ctx = await openTestAgent(agentService(IAgentToolRegistryService, registry));
     const events: { type: string; commandId?: string; taskId?: string }[] = [];
@@ -163,13 +166,15 @@ describe('AgentShellCommandService', () => {
 
     await ctx.get(IAgentShellCommandService).run({ command: 'echo hi', commandId: 'cmd-9' });
 
+    const taskId = events.find((e) => e.type === 'shell.started')?.taskId;
+    expect(taskId).toMatch(/^bash-[0-9a-z]{8}$/);
     expect(events.find((e) => e.type === 'shell.output')).toMatchObject({
       commandId: 'cmd-9',
-      taskId: 'task-9',
+      taskId,
     });
     expect(events.find((e) => e.type === 'shell.completed')).toMatchObject({
       commandId: 'cmd-9',
-      taskId: 'task-9',
+      taskId,
     });
   });
 
@@ -207,11 +212,11 @@ describe('AgentShellCommandService', () => {
     const result = await shell.run({ command: 'echo hi' });
 
     expect(result.isError).toBe(true);
-    expect(result.stderr).toContain('Bash tool is not registered');
+    expect(result.stderr).toContain('Tool "Bash" not found');
     expect(context.get().map(({ role, origin }) => ({ role, origin }))).toEqual([
       { role: 'user', origin: { kind: 'shell_command', phase: 'input' } },
       { role: 'user', origin: { kind: 'shell_command', phase: 'output', isError: true } },
     ]);
-    expect(textOf(context.get()[1]!)).toContain('Bash tool is not registered');
+    expect(textOf(context.get()[1]!)).toContain('Tool &quot;Bash&quot; not found');
   });
 });

@@ -180,7 +180,7 @@ describe('AgentPermissionGate', () => {
     resolvePermissionResolution.mockResolvedValue(blocked);
     make();
     const later = mock();
-    executorEvents.executor.onBeforeExecuteTool(later);
+    executorEvents.executor.registerHook({ permitting: later });
 
     const decision = await executorEvents.fireBeforeExecute(makeContext('bash'));
 

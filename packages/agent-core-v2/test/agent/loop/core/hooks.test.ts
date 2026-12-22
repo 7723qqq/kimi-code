@@ -163,6 +163,132 @@ describe('step.starting', () => {
     await active.close();
   });
 
+  it('compacts turn-intake reminders, clears step-starting mailbox reminders for reason=compaction, and appends re-armed reminders after setContext', async () => {
+    const requests: (readonly Message[])[] = [];
+    const capture = createMockProviderRequester(
+      (request: { readonly content: { readonly messages: readonly Message[] } }) => {
+        requests.push([...request.content.messages]);
+        return done('done');
+      },
+    );
+    const seenStepMessages: string[][] = [];
+    const inboxAfterCompaction: string[][] = [];
+    const loop = createLoop({
+      requester: capture,
+      executor: successfulExecutor(['lookup']),
+      hooks: [
+        {
+          point: 'step.starting',
+          id: 'compaction',
+          hook: (event) => {
+            seenStepMessages.push(event.messages.map((message) => extractText(message)));
+            loop.remind(prompt('dropped-by-compaction'));
+            expect(loop.setContext([prompt('compacted summary')], 'compaction')?.type).toBe(
+              'context.settled',
+            );
+            inboxAfterCompaction.push(
+              loop.state.inbox.remind.map((message) => extractText(message)),
+            );
+            loop.remind(prompt('re-armed reminder'));
+            return undefined;
+          },
+        },
+      ],
+    });
+    const events: LoopEmitted[] = [];
+    loop.subscribe((event) => events.push(event));
+    const ended = once(loop, (event) => event.type === 'turn.ended');
+    loop.remind(prompt('pre-turn reminder'));
+    loop.submit(prompt('user prompt'));
+    await ended;
+    expect(events.find((event) => event.type === 'turn.ended')).toMatchObject({
+      outcome: { type: 'done' },
+    });
+    expect(seenStepMessages).toEqual([['user prompt', 'pre-turn reminder']]);
+    expect(inboxAfterCompaction).toEqual([[]]);
+    expect(requests[0]?.map((message) => extractText(message))).toEqual([
+      'compacted summary',
+      're-armed reminder',
+    ]);
+    await loop.close();
+  });
+
+  it('keeps step-starting mailbox reminders for non-compaction setContext reasons and drains them after the new context', async () => {
+    const requests: (readonly Message[])[] = [];
+    const capture = createMockProviderRequester(
+      (request: { readonly content: { readonly messages: readonly Message[] } }) => {
+        requests.push([...request.content.messages]);
+        return done('done');
+      },
+    );
+    const inboxAfterSplice: string[][] = [];
+    const loop = createLoop({
+      requester: capture,
+      executor: successfulExecutor(['lookup']),
+      hooks: [
+        {
+          point: 'step.starting',
+          id: 'fork',
+          hook: () => {
+            loop.remind(prompt('surviving reminder'));
+            expect(loop.setContext([prompt('replaced context')], 'fork')?.type).toBe(
+              'context.settled',
+            );
+            inboxAfterSplice.push(
+              loop.state.inbox.remind.map((message) => extractText(message)),
+            );
+            return undefined;
+          },
+        },
+      ],
+    });
+    expect((await loop.runTurn(prompt('user prompt'))).type).toBe('done');
+    expect(inboxAfterSplice).toEqual([['surviving reminder']]);
+    expect(requests[0]?.map((message) => extractText(message))).toEqual([
+      'replaced context',
+      'surviving reminder',
+    ]);
+    await loop.close();
+  });
+
+  it('rejects setContext with non-privileged reasons during requesting while reason=compaction still settles and clears reminders', async () => {
+    let requestStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      requestStarted = resolve;
+    });
+    let finishRequest!: () => void;
+    const finish = new Promise<void>((resolve) => {
+      finishRequest = resolve;
+    });
+    const held = createMockProviderRequester(async () => {
+      requestStarted();
+      await finish;
+      return done('late answer');
+    });
+    const loop = createLoop({
+      requester: held,
+      executor: successfulExecutor(['lookup']),
+    });
+    const running = loop.runTurn(prompt('stale context'));
+    await started;
+    loop.remind(prompt('queued during request'));
+    expect(loop.setContext([prompt('rejected fork')], 'fork')?.type).toBe('context.rejected');
+    expect(loop.state.inbox.remind.map((message) => extractText(message))).toEqual([
+      'queued during request',
+    ]);
+    expect(loop.setContext([prompt('mid-request compaction')], 'compaction')?.type).toBe(
+      'context.settled',
+    );
+    expect(loop.state.inbox.remind).toEqual([]);
+    finishRequest();
+    expect((await running).type).toBe('done');
+    expect(loop.state.messages.map((message) => extractText(message))).toEqual([
+      'mid-request compaction',
+      'late answer',
+    ]);
+    await loop.close();
+  });
+
   it('ends the turn blocked at step.starting when a hook blocks', async () => {
     let generates = 0;
     const scripted = requester([done('never')], () => {
