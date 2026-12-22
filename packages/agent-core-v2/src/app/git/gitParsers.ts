@@ -119,6 +119,11 @@ function parseNumstatCount(value: string | undefined): number {
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
+export function parseHeadBranch(head: string): string {
+  const match = /^ref:[\t ]*refs\/heads\/(.+?)[\t ]*$/.exec(head.split(/\r?\n/, 1)[0] ?? '');
+  return match?.[1] ?? '';
+}
+
 function collapseXY(xy: string): FsGitStatus {
   if (xy === '??') return 'untracked';
   if (xy === '!!') return 'ignored';

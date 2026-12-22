@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 
-import { parseNumstat, parsePorcelain, parsePullRequest } from '#/app/git/gitParsers';
+import { parseHeadBranch, parseNumstat, parsePorcelain, parsePullRequest } from '#/app/git/gitParsers';
 
 const OID = '7ce1ba5f383d4c7ed9af00daa0447020c0032fb5';
 const BLOB = '0f7bc766052a5a0ee28a393d51d2370f96d8ceb8';
@@ -110,6 +110,24 @@ describe('parsePorcelain', () => {
     const result = parsePorcelain(out, undefined);
     expect(result.entries).toEqual({ 'dir/新名字.md': 'renamed' });
   });
+});
+
+describe('parseHeadBranch', () => {
+  const cases = [
+    { head: 'ref: refs/heads/main\n', branch: 'main' },
+    { head: 'ref: refs/heads/feature/x\r\n', branch: 'feature/x' },
+    { head: 'ref:refs/heads/main', branch: 'main' },
+    { head: 'ref: refs/heads/feature/\u3000topic\n', branch: 'feature/\u3000topic' },
+    { head: 'ref: refs/heads/topic\u00a0\n', branch: 'topic\u00a0' },
+    { head: '3f786850e387550fdab836ed7e6dc881de23001b\n', branch: '' },
+    { head: 'ref: refs/remotes/origin/main\n', branch: '' },
+    { head: '', branch: '' },
+  ];
+  for (const { head, branch } of cases) {
+    it(`reads ${JSON.stringify(head)} as branch "${branch}"`, () => {
+      expect(parseHeadBranch(head)).toBe(branch);
+    });
+  }
 });
 
 describe('parseNumstat', () => {
