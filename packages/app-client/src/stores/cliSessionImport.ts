@@ -49,6 +49,15 @@ export const useCliSessionImportStore = defineStore('kimi.cliSessionImport', () 
 
   const desktopApp = computed(() => isDesktop || hasDesktopBridge());
 
+  async function hasCandidates(): Promise<boolean> {
+    const data = await getKimiWebApi().listImportableSessions({
+      target: IMPORT_TARGET,
+      clientKinds: IMPORT_CLIENT_KINDS,
+      limit: 1,
+    });
+    return data.total > 0;
+  }
+
   async function fetchFirstPage(query: CandidateQuery): Promise<void> {
     const seq = ++listRequestSeq;
     activeQuery = query;
@@ -201,6 +210,7 @@ export const useCliSessionImportStore = defineStore('kimi.cliSessionImport', () 
     loadError,
     loadMoreError,
     importing,
+    hasCandidates,
     openDialog,
     search,
     loadMore,

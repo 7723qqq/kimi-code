@@ -12,6 +12,7 @@ import type {
   ChatGateVerdict,
 } from '@moonshot-ai/app-client/client';
 import {
+  useAccount,
   useConfirmDialog,
   usePlugins,
   useSelectionQuoteBubble,
@@ -109,6 +110,9 @@ import {
   ModelSwitchConfirmDialog,
   SpecStatusDialog,
 } from '@moonshot-ai/app-components';
+import { useDesktopAnnouncement } from './composables/useDesktopAnnouncement';
+import { useStartupPopup } from './composables/useStartupPopup';
+import DesktopAnnouncementDialog from './components/DesktopAnnouncementDialog.vue';
 import { ErrorBoundary } from '@moonshot-ai/app-components';
 import { AddWorkspaceDialog, WorkspaceEditDialog } from '@moonshot-ai/app-components';
 import {
@@ -588,7 +592,7 @@ const { pending: effortSwitchConfirmPending } = storeToRefs(effortSwitchStore())
 const { notifyEnabled, notifySound, notifyPermission } = storeToRefs(notificationsStore());
 const { synced: uiPreferencesSynced } = storeToRefs(uiPreferencesStore());
 const { setNotifyEnabled, setNotifySound } = notificationsStore();
-const { signedIn, managedProviderStatus, managedUserInfo } = storeToRefs(authStore());
+const { signedIn, managedProviderStatus, managedUserInfo, authChecked } = storeToRefs(authStore());
 const { pinnedSessionIds } = storeToRefs(sessionsStore());
 const {
   activeSessionId,
@@ -2155,8 +2159,7 @@ const {
   openQuickModelMenu: (targetSid?: string) => conversationPaneRef.value?.openModelMenu(targetSid),
 });
 
-useCliSessionImportNotice({
-  enabled: computed(() => initialized.value && !showOnboarding.value),
+const cliSessionImportNotice = useCliSessionImportNotice({
   onEvent: (event) => {
     if (event === 'shown') track('cli_session_import_notice_shown', {});
     else track('cli_session_import_notice_action', { action: event });
@@ -2254,6 +2257,7 @@ const {
   skip: msys2Skip,
   close: msys2Close,
 } = useMsys2Prompt();
+const forcedUpgradeDialogRef = ref<InstanceType<typeof ForcedUpgradeDialog> | null>(null);
 const desktopFeedback = useDesktopFeedback({
   signedIn: () => signedIn.value,
   accountId: () => managedUserInfo.value?.userId,
@@ -2286,6 +2290,32 @@ function openGlobalFeedback(source: GlobalFeedbackTarget['source']): void {
     sessionId: hasConversation ? (activeSessionId.value ?? undefined) : undefined,
   };
 }
+
+const currentAccount = useAccount();
+const announcement = useDesktopAnnouncement({
+  enabled: desktopBridge,
+  clientVersion: typeof __KIMI_CLIENT_VERSION__ === 'string' ? __KIMI_CLIENT_VERSION__ : '',
+  openExternal: (url) => window.open(url, '_blank', 'noopener'),
+  inBusinessWorkspace: async () => {
+    await currentAccount.whenSettled();
+    return currentAccount.inBusinessWorkspace.value;
+  },
+});
+useStartupPopup({
+  ready: computed(() => initialized.value && uiPreferencesSynced.value && authChecked.value),
+  onboarding: showOnboarding,
+  candidates: [
+    {
+      kind: 'forced-upgrade',
+      evaluate: async () => (await forcedUpgradeDialogRef.value?.evaluate()) === true,
+      show: () => forcedUpgradeDialogRef.value?.prompt(),
+      showDuringOnboarding: true,
+    },
+    { kind: 'desktop-announcement', evaluate: announcement.evaluate, show: announcement.show },
+    { kind: 'cli-session-import-notice', evaluate: cliSessionImportNotice.evaluate, show: cliSessionImportNotice.show },
+  ],
+});
+
 const anyOverlayOpen = computed<boolean>(
   () =>
     interruptiveOverlayOpen.value ||
@@ -2301,7 +2331,8 @@ const anyOverlayOpen = computed<boolean>(
     showSpecDialog.value ||
     showHelpDialog.value ||
     showSkillsDialog.value ||
-    feedbackTarget.value !== null,
+    feedbackTarget.value !== null ||
+    announcement.current.value !== null,
 );
 usePanelExpandedEscape({
   isMobile,
@@ -5348,7 +5379,13 @@ function openPr(url: string): void {
       @close="msys2Close"
     />
     <FileContextMenuHost />
-    <ForcedUpgradeDialog @update:visible="forcedUpgradeVisible = $event" />
+    <ForcedUpgradeDialog ref="forcedUpgradeDialogRef" @update:visible="forcedUpgradeVisible = $event" />
+    <DesktopAnnouncementDialog
+      v-if="announcement.current.value"
+      :announcement="announcement.current.value"
+      @button="announcement.clickButton"
+      @dismiss="announcement.dismiss"
+    />
     <BusinessMembershipRevokedDialog @relogin="openLogin()" />
   </div>
 </template>

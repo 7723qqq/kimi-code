@@ -14,6 +14,11 @@ export type {
   FetchProviderModelsInput,
   FetchProviderModelsResult,
 } from '@moonshot-ai/kimi-code-product/provider-models';
+export type {
+  DesktopAnnouncement,
+  DesktopAnnouncementButton,
+  DesktopAnnouncementText,
+} from '@moonshot-ai/kimi-code-product/resource-configs';
 
 export interface AppUiPreferences {
   readonly revision: number;

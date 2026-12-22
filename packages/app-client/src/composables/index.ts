@@ -20,6 +20,7 @@ export * from './useNotification';
 export * from './useAppDialogs';
 export * from './useAttachmentUpload';
 export * from './useOAuthLoginFlow';
+export * from './useAccount';
 export * from './useUpdateStatus';
 export * from './useCanaryChannel';
 export * from './useConversations';
