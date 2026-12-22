@@ -639,8 +639,16 @@ class CallControl<TContext> {
         reason: this.closeError,
       }, 'tool event');
     } finally {
-      this.logUnsubscribe?.();
+      const unsubscribe = this.logUnsubscribe;
       this.logUnsubscribe = undefined;
+      try {
+        unsubscribe?.();
+      } catch (error) {
+        log.warn({
+          ...this.logContext('tool.output_unsubscribe_failed'),
+          reason: errorMessage(error),
+        }, 'tool event');
+      }
     }
     return this.closeError ?? this.log.error();
   }
