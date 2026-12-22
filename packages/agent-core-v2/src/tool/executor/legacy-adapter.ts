@@ -200,7 +200,16 @@ export class LegacyExecutableToolAdapter<Input = unknown>
       context.abandon(undefined, prepared?.durationMs ?? 0);
       return;
     }
-    prepared.execution.stopping?.({
+    const stopping = prepared.execution.stopping;
+    if (stopping === undefined) {
+      const cancellation = prepared.cancellation ??= {};
+      cancellation.timer = setTimeout(() => {
+        cancellation.timer = undefined;
+        context.abandon(undefined, this.measure(prepared));
+      }, LEGACY_ABORT_GRACE_MS);
+      return;
+    }
+    stopping({
       reason: context.reason,
       abandon: (result) => {
         context.abandon(
@@ -209,11 +218,6 @@ export class LegacyExecutableToolAdapter<Input = unknown>
         );
       },
     });
-    const cancellation = prepared.cancellation ??= {};
-    cancellation.timer = setTimeout(() => {
-      cancellation.timer = undefined;
-      context.abandon(undefined, this.measure(prepared));
-    }, LEGACY_ABORT_GRACE_MS);
   }
 
   private measure(prepared: Extract<LegacyToolPreparation, { kind: 'execute' }>): number {

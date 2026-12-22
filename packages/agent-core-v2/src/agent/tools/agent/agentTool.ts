@@ -91,7 +91,7 @@ import {
 import AGENT_BACKGROUND_DISABLED_DESCRIPTION from './agent-background-disabled.md?raw';
 import AGENT_BACKGROUND_DESCRIPTION from './agent-background-enabled.md?raw';
 import AGENT_DESCRIPTION_BASE from './agent.md?raw';
-import { NO_PARTIAL_OUTPUT, SubagentTask, type SubagentHandle } from './subagent-task';
+import { NO_PARTIAL_OUTPUT, PARTIAL_OUTPUT_NOTICE, SubagentTask, type SubagentHandle } from './subagent-task';
 import { exposesSubagentBackends } from '#/session/subagent/backend/configSection';
 import { ISubagentBackendService } from '#/session/subagent/backend/subagentBackend';
 import { type SubagentBackendName } from '#/session/subagent/backend/subagentBackend';
@@ -102,6 +102,11 @@ import { buildSubagentBackendDescriptions } from '#/session/subagent/backend/con
 import { BACKENDS_EXPERIMENTAL_UNAVAILABLE } from '#/session/subagent/backend/configSection';
 
 const SUBAGENT_TOOL_PARAMETERS = toInputJsonSchema(SubagentToolInputSchema);
+const STOP_GRACE_MS = 2_000;
+type SubagentStopHandler = (context: {
+  readonly reason: unknown;
+  readonly abandon: (result?: ExecutableToolResult) => void;
+}) => void;
 const MAX_LISTED_DISCOVERED_AGENT_TYPES = 40;
 const MCP_GLOB_MAGIC = /[*?[\]{}!@+()]/;
 
@@ -306,6 +311,8 @@ export class SubagentTool implements ISubagentTool {
         ? ((await this.resumeProfileName(resumeAgentId)) ?? RESUMED_LABEL)
         : (requestedProfileName ?? DEFAULT_PROFILE_NAME));
     const prefix = args.run_in_background === true ? 'Launching background' : 'Launching';
+    let stop: SubagentStopHandler | undefined;
+    let pendingStop: Parameters<SubagentStopHandler>[0] | undefined;
     return {
       description: `${prefix} ${profileNameForDisplay} agent: ${args.description}`,
       accesses: ToolAccesses.none(),
@@ -317,7 +324,16 @@ export class SubagentTool implements ISubagentTool {
       },
       approvalRule: this.name,
       matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, profileNameForDisplay),
-      execute: (ctx) => this.execution(args, ctx),
+      stopping: (context) => {
+        if (stop === undefined) pendingStop = context;
+        else stop(context);
+      },
+      execute: (ctx) => this.execution(args, ctx, (next) => {
+        stop = next;
+        const pending = pendingStop;
+        pendingStop = undefined;
+        if (pending !== undefined) next(pending);
+      }),
     };
   }
 
@@ -532,6 +548,7 @@ export class SubagentTool implements ISubagentTool {
   private async execution(
     args: SubagentToolInput,
     { toolCallId, signal }: ExecutableToolContext,
+    setStop: (stop: SubagentStopHandler) => void,
   ): Promise<ExecutableToolResult> {
     try {
       signal.throwIfAborted();
@@ -638,19 +655,45 @@ export class SubagentTool implements ISubagentTool {
         };
       }
 
-      const release = await this.tasks.waitForForegroundRelease(taskId);
-      if (release === 'detached') {
-        return {
-          output: formatBackgroundAgentResult(
-            taskId,
+      let stopTimer: ReturnType<typeof setTimeout> | undefined;
+      setStop(({ reason, abandon }) => {
+        if (stopTimer !== undefined) return;
+        const why = errorMessage(reason);
+        const partial = handle.partialOutput?.().trim() ?? '';
+        const text = partial.length === 0 ? '' : `${PARTIAL_OUTPUT_NOTICE}\n\n${partial}`;
+        const result: ExecutableToolResult = {
+          output: formatForegroundAgentFailure(
             handle,
-            args.description,
-            allowBackground,
-            true,
+            formatSubagentStoppedMessage(why),
+            killedStopReason(why),
+            text,
           ),
+          isError: true,
         };
+        stopTimer = setTimeout(() => {
+          stopTimer = undefined;
+          abandon(result);
+        }, STOP_GRACE_MS);
+        stopTimer.unref?.();
+      });
+
+      try {
+        const release = await this.tasks.waitForForegroundRelease(taskId);
+        if (release === 'detached') {
+          return {
+            output: formatBackgroundAgentResult(
+              taskId,
+              handle,
+              args.description,
+              allowBackground,
+              true,
+            ),
+          };
+        }
+        return await this.formatForegroundResult(taskId, handle, timeoutMs);
+      } finally {
+        if (stopTimer !== undefined) clearTimeout(stopTimer);
       }
-      return await this.formatForegroundResult(taskId, handle, timeoutMs);
     } catch (error) {
       return { output: `subagent error: ${launchErrorMessage(error, signal)}`, isError: true };
     }
@@ -742,14 +785,16 @@ function nextStep(reason: SubagentStopReason): string | undefined {
   return NEXT_STEP_BY_REASON[reason];
 }
 
+function killedStopReason(reason: string | undefined): SubagentStopReason {
+  return reason?.trim() === userCancellationReason().message ? 'cancelled' : 'stopped';
+}
+
 function failureStopReason(
   info: AgentTaskInfo | undefined,
   stopCode: string | undefined,
 ): SubagentStopReason {
   if (info?.status === 'timed_out') return 'timed_out';
-  if (info?.status === 'killed') {
-    return info.stopReason?.trim() === userCancellationReason().message ? 'cancelled' : 'stopped';
-  }
+  if (info?.status === 'killed') return killedStopReason(info.stopReason);
   if (stopCode === undefined) return 'error';
   return STOP_REASON_BY_CODE[stopCode] ?? 'error';
 }
