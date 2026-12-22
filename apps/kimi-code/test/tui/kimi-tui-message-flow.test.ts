@@ -4278,6 +4278,43 @@ command = "vim"
     expect(failedSession.onEvent).toHaveBeenCalled();
   });
 
+  it('stays busy until the last follow-up turn when setup failed for the first session', async () => {
+    const session = makeSession({
+      id: 'ses-lazy',
+      setPermission: mock(async () => {
+        throw new Error('permission setup failed');
+      }),
+    });
+    const startupInput: KimiTUIStartupInput = {
+      ...makeStartupInput(),
+      cliOptions: { ...makeStartupInput().cliOptions, model: 'k2' },
+    };
+    const { driver } = await makeDriver(session, {}, startupInput);
+    driver.handleUserInput('hello');
+    await waitForAssertion(() => {
+      expect(stripSgr(renderTranscript(driver))).toContain('Post-create setup failed: permission setup failed');
+    });
+    driver.handleUserInput('hello again');
+    await waitForAssertion(() => {
+      expect(session.prompt).toHaveBeenCalledWith('hello again', { promptId: expect.any(String) });
+    });
+    const runTurn = (turnId: number, continuation: 'turn' | 'none'): void => {
+      const main = { agentId: 'main', sessionId: 'ses-lazy', turnId };
+      for (const event of [
+        { ...main, type: 'turn.started', origin: { kind: 'user' } },
+        { ...main, type: 'turn.ended', reason: 'completed', continuation },
+      ]) {
+        driver.sessionEventHandler.handleEvent(event as Event, mock());
+      }
+    };
+
+    runTurn(1, 'turn');
+    expect(driver.state.appState.streamingPhase).toBe('waiting');
+
+    runTurn(2, 'none');
+    expect(driver.state.appState.streamingPhase).toBe('idle');
+  });
+
   it('tracks Shift-Tab mode switches through the editor handler', async () => {
     const { driver, session, harness } = await makeDriver();
     harness.track.mockClear();
