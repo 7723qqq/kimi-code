@@ -72,6 +72,9 @@ vi.mock('electron', () => ({
   nativeTheme: mocks.nativeTheme,
   powerMonitor: { on: vi.fn(), off: vi.fn() },
 }));
+vi.mock('../../../src/main/app/single-instance', () => ({
+  acquireSingleInstanceLock: () => mocks.app.requestSingleInstanceLock(),
+}));
 vi.mock('../../../src/main/app/ui-state', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../src/main/app/ui-state')>()),
   getColorScheme: mocks.getColorScheme,

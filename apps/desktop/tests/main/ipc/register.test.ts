@@ -1532,6 +1532,7 @@ describe('prPreview and runtimeEnvironment IPC sender guards', () => {
       nodePtyVersion: '1.1.0',
       nativeSourceHash: 'hash',
       windowsBashLockHash: 'hash',
+      backendSourceHash: 'hash',
     };
     setPrPreviewRuntimeContext({
       bootstrapped: true,
@@ -1541,6 +1542,7 @@ describe('prPreview and runtimeEnvironment IPC sender guards', () => {
       hostCompat,
       bundleDir: '/bundle',
       nativeDir: null,
+      backendExecutable: '/bundle/backend/kimi-desktop-backend',
       active: {
         pr: 5970,
         commitSha: 'abcdef0123456789abcdef0123456789abcdef01',

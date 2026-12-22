@@ -41,6 +41,7 @@ const { appMock, ipcMainMock, menuMock } = vi.hoisted(() => ({
     whenReady: vi.fn<() => Promise<void>>(() => Promise.resolve()),
     relaunch: vi.fn<() => void>(),
     exit: vi.fn<() => void>(),
+    requestSingleInstanceLock: vi.fn<() => boolean>(() => true),
     dock: { setMenu: vi.fn<(menu: unknown) => void>() },
   },
   ipcMainMock: { on: vi.fn<(channel: string, listener: unknown) => void>() },
@@ -418,9 +419,65 @@ describe('bootActivePrPreview', () => {
       join(bundleDir, 'backend', HOST_BACKEND_TARGET, backendExecutableName(HOST_BACKEND_TARGET)),
     );
     expect(readPersistedPrPreviewState(tempRoot).bootFailures).toBe(1);
+
+    const logger = { info: vi.fn(), warn: vi.fn() };
+    logPrPreviewBootOutcome(logger);
+    expect(logger.info).toHaveBeenCalledExactlyOnceWith('[pr-preview] running PR #5970 (90c8b74) on host 1.6.0-canary.42');
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it('leaves the boot counter and the active preview alone when another instance holds the single-instance lock', () => {
+    writeBundleOnDisk(tempRoot);
+    const active = seedActiveState(tempRoot, 1);
+    const loadSpy = vi.fn();
+    const deps = {
+      userDataDir: tempRoot,
+      argv: ['electron'],
+      env: {},
+      hostVersion: '1.6.0-canary.42',
+      isPackaged: true,
+      hostCompat: BASE_COMPAT,
+      installHooks: () => undefined,
+      loadBundleMain: loadSpy,
+    };
+
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      expect(bootActivePrPreview({ ...deps, acquireSingleInstanceLock: () => false })).toBe(false);
+    }
+    expect(loadSpy).not.toHaveBeenCalled();
+    expect(readPersistedPrPreviewState(tempRoot)).toMatchObject({ active, bootFailures: 1, lastRollback: null });
+    const logger = { info: vi.fn(), warn: vi.fn() };
+    logPrPreviewBootOutcome(logger);
+    expect(logger.info).not.toHaveBeenCalled();
+    expect(logger.warn).not.toHaveBeenCalled();
+
+    expect(bootActivePrPreview({ ...deps, acquireSingleInstanceLock: () => true })).toBe(true);
+    expect(loadSpy).toHaveBeenCalledOnce();
+    expect(readPersistedPrPreviewState(tempRoot).bootFailures).toBe(2);
+  });
+
+  it('boots a screenshot-diagnostics launch without taking the single-instance lock', () => {
+    writeBundleOnDisk(tempRoot);
+    seedActiveState(tempRoot);
+    const acquireLock = vi.fn(() => false);
+    expect(
+      bootActivePrPreview({
+        userDataDir: tempRoot,
+        argv: ['electron', '--screenshot-diagnostics'],
+        env: {},
+        hostVersion: '1.6.0-canary.42',
+        isPackaged: true,
+        hostCompat: BASE_COMPAT,
+        installHooks: () => undefined,
+        loadBundleMain: () => undefined,
+        acquireSingleInstanceLock: acquireLock,
+      }),
+    ).toBe(true);
+    expect(acquireLock).not.toHaveBeenCalled();
   });
 
   it('rolls back on crash-loop threshold, synchronous boot-error, and --no-pr-preview', () => {
+    const logger = { info: vi.fn(), warn: vi.fn() };
     writeBundleOnDisk(tempRoot);
     seedActiveState(tempRoot, 2, 'ReferenceError: boom');
     const loadSpy = vi.fn<(bundleMainPath: string) => void>();
@@ -438,6 +495,10 @@ describe('bootActivePrPreview', () => {
     ).toBe(false);
     expect(loadSpy).not.toHaveBeenCalled();
     expect(readPersistedPrPreviewState(tempRoot).lastRollback).toMatchObject({ reason: 'crash-loop', detail: 'ReferenceError: boom' });
+    logPrPreviewBootOutcome(logger);
+    expect(logger.warn).toHaveBeenLastCalledWith(
+      '[pr-preview] rolled back PR #5970 (90c8b74) to the host build reason=crash-loop boot_failures=2 detail="ReferenceError: boom"',
+    );
 
     seedActiveState(tempRoot);
     expect(
@@ -455,6 +516,10 @@ describe('bootActivePrPreview', () => {
       }),
     ).toBe(false);
     expect(readPersistedPrPreviewState(tempRoot).lastRollback).toMatchObject({ reason: 'boot-error', detail: 'SyntaxError in bundle' });
+    logPrPreviewBootOutcome(logger);
+    expect(logger.warn).toHaveBeenLastCalledWith(
+      '[pr-preview] rolled back PR #5970 (90c8b74) to the host build reason=boot-error boot_failures=1 detail="SyntaxError in bundle"',
+    );
 
     seedActiveState(tempRoot);
     expect(
@@ -468,6 +533,11 @@ describe('bootActivePrPreview', () => {
       }),
     ).toBe(false);
     expect(readPersistedPrPreviewState(tempRoot).lastRollback?.reason).toBe('disabled-by-flag');
+    logPrPreviewBootOutcome(logger);
+    expect(logger.info).toHaveBeenCalledExactlyOnceWith(
+      '[pr-preview] rolled back PR #5970 (90c8b74) to the host build reason=disabled-by-flag boot_failures=0',
+    );
+    expect(logger.warn).toHaveBeenCalledTimes(2);
   });
 
   it('rolls back an active preview when the bundle has no backend platform entry', () => {
@@ -726,7 +796,7 @@ describe('startPrPreview, exitPrPreview, and cache GC', () => {
     const fallbackToPublished = await startPrPreview('5970', {
       ...baseDeps(),
       triggerRelaunch: relaunchSpy,
-      fetchImpl: async (input) => {
+      fetchImpl: asFetch(async (input) => {
         const url = requestUrl(input);
         if (url.includes('api.github.com')) {
           return new Response(
@@ -744,7 +814,7 @@ describe('startPrPreview, exitPrPreview, and cache GC', () => {
           return new Response(new Uint8Array(olderPublishedTgz), { status: 200 });
         }
         return new Response('unexpected', { status: 500 });
-      },
+      }),
     });
 
     expect(fallbackToPublished).toMatchObject({
@@ -777,7 +847,7 @@ describe('startPrPreview, exitPrPreview, and cache GC', () => {
     const reusedCachedWhenCursor = await startPrPreview('5970', {
       ...baseDeps(),
       triggerRelaunch: relaunchSpy,
-      fetchImpl: async (input, init) => {
+      fetchImpl: asFetch(async (input, init) => {
         const url = requestUrl(input);
         if (url.includes('api.github.com')) {
           return new Response(
@@ -793,7 +863,7 @@ describe('startPrPreview, exitPrPreview, and cache GC', () => {
           return new Response(null, { status: 200, headers: { 'x-commit-key': `MoonshotAI:kimi-code:${SHA_A}` } });
         }
         throw new Error(`unexpected tarball download: ${url}`);
-      },
+      }),
     });
     expect(reusedCachedWhenCursor).toMatchObject({ status: 'relaunching', info: { pr: 5970, commitSha: SHA_A } });
     expect(getPrPreviewState(baseDeps()).update).toMatchObject({ latestCommitSha: SHA_C, phase: 'pending' });
@@ -801,10 +871,10 @@ describe('startPrPreview, exitPrPreview, and cache GC', () => {
     const brandNewPrRes = await startPrPreview('6001', {
       ...baseDeps(),
       triggerRelaunch: relaunchSpy,
-      fetchImpl: async (input) =>
+      fetchImpl: asFetch(async (input) =>
         requestUrl(input).includes('api.github.com')
           ? new Response(JSON.stringify({ number: 6001, head: { sha: SHA_D, ref: 'feat/new-pr', repo: { full_name: 'MoonshotAI/kimi-code' } } }), { status: 200 })
-          : new Response('not ready', { status: 404 }),
+          : new Response('not ready', { status: 404 })),
     });
     expect(brandNewPrRes).toMatchObject({ status: 'error', code: 'artifact-not-ready', detail: SHA_D.slice(0, 7) });
   });
@@ -820,7 +890,7 @@ describe('startPrPreview, exitPrPreview, and cache GC', () => {
       let newBundlePublished = false;
       const emittedStates: string[] = [];
 
-      const fetchImpl: typeof fetch = async (input, init) => {
+      const fetchImpl: typeof fetch = asFetch(async (input, init) => {
         const url = requestUrl(input);
         if (url.includes('api.github.com')) {
           if (new Headers(init?.headers).get('if-none-match') === githubEtag) {
@@ -835,7 +905,7 @@ describe('startPrPreview, exitPrPreview, and cache GC', () => {
           return new Response(null, { status: newBundlePublished ? 200 : 404 });
         }
         return new Response('not found', { status: 404 });
-      };
+      });
 
       const monitorDeps = {
         ...baseDeps(),
