@@ -38,6 +38,8 @@ export interface AgentTaskOutputTail {
 }
 
 export interface RegisterAgentTaskOptions {
+  readonly taskId?: string;
+  readonly externalOutputFile?: string;
   readonly detached?: boolean;
   readonly detachable?: boolean;
   readonly timeoutMs?: number;
@@ -85,6 +87,7 @@ export interface IAgentTaskService {
 
   readonly onDidAppendOutput: Event<AgentTaskOutputChunk>;
   readonly onDidChangeTask: Event<AgentTaskInfo>;
+  readonly taskOutputPhysicalPath?: (taskId: string) => string;
 
   refresh(taskId: string): void;
 

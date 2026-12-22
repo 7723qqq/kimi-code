@@ -1,23 +1,28 @@
-import type { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
+import { createUserMessage, type UserMessage } from '@moonshot-ai/core/llm/message';
 import { join } from 'pathe';
+
 import { createDecorator } from '#/_base/di/instantiation';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
-import { LifecycleScope } from '#/app/scopes';
 import { ILogService } from '#/_base/log/log';
-import { escapeXml, escapeXmlAttr, escapeXmlTags } from '#/_base/utils/xml-escape';
 import { userCancellationReason } from '#/_base/utils/abort';
-import { createUserMessage, type UserMessage } from '@moonshot-ai/core/llm/message';
+import { escapeXml, escapeXmlAttr, escapeXmlTags } from '#/_base/utils/xml-escape';
 import type { TaskOrigin } from '#/agent/contextMemory/types';
-import { environmentTempTarget, IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
-import { ISessionContext } from '#/session/sessionContext/sessionContext';
+import {
+  environmentTempTarget,
+  IAgentEnvironmentService,
+} from '#/agent/environmentBinding/agentEnvironment';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import { LifecycleScope } from '#/app/scopes';
+import type { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
-import { AgentTaskPersistence } from './persist';
-import { renderNotificationXml } from './notificationXml';
-import { formatTaskWallTime } from './wallTime';
-import type { AgentTaskInfo } from './types';
-import type { AgentTaskOutputSnapshot, AgentTaskOutputTail } from './task';
+import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import type { ToolOutput, ToolOutputStore } from '#/tool/executor/types';
+
+import { renderNotificationXml } from './notificationXml';
+import { AgentTaskPersistence } from './persist';
+import type { AgentTaskOutputSnapshot, AgentTaskOutputTail } from './task';
+import type { AgentTaskInfo } from './types';
+import { formatTaskWallTime } from './wallTime';
 
 const QUESTION_ANSWER_INLINE_BYTES = 16_000;
 
@@ -36,8 +41,17 @@ export interface AgentTaskNotification extends Record<string, unknown> {
 
 export interface IAgentTaskOutputService extends ToolOutputStore {
   readonly _serviceBrand: undefined;
+  taskOutputPhysicalPath(taskId: string): string;
+  followTaskOutput?(
+    taskId: string,
+    startOffset: number | (() => number | undefined),
+    listener: (chunk: string, offset: number) => void,
+  ): () => void;
   appendTaskOutput(taskId: string, chunk: string): Promise<void>;
-  readTaskOutputSnapshot(taskId: string, maxPreviewBytes: number): ReturnType<AgentTaskPersistence['readTaskOutputSnapshot']>;
+  readTaskOutputSnapshot(
+    taskId: string,
+    maxPreviewBytes: number,
+  ): ReturnType<AgentTaskPersistence['readTaskOutputSnapshot']>;
   readTaskOutputTail(taskId: string, maxBytes: number): Promise<AgentTaskOutputTail | undefined>;
   createCompletion(
     info: AgentTaskInfo,
@@ -46,7 +60,8 @@ export interface IAgentTaskOutputService extends ToolOutputStore {
   ): Promise<UserMessage>;
 }
 
-export const IAgentTaskOutputService = createDecorator<IAgentTaskOutputService>('agentTaskOutputService');
+export const IAgentTaskOutputService =
+  createDecorator<IAgentTaskOutputService>('agentTaskOutputService');
 
 export class AgentTaskOutputService implements IAgentTaskOutputService {
   declare readonly _serviceBrand: undefined;
@@ -59,16 +74,18 @@ export class AgentTaskOutputService implements IAgentTaskOutputService {
     @IAgentEnvironmentService environment: IAgentEnvironmentService | undefined,
     @ILogService private readonly log: ILogService,
   ) {
-    const fallbackRoot = scopeContext.agentId === 'main'
-      ? { dir: session.sessionDir, scope: session.scope() }
-      : undefined;
+    const fallbackRoot =
+      scopeContext.agentId === 'main'
+        ? { dir: session.sessionDir, scope: session.scope() }
+        : undefined;
     this.persistence = new AgentTaskPersistence(
       join(session.sessionDir, 'agents', scopeContext.agentId),
       scopeContext.scope(),
       byteStore as unknown as IAtomicDocumentStore,
       byteStore,
       fallbackRoot,
-      () => environment === undefined ? undefined : environmentTempTarget(environment, 'task-output'),
+      () =>
+        environment === undefined ? undefined : environmentTempTarget(environment, 'task-output'),
     ) as never;
   }
 
@@ -76,16 +93,50 @@ export class AgentTaskOutputService implements IAgentTaskOutputService {
     return (this.persistence as never as { open(t: string): ToolOutput }).open(taskId);
   }
 
+  openExternalFile(taskId: string): ToolOutput {
+    return this.persistence.openExternalFile(taskId);
+  }
+
+  taskOutputPhysicalPath(taskId: string): string {
+    return this.persistence.taskOutputPhysicalPath(taskId);
+  }
+
+  followTaskOutput(
+    taskId: string,
+    startOffset: number | (() => number | undefined),
+    listener: (chunk: string, offset: number) => void,
+  ): () => void {
+    const output = this.open(taskId);
+    if (output.follow !== undefined) return output.follow(startOffset, listener);
+    if (output.onAppend === undefined) return () => undefined;
+    if (typeof startOffset === 'function') {
+      return output.onAppend((chunk, offset) => listener(chunk, offset));
+    }
+    const start = Math.max(0, Math.trunc(startOffset));
+    return output.onAppend((chunk, offset) => {
+      const bytes = Buffer.from(chunk, 'utf8');
+      if (offset + bytes.byteLength <= start) return;
+      if (offset >= start) {
+        listener(chunk, offset);
+        return;
+      }
+      listener(bytes.subarray(start - offset).toString('utf8'), start);
+    });
+  }
+
   appendTaskOutput(taskId: string, chunk: string): Promise<void> {
     return this.persistence.appendTaskOutput(taskId, chunk);
   }
 
-  readTaskOutputSnapshot(taskId: string, maxPreviewBytes: number): ReturnType<AgentTaskPersistence['readTaskOutputSnapshot']> {
+  readTaskOutputSnapshot(
+    taskId: string,
+    maxPreviewBytes: number,
+  ): ReturnType<AgentTaskPersistence['readTaskOutputSnapshot']> {
     return this.persistence.readTaskOutputSnapshot(taskId, maxPreviewBytes);
   }
 
   readTaskOutputTail(taskId: string, maxBytes: number): Promise<AgentTaskOutputTail | undefined> {
-    return (this.persistence as never as { readTaskOutputTail(t: string, m: number): Promise<AgentTaskOutputTail | undefined> }).readTaskOutputTail(taskId, maxBytes);
+    return this.persistence.readTaskOutputTailBytes(taskId, maxBytes);
   }
 
   async createCompletion(
@@ -96,7 +147,7 @@ export class AgentTaskOutputService implements IAgentTaskOutputService {
     let snapshot = output;
     if (snapshot === undefined) {
       try {
-        snapshot = await this.notificationOutputSnapshot(info) as never;
+        snapshot = (await this.notificationOutputSnapshot(info)) as never;
       } catch (error) {
         this.log.error('task notification output read failed; delivering without output', {
           taskId: info.taskId,
@@ -110,11 +161,19 @@ export class AgentTaskOutputService implements IAgentTaskOutputService {
 
   private async notificationOutputSnapshot(info: AgentTaskInfo): Promise<AgentTaskOutputSnapshot> {
     if (info.kind === 'question') {
-      const output = await this.readTaskOutputSnapshot(info.taskId, QUESTION_ANSWER_INLINE_BYTES) as Record<string, unknown> | undefined;
-      return output === undefined ? emptyOutputSnapshot() : { ...output, fullOutputAvailable: true } as AgentTaskOutputSnapshot;
+      const output = (await this.readTaskOutputSnapshot(
+        info.taskId,
+        QUESTION_ANSWER_INLINE_BYTES,
+      )) as Record<string, unknown> | undefined;
+      return output === undefined
+        ? emptyOutputSnapshot()
+        : ({ ...output, fullOutputAvailable: true } as AgentTaskOutputSnapshot);
     }
-    const persisted = await this.readTaskOutputSnapshot(info.taskId, 0) as Record<string, unknown> | undefined;
-    if (persisted !== undefined) return { ...persisted, fullOutputAvailable: true } as AgentTaskOutputSnapshot;
+    const persisted = (await this.readTaskOutputSnapshot(info.taskId, 0)) as
+      | Record<string, unknown>
+      | undefined;
+    if (persisted !== undefined)
+      return { ...persisted, fullOutputAvailable: true } as AgentTaskOutputSnapshot;
     return emptyOutputSnapshot();
   }
 }
@@ -173,13 +232,14 @@ export function buildAgentTaskNotification(
 }
 
 function buildAgentTaskNotificationBody(info: AgentTaskInfo): string {
-  const baseLine = info.status === 'timed_out'
-    ? `${info.description} timed out.`
-    : info.status === 'killed' && isSerializedUserCancellation(info.stopReason)
-      ? `${info.description} was stopped by user.`
-      : info.stopReason
-        ? `${info.description} ${info.status === 'killed' ? 'was stopped' : info.status}. Reason: ${info.stopReason}`
-        : `${info.description} ${info.status}.`;
+  const baseLine =
+    info.status === 'timed_out'
+      ? `${info.description} timed out.`
+      : info.status === 'killed' && isSerializedUserCancellation(info.stopReason)
+        ? `${info.description} was stopped by user.`
+        : info.stopReason
+          ? `${info.description} ${info.status === 'killed' ? 'was stopped' : info.status}. Reason: ${info.stopReason}`
+          : `${info.description} ${info.status}.`;
   const timed = `Wall time: ${formatTaskWallTime(info)}\n${baseLine}`;
   if (info.kind !== 'agent' || info.status === 'completed') return timed;
   const agentId = info.agentId;
@@ -221,13 +281,20 @@ function questionNotificationText(
   info: AgentTaskInfo,
   output: AgentTaskOutputSnapshot | undefined,
 ): { readonly title: string; readonly body: string } | undefined {
-  if (info.status !== 'completed' || output === undefined || !inlinesQuestionAnswer(info, output)) return undefined;
+  if (info.status !== 'completed' || output === undefined || !inlinesQuestionAnswer(info, output))
+    return undefined;
   const outcome = questionOutcome(output.preview);
   if (outcome === 'answered') {
-    return { title: 'Background question answered', body: `The user answered "${info.description}".` };
+    return {
+      title: 'Background question answered',
+      body: `The user answered "${info.description}".`,
+    };
   }
   if (outcome === 'dismissed') {
-    return { title: 'Background question dismissed', body: `The user dismissed "${info.description}" without answering.` };
+    return {
+      title: 'Background question dismissed',
+      body: `The user dismissed "${info.description}" without answering.`,
+    };
   }
   return undefined;
 }

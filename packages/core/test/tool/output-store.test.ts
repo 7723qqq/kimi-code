@@ -1,11 +1,9 @@
-// Memory/file output store 的生命周期与持久化测试，不依赖 executor、loop 或模型投影。
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { afterEach, describe, expect, it } from 'bun:test';
+import { appendFile, mkdtemp, open, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, describe, expect, it } from 'bun:test';
-
-import { FileBody, memoryOutputStore } from '#/tool/output-store';
+import { ExternalFileBody, FileBody, memoryOutputStore } from '#/tool/output-store';
 
 const directories: string[] = [];
 
@@ -16,9 +14,11 @@ async function temporaryDirectory(): Promise<string> {
 }
 
 afterEach(async () => {
-  await Promise.all(directories.splice(0).map(async (directory) => {
-    await rm(directory, { recursive: true, force: true });
-  }));
+  await Promise.all(
+    directories.splice(0).map(async (directory) => {
+      await rm(directory, { recursive: true, force: true });
+    }),
+  );
 });
 
 describe('memoryOutputStore', () => {
@@ -28,7 +28,11 @@ describe('memoryOutputStore', () => {
     expect(output.append('世界')).toBe(6);
     await output.flush();
 
-    expect(output.preview()).toMatchObject({ totalBytes: 12, preview: 'hello 世界', truncated: false });
+    expect(output.preview()).toMatchObject({
+      totalBytes: 12,
+      preview: 'hello 世界',
+      truncated: false,
+    });
     expect(await output.read(0, 5)).toBe('hello');
     expect(await output.read(6, 6)).toBe('世界');
     expect(await output.read(12, 1)).toBe('');
@@ -47,8 +51,6 @@ describe('memoryOutputStore', () => {
     expect(output.preview()).toMatchObject({ totalBytes: 1, preview: 'x' });
   });
 
-  // 来源：PR #3227 的 core 输出保留子集，只验证保留窗口与真实 totalBytes，不涉及 agent spill 元数据。
-  // https://github.com/MoonshotAI/kimi-code/pull/3227
   it('retains a bounded tail while preserving the true total size', async () => {
     const retained = 1024 * 1024;
     const output = memoryOutputStore().open('retention');
@@ -136,8 +138,6 @@ describe('As a long-running tool caller, I want bounded output retention and saf
 });
 
 describe('FileBody', () => {
-  // 来源：PR #3227 的 core 文件恢复子集，验证关闭后仍可读取原始内容，不覆盖 agent 级 spill 文案。
-  // https://github.com/MoonshotAI/kimi-code/pull/3227
   it('restores bytes, offsets, previews and reads after close and reopen', async () => {
     const directory = await temporaryDirectory();
     const initial = new FileBody(join(directory, 'restart-task.log')).open();
@@ -189,7 +189,6 @@ describe('FileBody', () => {
     await expect(output.flush()).rejects.toThrow();
     expect(output.error()).toBeTypeOf('string');
   });
-
 });
 
 describe('As an output consumer, I want explicit persistence failures and safe file restoration so that saved output is never silently lost', () => {
@@ -261,5 +260,133 @@ describe('output store retention', () => {
     const afterAllClosed = store.open('shared');
     expect(afterAllClosed.preview()).toMatchObject({ totalBytes: 0, preview: '' });
     await afterAllClosed.close();
+  });
+});
+
+async function waitUntil(condition: () => boolean, timeoutMs = 3_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    if (condition()) return;
+    if (Date.now() > deadline) throw new Error('Timed out waiting for condition');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
+describe('ExternalFileBody', () => {
+  it('reads live file size, tail previews, and windows written by an external process without appending', async () => {
+    const directory = await temporaryDirectory();
+    const path = join(directory, 'external.log');
+    const output = new ExternalFileBody(path, 0o700).open();
+
+    expect(output.preview()).toMatchObject({ totalBytes: 0, preview: '', truncated: false, path });
+    expect(await output.read(0, 10)).toBe('');
+
+    await writeFile(path, '0123456789');
+    await appendFile(path, 'abcdef');
+
+    expect(output.preview(6)).toMatchObject({
+      totalBytes: 16,
+      preview: 'abcdef',
+      truncated: true,
+      path,
+    });
+    expect(output.preview(0)).toMatchObject({ totalBytes: 16, preview: '', truncated: true });
+    expect(await output.read(4, 5)).toBe('45678');
+    expect(await output.read(14, 10)).toBe('ef');
+    expect(await output.read(16, 1)).toBe('');
+
+    expect(output.append('parent-must-not-write')).toBeUndefined();
+    await output.flush();
+    expect(await output.read(0, 100)).toBe('0123456789abcdef');
+
+    await output.close();
+    expect(output.preview(4)).toMatchObject({ totalBytes: 16, preview: 'cdef', truncated: true });
+  });
+
+  it('follows appended bytes from a start offset and flushes remaining output on close', async () => {
+    const directory = await temporaryDirectory();
+    const path = join(directory, 'follow.log');
+    await writeFile(path, 'first\n');
+    const output = new ExternalFileBody(path, 0o700).open();
+    const chunks: { readonly offset: number; readonly text: string }[] = [];
+    const unfollow =
+      output.follow?.(6, (text, offset) => chunks.push({ offset, text })) ?? (() => {});
+
+    await appendFile(path, 'second\n');
+    await waitUntil(() => chunks.map((chunk) => chunk.text).join('') === 'second\n');
+    expect(chunks[0]?.offset).toBe(6);
+
+    await appendFile(path, 'tail');
+    await output.close();
+    unfollow();
+    expect(chunks.map((chunk) => chunk.text).join('')).toBe('second\ntail');
+  });
+
+  it('waits for a deferred start offset before reading historical file bytes', async () => {
+    const directory = await temporaryDirectory();
+    const path = join(directory, 'deferred-follow.log');
+    await writeFile(path, '0123456789');
+    const output = new ExternalFileBody(path, 0o700).open();
+    const start: { offset?: number } = {};
+    const chunks: { readonly offset: number; readonly text: string }[] = [];
+    const unfollow =
+      output.follow?.(
+        () => start.offset,
+        (text, offset) => chunks.push({ offset, text }),
+      ) ?? (() => {});
+
+    expect(chunks).toEqual([]);
+    start.offset = 8;
+    await appendFile(path, 'ab');
+    await waitUntil(() => chunks.map((chunk) => chunk.text).join('') === '89ab');
+    expect(chunks[0]?.offset).toBe(8);
+    unfollow();
+    await output.close();
+  });
+
+  it('reads final output written while an in-flight pump was observing EOF during drain', async () => {
+    const directory = await temporaryDirectory();
+    const path = join(directory, 'drain-race.log');
+    await writeFile(path, 'first\n');
+    const output = new ExternalFileBody(path, 0o700).open();
+    const chunks: string[] = [];
+    const unfollow = output.follow?.(0, (text) => chunks.push(text)) ?? (() => {});
+    await waitUntil(() => chunks.join('') === 'first\n');
+
+    let releaseStat!: () => void;
+    let statEntered!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      statEntered = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      releaseStat = resolve;
+    });
+    let intercepted = false;
+    const probe = await open(path, 'r');
+    const proto = Object.getPrototypeOf(probe) as { stat: () => Promise<{ size: number }> };
+    await probe.close();
+    const originalStat = proto.stat;
+    proto.stat = async function (this: unknown) {
+      const snapshot = await originalStat.call(this as never);
+      if (!intercepted) {
+        intercepted = true;
+        statEntered();
+        await gate;
+      }
+      return snapshot;
+    };
+    try {
+      await entered;
+      await appendFile(path, 'last\n');
+      const draining = output.drain?.();
+      releaseStat();
+      await draining;
+      unfollow();
+      expect(chunks.join('')).toBe('first\nlast\n');
+    } finally {
+      proto.stat = originalStat;
+      unfollow();
+      await output.close();
+    }
   });
 });

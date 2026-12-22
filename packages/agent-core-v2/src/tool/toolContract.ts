@@ -1,6 +1,8 @@
-import type { SystemMessage, UserMessage } from '#human/llm/message';
+import type { ExternalToolOutput } from '@moonshot-ai/core/tool/types';
+
 import type { LLMRequestTrace } from '#/llm-adapter/contract/request-trace';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
+import type { SystemMessage, UserMessage } from '#human/llm/message';
 import type { ContentPart, ToolCall, ToolDescription as Tool } from '#human/llm/message';
 
 export type ExecutableToolOutput = string | ContentPart[];
@@ -77,13 +79,15 @@ export interface ExecutableToolContext {
   readonly onUpdate?: ((update: ToolUpdate) => void) | undefined;
   readonly onForegroundTaskStart?: ((taskId: string) => void) | undefined;
   readonly detach?: (text: string, brief?: string) => void;
-  readonly onDetach?: (acknowledge: (reason: unknown) => { readonly content: ContentPart[]; readonly brief?: string }) => void;
+  readonly onDetach?: (
+    acknowledge: (reason: unknown) => { readonly content: ContentPart[]; readonly brief?: string },
+  ) => void;
   readonly origin?: ToolExecutionOrigin;
   readonly remind?: ToolRemind;
   readonly set?: (fields: Readonly<Record<string, unknown>>) => void;
   readonly taskId?: string;
   readonly write?: (text: string) => number | undefined;
-
+  readonly useOutputFile?: () => ExternalToolOutput | undefined;
 }
 
 export interface RunnableToolExecution {
@@ -95,11 +99,11 @@ export interface RunnableToolExecution {
   readonly stopBatchAfterThis?: boolean | undefined;
   readonly approvalRule: string;
   readonly matchesRule?: ((ruleArgs: string) => boolean) | undefined;
-  readonly execute: (ctx: ExecutableToolContext) => Promise<ExecutableToolResult>;  readonly stopping?: (context: {
+  readonly execute: (ctx: ExecutableToolContext) => Promise<ExecutableToolResult>;
+  readonly stopping?: (context: {
     readonly reason: unknown;
     readonly abandon: (result?: ExecutableToolResult) => void;
   }) => void;
-
 }
 
 export type ToolExecution = RunnableToolExecution | ExecutableToolErrorResult;
@@ -127,7 +131,10 @@ export interface ToolResolveContext {
 export interface ExecutableTool<Input = unknown> extends Tool {
   readonly sideEffect?: ToolSideEffect;
   readonly repoMutation?: RepoMutation;
-  resolveExecution(input: Input, context?: ToolResolveContext): ToolExecution | Promise<ToolExecution>;
+  resolveExecution(
+    input: Input,
+    context?: ToolResolveContext,
+  ): ToolExecution | Promise<ToolExecution>;
 }
 
 export type ToolSource = 'builtin' | 'user' | 'mcp';

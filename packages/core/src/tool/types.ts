@@ -12,7 +12,14 @@ export type ToolPhase =
   | 'execute'
   | 'after-execute';
 
-export type ToolFailureType = 'error' | 'timeout' | 'rejected' | 'invalid' | 'resolve' | 'output' | 'unknown';
+export type ToolFailureType =
+  | 'error'
+  | 'timeout'
+  | 'rejected'
+  | 'invalid'
+  | 'resolve'
+  | 'output'
+  | 'unknown';
 
 export type ToolAbortType = 'stopped' | 'abandoned';
 
@@ -49,7 +56,13 @@ export interface ToolResult {
 }
 
 export type ToolReturn =
-  | { readonly content: ContentPart[]; readonly outcome?: 'success'; readonly stopTurn?: boolean; readonly stopTurnReason?: string; readonly durationMs?: number }
+  | {
+      readonly content: ContentPart[];
+      readonly outcome?: 'success';
+      readonly stopTurn?: boolean;
+      readonly stopTurnReason?: string;
+      readonly durationMs?: number;
+    }
   | {
       readonly content: ContentPart[];
       readonly outcome: 'failed';
@@ -86,15 +99,30 @@ export interface ToolOutput {
   readonly closed?: boolean;
   append(chunk: string): number | undefined;
   onAppend?(listener: (chunk: string, offset: number) => void): () => void;
+  follow?(
+    startOffset: number | (() => number | undefined),
+    listener: (chunk: string, offset: number) => void,
+  ): () => void;
   preview(maxBytes?: number): ToolOutputSnapshot;
   read(offset: number, maxBytes: number): Promise<string>;
   flush(): Promise<void>;
+  drain?(): Promise<void>;
   close(): Promise<void>;
   error(): string | undefined;
 }
 
 export interface ToolOutputStore {
   open(taskId: string): ToolOutput;
+  openExternalFile?(taskId: string): ToolOutput;
+}
+
+export interface ExternalToolOutput {
+  readonly emit: (text: string, offset: number) => void;
+  readonly follow?: (
+    startOffset: number | (() => number | undefined),
+    listener: (chunk: string, offset: number) => void,
+  ) => () => void;
+  readonly drain: () => Promise<void>;
 }
 
 export interface ToolTimeSpan {
@@ -141,38 +169,50 @@ export interface ToolPrepareContext<TArgs = unknown, TContext = unknown> {
   readonly signal: AbortSignal;
 }
 
-export interface ToolDecisionContext<TArgs = unknown, TContext = unknown, TPrepared = unknown>
-  extends ToolPrepareContext<TArgs, TContext> {
+export interface ToolDecisionContext<
+  TArgs = unknown,
+  TContext = unknown,
+  TPrepared = unknown,
+> extends ToolPrepareContext<TArgs, TContext> {
   readonly prepared: TPrepared;
 }
 
-export type ToolAbandonHandler = (reason: unknown) => {
-  readonly result: ToolReturn;
-  readonly appendOutput?: string;
-} | undefined;
+export type ToolAbandonHandler = (reason: unknown) =>
+  | {
+      readonly result: ToolReturn;
+      readonly appendOutput?: string;
+    }
+  | undefined;
 
 export interface ToolExecuteContext<
   TArgs = unknown,
   TContext = unknown,
   TFields extends object = object,
   TPrepared = unknown,
-> extends ToolDecisionContext<TArgs, TContext, TPrepared>, ToolView<TFields, TPrepared> {
+>
+  extends ToolDecisionContext<TArgs, TContext, TPrepared>, ToolView<TFields, TPrepared> {
   detach(reason?: unknown, acknowledgement?: ToolAcknowledgement): ToolDetachAck | undefined;
   onDetach(acknowledge: (reason: unknown) => ToolAcknowledgement): void;
   onAbandon?(handler: ToolAbandonHandler): void;
   write(text: string): number | undefined;
+  useOutputFile(): ExternalToolOutput | undefined;
   flush(): Promise<void>;
   set(fields: Partial<TFields>): void;
 }
 
-export interface ToolStoppingContext<TFields extends object = object, TPrepared = unknown>
-  extends ToolView<TFields, TPrepared> {
+export interface ToolStoppingContext<
+  TFields extends object = object,
+  TPrepared = unknown,
+> extends ToolView<TFields, TPrepared> {
   readonly reason: unknown;
   readonly abandon: (result?: ToolReturn, durationMs?: number) => void;
 }
 
-export interface AfterExecuteHookContext<TArgs = unknown, TContext = unknown, TPrepared = unknown>
-  extends ToolDecisionContext<TArgs, TContext, TPrepared> {
+export interface AfterExecuteHookContext<
+  TArgs = unknown,
+  TContext = unknown,
+  TPrepared = unknown,
+> extends ToolDecisionContext<TArgs, TContext, TPrepared> {
   readonly fields: Readonly<Record<string, unknown>>;
   result: ToolResult;
   set(fields: Record<string, unknown>): void;
@@ -203,7 +243,11 @@ export interface ToolExecutionHandler<TFields extends object = object, TPrepared
   observe(listener: (event: ToolHandlerEvent<TFields, TPrepared>) => void): () => void;
 }
 
-export type ToolExecutionEvent<TFields extends object = object, TPrepared = unknown, TContext = unknown> = {
+export type ToolExecutionEvent<
+  TFields extends object = object,
+  TPrepared = unknown,
+  TContext = unknown,
+> = {
   readonly call: ToolCall;
   readonly context: TContext;
   readonly handler: ToolExecutionHandler<TFields, TPrepared>;
@@ -261,7 +305,12 @@ export interface ToolExecutorPolicy<TContext = unknown, TPrepared = unknown> {
   ) => ToolAcknowledgement;
 }
 
-export type ToolExecute<TArgs = unknown, TContext = unknown, TFields extends object = object, TPrepared = unknown> = (
+export type ToolExecute<
+  TArgs = unknown,
+  TContext = unknown,
+  TFields extends object = object,
+  TPrepared = unknown,
+> = (
   context: ToolExecuteContext<TArgs, TContext, TFields, TPrepared>,
 ) => ToolReturn | Promise<ToolReturn>;
 
@@ -269,8 +318,12 @@ export type ToolPreparation<TPrepared> =
   | { readonly type: 'execute'; readonly prepared: TPrepared }
   | { readonly type: 'synthetic'; readonly prepared: TPrepared; readonly result: ToolReturn };
 
-export interface ExecutableTool<TArgs = unknown, TContext = unknown, TFields extends object = object, TPrepared = undefined>
-  extends ToolDescription {
+export interface ExecutableTool<
+  TArgs = unknown,
+  TContext = unknown,
+  TFields extends object = object,
+  TPrepared = undefined,
+> extends ToolDescription {
   prepare?(
     context: ToolPrepareContext<TArgs, TContext>,
   ): ToolPreparation<TPrepared> | Promise<ToolPreparation<TPrepared>>;

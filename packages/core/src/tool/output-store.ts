@@ -1,11 +1,21 @@
 import { closeSync, openSync, readSync, statSync } from 'node:fs';
-import { appendFile, chmod, mkdir, open as openFile } from 'node:fs/promises';
+import {
+  appendFile,
+  chmod,
+  mkdir,
+  open as openFile,
+  stat,
+  type FileHandle,
+} from 'node:fs/promises';
 import { dirname } from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
 
 import type { ToolOutput, ToolOutputSnapshot, ToolOutputStore } from './types';
 
 const RETAIN_BYTES = 1024 * 1024;
 const DEFAULT_PREVIEW_BYTES = 32 * 1024;
+const FOLLOW_INTERVAL_MS = 50;
+const FOLLOW_CHUNK_BYTES = 256 * 1024;
 
 interface RestoredOutput {
   readonly totalBytes: number;
@@ -91,16 +101,18 @@ export class OutputBody {
   }
 
   append(text: string): number | undefined {
-    if (this.failure !== undefined) return undefined;
+    if (this.failure !== undefined || !this.supportsAppend()) return undefined;
     const offset = this.totalBytes;
     if (text.length === 0) return offset;
     this.retain(text);
-    this.queue = this.queue.then(async () => {
-      if (this.failure !== undefined) return;
-      await this.persist(text);
-    }).catch((error: unknown) => {
-      this.failure ??= errorMessage(error);
-    });
+    this.queue = this.queue
+      .then(async () => {
+        if (this.failure !== undefined) return;
+        await this.persist(text);
+      })
+      .catch((error: unknown) => {
+        this.failure ??= errorMessage(error);
+      });
     for (const listener of this.appendListeners) listener(text, offset);
     return offset;
   }
@@ -142,6 +154,21 @@ export class OutputBody {
     if (this.failure !== undefined) throw new Error(this.failure);
   }
 
+  async close(): Promise<void> {
+    await this.flush();
+  }
+
+  drain?(): Promise<void>;
+
+  follow?(
+    startOffset: number | (() => number | undefined),
+    listener: (chunk: string, offset: number) => void,
+  ): () => void;
+
+  protected supportsAppend(): boolean {
+    return true;
+  }
+
   protected persist(_text: string): Promise<void> {
     return Promise.resolve();
   }
@@ -158,7 +185,9 @@ export class OutputBody {
     const bytes = Buffer.byteLength(text);
     this.totalBytes += bytes;
     if (bytes >= RETAIN_BYTES) {
-      const retained = Buffer.from(text).subarray(bytes - RETAIN_BYTES).toString('utf8');
+      const retained = Buffer.from(text)
+        .subarray(bytes - RETAIN_BYTES)
+        .toString('utf8');
       this.chunks = [retained];
       this.retainedBytes = Buffer.byteLength(retained);
       return;
@@ -176,7 +205,10 @@ export class OutputBody {
 export class FileBody extends OutputBody {
   readonly path: string;
 
-  constructor(path: string, private readonly directoryMode?: number) {
+  constructor(
+    path: string,
+    private readonly directoryMode?: number,
+  ) {
     super(restoreFile(path));
     this.path = path;
   }
@@ -191,7 +223,10 @@ export class FileBody extends OutputBody {
     await appendFile(this.path, text);
   }
 
-  protected override async readPersisted(offset: number, maxBytes: number): Promise<string | undefined> {
+  protected override async readPersisted(
+    offset: number,
+    maxBytes: number,
+  ): Promise<string | undefined> {
     let file: Awaited<ReturnType<typeof openFile>> | undefined;
     try {
       file = await openFile(this.path, 'r');
@@ -208,6 +243,186 @@ export class FileBody extends OutputBody {
 
   protected override withLocation(snapshot: ToolOutputSnapshot): ToolOutputSnapshot {
     return { ...snapshot, path: this.path };
+  }
+}
+
+interface FileFollower {
+  offset?: number;
+  emitOffset: number;
+  readonly getStartOffset?: () => number | undefined;
+  readonly decoder: StringDecoder;
+  readonly listener: (chunk: string, offset: number) => void;
+  timer?: ReturnType<typeof setInterval>;
+  file?: FileHandle;
+  pumping?: Promise<void>;
+  stopped: boolean;
+}
+
+export class ExternalFileBody extends FileBody {
+  private readonly followers = new Set<FileFollower>();
+  private followersClosed = false;
+
+  protected override supportsAppend(): boolean {
+    return false;
+  }
+
+  override follow(
+    startOffset: number | (() => number | undefined),
+    listener: (chunk: string, offset: number) => void,
+  ): () => void {
+    if (this.followersClosed) return () => undefined;
+    const resolved = typeof startOffset === 'number' ? byteCount(startOffset, 0) : undefined;
+    const follower: FileFollower = {
+      offset: resolved,
+      emitOffset: resolved ?? 0,
+      getStartOffset: typeof startOffset === 'function' ? startOffset : undefined,
+      decoder: new StringDecoder('utf8'),
+      listener,
+      stopped: false,
+    };
+    follower.timer = setInterval(() => {
+      void this.pump(follower, false).catch(() => undefined);
+    }, FOLLOW_INTERVAL_MS);
+    follower.timer.unref?.();
+    this.followers.add(follower);
+    void this.pump(follower, false).catch(() => undefined);
+    return () => {
+      this.stopFollower(follower);
+    };
+  }
+
+  override async drain(): Promise<void> {
+    await Promise.all(
+      [...this.followers].map(async (follower) => {
+        await this.pump(follower, false, true).catch(() => undefined);
+      }),
+    );
+  }
+
+  override async close(): Promise<void> {
+    this.followersClosed = true;
+    const active = [...this.followers];
+    for (const follower of active) {
+      if (follower.timer !== undefined) clearInterval(follower.timer);
+    }
+    await Promise.all(
+      active.map(async (follower) => {
+        await this.pump(follower, true).catch(() => undefined);
+        this.stopFollower(follower);
+      }),
+    );
+  }
+
+  private stopFollower(follower: FileFollower): void {
+    if (follower.stopped) return;
+    follower.stopped = true;
+    if (follower.timer !== undefined) clearInterval(follower.timer);
+    this.followers.delete(follower);
+    const file = follower.file;
+    follower.file = undefined;
+    if (file !== undefined) void file.close().catch(() => undefined);
+  }
+
+  private async pump(follower: FileFollower, flushDecoder: boolean, force = false): Promise<void> {
+    if (follower.stopped) return;
+    if (follower.pumping !== undefined) {
+      await follower.pumping;
+      if (follower.stopped || (!force && !flushDecoder)) return;
+    }
+    const run = (async () => {
+      if (follower.offset === undefined) {
+        const start = follower.getStartOffset?.();
+        if (start === undefined) return;
+        follower.offset = byteCount(start, 0);
+        follower.emitOffset = follower.offset;
+      }
+      if (follower.file === undefined) {
+        try {
+          follower.file = await openFile(this.path, 'r');
+        } catch (error) {
+          if (isMissingFile(error)) return;
+          throw error;
+        }
+      }
+      const file = follower.file;
+      for (;;) {
+        if (follower.stopped) return;
+        const { size } = await file.stat();
+        if (size < follower.offset) {
+          follower.offset = 0;
+          follower.emitOffset = 0;
+        }
+        if (size <= follower.offset) break;
+        const length = Math.min(size - follower.offset, FOLLOW_CHUNK_BYTES);
+        const buffer = Buffer.alloc(length);
+        const { bytesRead } = await file.read(buffer, 0, length, follower.offset);
+        if (bytesRead === 0) break;
+        follower.offset += bytesRead;
+        const text = follower.decoder.write(buffer.subarray(0, bytesRead));
+        if (text.length === 0) continue;
+        follower.listener(text, follower.emitOffset);
+        follower.emitOffset += Buffer.byteLength(text);
+      }
+      if (!flushDecoder) return;
+      const rest = follower.decoder.end();
+      if (rest.length > 0) follower.listener(rest, follower.emitOffset);
+    })();
+    follower.pumping = run;
+    try {
+      await run;
+    } finally {
+      if (follower.pumping === run) follower.pumping = undefined;
+    }
+  }
+
+  override preview(maxPreviewBytes = DEFAULT_PREVIEW_BYTES): ToolOutputSnapshot {
+    const limit = byteCount(maxPreviewBytes, DEFAULT_PREVIEW_BYTES);
+    let size: number;
+    try {
+      size = statSync(this.path).size;
+    } catch (error) {
+      if (isMissingFile(error)) {
+        return this.withLocation({ totalBytes: 0, preview: '', truncated: false });
+      }
+      return this.withLocation({
+        totalBytes: 0,
+        preview: '',
+        truncated: false,
+        error: errorMessage(error),
+      });
+    }
+    if (size === 0 || limit === 0) {
+      return this.withLocation({ totalBytes: size, preview: '', truncated: size > 0 });
+    }
+    const length = Math.min(size, limit);
+    const buffer = Buffer.alloc(length);
+    const file = openSync(this.path, 'r');
+    try {
+      readSync(file, buffer, 0, length, size - length);
+    } finally {
+      closeSync(file);
+    }
+    return this.withLocation({
+      totalBytes: size,
+      preview: buffer.toString('utf8'),
+      truncated: size > length,
+    });
+  }
+
+  override async read(offset: number, maxBytes: number): Promise<string> {
+    const start = byteCount(offset, 0);
+    const length = byteCount(maxBytes, 0);
+    if (length === 0) return '';
+    let size: number;
+    try {
+      size = (await stat(this.path)).size;
+    } catch (error) {
+      if (isMissingFile(error)) return '';
+      throw error;
+    }
+    if (start >= size) return '';
+    const end = Math.min(start + length, size);
+    return (await this.readPersisted(start, end - start)) ?? '';
   }
 }
 
@@ -242,6 +457,15 @@ class OutputHandle implements ToolOutput {
     return this.body.onAppend(listener);
   }
 
+  get follow(): ToolOutput['follow'] {
+    if (typeof this.body.follow !== 'function') return undefined;
+    return (startOffset, listener) => this.body.follow!(startOffset, listener);
+  }
+
+  drain(): Promise<void> {
+    return this.body.drain?.() ?? Promise.resolve();
+  }
+
   preview(maxBytes?: number): ToolOutputSnapshot {
     const snapshot = this.body.preview(maxBytes);
     return this.localError === undefined ? snapshot : { ...snapshot, error: this.localError };
@@ -271,6 +495,7 @@ class OutputHandle implements ToolOutput {
     this.closing = (async () => {
       try {
         await this.flush();
+        await this.body.close();
       } finally {
         if (writer) this.body.releaseWriter();
         this.body.handleClosed();

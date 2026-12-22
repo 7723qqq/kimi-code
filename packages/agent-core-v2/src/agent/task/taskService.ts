@@ -4,9 +4,11 @@ import { join } from 'pathe';
 import { z } from 'zod';
 
 import { Disposable } from '#/_base/di/lifecycle';
-import { Emitter, type Event } from '#/_base/event';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
+import { onUnexpectedError } from '#/_base/errors/unexpectedError';
+import { Emitter, type Event } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
+import { codePointBoundaryStart } from '#/_base/text/code-points';
 import { abortable, userCancellationReason } from '#/_base/utils/abort';
 import { errorMessage } from '#/_base/utils/errorMessage';
 import { escapeXml, escapeXmlAttr, escapeXmlTags } from '#/_base/utils/xml-escape';
@@ -14,12 +16,14 @@ import { ContextAppendMessage, ContextSpliced } from '#/agent/contextMemory/cont
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import { IAgentConversationUndoParticipantRegistry } from '#/agent/contextMemory/conversationUndoParticipants';
 import type { TaskOrigin } from '#/agent/contextMemory/types';
+import {
+  environmentTempTarget,
+  IAgentEnvironmentService,
+} from '#/agent/environmentBinding/agentEnvironment';
 import { IAgentLoopService, type LoopNotifyHandle } from '#/agent/loop/loop';
 import { WarningIssued } from '#/agent/profile/profileOps';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
-import { IWireService } from '#/wire/wire';
-import { environmentTempTarget, IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { formatTaskList } from '#/agent/tools/task/task-list/taskListTool';
@@ -40,6 +44,7 @@ import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { defineState } from '#/state/state';
+import { IWireService } from '#/wire/wire';
 import type { ContentPart } from '#human/llm/message';
 
 import { resolveAgentTaskConfig } from './configSection';
@@ -70,11 +75,11 @@ import {
 } from './taskOps';
 import { alignToCharacterStart } from './textAlign';
 import { TERMINAL_STATUSES, type AgentTaskInfoBase, type AgentTaskSettlement } from './types';
-import { formatTaskWallTime } from './wallTime';
 import '#/agent/tools/task/task-output/taskOutputTool';
 import '#/agent/tools/task/task-stop/taskStopTool';
 import '#/agent/tools/task/task-wait/taskWaitTool';
-import { onUnexpectedError } from '#/_base/errors/unexpectedError';
+
+import { formatTaskWallTime } from './wallTime';
 
 interface ForegroundRelease {
   readonly promise: Promise<ForegroundTaskReleaseReason>;
@@ -148,6 +153,13 @@ interface ManagedTask {
   pendingOutput: string[];
   pendingOutputBytes: number;
   outputPersistStarted: boolean;
+  externalWatch?: {
+    offset: number;
+    emitOffset: number;
+    timer?: ReturnType<typeof setInterval>;
+    pumping: boolean;
+    decoder: TextDecoder;
+  };
   outputFlushTimer?: ReturnType<typeof setTimeout>;
   outputEventTimer?: ReturnType<typeof setTimeout>;
   persistenceError?: Error;
@@ -411,6 +423,8 @@ export class AgentTaskService extends Disposable implements IAgentTaskService {
     const detached = options.detached ?? true;
     const timeoutMs = options.timeoutMs ?? task.timeoutMs;
     const entryOptions: RegisterAgentTaskOptions = {
+      taskId: options.taskId,
+      externalOutputFile: options.externalOutputFile,
       detached,
       detachable: options.detachable,
       timeoutMs,
@@ -419,8 +433,15 @@ export class AgentTaskService extends Disposable implements IAgentTaskService {
       signal: detached ? undefined : options.signal,
     };
     this.assertCanRegister(detached);
+    const assignedTaskId = options.taskId ?? generateTaskId(task.idPrefix);
+    if (
+      options.taskId !== undefined &&
+      (this.tasks.has(assignedTaskId) || this.ghosts.has(assignedTaskId))
+    ) {
+      throw new Error(`Task id already exists: ${assignedTaskId}`);
+    }
     const entry: ManagedTask = {
-      taskId: generateTaskId(task.idPrefix),
+      taskId: assignedTaskId,
       task,
       handle: undefined,
       outputChunks: [],
@@ -445,6 +466,9 @@ export class AgentTaskService extends Disposable implements IAgentTaskService {
     };
     this.tasks.set(entry.taskId, entry);
     this.ghosts.delete(entry.taskId);
+    if (options.externalOutputFile !== undefined) {
+      this.startExternalOutputWatch(entry);
+    }
 
     if (timeoutMs !== undefined && timeoutMs > 0) {
       this.armManagerTimeout(entry, timeoutMs);
@@ -716,11 +740,110 @@ export class AgentTaskService extends Disposable implements IAgentTaskService {
     return { offset: 0, data: new TextEncoder().encode(snapshot.preview) };
   }
 
-  async readOutput(taskId: string, tail?: number): Promise<string> {
-    if (tail === undefined) {
-      return (await this.getOutputSnapshot(taskId, Number.MAX_SAFE_INTEGER)).preview;
+  taskOutputPhysicalPath(taskId: string): string {
+    return this.persistence.taskOutputPhysicalPath(taskId);
+  }
+
+  private startExternalOutputWatch(entry: ManagedTask): void {
+    const watch: NonNullable<ManagedTask['externalWatch']> = {
+      offset: 0,
+      emitOffset: 0,
+      pumping: false,
+      decoder: new TextDecoder(),
+    };
+    entry.externalWatch = watch;
+    const pump = async (): Promise<void> => {
+      if (watch.pumping) return;
+      watch.pumping = true;
+      try {
+        const slices = await this.persistence.readExternalOutputSlice(
+          entry.taskId,
+          watch.offset,
+          256 * 1024,
+        );
+        if (entry.externalWatch !== watch || slices === undefined) return;
+        if (slices.data.byteLength > 0) {
+          watch.offset = slices.offset + slices.data.byteLength;
+          this.recordExternalOutput(entry, slices.data, slices.offset, watch);
+        }
+      } catch (error) {
+        this.log.warn('external task output read failed', { taskId: entry.taskId, error });
+      } finally {
+        watch.pumping = false;
+      }
+    };
+    watch.timer = setInterval(() => {
+      void pump();
+    }, 100);
+    watch.timer.unref?.();
+    void pump();
+  }
+
+  private recordExternalOutput(
+    entry: ManagedTask,
+    data: Uint8Array,
+    offset: number,
+    watch: NonNullable<ManagedTask['externalWatch']>,
+  ): void {
+    entry.outputSizeBytes = Math.max(entry.outputSizeBytes, offset + data.byteLength);
+    const text = watch.decoder.decode(data, { stream: true });
+    this.emitExternalText(entry, watch, text);
+  }
+
+  private emitExternalText(
+    entry: ManagedTask,
+    watch: NonNullable<ManagedTask['externalWatch']>,
+    text: string,
+  ): void {
+    if (text.length === 0) return;
+    const eventOffset = watch.emitOffset;
+    const chunkBytes = Buffer.byteLength(text, 'utf-8');
+    watch.emitOffset += chunkBytes;
+    this._onDidAppendOutput.fire({ taskId: entry.taskId, offset: eventOffset, text });
+    this.appendRetainedOutput(entry, text, chunkBytes);
+    this.publishTaskOutput(entry, text);
+  }
+
+  private async drainExternalOutputWatch(entry: ManagedTask): Promise<void> {
+    const watch = entry.externalWatch;
+    if (watch === undefined) return;
+    if (watch.timer !== undefined) clearInterval(watch.timer);
+    entry.externalWatch = undefined;
+    while (watch.pumping) {
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, 10);
+        timer.unref?.();
+      });
     }
-    return (await this.getOutputSnapshot(taskId, Math.max(0, Math.trunc(tail)))).preview;
+    for (let round = 0; round < 1024; round++) {
+      const slice = await this.persistence.readExternalOutputSlice(
+        entry.taskId,
+        watch.offset,
+        1024 * 1024,
+      );
+      if (slice === undefined || slice.data.byteLength === 0) break;
+      watch.offset = slice.offset + slice.data.byteLength;
+      this.recordExternalOutput(entry, slice.data, slice.offset, watch);
+      if (slice.data.byteLength < 1024 * 1024) break;
+    }
+    const tailText = watch.decoder.decode();
+    this.emitExternalText(entry, watch, tailText);
+    entry.outputSizeBytes = Math.max(
+      entry.outputSizeBytes,
+      await this.persistence.taskOutputSizeBytes(entry.taskId),
+    );
+  }
+
+  async readOutput(taskId: string, tail?: number): Promise<string> {
+    const tailChars = tail === undefined ? 0 : Math.max(0, Math.trunc(tail));
+    const maxBytes =
+      tailChars > 0
+        ? Math.min(Number.MAX_SAFE_INTEGER, tailChars * 3 + 3)
+        : Number.MAX_SAFE_INTEGER;
+    const chunk = await this.readOutputTail(taskId, maxBytes);
+    const output = Buffer.from(chunk.data).toString('utf8');
+    if (tailChars === 0) return output;
+    return output.slice(codePointBoundaryStart(output, Math.max(0, output.length - tailChars)));
   }
 
   async suppressTerminalNotification(taskId: string): Promise<void> {
@@ -750,9 +873,9 @@ export class AgentTaskService extends Disposable implements IAgentTaskService {
       this.markDeliveredNotification(origin);
       keys.push(key);
     }
-    void this.dispatcher.dispatch(
-      new TaskWaitDelivered({ agentId: this.scopeContext.agentId, keys }),
-    ).catch(onUnexpectedError);
+    void this.dispatcher
+      .dispatch(new TaskWaitDelivered({ agentId: this.scopeContext.agentId, keys }))
+      .catch(onUnexpectedError);
   }
 
   detach(taskId: string): AgentTaskInfo | undefined {
@@ -1149,14 +1272,16 @@ export class AgentTaskService extends Disposable implements IAgentTaskService {
   private publishTaskOutput(entry: ManagedTask, chunk: string): void {
     if (chunk.length === 0) return;
     if (!this.isDetached(entry)) return;
-    void this.dispatcher.dispatch(
-      new TaskOutput({
-        agentId: this.scopeContext.agentId,
-        taskId: entry.taskId,
-        chunk,
-        outputSizeBytes: entry.outputSizeBytes,
-      }),
-    ).catch(onUnexpectedError);
+    void this.dispatcher
+      .dispatch(
+        new TaskOutput({
+          agentId: this.scopeContext.agentId,
+          taskId: entry.taskId,
+          chunk,
+          outputSizeBytes: entry.outputSizeBytes,
+        }),
+      )
+      .catch(onUnexpectedError);
   }
 
   private appendTaskOutput(entry: ManagedTask, chunk: string): void {
@@ -1252,6 +1377,7 @@ export class AgentTaskService extends Disposable implements IAgentTaskService {
       this.pendingNotificationPreparations.add(entry.taskId);
     }
     try {
+      await this.drainExternalOutputWatch(entry);
       if (this.marksTerminalNotificationSuppressed(entry)) {
         entry.terminalNotificationSuppressed = true;
       }
@@ -1285,13 +1411,15 @@ export class AgentTaskService extends Disposable implements IAgentTaskService {
 
   private warnOutputPersistenceFailed(entry: ManagedTask, error: Error): void {
     try {
-      void this.dispatcher.dispatch(
-        new WarningIssued({
-          agentId: this.scopeContext.agentId,
-          code: 'task_output_persistence_failed',
-          message: `Output of task "${entry.taskId}" could not be fully written to disk; the stored log may be incomplete (${error.message}).`,
-        }),
-      ).catch(onUnexpectedError);
+      void this.dispatcher
+        .dispatch(
+          new WarningIssued({
+            agentId: this.scopeContext.agentId,
+            code: 'task_output_persistence_failed',
+            message: `Output of task "${entry.taskId}" could not be fully written to disk; the stored log may be incomplete (${error.message}).`,
+          }),
+        )
+        .catch(onUnexpectedError);
     } catch (dispatchError) {
       this.log.error('task output warning dispatch failed', {
         taskId: entry.taskId,
@@ -1323,7 +1451,9 @@ export class AgentTaskService extends Disposable implements IAgentTaskService {
 
   private recordTaskStarted(info: AgentTaskInfo): void {
     if (this.lifecycleActive()) {
-      void this.dispatcher.dispatch(new TaskStarted({ agentId: this.scopeContext.agentId, info })).catch(onUnexpectedError);
+      void this.dispatcher
+        .dispatch(new TaskStarted({ agentId: this.scopeContext.agentId, info }))
+        .catch(onUnexpectedError);
     }
     this.telemetry.track2('background_task_created', {
       task_id: info.taskId,
@@ -1333,9 +1463,9 @@ export class AgentTaskService extends Disposable implements IAgentTaskService {
 
   private recordTaskTerminated(info: AgentTaskInfo, outputTail?: string): void {
     if (this.lifecycleActive()) {
-      void this.dispatcher.dispatch(
-        new TaskTerminated({ agentId: this.scopeContext.agentId, info, outputTail }),
-      ).catch(onUnexpectedError);
+      void this.dispatcher
+        .dispatch(new TaskTerminated({ agentId: this.scopeContext.agentId, info, outputTail }))
+        .catch(onUnexpectedError);
     } else {
       this.log.warn('task terminal event dropped: agent lifecycle inactive', {
         taskId: info.taskId,
@@ -1564,17 +1694,19 @@ export class AgentTaskService extends Disposable implements IAgentTaskService {
       });
       return;
     }
-    void this.dispatcher.dispatch(
-      new TaskNotified({
-        agentId: this.scopeContext.agentId,
-        notificationType: notification.type,
-        title: notification.title,
-        body: notification.body,
-        severity: notification.severity,
-        sourceKind: notification.source_kind,
-        sourceId: notification.source_id,
-      }),
-    ).catch(onUnexpectedError);
+    void this.dispatcher
+      .dispatch(
+        new TaskNotified({
+          agentId: this.scopeContext.agentId,
+          notificationType: notification.type,
+          title: notification.title,
+          body: notification.body,
+          severity: notification.severity,
+          sourceKind: notification.source_kind,
+          sourceId: notification.source_id,
+        }),
+      )
+      .catch(onUnexpectedError);
   }
 
   private isTerminalNotificationSuppressed(taskId: string): boolean {

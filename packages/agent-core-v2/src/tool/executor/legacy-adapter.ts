@@ -1,5 +1,5 @@
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
-import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
+
 import type {
   ExecutableTool as LegacyExecutableTool,
   ExecutableToolContext,
@@ -9,6 +9,7 @@ import type {
   ToolExecutionOrigin,
   ToolUpdate,
 } from '#/tool/toolContract';
+import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 
 import { textToolContent } from './tool-executor';
 import type {
@@ -84,8 +85,12 @@ export function legacyToolDurationMs(
   return snapshot.prepared?.durationMs ?? 0;
 }
 
-export class LegacyExecutableToolAdapter<Input = unknown>
-  implements ExecutableTool<Input, LegacyToolAgentContext, LegacyToolFields, LegacyToolPreparation> {
+export class LegacyExecutableToolAdapter<Input = unknown> implements ExecutableTool<
+  Input,
+  LegacyToolAgentContext,
+  LegacyToolFields,
+  LegacyToolPreparation
+> {
   constructor(
     readonly legacy: LegacyExecutableTool<Input>,
     private readonly finalizer?: LegacyResultFinalizer,
@@ -143,7 +148,12 @@ export class LegacyExecutableToolAdapter<Input = unknown>
   }
 
   async execute(
-    context: ToolExecuteContext<Input, LegacyToolAgentContext, LegacyToolFields, LegacyToolPreparation>,
+    context: ToolExecuteContext<
+      Input,
+      LegacyToolAgentContext,
+      LegacyToolFields,
+      LegacyToolPreparation
+    >,
   ): Promise<ToolReturn> {
     const prepared = context.prepared;
     if (prepared.kind === 'synthetic') {
@@ -164,6 +174,7 @@ export class LegacyExecutableToolAdapter<Input = unknown>
       onUpdate: (update) => this.update(context, update),
       taskId: context.taskId,
       write: (text) => context.write(text),
+      useOutputFile: () => context.useOutputFile(),
       set: (fields) => context.set(fields),
     };
     try {
@@ -202,7 +213,7 @@ export class LegacyExecutableToolAdapter<Input = unknown>
     }
     const stopping = prepared.execution.stopping;
     if (stopping === undefined) {
-      const cancellation = prepared.cancellation ??= {};
+      const cancellation = (prepared.cancellation ??= {});
       cancellation.timer = setTimeout(() => {
         cancellation.timer = undefined;
         context.abandon(undefined, this.measure(prepared));
@@ -221,9 +232,8 @@ export class LegacyExecutableToolAdapter<Input = unknown>
   }
 
   private measure(prepared: Extract<LegacyToolPreparation, { kind: 'execute' }>): number {
-    prepared.durationMs ??= prepared.startedAt === undefined
-      ? 0
-      : Math.max(0, this.now() - prepared.startedAt);
+    prepared.durationMs ??=
+      prepared.startedAt === undefined ? 0 : Math.max(0, this.now() - prepared.startedAt);
     return prepared.durationMs;
   }
 
@@ -232,14 +242,20 @@ export class LegacyExecutableToolAdapter<Input = unknown>
     result: ExecutableToolResult,
     args: unknown,
   ): Promise<ExecutableToolResult> {
-    const finalized = this.finalizer === undefined
-      ? result
-      : await this.finalizer({ toolName: this.name, toolCallId, result, args });
+    const finalized =
+      this.finalizer === undefined
+        ? result
+        : await this.finalizer({ toolName: this.name, toolCallId, result, args });
     return normalizeLegacyResult(finalized);
   }
 
   private update(
-    context: ToolExecuteContext<Input, LegacyToolAgentContext, LegacyToolFields, LegacyToolPreparation>,
+    context: ToolExecuteContext<
+      Input,
+      LegacyToolAgentContext,
+      LegacyToolFields,
+      LegacyToolPreparation
+    >,
     update: ToolUpdate,
   ): void {
     if (update.fields !== undefined) context.set(update.fields);
@@ -292,12 +308,14 @@ function normalizeLegacyResult(result: ExecutableToolResult): ExecutableToolResu
   } else if (result.output.length === 0) {
     output = TOOL_OUTPUT_EMPTY;
   } else {
-    const hasMedia = result.output.some((part) =>
-      part.type === 'image_url' || part.type === 'audio_url' || part.type === 'video_url'
+    const hasMedia = result.output.some(
+      (part) => part.type === 'image_url' || part.type === 'audio_url' || part.type === 'video_url',
     );
     if (hasMedia) {
       const hasText = result.output.some((part) => part.type === 'text' && part.text.length > 0);
-      output = hasText ? result.output : [{ type: 'text', text: TOOL_OUTPUT_NON_TEXT }, ...result.output];
+      output = hasText
+        ? result.output
+        : [{ type: 'text', text: TOOL_OUTPUT_NON_TEXT }, ...result.output];
     } else {
       const text = result.output
         .filter((part): part is Extract<ContentPart, { type: 'text' }> => part.type === 'text')
@@ -313,18 +331,20 @@ function normalizeLegacyResult(result: ExecutableToolResult): ExecutableToolResu
 }
 
 function legacyResult(result: ExecutableToolResult, toolName: string): ToolReturn {
-  const output: ContentPart[] = typeof result.output === 'string'
-    ? textToolContent(result.output)
-    : (result.output as unknown as ContentPart[]);
-  const content: ContentPart[] = typeof result.note === 'string'
-    ? [...output, { type: 'text', text: result.note }]
-    : output;
+  const output: ContentPart[] =
+    typeof result.output === 'string'
+      ? textToolContent(result.output)
+      : (result.output as unknown as ContentPart[]);
+  const content: ContentPart[] =
+    typeof result.note === 'string' ? [...output, { type: 'text', text: result.note }] : output;
   if (result.isError === true) {
     return {
       content,
       outcome: 'failed',
       reason: contentText(content) || `Tool "${toolName}" returned an error.`,
-      ...(result.stopTurn === true ? { stopTurn: true, stopTurnReason: result.stopTurnReason } : {}),
+      ...(result.stopTurn === true
+        ? { stopTurn: true, stopTurnReason: result.stopTurnReason }
+        : {}),
     };
   }
   return {

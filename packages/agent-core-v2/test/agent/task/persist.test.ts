@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { mkdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 
-import { join } from 'pathe';
+import { dirname, join } from 'pathe';
 
 import { SyncDescriptor } from '#/_base/di/descriptors';
 import { DisposableStore } from '#/_base/di/lifecycle';
@@ -188,6 +188,26 @@ describe('AgentTaskPersistence', () => {
 
     it('readTaskOutputBytes returns empty string when output.log is absent', async () => {
       expect(await persistence.readTaskOutputBytes('bash-none0001', 0, 100)).toBe('');
+    });
+
+    it('reads snapshots and byte windows from a log written directly by a child process', async () => {
+      const taskId = 'bash-external';
+      const external = persistence.openExternalFile(taskId);
+      const path = persistence.taskOutputPhysicalPath(taskId);
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, 'first-line\nsecond-line\n');
+
+      expect(external.append('ignored')).toBeUndefined();
+      expect(await persistence.taskOutputSizeBytes(taskId)).toBe(23);
+      expect(await persistence.readTaskOutputSnapshot(taskId, 12)).toEqual({
+        outputPath: join(sessionDir, 'tasks', taskId, 'output.log'),
+        outputSizeBytes: 23,
+        previewBytes: 12,
+        truncated: true,
+        preview: 'second-line\n',
+      });
+      expect(await persistence.readTaskOutputBytes(taskId, 0, 10)).toBe('first-line');
+      await external.close();
     });
   });
 

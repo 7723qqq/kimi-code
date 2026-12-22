@@ -1,3 +1,7 @@
+import { stat } from 'node:fs/promises';
+
+import type { ExternalToolOutput } from '@moonshot-ai/core/tool/types';
+
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { renderPrompt } from '#/_base/utils/render-prompt';
 import {
@@ -5,10 +9,10 @@ import {
   IAgentEnvironmentService,
   pinnedGeneration,
 } from '#/agent/environmentBinding/agentEnvironment';
+import { analyzeBashReadOnly } from '#/agent/permissionPolicy/policies/bash-read-only';
 import { resolveAgentTaskConfig } from '#/agent/task/configSection';
 import { IAgentTaskService } from '#/agent/task/task';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
-import { analyzeBashReadOnly } from '#/agent/permissionPolicy/policies/bash-read-only';
 import { registerAgentToolService } from '#/agent/toolRegistry/toolContribution';
 import { IBashParserService } from '#/app/bashParser/bashParser';
 import { IConfigService } from '#/app/config/config';
@@ -18,8 +22,8 @@ import { OPERATION_LOG_FLAG_ID } from '#/features/operationLog/flag';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
-import { toInputJsonSchema } from '#/tool/input-schema';
 import { summarizeBashCommand } from '#/tool/commandSummary';
+import { toInputJsonSchema } from '#/tool/input-schema';
 import { ToolOutputAccumulator } from '#/tool/output-accumulator';
 import { literalRulePattern, matchesGlobRuleSubject } from '#/tool/rule-match';
 import {
@@ -40,6 +44,9 @@ import {
 import { type BashInput, BashInputSchema, DEFAULT_BACKGROUND_TIMEOUT_S, IBashTool } from './bash';
 import bashDescriptionTemplate from './bash.md?raw';
 import { ProcessTask } from './process-task';
+
+const MAX_OUTPUT_FILE_BYTES = 5 * 1024 * 1024 * 1024;
+const OUTPUT_FILE_SIZE_CHECK_MS = 5_000;
 
 const READ_ONLY_PARSE_OPTIONS = { timeoutMs: 500, maxNodes: 10_000 } as const;
 
@@ -135,7 +142,7 @@ export class BashTool implements IBashTool {
       },
       approvalRule: literalRulePattern(this.name, args.command),
       matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, args.command),
-      execute: ({ signal, onUpdate, onForegroundTaskStart, toolCallId }) =>
+      execute: ({ signal, onUpdate, onForegroundTaskStart, toolCallId, taskId, useOutputFile }) =>
         this.execution(
           args,
           signal,
@@ -143,6 +150,7 @@ export class BashTool implements IBashTool {
           onUpdate,
           onForegroundTaskStart,
           expectedGeneration,
+          { taskId, useOutputFile },
         ),
     };
   }
@@ -182,6 +190,7 @@ export class BashTool implements IBashTool {
     view: EnvironmentWorkspaceView,
     cwd: string | undefined,
     command: string,
+    outputFile?: string,
   ): Promise<IHostProcess> {
     const env = view.host;
     const effectiveCwd = view.resolve(cwd ?? view.workDir);
@@ -199,6 +208,7 @@ export class BashTool implements IBashTool {
     return processService.spawn(env.shellPath, ['-c', shellCommand], {
       cwd: effectiveCwd,
       env: noninteractiveEnv,
+      outputFile,
     });
   }
 
@@ -209,6 +219,7 @@ export class BashTool implements IBashTool {
     onUpdate?: (update: ToolUpdate) => void,
     onForegroundTaskStart?: (taskId: string) => void,
     expectedGeneration?: string,
+    outputContext?: { taskId?: string; useOutputFile?: () => ExternalToolOutput | undefined },
   ): Promise<ExecutableToolResult> {
     const validationError = this.results.validateRunRequest(args, signal);
     if (validationError !== undefined) return validationError;
@@ -239,11 +250,30 @@ export class BashTool implements IBashTool {
         : normalizeTimeoutMs(args.timeout, true)
       : foregroundTimeoutMs;
 
+    const physicalPath =
+      typeof this.tasks.taskOutputPhysicalPath === 'function'
+        ? this.tasks.taskOutputPhysicalPath.bind(this.tasks)
+        : undefined;
+    const candidateExternalTaskId =
+      outputContext?.useOutputFile !== undefined &&
+      outputContext.taskId !== undefined &&
+      physicalPath !== undefined
+        ? outputContext.taskId
+        : undefined;
+    const externalHandle =
+      candidateExternalTaskId !== undefined ? outputContext?.useOutputFile?.() : undefined;
+    const candidateOutputFile =
+      candidateExternalTaskId !== undefined &&
+      externalHandle !== undefined &&
+      physicalPath !== undefined
+        ? physicalPath(candidateExternalTaskId)
+        : undefined;
+
     const builder = new ToolOutputAccumulator();
     let proc: IHostProcess;
     try {
       proc = lease.track(
-        await this.spawn(lease.environment.process!, view, args.cwd, command),
+        await this.spawn(lease.environment.process!, view, args.cwd, command, candidateOutputFile),
         this.ctx.sessionId,
       );
     } catch (error) {
@@ -255,24 +285,29 @@ export class BashTool implements IBashTool {
     }
     closeProcessStdin(proc);
 
+    const externalOutputFile =
+      proc.outputFile !== undefined && candidateExternalTaskId !== undefined
+        ? proc.outputFile
+        : undefined;
     let collectForegroundOutput = !startsInBackground;
     let foregroundOutputPersisted = false;
     let foregroundTaskId: string | undefined;
-    const onProcessOutput = startsInBackground
-      ? undefined
-      : (kind: 'stdout' | 'stderr', text: string): void => {
-          if (!collectForegroundOutput) return;
-          onUpdate?.({ kind, text });
-          builder.write(text);
-          if (
-            !foregroundOutputPersisted &&
-            builder.totalChars > DEFAULT_TOOL_RESULT_MAX_CHARS &&
-            foregroundTaskId !== undefined
-          ) {
-            this.tasks.persistOutput(foregroundTaskId);
-            foregroundOutputPersisted = true;
-          }
-        };
+    const onProcessOutput =
+      startsInBackground || externalOutputFile !== undefined
+        ? undefined
+        : (kind: 'stdout' | 'stderr', text: string): void => {
+            if (!collectForegroundOutput) return;
+            onUpdate?.({ kind, text });
+            builder.write(text);
+            if (
+              !foregroundOutputPersisted &&
+              builder.totalChars > DEFAULT_TOOL_RESULT_MAX_CHARS &&
+              foregroundTaskId !== undefined
+            ) {
+              this.tasks.persistOutput(foregroundTaskId);
+              foregroundOutputPersisted = true;
+            }
+          };
 
     let taskId: string;
     try {
@@ -286,6 +321,8 @@ export class BashTool implements IBashTool {
           toolCallId,
         ),
         {
+          taskId: externalOutputFile !== undefined ? candidateExternalTaskId : undefined,
+          externalOutputFile,
           detached: startsInBackground,
           detachable: this.flags?.enabled(OPERATION_LOG_FLAG_ID) !== true,
           timeoutMs,
@@ -305,16 +342,39 @@ export class BashTool implements IBashTool {
       };
     }
 
-    if (!startsInBackground) onForegroundTaskStart?.(taskId);
-
-    if (startsInBackground) {
-      return this.results.backgroundStartedResult(taskId, proc, description, {
-        title: 'Background task started',
-        brief: `Started ${taskId}`,
-      });
+    let sizeHandle: ReturnType<typeof setInterval> | undefined;
+    let outputLimitTripped = false;
+    const unsubExternal =
+      externalOutputFile === undefined
+        ? undefined
+        : this.tasks.onDidAppendOutput((chunk) => {
+            if (chunk.taskId !== taskId || !collectForegroundOutput) return;
+            externalHandle?.emit(chunk.text, chunk.offset);
+            builder.write(chunk.text);
+          });
+    if (externalOutputFile !== undefined) {
+      sizeHandle = setInterval(() => {
+        void stat(externalOutputFile)
+          .then((info) => {
+            if (outputLimitTripped || proc.exitCode !== null || info.size <= MAX_OUTPUT_FILE_BYTES)
+              return;
+            outputLimitTripped = true;
+            void proc.kill('SIGTERM').catch(() => undefined);
+          })
+          .catch(() => undefined);
+      }, OUTPUT_FILE_SIZE_CHECK_MS);
+      sizeHandle.unref?.();
     }
 
+    if (!startsInBackground) onForegroundTaskStart?.(taskId);
+
     try {
+      if (startsInBackground) {
+        return this.results.backgroundStartedResult(taskId, proc, description, {
+          title: 'Background task started',
+          brief: `Started ${taskId}`,
+        });
+      }
       const release = await this.tasks.waitForForegroundRelease(taskId);
       if (release === 'detached' || release === 'timeout_detached') {
         collectForegroundOutput = false;
@@ -346,6 +406,8 @@ export class BashTool implements IBashTool {
       );
     } finally {
       collectForegroundOutput = false;
+      unsubExternal?.dispose();
+      if (sizeHandle !== undefined) clearInterval(sizeHandle);
     }
   }
 }

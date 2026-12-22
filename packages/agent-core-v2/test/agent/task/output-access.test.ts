@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { PassThrough, Readable } from 'node:stream';
 import type { Writable } from 'node:stream';
 
-import { join } from 'pathe';
+import { dirname, join } from 'pathe';
 
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { AgentTaskPersistence, IAgentTaskService } from '#/agent/task/task';
@@ -17,12 +17,7 @@ import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageSe
 import type { StorageReadRange } from '#/persistence/interface/storage';
 import { waitForAssertion } from '#test/helpers/waitFor';
 
-import {
-  taskServices,
-  openTestAgent,
-  homeDirServices,
-  type TestAgentContext,
-} from '../../harness';
+import { taskServices, openTestAgent, homeDirServices, type TestAgentContext } from '../../harness';
 import { executeTool, type TestExecutableToolContext } from '../../tools/fixtures/execute-tool';
 import { createAgentTaskPersistence, type TaskServiceTestManager } from './stubs';
 
@@ -449,5 +444,108 @@ describe('AgentTaskPersistence — ranged tail read', () => {
     expect(range.end).toBe(8191);
     expect(range.start).toBeLessThanOrEqual(8191 - 128);
     expect(range.end - range.start + 1).toBeLessThanOrEqual(128 + 4);
+  });
+});
+
+describe('AgentTaskService external file output access', () => {
+  it('reads bounded async tail windows from a live external-file task without preview', async () => {
+    const { mkdtemp, rm } = await import('node:fs/promises');
+    const dir = await mkdtemp(join(tmpdir(), 'task-ext-tail-'));
+    const fixture = await createTaskService(dir);
+    const persistence = fixture.persistence as unknown as AgentTaskPersistence;
+    const taskId = 'bash-live-1234abcd';
+    const { ExternalFileBody } = await import('#/tool/executor/output-store');
+    try {
+      const emoji = String.fromCodePoint(0x1f600);
+      const payload = `HEAD\n${'x'.repeat(2 * 1024 * 1024)}${'世界'.repeat(1500)}${emoji}cc`;
+      const logPath = persistence.taskOutputPhysicalPath(taskId);
+      mkdirSync(dirname(logPath), { recursive: true });
+      writeFileSync(logPath, payload, 'utf8');
+
+      let previewCalls = 0;
+      const originalPreview = ExternalFileBody.prototype.preview;
+      ExternalFileBody.prototype.preview = function (
+        this: InstanceType<typeof ExternalFileBody>,
+        maxBytes?: number,
+      ) {
+        previewCalls += 1;
+        return originalPreview.call(this, maxBytes);
+      };
+      try {
+        expect(await fixture.manager.readOutput(taskId, 2)).toBe('cc');
+        expect(await fixture.manager.readOutput(taskId, 3)).toBe('cc');
+        expect(await fixture.manager.readOutput(taskId, 4)).toBe(`${emoji}cc`);
+        expect(await fixture.manager.readOutput(taskId, 100)).toBe(
+          `${'世界'.repeat(48)}${emoji}cc`,
+        );
+        expect(await fixture.manager.readOutput(taskId, 101)).toBe(
+          `界${'世界'.repeat(48)}${emoji}cc`,
+        );
+        expect(previewCalls).toBe(0);
+      } finally {
+        ExternalFileBody.prototype.preview = originalPreview;
+      }
+    } finally {
+      await fixture.ctx.dispose();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('reads persisted output for a completed foreground task without a live handler', async () => {
+    const { mkdtemp, rm } = await import('node:fs/promises');
+    const dir = await mkdtemp(join(tmpdir(), 'task-ext-released-'));
+    const fixture = await createTaskService(dir);
+    const persistence = fixture.persistence as unknown as AgentTaskPersistence;
+    const taskId = 'bash-done-1234abcd';
+    try {
+      const output = 'foreground-only output 世界😀\n';
+      const logPath = persistence.taskOutputPhysicalPath(taskId);
+      mkdirSync(dirname(logPath), { recursive: true });
+      writeFileSync(logPath, output, 'utf8');
+
+      expect(fixture.manager.getTask(taskId)).toBeUndefined();
+      expect(await fixture.manager.readOutput(taskId, 4)).toBe('界😀\n');
+      expect(await fixture.manager.readOutput(taskId)).toBe(output);
+      const tail = await fixture.manager.readOutputTail(taskId, 64);
+      expect(Buffer.from(tail.data).toString('utf8')).toBe(output);
+    } finally {
+      await fixture.ctx.dispose();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('reads a live external-file task without tail asynchronously', async () => {
+    const { mkdtemp, rm } = await import('node:fs/promises');
+    const dir = await mkdtemp(join(tmpdir(), 'task-ext-full-'));
+    const fixture = await createTaskService(dir);
+    const persistence = fixture.persistence as unknown as AgentTaskPersistence;
+    const taskId = 'bash-full-1234abcd';
+    const { ExternalFileBody } = await import('#/tool/executor/output-store');
+    try {
+      const payload = 'alpha\nbeta 世界😀\n';
+      const logPath = persistence.taskOutputPhysicalPath(taskId);
+      mkdirSync(dirname(logPath), { recursive: true });
+      writeFileSync(logPath, payload, 'utf8');
+
+      let previewCalls = 0;
+      const originalPreview = ExternalFileBody.prototype.preview;
+      ExternalFileBody.prototype.preview = function (
+        this: InstanceType<typeof ExternalFileBody>,
+        maxBytes?: number,
+      ) {
+        previewCalls += 1;
+        return originalPreview.call(this, maxBytes);
+      };
+      try {
+        expect(await fixture.manager.readOutput(taskId)).toBe(payload);
+        expect(await fixture.manager.readOutput(taskId, 0)).toBe(payload);
+        expect(previewCalls).toBe(0);
+      } finally {
+        ExternalFileBody.prototype.preview = originalPreview;
+      }
+    } finally {
+      await fixture.ctx.dispose();
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

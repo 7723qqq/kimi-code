@@ -1,6 +1,6 @@
 import { statSync } from 'node:fs';
-import { join } from 'node:path';
-import { stat } from 'node:fs/promises';
+import { mkdir, open, stat } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 
 import { BufferedReadable } from '#/_base/execEnv/bufferedReadable';
@@ -180,6 +180,7 @@ class HostProcess implements IHostProcess {
   readonly stdin: Writable;
   readonly stdout: Readable;
   readonly stderr: Readable;
+  readonly outputFile: string | undefined;
   readonly pid: number;
 
   private readonly _proc: Bun.Subprocess<'pipe', 'pipe', 'pipe'>;
@@ -192,9 +193,11 @@ class HostProcess implements IHostProcess {
     proc: Bun.Subprocess<'pipe', 'pipe', 'pipe'>,
     mergeStderr: boolean,
     timers: IHostTimers,
+    outputFile?: string,
   ) {
     this._proc = proc;
     this._timers = timers;
+    this.outputFile = outputFile;
     this.stdin = new Writable({
       write: (chunk: Buffer, _encoding, callback) => {
         try {
@@ -217,8 +220,16 @@ class HostProcess implements IHostProcess {
         );
       },
     });
-    this.stdout = new BufferedReadable(streamToReadable(proc.stdout));
-    this.stderr = mergeStderr ? this.stdout : new BufferedReadable(streamToReadable(proc.stderr));
+    this.stdout =
+      outputFile !== undefined
+        ? new BufferedReadable(Readable.from([]))
+        : new BufferedReadable(streamToReadable(proc.stdout));
+    this.stderr =
+      outputFile !== undefined
+        ? new BufferedReadable(Readable.from([]))
+        : mergeStderr
+          ? this.stdout
+          : new BufferedReadable(streamToReadable(proc.stderr));
     this.pid = proc.pid;
 
     this._exitPromise = proc.exited.then(
@@ -380,12 +391,17 @@ export class HostProcessService implements IHostProcessService {
     const spawnOptions = buildSpawnOptions(options);
     const resolved = resolveWindowsSpawn(command, args, spawnOptions, options.shell);
     let proc: Bun.Subprocess<'pipe', 'pipe', 'pipe'>;
+    let outputHandle: Awaited<ReturnType<typeof open>> | undefined;
     try {
+      if (options.outputFile !== undefined) {
+        await mkdir(dirname(options.outputFile), { recursive: true, mode: 0o700 });
+        outputHandle = await open(options.outputFile, 'w', 0o600);
+      }
       proc = Bun.spawn({
         cmd: [resolved.command, ...resolved.args],
         stdin: 'pipe',
-        stdout: 'pipe',
-        stderr: 'pipe',
+        stdout: outputHandle !== undefined ? outputHandle.fd : 'pipe',
+        stderr: outputHandle !== undefined ? outputHandle.fd : 'pipe',
         ...resolved.options,
       });
     } catch (error) {
@@ -398,7 +414,9 @@ export class HostProcessService implements IHostProcessService {
           cause: error,
         },
       );
+    } finally {
+      if (outputHandle !== undefined) await outputHandle.close().catch(() => undefined);
     }
-    return new HostProcess(proc, options.mergeStderr ?? false, this.timers);
+    return new HostProcess(proc, options.mergeStderr ?? false, this.timers, options.outputFile);
   }
 }

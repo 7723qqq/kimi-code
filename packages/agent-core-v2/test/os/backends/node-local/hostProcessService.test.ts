@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmod, mkdir, mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type Readable } from 'node:stream';
@@ -294,6 +295,126 @@ describe('HostProcessService', () => {
       await proc.dispose();
     }
   }, 30_000);
+
+  it('redirects child stdout and stderr directly to outputFile without parent pipes', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'host-proc-out-'));
+    try {
+      const outputFile = join(dir, 'tasks', 'bash-test0000', 'output.log');
+      const probe =
+        'const fs=require("node:fs");console.log("out");console.error("err");console.log(JSON.stringify({file:fs.fstatSync(1).isFile(),fifo:Boolean(fs.fstatSync(1).isFIFO?.())}))';
+      const proc = await ix.get(IHostProcessService).spawn(process.execPath, ['-e', probe], {
+        outputFile,
+      });
+      expect(proc.outputFile).toBe(outputFile);
+      expect(await collect(proc.stdout)).toBe('');
+      expect(await proc.wait()).toBe(0);
+      await proc.dispose();
+
+      const content = await readFile(outputFile, 'utf8');
+      expect(content).toContain('out\n');
+      expect(content).toContain('err\n');
+      expect(content).toContain('{"file":true,"fifo":false}');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'sets restrictive permissions on outputFile and its parent directories',
+    async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'host-proc-mode-'));
+      try {
+        const outputFile = join(dir, 'tasks', 'bash-mode0000', 'output.log');
+        const proc = await ix.get(IHostProcessService).spawn(process.execPath, ['-e', ''], {
+          outputFile,
+        });
+        proc.stdin.end();
+        await proc.wait();
+        await proc.dispose();
+
+        expect((await stat(outputFile)).mode & 0o777).toBe(0o600);
+        expect((await stat(join(dir, 'tasks'))).mode & 0o777).toBe(0o700);
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'does not chmod existing ancestor directories of outputFile',
+    async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'host-proc-anc-'));
+      const parent = join(dir, 'shared');
+      await mkdir(parent, { mode: 0o755 });
+      await chmod(parent, 0o755);
+      try {
+        const outputFile = join(parent, 'nested', 'output.log');
+        const proc = await ix.get(IHostProcessService).spawn(process.execPath, ['-e', ''], {
+          outputFile,
+        });
+        proc.stdin.end();
+        await proc.wait();
+        await proc.dispose();
+        expect((await stat(parent)).mode & 0o777).toBe(0o755);
+        expect((await stat(join(parent, 'nested'))).mode & 0o777).toBe(0o700);
+      } finally {
+        await chmod(parent, 0o700).catch(() => {});
+        await rm(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'rejects a missing command with outputFile without an unhandled rejection',
+    async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'host-proc-enoent-'));
+      const unhandled: unknown[] = [];
+      const onUnhandled = (reason: unknown): void => {
+        unhandled.push(reason);
+      };
+      process.on('unhandledRejection', onUnhandled);
+      try {
+        const outputFile = join(dir, 'tasks', 'bash-enoent00', 'output.log');
+        await expectRejection(
+          ix
+            .get(IHostProcessService)
+            .spawn('definitely-not-a-real-command-outputfile-42', [], { outputFile }),
+          (err: unknown) => {
+            expect(err).toBeInstanceOf(HostProcessError);
+            expect((err as HostProcessError).code).toBe(HostProcessErrorCode.SpawnFailed);
+            return true;
+          },
+        );
+        expect(unhandled).toEqual([]);
+      } finally {
+        process.off('unhandledRejection', onUnhandled);
+        await rm(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it('keeps a detached background writer alive without SIGPIPE after the parent disposes the process handle', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'host-proc-detach-'));
+    try {
+      const outputFile = join(dir, 'output.log');
+      const doneFile = join(dir, 'done');
+      const script = `setTimeout(() => { process.stdout.write("after-parent-dispose\\n"); require("node:fs").writeFileSync(${JSON.stringify(doneFile)}, "ok"); process.exit(0); }, 150)`;
+      const proc = await ix.get(IHostProcessService).spawn(process.execPath, ['-e', script], {
+        outputFile,
+      });
+      proc.stdin.end();
+      await proc.dispose();
+      await waitForAssertion(
+        async () => {
+          expect(await readFile(doneFile, 'utf8').catch(() => '')).toBe('ok');
+        },
+        { timeout: 5_000 },
+      );
+      expect(await readFile(outputFile, 'utf8')).toBe('after-parent-dispose\n');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe.skipIf(process.platform !== 'win32')('HostProcessService (Windows)', () => {
