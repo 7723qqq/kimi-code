@@ -2193,7 +2193,12 @@ export interface KimiWebApi {
   pollGoogleAIPlanLogin(): Promise<AppGoogleAIPlanLoginState>;
   cancelGoogleAIPlanLogin(): Promise<void>;
   getClientConfig(name: string, options?: ReadRequestOptions): Promise<unknown>;
-
+  getResourceConfigItem(
+    name: string,
+    clientVersion: string,
+    options?: ReadRequestOptions,
+  ): Promise<AppResourceConfigItem | null>;
+  markResourceConfigItemShown(name: string, id: string): Promise<void>;
   getUiPreferences(): Promise<AppUiPreferences>;
   getUrlMetadata(url: string): Promise<UrlMetadataResult>;
   patchUiPreferences(
@@ -2740,6 +2745,11 @@ export interface BoosterWallet {
 export type ManagedQuotaResult =
   | { kind: 'ok'; quota: ManagedQuota }
   | { kind: 'error'; message: string; status?: number; errorCode?: string };
+
+export interface AppResourceConfigItem {
+  id: string;
+  content: Record<string, unknown>;
+}
 
 export interface ManagedUserInfo {
   userId: string;

@@ -190,6 +190,8 @@ function emptyDaemon(): KimiWebApi {
     switchManagedWorkspace: () => notScripted('switchManagedWorkspace'),
     getOAuthRegion: () => Promise.resolve(null),
     getClientConfig: () => Promise.resolve(null),
+    getResourceConfigItem: async () => null,
+    markResourceConfigItemShown: () => Promise.resolve(),
     getUiPreferences: () => Promise.resolve(({ revision: 0, values: {} })),
     getUrlMetadata: () => notScripted('getUrlMetadata'),
     patchUiPreferences: () => notScripted('patchUiPreferences'),

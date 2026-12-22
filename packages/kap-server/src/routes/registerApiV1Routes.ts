@@ -49,6 +49,7 @@ import { registerRemoteControlRoutes, type RemoteControlRouteOptions } from './r
 import { registerSessionRuntimeRoutes } from './sessionRuntime';
 import { registerSessionExportRoute } from './sessionExport';
 import { registerSessionImportRoutes } from './sessionImport';
+import { registerResourceConfigsRoutes } from './resourceConfigs';
 import { registerSessionMediaRoutes } from './sessionMedia';
 import { registerSessionRatingRoutes } from './sessionRating';
 import { registerSessionsRoutes } from './sessions';
@@ -188,6 +189,10 @@ export async function registerApiV1Routes(
       registerLocaleRoutes(apiV1 as unknown as Parameters<typeof registerLocaleRoutes>[0]);
       registerClientConfigsRoutes(
         apiV1 as unknown as Parameters<typeof registerClientConfigsRoutes>[0],
+        core,
+      );
+      registerResourceConfigsRoutes(
+        apiV1 as unknown as Parameters<typeof registerResourceConfigsRoutes>[0],
         core,
       );
       registerModelCatalogRoutes(

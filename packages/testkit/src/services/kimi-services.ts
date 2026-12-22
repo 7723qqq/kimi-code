@@ -6,9 +6,9 @@ import type { IncomingRequest } from '#/model/transport';
 
 const VIRTUAL_ORIGIN = 'http://kimi-services.testkit.invalid';
 
-export type KimiEndpoint = 'title' | 'feedback' | 'feedback-update' | 'upload-url' | 'upload-complete' | 'storage' | 'unknown';
+export type KimiEndpoint = 'title' | 'feedback' | 'feedback-update' | 'upload-url' | 'upload-complete' | 'storage' | 'resource-config' | 'unknown';
 
-export type HoldableEndpoint = Exclude<KimiEndpoint, 'unknown'>;
+export type HoldableEndpoint = Exclude<KimiEndpoint, 'unknown' | 'resource-config'>;
 
 export interface ServiceRequest {
   readonly index: number;
@@ -62,6 +62,7 @@ export interface KimiServices {
   readonly baseUrl: string;
   listen(): Promise<string>;
   title(...replies: readonly TitleReply[]): void;
+  resourceConfig(name: string, config: unknown): void;
   uploadMethod(method: string): void;
   holdNext(endpoint: HoldableEndpoint): ServiceHold;
   feedback(): readonly FeedbackRecord[];
@@ -115,6 +116,7 @@ class KimiServicesImpl implements KimiServices {
   private readonly records: ServiceRequest[] = [];
   private readonly recordedProblems: string[] = [];
   private readonly titles: TitleReply[] = [];
+  private readonly resourceConfigs = new Map<string, unknown>();
   private readonly holds: HoldState[] = [];
   private readonly feedbacks: MutableFeedback[] = [];
   private readonly uploads: MutableUpload[] = [];
@@ -139,6 +141,10 @@ class KimiServicesImpl implements KimiServices {
 
   title(...replies: readonly TitleReply[]): void {
     this.titles.push(...replies);
+  }
+
+  resourceConfig(name: string, config: unknown): void {
+    this.resourceConfigs.set(name, config);
   }
 
   uploadMethod(method: string): void {
@@ -223,6 +229,15 @@ class KimiServicesImpl implements KimiServices {
     switch (request.endpoint) {
       case 'title':
         return this.answerTitle(request, body);
+      case 'resource-config':
+        return (sink) => {
+          const name = typeof body['name'] === 'string' ? body['name'] : undefined;
+          if (name === undefined || !this.resourceConfigs.has(name)) {
+            respond(sink, 404, { message: `no scripted resource config for ${String(body['name'])}` });
+            return;
+          }
+          respond(sink, 200, { name, config: this.resourceConfigs.get(name) });
+        };
       case 'feedback':
         return (sink) => {
           const feedback = { id: this.feedbacks.length + 1, body, updates: [] };
@@ -338,6 +353,7 @@ class KimiServicesImpl implements KimiServices {
   private endpointOf(method: string, path: string): KimiEndpoint {
     if (/\/storage\/\d+$/.test(path)) return 'storage';
     if (method !== 'POST') return 'unknown';
+    if (path.endsWith('/resource_configs')) return 'resource-config';
     if (path.endsWith('/tools')) return 'title';
     if (path.endsWith('/feedback')) return 'feedback';
     if (path.endsWith('/feedback/update')) return 'feedback-update';

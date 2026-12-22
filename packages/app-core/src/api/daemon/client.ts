@@ -19,6 +19,7 @@ import type {
   AppCatalogProvider,
   AppConfig,
   AppConfigPatch,
+  AppResourceConfigItem,
   AppHost,
   AppHostConnectFailure,
   AppHostDefinition,
@@ -2562,6 +2563,23 @@ export class DaemonKimiWebApi implements KimiWebApi {
       { ...options, background: options?.background ?? true },
     );
     return data.config ?? null;
+  }
+
+  async getResourceConfigItem(
+    name: string,
+    clientVersion: string,
+    options?: ReadRequestOptions,
+  ): Promise<AppResourceConfigItem | null> {
+    const data = await this.http.get<{ name: string; item: AppResourceConfigItem | null }>(
+      `/resource-configs/${encodeURIComponent(name)}`,
+      { client_version: clientVersion },
+      { ...options, background: options?.background ?? true },
+    );
+    return data.item ?? null;
+  }
+
+  async markResourceConfigItemShown(name: string, id: string): Promise<void> {
+    await this.http.post<{ recorded: boolean }>(`/resource-configs/${encodeURIComponent(name)}/shown`, { id });
   }
 
   getUiPreferences(): Promise<AppUiPreferences> {
