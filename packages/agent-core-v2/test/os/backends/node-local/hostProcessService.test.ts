@@ -134,42 +134,45 @@ describe('HostProcessService', () => {
     expect(code).not.toBe(0);
   });
 
-  it.skipIf(process.platform === 'win32')('force-kills the whole process group synchronously, including children that ignore SIGTERM', async () => {
-    const svc = ix.get(IHostProcessService);
-    const grandchild = "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)";
-    const proc = await svc.spawn('node', [
-      '-e',
-      `const child = require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(grandchild)}], { stdio: 'ignore' }); console.log(child.pid); process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)`,
-    ]);
-    let firstLine = '';
-    for await (const chunk of proc.stdout) {
-      firstLine += String(chunk);
-      if (firstLine.includes('\n')) break;
-    }
-    const grandchildPid = Number(firstLine.trim());
-    expect(grandchildPid).toBeGreaterThan(0);
-    const isAlive = (pid: number): boolean => {
-      try {
-        process.kill(pid, 0);
-        return true;
-      } catch {
-        return false;
+  it.skipIf(process.platform === 'win32')(
+    'force-kills the whole process group synchronously, including children that ignore SIGTERM',
+    async () => {
+      const svc = ix.get(IHostProcessService);
+      const grandchild = "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)";
+      const proc = await svc.spawn('node', [
+        '-e',
+        `const child = require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(grandchild)}], { stdio: 'ignore' }); console.log(child.pid); process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)`,
+      ]);
+      let firstLine = '';
+      for await (const chunk of proc.stdout) {
+        firstLine += String(chunk);
+        if (firstLine.includes('\n')) break;
       }
-    };
-    expect(isAlive(grandchildPid)).toBe(true);
+      const grandchildPid = Number(firstLine.trim());
+      expect(grandchildPid).toBeGreaterThan(0);
+      const isAlive = (pid: number): boolean => {
+        try {
+          process.kill(pid, 0);
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      expect(isAlive(grandchildPid)).toBe(true);
 
-    proc.forceKillSync?.();
+      proc.forceKillSync?.();
 
-    expect(await proc.wait()).not.toBe(0);
-    await waitForAssertion(
-      () => {
-        expect(isAlive(grandchildPid)).toBe(false);
-      },
-      { timeout: 5_000 },
-    );
-    proc.forceKillSync?.();
-    await proc.dispose();
-  });
+      expect(await proc.wait()).not.toBe(0);
+      await waitForAssertion(
+        () => {
+          expect(isAlive(grandchildPid)).toBe(false);
+        },
+        { timeout: 5_000 },
+      );
+      proc.forceKillSync?.();
+      await proc.dispose();
+    },
+  );
 
   it('spawns a process and captures stdout + exit code', async () => {
     const svc = ix.get(IHostProcessService);
@@ -233,27 +236,30 @@ describe('HostProcessService', () => {
     }
   });
 
-  it.skipIf(process.platform === 'win32')('still reaches the processes its group left behind after it exits', async () => {
-    const svc = ix.get(IHostProcessService);
-    const proc = await svc.spawn(process.execPath, [
-      '-e',
-      "require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'ignore' }).unref()",
-    ]);
-    try {
-      expect(await proc.wait()).toBe(0);
-      expect(proc.isProcessGroupAlive?.()).toBe(true);
-      await proc.kill('SIGKILL');
-      await waitForAssertion(
-        () => {
-          expect(proc.isProcessGroupAlive?.()).toBe(false);
-        },
-        { timeout: 5_000 },
-      );
-    } finally {
-      await proc.kill('SIGKILL');
-      await proc.dispose();
-    }
-  });
+  it.skipIf(process.platform === 'win32')(
+    'still reaches the processes its group left behind after it exits',
+    async () => {
+      const svc = ix.get(IHostProcessService);
+      const proc = await svc.spawn(process.execPath, [
+        '-e',
+        "require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'ignore' }).unref()",
+      ]);
+      try {
+        expect(await proc.wait()).toBe(0);
+        expect(proc.isProcessGroupAlive?.()).toBe(true);
+        await proc.kill('SIGKILL');
+        await waitForAssertion(
+          () => {
+            expect(proc.isProcessGroupAlive?.()).toBe(false);
+          },
+          { timeout: 5_000 },
+        );
+      } finally {
+        await proc.kill('SIGKILL');
+        await proc.dispose();
+      }
+    },
+  );
 
   it('terminates a process that outlives its timeout', async () => {
     const svc = ix.get(IHostProcessService);
@@ -413,6 +419,25 @@ describe.skipIf(process.platform !== 'win32')('HostProcessService on Windows', (
     spawnSpy?.mockRestore();
     spawnSpy = undefined;
     Object.defineProperty(process, 'platform', { value: savedPlatform });
+  });
+
+  it('starts absolute .exe and .EXE binaries with direct native spawn without cmd.exe wrapping', async () => {
+    const { HostProcessService: WindowsHostProcessService } =
+      await import('#/os/backends/host/hostProcessService');
+    const svc = new WindowsHostProcessService(createFakeTimers());
+    for (const exePath of [process.execPath, process.execPath.toUpperCase()]) {
+      const proc = await svc.spawn(exePath, ['-e', '0'], { shell: undefined });
+      expect(spawnedCommands).toContain(`${exePath} -e 0`);
+      expect(
+        spawnedCommands.some(
+          (c) =>
+            c.startsWith('ComSpec') ||
+            c.toLowerCase().startsWith('c:\\windows\\system32\\cmd.exe /d /s /c'),
+        ),
+      ).toBe(false);
+      resolveExit?.(0);
+      expect(await proc.wait()).toBe(0);
+    }
   });
 
   it('stops waiting for a taskkill that never exits and terminates it', async () => {
