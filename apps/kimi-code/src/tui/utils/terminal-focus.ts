@@ -15,12 +15,23 @@ export {
   TERMINAL_FOCUS_OUT,
 } from '#/tui/constant/terminal';
 
-export function installTerminalFocusTracking(state: TUIState): () => void {
+export function installTerminalFocusTracking(state: TUIState, onFocusIn?: () => void): () => void {
   state.terminalState.focused = true;
   state.editor.terminalFocused = true;
-  const disposeInputListener = state.ui.addInputListener((data) =>
-    handleTerminalFocusInput(state.terminalState, data, state.editor),
-  );
+  function updateFocus(data: string): { consume: true } | undefined {
+    const wasFocused = state.terminalState.focused;
+    const result = handleTerminalFocusInput(state.terminalState, data, state.editor);
+    if (result === undefined) return;
+    state.editor.terminalFocused = state.terminalState.focused;
+    if (!wasFocused && state.terminalState.focused) onFocusIn?.();
+    state.ui.recoverTerminalFocus = state.terminalState.focused ? undefined : () => {
+      updateFocus(TERMINAL_FOCUS_IN);
+      state.ui.terminal.write(ENABLE_TERMINAL_FOCUS_REPORTING);
+    };
+    state.ui.requestRender();
+    return result;
+  }
+  const disposeInputListener = state.ui.addInputListener(updateFocus);
   state.terminal.write(ENABLE_TERMINAL_FOCUS_REPORTING);
 
   let disposed = false;
@@ -28,6 +39,7 @@ export function installTerminalFocusTracking(state: TUIState): () => void {
     if (disposed) return;
     disposed = true;
     disposeInputListener();
+    state.ui.recoverTerminalFocus = undefined;
     state.terminal.write(DISABLE_TERMINAL_FOCUS_REPORTING);
     state.terminalState.focused = true;
     state.editor.terminalFocused = true;

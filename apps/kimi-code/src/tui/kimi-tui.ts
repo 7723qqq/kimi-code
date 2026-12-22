@@ -1265,7 +1265,10 @@ export class KimiTUI {
     this.state.ui.start();
     this.programStatus.refresh();
     this.startClipboardImageHintController();
-    this.terminalFocusTrackingDispose = installTerminalFocusTracking(this.state);
+    this.terminalFocusTrackingDispose = installTerminalFocusTracking(this.state, () => {
+      this.programStatus.acknowledgeResults();
+      this.clipboardImageHintController?.recoverTerminalFocus();
+    });
     this.refreshTerminalThemeTracking();
   }
 

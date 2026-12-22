@@ -1510,6 +1510,46 @@ describe("TuiAltScreen", () => {
 		tui.stop();
 	});
 
+	it("recovers terminal focus on keys and pastes before the viewport consumes them", async () => {
+		const terminal = new VirtualTerminal(32, 8);
+		const tui = new TuiAltScreen(terminal);
+		tui.setLayoutRoot(new ScrollView(new Text("line\n".repeat(30), 0, 0), { follow: "end" }));
+		const order: string[] = [];
+		tui.recoverTerminalFocus = () => order.push("recover");
+		tui.addInputListener(() => {
+			order.push("listener");
+			return { consume: true };
+		});
+		setCapabilities({ images: "iterm2", trueColor: true, hyperlinks: true });
+		try {
+			tui.start();
+			await terminal.waitForRender();
+
+			const check = (data: string, ...expected: string[]) => {
+				terminal.sendInput(data);
+				expect({ data, order: order.splice(0) }).toStrictEqual({ data, order: expected });
+			};
+			const reportsAndFragments = [
+				"\x1b[1;2R", "\x1b[?1;2c", "\x1b]11;rgb:0/0/0\x07", "\x1b[97;1:3u",
+				"\x1b[", "\x1b[1", "\x1b[3", "\x1b[200~", "\x80",
+			];
+			const keysAndPastes = [
+				"\x1b", "\r", "中", "🙂", "\x1b[20013u", "\x1b[200~one\ntwo\x1b[201~",
+				"\x1b[3$", "\x1b[3^",
+			];
+			const viewportHomeAndEnd = ["\x1b[1~", "\x1b[4~", "\x1b[7~", "\x1b[8~"];
+			for (const data of reportsAndFragments) check(data, "listener");
+			for (const data of keysAndPastes) check(data, "recover", "listener");
+			for (const data of viewportHomeAndEnd) check(data, "recover");
+			const before = tui.viewportTop;
+			check("\x1b[5~", "recover");
+			expect(tui.viewportTop).toBeLessThan(before);
+		} finally {
+			tui.stop();
+			resetCapabilitiesCache();
+		}
+	});
+
 	it("ignores the mouse gesture that refocuses the terminal and accepts the next deliberate click", async () => {
 		setSystemTime(1_000);
 		try {

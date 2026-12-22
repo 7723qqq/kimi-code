@@ -18,6 +18,7 @@
  */
 
 import { EventEmitter } from "events";
+import { decodePrintableKey, isKeyRelease, LEGACY_SEQUENCES, parseKey } from "./keys.ts";
 
 const ESC = "\x1b";
 const DEFAULT_SEQUENCE_TIMEOUT_MS = 50;
@@ -29,6 +30,14 @@ const CSI_REPORTS = [
 	{ header: /^\x1b\[<\d+;/, bytes: /[\d;Mm]/ },
 	{ header: /^\x1b\[[\d;]*:/, bytes: /[\d;:u~A-FHPQRS]/ },
 ];
+
+export function isKeyPressOrPaste(data: string): boolean {
+	if (data.startsWith(BRACKETED_PASTE_START)) return data.endsWith(BRACKETED_PASTE_END);
+	if (LEGACY_SEQUENCES.has(data)) return true;
+	if (data !== ESC && isCompleteSequence(data) === "incomplete") return false;
+	if (data.length > 0 && !/\p{Cc}/u.test(data)) return true;
+	return !isKeyRelease(data) && (parseKey(data) !== undefined || decodePrintableKey(data) !== undefined);
+}
 
 function matchCsiReport(data: string): { headerLength: number; bytes: RegExp } | undefined {
 	for (const report of CSI_REPORTS) {
