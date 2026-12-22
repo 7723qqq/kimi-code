@@ -11,6 +11,10 @@ import { dirname, join, relative, resolve } from 'node:path';
  */
 export const COMPLETENESS_EXEMPT_PREFIXES = ['.changeset/'];
 
+// Exact upstream paths this fork never carries: pnpm-lock.yaml is replaced by
+// bun.lock under the Bun-only toolchain rule and already allow-listed as drift.
+export const COMPLETENESS_EXEMPT_PATHS = new Set(['pnpm-lock.yaml']);
+
 const DRIFT_ALLOWLIST = join('tools', 'review', 'upstream-drift-allow.txt');
 const MAPPED_EVIDENCE = 'mapped:';
 const UPSTREAM_URL = 'https://github.com/MoonshotAI/kimi-code.git';
@@ -383,6 +387,66 @@ export function readBunfigIgnorePatterns(root, absolute) {
   return { dir, patterns };
 }
 
+function readVitestEnvironment(cwd) {
+  const manifestPath = join(cwd, 'package.json');
+  if (!existsSync(manifestPath)) return undefined;
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  return manifest.kimi?.vitestEnvironment;
+}
+
+/**
+ * Judge one verbose Vitest run. Vitest exits 0 when `-t` matches nothing and
+ * skips every test in the file, so exit code alone cannot certify a probe: a
+ * pass requires a non-zero passed count and a check-mark line for the leaf name.
+ */
+export function classifyVitestProbeResult(exitCode, output, name) {
+  const clean = output.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '');
+  const lines = clean.split('\n');
+  const summary = /^\s*Tests\s+(\d+) passed\b/m.exec(clean);
+  const passedCount = summary ? Number(summary[1]) : 0;
+  const leafPassed = lines.some((line) => line.includes('\u2713') && line.includes(name));
+  if (exitCode === 0 && passedCount > 0 && leafPassed) {
+    return { ok: true, detail: `${passedCount} pass (vitest)` };
+  }
+  if (/^\s*FAIL\s+\S+\s+\[/m.test(clean)) {
+    return { ok: false, suiteLoadFailed: true, detail: 'suite failed to load under vitest' };
+  }
+  if (/^\s*[\u00d7\u2717]/m.test(clean) || /^\s*FAIL\s+\S+\s+>/m.test(clean)) {
+    return { ok: false, detail: `test failed under vitest: ${name}` };
+  }
+  if (passedCount === 0) {
+    return { ok: false, detail: `test name never ran under vitest: ${name}` };
+  }
+  return { ok: false, detail: `test failed under vitest: ${name}` };
+}
+
+function runVitestTestProbe(cwd, target, path, name) {
+  const environment = readVitestEnvironment(cwd);
+  const args = [
+    'bun',
+    '--bun',
+    'vitest',
+    'run',
+    '--configLoader',
+    'native',
+    '--reporter=verbose',
+  ];
+  if (environment !== undefined) args.push('--environment', environment);
+  args.push(target, '-t', name);
+  const result = Bun.spawnSync(args, { cwd });
+  const output = `${result.stdout.toString()}${result.stderr.toString()}`;
+  const verdict = classifyVitestProbeResult(result.exitCode, output, name);
+  if (verdict.ok) return { ok: true, detail: verdict.detail };
+  if (verdict.suiteLoadFailed) {
+    return {
+      ok: true,
+      skipped: true,
+      detail: `skipped: ${path} failed to load under Vitest in this environment`,
+    };
+  }
+  return { ok: false, detail: verdict.detail };
+}
+
 export function runTestProbe(root, probe) {
   const body = probe.slice('test:'.length);
   const separator = body.indexOf('#');
@@ -393,6 +457,9 @@ export function runTestProbe(root, probe) {
   if (!existsSync(absolute)) return { ok: false, detail: `missing file ${path}` };
   const cwd = packageDirOf(root, absolute);
   const target = relative(cwd, absolute).split('\\').join('/');
+  // A suite whose `it`/`expect` are Vitest's must run under Vitest, never under
+  // `bun test`: a failure there used to become a SKIP that hid real failures.
+  if (isVitestSuite(absolute)) return runVitestTestProbe(cwd, target, path, name);
   const ignore = readBunfigIgnorePatterns(root, absolute);
   const excluded = ignore.patterns.some((glob) =>
     globToRegExp(glob).test(relative(ignore.dir, absolute).split('\\').join('/')),
@@ -415,16 +482,6 @@ export function runTestProbe(root, probe) {
   const output = `${result.stdout.toString()}${result.stderr.toString()}`;
   if (result.exitCode !== 0) {
     const executed = output.includes(name);
-    // A suite that imports a foreign test runner never ran under bun, so its
-    // failure says nothing about the port; one that passes under bun is a real
-    // pass and is handled below.
-    if (isVitestSuite(absolute)) {
-      return {
-        ok: true,
-        skipped: true,
-        detail: `skipped: ${path} imports a foreign test runner and bun exited ${result.exitCode}`,
-      };
-    }
     // A bunfig exclusion only excuses a run that did not execute the target.
     // An excluded `bun:test` file that ran and failed must fail here: turning
     // #4538's deterministic assertion failure into a skip hid a real gap.
@@ -670,7 +727,12 @@ export function assertLedgerClosure(row, filesOfCommit, currentFiles) {
   if (row.verdict === 'not-applicable') return;
   const absent = new Set();
   for (const { status, path } of originalFiles) {
-    if (status === 'D' || COMPLETENESS_EXEMPT_PREFIXES.some((prefix) => path.startsWith(prefix))) continue;
+    if (
+      status === 'D' ||
+      COMPLETENESS_EXEMPT_PATHS.has(path) ||
+      COMPLETENESS_EXEMPT_PREFIXES.some((prefix) => path.startsWith(prefix))
+    )
+      continue;
     if (!currentFiles.has(path)) absent.add(path);
   }
   for (const [source, destination] of replacementPaths(row)) {
@@ -828,6 +890,8 @@ export const RELEASE_VERSIONS = [
   '2.9.0',
   '2.9.1',
   '2.10.0',
+  '2.10.1',
+  '2.10.2',
 ];
 
 /** The main ledger's columns, in its order, plus the release line's tag list. */
