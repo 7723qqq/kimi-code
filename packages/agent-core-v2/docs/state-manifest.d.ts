@@ -27,7 +27,7 @@
 // references become '(circular)', and class instances collapse to a '(ClassName)'
 // marker — the wire shape of an entry is the JSON projection of the type here.
 //
-// Index (App: 0 keys · Workspace: 2 keys · Session: 11 keys · Agent: 80 keys)
+// Index (App: 0 keys · Workspace: 2 keys · Session: 11 keys · Agent: 82 keys)
 //   App
 //   Workspace
 //     workspaceSkillCatalog.contributions  src/features/skill/project/projectSkillCatalogService.ts
@@ -69,6 +69,7 @@
 //     llmRequester.lastConfigLogSignature             src/agent/loop/requestObservation.ts
 //     llmRequester.lastMeasuredRequest                src/agent/loop/requestObservation.ts
 //     loop.disposing                                  src/agent/loop/loopService.ts
+//     loop.hiddenReadMediaCallIds                     src/agent/loop/mediaPolicy.ts
 //     loop.lastRequestId                              src/agent/loop/turnProjection.ts
 //     mcp.discovery                                   src/agent/mcp/mcpDiscoveryOps.ts
 //     mcp.discoveryWritesReady                        src/agent/mcp/mcpService.ts
@@ -91,6 +92,7 @@
 //     profile.emittedPluginBudgetWarnings             src/agent/profile/profileService.ts
 //     profile.emittedThinkingEffortWarnings           src/agent/profile/profileService.ts
 //     profile.emittedToolPatternWarnings              src/agent/profile/profileService.ts
+//     profile.frozenSkillListing                      src/agent/profile/profileOps.ts
 //     profile.managedFallbackWarnings                 src/agent/profile/profileOps.ts
 //     shellCommand.tasks                              src/agent/shellCommand/shellCommandService.ts
 //     spec                                            src/features/spec/specOps.ts
@@ -1480,6 +1482,9 @@ export interface AgentStateSnapshot {
   };
   // src/agent/loop/loopService.ts
   'loop.disposing': boolean;
+  // src/agent/loop/mediaPolicy.ts
+  // replayable · durable — folds: MediaReadCallsHidden, ContextClear
+  'loop.hiddenReadMediaCallIds': readonly string[];
   // src/agent/loop/requestObservation.ts
   'llmRequester.emittedThinkingEffortWarnings': Set<string>;
   'llmRequester.lastConfigLogSignature': string | undefined;
@@ -1539,7 +1544,8 @@ export interface AgentStateSnapshot {
   'mcp.discoveryWritesReady': boolean;
   'mcp.mcpToolsByServer': Map<string, string[]>;
   // src/agent/media/mediaResolverService.ts
-  'media.budgetDropped': Set<string>;
+  // replayable · durable — folds: MediaBudgetDroppedRecorded, ContextClear
+  'media.budgetDropped': readonly string[];
   'media.resolved': Map<string, /* ContentPart — packages/core/src/llm/message.ts */ /* TextPart — packages/core/src/llm/message.ts */ {
     type: 'text';
     text: string;
@@ -1679,6 +1685,8 @@ export interface AgentStateSnapshot {
   };
   // replayable · durable — folds: ToolsSetActiveTools, ToolsResetActiveTools, ProfileBind
   'profile.activeTools': /* ActiveToolsState — packages/agent-core-v2/src/agent/profile/profileOps.ts */ readonly string[] | undefined;
+  // replayable · durable — folds: ProfileSkillListingFrozen, ContextApplyCompaction, ContextClear
+  'profile.frozenSkillListing': string | undefined;
   'profile.managedFallbackWarnings': Set<string>;
   // src/agent/profile/profileService.ts
   'profile.activeToolNamesOverlay': readonly string[] | undefined;

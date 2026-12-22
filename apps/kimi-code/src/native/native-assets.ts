@@ -1,4 +1,3 @@
-import { readdirSync, rmSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve, win32 as pathWin32 } from 'node:path';
 
@@ -11,7 +10,16 @@ import {
   buildManifestKey,
   isManifestVersionSupported,
 } from '../../scripts/native/manifest.mjs';
-import { currentTarget, ensureFile, sanitizeSegment, sha256, toBuffer } from './asset-utils';
+import {
+  cleanupGenerationDirs,
+  currentTarget,
+  ensureFile,
+  mergeCacheCleanupResults,
+  pruneOldAssetTargets,
+  sanitizeSegment,
+  sha256,
+  toBuffer,
+} from './asset-utils';
 import { getBunEmbeddedAssetSource } from './bun-assets';
 
 export const NATIVE_ASSET_MANIFEST_VERSION = MANIFEST_VERSION;
@@ -405,57 +413,15 @@ export interface CleanupResult {
  */
 export function cleanupStaleNativeCache(options: CleanupOptions): CleanupResult {
   const { cacheBase, version, target, currentRoot } = options;
-  const targetDir = join(cacheBase, 'native', version, target);
-  const result: CleanupResult = { kept: [], removed: [], errors: [] };
-
-  let entries: string[];
-  try {
-    entries = readdirSync(targetDir);
-  } catch {
-    return result;
-  }
-
-  const siblings: Array<{ path: string; mtimeMs: number }> = [];
-  for (const name of entries) {
-    const path = join(targetDir, name);
-    try {
-      const st = statSync(path);
-      if (!st.isDirectory()) continue;
-      siblings.push({ path, mtimeMs: st.mtimeMs });
-    } catch (error) {
-      result.errors.push({ path, error });
-    }
-  }
-
-  if (siblings.length === 0) return result;
-
-  // sort newest first
-  siblings.sort((a, b) => b.mtimeMs - a.mtimeMs);
-  // Defensive: keep the most recently modified sibling that is not currentRoot
-  // so a previously-written cache survives in case currentRoot calc changed.
-  const mostRecentOther = siblings.find((entry) => entry.path !== currentRoot)?.path;
-  const keepSet = new Set<string>(
-    mostRecentOther === undefined ? [currentRoot] : [currentRoot, mostRecentOther],
-  );
-
-  for (const { path } of siblings) {
-    if (keepSet.has(path)) {
-      result.kept.push(path);
-      continue;
-    }
-    try {
-      rmSync(path, { recursive: true, force: true });
-      result.removed.push(path);
-    } catch (error) {
-      result.errors.push({ path, error });
-    }
-  }
-
-  return result;
+  return cleanupGenerationDirs({
+    targetDir: join(cacheBase, 'native', version, target),
+    currentGeneration: currentRoot,
+  });
 }
 
 /**
  * Convenience: discover currentRoot from embedded manifest + run cleanup.
+ * Also prunes old version/target directories past the retention window.
  * Safe to call without args from main.ts startup. Returns null outside the compiled binary.
  */
 export function cleanupStaleNativeCacheForCurrent(
@@ -470,11 +436,14 @@ export function cleanupStaleNativeCacheForCurrent(
   const cacheBase = getNativeCacheBase(options);
   const version = sanitizeSegment(KIMI_BUILD_INFO.version ?? 'dev');
   const currentRoot = getNativeAssetCacheRoot(manifest, options);
+  const target = sanitizeSegment(manifest.target);
 
-  return cleanupStaleNativeCache({
-    cacheBase,
-    version,
-    target: sanitizeSegment(manifest.target),
-    currentRoot,
-  });
+  return mergeCacheCleanupResults(
+    cleanupStaleNativeCache({ cacheBase, version, target, currentRoot }),
+    pruneOldAssetTargets({
+      root: join(cacheBase, 'native'),
+      currentVersion: version,
+      currentTarget: target,
+    }),
+  );
 }

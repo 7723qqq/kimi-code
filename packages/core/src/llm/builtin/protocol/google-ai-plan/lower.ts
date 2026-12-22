@@ -118,8 +118,13 @@ function toolSignature(call: ToolCall): string | undefined {
   return typeof signature === 'string' && signature.length > 0 ? signature : undefined;
 }
 
-function hasAnySignature(messages: readonly Message[]): boolean {
-  for (const message of messages) {
+function hasAnySignature(messages: readonly Message[], upToIndex?: number): boolean {
+  const limit =
+    upToIndex === undefined || upToIndex < 0
+      ? messages.length
+      : Math.min(messages.length, upToIndex + 1);
+  for (let index = 0; index < limit; index += 1) {
+    const message = messages[index]!;
     if (message.role !== 'assistant') continue;
     if (message.content.some((part) => part.type === 'think' && part.encrypted !== undefined)) {
       return true;
@@ -204,7 +209,11 @@ export function lowerMessage(
   }
   flushOutput();
 
-  const signed = hasAnySignature(module.content.messages);
+  const messageIndex = module.content.messages.indexOf(message);
+  const signed =
+    messageIndex >= 0
+      ? hasAnySignature(module.content.messages, messageIndex)
+      : hasAnySignature([message]);
   for (const call of message.toolCalls) {
     let args: unknown = {};
     if (call.arguments !== null && call.arguments.length > 0) {

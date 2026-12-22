@@ -1,10 +1,12 @@
 import { Service } from '#/_base/di/service';
 import { ILogService } from '#/_base/log/log';
+import { ContextClear } from '#/agent/contextMemory/contextEvents';
 import { CompactionCompleted } from '#/agent/fullCompaction/compactionOps';
+import { ContextUndone } from '#/agent/undo/undoService';
 import { IEventBus } from '#/app/event/eventBus';
 import type { CacheBreakDetectedEvent } from '#/app/telemetry/events';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
+import { isCacheReported, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 
 import type { IAgentCacheBreakService, CacheBreakCause, CacheBreakObservation, CacheBreakObserveInput, CacheBreakSnapshot } from './cacheBreak';
 
@@ -24,7 +26,13 @@ export class AgentCacheBreakService extends Service implements IAgentCacheBreakS
     super();
     this._register(
       eventBus.subscribe((event) => {
-        if (event instanceof CompactionCompleted) this.reset();
+        if (
+          event instanceof CompactionCompleted ||
+          event instanceof ContextClear ||
+          event instanceof ContextUndone
+        ) {
+          this.reset();
+        }
       }),
     );
   }
@@ -32,7 +40,7 @@ export class AgentCacheBreakService extends Service implements IAgentCacheBreakS
   observe(input: CacheBreakObserveInput): CacheBreakObservation | undefined {
     const { usage, cache } = input;
     if (cache === undefined) return undefined;
-    if (isUnmeasured(usage)) return undefined;
+    if (isUnmeasured(usage) || !isCacheReported(usage)) return undefined;
     const now = input.now ?? Date.now();
     const current: CacheBreakSnapshot = {
       model: cache.modelAlias,

@@ -106,7 +106,7 @@ fn session_to_value(session: &BrowserPanelSession) -> Value {
     Value::Object(object)
 }
 
-fn sessions_to_value(sessions: &[BrowserPanelSession]) -> Value {
+pub fn sessions_to_value(sessions: &[BrowserPanelSession]) -> Value {
     Value::Array(sessions.iter().map(session_to_value).collect())
 }
 

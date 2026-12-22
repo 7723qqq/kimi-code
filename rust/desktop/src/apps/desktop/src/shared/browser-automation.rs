@@ -144,8 +144,9 @@ pub struct BrowserTextSnapshot {
 pub struct BrowserWaitEvidence {
     pub kind: Value,
     pub value: String,
-    pub count: f64,
-    pub scanTruncated: bool,
+    /// Optional like the TS type: absent is distinct from zero.
+    pub count: Option<f64>,
+    pub scanTruncated: Option<bool>,
 }
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BrowserWaitResult {
@@ -833,15 +834,27 @@ pub fn browser_operation_parameters_entry(operation: &str) -> Option<&'static Br
                     .filter(|key| branches.iter().all(|index| required_keys(&requests()[*index]).contains(*key)))
                     .cloned()
                     .collect();
-                let alternatives: Vec<Vec<String>> = branches
-                    .iter()
-                    .map(|index| {
-                        required_keys(&requests()[*index])
-                            .into_iter()
-                            .filter(|key| key != "protocol" && key != "operation" && !required.contains(key))
-                            .collect()
-                    })
-                    .collect();
+                // Union-shaped choices (e.g. create_tab's url | query) are not in
+                // any branch's `required` list, so they are declared explicitly.
+                let explicit: Vec<Vec<String>> = match name.as_str() {
+                    "browser.create_tab" => vec![vec!["url".to_string()], vec!["query".to_string()]],
+                    _ => Vec::new(),
+                };
+                let alternatives: Vec<Vec<String>> = if explicit.is_empty() {
+                    branches
+                        .iter()
+                        .map(|index| {
+                            required_keys(&requests()[*index])
+                                .into_iter()
+                                .filter(|key| key != "protocol" && key != "operation" && !required.contains(key))
+                                .collect()
+                        })
+                        .collect()
+                } else {
+                    explicit
+                };
+                // Like the TS: every non-required field is listed as optional;
+                // `operations_using` gives the choice branch priority over it.
                 let optional = fields.iter().filter(|key| !required.contains(*key)).cloned().collect();
                 table.push((name.clone(), BrowserOperationParameters { required, optional, alternatives }));
             }
@@ -2059,8 +2072,10 @@ mod tests {
             json!({ "protocol": P, "operation": "page.visual.press_key", "tabId": "tab-1", "keys": [] }),
             json!({ "protocol": P, "operation": "page.visual.press_key", "tabId": "tab-1", "keys": ["x".repeat(33)] }),
             json!({ "protocol": P, "operation": "page.visual.drag", "tabId": "tab-1", "snapshotId": "s-1", "from": { "x": 0, "y": 0, "extra": true }, "to": { "x": 1, "y": 1 } }),
-            json!({ "protocol": P, "operation": "page.element.select_option", "tabId": "tab-1", "snapshotId": "s-1", "ref": "e-1", "index": 9007199254740992_i64 }),
-            json!({ "protocol": P, "operation": "page.element.select_option", "tabId": "tab-1", "snapshotId": "s-1", "ref": "e-1", "index": 9007199254740993_i64 }),
+            // `Type.Integer({ minimum: 0 })` has no upper bound, so large integers
+            // are valid; only negative or fractional indexes are rejected.
+            json!({ "protocol": P, "operation": "page.element.select_option", "tabId": "tab-1", "snapshotId": "s-1", "ref": "e-1", "index": -1 }),
+            json!({ "protocol": P, "operation": "page.element.select_option", "tabId": "tab-1", "snapshotId": "s-1", "ref": "e-1", "index": 1.5 }),
             json!({ "protocol": P, "operation": "browser.switch_tab" }),
             json!({ "protocol": P, "operation": "browser.switch_tab", "tabId": "tab-1", "url": "https://example.com" }),
         ];

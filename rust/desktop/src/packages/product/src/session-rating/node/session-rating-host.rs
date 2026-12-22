@@ -692,12 +692,10 @@ impl SessionRatingHost {
             cooldown = Rc::new(MemoryCooldownStore::new());
         } else {
             let home_dir = environment.home_dir();
+            let base_url_override = environment.env("KIMI_CODE_BASE_URL");
             let client = ClientConfigClient::new(ClientConfigEnvironment {
                 region: environment.region_source(),
-                base_url_override: {
-                    let environment = environment.clone();
-                    Arc::new(move || environment.env("KIMI_CODE_BASE_URL"))
-                },
+                base_url_override: Arc::new(move || base_url_override.clone()),
                 cache_dir: Arc::new(move || Some(client_config_cache_dir(&home_dir))),
             });
             let survey_client: Rc<RefCell<dyn SurveyPopupConfigClient>> =
@@ -760,8 +758,9 @@ impl SessionRatingHost {
 
     pub fn evaluate(&self, session_id: &str) -> Option<RatingOffer> {
         let session = self.core.sessions.borrow().get(session_id).cloned()?;
-        let session = session.borrow_mut();
-        session.mount.borrow_mut().evaluate()
+        let session = session.borrow();
+        let mut mount = session.mount.borrow_mut();
+        mount.evaluate()
     }
 
     pub fn report(&self, session_id: &str, report: &Value) {

@@ -69,8 +69,8 @@ pub fn inspect_browser_condition(
             evidence: BrowserWaitEvidence {
                 kind: Value::String("text".to_string()),
                 value,
-                count: if found.is_none() { 0.0 } else { 1.0 },
-                scanTruncated: snapshot.scan_truncated,
+                count: Some(if found.is_none() { 0.0 } else { 1.0 }),
+                scanTruncated: Some(snapshot.scan_truncated),
             },
         }
     } else {
@@ -120,8 +120,8 @@ pub fn inspect_browser_condition(
             evidence: BrowserWaitEvidence {
                 kind: Value::String("element".to_string()),
                 value: slice_chars(&name, EVIDENCE_MAX_CHARS),
-                count: count as f64,
-                scanTruncated: scan_truncated,
+                count: Some(count as f64),
+                scanTruncated: Some(scan_truncated),
             },
         }
     }
@@ -145,7 +145,7 @@ mod tests {
         let done = inspect_browser_condition(&json!({"kind": "text", "text": "Hello", "match": "exact", "state": "present"}), blocks, || (vec![], false));
         assert!(done.matched);
         assert_eq!(done.evidence.value, "Hello");
-        assert_eq!(done.evidence.count, 1.0);
+        assert_eq!(done.evidence.count, Some(1.0));
         let absent = inspect_browser_condition(&json!({"kind": "text", "text": "missing", "state": "absent"}), blocks, || (vec![], false));
         assert!(absent.matched);
         assert_eq!(absent.evidence.value, "Hello");
@@ -157,6 +157,6 @@ mod tests {
         assert!(hidden.matched);
         let enabled = inspect_browser_condition(&json!({"kind": "element", "state": "enabled", "locator": {"role": "button", "name": "Save"}}), || Default::default(), elements);
         assert!(!enabled.matched);
-        assert_eq!(enabled.evidence.count, 1.0);
+        assert_eq!(enabled.evidence.count, Some(1.0));
     }
 }

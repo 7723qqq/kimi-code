@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -7,6 +7,7 @@ import {
   buildIndex,
   cachePath,
   legacyCachePath,
+  readAnyIndex,
   readIndex,
   removeLegacyIndex,
   writeIndex,
@@ -79,6 +80,49 @@ describe('git memory cache', () => {
     expect((await readIndex(path, 'abc', 1500)).kind).toBe('corrupt');
   });
 
+  it('rejects structurally invalid indexes matching the version, head and window', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'gitmem-'));
+    const path = cacheFile(dir);
+    await mkdir(dirname(path), { recursive: true });
+    const base = {
+      ...index,
+      byPath: index.byPath as unknown,
+      commits: index.commits as unknown,
+      dirs: index.dirs as unknown,
+    };
+    const invalid: unknown[] = [
+      { ...base, byPath: undefined },
+      { ...base, byPath: [] },
+      { ...base, byPath: { 'x.ts': ['0'] } },
+      { ...base, dirs: [1] },
+      { ...base, commits: [{ ...commits[0], author: 1 }] },
+      { ...base, commits: [{ ...commits[0], subject: null }] },
+      { ...base, commits: [{ ...commits[0], body: 7 }] },
+      { ...base, commits: [{ ...commits[0], date: 1 }] },
+      { ...base, commits: [{ ...commits[0], sha: 1 }] },
+      { ...base, commits: [{ ...commits[0], files: 'x.ts' }] },
+      { ...base, commits: [{ ...commits[0], files: ['x.ts', 1] }] },
+    ];
+    for (const value of invalid) {
+      await writeFile(path, JSON.stringify(value));
+      expect((await readIndex(path, 'abc', 1500)).kind).toBe('corrupt');
+      expect(await readAnyIndex(path)).toBeUndefined();
+    }
+  });
+
+  it('does not replace the cache when the commit guard rejects', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'gitmem-'));
+    const path = cacheFile(dir);
+    expect(await writeIndex(path, index)).toBe(true);
+    const replacement = buildIndex('/repo', 'def', 1500, commits, '2026-11-01T00:00:00.000Z', dirs);
+    expect(await writeIndex(path, replacement, () => false)).toBe(false);
+    const read = await readIndex(path, 'abc', 1500);
+    expect(read).toMatchObject({ kind: 'hit', index: { headSha: 'abc' } });
+    expect(await readIndex(path, 'def', 1500)).toEqual({ kind: 'miss' });
+    const entries = await readdir(dirname(path));
+    expect(entries.some((name) => name.endsWith('.tmp'))).toBe(false);
+  });
+
   it('writes stable key order', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'gitmem-'));
     const path = cacheFile(dir);
@@ -109,6 +153,10 @@ describe('git memory cache', () => {
     await writeFile(legacy, '{"note":"not ours"}', 'utf8');
     expect(await removeLegacyIndex(dir)).toBe(false);
     expect(await readFile(legacy, 'utf8')).toContain('not ours');
+
+    await writeFile(legacy, '{"version":2}', 'utf8');
+    expect(await removeLegacyIndex(dir)).toBe(false);
+    expect(await readFile(legacy, 'utf8')).toContain('"version":2');
   });
 
   it('reports a write failure without throwing', async () => {

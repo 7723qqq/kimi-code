@@ -86,6 +86,116 @@ pub struct PluginSummary {
     pub version: Option<String>,
     pub enabled: bool,
     pub originalSource: Option<String>,
+    pub displayName: Option<String>,
+    pub description: Option<String>,
+    pub shortDescription: Option<String>,
+    pub longDescription: Option<String>,
+    pub installedAt: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CapabilityStep {
+    pub id: String,
+    pub state: String,
+    pub detail: Option<String>,
+    pub optional: Option<bool>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CapabilityInstall {
+    pub running: bool,
+    pub step: Option<String>,
+    pub percent: Option<f64>,
+    pub error: Option<String>,
+    pub note: Option<String>,
+    pub confirmationRequired: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CapabilityStatus {
+    pub id: String,
+    pub pluginId: Option<String>,
+    pub displayName: String,
+    pub description: String,
+    pub supported: bool,
+    pub state: String,
+    pub version: Option<String>,
+    pub steps: Vec<CapabilityStep>,
+    pub install: CapabilityInstall,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MarketplaceDistribution {
+    pub category: Option<String>,
+    pub region: Option<String>,
+    pub defaultInstall: Option<bool>,
+    pub weight: Option<f64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MarketplaceEntry {
+    pub id: String,
+    pub tier: Option<String>,
+    pub displayName: String,
+    pub description: Option<String>,
+    pub shortDescription: Option<String>,
+    pub longDescription: Option<String>,
+    pub version: Option<String>,
+    pub sha256sum: Option<String>,
+    pub capabilityId: Option<String>,
+    pub updateAvailable: Option<bool>,
+    pub iconUrl: Option<String>,
+    pub defaultLocale: Option<String>,
+    pub locale: Vec<(String, Value)>,
+    pub platforms: Option<Vec<String>>,
+    pub distribution: Option<MarketplaceDistribution>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct UpdateStatus {
+    pub updateAvailable: Option<bool>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PluginRowParts {
+    pub catalogEntry: Option<MarketplaceEntry>,
+    pub installedPlugin: Option<PluginSummary>,
+    pub capability: Option<CapabilityStatus>,
+    pub updateStatus: Option<UpdateStatus>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PluginViewModel {
+    pub id: String,
+    pub installId: String,
+    pub catalogEntry: Option<MarketplaceEntry>,
+    pub installedPlugin: Option<PluginSummary>,
+    pub capability: Option<CapabilityStatus>,
+    pub capabilityRequired: bool,
+    pub capabilityUnavailable: bool,
+    pub cloudOnly: bool,
+    pub official: bool,
+    pub displayName: String,
+    pub shortDescription: String,
+    pub longDescription: Option<String>,
+    pub iconUrl: Option<String>,
+    pub updateAvailable: bool,
+    pub updateStatus: Option<UpdateStatus>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct KimiCuPermissionSnapshot {
+    pub accessibility: bool,
+    pub screenRecording: bool,
+    pub granted: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PluginListState {
+    pub loaded: bool,
+    pub error: Option<String>,
+    pub catalogError: Option<String>,
+    pub busy: std::collections::HashMap<String, bool>,
 }
 
 /// `installedCatalogId`: the catalog id, or the plugin id for unknown origins.
@@ -216,6 +326,423 @@ pub fn same_locale(a: Option<&str>, b: Option<&str>) -> bool {
     a == b || a.split('-').next() == b.split('-').next()
 }
 
+/// `findLocaleBlock`: exact/base locale match over `entry.locale`, with a
+/// recursion into the default locale when the requested locale is only a
+/// base tag that shares its language with the default.
+pub fn find_locale_block(entry: &MarketplaceEntry, locale: Option<&str>) -> Option<Value> {
+    let locale = locale?;
+    if locale.is_empty() {
+        return None;
+    }
+    let normalized = normalized_locale(locale);
+    let base = normalized.split('-').next().unwrap_or("").to_string();
+    if base == normalized {
+        if let Some(default_locale) = entry.defaultLocale.as_deref() {
+            if normalized_locale(default_locale) != normalized && same_locale(Some(locale), Some(default_locale)) {
+                if let Some(block) = find_locale_block(entry, Some(default_locale)) {
+                    return Some(block);
+                }
+            }
+        }
+    }
+    let candidates: Vec<&str> = if base == normalized { vec![&normalized] } else { vec![&normalized, &base] };
+    for candidate in candidates {
+        for (key, value) in &entry.locale {
+            let normalized_key = normalized_locale(key);
+            if normalized_key != candidate && normalized_key.split('-').next() != Some(candidate) {
+                continue;
+            }
+            if value.is_object() {
+                return Some(value.clone());
+            }
+        }
+    }
+    None
+}
+
+/// `localizedDescription`: locale block first, then the top-level field, then
+/// the default-locale block, keeping the TS fallback order.
+pub fn localized_description(entry: &MarketplaceEntry, locale: &str, field: &str) -> Option<String> {
+    let block = find_locale_block(entry, Some(locale));
+    let block_field = block.as_ref().and_then(|block| block.get(field));
+    if let Some(localized) = non_empty_string(block_field.and_then(Value::as_str)) {
+        return Some(localized.to_string());
+    }
+    let top_level = match field {
+        "shortDescription" => entry.shortDescription.as_deref(),
+        _ => entry.longDescription.as_deref().or(entry.description.as_deref()),
+    };
+    if entry.defaultLocale.is_none() || same_locale(Some(locale), entry.defaultLocale.as_deref()) {
+        return non_empty_string(top_level)
+            .map(str::to_string)
+            .or_else(|| non_empty_string(block_field.and_then(Value::as_str)).map(str::to_string));
+    }
+    let default_block = find_locale_block(entry, entry.defaultLocale.as_deref());
+    let default_field = default_block.as_ref().and_then(|block| block.get(field));
+    if let Some(default_value) = non_empty_string(default_field.and_then(Value::as_str)) {
+        return Some(default_value.to_string());
+    }
+    non_empty_string(top_level).map(str::to_string)
+}
+
+/// `shortDescription`: undefined entry stays undefined, otherwise `-` when
+/// nothing localizes.
+pub fn short_description(entry: Option<&MarketplaceEntry>, locale: &str) -> Option<String> {
+    let entry = entry?;
+    Some(localized_description(entry, locale, "shortDescription").unwrap_or_else(|| "-".to_string()))
+}
+
+/// `longDescription`: no `-` fallback.
+pub fn long_description(entry: Option<&MarketplaceEntry>, locale: &str) -> Option<String> {
+    localized_description(entry?, locale, "longDescription")
+}
+
+/// `localizedDisplayName`: locale block, then the plain name when the locale
+/// is unset or matches the default, then the default-locale block.
+pub fn localized_display_name(entry: &MarketplaceEntry, locale: &str) -> String {
+    let block = find_locale_block(entry, Some(locale));
+    let block_name = block.as_ref().and_then(|block| block.get("displayName"));
+    if let Some(localized) = non_empty_string(block_name.and_then(Value::as_str)) {
+        return localized.to_string();
+    }
+    if entry.defaultLocale.is_none() || same_locale(Some(locale), entry.defaultLocale.as_deref()) {
+        return entry.displayName.clone();
+    }
+    let default_block = find_locale_block(entry, entry.defaultLocale.as_deref());
+    non_empty_string(default_block.as_ref().and_then(|block| block.get("displayName")).and_then(Value::as_str))
+        .map(str::to_string)
+        .unwrap_or_else(|| entry.displayName.clone())
+}
+
+/// `isOfficial`: the distribution category wins over the tier.
+pub fn is_official(entry: &MarketplaceEntry) -> bool {
+    match entry.distribution.as_ref().and_then(|distribution| distribution.category.as_deref()) {
+        Some(category) => category == "official",
+        None => entry.tier.as_deref() == Some("official"),
+    }
+}
+
+/// `makeRow`: assembles the view model and throws when no part provides an id.
+pub fn make_row(parts: PluginRowParts, locale: &str, is_macos_desktop: bool) -> Result<PluginViewModel, String> {
+    let PluginRowParts { catalogEntry, installedPlugin, capability, updateStatus } = parts;
+    let capability_required = catalogEntry.as_ref().and_then(|entry| entry.capabilityId.as_ref()).is_some()
+        || capability.is_some();
+    let id = catalogEntry
+        .as_ref()
+        .map(|entry| entry.id.clone())
+        .or_else(|| capability.as_ref().map(|capability| capability.id.clone()))
+        .or_else(|| installedPlugin.as_ref().map(|plugin| plugin.id.clone()))
+        .ok_or_else(|| "Plugin row requires an entry, installation, or capability".to_string())?;
+    let _ = is_macos_desktop;
+    let same_version = match (&installedPlugin, &catalogEntry) {
+        (Some(installed), Some(entry)) => match (&installed.version, &entry.version) {
+            (Some(installed_version), Some(entry_version)) => installed_version == entry_version,
+            _ => false,
+        },
+        _ => false,
+    };
+    let catalog_update_available = installedPlugin.is_some()
+        && catalogEntry.as_ref().is_some_and(|entry| entry.updateAvailable == Some(true))
+        && !same_version;
+    let github_update_available = installedPlugin.is_some()
+        && updateStatus.as_ref().is_some_and(|status| status.updateAvailable == Some(true));
+    let install_id = catalogEntry
+        .as_ref()
+        .and_then(|entry| entry.capabilityId.clone())
+        .or_else(|| capability.as_ref().map(|capability| capability.id.clone()))
+        .or_else(|| catalogEntry.as_ref().map(|entry| entry.id.clone()))
+        .or_else(|| installedPlugin.as_ref().map(|plugin| plugin.id.clone()))
+        .unwrap_or_else(|| id.clone());
+    let cloud_only = catalogEntry.as_ref().is_some_and(|entry| {
+        entry.platforms.as_ref().is_some_and(|platforms| {
+            !platforms.is_empty() && platforms.iter().all(|platform| platform == "cloud")
+        })
+    });
+    let official = match &catalogEntry {
+        Some(entry) => is_official(entry),
+        None => capability.is_some(),
+    };
+    let display_name = match &catalogEntry {
+        Some(entry) => localized_display_name(entry, locale),
+        None => capability
+            .as_ref()
+            .map(|capability| capability.displayName.clone())
+            .or_else(|| installedPlugin.as_ref().and_then(|plugin| plugin.displayName.clone()))
+            .unwrap_or_else(|| id.clone()),
+    };
+    let short = short_description(catalogEntry.as_ref(), locale)
+        .or_else(|| installedPlugin.as_ref().and_then(|plugin| non_empty_string(plugin.shortDescription.as_deref())).map(str::to_string))
+        .unwrap_or_else(|| "-".to_string());
+    let long = long_description(catalogEntry.as_ref(), locale)
+        .or_else(|| installedPlugin.as_ref().and_then(|plugin| non_empty_string(plugin.longDescription.as_deref())).map(str::to_string))
+        .or_else(|| installedPlugin.as_ref().and_then(|plugin| non_empty_string(plugin.description.as_deref())).map(str::to_string))
+        .or_else(|| capability.as_ref().and_then(|capability| non_empty_string(Some(capability.description.as_str()))).map(str::to_string));
+    Ok(PluginViewModel {
+        id,
+        installId: install_id,
+        catalogEntry: catalogEntry.clone(),
+        installedPlugin: installedPlugin.clone(),
+        capability: capability.clone(),
+        capabilityRequired: capability_required,
+        capabilityUnavailable: capability_required && capability.is_none(),
+        cloudOnly: cloud_only,
+        official,
+        displayName: display_name,
+        shortDescription: short,
+        longDescription: long,
+        iconUrl: catalogEntry.as_ref().and_then(|entry| entry.iconUrl.clone()),
+        updateAvailable: catalog_update_available || github_update_available,
+        updateStatus,
+    })
+}
+
+/// `capabilityStepOk`: a step with the id exists and is `ok`.
+pub fn capability_step_ok(row: &PluginViewModel, step_id: &str) -> bool {
+    row.capability
+        .as_ref()
+        .is_some_and(|capability| capability.steps.iter().any(|step| step.id == step_id && step.state == "ok"))
+}
+
+/// `rowInstallInProgress`: capability install running or the install busy key.
+pub fn row_install_in_progress(row: &PluginViewModel, state: &PluginListState) -> bool {
+    row.capability.as_ref().is_some_and(|capability| capability.install.running)
+        || state.busy.get(&busy_key(&row.installId, "install")) == Some(&true)
+}
+
+/// `canUpdateCustomPlugin`: only custom-origin installs without catalog entry.
+pub fn can_update_custom_plugin(row: &PluginViewModel) -> bool {
+    !row.cloudOnly
+        && row.catalogEntry.is_none()
+        && !row.capabilityRequired
+        && row.installedPlugin.is_some()
+        && row.updateStatus.as_ref().is_some_and(|status| status.updateAvailable == Some(true))
+        && row.installedPlugin.as_ref().is_some_and(|plugin| {
+            plugin.originalSource.as_deref().is_some_and(|source| !source.trim().is_empty())
+        })
+}
+
+/// `pluginRowShowsInstall`.
+pub fn plugin_row_shows_install(row: &PluginViewModel, state: &PluginListState) -> bool {
+    if row.cloudOnly {
+        return false;
+    }
+    let Some(catalog_entry) = row.catalogEntry.as_ref() else {
+        return can_update_custom_plugin(row);
+    };
+    let _ = catalog_entry;
+    if row.capabilityRequired {
+        let Some(capability) = row.capability.as_ref() else {
+            return false;
+        };
+        if !capability.supported {
+            return false;
+        }
+        if capability.install.running {
+            return true;
+        }
+        return row.installedPlugin.is_none()
+            || (row.updateAvailable
+                && (capability.id == "kimi-webbridge" || capability.state == "ready"));
+    }
+    row.installedPlugin.is_none() || row.updateAvailable
+}
+
+/// `isWebBridgeExtensionDisconnected`.
+pub fn is_web_bridge_extension_disconnected(row: &PluginViewModel, state: &PluginListState) -> bool {
+    let Some(capability) = row.capability.as_ref() else {
+        return false;
+    };
+    if capability.id != "kimi-webbridge" || !capability.supported {
+        return false;
+    }
+    let Some(installed) = row.installedPlugin.as_ref() else {
+        return false;
+    };
+    if !installed.enabled {
+        return false;
+    }
+    if row_install_in_progress(row, state) {
+        return false;
+    }
+    if !capability_step_ok(row, "daemon") || !capability_step_ok(row, "skill") {
+        return false;
+    }
+    capability.steps.iter().find(|step| step.id == "extension").map(|step| step.state.as_str()) != Some("ok")
+}
+
+/// `isKimiCuMacCapability`.
+pub fn is_kimi_cu_mac_capability(row: &PluginViewModel, is_macos_desktop: bool) -> bool {
+    is_macos_desktop
+        && row.capability.as_ref().is_some_and(|capability| {
+            capability.id == "kimi-cu" && capability.pluginId.as_deref() != Some("kimi-cu-win") && capability.supported
+        })
+}
+
+/// `readKimiCuPermissions`.
+pub fn read_kimi_cu_permissions(row: &PluginViewModel) -> KimiCuPermissionSnapshot {
+    let steps = row.capability.as_ref().map(|capability| capability.steps.as_slice()).unwrap_or(&[]);
+    let accessibility = steps.iter().any(|step| step.id == "permissions.accessibility" && step.state == "ok");
+    let screen_recording = steps.iter().any(|step| step.id == "permissions.screenRecording" && step.state == "ok");
+    KimiCuPermissionSnapshot { accessibility, screenRecording: screen_recording, granted: accessibility && screen_recording }
+}
+
+/// `isKimiCuPermissionMissing`.
+pub fn is_kimi_cu_permission_missing(row: &PluginViewModel, is_macos_desktop: bool, state: &PluginListState) -> bool {
+    if !is_kimi_cu_mac_capability(row, is_macos_desktop) {
+        return false;
+    }
+    let Some(installed) = row.installedPlugin.as_ref() else {
+        return false;
+    };
+    if !installed.enabled {
+        return false;
+    }
+    if row_install_in_progress(row, state) {
+        return false;
+    }
+    if !capability_step_ok(row, "app") || !capability_step_ok(row, "service") {
+        return false;
+    }
+    !read_kimi_cu_permissions(row).granted
+}
+
+/// `pluginUsesInstalledCapabilities`.
+pub fn plugin_uses_installed_capabilities(row: &PluginViewModel, source_view: &str) -> bool {
+    let Some(installed) = row.installedPlugin.as_ref() else {
+        return false;
+    };
+    if source_view != "marketplace" || row.catalogEntry.is_none() {
+        return true;
+    }
+    let version = row.catalogEntry.as_ref().and_then(|entry| entry.version.as_deref());
+    version.is_some_and(|version| Some(version) == installed.version.as_deref())
+}
+
+/// `installedPluginForCapability`: skips custom installs, with the legacy
+/// `kimi-webbridge` id fallback for the webbridge capability.
+pub fn installed_plugin_for_capability<'a>(
+    capability: &CapabilityStatus,
+    installed_by_id: &'a std::collections::HashMap<String, PluginSummary>,
+) -> Option<&'a PluginSummary> {
+    let key = capability.pluginId.as_deref().unwrap_or(capability.id.as_str());
+    if let Some(current) = installed_by_id.get(key) {
+        if current.origin != "custom" {
+            return Some(current);
+        }
+    }
+    if capability.id != "kimi-webbridge" {
+        return None;
+    }
+    let legacy = installed_by_id.get("kimi-webbridge")?;
+    if legacy.origin == "custom" {
+        None
+    } else {
+        Some(legacy)
+    }
+}
+
+/// `installedTimestamp`: `Date.parse` of `installedAt`, undefined when NaN.
+pub fn installed_timestamp(row: &PluginViewModel) -> Option<f64> {
+    let value = row.installedPlugin.as_ref().and_then(|plugin| plugin.installedAt.as_deref())?;
+    parse_iso_millis(value)
+}
+
+/// The subset of `Date.parse` that matters here: ISO-8601 timestamps with a
+/// date and an optional time and zone. Returns milliseconds since the epoch.
+fn parse_iso_millis(value: &str) -> Option<f64> {
+    let (date, rest) = value.split_at_checked(10)?;
+    let mut parts = date.split('-');
+    let year: i64 = parts.next()?.parse().ok()?;
+    let month: i64 = parts.next()?.parse().ok()?;
+    let day: i64 = parts.next()?.parse().ok()?;
+    if parts.next().is_some() || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    let (mut hour, mut minute, mut second, mut millis) = (0i64, 0i64, 0i64, 0i64);
+    let mut offset_minutes = 0i64;
+    let time_and_zone = rest.strip_prefix(['T', ' ']).unwrap_or("");
+    if !time_and_zone.is_empty() {
+        let zone_index = time_and_zone.find(['Z', '+', '-']).unwrap_or(time_and_zone.len());
+        let (time, zone) = time_and_zone.split_at(zone_index);
+        let mut time_parts = time.split(':');
+        hour = time_parts.next()?.parse().ok()?;
+        minute = time_parts.next().unwrap_or("0").parse().ok()?;
+        let seconds_part = time_parts.next().unwrap_or("0");
+        let (whole, fraction) = match seconds_part.split_once('.') {
+            Some((whole, fraction)) => (whole, fraction),
+            None => (seconds_part, ""),
+        };
+        second = whole.parse().ok()?;
+        millis = format!("{fraction:0<3}").get(..3).unwrap_or("0").parse().ok()?;
+        if time_parts.next().is_some() || hour > 23 || minute > 59 || second > 60 {
+            return None;
+        }
+        if let Some(zone) = zone.strip_prefix(['+', '-']) {
+            let sign = if zone.starts_with('-') { -1 } else { 1 };
+            let (hours, minutes) = zone.split_once(':').unwrap_or((zone, "0"));
+            offset_minutes = sign * (hours.parse::<i64>().ok()? * 60 + minutes.parse::<i64>().ok()?);
+        }
+    }
+    let days_from_civil = |year: i64, month: i64, day: i64| -> i64 {
+        let year = if month <= 2 { year - 1 } else { year };
+        let era = (if year >= 0 { year } else { year - 399 }) / 400;
+        let yoe = year - era * 400;
+        let mp = (month + 9) % 12;
+        let doy = (153 * mp + 2) / 5 + day - 1;
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+        era * 146097 + doe - 719468
+    };
+    let days = days_from_civil(year, month, day);
+    let total_millis = ((days * 24 + hour) * 60 + minute - offset_minutes) * 60_000
+        + second * 1000
+        + millis;
+    Some(total_millis as f64)
+}
+
+/// `originRank`: marketplace sorts before everything else.
+pub fn origin_rank(group: &str) -> i32 {
+    if group == "marketplace" { 0 } else { 1 }
+}
+
+/// `installedGroup`: trusts the recorded origin; unknown origins fall back to
+/// catalog presence only when the catalog loaded without errors.
+pub fn installed_group(row: &PluginViewModel, state: &PluginListState) -> String {
+    let origin = row
+        .installedPlugin
+        .as_ref()
+        .map(|plugin| plugin.origin.as_str())
+        .unwrap_or("unknown");
+    if origin == "marketplace" || origin == "custom" {
+        return origin.to_string();
+    }
+    if state.loaded && state.error.is_none() && state.catalogError.is_none() {
+        return if row.catalogEntry.is_none() { "custom".to_string() } else { "marketplace".to_string() };
+    }
+    "custom".to_string()
+}
+
+/// `compareInstalledRows`: group rank, then newest install first, then id.
+pub fn compare_installed_rows(a: &PluginViewModel, b: &PluginViewModel, state: &PluginListState) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let origin_difference = origin_rank(&installed_group(a, state)) - origin_rank(&installed_group(b, state));
+    if origin_difference != 0 {
+        return if origin_difference < 0 { Ordering::Less } else { Ordering::Greater };
+    }
+    let a_time = installed_timestamp(a);
+    let b_time = installed_timestamp(b);
+    match (a_time, b_time) {
+        (Some(a_time), Some(b_time)) if a_time != b_time => {
+            return if b_time < a_time { Ordering::Less } else { Ordering::Greater };
+        }
+        (Some(_), None) => return Ordering::Less,
+        (None, Some(_)) => return Ordering::Greater,
+        _ => {}
+    }
+    let a_id = a.installedPlugin.as_ref().map(|plugin| plugin.id.clone()).unwrap_or_else(|| a.id.clone());
+    let b_id = b.installedPlugin.as_ref().map(|plugin| plugin.id.clone()).unwrap_or_else(|| b.id.clone());
+    a_id.cmp(&b_id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -229,6 +756,7 @@ mod tests {
             version: Some("1.0.0".to_string()),
             enabled: true,
             originalSource: None,
+            ..Default::default()
         }
     }
 
@@ -256,7 +784,7 @@ mod tests {
         let by_catalog = std::collections::HashMap::from([("cat".to_string(), summary("p1", Some("cat"), "marketplace"))]);
         let by_id = std::collections::HashMap::from([("p1".to_string(), summary("p1", Some("cat"), "marketplace"))]);
         assert_eq!(installed_plugin_for_catalog_entry("cat", &by_catalog, &by_id).map(|p| p.id.as_str()), Some("p1"));
-        assert_eq!(installed_plugin_for_catalog_entry("p1", &by_catalog, &by_id).map(|p| p.id.as_str()), Some("p1"));
+        assert_eq!(installed_plugin_for_catalog_entry("p1", &by_catalog, &by_id).map(|p| p.id.as_str()), None, "found by id but its catalogId disagrees with the entry id");
         let unknown = std::collections::HashMap::from([("x".to_string(), summary("x", None, "unknown"))]);
         assert!(installed_plugin_for_catalog_entry("x", &unknown, &unknown).is_some());
         let mismatched = std::collections::HashMap::from([("y".to_string(), summary("y", Some("other"), "marketplace"))]);
@@ -305,5 +833,216 @@ mod tests {
         assert!(same_locale(Some("zh_CN"), Some("zh-Hans")));
         assert!(!same_locale(Some("en"), Some("zh")));
         assert!(!same_locale(None, Some("en")));
+    }
+
+    #[core::prelude::v1::test]
+    fn resolves_localized_names_and_descriptions() {
+        let mut locale = std::collections::BTreeMap::new();
+        locale.insert("en".to_string(), json!({ "displayName": "Web Bridge", "shortDescription": "Short EN" }));
+        locale.insert("zh-CN".to_string(), json!({ "displayName": "网页桥接", "longDescription": "长描述" }));
+        let entry = MarketplaceEntry {
+            id: "kimi-webbridge".into(),
+            displayName: "Default name".into(),
+            shortDescription: Some("Top short".into()),
+            longDescription: Some("Top long".into()),
+            description: Some("Top description".into()),
+            tier: Some("official".into()),
+            defaultLocale: Some("en".into()),
+            locale: locale.into_iter().collect(),
+            ..Default::default()
+        };
+        assert_eq!(find_locale_block(&entry, Some("zh-CN")).and_then(|b| b.get("displayName").cloned()), Some(json!("网页桥接")));
+        assert!(find_locale_block(&entry, Some("zh")).is_some(), "base tag falls back into the default-locale recursion");
+        assert!(find_locale_block(&entry, Some("")).is_none());
+        assert!(find_locale_block(&entry, None).is_none());
+
+        assert_eq!(localized_display_name(&entry, "zh-CN"), "网页桥接");
+        assert_eq!(localized_display_name(&entry, "en"), "Web Bridge");
+        assert_eq!(localized_display_name(&entry, "ja"), "Web Bridge", "unknown locale falls back to the default-locale block");
+        assert_eq!(short_description(Some(&entry), "zh-CN"), Some("Short EN".to_string()));
+        assert_eq!(long_description(Some(&entry), "zh-CN"), Some("长描述".to_string()));
+        assert_eq!(long_description(Some(&entry), "ja"), Some("Top long".to_string()));
+        assert_eq!(short_description(None, "en"), None);
+        assert!(is_official(&entry));
+
+        let mut unofficial = entry.clone();
+        unofficial.tier = Some("community".into());
+        assert!(!is_official(&unofficial));
+        let mut distributed = entry.clone();
+        distributed.tier = Some("official".into());
+        distributed.distribution = Some(MarketplaceDistribution { category: Some("community".into()), ..Default::default() });
+        assert!(!is_official(&distributed), "distribution category wins over tier");
+    }
+
+    #[core::prelude::v1::test]
+    fn builds_rows_from_parts() {
+        let capability = CapabilityStatus {
+            id: "kimi-webbridge".into(),
+            displayName: "Web Bridge".into(),
+            supported: true,
+            state: "ready".into(),
+            steps: vec![
+                CapabilityStep { id: "daemon".into(), state: "ok".into(), ..Default::default() },
+                CapabilityStep { id: "skill".into(), state: "ok".into(), ..Default::default() },
+                CapabilityStep { id: "extension".into(), state: "missing".into(), ..Default::default() },
+            ],
+            ..Default::default()
+        };
+        let entry = MarketplaceEntry {
+            id: "kimi-webbridge".into(),
+            capabilityId: Some("kimi-webbridge".into()),
+            displayName: "Web Bridge".into(),
+            platforms: Some(vec!["cloud".into()]),
+            ..Default::default()
+        };
+        let row = make_row(
+            PluginRowParts { catalogEntry: Some(entry.clone()), capability: Some(capability.clone()), ..Default::default() },
+            "en",
+            false,
+        )
+        .unwrap();
+        assert_eq!(row.id, "kimi-webbridge");
+        assert_eq!(row.installId, "kimi-webbridge");
+        assert!(row.capabilityRequired);
+        assert!(!row.capabilityUnavailable);
+        assert!(row.cloudOnly);
+        assert!(!row.official, "an entry without tier or distribution category is not official");
+        assert_eq!(row.displayName, "Web Bridge");
+        assert_eq!(row.shortDescription, "-");
+        assert_eq!(row.longDescription, None);
+        assert!(make_row(PluginRowParts::default(), "en", false).is_err());
+
+        let installed = summary("kimi-webbridge", Some("kimi-webbridge"), "marketplace");
+        let mut installed = installed;
+        installed.displayName = Some("Installed".into());
+        let row = make_row(
+            PluginRowParts { installedPlugin: Some(installed), capability: Some(capability.clone()), ..Default::default() },
+            "en",
+            false,
+        )
+        .unwrap();
+        assert_eq!(row.id, "kimi-webbridge");
+        assert!(!row.capabilityUnavailable);
+        assert!(!row.cloudOnly);
+        assert!(row.official, "capability-only rows are official");
+
+        let state = PluginListState::default();
+        assert!(is_web_bridge_extension_disconnected(&row, &state));
+        let mut ok = capability.clone();
+        ok.steps[2].state = "ok".into();
+        let ok_row = PluginRowParts { installedPlugin: row.installedPlugin.clone(), capability: Some(ok), ..Default::default() };
+        assert!(!is_web_bridge_extension_disconnected(&make_row(ok_row, "en", false).unwrap(), &state));
+
+        let kimi_cu = CapabilityStatus {
+            id: "kimi-cu".into(),
+            pluginId: Some("kimi-cu".into()),
+            displayName: "KimiCU".into(),
+            supported: true,
+            steps: vec![
+                CapabilityStep { id: "permissions.accessibility".into(), state: "ok".into(), ..Default::default() },
+                CapabilityStep { id: "permissions.screenRecording".into(), state: "missing".into(), ..Default::default() },
+            ],
+            ..Default::default()
+        };
+        let cu_row = make_row(
+            PluginRowParts { installedPlugin: Some(row.installedPlugin.clone().unwrap()), capability: Some(kimi_cu.clone()), ..Default::default() },
+            "en",
+            true,
+        )
+        .unwrap();
+        assert!(is_kimi_cu_mac_capability(&cu_row, true));
+        assert!(!is_kimi_cu_mac_capability(&cu_row, false));
+        let snapshot = read_kimi_cu_permissions(&cu_row);
+        assert!(snapshot.accessibility);
+        assert!(!snapshot.screenRecording);
+        assert!(!snapshot.granted);
+        assert!(!is_kimi_cu_permission_missing(&cu_row, true, &state), "app/service steps are missing");
+    }
+
+    #[core::prelude::v1::test]
+    fn ranks_and_groups_installed_rows() {
+        let state = PluginListState { loaded: true, ..Default::default() };
+        let mut custom_row = make_row(
+            PluginRowParts { installedPlugin: Some(summary("p1", None, "custom")), ..Default::default() },
+            "en",
+            false,
+        )
+        .unwrap();
+        custom_row.installedPlugin.as_mut().unwrap().installedAt = Some("2026-01-02T03:04:05Z".into());
+        let mut market_row = make_row(
+            PluginRowParts {
+                installedPlugin: Some(summary("p2", Some("cat"), "marketplace")),
+                catalogEntry: Some(MarketplaceEntry { id: "cat".into(), ..Default::default() }),
+                ..Default::default()
+            },
+            "en",
+            false,
+        )
+        .unwrap();
+        market_row.installedPlugin.as_mut().unwrap().installedAt = Some("2025-12-01T00:00:00Z".into());
+        assert_eq!(installed_group(&custom_row, &state), "custom");
+        assert_eq!(installed_group(&market_row, &state), "marketplace");
+        assert!(compare_installed_rows(&market_row, &custom_row, &state).is_lt(), "marketplace rows sort first");
+        let unknown = make_row(
+            PluginRowParts { installedPlugin: Some(summary("p3", None, "unknown")), ..Default::default() },
+            "en",
+            true,
+        )
+        .unwrap();
+        assert_eq!(installed_group(&unknown, &state), "custom", "unknown origin without catalog entry is custom");
+        let failed_state = PluginListState { loaded: true, error: Some("boom".into()), ..Default::default() };
+        let with_entry = make_row(
+            PluginRowParts {
+                installedPlugin: Some(summary("p4", Some("cat"), "unknown")),
+                catalogEntry: Some(MarketplaceEntry { id: "cat".into(), ..Default::default() }),
+                ..Default::default()
+            },
+            "en",
+            false,
+        )
+        .unwrap();
+        assert_eq!(installed_group(&with_entry, &failed_state), "custom", "catalog errors force custom");
+
+        assert_eq!(installed_timestamp(&market_row), parse_iso_millis("2025-12-01T00:00:00Z"));
+        assert!(installed_timestamp(&market_row).is_some());
+        assert_eq!(parse_iso_millis("not a date"), None);
+        assert_eq!(parse_iso_millis("2026-13-01"), None);
+        assert_eq!(
+            parse_iso_millis("1970-01-01T00:00:01Z"),
+            Some(1000.0)
+        );
+        assert_eq!(
+            parse_iso_millis("1970-01-01T01:00:00+01:00"),
+            Some(0.0)
+        );
+        let mut same_time = custom_row.clone();
+        same_time.installedPlugin.as_mut().unwrap().installedAt = Some("2025-12-01T00:00:00Z".into());
+        assert_eq!(compare_installed_rows(&market_row, &same_time, &state), std::cmp::Ordering::Less, "ties fall back to id");
+
+        assert!(plugin_uses_installed_capabilities(&market_row, "installed"));
+        assert!(!plugin_uses_installed_capabilities(&market_row, "marketplace"), "an unknown catalog version does not match");
+        let mut equal = market_row.clone();
+        equal.catalogEntry.as_mut().unwrap().version = Some("1.0.0".into());
+        assert!(plugin_uses_installed_capabilities(&equal, "marketplace"), "equal versions use installed data");
+        let mut newer = market_row.clone();
+        newer.catalogEntry.as_mut().unwrap().version = Some("9.9.9".into());
+        assert!(!plugin_uses_installed_capabilities(&newer, "marketplace"));
+
+        assert!(can_update_custom_plugin(&{
+            let mut row = custom_row.clone();
+            row.updateStatus = Some(UpdateStatus { updateAvailable: Some(true) });
+            row.installedPlugin.as_mut().unwrap().originalSource = Some(" https://github.com/x/y ".into());
+            row
+        }));
+        assert!(!can_update_custom_plugin(&custom_row));
+
+        let by_id = std::collections::HashMap::from([
+            ("p1".to_string(), summary("p1", None, "marketplace")),
+            ("kimi-webbridge".to_string(), summary("kimi-webbridge", None, "custom")),
+        ]);
+        let capability = CapabilityStatus { id: "kimi-webbridge".into(), ..Default::default() };
+        assert!(installed_plugin_for_capability(&capability, &by_id).is_none(), "custom webbridge is skipped");
+        let capability = CapabilityStatus { id: "cap".into(), pluginId: Some("p1".into()), ..Default::default() };
+        assert_eq!(installed_plugin_for_capability(&capability, &by_id).map(|p| p.id.as_str()), Some("p1"));
     }
 }

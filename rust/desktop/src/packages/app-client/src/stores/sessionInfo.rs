@@ -1429,7 +1429,12 @@ mod tests {
             self.by_id.get(session_id).cloned()
         }
         fn workspace_for_session(&self, session: &AppSession) -> Option<PanelRootWorkspace> {
-            self.workspaces.get(&session.workspaceId).cloned()
+            self.workspaces
+                .get(&session.workspaceId)
+                .map(|workspace| PanelRootWorkspace {
+                    root: workspace.root.clone(),
+                    additional_dirs: workspace.additional_dirs.clone(),
+                })
         }
         fn update_session_worktree_missing(&mut self, session_id: &str, missing: bool) {
             self.updates.push((session_id.to_string(), missing));
@@ -1572,7 +1577,7 @@ mod tests {
         sessions
             .workspaces
             .insert("ws1".to_string(), panel_workspace("/shared", &["/one"]));
-        let mut store = SessionInfoStore::new(&mut api, &mut sessions);
+        let store = SessionInfoStore::new(&mut api, &mut sessions);
         assert_eq!(
             paths(&store.folders_for_session("s1")),
             vec![("/shared", true), ("/one", false)]

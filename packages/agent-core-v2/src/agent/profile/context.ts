@@ -401,7 +401,7 @@ async function collectEntries(
   }
   all.sort((a, b) => {
     if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
-    return a.name.localeCompare(b.name);
+    return a.name.localeCompare(b.name, 'en');
   });
   return { entries: all.slice(0, maxWidth), total: all.length, readable: true };
 }

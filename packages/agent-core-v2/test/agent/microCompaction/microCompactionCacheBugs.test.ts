@@ -35,6 +35,7 @@ import type { WireRecord } from '#/wire/record';
 import type { IWireService } from '#/wire/wire';
 
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
+import { resolveProviderWireCapabilities } from '#/features/returnShaping/wireCapabilities';
 import { stubLog } from '../../_base/log/stubs';
 import { recordingWireLog, registerTestAgentWire, registerTestEventDispatcher } from '../../wire/stubs';
 
@@ -153,7 +154,7 @@ describe('micro compaction cache bugs', () => {
     svc.setConfig({
       keepRecentMessages: 0,
       minContentTokens: 1,
-      ...(options.config ?? {}),
+      ...options.config,
     });
     return {
       svc,
@@ -235,7 +236,7 @@ describe('micro compaction cache bugs', () => {
     expect(textOf(svc.compact(history)[2])).toBe(DEFAULT_MARKER);
 
     const oldLength = history.length;
-    history.splice(0, history.length);
+    history.splice(0);
     await dispatcher.dispatch(new ContextClear({ agentId: 'test-agent' }));
     await dispatcher.dispatch(
       new ContextSpliced({ agentId: 'test-agent', start: 0, deleteCount: oldLength, messages: [] }),
@@ -311,5 +312,82 @@ describe('micro compaction cache bugs', () => {
     expect(textOf(second[2])).not.toContain('mc_5');
     expect(textOf(second[2])).toContain('<fact_card epoch="mc_3"');
     expect(JSON.stringify(second.slice(3, 5))).toBe(JSON.stringify(history.slice(3, 5)));
+  });
+
+  test('resolves explicitCacheBreakpoints using protocol for kimi-on-anthropic and bedrock non-claude', () => {
+    expect(resolveProviderWireCapabilities('kimi', 'kimi-k2', 'anthropic').explicitCacheBreakpoints).toBe(true);
+    expect(resolveProviderWireCapabilities('kimi', 'kimi-k2', 'openai').explicitCacheBreakpoints).toBe(false);
+    expect(
+      resolveProviderWireCapabilities('bedrock', 'openai.gpt-oss-120b', 'openai').explicitCacheBreakpoints,
+    ).toBe(false);
+    expect(
+      resolveProviderWireCapabilities('bedrock', 'anthropic.claude-sonnet-4', 'anthropic')
+        .explicitCacheBreakpoints,
+    ).toBe(true);
+  });
+
+  test('ignores unreported cache usage when adapting cache hit ratio', () => {
+    const { svc, hooks, dispatcher } = createUnit({
+      config: { keepRecentMessages: 0, minContentTokens: 1, semanticCompaction: false },
+    });
+    contextTokens = 600_000;
+    history.push(
+      ...toolExchange(1, 'x'.repeat(2_000)),
+      ...toolExchange(2, 'y'.repeat(2_000)),
+      userMessage('recent'),
+    );
+    const firstAssistant = history[1]!;
+    const secondAssistant = history[4]!;
+    if (firstAssistant.role === 'assistant') {
+      history[1] = {
+        ...firstAssistant,
+        usage: { inputOther: 500_000, output: 10, inputCacheCreation: 0 },
+      };
+    }
+    if (secondAssistant.role === 'assistant') {
+      history[4] = {
+        ...secondAssistant,
+        usage: { inputOther: 550_000, output: 10, inputCacheCreation: 0 },
+      };
+    }
+    svc.detect();
+    expect(svc.compact(history)).toBe(history);
+    void hooks;
+    void dispatcher;
+  });
+
+  test('restores persisted frozenPrefix exactly across restart even after later messages arrive', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kimi-mc-frozen-prefix-'));
+    try {
+      history.push(
+        userMessage('edit a.ts'),
+        {
+          role: 'assistant',
+          content: [],
+          toolCalls: [{ type: 'function', id: 'e1', name: 'Edit', arguments: '{"path":"src/a.ts","old_text":"a","new_text":"b"}' }],
+        },
+        toolMessage('Edited src/a.ts', 'e1'),
+        ...toolExchange(2, 'middle result ' + 'm'.repeat(300)),
+      );
+      const first = createUnit({ homeDir: dir, sessionId: 'session-exact-prefix' });
+      void first.dispatcher.dispatch(new MicroCompactionApplied({ cutoff: 4 }));
+      const before = first.svc.compact(history);
+      const beforePrefix = JSON.stringify(before.slice(0, 4));
+
+      history.push(
+        {
+          role: 'assistant',
+          content: [],
+          toolCalls: [{ type: 'function', id: 'w2', name: 'Write', arguments: '{"path":"src/a.ts","content":"new"}' }],
+        },
+        toolMessage('Wrote src/a.ts', 'w2'),
+      );
+      const fresh = createUnit({ homeDir: dir, sessionId: 'session-exact-prefix' });
+      void fresh.dispatcher.dispatch(new MicroCompactionApplied({ cutoff: 4 }));
+      const after = fresh.svc.compact(history);
+      expect(JSON.stringify(after.slice(0, 4))).toBe(beforePrefix);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

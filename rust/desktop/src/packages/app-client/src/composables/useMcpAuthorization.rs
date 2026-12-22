@@ -309,11 +309,25 @@ impl McpAuthorization {
             state.flowId = Some(flow.flowId.clone());
             state.authorizationUrl = Some(flow.authorizationUrl.clone());
         });
+        // TS starts `completeMcpAuth` (a promise) and opens the flow before it can
+        // resolve. Here the call only registers the wait; `settle_completion`
+        // applies the answer once the daemon replies.
+        self.open_flow(target, &flow, popup);
         if let Err(message) = api.complete_mcp_auth(&flow.flowId, AUTHORIZATION_TIMEOUT_MS) {
             self.watch_completion_failed(&flow, &message, api);
-            return;
         }
-        self.watch_completion(&flow, api);
+    }
+
+    /// The `completeMcpAuth` promise settling later: success authorizes every
+    /// target, failure records the error.
+    pub fn settle_completion(&mut self, flow_id: &str, error: Option<&str>, api: &mut dyn McpAuthorizationApi) {
+        let Some(flow) = self.active_flows.get(flow_id).cloned() else {
+            return;
+        };
+        match error {
+            None => self.watch_completion(&flow, api),
+            Some(message) => self.watch_completion_failed(&flow, message, api),
+        }
     }
 
     /// `watchCompletion` success: every target becomes authorized.
@@ -570,7 +584,8 @@ mod tests {
     #[core::prelude::v1::test]
     fn inspects_plugin_statuses_with_offline_fallbacks() {
         let mut api = FakeApi {
-            servers: vec![live("r1", true, "http"), live("r2", true, "stdio"), live("r3", false, "sse")],
+            // r3 is disabled, so only r1 and r2 are inspected (stdio servers are skipped).
+            servers: vec![live("r1", true, "http"), live("r2", true, "sse"), live("r3", false, "sse")],
             statuses: vec![
                 McpAuthStatus { name: "r1".into(), authStatus: "oauth-required".into() },
                 McpAuthStatus { name: "r2".into(), authStatus: "oauth-authorized".into() },

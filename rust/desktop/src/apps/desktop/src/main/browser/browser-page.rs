@@ -16,7 +16,7 @@ use std::sync::{Mutex, OnceLock};
 use serde_json::json;
 
 use crate::apps::desktop::src::main::browser::browser_crop::{base64_encode, retain_browser_screenshot};
-use crate::apps::desktop::src::main::browser::browser_element_semantics::SENSITIVE_AUTOCOMPLETE_TOKENS;
+use crate::apps::desktop::src::main::browser::element_semantics::SENSITIVE_AUTOCOMPLETE_TOKENS;
 use crate::apps::desktop::src::main::browser::browser_elements_read::uuid_v4;
 use crate::apps::desktop::src::main::browser::browser_image::{
     encode_browser_image, NativeImage, DEFAULT_IMAGE_BYTE_BUDGET,
@@ -725,6 +725,7 @@ fn same_page_identity(current: &BrowserPageInfo, page: &BrowserPageInfo) -> bool
 }
 
 /// Interactive elements of the manager, snapshot id and owner page.
+#[derive(Clone, Debug)]
 pub struct VisualSnapshotOwner {
     pub record: VisualSnapshotRecord,
     pub page: BrowserPageInfo,
@@ -1787,9 +1788,9 @@ fn element_snapshot_item(value: &Value) -> BrowserElementSnapshotItem {
 /// `check()`: `assertBrowserInputAllowed` → signal check → `validate` →
 /// abort check.
 fn checked_input(
-    host: &mut dyn BrowserPageHost,
+    host: &mut (dyn BrowserPageHost + '_),
     signal: Option<&dyn BrowserWaitAbortSignal>,
-    validate: Option<&mut dyn FnMut(&mut dyn BrowserPageHost) -> Result<(), BrowserPageError>>,
+    validate: Option<&mut (dyn FnMut(&mut dyn BrowserPageHost) -> Result<(), BrowserPageError> + '_)>,
 ) -> Result<(), BrowserInputError> {
     host.assert_input_allowed()?;
     if signal.map(|signal| signal.aborted()).unwrap_or(false) {
@@ -1893,8 +1894,8 @@ fn capture_receipt(
 }
 
 /// The live input session of `runPageInput`.
-pub struct PageInputSession<'a> {
-    pub host: &'a mut dyn BrowserPageHost,
+pub struct PageInputSession<'h> {
+    pub host: &'h mut dyn BrowserPageHost,
     browser_id: String,
     page: BrowserPageInfo,
     identity: PageIdentity,
@@ -1902,15 +1903,19 @@ pub struct PageInputSession<'a> {
     css_coordinates: bool,
     receipt_target: Option<ElementRef>,
     points: Vec<(BrowserInputParams, Point)>,
-    validate: Option<&'a mut dyn FnMut(&mut dyn BrowserPageHost) -> Result<(), BrowserPageError>>,
-    before_send: Option<&'a mut dyn FnMut(&mut dyn BrowserPageHost, &str, Option<&BrowserInputParams>) -> Result<(), BrowserPageError>>,
-    signal: Option<&'a dyn BrowserWaitAbortSignal>,
+    validate: Option<&'h mut dyn FnMut(&mut dyn BrowserPageHost) -> Result<(), BrowserPageError>>,
+    before_send: Option<&'h mut dyn FnMut(&mut dyn BrowserPageHost, &str, Option<&BrowserInputParams>) -> Result<(), BrowserPageError>>,
+    signal: Option<&'h dyn BrowserWaitAbortSignal>,
 }
 
-impl<'a> PageInputSession<'a> {
+impl<'h> PageInputSession<'h> {
     /// `check()`: abort/validation gate.
     pub fn check(&mut self) -> Result<(), BrowserInputError> {
-        checked_input(self.host, self.signal, self.validate.as_deref_mut())
+        let host: &mut (dyn BrowserPageHost + 'h) = self.host;
+        let signal: Option<&dyn BrowserWaitAbortSignal> = self.signal;
+        let validate: Option<&mut (dyn FnMut(&mut dyn BrowserPageHost) -> Result<(), BrowserPageError> + 'h)> =
+            self.validate.as_deref_mut();
+        checked_input(host, signal, validate)
     }
 
     /// `checkPageIdentity()`.
@@ -1969,7 +1974,7 @@ impl<'a> PageInputSession<'a> {
                     if let Some(params) = &outgoing {
                         if let Some((_, original)) = self.points.iter().find(|(scaled, _)| scaled == params) {
                             let original = *original;
-                            let scale = require_page(self.host, &self.browser_id)?.inputScale;
+                            let scale = require_page(self.host, &self.browser_id).map_err(|error| BrowserInputError { message: error.message, code: "INVALID_REQUEST" })?.inputScale;
                             let mut adjusted = params.clone();
                             adjusted.insert("x".into(), json_number(original.x * scale));
                             adjusted.insert("y".into(), json_number(original.y * scale));
@@ -2000,15 +2005,15 @@ impl<'a> PageInputSession<'a> {
 /// The TS opens the debugger first, then activates input, runs `check` and the
 /// work; `BrowserPageHost` owns the debugger connection, so only the input
 /// activation is modelled here.
-pub fn run_page_input(
-    host: &mut dyn BrowserPageHost,
+pub fn run_page_input<'h>(
+    host: &'h mut dyn BrowserPageHost,
     browser_id: &str,
-    signal: Option<&dyn BrowserWaitAbortSignal>,
-    validate: Option<&mut dyn FnMut(&mut dyn BrowserPageHost) -> Result<(), BrowserPageError>>,
-    before_send: Option<&mut dyn FnMut(&mut dyn BrowserPageHost, &str, Option<&BrowserInputParams>) -> Result<(), BrowserPageError>>,
+    signal: Option<&'h dyn BrowserWaitAbortSignal>,
+    validate: Option<&'h mut (dyn FnMut(&mut dyn BrowserPageHost) -> Result<(), BrowserPageError> + 'h)>,
+    before_send: Option<&'h mut (dyn FnMut(&mut dyn BrowserPageHost, &str, Option<&BrowserInputParams>) -> Result<(), BrowserPageError> + 'h)>,
     css_coordinates: bool,
     receipt_target: Option<&ElementRef>,
-    work: &mut dyn FnMut(&mut PageInputSession<'_>) -> Result<(), BrowserPageError>,
+    work: &'h mut (dyn FnMut(&mut PageInputSession<'h>) -> Result<(), BrowserPageError> + 'h),
 ) -> Result<(), BrowserPageError> {
     let page = require_page(host, browser_id)?;
     host.set_input_active(true).map_err(page_error_from_input)?;
@@ -2175,7 +2180,7 @@ pub fn drag_browser_visual(
         let released_result = session.send("Input.dispatchMouseEvent", Some(&released)).map_err(page_error_from_input);
         match released_result {
             Err(error) => Err(error),
-            Ok(()) => match failure {
+            Ok(_) => match failure {
                 Some(error) => Err(error),
                 None => Ok(()),
             },
@@ -2402,7 +2407,7 @@ pub fn click_browser_visual_if_interactive(
         }
         Ok(())
     };
-    run_page_input(host, browser_id, signal, Some(&mut plain_validate(validate)), Some(&mut guard), true, None, &mut |session| {
+    run_page_input(host, browser_id, signal, Some(&mut plain_validate(_validate)), Some(&mut guard), true, None, &mut |session| {
         let record = require_visual_snapshot(session.host, browser_id, &snapshot_id)?.record;
         let click_point = image_point_to_viewport(&record, x, y)?;
         let mut send = |method: &str, params: Option<&BrowserInputParams>| session.send(method, params);
@@ -2744,11 +2749,12 @@ mod tests {
         store.extend((0..70).map(|i| record(&format!("b{i}"), "b")));
         prune_visual_snapshots(&mut store, "a");
         let ids: Vec<&str> = store.iter().map(|record| record.snapshotId.as_str()).collect();
-        // The oldest two of tab a are dropped, then the oldest 14 overall.
+        // The oldest two of tab a are dropped (a0, a1), then the oldest 14
+        // overall: the remaining 8 of tab a and b0..b5.
         assert!(!ids.contains(&"a0") && !ids.contains(&"a1"));
-        assert!(ids.contains(&"a9"));
+        assert!(!ids.contains(&"a9"));
         assert_eq!(ids.len(), 64);
-        assert_eq!(ids[0], "b14");
+        assert_eq!(ids[0], "b6");
 
         let mut small: Vec<VisualSnapshotRecord> = (0..8).map(|i| record(&format!("s{i}"), "s")).collect();
         prune_visual_snapshots(&mut small, "s");
@@ -2785,7 +2791,9 @@ mod tests {
         // A zero CSS size falls back to the viewport bounds.
         let zero = VisualSnapshotRecord { imageWidth: 10.0, imageHeight: 10.0, cssWidth: 0.0, cssHeight: 0.0, viewportWidth: 5.0, viewportHeight: 5.0, ..Default::default() };
         assert_eq!(snapshot_css_width(&zero), 5.0);
-        assert_eq!(image_point_to_viewport(&zero, 10.0, 5.0).unwrap(), Point { x: 5.0, y: 2.5 });
+        // The far edge (x == imageWidth) is out of bounds, like the TS guard.
+        assert_eq!(image_point_to_viewport(&zero, 10.0, 5.0).unwrap_err().code, "COORDINATE_OUT_OF_BOUNDS");
+        assert_eq!(image_point_to_viewport(&zero, 5.0, 5.0).unwrap(), Point { x: 2.5, y: 2.5 });
     }
 
     #[core::prelude::v1::test]
@@ -2973,7 +2981,14 @@ mod tests {
         let error = capture_browser_visual(&mut host, "tab-1", None, MAX_IMAGE_EDGE_PX).unwrap_err();
         assert_eq!(error.message, "Browser page moved while capturing the screenshot; capture again.");
 
-        let mut host = FakeHost { page: Some(BrowserPageInfo { committed: false, ..Default::default() }), ..Default::default() };
+        let mut host = FakeHost {
+            page: Some(BrowserPageInfo {
+                bounds: BrowserBounds { x: 0.0, y: 0.0, width: 800.0, height: 600.0 },
+                committed: false,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
         let error = capture_browser_visual(&mut host, "tab-1", None, MAX_IMAGE_EDGE_PX).unwrap_err();
         assert_eq!(error.message, "Browser page is still navigating; capture again after it loads.");
 
@@ -3212,7 +3227,8 @@ mod tests {
 
     #[core::prelude::v1::test]
     fn collapses_whitespace_like_js() {
-        assert_eq!(collapse_whitespace("  a \n\t b  "), " a  b ");
+        assert_eq!(collapse_whitespace("  a 
+	 b  "), " a b ");
         assert_eq!(collapse_whitespace("x\u{00a0}y"), "x y");
     }
 

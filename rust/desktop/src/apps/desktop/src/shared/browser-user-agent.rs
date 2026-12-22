@@ -49,7 +49,7 @@ pub fn is_browser_user_agent_preset_name(value: &str) -> bool {
 }
 
 // ---------- BrowserUserAgentSavedPreset ----------
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BrowserUserAgentSavedPreset { pub name: String, pub value: String }
 
 pub fn is_browser_user_agent_saved_preset(value: &serde_json::Value) -> bool {

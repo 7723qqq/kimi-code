@@ -1631,7 +1631,7 @@ mod tests {
     #[core::prelude::v1::test]
     fn remaps_attachment_ids_and_names() {
         let mut resource = media_entry("newid000", AttachmentKind::Image, Some(3));
-        resource.name = "first.png";
+        resource.name = "first.png".to_string();
         let slice = slice_of(vec![SliceNode::Paragraph {
             children: vec![
                 SliceNode::Text("x ".into()),

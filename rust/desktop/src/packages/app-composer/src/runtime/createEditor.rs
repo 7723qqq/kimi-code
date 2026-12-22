@@ -30,7 +30,7 @@ use crate::packages::app_composer::src::features::attachment::inventory::{
 use crate::packages::app_composer::src::features::attachment::pill::{
     build_attachment_pill, AttachmentAttrs,
 };
-use crate::packages::app_composer::src::features::attachment::tooltipResolver::{
+use crate::packages::app_composer::src::features::attachment::tooltip_resolver::{
     AttachmentTooltipInfo, AttachmentTooltipResolver, AttachmentTooltipResolverRegistry,
 };
 use crate::packages::app_composer::src::features::browser_reference::inventory::active_browser_reference_ids;
@@ -82,8 +82,8 @@ use crate::packages::app_composer::src::runtime::work_mode_pill::{
     work_mode_pill_layout, WorkModePillBox, WorkModePillLane, WorkModePillLayout, WorkModePillMetrics,
     WorkModePillRect,
 };
-use crate::packages::app_core::src::browserReference::{
-    parseBrowserCapture, parseBrowserReference, BrowserCapture, BrowserReference,
+use crate::packages::app_core::src::lib::browserReference::{
+    parse_browser_capture, parse_browser_reference, BrowserCapture, BrowserReference,
 };
 use crate::packages::app_core::src::lib::slash_commands::{mode_command_for, normalize_slash_alias, SlashCommand};
 use crate::packages::app_core::src::lib::source_mapped_text::{
@@ -356,10 +356,8 @@ pub fn parse_html_link(body: &[HtmlNode]) -> Option<ClipboardLink> {
     if parse_http_url(&href).is_none() {
         return None;
     }
-    Some(ClipboardLink {
-        href,
-        label: if text.is_empty() || text == href { String::new() } else { text },
-    })
+    let label = if text.is_empty() || text == href { String::new() } else { text };
+    Some(ClipboardLink { href, label })
 }
 
 /// `sameHttpHref`: equal strings, or both non-empty with equal parsed URLs.
@@ -542,7 +540,7 @@ pub struct WorkModePillSpec {
 }
 
 /// Measured geometry of the host, the first paragraph and the work-mode pill.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ChromeMetrics {
     pub host: ComposerPlaceholderRect,
     pub paragraph: Option<ComposerPlaceholderRect>,
@@ -558,6 +556,27 @@ pub struct ChromeMetrics {
     pub caret: ComposerPlaceholderBox,
     /// `parseFloat(getComputedStyle(paragraph).lineHeight)`.
     pub line_height: f64,
+}
+
+/// Explicit `Default` because the placeholder rect/box and lane types do not
+/// derive it.
+impl Default for ChromeMetrics {
+    fn default() -> Self {
+        Self {
+            host: ComposerPlaceholderRect { left: 0.0, top: 0.0 },
+            paragraph: None,
+            scroll: ComposerPlaceholderRect { left: 0.0, top: 0.0 },
+            client_width: 0.0,
+            pill_box: None,
+            pill_margin_left: 0.0,
+            pill_margin_right: 0.0,
+            pill_margin_top: 0.0,
+            pill_margin_bottom: 0.0,
+            pill_lane: WorkModePillLane::Inline,
+            caret: ComposerPlaceholderBox { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 },
+            line_height: 0.0,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -737,8 +756,9 @@ pub fn activate_attachment_index(requested: Option<i64>, ordered_len: usize) -> 
 /// equals its current index; the destination clamps to `[0, len - 1]`.
 pub fn reorder_attachment_target(ordered_ids: &[String], att_id: &str, to: i64) -> Option<(usize, usize)> {
     let from = ordered_ids.iter().position(|id| id == att_id)?;
-    let max = ordered_ids.len().saturating_sub(1);
-    let destination = if !to.is_finite() || to <= 0 { 0 } else { (to as usize).min(max) };
+    // TS `clampIndex(index, length)` = max(0, min(trunc(index), length)).
+    let length = ordered_ids.len();
+    let destination = to.min(length as i64).max(0) as usize;
     if from == destination {
         return None;
     }
@@ -837,7 +857,7 @@ pub fn plan_insert_attachments(
     let mut inventory_state = inventory(&working);
     let mut plan = AttachmentInsertPlan::default();
     for item in items {
-        let range = item.range.or_else(|| item.pos.map(|pos| CommandRange { start: pos, end: pos }));
+        let range = item.range.or_else(|| item.pos.map(|pos| CommandRange { start: pos.max(0) as usize, end: pos.max(0) as usize }));
         let att_id = item.attrs.get("attId").and_then(Value::as_str).unwrap_or("").to_string();
         let kind = item.attrs.get("kind").and_then(Value::as_str).unwrap_or("");
         let ref_count = inventory_state.ref_counts.get(&att_id).copied().unwrap_or(0);
@@ -852,7 +872,7 @@ pub fn plan_insert_attachments(
         };
 
         let mut transaction = if item.reference && !duplicate {
-            Some(build_attachment_insertion(&working, &item.attrs, range.map(|range| (range.start, range.end))))
+            Some(build_attachment_insertion(&working, &item.attrs, range.map(|range| (range.start as i64, range.end as i64))))
         } else {
             None
         };
@@ -860,8 +880,8 @@ pub fn plan_insert_attachments(
         if duplicate {
             if let Some(range) = range {
                 if range.end > range.start {
-                    let from = text_offset_to_pos(&working.doc, range.start);
-                    let to = text_offset_to_pos(&working.doc, range.end);
+                    let from = text_offset_to_pos(&working.doc, range.start as i64);
+                    let to = text_offset_to_pos(&working.doc, range.end as i64);
                     deletion = Some((from, to));
                     if let Some(transaction) = transaction.as_mut() {
                         let (doc, _) = replace_range_with(&transaction.doc, from, to, Vec::new());
@@ -876,7 +896,6 @@ pub fn plan_insert_attachments(
                 working.doc = transaction.doc.clone();
                 working.selection = transaction.selection.clone();
                 if let Some(AttachmentInventoryOperation::Activate { att_id, .. }) = &activation {
-                    working.activate(att_id);
                     inventory_state.active_ids.insert(att_id.clone());
                     inventory_state.ordered_ids.push(att_id.clone());
                 }
@@ -890,7 +909,6 @@ pub fn plan_insert_attachments(
                     working.doc = doc;
                     working.selection = Selection { anchor: caret, head: caret };
                     if let Some(AttachmentInventoryOperation::Activate { att_id, .. }) = &activation {
-                        working.activate(att_id);
                         inventory_state.active_ids.insert(att_id.clone());
                         inventory_state.ordered_ids.push(att_id.clone());
                     }
@@ -901,7 +919,6 @@ pub fn plan_insert_attachments(
                 None => match activation {
                     Some(operation) => {
                         if let AttachmentInventoryOperation::Activate { att_id, .. } = &operation {
-                            working.activate(att_id);
                             inventory_state.active_ids.insert(att_id.clone());
                             inventory_state.ordered_ids.push(att_id.clone());
                         }
@@ -1060,12 +1077,12 @@ fn capture_record_json(capture: &BrowserCapture) -> Value {
     Value::Object(out)
 }
 
-fn rect_json(rect: &crate::packages::app_core::src::browserReference::BrowserCaptureRect) -> Value {
+fn rect_json(rect: &crate::packages::app_core::src::lib::browserReference::BrowserCaptureRect) -> Value {
     json!({ "x": rect.x, "y": rect.y, "width": rect.width, "height": rect.height })
 }
 
-fn capture_target_json(target: &crate::packages::app_core::src::browserReference::BrowserCaptureTarget) -> Value {
-    use crate::packages::app_core::src::browserReference::BrowserCaptureTarget;
+fn capture_target_json(target: &crate::packages::app_core::src::lib::browserReference::BrowserCaptureTarget) -> Value {
+    use crate::packages::app_core::src::lib::browserReference::BrowserCaptureTarget;
     match target {
         BrowserCaptureTarget::Region { bounds } => json!({ "kind": "region", "bounds": rect_json(bounds) }),
         BrowserCaptureTarget::Element {
@@ -1130,6 +1147,50 @@ fn browser_reference_json(reference: &BrowserReference) -> Value {
     Value::Object(out)
 }
 
+/// A snapshot-port reference converted to the lib port's record.
+fn browser_reference_from_snapshot(
+    reference: &crate::packages::app_core::src::browserReference::BrowserReference,
+) -> Value {
+    let mut out = serde_json::Map::new();
+    out.insert("id".into(), Value::String(reference.id.clone()));
+    out.insert("captureId".into(), Value::String(reference.captureId.clone()));
+    if !reference.comment.is_empty() {
+        out.insert("comment".into(), Value::String(reference.comment.clone()));
+    }
+    out.insert("includeScreenshot".into(), Value::Bool(reference.includeScreenshot));
+    Value::Object(out)
+}
+
+/// A snapshot-port capture converted to the lib port's record.
+fn capture_from_snapshot(capture: &crate::packages::app_core::src::browserReference::BrowserCapture) -> Value {
+    let mut out = serde_json::Map::new();
+    out.insert("version".into(), json!(1));
+    out.insert("id".into(), json!(capture.id));
+    if !capture.bindingId.is_empty() {
+        out.insert("bindingId".into(), json!(capture.bindingId));
+    }
+    out.insert("ordinal".into(), json!(capture.ordinal));
+    out.insert("label".into(), json!(capture.label));
+    out.insert("capturedAt".into(), json!(capture.capturedAt));
+    out.insert("page".into(), capture.page.clone());
+    out.insert("target".into(), capture.target.clone());
+    out.insert(
+        "viewport".into(),
+        json!({
+            "width": capture.width,
+            "height": capture.height,
+            "scrollX": capture.scrollX,
+            "scrollY": capture.scrollY,
+            "zoomFactor": capture.zoomFactor,
+            "devicePixelRatio": capture.devicePixelRatio,
+        }),
+    );
+    if capture.screenshot.is_object() {
+        out.insert("screenshot".into(), capture.screenshot.clone());
+    }
+    Value::Object(out)
+}
+
 /// `JSON.stringify` of an object, with sorted keys so equal records compare equal.
 fn canonical_json(value: &Value) -> String {
     match value {
@@ -1169,8 +1230,8 @@ pub fn plan_insert_browser_reference(
     reference_json: &Value,
     range: Option<CommandRange>,
 ) -> Result<BrowserInsertPlan, &'static str> {
-    let capture = parseBrowserCapture(capture_json).ok_or("Invalid browser reference data")?;
-    let reference = parseBrowserReference(reference_json).ok_or("Invalid browser reference data")?;
+    let capture = parse_browser_capture(capture_json).ok_or("Invalid browser reference data")?;
+    let reference = parse_browser_reference(reference_json).ok_or("Invalid browser reference data")?;
     let capture_id = capture.id.as_str();
     let reference_id = reference.id.as_str();
     if reference.capture_id != capture_id || inventory.reference(reference_id).is_some() {
@@ -1178,7 +1239,7 @@ pub fn plan_insert_browser_reference(
     }
     let existing = inventory.capture(capture_id);
     if let Some(existing) = existing {
-        let existing_normalized = parseBrowserCapture(existing).map(|parsed| canonical_json(&capture_record_json(&parsed)));
+        let existing_normalized = parse_browser_capture(existing).map(|parsed| canonical_json(&capture_record_json(&parsed)));
         if existing_normalized != Some(canonical_json(&capture_record_json(&capture))) {
             return Err("Browser capture is immutable");
         }
@@ -1235,7 +1296,7 @@ pub fn plan_update_browser_reference(
     let include = if is_region { true } else { include_screenshot.or(before_include).unwrap_or(true) };
     let before_comment = before.get("comment").and_then(Value::as_str).unwrap_or("");
     // `(before.includeScreenshot !== false) === (include !== false)`.
-    if before_comment == comment && (before_include != Some(false)) == include {
+    if before_comment == comment && (before_include != Some(false)) == (include != false) {
         return Ok(None);
     }
     if utf16_len(comment) > 10_000 {
@@ -1603,15 +1664,25 @@ impl ComposerEditorState {
         doc: &ComposerNodeJson,
         ordered_ids: &[String],
     ) -> ComposerDocumentSnapshot {
+        // The snapshot model keeps its own browser record port; the inventory
+        // here holds the lib port's records, so only ids are shared.
         let mut browser = ComposerBrowserInput::default();
         for value in &self.browser_inventory.references {
-            if let Some(reference) = parseBrowserReference(value) {
-                browser.references.push(reference);
+            if let (Some(reference), Some(parsed)) = (
+                parse_browser_reference(value),
+                crate::packages::app_core::src::browserReference::parseBrowserReference(value),
+            ) {
+                let _ = reference;
+                browser.references.push(parsed);
             }
         }
         for value in &self.browser_inventory.captures {
-            if let Some(capture) = parseBrowserCapture(value) {
-                browser.captures.push(capture);
+            if let (Some(capture), Some(parsed)) = (
+                parse_browser_capture(value),
+                crate::packages::app_core::src::browserReference::parseBrowserCapture(value),
+            ) {
+                let _ = capture;
+                browser.captures.push(parsed);
             }
         }
         create_composer_snapshot(doc, &self.resource_entries(), ordered_ids, Some(&browser))
@@ -1674,7 +1745,9 @@ impl ComposerEditorState {
         lookup: Option<&dyn Fn(&str) -> BrowserReferenceTooltipInfo>,
     ) -> DispatchOutcome {
         let before = host.state();
-        let new_state = transaction.clone();
+        // `before.applyTransaction(tr).state`: the transaction's document and
+        // selection become the next editor state.
+        let new_state = EditorState { doc: transaction.doc.clone(), selection: transaction.selection.clone() };
         for bookmark in self.bookmarks.values_mut() {
             *bookmark = Selection { anchor: mapping(bookmark.anchor), head: mapping(bookmark.head) };
         }
@@ -1744,8 +1817,8 @@ impl ComposerEditorState {
                 self.upsert_resource_entry(entry.clone(), Some(&mut *options));
             }
         }
-        self.browser_inventory.references = parsed.browserReferences.iter().map(browser_reference_json).collect();
-        self.browser_inventory.captures = parsed.browserCaptures.iter().map(capture_record_json).collect();
+        self.browser_inventory.references = parsed.browserReferences.iter().map(browser_reference_from_snapshot).collect();
+        self.browser_inventory.captures = parsed.browserCaptures.iter().map(capture_from_snapshot).collect();
         let document = composer_snapshot_document(&parsed);
         let before = host.state();
         let next = hydrate_state(&document);
@@ -1771,12 +1844,16 @@ impl ComposerEditorState {
         let document = text_to_doc_node(text, &entries);
         let next = hydrate_state(&document);
         host.update_state(next.clone());
+        // `setText` reports the whole document text, then the view-state diff.
+        options.on_change(&pm_doc_text(&next.doc));
         self.notify_view_state_change(&before, &next, ViewStateKeys::fresh_state(), options, None, None);
     }
 
     /// `setSlashCommands`: identical arrays are a no-op, and the view is only
     /// refreshed when commands are recognized.
     pub fn set_slash_commands(&mut self, commands: Vec<SlashCommand>, host: &mut dyn ComposerEditorHost) {
+        // TS compares array identity; the module-level command tables are stable
+        // constants, so equal contents mean the same list and are a no-op here.
         if commands == self.slash_commands {
             return;
         }
@@ -2920,6 +2997,7 @@ pub fn initial_editor_state(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::packages::app_composer::src::features::attachment::entry::AttachmentKind;
     use crate::packages::app_composer::src::model::positionMapping::PmParagraph;
 
     fn para(children: Vec<PmInline>) -> PmParagraph {
@@ -3163,7 +3241,8 @@ mod tests {
         assert_eq!(pill.top, 55.0);
         assert!(!result.clear_work_mode_reserves);
         // The placeholder anchor starts after the pill for the inline lane.
-        assert_eq!(result.placeholder.unwrap().left, 164.0 + 6.0);
+        // Anchor after the pill (164 + 6), shifted by the scroll offset (10).
+        assert_eq!(result.placeholder.unwrap().left, 164.0 + 6.0 + 10.0);
 
         // A command with an arg hint uses the command hint text.
         let command_doc = PmDoc::from_paragraphs(vec![para(vec![PmInline::Text("/model ".into())])]);
@@ -3177,7 +3256,8 @@ mod tests {
         assert!(result.command_argument);
         assert!(result.needs_separator);
         assert_eq!(result.placeholder_text.as_deref(), Some("hint text"));
-        assert_eq!(result.placeholder.unwrap().top, 8.0);
+        // Caret top 10 centered in a 24px line (8), plus the scroll offset (5).
+        assert_eq!(result.placeholder.unwrap().top, 13.0);
     }
 
     #[core::prelude::v1::test]
@@ -3188,8 +3268,10 @@ mod tests {
         assert_eq!(activate_attachment_index(Some(99), 3), 3);
         let ids: Vec<String> = ["a".to_string(), "b".to_string(), "c".to_string()].into();
         assert_eq!(reorder_attachment_target(&ids, "a", 2), Some((0, 2)));
-        assert_eq!(reorder_attachment_target(&ids, "a", 99), Some((0, 2)));
-        assert_eq!(reorder_attachment_target(&ids, "a", -1), Some((0, 0)));
+        // clampIndex caps at the length itself, not length - 1.
+        assert_eq!(reorder_attachment_target(&ids, "a", 99), Some((0, 3)));
+        // A negative index clamps to 0, which equals the source position.
+        assert_eq!(reorder_attachment_target(&ids, "a", -1), None);
         assert_eq!(reorder_attachment_target(&ids, "a", 0), None);
         assert_eq!(reorder_attachment_target(&ids, "zz", 1), None);
         assert!(duplicate_image_reference(true, "image", 1));
@@ -3237,12 +3319,13 @@ mod tests {
         let plan = plan_insert_attachments(&state, &items, &mut |_| inventory.clone()).unwrap();
         match &plan.actions[0] {
             AttachmentInsertAction::DeleteDuplicate { from, to, activate } => {
-                assert_eq!((*from, *to), (1, 2));
+                // Document positions, not text offsets, for "hello" at 1..2.
+                assert_eq!((*from, *to), (2, 3));
                 assert!(activate.is_none());
             }
             other => panic!("unexpected {other:?}"),
         }
-        assert_eq!(pm_doc_text(&plan.actions[0].applied_doc(&state.doc)), "ello");
+        assert_eq!(pm_doc_text(&plan.actions[0].applied_doc(&state.doc)), "hllo");
 
         // A non-reference item only activates a new attachment.
         let items = vec![AttachmentInsertItem {
@@ -3392,6 +3475,7 @@ mod tests {
     struct RecordingHost {
         state: EditorState,
         dispatched: Vec<Transaction>,
+        state_updates: usize,
         focused: usize,
         editable: Option<bool>,
         aria_disabled: Option<bool>,
@@ -3400,7 +3484,7 @@ mod tests {
 
     impl RecordingHost {
         fn new(state: EditorState) -> Self {
-            Self { state, dispatched: Vec::new(), focused: 0, editable: None, aria_disabled: None, destroyed: false }
+            Self { state, dispatched: Vec::new(), state_updates: 0, focused: 0, editable: None, aria_disabled: None, destroyed: false }
         }
     }
 
@@ -3410,6 +3494,7 @@ mod tests {
         }
         fn update_state(&mut self, state: EditorState) {
             self.state = state;
+            self.state_updates += 1;
         }
         fn dispatch(&mut self, transaction: Transaction) {
             self.state.doc = transaction.doc.clone();
@@ -3572,12 +3657,15 @@ mod tests {
         assert_eq!(host.aria_disabled, Some(true));
 
         // Identical commands are a no-op; a new list refreshes the view.
-        let updates_before = host.dispatched.len();
+        let updates_before_dispatched = host.dispatched.len();
         editor.set_slash_commands(vec![command("/help")], &mut host);
-        assert_eq!(host.dispatched.len(), updates_before);
+        assert_eq!(host.dispatched.len(), updates_before_dispatched);
+        // `setSlashCommands` calls `view.updateState`, not a dispatch.
+        let updates_before = host.state_updates;
         editor.set_slash_commands(vec![command("/help"), command("/model")], &mut host);
         assert_eq!(editor.current_slash_commands().len(), 2);
-        assert_eq!(host.dispatched.len(), updates_before + 1);
+        assert_eq!(host.dispatched.len(), updates_before_dispatched);
+        assert_eq!(host.state_updates, updates_before + 1);
 
         let mut chrome = RecordingChrome::default();
         let mut frames = RecordingFrames::default();
@@ -3722,7 +3810,8 @@ mod tests {
         let (next, caret) = insert_doc_at(&doc, 3, &parsed);
         assert_eq!(next.paragraphs.len(), 2);
         assert_eq!(pm_doc_text(&next), "abX\nYcd");
-        assert_eq!(caret, 8);
+        // Second paragraph starts at 5 with "Y" at 6; the caret lands after it.
+        assert_eq!(caret, 7);
     }
 
     #[core::prelude::v1::test]
@@ -3754,8 +3843,10 @@ mod tests {
         let known: HashSet<String> = HashSet::new();
         let mut input = PasteInput::default();
         assert_eq!(paste_action(&input, &known, None, true, false, |_| None), PasteAction::Unhandled);
-        input.composer_mime = Some("payload".to_string());
-        assert_eq!(paste_action(&input, &known, None, true, false, |_| None), PasteAction::AttachmentPayload("payload".to_string()));
+        // A valid composer payload is `{ v: 1, slice }`.
+        let payload = "{\"v\":1,\"slice\":{}}";
+        input.composer_mime = Some(payload.to_string());
+        assert_eq!(paste_action(&input, &known, None, true, false, |_| None), PasteAction::AttachmentPayload(payload.to_string()));
         let files = PasteInput { has_files: true, ..Default::default() };
         assert_eq!(paste_action(&files, &known, None, true, false, |_| None), PasteAction::Consumed);
         let link_clipboard = ClipboardDataOwned { plain: "https://a.com".into(), ..Default::default() };
@@ -3764,9 +3855,10 @@ mod tests {
             paste_action(&link_input, &known, None, true, false, |_| None),
             PasteAction::InsertLink(ClipboardLink { href: "https://a.com".into(), label: String::new() })
         );
+        // Not insertable and no plain text: the paste is left to the browser.
         assert_eq!(
             paste_action(&link_input, &known, None, false, false, |_| None),
-            PasteAction::PlainText(LinkedPlainText::default())
+            PasteAction::Unhandled
         );
         let stashed = PasteInput { plain: "text".to_string(), ..Default::default() };
         assert_eq!(paste_action(&stashed, &known, Some("flavor".to_string()), true, false, |_| None), PasteAction::StashedFlavor("flavor".to_string()));

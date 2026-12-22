@@ -152,7 +152,17 @@ export function planCompactionCut(messages: readonly ContextMessage[]): Compacti
 
 function findLatestAssistantUsageIndex(messages: readonly ContextMessage[]): number {
   for (let i = messages.length - 1; i >= 0; i -= 1) {
-    if (assistantUsageTotal(messages[i]!) !== undefined) return i;
+    const message = messages[i];
+    if (message === undefined) continue;
+    if (assistantUsageTotal(message) !== undefined) return i;
+    if (
+      message.role === 'assistant' &&
+      message.partial === true &&
+      message.toolCalls.length > 0 &&
+      messages[i + 1]?.role === 'tool'
+    ) {
+      return i;
+    }
   }
   return -1;
 }

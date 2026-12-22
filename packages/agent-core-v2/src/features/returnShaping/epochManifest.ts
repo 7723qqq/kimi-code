@@ -8,6 +8,7 @@ export interface EpochManifest {
   readonly updatedAt: string;
   readonly sessionId: string;
   readonly conversationRootHash: string;
+  readonly rawPrefixHash?: string;
   readonly epochRevision: number;
   readonly frozenWatermarkIndex: number;
   readonly workspaceMutationEpoch: number;
@@ -15,6 +16,7 @@ export interface EpochManifest {
   readonly frozenFactCards: readonly FactCard[];
   readonly foldedIndices: readonly number[];
   readonly eligibleUnpinIndices: readonly number[];
+  readonly frozenPrefix?: readonly unknown[];
 }
 
 export function loadEpochManifestSync(
@@ -34,6 +36,7 @@ export function loadEpochManifestSync(
       sessionId: typeof obj.sessionId === 'string' ? obj.sessionId : '',
       conversationRootHash:
         typeof obj.conversationRootHash === 'string' ? obj.conversationRootHash : '',
+      ...(typeof obj.rawPrefixHash === 'string' ? { rawPrefixHash: obj.rawPrefixHash } : {}),
       epochRevision: obj.epochRevision,
       frozenWatermarkIndex:
         typeof obj.frozenWatermarkIndex === 'number' ? obj.frozenWatermarkIndex : 0,
@@ -45,6 +48,7 @@ export function loadEpochManifestSync(
       eligibleUnpinIndices: Array.isArray(obj.eligibleUnpinIndices)
         ? obj.eligibleUnpinIndices
         : [],
+      ...(Array.isArray(obj.frozenPrefix) ? { frozenPrefix: obj.frozenPrefix } : {}),
     };
   } catch (error) {
     onWarn?.(error);

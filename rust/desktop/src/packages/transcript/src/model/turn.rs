@@ -18,6 +18,40 @@ pub enum TurnOrigin {
     Other { payload: Option<Value> },
 }
 
+impl TurnOrigin {
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::User { .. } => "user",
+            Self::Cron { .. } => "cron",
+            Self::Task { .. } => "task",
+            Self::Hook { .. } => "hook",
+            Self::Compaction { .. } => "compaction",
+            Self::Side { .. } => "side",
+            Self::Other { .. } => "other",
+        }
+    }
+
+    pub fn payload(&self) -> Option<&Value> {
+        match self {
+            Self::User { payload }
+            | Self::Cron { payload, .. }
+            | Self::Task { payload, .. }
+            | Self::Hook { payload }
+            | Self::Compaction { payload }
+            | Self::Side { payload }
+            | Self::Other { payload } => payload.as_ref(),
+        }
+    }
+
+    pub fn task_id(&self) -> Option<&TaskId> {
+        match self {
+            Self::Cron { task_id, .. } => task_id.as_ref(),
+            Self::Task { task_id, .. } => Some(task_id),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TurnState {
     Queued,
@@ -27,12 +61,56 @@ pub enum TurnState {
     Cancelled,
 }
 
+impl TurnState {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Queued => "queued",
+            Self::Running => "running",
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "queued" => Some(Self::Queued),
+            "running" => Some(Self::Running),
+            "completed" => Some(Self::Completed),
+            "failed" => Some(Self::Failed),
+            "cancelled" => Some(Self::Cancelled),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StepState {
     Running,
     Completed,
     Interrupted,
     Failed,
+}
+
+impl StepState {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Running => "running",
+            Self::Completed => "completed",
+            Self::Interrupted => "interrupted",
+            Self::Failed => "failed",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "running" => Some(Self::Running),
+            "completed" => Some(Self::Completed),
+            "interrupted" => Some(Self::Interrupted),
+            "failed" => Some(Self::Failed),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -111,4 +189,120 @@ pub struct TranscriptTurn {
     pub duration_ms: Option<f64>,
     pub error: Option<String>,
     pub wedged: Option<bool>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        StepRetry, StepState, StepTiming, StepUsage, TranscriptStep, TranscriptTurn,
+        TranscriptUsage, TurnOrigin, TurnState, TS_SOURCE,
+    };
+
+    #[core::prelude::v1::test]
+    fn turn_state_round_trips_every_variant() {
+        let all = [
+            TurnState::Queued,
+            TurnState::Running,
+            TurnState::Completed,
+            TurnState::Failed,
+            TurnState::Cancelled,
+        ];
+        for state in all {
+            assert_eq!(TurnState::parse(state.as_str()), Some(state));
+        }
+        assert_eq!(TurnState::parse("aborted"), None);
+        assert_eq!(TurnState::Queued.as_str(), "queued");
+        assert_eq!(TurnState::Cancelled.as_str(), "cancelled");
+    }
+
+    #[core::prelude::v1::test]
+    fn step_state_round_trips_every_variant() {
+        let all = [
+            StepState::Running,
+            StepState::Completed,
+            StepState::Interrupted,
+            StepState::Failed,
+        ];
+        for state in all {
+            assert_eq!(StepState::parse(state.as_str()), Some(state));
+        }
+        assert_eq!(StepState::parse("cancelled"), None);
+        assert_eq!(StepState::Interrupted.as_str(), "interrupted");
+    }
+
+    #[core::prelude::v1::test]
+    fn turn_origin_kind_matches_ts_discriminant() {
+        assert_eq!(TurnOrigin::User { payload: None }.kind(), "user");
+        assert_eq!(
+            TurnOrigin::Cron { task_id: Some("job1".into()), payload: None }.kind(),
+            "cron"
+        );
+        assert_eq!(TurnOrigin::Task { task_id: "t1".into(), payload: None }.kind(), "task");
+        assert_eq!(TurnOrigin::Hook { payload: None }.kind(), "hook");
+        assert_eq!(TurnOrigin::Compaction { payload: None }.kind(), "compaction");
+        assert_eq!(TurnOrigin::Side { payload: None }.kind(), "side");
+        assert_eq!(TurnOrigin::Other { payload: None }.kind(), "other");
+    }
+
+    #[core::prelude::v1::test]
+    fn turn_origin_exposes_optional_fields() {
+        let cron = TurnOrigin::Cron { task_id: Some("job1".into()), payload: None };
+        assert_eq!(cron.task_id(), Some(&"job1".to_string()));
+        assert_eq!(cron.payload(), None);
+        let task = TurnOrigin::Task { task_id: "t1".into(), payload: None };
+        assert_eq!(task.task_id(), Some(&"t1".to_string()));
+        assert_eq!(TurnOrigin::User { payload: None }.task_id(), None);
+    }
+
+    #[core::prelude::v1::test]
+    fn turn_and_step_shapes_match_ts_optionality() {
+        let usage = TranscriptUsage { input_tokens: Some(1.0), ..Default::default() };
+        assert_eq!(usage.output_tokens, None);
+        let step = TranscriptStep {
+            kind: "step",
+            step_id: "t0.0".into(),
+            turn_id: "t0".into(),
+            ordinal: 0.0,
+            state: StepState::Completed,
+            frames: Vec::new(),
+            started_at: None,
+            ended_at: None,
+            usage: Some(StepUsage::default()),
+            finish_reason: None,
+            llm_timing: Some(StepTiming::default()),
+            retry: Some(StepRetry {
+                failed_attempt: 1.0,
+                next_attempt: 2.0,
+                max_attempts: 3.0,
+                delay_ms: 500.0,
+                error_name: "RateLimit".into(),
+                error_message: "slow down".into(),
+                status_code: Some(429.0),
+            }),
+            end_reason: None,
+            end_message: None,
+        };
+        assert_eq!(step.kind, "step");
+        assert_eq!(step.retry.as_ref().unwrap().status_code, Some(429.0));
+        let turn = TranscriptTurn {
+            kind: "turn",
+            turn_id: "t0".into(),
+            trigger_prompt_id: None,
+            ordinal: 0.0,
+            state: TurnState::Running,
+            origin: TurnOrigin::User { payload: None },
+            prompt: None,
+            attachment_ids: Some(vec!["a1".into()]),
+            steps: vec![step],
+            started_at: None,
+            ended_at: None,
+            usage: None,
+            duration_ms: None,
+            error: None,
+            wedged: None,
+        };
+        assert_eq!(turn.kind, "turn");
+        assert_eq!(turn.steps.len(), 1);
+        assert_eq!(TS_SOURCE, "packages/transcript/src/model/turn.ts");
+    }
 }

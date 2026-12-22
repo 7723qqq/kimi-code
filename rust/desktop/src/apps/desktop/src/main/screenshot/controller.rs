@@ -6,7 +6,7 @@
 //! matching, the output-payload validation and the guidance decisions.
 #![allow(dead_code, unused_imports, unused_variables, non_snake_case, non_upper_case_globals)]
 
-use crate::packages::transcript::projector::wireProjector::wire_js_number_to_string;
+use crate::packages::transcript::src::projector::wireProjector::wire_js_number_to_string;
 use crate::prelude::*;
 use std::collections::{HashMap, HashSet};
 
@@ -984,7 +984,7 @@ fn valid_frame_size(width: f64, height: f64, byte_len: usize) -> bool {
     if width * height * 4.0 != byte_len as f64 {
         return false;
     }
-    (byte_len as f64) <= 0xffffffff as f64 - 122.0
+    (byte_len as f64) <= 0xffffffffu64 as f64 - 122.0
 }
 
 /// `screenshotBitmapFrame`: a 122-byte BITMAPV4HEADER in front of the BGRA
@@ -1062,7 +1062,7 @@ pub fn screenshot_rgba_frame(rgba: &[u8], width: f64, height: f64) -> Result<Vec
 // Session state
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct OverlayContext {
     pub captureId: String,
     pub displayId: String,
@@ -2012,8 +2012,9 @@ impl ScreenshotController {
         if let Some(timer) = session.captureTimer.take() {
             self.host.clear_timer(timer);
         }
-        let result = if fake_frame {
-            self.fake_frame_match(&displays)
+        let result: FrameMatch<DisplayLike, CapturedSource> = if fake_frame {
+            let fake_sources = self.fake_frame_sources(&displays);
+            match_frames_to_displays(&fake_sources, &displays)
         } else {
             match_frames_to_displays(&sources, &displays)
         };
@@ -2212,10 +2213,10 @@ impl ScreenshotController {
         ))
     }
 
-    /// The fake-frame match: every display matched from its monitor (or scaled
-    /// bounds), nothing skipped.
-    fn fake_frame_match(&self, displays: &[DisplayLike]) -> FrameMatch<DisplayLike, FrameSourceLike> {
-        let matched = displays
+    /// The fake-frame sources: one non-empty entry per display, sized from its
+    /// monitor (or the scaled bounds), matching `fakeFrame`'s `matched` list.
+    fn fake_frame_sources(&self, displays: &[DisplayLike]) -> Vec<CapturedSource> {
+        displays
             .iter()
             .map(|display| {
                 let monitor = self.overlays.get(&display_key(display.id)).and_then(|entry| entry.monitor);
@@ -2226,13 +2227,15 @@ impl ScreenshotController {
                     },
                     Some(monitor) => FrameSize { width: monitor.width, height: monitor.height },
                 };
-                MatchedFrame {
-                    display: display.clone(),
-                    source: FrameSourceLike { display_id: display_key(display.id), thumbnailSize: size, thumbnailEmpty: false },
+                CapturedSource {
+                    display_id: display_key(display.id),
+                    thumbnailSize: size,
+                    thumbnailEmpty: false,
+                    data: Vec::new(),
+                    format: FrameFormat::Png,
                 }
             })
-            .collect();
-        FrameMatch { matched, skipped: Vec::new() }
+            .collect()
     }
 
     /// `senderSession`: the active, unsettled session whose token matches and
@@ -3472,7 +3475,7 @@ mod tests {
     fn cancel_and_shutdown_settle_and_clean_up() {
         let host = FakeHost::new("win32");
         let mut controller = ScreenshotController::new(Box::new(host));
-        let mut session = controller.create_session("c1".into());
+        let session = controller.create_session("c1".into());
         controller.current_seq = Some(session.seq);
         controller.active = Some(session);
         controller.shutdown_screenshot();

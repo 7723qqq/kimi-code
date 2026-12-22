@@ -1,4 +1,4 @@
-import { open, stat } from 'node:fs/promises';
+import { open, type FileHandle } from 'node:fs/promises';
 
 export interface ContextRecord {
   readonly type: string;
@@ -92,64 +92,68 @@ export class WireRecordCache {
   }
 
   private async sync(wirePath: string, entry: WireCacheEntry): Promise<WireRecordSnapshot> {
-    let st: Awaited<ReturnType<typeof stat>>;
+    let handle: FileHandle;
     try {
-      st = await stat(wirePath);
+      handle = await open(wirePath, 'r');
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') this.evict(wirePath, entry);
       throw error;
     }
-    const replaced = entry.ino !== 0 && st.ino !== entry.ino;
-    const shrank = st.size < entry.size;
-    const rewrittenInPlace =
-      entry.ino !== 0 &&
-      st.size === entry.size &&
-      (st.mtimeMs !== entry.mtimeMs || st.ctimeMs !== entry.ctimeMs);
-    if (replaced || shrank || rewrittenInPlace) {
-      entry.offset = 0;
-      entry.size = 0;
-      entry.lineCount = 0;
-      entry.records = [];
-      entry.tail = EMPTY_BUFFER;
-      entry.generation += 1;
-      entry.revision += 1;
-    }
-    if (st.size > entry.size) {
-      await this.readAppended(wirePath, entry, st.size);
-    }
-    entry.size = entry.offset + entry.tail.length;
-    entry.mtimeMs = st.mtimeMs;
-    entry.ctimeMs = st.ctimeMs;
-    entry.ino = st.ino;
-    this.trimOverflow(wirePath);
-    return {
-      records: snapshotRecords(entry),
-      generation: entry.generation,
-      revision: entry.revision,
-    };
-  }
-
-  private async readAppended(wirePath: string, entry: WireCacheEntry, size: number): Promise<void> {
-    const handle = await open(wirePath, 'r');
-    let region: Buffer;
     try {
-      const length = size - entry.offset;
-      const buf = Buffer.allocUnsafe(length);
-      let position = 0;
-      while (position < length) {
-        const { bytesRead } = await handle.read(
-          buf,
-          position,
-          length - position,
-          entry.offset + position,
-        );
-        if (bytesRead === 0) break;
-        position += bytesRead;
+      const st = await handle.stat();
+      const replaced = entry.ino !== 0 && st.ino !== entry.ino;
+      const shrank = st.size < entry.size;
+      const rewrittenInPlace =
+        entry.ino !== 0 &&
+        st.size === entry.size &&
+        (st.mtimeMs !== entry.mtimeMs || st.ctimeMs !== entry.ctimeMs);
+      if (replaced || shrank || rewrittenInPlace) {
+        entry.offset = 0;
+        entry.size = 0;
+        entry.lineCount = 0;
+        entry.records = [];
+        entry.tail = EMPTY_BUFFER;
+        entry.generation += 1;
+        entry.revision += 1;
       }
-      region = position === length ? buf : buf.subarray(0, position);
+      if (st.size > entry.size) {
+        await this.readAppended(wirePath, handle, entry, st.size);
+      }
+      entry.size = entry.offset + entry.tail.length;
+      entry.mtimeMs = st.mtimeMs;
+      entry.ctimeMs = st.ctimeMs;
+      entry.ino = st.ino;
+      this.trimOverflow(wirePath);
+      return {
+        records: snapshotRecords(entry),
+        generation: entry.generation,
+        revision: entry.revision,
+      };
     } finally {
       await handle.close();
     }
+  }
+
+  private async readAppended(
+    wirePath: string,
+    handle: FileHandle,
+    entry: WireCacheEntry,
+    size: number,
+  ): Promise<void> {
+    const length = size - entry.offset;
+    const buf = Buffer.allocUnsafe(length);
+    let position = 0;
+    while (position < length) {
+      const { bytesRead } = await handle.read(
+        buf,
+        position,
+        length - position,
+        entry.offset + position,
+      );
+      if (bytesRead === 0) break;
+      position += bytesRead;
+    }
+    const region = position === length ? buf : buf.subarray(0, position);
     let start = 0;
     let lineCount = entry.lineCount;
     const parsed: ContextRecord[] = [];

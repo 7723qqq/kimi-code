@@ -313,6 +313,7 @@ function buildOpenAIRequest(
                   (mod.profile.tools?.length ?? 0) > 0,
                 ),
               toolMessageConversion: mod.options?.toolMessageConversion,
+              passthroughKey: mod.passthroughKey,
             });
             const first = converted[0];
             if (first === undefined) return converted;

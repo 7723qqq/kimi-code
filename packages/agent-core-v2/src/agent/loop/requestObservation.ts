@@ -18,7 +18,7 @@ import type { LlmRequest, ThinkingEffort } from '@moonshot-ai/core/llm/request';
 import type { LlmRecoveryRecord } from '@moonshot-ai/core/llm/policy/recovery';
 import { llmErrorRequestId, type LlmNoticeInput, type LlmOutcome, type LlmRunEvent, type LlmTiming } from '@moonshot-ai/core/llm/response';
 import { hasStrictStructureRecovery } from '@moonshot-ai/core/llm/policy/structure';
-import { grandTotal, inputTotal, isCacheReported, usageSourceOf, type TokenUsage } from '@moonshot-ai/core/llm/usage';
+import { inputTotal, isCacheReported, usageSourceOf, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 import {
   APIStatusError,
   classifyApiError,
@@ -427,8 +427,8 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
         usage,
       };
       this.trackCacheBreak(measured, recorded.messages);
-      this.states.set(llmRequesterLastMeasuredRequestKey, measured);
       if (request.source.type === 'turn') {
+        this.states.set(llmRequesterLastMeasuredRequestKey, measured);
         this.lastTurnMeasuredRequest = measured;
       }
     }
@@ -612,8 +612,8 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
     if (!isCacheReported(prev.usage) || !isCacheReported(curr.usage)) return;
     const prevRead = prev.usage.inputCacheRead;
     const currRead = curr.usage.inputCacheRead;
-    const prevTotal = grandTotal(prev.usage);
-    if (prevRead === undefined || currRead === undefined) return;
+    const prevTotal = inputTotal(prev.usage);
+    if (prevRead === undefined || currRead === undefined || prevTotal <= 0) return;
     const readDrop = prevRead - currRead;
     const reusableDrop = prevTotal - currRead;
     const readBreak = currRead < prevRead * CACHE_BREAK_DROP_RATIO && readDrop > CACHE_BREAK_MIN_DROP_TOKENS;

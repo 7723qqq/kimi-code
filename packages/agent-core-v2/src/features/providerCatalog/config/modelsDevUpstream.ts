@@ -19,6 +19,7 @@ import type { ModelsDevModelItem, ModelsDevProviderItem } from './modelsDevImpor
 
 export const MODELS_DEV_URL = MODELS_DEV_API_URL;
 const CACHE_TTL_MS = 10 * 60 * 1000;
+const FAILURE_RETRY_MS = 60_000;
 export const UPSTREAM_FETCH_TIMEOUT_MS = 10_000;
 
 export function loadBuiltInModelsDevCatalog(text?: string): ModelsDevCatalog | undefined {
@@ -36,6 +37,7 @@ interface ModelsDevCacheEntry {
 }
 
 let cache: ModelsDevCacheEntry | undefined;
+let failureUntil: number | undefined;
 let inFlight: Promise<ModelsDevCatalog> | undefined;
 let builtInMemo: ModelsDevCatalog | undefined | null = null;
 let fetchImpl: FetchLike = fetch;
@@ -51,6 +53,7 @@ export function setModelsDevUpstreamForTest(options: {
 
 export function resetModelsDevUpstreamForTest(): void {
   cache = undefined;
+  failureUntil = undefined;
   inFlight = undefined;
   builtInMemo = null;
   fetchImpl = fetch;
@@ -64,6 +67,9 @@ export function upstreamFetch(): FetchLike {
 export async function getModelsDevCatalog(userAgent: string): Promise<ModelsDevCatalog> {
   const now = nowImpl();
   if (cache !== undefined && now - cache.fetchedAt < CACHE_TTL_MS) return cache.catalog;
+  if (cache !== undefined && failureUntil !== undefined && now < failureUntil) {
+    return cache.catalog;
+  }
   inFlight ??= fetchAndCache(userAgent).finally(() => {
     inFlight = undefined;
   });
@@ -87,9 +93,13 @@ async function fetchAndCache(userAgent: string): Promise<ModelsDevCatalog> {
       throw new Error2(CoreErrors.codes.INTERNAL, 'unexpected catalog payload shape');
     }
     cache = { catalog: payload as ModelsDevCatalog, fetchedAt: now };
+    failureUntil = undefined;
     return cache.catalog;
   } catch (error) {
-    if (cache !== undefined) return cache.catalog;
+    if (cache !== undefined) {
+      failureUntil = nowImpl() + FAILURE_RETRY_MS;
+      return cache.catalog;
+    }
     const builtIn = builtInCatalog();
     if (builtIn !== undefined) {
       cache = { catalog: builtIn, fetchedAt: now };

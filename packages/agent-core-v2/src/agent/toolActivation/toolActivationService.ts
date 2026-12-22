@@ -33,7 +33,7 @@ export function toActiveToolDescriptions(
   policy: Pick<IAgentToolPolicyService, 'isToolActive' | 'isToolActiveForDisclosure'>,
 ): readonly Tool[] {
   return entries
-    .toSorted((left, right) => left.name.localeCompare(right.name))
+    .toSorted((left, right) => left.name.localeCompare(right.name, 'en'))
     .filter((info) =>
       policy.isToolActive(info.name, info.source) ||
       (info.name === SELECT_TOOLS_TOOL_NAME && policy.isToolActiveForDisclosure(info.name, info.source)),

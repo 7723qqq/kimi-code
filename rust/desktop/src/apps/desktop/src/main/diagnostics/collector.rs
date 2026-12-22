@@ -1293,6 +1293,7 @@ pub fn collect_diagnostics_snapshot_for_host(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::apps::desktop::src::main::window::window_diagnostics::redact_url_for_log;
 
     #[core::prelude::v1::test]
     fn manifest_matches_the_ts_surface() {
@@ -1686,9 +1687,9 @@ mod tests {
                 "loading": false, "crashed": false, "zoomFactor": 1.0
             }
         });
-        assert!(describe_main_window(Some(&win), |u| redact_url_for_log(u), || Ok(0)).unwrap().get("rendererPid").unwrap().is_null());
-        let described = describe_main_window(Some(&win), |u| redact_url_for_log(u), || Ok(42)).unwrap();
-        assert_eq!(described.get("url"), Some(&json!("https://user:pass@example.com/a?x=1")));
+        assert!(describe_main_window(Some(&win), redact_url_for_log, || Ok(0)).unwrap().get("rendererPid").unwrap().is_null());
+        let described = describe_main_window(Some(&win), redact_url_for_log, || Ok(42)).unwrap();
+        assert_eq!(described.get("url"), Some(&json!("https://example.com/a")));
         assert_eq!(described.get("rendererPid"), Some(&json!(42)));
         assert_eq!(described.get("loading"), Some(&json!(false)));
         let dead_contents = json!({ "visible": true, "webContents": { "destroyed": true } });

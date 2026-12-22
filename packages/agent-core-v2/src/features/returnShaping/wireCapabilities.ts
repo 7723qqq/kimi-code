@@ -188,11 +188,17 @@ const CAPABILITIES_TABLE: Readonly<Record<ProviderWireCapabilities['providerFami
 export function resolveProviderWireCapabilities(
   provider: string,
   model: string,
+  protocol?: string,
 ): ProviderWireCapabilities {
   const p = provider.trim().toLowerCase();
   const m = model.trim().toLowerCase();
+  const proto = protocol?.trim().toLowerCase() ?? '';
 
-  if (p.includes('anthropic') || p.includes('bedrock') || m.includes('claude')) {
+  if (
+    p.includes('anthropic') ||
+    (p.includes('bedrock') && (proto === 'anthropic' || proto === '' || m.includes('claude'))) ||
+    m.includes('claude')
+  ) {
     return CAPABILITIES_TABLE.anthropic;
   }
   if (p.includes('gemini') || p.includes('google') || m.includes('gemini')) {
@@ -223,9 +229,13 @@ export function resolveProviderWireCapabilities(
     };
   }
   if (p.includes('moonshot') || p.includes('kimi') || m.includes('kimi')) {
-    return CAPABILITIES_TABLE.kimi_reasoning;
+    return proto === 'anthropic'
+      ? { ...CAPABILITIES_TABLE.kimi_reasoning, explicitCacheBreakpoints: true }
+      : CAPABILITIES_TABLE.kimi_reasoning;
   }
-  return CAPABILITIES_TABLE.generic;
+  return proto === 'anthropic'
+    ? { ...CAPABILITIES_TABLE.generic, explicitCacheBreakpoints: true }
+    : CAPABILITIES_TABLE.generic;
 }
 
 

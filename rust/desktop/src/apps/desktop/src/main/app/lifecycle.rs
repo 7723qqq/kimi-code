@@ -10,6 +10,14 @@
 
 use crate::prelude::*;
 
+fn log_warn(message: &str) {
+    crate::apps::desktop::src::main::diagnostics::log::warn(message);
+}
+
+fn redact_url_for_log(raw: &str) -> String {
+    crate::apps::desktop::src::main::window::window_diagnostics::redact_url_for_log(raw)
+}
+
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::mpsc;
@@ -196,6 +204,17 @@ pub fn route_deep_link(
     send: &mut dyn FnMut(LaunchActionRequest),
     send_channel: &mut dyn FnMut(&str, Option<Value>),
 ) {
+    // Each handler reborrows the channel, like the TS closures over `send`.
+    let send_ptr: *mut dyn FnMut(LaunchActionRequest) = send;
+    let send_channel_ptr: *mut dyn FnMut(&str, Option<Value>) = send_channel;
+    let mut notify = || {
+        // SAFETY: handlers run sequentially inside `handle_deep_link`, never at once.
+        unsafe { notify_deep_link_auth(&mut *send_channel_ptr) }
+    };
+    let mut open_workspace = |root: &str| unsafe { open_deep_link_workspace(root, &mut *send_ptr) };
+    let mut open_session = |id: &str| unsafe { open_deep_link_session(id, &mut *send_ptr) };
+    let mut open_pr_preview = |pr: u64| unsafe { open_deep_link_pr_preview(pr, &mut *send_ptr) };
+    let mut open_settings = |tab: &str| unsafe { open_deep_link_settings(tab, &mut *send_ptr) };
     handle_deep_link(
         url,
         version,
@@ -203,13 +222,14 @@ pub fn route_deep_link(
         e2e_mode,
         DeepLinkHandlers {
             show_main_window: Some(show_main_window),
-            notify_auth: Some(&mut || notify_deep_link_auth(send_channel)),
-            open_workspace: Some(&mut |root| open_deep_link_workspace(root, send)),
-            open_session: Some(&mut |id| open_deep_link_session(id, send)),
-            open_pr_preview: Some(&mut |pr| open_deep_link_pr_preview(pr, send)),
-            open_settings: Some(&mut |tab| open_deep_link_settings(tab, send)),
+            notify_auth: Some(&mut notify),
+            open_workspace: Some(&mut open_workspace),
+            open_session: Some(&mut open_session),
+            open_pr_preview: Some(&mut open_pr_preview),
+            open_settings: Some(&mut open_settings),
         },
     );
+    let _ = (send_channel_ptr, send_ptr);
 }
 
 /// lifecycle.ts: handleSecondInstanceArgv
@@ -259,7 +279,10 @@ pub fn run_screen_action(action: ScreenAction, win: &mut dyn ScreenActionWindow)
             win.show_startup_screen();
             win.connect_with(Box::new(|| set_retrying_connection(false)));
         }
-        ScreenAction::ExportDiagnostics => win.export_diagnostics(win.screen_locale()),
+        ScreenAction::ExportDiagnostics => {
+            let locale = win.screen_locale();
+            win.export_diagnostics(locale);
+        }
         ScreenAction::OpenLogsFolder => win.open_logs_folder(),
         ScreenAction::RestartApp => {
             win.mark_quitting();
@@ -293,8 +316,7 @@ impl ScreenActionWindow for HostScreenWindow<'_> {
         self.host.show_startup_screen();
     }
     fn connect_with(&mut self, settled: Box<dyn FnOnce() + '_>) {
-        self.host.connect();
-        settled();
+        self.host.connect(settled);
     }
     fn screen_locale(&mut self) -> ScreenLocale {
         screen_locale(self.host.app_locale().as_deref())
@@ -972,7 +994,8 @@ pub fn run_pending_shutdown(host: &mut dyn LifecycleHost, controller: &mut QuitC
         return false;
     }
     if plan.close_server {
-        close_server_before_quit(|| host.close_server_handle(), || host.stop_server_child_processes());
+        let (handle, stopped) = (host.close_server_handle(), host.stop_server_child_processes());
+        close_server_before_quit(|| handle, || stopped);
     }
     if plan.flush_telemetry {
         if let Some(flush) = host.shutdown_server_telemetry() {

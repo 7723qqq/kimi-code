@@ -1544,13 +1544,14 @@ mod tests {
     }
 
     fn apply_layout(shared: &Rc<RefCell<FakeHostShared>>, layout: TranscriptLayout) {
+        let adapter_data = shared.borrow().adapter_data.clone();
         let mut callback = {
-            let mut adapter = shared.borrow().adapter_data.borrow_mut();
+            let mut adapter = adapter_data.borrow_mut();
             adapter.apply_layout.take().unwrap()
         };
         callback(layout);
         {
-            let mut adapter = shared.borrow().adapter_data.borrow_mut();
+            let mut adapter = adapter_data.borrow_mut();
             adapter.apply_layout = Some(callback);
         }
     }

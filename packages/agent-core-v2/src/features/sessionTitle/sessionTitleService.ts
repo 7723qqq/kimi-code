@@ -226,6 +226,7 @@ export class SessionTitleService implements ISessionTitleService {
     try {
       const outcome = await runOperationRequest(loopService.requester, {
         messages: [createUserMessage(prompt)],
+        profile: { tools: [] },
         attributes: { kind: 'session_title' },
       });
       titleText = extractText(outcome.message);

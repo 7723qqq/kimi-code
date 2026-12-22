@@ -235,7 +235,7 @@ pub fn as_jump_list_workspaces(value: &Value) -> Option<Vec<JumpListWorkspace>> 
 }
 
 /// Reuses `renderer/composables/useJumpList.ts`'s `LaunchActionPayload`.
-pub type LaunchActionPayload = crate::apps::desktop::src::renderer::composables::use_jump_list::LaunchActionPayload;
+pub type LaunchActionPayload = crate::apps::desktop::src::renderer::composables::useJumpList::LaunchActionPayload;
 
 /// `asLaunchActionPayload`: each action variant validates its own fields;
 /// `newChat` must be absent or a boolean, `pr` a positive safe integer.

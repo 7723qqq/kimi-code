@@ -36,10 +36,11 @@ pub fn apply_size(svg: &str, px: f64) -> String {
     }
     let stripped: String = strip_size_attributes(tag);
     let px = if px.fract() == 0.0 { format!("{}", px as i64) } else { format!("{px}") };
-    format!(
-        "{} class=\"kw-icon\" width=\"{px}\" height=\"{px}\" aria-hidden=\"true\"{rest}",
-        stripped
-    )
+    let attributes = format!(" class=\"kw-icon\" width=\"{px}\" height=\"{px}\" aria-hidden=\"true\"");
+    // TS replaces `^<svg\b` with `<svg ...attrs`, so the new attributes precede
+    // whatever the opening tag already carried.
+    let body = stripped.strip_prefix("<svg").unwrap_or(&stripped);
+    format!("<svg{attributes}{body}{rest}")
 }
 
 /// Removes every ` width="..."` / ` height="..."` attribute (preceded by
@@ -52,10 +53,14 @@ fn strip_size_attributes(tag: &str) -> String {
         let is_size_attr = bytes[i] == b' '
             && (tag[i + 1..].starts_with("width=\"") || tag[i + 1..].starts_with("height=\""));
         if is_size_attr {
-            let value_start = i + " width=\"".len();
-            if let Some(close) = tag[value_start..].find('"') {
-                i = value_start + close + 1;
-                continue;
+            if let Some(eq) = tag[i..].find('=') {
+                let value_start = i + eq + 1;
+                if tag[value_start..].starts_with('"') {
+                    if let Some(close) = tag[value_start + 1..].find('"') {
+                        i = value_start + 1 + close + 1;
+                        continue;
+                    }
+                }
             }
         }
         let ch = tag[i..].chars().next().unwrap();

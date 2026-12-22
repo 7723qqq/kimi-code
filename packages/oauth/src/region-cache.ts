@@ -1,4 +1,5 @@
-import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { KimiRegion } from './region';
@@ -43,9 +44,7 @@ export function readKimiRegionCache(homeDir: string): KimiRegionCacheRecord | un
   } catch {
     return undefined;
   }
-  const cached = parseCache(raw);
-  if (cached === undefined) clearKimiRegionCache(homeDir);
-  return cached;
+  return parseCache(raw);
 }
 
 export function writeKimiRegionCache(homeDir: string, region: KimiRegion): void {
@@ -55,13 +54,23 @@ export function writeKimiRegionCache(homeDir: string, region: KimiRegion): void 
     region,
     source: 'local-signals',
   };
+  const filePath = cachePath(homeDir);
+  const tempPath = join(
+    homeDir,
+    `.${KIMI_REGION_CACHE_FILENAME}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`,
+  );
   try {
     mkdirSync(homeDir, { recursive: true, mode: 0o700 });
-    writeFileSync(cachePath(homeDir), `${JSON.stringify(record)}\n`, {
+    writeFileSync(tempPath, `${JSON.stringify(record)}\n`, {
       encoding: 'utf-8',
       mode: 0o600,
     });
-  } catch {}
+    renameSync(tempPath, filePath);
+  } catch {
+    try {
+      unlinkSync(tempPath);
+    } catch {}
+  }
 }
 
 export function clearKimiRegionCache(homeDir: string): void {

@@ -78,7 +78,8 @@ pub struct FetchInit {
 pub struct FetchResponse {
     pub ok: bool,
     pub status: u16,
-    pub body: String,
+    /// Raw response bytes (the TS reads `arrayBuffer`/`text`).
+    pub body: Vec<u8>,
 }
 
 pub trait ConfigFetch: Send + Sync {
@@ -113,7 +114,7 @@ impl ConfigFetch for ReqwestFetch {
         Ok(FetchResponse {
             ok,
             status: status.as_u16(),
-            body,
+            body: body.into_bytes(),
         })
     }
 }
@@ -325,7 +326,7 @@ impl ClientConfigClient {
         if !response.ok {
             return None;
         }
-        let body: Value = serde_json::from_str(&response.body).ok()?;
+        let body: Value = serde_json::from_slice(&response.body).ok()?;
         let envelope = body.as_object()?;
         if envelope.get("name").and_then(Value::as_str) != Some(name) {
             return None;
@@ -455,7 +456,7 @@ mod tests {
                 .unwrap_or(Ok(FetchResponse {
                     ok: false,
                     status: 500,
-                    body: String::new(),
+                    body: Vec::new(),
                 }))
         }
     }
@@ -464,7 +465,7 @@ mod tests {
         Ok(FetchResponse {
             ok: true,
             status: 200,
-            body: json!({ "name": name, "config": config }).to_string(),
+            body: json!({ "name": name, "config": config }).to_string().into_bytes(),
         })
     }
 

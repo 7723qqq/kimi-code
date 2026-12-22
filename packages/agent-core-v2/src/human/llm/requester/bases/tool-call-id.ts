@@ -19,10 +19,10 @@ export function normalizeToolCallIdsForProvider(
   messages: readonly Message[],
   policy: ToolCallIdPolicy,
 ): Message[] {
-  const rawIds = collectToolCallIds(messages);
-  if (rawIds.length === 0) return [...messages];
+  const groups = collectToolCallIdGroups(messages);
+  if (groups.length === 0) return [...messages];
 
-  const mappedIds = buildToolCallIdMap(rawIds, policy);
+  const mappedIds = buildToolCallIdMap(groups, policy);
   let changed = false;
   const normalizedMessages = messages.map((message) => {
     if (message.role === 'assistant') {
@@ -49,16 +49,17 @@ export function normalizeToolCallIdsForProvider(
   return changed ? normalizedMessages : [...messages];
 }
 
-function collectToolCallIds(messages: readonly Message[]): string[] {
-  const ids: string[] = [];
+function collectToolCallIdGroups(messages: readonly Message[]): string[][] {
+  const groups: string[][] = [];
   const seen = new Set<string>();
-  const append = (id: string): void => {
-    if (seen.has(id)) return;
-    seen.add(id);
-    ids.push(id);
-  };
 
   for (const message of messages) {
+    const group: string[] = [];
+    const append = (id: string): void => {
+      if (seen.has(id)) return;
+      seen.add(id);
+      group.push(id);
+    };
     if (message.role === 'assistant') {
       for (const toolCall of message.toolCalls) {
         append(toolCall.id);
@@ -67,29 +68,31 @@ function collectToolCallIds(messages: readonly Message[]): string[] {
     if (message.role === 'tool') {
       append(message.toolCallId);
     }
+    if (group.length > 0) groups.push(group);
   }
 
-  return ids;
+  return groups;
 }
 
-function buildToolCallIdMap(rawIds: string[], policy: ToolCallIdPolicy): Map<string, string> {
+function buildToolCallIdMap(groups: readonly (readonly string[])[], policy: ToolCallIdPolicy): Map<string, string> {
   const mappedIds = new Map<string, string>();
   const usedIds = new Set<string>();
 
-  for (const rawId of rawIds) {
-    const normalized = policy.normalize(rawId);
-    if (normalized === rawId && normalized.length > 0) {
-      mappedIds.set(rawId, normalized);
-      usedIds.add(normalized);
+  for (const group of groups) {
+    for (const rawId of group) {
+      const normalized = policy.normalize(rawId);
+      if (normalized === rawId && normalized.length > 0 && !usedIds.has(normalized)) {
+        mappedIds.set(rawId, normalized);
+        usedIds.add(normalized);
+      }
     }
-  }
-
-  for (const rawId of rawIds) {
-    if (mappedIds.has(rawId)) continue;
-    const normalized = policy.normalize(rawId);
-    const unique = makeUniqueToolCallId(normalized, usedIds, policy.maxLength);
-    mappedIds.set(rawId, unique);
-    usedIds.add(unique);
+    for (const rawId of group) {
+      if (mappedIds.has(rawId)) continue;
+      const normalized = policy.normalize(rawId);
+      const unique = makeUniqueToolCallId(normalized, usedIds, policy.maxLength);
+      mappedIds.set(rawId, unique);
+      usedIds.add(unique);
+    }
   }
 
   return mappedIds;

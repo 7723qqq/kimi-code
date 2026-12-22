@@ -6,10 +6,12 @@ import {
 } from '#/agent/fullCompaction/compactionOps';
 import { interruptionReminderKey } from '#/features/interruptionReminder/interruptionReminderOps';
 import { llmRequestTraceKey } from '#/agent/loop/llmRequestOps';
+import { loopHiddenReadMediaCallIdsKey } from '#/agent/loop/mediaPolicy';
 import { turnKey } from '#/agent/loop/turnOps';
 import { toolSelectKey } from '#/features/toolSelect/toolSelectOps';
 import { mcpDiscoveryKey } from '#/agent/mcp/mcpDiscoveryOps';
 import { mcpFailureKey } from '#/agent/mcp/mcpFailureOps';
+import { mediaBudgetDroppedKey } from '#/agent/media/mediaResolverService';
 import { microCompactionKey } from '#/agent/microCompaction/microCompactionOps';
 import {
   permissionModeConfiguredKey,
@@ -17,7 +19,11 @@ import {
 } from '#/agent/permissionMode/permissionModeOps';
 import { permissionRulesKey } from '#/agent/permissionRules/permissionRulesOps';
 import { pluginSessionStartSnapshotKey } from '#/agent/plugin/agentPluginOps';
-import { profileActiveToolsKey, profileKey } from '#/agent/profile/profileOps';
+import {
+  profileActiveToolsKey,
+  profileFrozenSkillListingKey,
+  profileKey,
+} from '#/agent/profile/profileOps';
 import { environmentBindingKey } from '#/agent/environmentBinding/environmentBindingOps';
 import { workdirMoveStateKey } from '#/features/worktree/agent/workdirMoveOps';
 import { taskKey } from '#/agent/task/taskOps';
@@ -39,10 +45,12 @@ export const BUILTIN_REPLAYABLE_STATE_KEYS: readonly ReplayableStateKey<any>[] =
   fullCompactionWireRangesKey,
   interruptionReminderKey,
   llmRequestTraceKey,
+  loopHiddenReadMediaCallIdsKey,
   turnKey,
   toolSelectKey,
   mcpDiscoveryKey,
   mcpFailureKey,
+  mediaBudgetDroppedKey,
   microCompactionKey,
   permissionModeKey,
   permissionModeConfiguredKey,
@@ -51,6 +59,7 @@ export const BUILTIN_REPLAYABLE_STATE_KEYS: readonly ReplayableStateKey<any>[] =
   changeNotifierSnapshotKey,
   profileKey,
   profileActiveToolsKey,
+  profileFrozenSkillListingKey,
   environmentBindingKey,
   workdirMoveStateKey,
   taskKey,

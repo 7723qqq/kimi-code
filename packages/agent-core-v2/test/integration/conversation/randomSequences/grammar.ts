@@ -10,7 +10,6 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentPlanService } from '#/features/plan/plan';
 import type { PermissionMode } from '#/agent/permissionPolicy/types';
 
-import { STEER_MISSES_RETRIED_TOOL_CALLS, UNDO_KEEPS_TURN_REMINDERS } from './knownBugs';
 import {
   BACKGROUND_COMMAND,
   BASIC_SHAPES,
@@ -26,7 +25,6 @@ import {
   OTHER_MODEL,
   QUESTION_TOOL,
   questionArgs,
-  remindersAfterPrompt,
   REWRITTEN_SHAPE,
   SHAPE_TOOL,
   THINKING_LEVEL,
@@ -314,7 +312,7 @@ function callIdsOf(step: ScriptedStep): string[] {
 }
 
 function steerMissedRetry(conversation: Conversation, held: number, calls: readonly string[]): string[] {
-  if (calls.length === 0 || conversation.excludes(STEER_MISSES_RETRIED_TOOL_CALLS)) return [];
+  if (calls.length === 0) return [];
   const ran = conversation.model
     .requests()
     .some((request) => request.index > held && request.view.messages.some((message) => message.callId !== undefined && calls.includes(message.callId)));
@@ -690,10 +688,8 @@ export class UndoResubmitCommand implements SequenceCommand {
     const undone = state.lastTurn!;
     const first = conversation.model.request(undone.requests[0]!);
     const grew = conversation.model.promptDifference(first.index, undone.requests.at(-1)!) !== undefined;
-    const injected = (remindersAfterPrompt(first, undone.text) ?? []).length > 0;
-    const excluded = injected && conversation.excludes(UNDO_KEEPS_TURN_REMINDERS);
     state.turnPrompts.pop();
-    await conversation.undo(undone.text, grew || excluded);
+    await conversation.undo(undone.text, grew);
     await syncUndoneModes(state, conversation);
     const since = conversation.model.requests().length;
     const script = { turn: undone.turn, text: undone.text, steps: [say(`Turn ${String(undone.turn)} is done again.`)], answers: [] };
@@ -710,15 +706,8 @@ export class UndoResubmitCommand implements SequenceCommand {
       conversation.log.push(`  request #${String(again.index)} does turn ${String(undone.turn)} again after the history was compacted, so it is not compared with request #${String(first.index)}`);
     } else {
       const difference = conversation.model.promptDifference(first.index, again.index);
-      const beforePrompt = difference !== undefined && conversation.excludes(UNDO_KEEPS_TURN_REMINDERS)
-        ? conversation.model.promptDifference(first.index, again.index, { keepsBefore: undone.text })
-        : difference;
-      if (beforePrompt !== undefined) {
-        problems.push(`request #${String(again.index)} does the undone turn again, but differs from that turn's first request #${String(first.index)}: ${beforePrompt}`);
-      } else if (difference !== undefined) {
-        conversation.log.push(
-          `  request #${String(again.index)} differs from request #${String(first.index)} only from the prompt on (${difference}); not reported because of ${UNDO_KEEPS_TURN_REMINDERS.issue} ${UNDO_KEEPS_TURN_REMINDERS.title}`,
-        );
+      if (difference !== undefined) {
+        problems.push(`request #${String(again.index)} does the undone turn again, but differs from that turn's first request #${String(first.index)}: ${difference}`);
       }
     }
     checkStep(state, conversation, this.toString(), problems);

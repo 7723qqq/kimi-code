@@ -660,6 +660,8 @@ pub fn boot_active_pr_preview(deps: BootPrPreviewDeps<'_>, host: &mut dyn PrPrev
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::cell::RefCell;
+    use std::rc::Rc;
 
     const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
 
@@ -1416,25 +1418,32 @@ mod tests {
         write_bundle(&dir, SHA, &manifest_json(), "linux", "x64");
         let mut host = MockHost::new();
         host.user_data_dir = dir_text.clone();
-        let mut loaded: Vec<String> = Vec::new();
-        let mut hooks: Vec<u64> = Vec::new();
+        let loaded: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+        let hooks: Rc<RefCell<Vec<u64>>> = Rc::new(RefCell::new(Vec::new()));
         let deps = BootPrPreviewDeps {
             userDataDir: Some(dir_text.clone()),
             hostVersion: Some("9.9.9-canary.1".to_string()),
             isPackaged: Some(true),
             platform: Some("linux".to_string()),
             arch: Some("x64".to_string()),
-            loadBundleMain: Some(Box::new(|path: &str| {
-                loaded.push(path.to_string());
-                Ok(())
-            })),
-            installHooks: Some(Box::new(|_, active: &PrPreviewActiveInfo| hooks.push(active.pr))),
+            loadBundleMain: {
+                let loaded = Rc::clone(&loaded);
+                Some(Box::new(move |path: &str| {
+                    loaded.borrow_mut().push(path.to_string());
+                    Ok(())
+                }))
+            },
+            installHooks: {
+                let hooks = Rc::clone(&hooks);
+                Some(Box::new(move |_, active: &PrPreviewActiveInfo| hooks.borrow_mut().push(active.pr)))
+            },
             ..Default::default()
         };
         assert_eq!(boot_active_pr_preview(deps, &mut host), Ok(true));
+        let loaded = loaded.borrow();
         assert_eq!(loaded.len(), 1);
         assert!(loaded[0].replace('\\', "/").ends_with("out/main.cjs"));
-        assert_eq!(hooks, vec![7]);
+        assert_eq!(*hooks.borrow(), vec![7]);
         assert!(host.installed_escape_menus.is_empty());
         assert!(host.installed_watchdogs.is_empty());
         assert!(host.loaded_bundle_mains.is_empty());

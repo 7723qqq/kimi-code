@@ -1,8 +1,13 @@
+/* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
 import { createHash } from 'node:crypto';
+import { z } from 'zod';
 import { extname } from 'node:path';
 
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
+import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { abortable } from '#/_base/utils/abort';
+import { ContextClear } from '#/agent/contextMemory/contextEvents';
+import { AgentEvent2, registerEvent2Class } from '#/app/event/event2';
 import { defineState } from '#/state/state';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { IAgentStateService } from '#/agent/state/agentState';
@@ -107,10 +112,36 @@ export const mediaResolvedKey = defineState<Map<string, ContentPart>>(
   () => new Map(),
 );
 
-export const mediaBudgetDroppedKey = defineState<Set<string>>(
+const mediaBudgetDroppedSchema = z.object({
+  agentId: z.string(),
+  keys: z.array(z.string()).readonly(),
+});
+
+export class MediaBudgetDroppedRecorded extends AgentEvent2<
+  z.infer<typeof mediaBudgetDroppedSchema>
+> {
+  static override readonly type = 'media.budget_dropped';
+  static override readonly durable = true;
+  static override readonly schema = mediaBudgetDroppedSchema;
+}
+export interface MediaBudgetDroppedRecorded {
+  readonly agentId: string;
+  readonly keys: readonly string[];
+}
+
+registerEvent2Class(MediaBudgetDroppedRecorded);
+
+export const mediaBudgetDroppedKey = defineState(
   'media.budgetDropped',
-  () => new Set(),
-);
+  (): readonly string[] => [],
+)
+  .replayable({ schema: z.custom<readonly string[]>() })
+  .on(MediaBudgetDroppedRecorded, (s, e) => {
+    for (const key of e.keys) {
+      if (!s.includes(key)) s.push(key);
+    }
+  })
+  .on(ContextClear, () => []);
 
 type ResolvedMediaKind = 'image' | 'video' | 'audio';
 
@@ -195,7 +226,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     return this.states.get(mediaResolvedKey);
   }
 
-  private get budgetDropped(): Set<string> {
+  private get budgetDropped(): readonly string[] {
     return this.states.get(mediaBudgetDroppedKey);
   }
 
@@ -423,7 +454,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
       slots[entry.messageIndex]![entry.slotIndex] = [omittedMediaText(entry.kind, 'budget', entry.label)];
       changedMessages.add(entry.messageIndex);
     };
-    const dropped = this.budgetDropped;
+    const dropped = new Set(this.budgetDropped);
     const pending = new Map<string, number>();
     for (const entry of entries) {
       if (dropped.has(entry.key)) {
@@ -454,9 +485,18 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     };
     dropEntries(REQUEST_MEDIA_BUDGET_LOW_BYTES, true);
     if (total > REQUEST_MEDIA_BUDGET_BYTES) dropEntries(REQUEST_MEDIA_BUDGET_BYTES, false);
+    if (droppedNow.size === 0) return;
     for (const entry of entries) {
       if (droppedNow.has(entry.key)) omit(entry);
     }
+    void this.dispatcher
+      .dispatch(
+        new MediaBudgetDroppedRecorded({
+          agentId: this.scopeContext.agentId,
+          keys: [...droppedNow],
+        }),
+      )
+      .catch(onUnexpectedError);
     const hasNoSavedPath = entries.some(
       (entry) => droppedNow.has(entry.key) && entry.label.path === undefined,
     );
@@ -1226,7 +1266,10 @@ async function accountHashFor(model: RequestModel): Promise<string> {
   let identity: string | undefined;
   const authorization = model.endpoint.headers?.['Authorization'];
   if (authorization !== undefined) {
-    identity = `authorization\0${authorization.trim()}`;
+    const trimmed = authorization.trim();
+    const bearer = /^bearer\s+(.+)$/i.exec(trimmed)?.[1]?.trim();
+    const token = bearer ?? trimmed;
+    identity = `authorization\0${stableJwtSubject(token) ?? trimmed}`;
   } else {
     try {
       const apiKey = (await model.endpoint.credentials?.resolve())?.apiKey;

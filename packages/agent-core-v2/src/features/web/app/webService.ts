@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { KIMI_CODE_PROVIDER_NAME, kimiCodeBaseUrl } from '@moonshot-ai/kimi-code-oauth';
 
 import { Disposable } from '#/_base/di/lifecycle';
+import { ILogService } from '#/_base/log/log';
 import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
 import { IOAuthService } from '#/features/auth/auth';
 import { SERVICES_SECTION, type ServicesConfig } from '#/features/web/config/configSection';
@@ -30,12 +31,18 @@ export class WebFetchService extends Disposable implements IWebFetchService {
     @IConfigService private readonly config: IConfigService,
     @IAgentIdentity private readonly identity: IAgentIdentity,
     @ITelemetryService private readonly telemetry: ITelemetryService,
+    @ILogService private readonly log: ILogService,
   ) {
     super();
     const cacheDir = (this.bootstrap as { readonly cacheDir?: string } | undefined)?.cacheDir;
     this.cache =
       cacheDir !== undefined && cacheDir.trim().length > 0
-        ? new WebCache({ dbPath: join(cacheDir, 'web-cache.sqlite') })
+        ? new WebCache({
+            dbPath: join(cacheDir, 'web-cache.sqlite'),
+            onError: (error) => {
+              this.log.warn('web cache error', { error });
+            },
+          })
         : undefined;
     this.localFetcher = this.createLocalFetcher();
   }

@@ -37,6 +37,16 @@ pub fn as_browser_bounds(value: &Value) -> Option<BrowserBounds> {
     parse_browser_bounds(value)
 }
 
+/// The inverse of `parse_browser_bounds`: the four fields as a JSON object.
+pub fn browser_bounds_to_json(bounds: &BrowserBounds) -> Value {
+    serde_json::json!({
+        "x": bounds.x,
+        "y": bounds.y,
+        "width": bounds.width,
+        "height": bounds.height,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::as_browser_bounds;

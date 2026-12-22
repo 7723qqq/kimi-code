@@ -47,10 +47,13 @@ import {
 import { noteFingerprint, noteTerms } from './dedupe';
 import {
   createHttpEmbeddingsClient,
+  EMBEDDINGS_MODEL_ENV,
   resolveEmbeddingsOptions,
+  resolveEmbeddingsReranker,
   type EmbeddingsClient,
 } from './embeddings';
 import { encodeAtoms } from './encode';
+import { resolveEnergyReranker } from './energyReranker';
 import { ASSOCIATIVE_MEMORY_FLAG_ID } from './flag';
 import { classifyGating } from './gating';
 import { updateConfidence } from './metacognition';
@@ -75,6 +78,7 @@ import type {
   MemoryScopeSelector,
   NoteRecord,
   RecallQuery,
+  RecallReranker,
   RecallResult,
   RecallTraceNode,
   ReconsolidateResult,
@@ -84,7 +88,7 @@ import type {
   RecallItem,
   MemorySource,
 } from './types';
-import { computeDf, cosine } from './vector';
+import { averageDense, computeDf, cosine } from './vector';
 import { WorkingBuffer } from './workingBuffer';
 
 export interface IAssociativeMemoryService {
@@ -120,6 +124,7 @@ const codeFileName = 'code.md';
 const globalScopeKey = 'global';
 const RECONSOLIDATE_THRESHOLD = 0.5;
 const EMBEDDINGS_RETRY_MS = 60_000;
+const DENSE_BACKFILL_BATCH = 32;
 const MAINTAIN_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const MAINTAIN_EVERY_WRITES = 8;
 const CONFIDENCE_RATE = 0.2;
@@ -241,6 +246,8 @@ export class AssociativeMemoryService extends Disposable implements IAssociative
   private embeddingsResolved = false;
   private embeddingsResolvedAt = 0;
   private embeddingsBlockedLogged = false;
+  private embeddingReranker: RecallReranker | null | undefined = undefined;
+  private embeddingRerankerWarned = false;
   private lastMaintainedAt = 0;
   private lastWriteText: string | undefined;
   private lastRecallCue: string | undefined;
@@ -645,13 +652,25 @@ export class AssociativeMemoryService extends Disposable implements IAssociative
     this.lastRecallCue = query.cue;
     this.lastGatingMode = gating.mode;
     let cueDense: readonly number[] | undefined;
+    let embeddings: EmbeddingsClient | undefined;
     try {
-      const embeddings = await this.ensureEmbeddings();
+      embeddings = await this.ensureEmbeddings();
       if (embeddings !== undefined) cueDense = (await embeddings.embed([query.cue]))[0];
     } catch (error) {
       this.backoffEmbeddings();
       this.log.warn('associative memory cue embedding failed; using sparse matching', { error });
     }
+    if (embeddings !== undefined && cueDense !== undefined) {
+      try {
+        const client = embeddings;
+        const dimension = cueDense.length;
+        await this.enqueue(() => this.backfillDenseVectors(client, scoped, dimension));
+      } catch (error) {
+        this.backoffEmbeddings();
+        this.log.warn('associative memory dense vector backfill failed', { error });
+      }
+    }
+    const reranker = this.resolveEmbeddingReranker(cueDense);
     const result = activate(
       query,
       scoped.flatMap((store) => store.listAtoms()),
@@ -661,6 +680,7 @@ export class AssociativeMemoryService extends Disposable implements IAssociative
       this.now(),
       scoped.flatMap((store) => store.listProcedures()),
       cueDense,
+      reranker,
     );
     await this.persistSchemaLinks(scoped, result.trace, this.now());
     const ruled = filterRecallItems(result.items, code.rules);
@@ -1535,6 +1555,90 @@ export class AssociativeMemoryService extends Disposable implements IAssociative
     if (options === undefined) return undefined;
     this.embeddingsClient = createHttpEmbeddingsClient(options);
     return this.embeddingsClient;
+  }
+
+  private async backfillDenseVectors(
+    embeddings: EmbeddingsClient,
+    stores: readonly AssociativeMemoryStore[],
+    dimension: number,
+  ): Promise<void> {
+    for (const store of stores) {
+      const stale = store
+        .listAtoms()
+        .filter((atom) => atom.denseVector === undefined || atom.denseVector.length !== dimension)
+        .slice(0, DENSE_BACKFILL_BATCH);
+      if (stale.length === 0) continue;
+      const texts = [...new Set(stale.map((atom) => atom.text))].filter((text) => text.length > 0);
+      if (texts.length === 0) continue;
+      const vectors = await embeddings.embed(texts);
+      if (vectors.length !== texts.length) {
+        throw new Error('embeddings response count mismatch during dense vector backfill');
+      }
+      const byText = new Map<string, readonly number[]>();
+      for (let index = 0; index < texts.length; index += 1) {
+        const vector = vectors[index];
+        const text = texts[index];
+        if (vector === undefined || text === undefined || vector.length !== dimension) {
+          throw new Error('embeddings response dimension mismatch during dense vector backfill');
+        }
+        byText.set(text, vector);
+      }
+      for (const atom of stale) {
+        const denseVector = byText.get(atom.text);
+        if (denseVector === undefined) continue;
+        await store.putAtom({ ...atom, denseVector });
+      }
+      for (const concept of store.listConcepts()) {
+        const memberVectors = concept.atomIds
+          .map((id) => store.getAtom(id)?.denseVector)
+          .filter(
+            (vector): vector is readonly number[] =>
+              vector !== undefined && vector.length === dimension,
+          );
+        const denseVector = averageDense(memberVectors);
+        const current = concept.denseVector;
+        if (denseVector === undefined && current === undefined) continue;
+        if (
+          denseVector !== undefined &&
+          current !== undefined &&
+          current.length === denseVector.length &&
+          current.every((value, index) => value === denseVector[index])
+        ) {
+          continue;
+        }
+        await store.putConcept({ ...concept, denseVector });
+      }
+    }
+  }
+
+  private resolveEmbeddingReranker(
+    cueDense: readonly number[] | undefined,
+  ): RecallReranker | undefined {
+    if (cueDense === undefined) return undefined;
+    if (resolveEmbeddingsReranker(this.bootstrap) !== 'ebm') return undefined;
+    if (this.embeddingReranker === undefined) {
+      const modelName = this.bootstrap.getEnv(EMBEDDINGS_MODEL_ENV);
+      this.embeddingReranker = resolveEnergyReranker(modelName, cueDense.length) ?? null;
+      if (this.embeddingReranker === null && !this.embeddingRerankerWarned) {
+        this.embeddingRerankerWarned = true;
+        this.log.warn(
+          'associative memory embeddings reranker disabled: unsupported model or dense vector dimension',
+          { model: modelName, dimension: cueDense.length },
+        );
+      }
+    }
+    const reranker = this.embeddingReranker ?? undefined;
+    if (reranker !== undefined && reranker.embeddingDimension !== cueDense.length) {
+      if (!this.embeddingRerankerWarned) {
+        this.embeddingRerankerWarned = true;
+        this.log.warn(
+          'associative memory embeddings reranker disabled: dense vector dimension changed',
+          { dimension: cueDense.length },
+        );
+      }
+      return undefined;
+    }
+    return reranker;
   }
 
   private async ensureCode(): Promise<MemoryCode> {

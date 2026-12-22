@@ -18,6 +18,7 @@ import { ModelsDevImportErrors } from '#/features/providerCatalog/config/errors'
 import { IKosongConfigService } from '#/features/providerCatalog/config/kosongConfig';
 import { IModelsDevImportService } from '#/features/providerCatalog/config/modelsDevImport';
 import {
+  getModelsDevCatalog,
   resetModelsDevUpstreamForTest,
   setModelsDevUpstreamForTest,
 } from '#/features/providerCatalog/config/modelsDevUpstream';
@@ -129,6 +130,19 @@ function fetchJsonRecordingUserAgent(doc: unknown, seen: Array<string | null>): 
       status: 200,
       headers: { 'content-type': 'application/json' },
     });
+  }) as unknown as FetchLike;
+}
+
+function flakyFetch(state: { calls: number; fail: boolean }): FetchLike {
+  return (() => {
+    state.calls += 1;
+    if (state.fail) return Promise.reject(new Error('offline'));
+    return Promise.resolve(
+      new Response(JSON.stringify(CATALOG), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
   }) as unknown as FetchLike;
 }
 
@@ -258,6 +272,24 @@ describe('IModelsDevImportService', () => {
     const { imports } = createHost();
     const err = await expectError2(imports.listModelsDevProviders(), codes.CATALOG_UNAVAILABLE);
     expect(err.message).toContain('models.dev catalog unavailable');
+  });
+
+  it('cools down stale catalog refetches after an upstream failure', async () => {
+    const state = { now: 1_000_000, calls: 0, fail: false };
+    setModelsDevUpstreamForTest({ fetchImpl: flakyFetch(state), now: () => state.now });
+    expect(await getModelsDevCatalog('test-agent')).toEqual(CATALOG);
+    expect(await getModelsDevCatalog('test-agent')).toEqual(CATALOG);
+    expect(state.calls).toBe(1);
+    state.now += 10 * 60 * 1000 + 1;
+    state.fail = true;
+    expect(await getModelsDevCatalog('test-agent')).toEqual(CATALOG);
+    expect(state.calls).toBe(2);
+    expect(await getModelsDevCatalog('test-agent')).toEqual(CATALOG);
+    expect(state.calls).toBe(2);
+    state.now += 60_000;
+    state.fail = false;
+    expect(await getModelsDevCatalog('test-agent')).toEqual(CATALOG);
+    expect(state.calls).toBe(3);
   });
 
   it('imports a catalog entry as provider + aliases without touching the default pointers', async () => {

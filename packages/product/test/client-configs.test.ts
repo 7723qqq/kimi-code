@@ -602,6 +602,58 @@ describe('region awareness', () => {
       expect.anything(),
     );
   });
+
+  it('partitions memory and disk caches by the base URL override', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'client-configs-baseurl-'));
+    cacheDir = join(home, 'cache', 'client-configs');
+    const configB = {
+      version: 1,
+      config: { k4: { min_tokens_to_hint: 100_000, cache_duration: 300 } },
+    } as const;
+    try {
+      baseUrlOverride = 'https://one.example.test';
+      const fetchA = jest.fn(() => Promise.resolve(jsonResponse(ENVELOPE)));
+      const first = await client.get('estimated_cache_duration', configSchema, {
+        fetchImpl: fetchA as unknown as (
+          input: string | URL | Request,
+          init?: RequestInit,
+        ) => Promise<Response>,
+      });
+      expect(first).toEqual(CONFIG);
+      expect(client.peek('estimated_cache_duration', configSchema)).toEqual(CONFIG);
+
+      baseUrlOverride = 'https://two.example.test';
+      expect(client.peek('estimated_cache_duration', configSchema)).toBeUndefined();
+      const fetchB = jest.fn(() =>
+        Promise.resolve(jsonResponse({ name: 'estimated_cache_duration', config: configB })),
+      );
+      const second = await client.get('estimated_cache_duration', configSchema, {
+        fetchImpl: fetchB as unknown as (
+          input: string | URL | Request,
+          init?: RequestInit,
+        ) => Promise<Response>,
+      });
+      expect(second).toEqual(configB);
+      expect(fetchA).toHaveBeenCalledTimes(1);
+      expect(fetchB).toHaveBeenCalledTimes(1);
+      const files = await readdir(join(home, 'cache', 'client-configs'));
+      expect(files.length).toBe(2);
+
+      baseUrlOverride = 'https://one.example.test';
+      const fetchC = jest.fn(() => Promise.resolve(jsonResponse(ENVELOPE)));
+      expect(
+        await client.get('estimated_cache_duration', configSchema, {
+          fetchImpl: fetchC as unknown as (
+            input: string | URL | Request,
+            init?: RequestInit,
+          ) => Promise<Response>,
+        }),
+      ).toEqual(CONFIG);
+      expect(fetchC).not.toHaveBeenCalled();
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('client upgrade policy', () => {

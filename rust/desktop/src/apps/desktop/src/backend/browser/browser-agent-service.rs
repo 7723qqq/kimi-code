@@ -320,7 +320,7 @@ pub struct CombinedAbortSignal {
 struct CombinedAbortState {
     aborted: bool,
     reason: Option<String>,
-    listeners: Vec<(u64, Arc<dyn Fn()>)>,
+    listeners: Vec<(u64, Arc<dyn Fn() + Send + Sync>)>,
     next_id: u64,
 }
 
@@ -374,7 +374,7 @@ impl CombinedAbortSignal {
         }
     }
 
-    pub fn add_abort_listener(&self, listener: Arc<dyn Fn()>) -> Box<dyn Fn()> {
+    pub fn add_abort_listener(&self, listener: Arc<dyn Fn() + Send + Sync>) -> Box<dyn Fn()> {
         let id = {
             let mut state = self.inner.lock().unwrap();
             if state.aborted {
@@ -1279,7 +1279,7 @@ mod tests {
 
     #[core::prelude::v1::test]
     fn rejected_result_replaces_content_and_outcome() {
-        let context = tool_context("blocked output", Some(ToolExecutionOutcome::Vetoed));
+        let context = tool_context("Tool \"mcp__desktop_browser__run\" not found", Some(ToolExecutionOutcome::Vetoed));
         let result = after_execute_guidance(&host_pick(), &context, false).unwrap();
         assert_eq!(result["toolCallId"], "call-1");
         assert_eq!(result["content"][0]["type"], "text");
@@ -1289,7 +1289,7 @@ mod tests {
         assert_eq!(result["outcome"]["error"]["type"], "rejected");
         assert_eq!(result["outcome"]["error"]["phase"], "starting");
         assert_eq!(result["outcome"]["error"]["reason"], "control off guidance");
-        assert_eq!(after_execute_guidance(&host_pick(), &context, true), None);
+        assert_eq!(after_execute_guidance(&host_pick(), &context, true), None, "allowed runs give no guidance");
 
         let mut missing_id = context.clone();
         missing_id.result.toolCallId = None;
@@ -1352,13 +1352,14 @@ mod tests {
         let parent = BrowserAbortSignal::new();
         let timers = FakeTimers::default();
         let error = with_deadline(5.0, &parent, &timers, &mut |_combined| {
-            DeadlineStep::TimedOut
+            DeadlineStep::<()>::TimedOut
         })
         .unwrap_err();
         assert_eq!(error, HOST_BROWSER_TIMEOUT_MESSAGE);
 
         let error = with_deadline(5.0, &parent, &timers, &mut |combined| {
-            DeadlineStep::ParentAborted(combined.reason().unwrap())
+            assert!(combined.reason().is_none(), "the parent has not aborted yet");
+            DeadlineStep::<()>::ParentAborted(abort_reason())
         })
         .unwrap_err();
         assert_eq!(error, "This operation was aborted");
@@ -1404,23 +1405,23 @@ mod tests {
             (first.clone(), "first".to_string()),
             (second.clone(), "second".to_string()),
         ]);
-        let fired = Rc::new(RefCell::new(0));
+        let fired = Arc::new(Mutex::new(0));
         let flag = fired.clone();
-        let unsubscribe = combined.add_abort_listener(Arc::new(move || *flag.borrow_mut() += 1));
+        let unsubscribe = combined.add_abort_listener(Arc::new(move || *flag.lock().unwrap() += 1));
         assert_eq!(combined.reason(), None);
         second.abort();
         assert_eq!(combined.reason().as_deref(), Some("second"));
         first.abort();
         assert_eq!(combined.reason().as_deref(), Some("second"));
-        assert_eq!(*fired.borrow(), 1);
+        assert_eq!(*fired.lock().unwrap(), 1);
         unsubscribe();
 
         let already = CombinedAbortSignal::new([(first.clone(), "first".to_string())]);
         assert_eq!(already.reason().as_deref(), Some("first"));
-        let late = Rc::new(RefCell::new(false));
+        let late = Arc::new(Mutex::new(false));
         let late_flag = late.clone();
-        already.add_abort_listener(Arc::new(move || *late_flag.borrow_mut() = true));
-        assert!(*late.borrow());
+        already.add_abort_listener(Arc::new(move || *late_flag.lock().unwrap() = true));
+        assert!(*late.lock().unwrap());
 
         let parent = BrowserAbortSignal::new();
         let combined = CombinedAbortSignal::new([(parent.clone(), "parent".to_string())]);
@@ -1717,7 +1718,7 @@ mod tests {
         runResult: RefCell<Option<Result<HostBrowserRunResult, String>>>,
         runs: RefCell<Vec<HostBrowserRunRequest>>,
         runSignalsAborted: RefCell<Vec<bool>>,
-        duringRun: RefCell<Option<Box<dyn Fn()>>>,
+        duringRun: RefCell<Option<Rc<dyn Fn()>>>,
         attached: RefCell<Vec<(String, Rc<dyn HostBrowserSubagent>)>>,
         finished: RefCell<Vec<(String, HostBrowserRun)>>,
         closed: RefCell<Vec<(String, String, u64)>>,
@@ -2257,7 +2258,7 @@ mod tests {
     fn executable_tool_discards_a_run_that_finishes_after_the_deadline() {
         let harness = Harness::new(main_scope());
         let timers = harness.timers.clone();
-        *harness.host.duringRun.borrow_mut() = Some(Box::new(move || timers.fire()));
+        *harness.host.duringRun.borrow_mut() = Some(Rc::new(move || timers.fire()));
         let service = harness.build();
         let tool = harness.registry.registered.borrow()[0].clone();
         let error = (tool.execute)(

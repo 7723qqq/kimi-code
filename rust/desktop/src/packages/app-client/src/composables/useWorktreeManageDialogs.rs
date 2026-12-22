@@ -282,7 +282,7 @@ mod tests {
         assert_eq!(close_decision(None), CloseOutcome::Closed);
         let busy = DeleteDialogState::Session { sessionId: "s".into(), busy: true, deleteBranch: false, hasBranch: true, otherSessions: 0 };
         assert_eq!(close_decision(Some(&busy)), CloseOutcome::Blocked);
-        let idle = DeleteDialogState::Session { busy: false, ..busy };
+        let idle = DeleteDialogState::Session { sessionId: "s".into(), busy: false, deleteBranch: false, hasBranch: true, otherSessions: 0 };
         assert_eq!(close_decision(Some(&idle)), CloseOutcome::Closed);
         assert_eq!(close_decision(Some(&DeleteDialogState::Confirm { batch: vec![], deleteBranch: false })), CloseOutcome::ClosedWithCancelTrack);
         assert_eq!(close_decision(Some(&DeleteDialogState::Result { batchId: 1 })), CloseOutcome::ClosedAndDropBatch);

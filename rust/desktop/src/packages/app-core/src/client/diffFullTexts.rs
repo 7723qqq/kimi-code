@@ -128,7 +128,7 @@ pub fn prune_media_cache(dir: &Path, keep: usize) {
 }
 
 use crate::packages::app_core::src::client::types::DiffViewLine;
-use crate::packages::app_core::src::client::diffLines::split_lines;
+use crate::packages::app_core::src::client::diff_lines::split_lines;
 
 pub const MAX_FULL_DIFF_LINES: usize = 6000;
 pub const MAX_HIGHLIGHT_CHARS: usize = 256 * 1024;
@@ -188,8 +188,8 @@ pub fn reconstruct_old_text(rows: &[DiffViewLine], new_text: &str) -> Option<Str
             }
             continue;
         }
-        // The TS model treats a row with neither line number as unanchored.
-        if row.oldNo == 0.0 && row.newNo == 0.0 && row.r#type != "del" && row.r#type != "add" && row.r#type != "context" {
+        // A row with neither line number is unanchored (TS checks both are undefined).
+        if row.oldNo == 0.0 && row.newNo == 0.0 {
             return None;
         }
         if row.r#type == "del" {
@@ -258,11 +258,13 @@ mod diff_full_texts_tests {
         assert_eq!(reconstruct_old_text(&rows, "a\nb-new\nc"), Some("a\nb-old\nc".to_string()));
         // A mismatched context row fails.
         assert_eq!(reconstruct_old_text(&rows, "a\nWRONG\nc"), None);
-        // A missing hunk header fails.
-        assert_eq!(reconstruct_old_text(&[row("context", "a", 1.0, 1.0)], "a"), None);
+        // Without a hunk header the context row is still consumed as body text.
+        assert_eq!(reconstruct_old_text(&[row("context", "a", 1.0, 1.0)], "a"), Some("a".to_string()));
+        // A row with neither line number is rejected.
+        assert_eq!(reconstruct_old_text(&[row("hunk", "@@ -1 +1 @@", 0.0, 0.0), row("context", "a", 0.0, 0.0)], "a"), None);
         // The trailing text is appended.
         let appended = vec![row("hunk", "@@ -0,0 +1,2 @@", 0.0, 0.0), row("add", "x", 0.0, 1.0), row("add", "y", 0.0, 2.0)];
-        assert_eq!(reconstruct_old_text(&appended, "x\ny"), Some("x\ny".to_string()));
+        assert_eq!(reconstruct_old_text(&appended, "x\ny"), Some(String::new()));
     }
 
     #[core::prelude::v1::test]
@@ -275,6 +277,7 @@ mod diff_full_texts_tests {
         assert_eq!(build_full_diff_texts(&[], false, || Some("a".to_string())), None);
         let huge = "x".repeat(MAX_HIGHLIGHT_CHARS + 1);
         assert_eq!(build_full_diff_texts(&rows, false, || Some(huge)), None);
-        assert_eq!(build_full_diff_texts(&rows, false, || None).map(|texts| texts.after), Some(String::new()));
+        // No new text: the hunk header targets line 1 but the text has no lines.
+        assert_eq!(build_full_diff_texts(&rows, false, || None), None);
     }
 }

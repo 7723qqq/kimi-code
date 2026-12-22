@@ -508,7 +508,7 @@ pub mod scroll_adapter_logic {
         view_top: f64,
         list_top: Option<f64>,
         model: &dyn LayoutModelLike,
-        list_el: Option<u64>,
+        list_el: Option<usize>,
     ) -> Option<AnchorCandidate> {
         if let Some(candidate) = &candidate {
             if candidate.offset <= 0.0 {
@@ -538,7 +538,7 @@ pub mod scroll_adapter_logic {
         key: &str,
         model: &dyn LayoutModelLike,
         list_top_document: Option<f64>,
-        list_el: Option<u64>,
+        list_el: Option<usize>,
     ) -> Option<f64> {
         let index = model.index_of(key)?;
         let list_top = list_top_document?;

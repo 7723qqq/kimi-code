@@ -221,7 +221,7 @@ pub fn rebind_composer_snapshot_media(
             if !current.mediaType.is_empty() {
                 target.media_type = Some(current.mediaType.clone());
             }
-            target.size = Some(current.size);
+            target.size = current.size;
         }
     }
     result
@@ -338,7 +338,7 @@ mod tests {
             fileId: "new-f".to_string(),
             sessionId: "new-s".to_string(),
             mediaType: "image/webp".to_string(),
-            size: 42.0,
+            size: Some(42.0),
             ..Default::default()
         }];
         let rebound = rebind_composer_snapshot_media(&snapshot, &media);

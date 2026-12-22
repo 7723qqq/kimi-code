@@ -22,7 +22,7 @@ import { t } from '#/i18n';
 import type { MigrateCommandOptions } from '#/migration/command';
 
 import { CLI_SHUTDOWN_TIMEOUT_MS, CLI_UI_MODE, PROCESS_NAME } from '../constant/app';
-import { cleanupStaleNativeCacheForCurrent } from '../native/native-assets';
+import { scheduleStaleAssetCacheCleanup } from '../native/cache-maintenance';
 import { nativeAssetSmokeRequested } from '../native/smoke-gate';
 import { startupTrace } from '../utils/startup-trace';
 import { createProgram } from './commands';
@@ -96,7 +96,7 @@ export async function handleMainCommand(
   }
 
   if (validated.uiMode === 'print') {
-    scheduleNativeCacheCleanup();
+    scheduleStaleAssetCacheCleanup();
     const { runPrompt } = await import('./run-prompt');
     await runPrompt(validated.options, version);
     return { headlessCompleted: true };
@@ -104,7 +104,7 @@ export async function handleMainCommand(
 
   startupTrace('runShell:begin');
   const { runShell } = await import('./run-shell');
-  scheduleNativeCacheCleanup();
+  scheduleStaleAssetCacheCleanup();
   await runShell(validated.options, version, {
     startupWarnings,
     ...(programResumeToken === undefined ? {} : { programResumeToken }),
@@ -206,22 +206,6 @@ export function main(): void {
     });
 }
 
-let nativeCacheCleanupScheduled = false;
-
-function scheduleNativeCacheCleanup(): void {
-  if (nativeCacheCleanupScheduled) return;
-  nativeCacheCleanupScheduled = true;
-
-  // Start the background cleanup of stale native cache. Fire-and-forget; must not block startup or throw.
-  queueMicrotask(() => {
-    try {
-      cleanupStaleNativeCacheForCurrent();
-    } catch {
-      // ignore: cache GC must never affect process startup
-    }
-  });
-}
-
 async function bootstrap(): Promise<void> {
   const programResumeToken = takeProgramResumeToken(process.env);
   // Configure the host-side diagnostic logger first: every symbol below this
@@ -243,7 +227,7 @@ async function bootstrap(): Promise<void> {
   // The smoke module pulls the native search/index stack; only pay for it
   // when the smoke gate (the single owner of the trigger) says it will run.
   if (nativeAssetSmokeRequested()) {
-    scheduleNativeCacheCleanup();
+    scheduleStaleAssetCacheCleanup();
     const { runNativeAssetSmokeIfRequested } = await import('../native/smoke');
     if (runNativeAssetSmokeIfRequested()) return;
   }

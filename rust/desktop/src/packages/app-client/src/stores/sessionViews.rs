@@ -97,6 +97,7 @@ pub fn to_session_base(session: &ViewSession, formatted_time: impl Fn(&str) -> S
         busy: is_main_turn_active(in_flight, Some(session.mainTurnActive), None),
         pendingInteraction: session.pendingInteraction.clone(),
         lastTurnReason: session.lastTurnReason.clone(),
+        updatedAt: session.updatedAt.clone(),
     }
 }
 

@@ -5,7 +5,7 @@
 //! identity key.
 #![allow(dead_code, unused_imports, non_snake_case, non_upper_case_globals)]
 
-use crate::packages::app_core::src::lib::formatZonedDateTime::{days_from_civil, local_civil_from_unix_secs};
+use crate::packages::app_core::src::lib::format_zoned_date_time::{days_from_civil, local_civil_from_unix_secs};
 
 pub const TS_SOURCE: &str = "packages/app-client/src/client/useSessionAdmin.ts";
 pub const TS_LINES: usize = 375;
@@ -80,7 +80,7 @@ pub fn iso_of_ms(ms: i64) -> String {
     let millis = ms.rem_euclid(1000);
     let days = secs.div_euclid(86_400);
     let rest = secs.rem_euclid(86_400);
-    let (y, m, d) = crate::packages::app_core::src::lib::formatZonedDateTime::epoch_to_ymd(days * 86_400);
+    let (y, m, d) = crate::packages::app_core::src::lib::format_zoned_date_time::epoch_to_ymd(days * 86_400);
     let (hh, mm, ss) = (rest / 3600, (rest % 3600) / 60, rest % 60);
     format!("{y:04}-{m:02}-{d:02}T{hh:02}:{mm:02}:{ss:02}.{millis:03}Z")
 }

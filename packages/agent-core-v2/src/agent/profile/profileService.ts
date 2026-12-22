@@ -68,7 +68,7 @@ import { drivesThinkingThroughTraits, modelSupportsThinkingEffort, normalizeRequ
 import { blockedErrorMessage, IManagedPolicyService, modelPolicyViolation, type ManagedModelsPolicy } from "#/app/managedPolicy/managedPolicy";
 import { extractAgentsMdPathsFromSystemPrompt, prepareSystemPromptContext, splitAgentsMdFiles, type LoadedAgentsMd } from "./context";
 import type { ApplyProfileOptions, BindAgentInput, ProfileBindingSnapshot, ProfileData, ProfileModelContext, ProfileServiceOptions, ProfileSetModelResult, ProfileUpdateData } from "./profile";
-import { profileActiveToolsKey, ConfigUpdate, ProfileBind, profileKey, ToolsResetActiveTools, ToolsSetActiveTools, WarningIssued, profileManagedFallbackWarningsKey, type ActiveToolsState, type ConfigUpdatePayload, type ProfileModelState } from "./profileOps";
+import { profileActiveToolsKey, ConfigUpdate, ProfileBind, profileFrozenSkillListingKey, profileKey, ProfileSkillListingFrozen, ToolsResetActiveTools, ToolsSetActiveTools, WarningIssued, profileManagedFallbackWarningsKey, type ActiveToolsState, type ConfigUpdatePayload, type ProfileModelState } from "./profileOps";
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 
 export type { WarningEvent } from '#/errors';
@@ -141,7 +141,6 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
   private activeProfile: ResolvedAgentProfile | undefined;
   private registered = false;
 
-  private frozenSkillListing: string | undefined;
   private frozenPluginSections: string | undefined;
   private readonly modelAdaptationCache = new Map<string, string | undefined>();
 
@@ -222,7 +221,6 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     this._register(
       eventBus.subscribe(CompactionCompleted, (event) => {
         if (event.agentId === this.scopeContext.agentId) {
-          this.frozenSkillListing = undefined;
           this.skillCatalog.resetCatalogWindow?.();
         }
       }),
@@ -234,6 +232,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     this.registered = true;
     this.states.contributeState(profileKey);
     this.states.contributeState(profileActiveToolsKey);
+    this.states.contributeState(profileFrozenSkillListingKey);
     this.states.contributeState(profileActiveToolNamesOverlayKey);
     this.states.contributeState(profileAgentsMdWarningKey);
     this.states.contributeState(profileEmittedThinkingEffortWarningsKey);
@@ -1167,8 +1166,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
 
   private async resolveModelAdaptation(wire: string | undefined): Promise<string | undefined> {
     if (wire === undefined) return undefined;
-    const cached = this.modelAdaptationCache.get(wire);
-    if (cached !== undefined) return cached;
+    if (this.modelAdaptationCache.has(wire)) return this.modelAdaptationCache.get(wire);
     const loaded = await loadCuratedAdaptation(wire, this.log);
     this.modelAdaptationCache.set(wire, loaded);
     return loaded;
@@ -1210,31 +1208,47 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
         profile,
         global: this.config.get<ToolsConfig>(TOOLS_SECTION),
         sessionDisabledTools: this.sessionToolPolicy.disabledTools(),
+        sessionAllowedTools: this.sessionToolPolicy.allowedTools(),
       },
       name,
       source,
     );
   }
 
+  private get frozenSkillListing(): string | undefined {
+    return this.states.get(profileFrozenSkillListingKey);
+  }
+
   private async resolveSkillListing(pendingModelAlias?: string): Promise<string> {
-    if (this.frozenSkillListing !== undefined) return this.frozenSkillListing;
+    const frozen = this.frozenSkillListing;
+    if (frozen !== undefined) return frozen;
+    let listing: string | undefined;
     try {
       await this.skillCatalog.ready;
+      const alreadyFrozen = this.frozenSkillListing;
+      if (alreadyFrozen !== undefined) return alreadyFrozen;
       if (this.skillCatalog.catalog === undefined) return '';
       const model = this.resolveModelForThinking(this.modelAlias ?? pendingModelAlias);
       const capabilities = capabilityOf(model);
       const rawContextWindow = capabilities.max_input_tokens ?? capabilities.max_context_tokens;
-      const listing = this.skillCatalog.catalog.getModelSkillListing({
+      listing = this.skillCatalog.catalog.getModelSkillListing({
         contextWindowTokens: rawContextWindow > 0 ? rawContextWindow : undefined,
         usage: this.skillCatalog.getUsageSnapshot?.(),
         nowMs: this.skillCatalog.getCatalogWindowMs?.(),
       });
-      this.frozenSkillListing = listing;
-      return listing;
     } catch (error) {
       this.log.warn('skill listing resolution failed', { error });
       return '';
     }
+    const alreadyFrozen = this.frozenSkillListing;
+    if (alreadyFrozen !== undefined) return alreadyFrozen;
+    await this.dispatcher.dispatch(
+      new ProfileSkillListingFrozen({
+        agentId: this.scopeContext.agentId,
+        listing,
+      }),
+    );
+    return this.frozenSkillListing ?? listing;
   }
 
   private async resolvePluginSections(): Promise<string> {

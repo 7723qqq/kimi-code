@@ -1,8 +1,7 @@
 [toolchain]
 # gpui-kit 0.13 requires nightly. Audited against rustc 1.99.0-nightly
-# (b940084d7 2026-09-28) = nightly-2026-09-29. Pin to that dated channel
-# once it is downloadable on the build machine; unpinned nightly is NOT
-# reproducible. Bump deliberately and re-run cargo check.
-channel = "nightly"
+# (b940084d7 2026-09-28) = nightly-2026-09-29. Pinned to that dated channel:
+# unpinned nightly is NOT reproducible. Bump deliberately and re-run cargo check.
+channel = "nightly-2026-09-29"
 targets = ["x86_64-pc-windows-msvc"]
 components = ["rustfmt"]

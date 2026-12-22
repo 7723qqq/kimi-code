@@ -52,11 +52,14 @@ pub struct DraftHistoryState {
 /// type matches (draftEntry only for the two known values).
 pub fn landed_draft_state(state: Option<&Value>) -> DraftHistoryState {
     let record = state.and_then(Value::as_object);
-    let get_str = |key: &str| record.and_then(|record| record.get(key)).and_then(Value::as_str).map(str::to_string);
+    let get_str = |map: Option<&serde_json::Map<String, Value>>, key: &str| {
+        map.and_then(|map| map.get(key)).and_then(Value::as_str).map(str::to_string)
+    };
+    let draft_entry = get_str(record, "draftEntry");
     DraftHistoryState {
-        draftWorkspaceId: get_str("draftWorkspaceId"),
-        draftEntry: DraftEntry::parse(get_str("draftEntry").as_deref()),
-        draftKey: get_str("draftKey"),
+        draftWorkspaceId: get_str(record, "draftWorkspaceId"),
+        draftEntry: DraftEntry::parse(draft_entry.as_deref()),
+        draftKey: get_str(record, "draftKey"),
     }
 }
 
@@ -64,7 +67,7 @@ pub fn landed_draft_state(state: Option<&Value>) -> DraftHistoryState {
 pub fn current_draft_state(active_workspace_id: Option<&str>, draft_entry: Option<DraftEntry>, new_key: &str) -> Option<DraftHistoryState> {
     active_workspace_id.map(|workspace| DraftHistoryState {
         draftWorkspaceId: Some(workspace.to_string()),
-        draftEntry,
+        draftEntry: draft_entry.clone(),
         draftKey: Some(new_key.to_string()),
     })
 }

@@ -62,6 +62,52 @@ function stableStringify(value: unknown): string {
     .join(',')}}`;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string');
+}
+
+function isNumberArray(value: unknown): value is number[] {
+  return (
+    Array.isArray(value) &&
+    value.every((item) => typeof item === 'number' && Number.isFinite(item))
+  );
+}
+
+function isCommitRecord(value: unknown): value is CommitRecord {
+  if (!isRecord(value)) return false;
+  return (
+    typeof value['sha'] === 'string' &&
+    typeof value['date'] === 'string' &&
+    typeof value['author'] === 'string' &&
+    typeof value['subject'] === 'string' &&
+    typeof value['body'] === 'string' &&
+    isStringArray(value['files'])
+  );
+}
+
+function isGitMemoryIndex(value: unknown): value is GitMemoryIndex {
+  if (!isRecord(value)) return false;
+  const commits = value['commits'];
+  const byPath = value['byPath'];
+  const dirs = value['dirs'];
+  return (
+    typeof value['version'] === 'number' &&
+    typeof value['repoRoot'] === 'string' &&
+    typeof value['headSha'] === 'string' &&
+    typeof value['window'] === 'number' &&
+    typeof value['computedAt'] === 'string' &&
+    Array.isArray(commits) &&
+    commits.every(isCommitRecord) &&
+    isRecord(byPath) &&
+    Object.values(byPath).every(isNumberArray) &&
+    isStringArray(dirs)
+  );
+}
+
 export async function readIndex(
   path: string,
   headSha: string,
@@ -79,12 +125,12 @@ export async function readIndex(
   } catch {
     return { kind: 'corrupt' };
   }
-  if (typeof parsed !== 'object' || parsed === null) return { kind: 'corrupt' };
-  const index = parsed as GitMemoryIndex;
-  if (index.version !== GIT_MEMORY_INDEX_VERSION) return { kind: 'miss' };
-  if (index.headSha !== headSha) return { kind: 'miss' };
-  if (index.window !== window) return { kind: 'miss' };
-  return { kind: 'hit', index };
+  if (!isRecord(parsed)) return { kind: 'corrupt' };
+  if (parsed['version'] !== GIT_MEMORY_INDEX_VERSION) return { kind: 'miss' };
+  if (parsed['headSha'] !== headSha) return { kind: 'miss' };
+  if (parsed['window'] !== window) return { kind: 'miss' };
+  if (!isGitMemoryIndex(parsed)) return { kind: 'corrupt' };
+  return { kind: 'hit', index: parsed };
 }
 
 export async function readAnyIndex(path: string): Promise<GitMemoryIndex | undefined> {
@@ -95,8 +141,8 @@ export async function readAnyIndex(path: string): Promise<GitMemoryIndex | undef
     return undefined;
   }
   try {
-    const parsed = JSON.parse(raw) as GitMemoryIndex;
-    if (typeof parsed !== 'object' || parsed === null) return undefined;
+    const parsed: unknown = JSON.parse(raw);
+    if (!isGitMemoryIndex(parsed)) return undefined;
     if (parsed.version !== GIT_MEMORY_INDEX_VERSION) return undefined;
     return parsed;
   } catch {
@@ -120,11 +166,19 @@ export async function removeLegacyIndex(repoRoot: string): Promise<boolean> {
   }
 }
 
-export async function writeIndex(path: string, index: GitMemoryIndex): Promise<boolean> {
+export async function writeIndex(
+  path: string,
+  index: GitMemoryIndex,
+  shouldCommit?: () => boolean,
+): Promise<boolean> {
   const tmpPath = `${path}.${randomBytes(6).toString('hex')}.tmp`;
   try {
     await mkdir(dirname(path), { recursive: true });
     await writeFile(tmpPath, `${stableStringify(index)}\n`, 'utf8');
+    if (shouldCommit !== undefined && !shouldCommit()) {
+      await rm(tmpPath, { force: true }).catch(() => {});
+      return false;
+    }
     await rename(tmpPath, path);
     return true;
   } catch {

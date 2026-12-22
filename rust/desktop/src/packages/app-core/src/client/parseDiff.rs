@@ -319,7 +319,9 @@ pub fn parse_diff(diff: &str) -> Vec<DiffViewLine> {
             continue;
         }
         let mut chars = raw.chars();
-        let marker = chars.next().unwrap_or(' ');
+        let Some(marker) = chars.next() else {
+            continue;
+        };
         let text: String = chars.collect();
         let push = |lines: &mut Vec<DiffViewLine>, kind: &str, text: &str, old_no: i64, new_no: i64| {
             lines.push(DiffViewLine { r#type: kind.to_string(), text: text.to_string(), oldNo: old_no as f64, newNo: new_no as f64 });

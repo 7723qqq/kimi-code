@@ -135,7 +135,7 @@ export function restoreLoopJournal(records: readonly WireRecord[]): LoopJournalS
     if (result.cut === undefined) continue;
     const removed = contextRecords.splice(result.cut.index);
     const survivingPromptIds = new Set(contextRecords.flatMap((entry) => {
-      if (entry.type !== 'turn.prompt' || typeof entry['promptId'] !== 'string') return [];
+      if ((entry.type !== 'turn.prompt' && entry.type !== 'turn.steer') || typeof entry['promptId'] !== 'string') return [];
       return [entry['promptId']];
     }));
     for (const entry of removed) {

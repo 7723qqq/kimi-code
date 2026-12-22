@@ -151,6 +151,21 @@ export interface RecallTraceNode {
   readonly salience?: number;
 }
 
+export interface RecallRerankCandidate {
+  readonly id: string;
+  readonly text: string;
+  readonly denseVector: readonly number[];
+}
+
+export interface RecallReranker {
+  readonly embeddingDimension: number;
+  scoreCandidates(
+    cue: string,
+    cueDense: readonly number[],
+    candidates: readonly RecallRerankCandidate[],
+  ): ReadonlyMap<string, number>;
+}
+
 export interface RecallDrop {
   readonly id: string;
   readonly rule: string;

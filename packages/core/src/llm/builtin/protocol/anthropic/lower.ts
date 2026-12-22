@@ -314,13 +314,17 @@ function markMessageCacheBreakpoint(
 
 const MAX_CACHE_BREAKPOINTS = 4;
 
+function countMessageCacheBreakpoints(content: readonly NativePart[]): number {
+  return content.filter((block) => block.cache_control !== undefined).length;
+}
+
 function countCacheBreakpoints(
   messages: readonly NativeMessage[],
   tools: readonly { readonly cache_control?: unknown }[],
 ): number {
   let count = 0;
   for (const message of messages) {
-    count += messageContent(message).filter((block) => block.cache_control !== undefined).length;
+    count += countMessageCacheBreakpoints(messageContent(message));
   }
   for (const tool of tools) {
     if (tool.cache_control !== undefined) count += 1;
@@ -344,11 +348,13 @@ function annotateCache(module: AnthropicNativeModule): AnthropicNativeModule {
   const markWithinBudget = (index: number, keepExisting = false): void => {
     const message = messages[index];
     if (message === undefined || budget <= 0) return;
-    const hadBreakpoint = hasCacheControl(messageContent(message));
+    const before = countMessageCacheBreakpoints(messageContent(message));
     const marked = markMessageCacheBreakpoint(message, keepExisting);
     if (marked === message) return;
+    const added = countMessageCacheBreakpoints(messageContent(marked)) - before;
+    if (added > budget) return;
     messages[index] = marked;
-    if (!hadBreakpoint) budget -= 1;
+    budget -= added;
   };
   if (messages.length > 0) {
     markWithinBudget(messages.length - 1);

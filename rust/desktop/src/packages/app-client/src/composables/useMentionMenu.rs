@@ -1,11 +1,11 @@
 //! Port of `packages/app-client/src/composables/useMentionMenu.ts`.
 #![allow(dead_code, unused_imports, unused_variables, non_snake_case, non_upper_case_globals)]
 
-use crate::packages::app_client::src::lib::sessionReferences::SessionMentionCandidate;
+use crate::packages::app_client::src::lib::session_references::SessionMentionCandidate;
 use crate::packages::app_composer::src::features::attachment::entry::{AttachmentEntry, AttachmentKind};
 use crate::packages::app_core::src::api::types::AppSkill;
 use crate::packages::app_core::src::client::types::FileItem;
-use crate::packages::app_core::src::lib::slashCommands::{
+use crate::packages::app_core::src::lib::slash_commands::{
     skill_directory_name, skill_identity, skill_source_kind, SkillRef,
 };
 use crate::prelude::*;
@@ -1304,7 +1304,7 @@ mod tests {
         menu.select(&item);
         assert_eq!(menu.deps.text, "src/report.ts");
         assert!(menu.dismissed);
-        menu.deps.text = "@rep";
+        menu.deps.text = "@rep".into();
         menu.update();
         assert!(!menu.open);
     }

@@ -28,23 +28,27 @@ function projectRequest(
   strict: boolean,
   options: StructurePolicyOptions,
 ): LlmRequest {
+  const kind = request.attributes?.kind;
+  const allowCompact = kind === undefined || kind === 'loop';
+  const effectiveOptions =
+    allowCompact || options.compact === undefined ? options : { ...options, compact: undefined };
   const project = strict ? projectMessagesStrict : projectMessages;
-  if (options.onRepair === undefined) {
+  if (effectiveOptions.onRepair === undefined) {
     return {
       ...request,
       content: {
         ...request.content,
-        messages: project(request.content.messages, options),
+        messages: project(request.content.messages, effectiveOptions),
       },
     };
   }
   const notices: LlmNoticeInput[] = [];
   const report: LlmNoticeSink = (notice) => {
     notices.push(notice);
-    options.report?.(notice);
+    effectiveOptions.report?.(notice);
   };
-  const messages = project(request.content.messages, { ...options, report });
-  options.onRepair(notices);
+  const messages = project(request.content.messages, { ...effectiveOptions, report });
+  effectiveOptions.onRepair(notices);
   return {
     ...request,
     content: { ...request.content, messages },

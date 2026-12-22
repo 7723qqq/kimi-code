@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 
 type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
@@ -137,7 +138,7 @@ export class ClientConfigClient {
   }
 
   private cacheKeyFor(name: string, path: string | undefined): string {
-    return `${this.region()}:${path ?? CLIENT_CONFIGS_PATH}:${name}`;
+    return `${this.baseUrl()}\0${this.region()}\0${path ?? CLIENT_CONFIGS_PATH}\0${name}`;
   }
 
   private cacheFileFor(name: string, options: ClientConfigFetchOptions): string | undefined {
@@ -145,7 +146,8 @@ export class ClientConfigClient {
     if (options.cacheFile !== undefined) return options.cacheFile;
     const dir = this.environment.cacheDir();
     if (dir === undefined) return undefined;
-    return join(dir, `${encodeURIComponent(this.cacheKeyFor(name, options.path))}.json`);
+    const key = this.cacheKeyFor(name, options.path);
+    return join(dir, `${createHash('sha256').update(key).digest('hex')}.json`);
   }
 }
 

@@ -266,8 +266,8 @@ mod tests {
         let schema = browser_run_tool_schema();
         let timeout = schema.properties.get("timeoutMs").unwrap();
         assert_eq!(timeout["type"], json!("integer"));
-        assert_eq!(timeout["minimum"], json!(1));
-        assert_eq!(timeout["maximum"], json!(120000));
+        assert_eq!(timeout["minimum"].as_f64(), Some(1.0));
+        assert_eq!(timeout["maximum"].as_f64(), Some(120000.0));
         let description = timeout["description"].as_str().unwrap_or_default();
         assert!(
             description.contains("Range depends on the operation: 1–120000 for tab.wait_for_load; 1–30000 for page.wait_for."),
@@ -327,7 +327,8 @@ mod tests {
             describe_usage("index"),
             "Supply exactly one of value, label, index for page.element.select_option."
         );
-        assert_eq!(describe_usage("url"), "Supply exactly one of url, query for browser.create_tab.");
+        // `url` is required for tab.navigate and an exclusive choice for create_tab.
+        assert_eq!(describe_usage("url"), "Required for tab.navigate. Supply exactly one of url, query for browser.create_tab.");
         assert_eq!(describe_usage("no-such-field"), "");
     }
 

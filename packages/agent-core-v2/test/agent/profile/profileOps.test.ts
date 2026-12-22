@@ -5,8 +5,14 @@ import { DisposableStore } from '#/_base/di/lifecycle';
 import { TestInstantiationService } from '#/_base/di/test';
 import { Event } from '#/_base/event';
 import { IAgentAgentsMdReminderService } from '#/agent/agentsMdReminder/agentsMdReminder';
+import { ContextApplyCompaction, ContextClear } from '#/agent/contextMemory/contextEvents';
 import { IAgentProfileService } from '#/agent/profile/profile';
-import { profileActiveToolsKey, profileKey } from '#/agent/profile/profileOps';
+import {
+  ProfileSkillListingFrozen,
+  profileActiveToolsKey,
+  profileFrozenSkillListingKey,
+  profileKey,
+} from '#/agent/profile/profileOps';
 import { AgentProfileService, promptCacheKeyFor } from '#/agent/profile/profileService';
 import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
@@ -916,5 +922,45 @@ describe('AgentProfileService (wire-backed config.update)', () => {
     );
     expect(host.svc.resolveRequestParams().model?.cacheKey).toBe(expected);
     expect(host.svc.resolveRequestParams().model?.cacheKey).toBe(expected);
+  });
+
+  it('persists and replays frozenSkillListing and clears it on compaction and context clear', async () => {
+    await dispatcher.dispatch(
+      new ProfileSkillListingFrozen({
+        agentId: 'test-agent',
+        listing: 'skills-v1',
+      }),
+    );
+    expect(agentState.get(profileFrozenSkillListingKey)).toBe('skills-v1');
+
+    const replay = buildHost('profile-replay-skill-listing');
+    await restoreTestEventDispatcher(
+      replay.dispatcher,
+      replay.log,
+      testWireScope(SCOPE, 'profile-replay-skill-listing'),
+      await readRecords(),
+    );
+    expect(replay.agentState.get(profileFrozenSkillListingKey)).toBe('skills-v1');
+
+    await replay.dispatcher.dispatch(
+      new ContextApplyCompaction({
+        agentId: 'test-agent',
+        summary: 'compacted',
+        compactedCount: 2,
+      }),
+    );
+    expect(replay.agentState.get(profileFrozenSkillListingKey)).toBeUndefined();
+
+    await replay.dispatcher.dispatch(
+      new ProfileSkillListingFrozen({
+        agentId: 'test-agent',
+        listing: 'skills-v2',
+      }),
+    );
+    expect(replay.agentState.get(profileFrozenSkillListingKey)).toBe('skills-v2');
+
+    await replay.dispatcher.dispatch(new ContextClear({ agentId: 'test-agent' }));
+    expect(replay.agentState.get(profileFrozenSkillListingKey)).toBeUndefined();
+    replay.ix.dispose();
   });
 });

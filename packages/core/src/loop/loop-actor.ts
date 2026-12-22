@@ -1772,6 +1772,7 @@ class LoopActor implements Loop {
       return;
     }
     if (event.type === 'llm.retry') {
+      step.toolCallStreaming = false;
       const message = event.message;
       if (message !== undefined && message !== null) {
         this.record({ type: 'message.appended', turnId: turn.id, step: turn.step, source: 'partial', message });

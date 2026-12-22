@@ -175,7 +175,10 @@ impl<'a> PromptPrediction<'a> {
             acceptKey: None,
         };
         self.active = Some(active.clone());
-        Some(PredictionRequest { sessionId: active.sessionId, predictionId: active.predictionId, expectedTurnId: active.turnId })
+        let request = PredictionRequest { sessionId: active.sessionId, predictionId: active.predictionId, expectedTurnId: active.turnId };
+        // TS fires `api.predictNextPrompt(...)` here; the promise settles later.
+        let _ = self.api.borrow_mut().predict_next_prompt(&request);
+        Some(request)
     }
 
     /// The prediction promise resolved: publish the suggestion (tracking it),
@@ -324,7 +327,7 @@ mod tests {
         }
     }
 
-    fn harness(host: &Host, prediction: Option<&str>) -> (PromptPrediction<'_>, Rc<std::cell::RefCell<Api>>) {
+    fn harness<'h>(host: &'h Host, prediction: Option<&str>) -> (PromptPrediction<'h>, Rc<std::cell::RefCell<Api>>) {
         let api = Rc::new(std::cell::RefCell::new(Api { prediction: prediction.map(str::to_string), requests: vec![] }));
         let counter = Rc::new(Cell::new(0));
         let new_id = Rc::new(move || {
@@ -424,6 +427,9 @@ mod tests {
         let host = host();
         let (mut prediction, api) = harness(&host, Some("z"));
         prediction.handle_turn_ended("s1", "src", 5, true);
+        // The first request settles (nothing is published for it).
+        let first = api.borrow().requests[0].clone();
+        prediction.settle(&PredictionRequestOutcome { request: first, prediction: None });
         // Reset the attempted slot by simulating a fresh controller.
         prediction.attempted.clear();
         prediction.latestTurn = Some(TurnTarget { sessionId: "s1".into(), sourceId: "src".into(), turnId: 5 });

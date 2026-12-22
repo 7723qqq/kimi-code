@@ -8,19 +8,31 @@ import { Jimp } from 'jimp';
 import type { LlmFetch } from '@moonshot-ai/core/llm/request';
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
 
+import { SyncDescriptor } from '#/_base/di/descriptors';
 import { DisposableStore } from '#/_base/di/lifecycle';
 import {
   ScopeActivation,
   _clearScopedRegistryForTests,
   registerScopedService,
 } from '#/_base/di/scope';
+import {
+  TestInstantiationService,
+  createScopedTestHost,
+  createServices,
+  stubPair,
+} from '#/_base/di/test';
 import { LifecycleScope } from '#/app/scopes';
-import { createScopedTestHost, createServices, stubPair } from '#/_base/di/test';
 import type { Event2 } from '#/app/event/event2';
 import { IAgentBlobService } from '#/agent/blob/agentBlobService';
 import { AgentBlobServiceImpl } from '#/agent/blob/agentBlobServiceImpl';
+import { ContextClear } from '#/agent/contextMemory/contextEvents';
 import { renderToolResultForModel, shouldRenderWallTime } from '#/agent/contextMemory/toolResultRender';
-import { registerAgentMediaPolicy, registerAgentMediaTools } from '#/agent/loop/mediaPolicy';
+import {
+  MediaReadCallsHidden,
+  loopHiddenReadMediaCallIdsKey,
+  registerAgentMediaPolicy,
+  registerAgentMediaTools,
+} from '#/agent/loop/mediaPolicy';
 import { createStructureResolver } from '@moonshot-ai/core/llm/policy/structure';
 import { createPolicyRegistry } from '@moonshot-ai/core/llm/policy/registry';
 import { buildDaemonFileUrl, parseDaemonFileUrl } from '#/agent/media/mediaRef';
@@ -32,7 +44,12 @@ import type { Model } from '#/features/providerCatalog/catalog/model/catalog';
 import type { LlmFiles, LlmCredentialProvider, LlmRequest } from '@moonshot-ai/core/llm/request';
 import type { InitializedLlmRequester } from '@moonshot-ai/core/llm/requester';
 import { streamLlmRequest } from '@moonshot-ai/core/llm/stream';
-import { AgentMediaResolverService, mediaResolvedKey } from '#/agent/media/mediaResolverService';
+import {
+  AgentMediaResolverService,
+  MediaBudgetDroppedRecorded,
+  mediaBudgetDroppedKey,
+  mediaResolvedKey,
+} from '#/agent/media/mediaResolverService';
 import { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
 import { SessionMediaStoreService } from '#/agent/media/sessionMediaStoreService';
 import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -47,14 +64,25 @@ import { ITelemetryService } from '#/app/telemetry/telemetry';
 import type { ContentPart, ImageURLPart, Message, VideoURLPart } from '@moonshot-ai/core/llm/message';
 import type { LlmOutcome, LlmRunEvent } from '@moonshot-ai/core/llm/response';
 import type { Protocol } from '#/features/providerCatalog/catalog/protocol/protocol';
+import { AppendLogStore } from '#/persistence/backends/node-fs/appendLogStore';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';
 import { JsonAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';
+import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { IBlobStore } from '#/persistence/interface/blobStore';
+import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { ISessionContext, makeSessionContext } from '#/session/sessionContext/sessionContext';
+import { AGENT_WIRE_RECORD_KEY, type WireRecord } from '#/wire/record';
 import { restoreGlobals, setGlobal } from '#test/helpers/stubs';
 
 import { registerStateServices } from '../../state/stubs';
+import {
+  noopLogger,
+  registerTestAgentWire,
+  registerTestEventDispatcher,
+  restoreTestEventDispatcher,
+  testWireScope,
+} from '../../wire/stubs';
 import { stubImageLimits } from './stubs';
 import { createStaticCredentialProvider } from '#human/credentials/credentials';
 import { ImageUploadUnsupportedError } from '#/features/providerCatalog/catalog/errors';
@@ -416,6 +444,15 @@ function resolver(
         _serviceBrand: undefined,
         dispatch: async (event: Event2) => {
           events.push(event);
+          if (event instanceof MediaBudgetDroppedRecorded) {
+            const states = ix.get(IAgentStateService);
+            const current = states.get(mediaBudgetDroppedKey);
+            const merged = [...current];
+            for (const key of event.keys) {
+              if (!merged.includes(key)) merged.push(key);
+            }
+            states.set(mediaBudgetDroppedKey, merged);
+          }
         },
       } as unknown as IEventDispatcher);
       reg.defineInstance(
@@ -2194,6 +2231,68 @@ describe('AgentMediaResolverService request media budget', () => {
     const again = await resolveMedia(res, [videoMessage(buildDaemonFileUrl('v1'))], req);
     expect(again[0]!.content[0]).toEqual(msPart('prov-1'));
   });
+
+  it('persists and replays dropped budget keys across restart and clears them on context clear', async () => {
+    const files = imageFiles([
+      ['f1', SIX_MIB],
+      ['f2', SIX_MIB],
+      ['f3', SIX_MIB],
+    ]);
+    await plantCanonical('f1', '.png', files.get('f1')!.bytes);
+    await plantCanonical('f2', '.png', files.get('f2')!.bytes);
+    const storage = new InMemoryStorageService();
+    const log = new AppendLogStore(storage, noopLogger);
+    const scope = testWireScope('wire', 'media-budget-replay');
+    const blobs = blobStore();
+    const buildHost = (hostScope: string) => {
+      const host = new TestInstantiationService();
+      host.stub(IFileSystemStorageService, storage);
+      host.stub(IAppendLogStore, log);
+      host.stub(IFileService, fileService(files));
+      host.stub(IBlobStore, blobs);
+      host.set(IAgentBlobService, new SyncDescriptor(AgentBlobServiceImpl));
+      host.stub(ITelemetryService, telemetry);
+      host.stub(ISessionMediaStore, stubMediaStore(sessionDir));
+      host.stub(IAgentEnvironmentBindingService, stubEnvironmentBinding());
+      host.stub(IImageLimitsService, stubImageLimits());
+      host.stub(ISessionContext, stubSessionContext);
+      host.set(IAgentStateService, new AgentStateService());
+      registerTestAgentWire(host, hostScope, { log });
+      const dispatcher = registerTestEventDispatcher(host);
+      host.set(IAgentMediaResolverService, new SyncDescriptor(AgentMediaResolverService));
+      return {
+        host,
+        dispatcher,
+        states: host.get(IAgentStateService),
+        service: host.get(IAgentMediaResolverService),
+      };
+    };
+
+    const firstHost = buildHost(scope);
+    const firstOut = await resolveMedia(firstHost.service, imageMessages(['f1', 'f2', 'f3']), requester({}));
+    expect(partTypes(firstOut)).toEqual(['text', 'text', 'image_url']);
+    expect(firstHost.states.get(mediaBudgetDroppedKey).length).toBe(2);
+    await firstHost.dispatcher.flush();
+    const records: WireRecord[] = [];
+    for await (const record of log.read<WireRecord>(scope, AGENT_WIRE_RECORD_KEY)) {
+      records.push(record);
+    }
+    expect(records.some((record) => record.type === 'media.budget_dropped')).toBe(true);
+    firstHost.host.dispose();
+
+    const replayScope = testWireScope('wire', 'media-budget-replay-next');
+    const replayHost = buildHost(replayScope);
+    await restoreTestEventDispatcher(replayHost.dispatcher, log, replayScope, records);
+    expect(replayHost.states.get(mediaBudgetDroppedKey).length).toBe(2);
+    const shrunk = await resolveMedia(replayHost.service, imageMessages(['f1']), requester({}));
+    expect(shrunk[0]!.content.some((part) => part.type === 'image_url')).toBe(false);
+
+    await replayHost.dispatcher.dispatch(new ContextClear({ agentId: 'test-agent' }));
+    expect(replayHost.states.get(mediaBudgetDroppedKey)).toEqual([]);
+    const afterClear = await resolveMedia(replayHost.service, imageMessages(['f1']), requester({}));
+    expect(afterClear[0]!.content.some((part) => part.type === 'image_url')).toBe(true);
+    replayHost.host.dispose();
+  });
 });
 
 describe('AgentMediaResolverService scoped registration', () => {
@@ -2953,6 +3052,89 @@ describe('registerAgentMediaTools', () => {
     expect(visionText).toContain(newUrl);
     expect(visionText).toContain('tool result was hidden');
     expect(visionText).not.toContain(PNG_DATA_URL);
+  });
+
+  it('persists and replays hidden read media call IDs across restart without duplicate events and clears on context clear', async () => {
+    const storage = new InMemoryStorageService();
+    const log = new AppendLogStore(storage, noopLogger);
+    const scope = testWireScope('wire', 'media-hidden-replay');
+    const buildHost = (hostScope: string) => {
+      const host = new TestInstantiationService();
+      host.stub(IFileSystemStorageService, storage);
+      host.stub(IAppendLogStore, log);
+      host.set(IAgentStateService, new AgentStateService());
+      registerTestAgentWire(host, hostScope, { log });
+      const dispatcher = registerTestEventDispatcher(host);
+      const states = host.get(IAgentStateService);
+      states.contributeState(loopHiddenReadMediaCallIdsKey);
+      const policy = createPolicyRegistry();
+      registerAgentMediaTools(policy, undefined, {
+        getHiddenCallIds: () => new Set(states.get(loopHiddenReadMediaCallIdsKey)),
+        onHide: (callIds) => {
+          void dispatcher.dispatch(new MediaReadCallsHidden({ agentId: 'test-agent', callIds }));
+        },
+      });
+      const resolveWith = (
+        capability: { image_in: boolean; video_in: boolean },
+        messages: readonly Message[],
+      ): Promise<LlmRequest> =>
+        policy.resolvers[0]!.resolve(
+          {
+            model: { spec: { capability } },
+            profile: { systemPrompt: '', tools },
+            content: { messages },
+          } as unknown as LlmRequest,
+          {
+            signal: new AbortController().signal,
+            report: mock(() => {}),
+            appliedRecoveries: [],
+          },
+        );
+      return { host, dispatcher, states, resolveWith };
+    };
+    const firstMessages: Message[] = [
+      {
+        role: 'assistant',
+        content: [{ type: 'text', text: 'reading image' }],
+        toolCalls: [{ type: 'function', id: 'call_img', name: 'Read', arguments: '{"path":"/tmp/a.png"}' }],
+      },
+      {
+        role: 'tool',
+        toolCallId: 'call_img',
+        content: [
+          { type: 'text', text: '<image path="/tmp/a.png">' },
+          { type: 'image_url', imageUrl: { url: PNG_DATA_URL } },
+          { type: 'text', text: '</image>' },
+        ],
+      },
+    ];
+
+    const firstHost = buildHost(scope);
+    const hidden = await firstHost.resolveWith({ image_in: false, video_in: false }, firstMessages);
+    await firstHost.resolveWith({ image_in: false, video_in: false }, firstMessages);
+    expect(JSON.stringify(hidden.content.messages)).toContain('tool result was hidden');
+    expect(firstHost.states.get(loopHiddenReadMediaCallIdsKey)).toEqual(['call_img']);
+    await firstHost.dispatcher.flush();
+    const records: WireRecord[] = [];
+    for await (const record of log.read<WireRecord>(scope, AGENT_WIRE_RECORD_KEY)) {
+      records.push(record);
+    }
+    expect(records.filter((record) => record.type === 'media.hidden_read_calls')).toHaveLength(1);
+    firstHost.host.dispose();
+
+    const replayScope = testWireScope('wire', 'media-hidden-replay-next');
+    const replayHost = buildHost(replayScope);
+    await restoreTestEventDispatcher(replayHost.dispatcher, log, replayScope, records);
+    expect(replayHost.states.get(loopHiddenReadMediaCallIdsKey)).toEqual(['call_img']);
+
+    const vision = await replayHost.resolveWith({ image_in: true, video_in: true }, firstMessages);
+    expect(vision.content.messages).toEqual(hidden.content.messages);
+
+    await replayHost.dispatcher.dispatch(new ContextClear({ agentId: 'test-agent' }));
+    expect(replayHost.states.get(loopHiddenReadMediaCallIdsKey)).toEqual([]);
+    const afterClear = await replayHost.resolveWith({ image_in: true, video_in: true }, firstMessages);
+    expect(JSON.stringify(afterClear.content.messages)).toContain(PNG_DATA_URL);
+    replayHost.host.dispose();
   });
 });
 

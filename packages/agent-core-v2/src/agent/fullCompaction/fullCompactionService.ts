@@ -717,9 +717,8 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     };
     const nonHistoryStateBefore = nonHistoryStateFingerprint(applyDeps);
     const tokensBefore =
-      anchor === undefined
-        ? this.historyRequestTokens(historyToSummarize)
-        : assistantUsageTotal(anchor)!;
+      (anchor === undefined ? undefined : assistantUsageTotal(anchor)) ??
+      this.historyRequestTokens(historyToSummarize);
     const generationState = { retryCount: 0 };
     let thinkingEffort = this.profile.data().thinkingLevel;
 
@@ -741,7 +740,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
 
       const instruction = renderCompactionInstruction({ customInstruction: data.instruction });
       const tokenProfile = buildHistoryTokenProfile(
-        historyToSummarize,
+        originalHistory,
         this.requestTokens([]),
         (message) => this.tokenCounting.estimateMessage(message as never),
       );
@@ -750,7 +749,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
       let droppedCount = 0;
       const generation = await generateCompactionSummary({
         state: generationState,
-        history: historyToSummarize,
+        history: originalHistory,
         instruction,
         signal,
         maxAttempts,

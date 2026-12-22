@@ -13,6 +13,8 @@ import type { PredictionGeneratedEvent } from '#/app/telemetry/events';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IAgentGoalService } from '#/features/goal/goalService';
 import { IAgentPlanService } from '#/features/plan/plan';
+import { IAgentProfileService } from '#/agent/profile/profile';
+import { resolveModelFamily } from '#human/llm/modelFamily';
 import { createUserMessage, type Message } from '@moonshot-ai/core/llm/message';
 import type { LlmOutcome, LlmTiming } from '@moonshot-ai/core/llm/response';
 import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
@@ -141,10 +143,13 @@ export class SessionPromptPredictionService extends Disposable implements ISessi
         turn_id: active.expectedTurnId,
       });
       let requestId: string | undefined;
+      const modelWireName = optionalService(scope.handle, IAgentProfileService)?.getModelWireName();
+      const useResponseFormat =
+        modelWireName === undefined || resolveModelFamily(modelWireName)?.id !== 'deepseek';
       const outcome = await abortable(scope.loop.requester.with({
         model: {
           maxOutputTokens: scope.loop.resolveMaxOutputTokens(PROMPT_PREDICTION_MAX_OUTPUT_TOKENS),
-          responseFormat: PROMPT_PREDICTION_RESPONSE_FORMAT,
+          ...(useResponseFormat ? { responseFormat: PROMPT_PREDICTION_RESPONSE_FORMAT } : {}),
         },
         content: {
           messages: [...contextSnapshot, createUserMessage(PROMPT_PREDICTION_INSTRUCTION)],

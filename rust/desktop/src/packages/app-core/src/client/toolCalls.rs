@@ -7,9 +7,9 @@ use crate::packages::app_core::src::client::diff_lines::{
     DiffViewLineKind,
 };
 use crate::packages::app_core::src::client::types::{AgentMember, ToolMedia};
-use crate::packages::app_core::src::lib::browserToolName::BROWSER_TOOL_NAME;
-use crate::packages::app_core::src::lib::normalizeToolName::normalize_tool_name;
-use crate::packages::app_core::src::lib::shellDanger::detect_shell_danger;
+
+use crate::packages::app_core::src::lib::normalize_tool_name::normalize_tool_name;
+use crate::packages::app_core::src::lib::shell_danger::detect_shell_danger;
 use crate::prelude::*;
 use serde_json::Map;
 
@@ -126,7 +126,6 @@ fn parse_data_url(text: &str) -> Option<(String, String)> {
 }
 
 fn parse_media_path_tag_exact(text: &str) -> Option<(String, String)> {
-    let text = text.strip_suffix('\n').unwrap_or(text);
     let rest = text.strip_prefix('<')?;
     let kind = ["image", "video", "audio"]
         .into_iter()
@@ -138,10 +137,10 @@ fn parse_media_path_tag_exact(text: &str) -> Option<(String, String)> {
     }
     let rest = after_kind[ws_end..].strip_prefix("path=\"")?;
     let quote = rest.find('"')?;
-    if quote == 0 {
+    let path = &rest[..quote];
+    if path.is_empty() {
         return None;
     }
-    let path = &rest[..quote];
     if &rest[quote + 1..] != ">" {
         return None;
     }
@@ -631,7 +630,7 @@ fn parse_tool_result_trailer(text: &str) -> ToolResultTrailer {
         let Some(notice) = find_attachment_notice(&trimmed) else {
             notices.reverse();
             return ToolResultTrailer {
-                body: rest,
+                body: trimmed,
                 notices,
             };
         };
@@ -732,7 +731,7 @@ pub fn normalize_tool_media(
     session_id: Option<&str>,
     get_session_media_url: Option<&dyn Fn(&str, &str) -> String>,
 ) -> Option<ToolMedia> {
-    if tool_name == BROWSER_TOOL_NAME {
+    if tool_name == crate::packages::app_core::src::lib::browser_tool_name::BROWSER_TOOL_NAME {
         return browser_tool_media(output, session_id, get_session_media_url);
     }
     if !is_read_media_tool(tool_name) {
@@ -1304,7 +1303,7 @@ pub fn build_approval_block(approval: &AppApprovalRequest) -> Value {
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
-    if approval.toolName == BROWSER_TOOL_NAME {
+    if approval.toolName == crate::packages::app_core::src::lib::browser_tool_name::BROWSER_TOOL_NAME {
         let input = display
             .get("detail")
             .and_then(Value::as_object)
@@ -1710,7 +1709,9 @@ mod tests {
         .unwrap();
         assert_eq!(media.kind, "image");
         assert_eq!(media.url, "ms://f_123");
-        assert_eq!(media.path, "/cache/f_aaaaaaaaaaaaaaaaaaaaaaaaaa.png");
+        // MEDIA_PATH_TAG_RE is anchored at `$`, so a text part with more after
+        // the tag does not contribute a path (TS leaves it undefined).
+        assert_eq!(media.path, "");
         assert_eq!(media.mimeType, "image/png");
         assert_eq!(media.bytes, 12.0);
         assert_eq!(media.dimensions, "100x50");
@@ -1718,7 +1719,7 @@ mod tests {
         assert_eq!(media.sessionId, "s1");
 
         let data = normalize_tool_media(
-            "read_media_file",
+            "ReadMediaFile",
             &json!([{ "type": "image_url", "imageUrl": { "url": "data:image/png;base64,AAAA" } }]),
             None,
             None,
@@ -1732,7 +1733,7 @@ mod tests {
     fn browser_media_prefers_saved_mcp_file_and_inline_fallback() {
         let saved = json!([{ "type": "text", "text": "done\nOriginal attachment saved at: \"/tmp/a.png\"\nAttachment reference: \"kimi-file://f_mcp_abc\"\nSession-relative attachment: \"x.png\"\nMIME: \"image/png\"; size: 7 bytes\n" }]);
         let media = normalize_tool_media(
-            BROWSER_TOOL_NAME,
+            crate::packages::app_core::src::lib::browser_tool_name::BROWSER_TOOL_NAME,
             &saved,
             Some("s1"),
             Some(&|sid, id| format!("get://{sid}/{id}")),
@@ -1744,7 +1745,7 @@ mod tests {
         assert_eq!(media.bytes, 7.0);
 
         let inline = normalize_tool_media(
-            BROWSER_TOOL_NAME,
+            crate::packages::app_core::src::lib::browser_tool_name::BROWSER_TOOL_NAME,
             &json!([{ "type": "image_url", "imageUrl": { "url": "data:image/jpeg;base64,AAAA" } }]),
             None,
             None,
@@ -1843,7 +1844,7 @@ mod tests {
         assert_eq!(shell["summary"]["action"], "delete_recursive");
 
         let browser = build_approval_block(&AppApprovalRequest {
-            toolName: BROWSER_TOOL_NAME.into(),
+            toolName: crate::packages::app_core::src::lib::browser_tool_name::BROWSER_TOOL_NAME.into(),
             display: json!({ "kind": "browser", "detail": { "a": 1 } }),
             ..Default::default()
         });

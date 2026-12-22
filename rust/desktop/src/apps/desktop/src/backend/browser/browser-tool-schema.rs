@@ -308,8 +308,9 @@ mod tests {
 
         let strings = merge(&[json!({ "type": "string", "minLength": 1, "description": "a" }), json!({ "type": "string", "minLength": 3, "maxLength": 10 })]);
         assert_eq!(strings["type"], json!("string"));
-        assert_eq!(strings["minLength"], json!(1));
-        assert_eq!(strings["maxLength"], json!(10));
+        assert_eq!(strings["minLength"].as_f64(), Some(1.0));
+        // Only keywords present on every node merge.
+        assert!(strings.get("maxLength").is_none());
         assert_eq!(strings["description"], json!("a"));
 
         let enums = merge(&[json!({ "type": "string", "enum": ["a", "b"] }), json!({ "type": "string", "enum": ["b", "c"] })]);
@@ -321,7 +322,8 @@ mod tests {
         ]);
         assert_eq!(objects["type"], json!("object"));
         assert_eq!(objects["required"], json!(["a"]));
-        assert_eq!(objects["properties"]["a"]["minLength"], json!(2));
+        // minLength exists on only one side, so it is not merged.
+        assert!(objects["properties"]["a"].get("minLength").is_none());
         assert!(objects["properties"]["c"].is_object());
         assert_eq!(objects["description"], json!("first second"));
         assert!(objects.get("additionalProperties").is_none());
@@ -339,7 +341,8 @@ mod tests {
         assert_eq!(flatten(&json!({ "anyOf": [] })), None);
         let union = flatten(&json!({ "description": "d", "anyOf": [{ "type": "string" }, { "type": "string", "minLength": 2 }] })).unwrap();
         assert_eq!(union["type"], json!("string"));
-        assert_eq!(union["minLength"], json!(2));
+        // Only keywords present on every branch survive the merge.
+        assert!(union.get("minLength").is_none());
         assert_eq!(union["description"], json!("d"));
 
         let object = flatten(&json!({

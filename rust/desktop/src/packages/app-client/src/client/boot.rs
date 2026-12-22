@@ -35,7 +35,12 @@ pub struct BootErrorLike {
 pub fn boot_error_details(error: &BootErrorLike) -> Map<String, Value> {
     let value = &error.value;
     let string_field = |key: &str| value.get(key).and_then(Value::as_str).map(|text| Value::String(text.to_string()));
-    let number_field = |key: &str| value.get(key).and_then(Value::as_f64).map(|number| Value::from(number));
+    let number_field = |key: &str| {
+        value
+            .get(key)
+            .and_then(Value::as_f64)
+            .map(crate::apps::desktop::src::main::browser::browser_page::json_number)
+    };
     let mut out = Map::new();
     out.insert(
         "name".into(),

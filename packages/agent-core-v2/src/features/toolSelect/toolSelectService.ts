@@ -88,6 +88,7 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
   private initialMcpWaitFinished = false;
   private pinnedModelKey: string | undefined;
   private pinnedDisclosure: boolean | undefined;
+  private pinnedRetrievalMode: boolean | undefined;
   private readonly notifiedUpdates = new Map<string, string>();
   private readonly preCompactionLoadedTools = new Set<string>();
 
@@ -132,6 +133,7 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
       eventBus.subscribe(CompactionCompleted, (event) => {
         if (event.agentId !== this.scopeContext.agentId) return;
         this.pendingLoaded.clear();
+        this.pinnedRetrievalMode = undefined;
         this.restorePreCompactionLoadedTools();
       }),
     );
@@ -329,7 +331,13 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
       if (message.origin?.kind !== 'injection') return true;
       return (message.origin.disclosure as ToolSelectAnnouncementDisclosure | undefined)?.kind !== 'snapshot';
     });
-    const retrievalMode = this.loadableEntries().length >= RETRIEVAL_MIN_TOOLS;
+    const hasStoredSnapshot = shaped.length !== withoutSnapshot.length;
+    const hasStoredRetrieval = shaped.some(isRetrievedToolsAnnouncement);
+    const retrievalMode = hasStoredSnapshot
+      ? false
+      : hasStoredRetrieval
+        ? true
+        : (this.pinnedRetrievalMode ??= this.loadableEntries().length >= RETRIEVAL_MIN_TOOLS);
     if (retrievalMode || initialTools.length === 0) return withoutSnapshot;
     return [
       {
@@ -423,7 +431,7 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
 
   drainPendingToolSchemas(): readonly Tool[] | undefined {
     if (!this.enabled() || this.pendingLoaded.size === 0) return undefined;
-    const names = [...this.pendingLoaded].toSorted((a, b) => a.localeCompare(b));
+    const names = [...this.pendingLoaded].toSorted((a, b) => a.localeCompare(b, 'en'));
     const tools: Tool[] = [];
     for (const name of names) {
       const tool = this.schemaOf(name);
@@ -558,7 +566,7 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
     ];
     const removed = [...announced]
       .filter((name) => !loadableNames.has(name))
-      .toSorted((a, b) => a.localeCompare(b))
+      .toSorted((a, b) => a.localeCompare(b, 'en'))
       .flatMap((name) => {
         const tool = known.find((entry) => entry.name === name);
         return tool === undefined ? [] : [tool];
@@ -603,14 +611,14 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
     return this.toolRegistry
       .list()
       .map((info) => normalizeTool(info, origin))
-      .toSorted((left, right) => left.name.localeCompare(right.name));
+      .toSorted((left, right) => left.name.localeCompare(right.name, 'en'));
   }
 
   private liveTools(origin: ToolSelectTool['origin']): readonly ToolSelectTool[] {
     const live = this.toolRegistry.listLive?.() ?? this.toolRegistry.list();
     return live
       .map((info) => normalizeTool(info, origin))
-      .toSorted((left, right) => left.name.localeCompare(right.name));
+      .toSorted((left, right) => left.name.localeCompare(right.name, 'en'));
   }
 
   private async reconcile(signal?: AbortSignal): Promise<void> {
@@ -719,7 +727,7 @@ ${next.description}`;
       ...current.filter(
         (tool) => includeRuntime && tool.origin === 'runtime' && !initialNames.has(tool.name),
       ),
-    ].toSorted((left, right) => left.name.localeCompare(right.name));
+    ].toSorted((left, right) => left.name.localeCompare(right.name, 'en'));
   }
 
   private shapeToolsForDisclosure(
@@ -783,7 +791,7 @@ ${next.description}`;
               info.origin,
             ] as const,
         )
-        .toSorted((left, right) => left[0].localeCompare(right[0])),
+        .toSorted((left, right) => left[0].localeCompare(right[0], 'en')),
     ]);
     this.selectionEnvironmentKey = { tools: registryInfos, policy, revision };
     if (environment === this.selectionEnvironment) return;
@@ -828,7 +836,7 @@ ${next.description}`;
   private loadableToolNames(): string[] {
     return this.loadableEntries()
       .map((info) => info.name)
-      .toSorted((a, b) => a.localeCompare(b));
+      .toSorted((a, b) => a.localeCompare(b, 'en'));
   }
 
   search(query: string, limit: number = RETRIEVAL_TOP_K): readonly ToolSearchHit[] {
@@ -1165,7 +1173,7 @@ function normalizeTool(info: ToolInfo, origin: ToolSelectTool['origin']): ToolSe
 }
 
 function renderSnapshotAnnouncement(tools: readonly ToolSelectTool[]): string {
-  const names = tools.map((tool) => tool.name).toSorted((a, b) => a.localeCompare(b));
+  const names = tools.map((tool) => tool.name).toSorted((a, b) => a.localeCompare(b, 'en'));
   return renderLoadableToolsAnnouncement(names, [], names.length > 0);
 }
 
@@ -1271,7 +1279,7 @@ function notLoadedToolOutput(name: string): string {
 function suggestToolNames(name: string, pool: readonly string[]): readonly string[] {
   const lower = name.toLowerCase();
   const caseFix = pool.filter((candidate) => candidate.toLowerCase() === lower);
-  if (caseFix.length > 0) return caseFix.toSorted((a, b) => a.localeCompare(b)).slice(0, 3);
+  if (caseFix.length > 0) return caseFix.toSorted((a, b) => a.localeCompare(b, 'en')).slice(0, 3);
   const matches = new Set<string>();
   const stripped = lower.startsWith('mcp__') ? lower.slice('mcp__'.length) : lower;
   if (stripped.length >= 3) {
@@ -1286,7 +1294,7 @@ function suggestToolNames(name: string, pool: readonly string[]): readonly strin
       if (last.length >= 3 && lower.includes(last)) matches.add(candidate);
     }
   }
-  return [...matches].toSorted((a, b) => a.localeCompare(b)).slice(0, 3);
+  return [...matches].toSorted((a, b) => a.localeCompare(b, 'en')).slice(0, 3);
 }
 
 function inactiveLoadedToolOutput(name: string): string {

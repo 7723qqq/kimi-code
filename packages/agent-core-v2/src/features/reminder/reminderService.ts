@@ -12,6 +12,7 @@ import {
 import { isCompactionSummaryMessage } from '#/agent/contextMemory/compactionHandoff';
 import { ContextSpliced } from '#/agent/contextMemory/contextEvents';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
+import { isUndoAnchor } from '#/agent/contextMemory/conversationTime';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { IAgentLoopService, type BeforeStepContext } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -40,11 +41,13 @@ const REMINDER_VARIANT_PRIORITY = new Map<string, number>([
   ['date_change', -20],
   ['workdir_moved', -19],
   ['missing_workdir', -18],
-  ['session_start', -15],
+  ['plugin_session_start', -15],
   ['subagent_models', -12],
   ['loadable-tools', -11],
   ['retrieved-tools', -11],
   ['dynamic_tool_schema', -10],
+  ['restored_changes', -8],
+  ['skills_change', -7],
   ['knowledge', -5],
   ['associative_memory_signal', -4],
   ['git_memory_signal', -3],
@@ -57,10 +60,14 @@ const REMINDER_VARIANT_PRIORITY = new Map<string, number>([
   ['swarm_mode', 6],
   ['hello_world_mode', 6],
   ['advisor_mode', 6],
-  ['active_background_tasks', 8],
+  ['superagent_mode', 6],
+  ['superagent_state', 7],
+  ['background_task_status', 8],
   ['subagent_background_task', 8],
   ['goal', 10],
   ['persistent', 11],
+  ['todo_list_reminder', 12],
+  ['notify_user_nudge', 13],
   ['goal_tail', 20],
 ]);
 
@@ -172,15 +179,19 @@ function appendResult(
   const result: ContextInjectionResult<unknown> = isInjectionResult(content)
     ? content
     : { content };
+  const context = runtime.get(IAgentContextMemoryService);
+  const loop = runtime.get(IAgentLoopService);
+  const running = loop.snapshot().state === 'running';
+  const ownerPromptId =
+    result.ownerPromptId ?? (running ? context.get().findLast(isUndoAnchor)?.id : undefined);
   const origin = {
     kind: 'injection' as const,
     variant: entry.variant,
     disclosure: result.disclosure,
+    ...(ownerPromptId !== undefined ? { ownerPromptId } : {}),
     ...(result.rearmOnCompaction === true ? { rearmOnCompaction: true as const } : {}),
   };
   const resolved = result.content;
-  const context = runtime.get(IAgentContextMemoryService);
-  const loop = runtime.get(IAgentLoopService);
   const deliver = (message: ContextMessage): void => {
     if (loop.snapshot().state !== 'running') {
       context.append(message);
@@ -238,11 +249,13 @@ async function inject(
   afterCompaction = false,
 ): Promise<void> {
   const history = afterCompaction ? runtime.get(IAgentLoopService).history() : [];
-  const entries = [...actorContext(runtime).entries].toSorted(
-    (left, right) =>
+  const entries = [...actorContext(runtime).entries].toSorted((left, right) => {
+    const priorityDiff =
       (REMINDER_VARIANT_PRIORITY.get(left.variant) ?? 0) -
-      (REMINDER_VARIANT_PRIORITY.get(right.variant) ?? 0),
-  );
+      (REMINDER_VARIANT_PRIORITY.get(right.variant) ?? 0);
+    if (priorityDiff !== 0) return priorityDiff;
+    return left.variant < right.variant ? -1 : left.variant > right.variant ? 1 : 0;
+  });
   if (entries.length === 0) return;
   const estimatedTokens = estimateTokensForMessages(
     runtime.get(IAgentContextMemoryService).get() as never,

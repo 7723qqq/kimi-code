@@ -133,7 +133,7 @@ export function restorableChain(entries: readonly WireLine[], tree: WireTree): W
   const chainLines = new Set(chain.map((entry) => entry.line));
   const survivingPromptIds = new Set<string>();
   for (const { record } of chain) {
-    if (record.type !== 'turn.prompt') continue;
+    if (record.type !== 'turn.prompt' && record.type !== 'turn.steer') continue;
     const promptId = record['promptId'];
     if (typeof promptId === 'string') survivingPromptIds.add(promptId);
   }

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { DEFAULT_KIMI_CODE_OAUTH_HOST } from '#/constants';
@@ -14,7 +14,12 @@ import {
   resolveKimiRegion,
   resolveKimiRemoteControlAuth,
 } from '#/region';
-import { KIMI_REGION_CACHE_FILENAME, type KimiRegionCacheRecord } from '#/region-cache';
+import {
+  KIMI_REGION_CACHE_FILENAME,
+  type KimiRegionCacheRecord,
+  readKimiRegionCache,
+  writeKimiRegionCache,
+} from '#/region-cache';
 import { detectKimiRegionFromLocalSignals } from '#/region-local';
 import {
   createKimiRegionResolver,
@@ -319,6 +324,26 @@ describe('resolveKimiRegion', () => {
   it('honors KIMI_CODE_HOME when homeDir is not passed explicitly', async () => {
     const dir = await markerDir('global');
     expect(resolveKimiRegion({ env: { KIMI_CODE_HOME: dir } })).toBe('global');
+  });
+
+  it('ignores invalid cache content without deleting it and writes atomically', async () => {
+    workDir = await createTempWorkDir();
+    const home = workDir.path;
+    const file = join(home, KIMI_REGION_CACHE_FILENAME);
+    await writeFile(file, '{', 'utf-8');
+
+    expect(readKimiRegionCache(home)).toBeUndefined();
+    expect(await readFile(file, 'utf-8')).toBe('{');
+
+    writeKimiRegionCache(home, 'global');
+    expect(readKimiRegionCache(home)).toEqual({
+      version: 1,
+      authState: 'logged-out',
+      region: 'global',
+      source: 'local-signals',
+    });
+    const entries = await readdir(home);
+    expect(entries.filter((name) => name.endsWith('.tmp'))).toEqual([]);
   });
 
   it('env beats persisted login beats marker', async () => {

@@ -255,8 +255,8 @@ mod trace_tests {
     #[core::prelude::v1::test]
     fn sanitizes_strings_arrays_and_objects() {
         assert_eq!(sanitize_for_trace(&json!("short")), json!("short"));
-        let long = "a".repeat(600);
-        assert_eq!(sanitize_for_trace(&json!(long)), json!(format!("{}… [+100 chars]", "a".repeat(500))));
+        let long = "a ".repeat(300);
+        assert_eq!(sanitize_for_trace(&json!(long)), json!(format!("{}… [+100 chars]", "a ".repeat(250))));
         let base64ish = "A".repeat(200);
         assert_eq!(sanitize_for_trace(&json!(base64ish)), json!("[base64-like, 200 chars omitted]"));
         assert_eq!(sanitize_for_trace(&json!(199_usize.to_string())).as_str().unwrap().len(), 3);

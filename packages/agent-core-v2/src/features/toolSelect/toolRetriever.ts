@@ -67,7 +67,7 @@ export function rankToolsByQuery(
   if (serverPrefix !== undefined) {
     const serverHits = entries
       .filter((entry) => entry.name.toLowerCase().startsWith(serverPrefix))
-      .toSorted((left, right) => left.name.localeCompare(right.name))
+      .toSorted((left, right) => left.name.localeCompare(right.name, 'en'))
       .slice(0, safeLimit)
       .map((entry) => toHit(entry, 1));
     if (serverHits.length > 0) return serverHits;
@@ -127,7 +127,7 @@ export function rankToolsByQuery(
     }
   }
   const ranked = hits.toSorted(
-    (left, right) => right.score - left.score || left.name.localeCompare(right.name),
+    (left, right) => right.score - left.score || left.name.localeCompare(right.name, 'en'),
   );
   const best = ranked[0]?.score;
   if (best === undefined) return [];

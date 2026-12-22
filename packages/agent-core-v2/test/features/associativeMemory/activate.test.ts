@@ -2,7 +2,13 @@ import { describe, expect, it } from 'bun:test';
 
 import { activate } from '#/features/associativeMemory/activate';
 import { ASSOCIATIVE_MEMORY_PARAMS } from '#/features/associativeMemory/params';
-import type { Atom, AssociativeMemoryParams, Edge, RecallQuery } from '#/features/associativeMemory/types';
+import type {
+  Atom,
+  AssociativeMemoryParams,
+  Edge,
+  RecallQuery,
+  RecallReranker,
+} from '#/features/associativeMemory/types';
 
 function atom(id: string, terms: string[], overrides: Partial<Atom> = {}): Atom {
   return {
@@ -167,5 +173,81 @@ describe('activate', () => {
     const result = activate(query('hello'), [a1], [], [], params(), 10);
     expect(result.items.length).toBe(1);
     expect(result.items[0]?.conflictGroup).toBeUndefined();
+  });
+});
+
+describe('activate with a dense reranker', () => {
+  function fixedReranker(id: string, probability: number): RecallReranker {
+    return {
+      embeddingDimension: 2,
+      scoreCandidates: () => new Map([[id, probability]]),
+    };
+  }
+
+  it('promotes a dense candidate through the reranker', () => {
+    const a1 = atom('a1', ['unrelated'], { denseVector: [1, 0] });
+    const a2 = atom('a2', ['other'], { denseVector: [0.2, Math.sqrt(0.96)] });
+    const plain = activate(query('zzz'), [a1, a2], [], [], params(), 10, [], [1, 0]);
+    expect(plain.items.map((item) => item.id)).toEqual(['a1']);
+    const reranked = activate(
+      query('zzz'),
+      [a1, a2],
+      [],
+      [],
+      params(),
+      10,
+      [],
+      [1, 0],
+      fixedReranker('a2', 1),
+    );
+    expect(reranked.items.map((item) => item.id)).toContain('a2');
+    const promoted = reranked.trace.find((node) => node.id === 'a2');
+    expect(promoted?.kind).toBe('seed');
+    expect(promoted?.score).toBeGreaterThan(0.3);
+  });
+
+  it('keeps a lexical term seed ahead of a reranker-promoted dense candidate', () => {
+    const lexical = atom('a1', ['alpha']);
+    const semantic = atom('a2', ['other'], { denseVector: [0.2, Math.sqrt(0.96)] });
+    const result = activate(
+      query('alpha'),
+      [lexical, semantic],
+      [],
+      [],
+      params(),
+      10,
+      [],
+      [1, 0],
+      fixedReranker('a2', 1),
+    );
+    expect(result.items[0]?.id).toBe('a1');
+    expect(result.items.map((item) => item.id)).toContain('a2');
+  });
+
+  it('ignores stale dense vectors whose dimension differs from the cue vector', () => {
+    const stale = atom('a1', ['other'], { denseVector: [1, 0, 0] });
+    const result = activate(query('zzz'), [stale], [], [], params(), 10, [], [1, 0]);
+    expect(result.items).toEqual([]);
+  });
+
+  it('ignores a reranker whose dimension does not match the cue vector', () => {
+    const a1 = atom('a1', ['unrelated'], { denseVector: [1, 0] });
+    const a2 = atom('a2', ['other'], { denseVector: [0.2, Math.sqrt(0.96)] });
+    const reranker: RecallReranker = {
+      embeddingDimension: 3,
+      scoreCandidates: () => new Map([['a2', 1]]),
+    };
+    const result = activate(
+      query('zzz'),
+      [a1, a2],
+      [],
+      [],
+      params(),
+      10,
+      [],
+      [1, 0],
+      reranker,
+    );
+    expect(result.items.map((item) => item.id)).toEqual(['a1']);
   });
 });

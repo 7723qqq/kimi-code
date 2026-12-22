@@ -212,6 +212,20 @@ describe('`kimi web --json`', () => {
     });
   });
 
+  it('schedules stale asset cache cleanup when the web command starts', async () => {
+    const { handleWebCommand } = await import('#/cli/sub/web/run');
+    const { runner } = makeRunner('http://127.0.0.1:4321');
+    const { stdout, stderr } = makeIo();
+    const scheduleCacheCleanup = mock();
+
+    await handleWebCommand(
+      { json: true },
+      { startServerForeground: runner, openUrl: mock(), stdout, stderr, scheduleCacheCleanup },
+    );
+
+    expect(scheduleCacheCleanup).toHaveBeenCalledTimes(1);
+  });
+
   it('emits one json line with an ephemeral token and does not open the browser', async () => {
     const { handleWebCommand } = await import('#/cli/sub/web/run');
     const { runner, calls } = makeRunner('http://0.0.0.0:4321');

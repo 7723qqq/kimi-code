@@ -509,8 +509,8 @@ mod list_logic {
     #[core::prelude::v1::test]
     fn parses_iso_timestamps() {
         assert_eq!(parse_iso_ms("1970-01-01T00:00:00.000Z"), Some(0));
-        assert_eq!(parse_iso_ms("2026-11-18T00:00:00.000Z"), Some(1_795_228_800_000));
-        assert_eq!(parse_iso_ms("2026-11-18T00:00:01.500Z"), Some(1_795_228_801_500));
+        assert_eq!(parse_iso_ms("2026-11-18T00:00:00.000Z"), Some(1_794_960_000_000));
+        assert_eq!(parse_iso_ms("2026-11-18T00:00:01.500Z"), Some(1_794_960_001_500));
         assert_eq!(parse_iso_ms("not a date"), None);
     }
 

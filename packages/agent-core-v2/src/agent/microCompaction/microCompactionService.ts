@@ -41,6 +41,7 @@ import {
   MicroCompactionClamped,
 } from './microCompactionOps';
 import { ICompletionGuardService } from '#/features/completionGuard/completionGuard';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 import { distillToolOutput } from '#/features/returnShaping/distiller';
 import {
   loadEpochManifestSync,
@@ -65,6 +66,7 @@ import {
   effectiveCacheCostParams,
   resolveProviderWireCapabilities,
 } from '#/features/returnShaping/wireCapabilities';
+import { isCacheReported } from '@moonshot-ai/core/llm/usage';
 import type { Message as CoreMessage } from '@moonshot-ai/core/llm/message';
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 
@@ -114,6 +116,8 @@ export class AgentMicroCompactionService
     @ref(IBootstrapService) private readonly bootstrap?: LiveRef<IBootstrapService>,
     @ref(ICompletionGuardService)
     private readonly completionGuard?: LiveRef<ICompletionGuardService>,
+    @ref(IProviderCatalogService)
+    private readonly providerCatalog?: LiveRef<IProviderCatalogService>,
   ) {
     super();
     this.agentState.contributeState(microCompactionKey);
@@ -144,6 +148,16 @@ export class AgentMicroCompactionService
         this.clampTo(this.context.get().length);
       }),
     );
+    this._register(
+      this.eventBus.subscribe((event) => {
+        if (event.type !== 'core.loop.event') return;
+        const payload = (event as { readonly agentId?: string; readonly event?: { readonly type?: string; readonly outcome?: { readonly type?: string } } });
+        if (payload.agentId !== this.scopeContext.agentId) return;
+        if (payload.event?.type === 'llm.ended' && payload.event.outcome?.type === 'done') {
+          this.lastAssistantAt = this.clock.now().getTime();
+        }
+      }),
+    );
   }
 
   private resetFrozenState(): void {
@@ -167,6 +181,16 @@ export class AgentMicroCompactionService
       toolCallId: message.toolCallId,
     }));
     return createHash('sha256').update(JSON.stringify(head)).digest('hex').slice(0, 16);
+  }
+
+  private computeRawPrefixHash(messages: readonly ContextMessage[], cutoff: number): string {
+    const slice = messages.slice(0, cutoff).map((message) => ({
+      role: message.role,
+      content: message.content,
+      toolCalls: message.toolCalls,
+      toolCallId: message.toolCallId,
+    }));
+    return createHash('sha256').update(JSON.stringify(slice)).digest('hex').slice(0, 16);
   }
 
   private ensureManifestLoaded(messages: readonly ContextMessage[]): void {
@@ -193,6 +217,17 @@ export class AgentMicroCompactionService
       });
       return;
     }
+    if (
+      manifest.rawPrefixHash !== undefined &&
+      manifest.frozenWatermarkIndex <= messages.length &&
+      this.computeRawPrefixHash(messages, manifest.frozenWatermarkIndex) !== manifest.rawPrefixHash
+    ) {
+      this.log.debug('microCompaction.manifestDiscarded', {
+        path,
+        reason: 'raw_prefix_mismatch',
+      });
+      return;
+    }
     this.frozenProjector.restoreState({
       epochRevision: manifest.epochRevision,
       frozenWatermarkIndex: manifest.frozenWatermarkIndex,
@@ -201,9 +236,19 @@ export class AgentMicroCompactionService
     this.lastProjectedCutoff = Math.max(0, manifest.frozenWatermarkIndex);
     this.lastMutationEpoch = manifest.workspaceMutationEpoch;
     this.frozenFactCards = [...manifest.frozenFactCards];
+    if (
+      manifest.frozenPrefix !== undefined &&
+      manifest.frozenPrefix.length === this.lastProjectedCutoff
+    ) {
+      this.lastFrozenCompactPrefix = manifest.frozenPrefix as ContextMessage[];
+    }
   }
 
-  private persistManifest(cutoff: number, foldedIndices: number[]): void {
+  private persistManifest(
+    rawMessages: readonly ContextMessage[],
+    cutoff: number,
+    foldedIndices: number[],
+  ): void {
     const path = this.resolveManifestPath();
     if (path === undefined) return;
     const snap = this.frozenProjector.exportState();
@@ -214,6 +259,7 @@ export class AgentMicroCompactionService
         updatedAt: new Date().toISOString(),
         sessionId: this.session.sessionId,
         conversationRootHash: this.manifestRootHash,
+        rawPrefixHash: this.computeRawPrefixHash(rawMessages, cutoff),
         epochRevision: snap.epochRevision,
         frozenWatermarkIndex: cutoff,
         workspaceMutationEpoch: this.lastMutationEpoch,
@@ -221,6 +267,7 @@ export class AgentMicroCompactionService
         frozenFactCards: this.frozenFactCards.slice(-8),
         foldedIndices,
         eligibleUnpinIndices: [],
+        frozenPrefix: this.lastFrozenCompactPrefix,
       },
       (error) => {
         this.log.warn('microCompaction.manifestSaveFailed', { path, error });
@@ -243,7 +290,7 @@ export class AgentMicroCompactionService
     const history = this.context.get();
     const lastAssistant = [...history].toReversed().find((m) => m.role === 'assistant');
     const observedUsage = lastAssistant?.usage;
-    if (observedUsage !== undefined) {
+    if (observedUsage !== undefined && isCacheReported(observedUsage)) {
       const usageSig = `${history.length}:${observedUsage.inputOther ?? 0}:${observedUsage.inputCacheRead ?? 0}:${observedUsage.inputCacheCreation ?? 0}`;
       if (usageSig !== this.lastObservedUsageSig) {
         this.lastObservedUsageSig = usageSig;
@@ -261,21 +308,13 @@ export class AgentMicroCompactionService
       modelCapabilities.max_input_tokens ?? modelCapabilities.max_context_tokens;
     const contextTokens = this.tokenCounting.get(agentContextOfScope(this.scopeContext)).size;
     const contextUsageRatio =
-      maxContextTokens !== undefined && maxContextTokens > 0 ? contextTokens / maxContextTokens : 1;
+      maxContextTokens !== undefined && maxContextTokens > 0 ? contextTokens / maxContextTokens : 0;
     const previousCutoff = this.cutoff;
     const nextCutoff = Math.max(0, history.length - config.keepRecentMessages);
 
-    let provider = '';
-    let modelName = '';
-    try {
-      const ctx = this.profile.resolveModelContext();
-      provider = ctx.model.provider;
-      modelName = ctx.model.name;
-    } catch {
-      modelName = this.profile.getModelWireName() ?? '';
-    }
-    const wireCaps = resolveProviderWireCapabilities(provider, modelName);
-    const currentModelWire = this.profile.getModelWireName() ?? modelName;
+    const wireCaps = this.resolveWireCapabilities();
+    const modelName = this.profile.getModelWireName() ?? '';
+    const currentModelWire = modelName;
     const currentSysHash = createHash('sha256')
       .update(this.profile.data().systemPrompt ?? '')
       .digest('hex')
@@ -286,11 +325,12 @@ export class AgentMicroCompactionService
     this.lastModelWireName = currentModelWire;
     this.lastSystemPromptHash = currentSysHash;
     if (piggybackInvalidation) {
-      this.pendingPiggybackFold = true;
       this.cacheHitTracker.reset();
-      this.lastObservedUsageSig = undefined;
     }
     if (nextCutoff <= previousCutoff) return;
+    if (piggybackInvalidation) {
+      this.pendingPiggybackFold = true;
+    }
 
     let targetCutoff = nextCutoff;
     const cacheMissed = cacheAgeMs !== null && cacheAgeMs >= config.cacheMissedThresholdMs;
@@ -316,11 +356,18 @@ export class AgentMicroCompactionService
         estEffect.truncatedToolResultTokensBefore - estEffect.truncatedToolResultTokensAfter - prevSavedTokens,
       );
       const candidates: FoldCandidateCut[] = [];
-      let prefixOffset = 0;
-      let firstFoldableOffset: number | undefined;
+      let prefixOffset = estimateTokensForContentParts([
+        { type: 'text', text: this.profile.data().systemPrompt ?? '' },
+      ]);
       for (let idx = 0; idx < nextCutoff && idx < history.length; idx += 1) {
         const msg = history[idx]!;
-        const msgTok = estimateTokensForContentParts(msg.content);
+        const toolCallText =
+          msg.role === 'assistant'
+            ? msg.toolCalls.map((call) => `${call.name}:${call.arguments ?? ''}`).join('')
+            : '';
+        const msgTok =
+          estimateTokensForContentParts(msg.content) +
+          (toolCallText.length > 0 ? estimateTokensForContentParts([{ type: 'text', text: toolCallText }]) : 0);
         if (idx >= previousCutoff && msg.role === 'tool' && msg.toolCallId !== undefined) {
           const cutIdx = idx + 1;
           const eff = this.measureEffect(history, cutIdx);
@@ -329,9 +376,8 @@ export class AgentMicroCompactionService
             eff.truncatedToolResultTokensBefore - eff.truncatedToolResultTokensAfter - prevSavedTokens,
           );
           if (gross > 0) {
-            firstFoldableOffset ??= prefixOffset;
             candidates.push({
-              cutOffsetTokens: firstFoldableOffset,
+              cutOffsetTokens: prefixOffset + msgTok,
               cutMessageIndex: cutIdx,
               grossRemovedTokens: gross,
               cardOverheadTokens: 120,
@@ -353,7 +399,7 @@ export class AgentMicroCompactionService
         cacheTtlMs: config.cacheMissedThresholdMs,
         contextUsageRatio,
         cachedPrefixTokens: contextTokens,
-        mutationOffsetTokens: optimal?.best.cutOffsetTokens ?? firstFoldableOffset ?? 0,
+        mutationOffsetTokens: optimal?.best.cutOffsetTokens ?? 0,
         estimatedSavingsTokens: optimal?.netSavedTokens ?? estSavings,
         remainingEstSteps,
         cacheWriteMultiplier: wireCaps.cacheWriteMultiplier,
@@ -414,14 +460,22 @@ export class AgentMicroCompactionService
   private resolveWireCapabilities(): ReturnType<typeof resolveProviderWireCapabilities> {
     let provider = '';
     let modelName = '';
+    let protocol: string | undefined;
     try {
       const ctx = this.profile.resolveModelContext();
       provider = ctx.model.provider;
       modelName = ctx.model.name;
+      if (typeof ctx.modelAlias === 'string' && ctx.modelAlias.length > 0) {
+        try {
+          protocol = this.providerCatalog?.current?.get(ctx.modelAlias).protocol;
+        } catch {
+          protocol = undefined;
+        }
+      }
     } catch {
       modelName = this.profile.getModelWireName() ?? '';
     }
-    return resolveProviderWireCapabilities(provider, modelName);
+    return resolveProviderWireCapabilities(provider, modelName, protocol);
   }
 
   private stampFrozenCacheBoundary(
@@ -701,7 +755,7 @@ export class AgentMicroCompactionService
     if (finalized.length >= cutoff) {
       this.lastFrozenCompactPrefix = finalized.slice(0, cutoff);
       if (advanceEpoch) {
-        this.persistManifest(cutoff, foldedIndices);
+        this.persistManifest(messages, cutoff, foldedIndices);
       }
     }
     return this.stampFrozenCacheBoundary(finalized, cutoff, wireCaps);

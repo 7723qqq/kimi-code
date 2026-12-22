@@ -82,6 +82,9 @@ const V2_ONLY_RECORD_TYPES: ReadonlySet<string> = new Set([
   'tools.settled',
   'tools.reset_active_tools',
   'profile.bind',
+  'profile.skill_listing_frozen',
+  'media.budget_dropped',
+  'media.hidden_read_calls',
 ]);
 
 const V2_RECORD_TYPES: ReadonlySet<string> = new Set([
@@ -306,7 +309,10 @@ describe('v1 wire vocabulary', () => {
 describe('conversation-time checkpoint registration', () => {
   const CHECKPOINT_EXEMPT_STATES: ReadonlySet<string> = new Set([
     'goalForkNotice',
+    'loop.hiddenReadMediaCallIds',
+    'media.budgetDropped',
     'microCompaction',
+    'profile.frozenSkillListing',
     'task.notificationDelivery',
     'turn',
     'fullCompaction.wireRanges',

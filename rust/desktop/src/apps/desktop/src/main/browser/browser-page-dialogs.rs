@@ -1023,7 +1023,7 @@ pub fn file_answer_with_files(answer: &FileDialogAnswer, files: Vec<String>, sta
         return FileAnswerAction::Empty { answer: empty_files_answer(answer) };
     }
     let chosen: Vec<String> = if multiple { files } else { files.into_iter().take(1).collect() };
-    FileAnswerAction::Attach { files: chosen, answer: FileDialogAnswer { files: Some(chosen.clone()), ..answer.clone() } }
+    FileAnswerAction::Attach { answer: FileDialogAnswer { files: Some(chosen.clone()), ..answer.clone() }, files: chosen }
 }
 
 pub fn empty_files_answer(answer: &FileDialogAnswer) -> FileDialogAnswer {
@@ -2194,7 +2194,7 @@ mod tests {
     }
 
     impl PageDialogOpener for Opener {
-        fn open_browser_dialog(&mut self, input: BrowserDialogInput<'_>) -> Option<String> {
+        fn open_browser_dialog(&mut self, mut input: BrowserDialogInput<'_>) -> Option<String> {
             self.inputs.push((input.kind.clone(), input.origin.clone(), input.defaultValue.clone()));
             let answer = self.answer.clone();
             let _ = (input.onAnswer)(&answer);
@@ -2656,6 +2656,18 @@ mod tests {
 
     #[core::prelude::v1::test]
     fn dispatches_installed_listeners_by_kind() {
+        fn with_handlers<R>(
+            host: &mut InstallHost,
+            services: &mut Services,
+            state: &Rc<RefCell<PageHooks>>,
+            run: impl FnOnce(&mut PageDialogHandlers<'_>) -> R,
+        ) -> R {
+            let host: &mut dyn PageDialogsHost = host;
+            let services: &mut dyn PageDialogServices = services;
+            let mut handlers = PageDialogHandlers { host, services, state: state.clone() };
+            run(&mut handlers)
+        }
+
         reset_installed_pages();
         let log = Rc::new(RefCell::new(HostLog::default()));
         let mut host = InstallHost { contents: FakeContents::new(), log };
@@ -2663,34 +2675,39 @@ mod tests {
         let agent_state = agent.clone();
         let state = install_browser_page_dialogs(&mut host, BrowserPageDialogOptions { browserId: "b1".into(), isAgentControlled: Rc::new(move || agent_state.get()), ..Default::default() }, 0.0);
         let mut services = Services::new();
-        let mut handlers = PageDialogHandlers { host: &mut host, services: &mut services, state: state.clone() };
 
         // did-navigate bumps the generation and drops file/beforeunload dialogs.
-        handlers.dispatch(PageDialogListener::DidNavigate, PageEvent::Input { preventDefault: &mut no_prevent() }, 0.0);
+        with_handlers(&mut host, &mut services, &state, |handlers| {
+            handlers.dispatch(PageDialogListener::DidNavigate, PageEvent::Input { preventDefault: &mut no_prevent() }, 0.0)
+        });
         assert_eq!(state.borrow().generation, 1);
         assert_eq!(services.discarded.last().unwrap(), &did_navigate_effects(7).discard[0]);
 
         // -cancel-dialogs drops alert/confirm/prompt.
-        handlers.dispatch(PageDialogListener::CancelDialogs, PageEvent::Input { preventDefault: &mut no_prevent() }, 0.0);
+        with_handlers(&mut host, &mut services, &state, |handlers| {
+            handlers.dispatch(PageDialogListener::CancelDialogs, PageEvent::Input { preventDefault: &mut no_prevent() }, 0.0)
+        });
         assert_eq!(services.discarded.last().unwrap(), &cancel_dialogs_filter(7));
 
         // Bluetooth is always prevented and answered with an empty string.
         let mut prevented = 0;
         let mut chose = Vec::new();
-        {
+        with_handlers(&mut host, &mut services, &state, |handlers| {
             let mut prevent = || prevented += 1;
             let mut choose = |value: &str| chose.push(value.to_string());
             handlers.dispatch(PageDialogListener::SelectBluetoothDevice, PageEvent::Bluetooth { preventDefault: &mut prevent, choose: &mut choose }, 0.0);
-        }
+        });
         assert_eq!((prevented, chose), (1, vec![String::new()]));
         assert!(services.notices.last().unwrap().contains("Bluetooth"));
 
         // Login reports the site.
-        handlers.dispatch(
-            PageDialogListener::Login,
-            PageEvent::Login { details: &LoginDetails { url: "https://site.test/x".into() }, auth_info: &AuthInfo { isProxy: false, host: "site.test".into() } },
-            0.0,
-        );
+        with_handlers(&mut host, &mut services, &state, |handlers| {
+            handlers.dispatch(
+                PageDialogListener::Login,
+                PageEvent::Login { details: &LoginDetails { url: "https://site.test/x".into() }, auth_info: &AuthInfo { isProxy: false, host: "site.test".into() } },
+                0.0,
+            )
+        });
         assert!(services.notices.last().unwrap().starts_with("https://site.test asked for a username and password"));
 
         // Client certificates are left alone for the user.
@@ -2703,42 +2720,46 @@ mod tests {
             }
         }
         let mut certificate = Certificate { chosen: false };
-        handlers.dispatch(
-            PageDialogListener::SelectClientCertificate,
-            PageEvent::ClientCertificate { url: "https://site.test/", preventDefault: &mut no_prevent(), certificates: &mut certificate },
-            0.0,
-        );
+        with_handlers(&mut host, &mut services, &state, |handlers| {
+            handlers.dispatch(
+                PageDialogListener::SelectClientCertificate,
+                PageEvent::ClientCertificate { url: "https://site.test/", preventDefault: &mut no_prevent(), certificates: &mut certificate },
+                0.0,
+            )
+        });
         assert!(!certificate.chosen);
         assert!(!services.notices.last().unwrap().contains("client certificate"));
 
         // The same request is cancelled while the agent controls the tab.
         agent.set(true);
         let mut prevented = 0;
-        {
+        with_handlers(&mut host, &mut services, &state, |handlers| {
             let mut prevent = || prevented += 1;
             handlers.dispatch(
                 PageDialogListener::SelectClientCertificate,
                 PageEvent::ClientCertificate { url: "https://site.test/", preventDefault: &mut prevent, certificates: &mut certificate },
                 0.0,
             );
-        }
+        });
         assert!(certificate.chosen);
         assert_eq!(prevented, 1);
         assert!(services.notices.last().unwrap().contains("client certificate"));
 
         // An alert run dialog goes to the opener.
         let mut calls = Vec::new();
-        {
+        with_handlers(&mut host, &mut services, &state, |handlers| {
             let mut callback: RunDialogCallback<'_> = Box::new(|accept, text| calls.push((accept, text.to_string())));
             let info = RunDialogInfo { dialogType: Some("alert".into()), ..Default::default() };
             handlers.dispatch(PageDialogListener::RunDialog, PageEvent::RunDialog { info: &info, callback: &mut callback }, 0.0);
-        }
+        });
         // The origin falls back to the page URL when the run-dialog frame has none.
         assert_eq!(services.opened, vec![("alert".to_string(), "https://page.test".to_string())]);
         assert!(calls.is_empty());
 
         // The destroyed listener removes the page from the installed map.
-        handlers.dispatch(PageDialogListener::Destroyed, PageEvent::Input { preventDefault: &mut no_prevent() }, 0.0);
+        with_handlers(&mut host, &mut services, &state, |handlers| {
+            handlers.dispatch(PageDialogListener::Destroyed, PageEvent::Input { preventDefault: &mut no_prevent() }, 0.0)
+        });
         assert!(installed_pages().is_empty());
         reset_installed_pages();
     }

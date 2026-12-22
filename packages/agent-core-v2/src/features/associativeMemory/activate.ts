@@ -10,6 +10,7 @@ import type {
   Procedure,
   RecallItem,
   RecallQuery,
+  RecallReranker,
   RecallResult,
   RecallTraceNode,
 } from './types';
@@ -43,6 +44,7 @@ export function activate(
   now: number,
   procedures: readonly Procedure[] = [],
   cueDense: readonly number[] | undefined = undefined,
+  reranker?: RecallReranker,
 ): RecallResult {
   const nodes = new Map<string, Node>();
   const atomById = new Map<string, Atom>();
@@ -152,7 +154,8 @@ export function activate(
   };
 
   const termSeeds = new Map<string, number>();
-  const vectorSeeds = new Map<string, number>();
+  const vectorScores = new Map<string, number>();
+  const denseScores = new Map<string, number>();
   for (const node of nodes.values()) {
     if (!isActive(node)) continue;
     let matched = 0;
@@ -163,10 +166,12 @@ export function activate(
       weight += node.vector[term] ?? 0;
     }
     const overlap = cueSet.size === 0 ? 0 : matched / cueSet.size;
-    const vectorScore =
-      node.denseVector !== undefined && cueDense !== undefined
-        ? cosineDense(node.denseVector, cueDense)
-        : cosine(cueVector, node.vector);
+    let vectorScore = cosine(cueVector, node.vector);
+    const dense = node.denseVector;
+    if (dense !== undefined && cueDense !== undefined && dense.length === cueDense.length) {
+      vectorScore = cosineDense(dense, cueDense);
+      denseScores.set(node.id, vectorScore);
+    }
     if (overlap > 0) {
       const termWeight = weight;
       const coverage = conceptCoverage(node);
@@ -174,7 +179,33 @@ export function activate(
       const salience = Math.min(SALIENCE_CAP, 1 + (Math.max(1, node.salience) - 1) * SALIENCE_GAIN);
       termSeeds.set(node.id, base * salience);
     }
-    if (vectorScore >= params.vectorThreshold) vectorSeeds.set(node.id, vectorScore);
+    vectorScores.set(node.id, vectorScore);
+  }
+  if (
+    reranker !== undefined &&
+    cueDense !== undefined &&
+    cueDense.length === reranker.embeddingDimension &&
+    denseScores.size > 0
+  ) {
+    const candidates = [...denseScores.entries()]
+      .filter(([id]) => nodes.get(id)?.denseVector?.length === reranker.embeddingDimension)
+      .toSorted((a, b) => b[1] - a[1] || compareLabel(labels, a[0], b[0]))
+      .slice(0, ENERGY_RERANK_CANDIDATES)
+      .flatMap(([id]) => {
+        const node = nodes.get(id);
+        if (node?.denseVector === undefined) return [];
+        return [{ id, text: node.text, denseVector: node.denseVector }];
+      });
+    const probabilities = reranker.scoreCandidates(query.cue, cueDense, candidates);
+    for (const [id, probability] of probabilities) {
+      const base = denseScores.get(id);
+      if (base === undefined) continue;
+      vectorScores.set(id, base + ENERGY_FUSION_WEIGHT * (probability - 0.5));
+    }
+  }
+  const vectorSeeds = new Map<string, number>();
+  for (const [id, vectorScore] of vectorScores) {
+    if (vectorScore >= params.vectorThreshold) vectorSeeds.set(id, vectorScore);
   }
   const seeded = new Map<string, number>(termSeeds);
   for (const [id, score] of [...vectorSeeds.entries()]
@@ -375,6 +406,8 @@ const CROSS_SCORE_TOP_N = 12;
 const SALIENCE_GAIN = 0.25;
 const SALIENCE_CAP = 2;
 const CROSS_SCORE_WEIGHT = 0.2;
+const ENERGY_FUSION_WEIGHT = 0.5;
+const ENERGY_RERANK_CANDIDATES = 32;
 
 function compareLabel(labels: ReadonlyMap<string, string>, a: string, b: string): number {
   const left = labels.get(a) ?? a;

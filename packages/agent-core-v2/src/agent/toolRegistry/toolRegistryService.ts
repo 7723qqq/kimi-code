@@ -110,7 +110,7 @@ export class AgentToolRegistryService implements IAgentToolRegistryService {
       .map((entry) =>
         this.pendingTools.has(entry.tool.name) ? { ...entry.info } : liveInfo(entry),
       )
-      .toSorted((a, b) => a.name.localeCompare(b.name));
+      .toSorted((a, b) => a.name.localeCompare(b.name, 'en'));
   }
 
   listLive(): readonly ToolInfo[] {
@@ -118,13 +118,13 @@ export class AgentToolRegistryService implements IAgentToolRegistryService {
       [...this.tools.values()].map((entry) => [entry.tool.name, liveInfo(entry)]),
     );
     for (const entry of this.pendingTools.values()) live.set(entry.tool.name, entry.info);
-    return [...live.values()].toSorted((a, b) => a.name.localeCompare(b.name));
+    return [...live.values()].toSorted((a, b) => a.name.localeCompare(b.name, 'en'));
   }
 
   listReferences(): readonly ToolReference[] {
     return [...this.tools.entries()]
       .map(([name, { source }]) => ({ name, source }))
-      .toSorted((a, b) => a.name.localeCompare(b.name));
+      .toSorted((a, b) => a.name.localeCompare(b.name, 'en'));
   }
 
   resolve(name: string): ExecutableTool | undefined {

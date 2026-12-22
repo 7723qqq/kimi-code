@@ -166,6 +166,31 @@ describe('request byte budget resolver', () => {
     expect(resolved).toBe(request);
     expect(warnings).toEqual([]);
   });
+
+  it('keeps previously evicted media omitted even after the request shrinks below budget', async () => {
+    const resolver = resolverFor(budgetConfig(50_000));
+    const overBudget = userRequest([
+      imagePart(OLDEST_URL, 'oldest'),
+      imagePart(MIDDLE_URL, 'middle'),
+      imagePart(NEWEST_URL, 'newest'),
+    ]);
+    const first = await resolver.resolve(overBudget, resolveControl());
+    expect(first.content.messages[0]!.content[0]).toMatchObject({
+      type: 'image_url',
+      omitted: 'budget',
+    });
+
+    const shrunk = userRequest([
+      imagePart(OLDEST_URL, 'oldest'),
+      imagePart(MIDDLE_URL, 'middle'),
+    ]);
+    const second = await resolver.resolve(shrunk, resolveControl());
+    expect(second.content.messages[0]!.content[0]).toMatchObject({
+      type: 'image_url',
+      omitted: 'budget',
+    });
+    expect(second.content.messages[0]!.content[1]).not.toMatchObject({ omitted: 'budget' });
+  });
 });
 
 describe('loop request byte budget', () => {

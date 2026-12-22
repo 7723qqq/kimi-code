@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 use crate::packages::app_core::src::api::errors::DaemonApiError;
 use crate::packages::app_core::src::api::types::AppWorkspace;
-use crate::packages::app_core::src::lib::workspacePathInput::normalize_ws_key as workspace_root_key;
+use crate::packages::app_core::src::lib::workspace_path_input::normalize_ws_key as workspace_root_key;
 
 pub const TS_SOURCE: &str = "packages/app-client/src/composables/useWorkspaceActions.ts";
 pub const TS_LINES: usize = 235;

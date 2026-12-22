@@ -162,7 +162,7 @@ pub struct BrowserAgentDownloadLocationRecord {
 }
 
 /// `BrowserPreferencesSchema`.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, )]
 pub struct BrowserPreferences {
     pub agentControl: bool,
     pub subagentControl: bool,
@@ -232,7 +232,7 @@ pub struct BrowserPreferencesPatch {
 }
 
 /// `BrowserDataSnapshot`.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct BrowserDataSnapshot {
     pub history: Vec<BrowserHistoryEntry>,
     pub preferences: BrowserPreferences,
@@ -1610,11 +1610,15 @@ impl BrowserDataStore {
         if let Some(handle) = self.downloads_timer.take() {
             self.timers.clear_timeout(handle);
         }
+        let mut failures = 0usize;
         for (_, listener) in self.download_listeners.iter_mut() {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| listener()));
             if result.is_err() {
-                self.log_error("[kimi-desktop] browser downloads listener failed");
+                failures += 1;
             }
+        }
+        for _ in 0..failures {
+            self.log_error("[kimi-desktop] browser downloads listener failed");
         }
     }
 
@@ -2257,7 +2261,7 @@ impl BrowserDataStore {
         if has_pending_retry(&self.pending_retries, id, &urls, self.now()) {
             return false;
         }
-        let save_path = match (&entry.savePath, entry.pathTruncated) {
+        let save_path = match (&entry.save_path, entry.path_truncated) {
             (Some(_), Some(true)) => None,
             (Some(path), _) => Some(path.clone()),
             (None, _) => None,
@@ -2646,13 +2650,24 @@ mod tests {
 
     // -- fakes -------------------------------------------------------------
 
-    #[derive(Default)]
     struct FakeHostState {
         preferences: RefCell<BrowserPreferences>,
         history: RefCell<Vec<BrowserHistoryEntry>>,
         downloads: RefCell<Vec<BrowserDownloadRecord>>,
         access: RefCell<BrowserDownloadsAccess>,
         saved_records: Cell<usize>,
+    }
+
+    impl Default for FakeHostState {
+        fn default() -> Self {
+            Self {
+                preferences: RefCell::new(BrowserPreferences::defaults()),
+                history: RefCell::default(),
+                downloads: RefCell::default(),
+                access: RefCell::default(),
+                saved_records: Cell::default(),
+            }
+        }
     }
 
     struct FakeHost {
@@ -2748,6 +2763,11 @@ mod tests {
         errors: HashMap<String, FsError>,
         directories: HashSet<String>,
         stat_calls: usize,
+        /// Applied just before the Nth stat of a path (1-based), like a file
+        /// changing while a dialog is open.
+        scripted_stat_changes: Vec<(String, usize, BrowserFileStats)>,
+        /// Per-path stat counts, used by `scripted_stat_changes`.
+        stat_calls_by_path: HashMap<String, usize>,
     }
 
     #[derive(Clone, Default)]
@@ -2762,6 +2782,7 @@ mod tests {
             data.files.insert(path.to_string(), BrowserFileStats { kind: FileStatKind::File, mode: 0o644, size: 4.0, dev: 1.0, ino: 2.0, mtimeMs: 10.0, ctimeMs: 20.0 });
             data.links.insert(path.to_string(), BrowserFileStats { kind: FileStatKind::File, dev: 1.0, ino: 2.0, ..Default::default() });
             data.reals.insert(path.to_string(), path.to_string());
+            drop(data);
             fs
         }
     }
@@ -2770,6 +2791,13 @@ mod tests {
         fn stat(&mut self, path: &str) -> Result<BrowserFileStats, FsError> {
             let mut data = self.data.borrow_mut();
             data.stat_calls += 1;
+            let calls = data.stat_calls_by_path.entry(path.to_string()).or_insert(0);
+            *calls += 1;
+            let calls = *calls;
+            if let Some(index) = data.scripted_stat_changes.iter().position(|(target, at, _)| target == path && *at == calls) {
+                let (_, _, next) = data.scripted_stat_changes.remove(index);
+                data.files.insert(path.to_string(), next);
+            }
             if let Some(error) = data.errors.get(path) {
                 return Err(error.clone());
             }
@@ -3097,7 +3125,10 @@ mod tests {
         let mut store = simple_store();
         let presets = json!([{ "name": "Staging", "value": "Custom/1.0" }]);
         let next = store.update_browser_preferences(&BrowserPreferencesPatch { userAgentPresets: Some(presets), ..Default::default() });
-        assert_eq!(next.preferences.userAgentPresets, vec![BrowserUserAgentSavedPreset { name: "Staging".into(), value: "Custom/1.0".into() }]);
+        assert_eq!(
+            next.preferences.userAgentPresets.iter().map(|preset| (preset.name.as_str(), preset.value.as_str())).collect::<Vec<_>>(),
+            vec![("Staging", "Custom/1.0")]
+        );
         let duplicate = json!([{ "name": "Staging", "value": "Custom/1.0" }, { "name": "STAGING", "value": "Other/1.0" }]);
         let next = store.update_browser_preferences(&BrowserPreferencesPatch { userAgentPresets: Some(duplicate), ..Default::default() });
         assert_eq!(next.preferences.userAgentPresets.len(), 1);
@@ -3698,6 +3729,8 @@ mod tests {
         let id = store.track_browser_download(Box::new(item), None);
         let mut session = FakeSession::default();
         assert!(!store.retry_browser_download(&id, &mut session, &allow_http));
+        // Electron updates the item itself; the fake mirrors that state change.
+        handles.data.borrow_mut().state = "interrupted".to_string();
         store.handle_download_event(&id, BrowserDownloadEvent::Updated { state: "interrupted".into() });
         handles.data.borrow_mut().can_resume = Some(false);
         assert!(!store.retry_browser_download(&id, &mut session, &allow_http));
@@ -3732,7 +3765,15 @@ mod tests {
         assert_eq!(dialogs.options[0].cancelId, 1);
 
         let mut dialogs = FakeDialogs { choices: VecDeque::from([0]), ..Default::default() };
-        fs_data.borrow_mut().files.get_mut("/tmp/report.pdf").unwrap().size = 9.0;
+        // The file is rewritten while the confirmation dialog is open, i.e.
+        // between the two stats (the first call already consumed stat #1).
+        {
+            let mut data = fs_data.borrow_mut();
+            // The path has already been stat'ed once by the first open call.
+            let at = data.stat_calls_by_path.get("/tmp/report.pdf").copied().unwrap_or(0) + 2;
+            let file = data.files.get("/tmp/report.pdf").unwrap().clone();
+            data.scripted_stat_changes.push(("/tmp/report.pdf".to_string(), at, BrowserFileStats { size: 9.0, ctimeMs: 21.0, ..file }));
+        }
         assert!(store.open_browser_download(&BrowserDownloadOpenRequest { id: id.clone(), action: "open".into() }, &mut shell, &mut dialogs, &strings(), "darwin"));
         assert!(shell.opened.is_empty());
         assert_eq!(dialogs.options.last().unwrap().kind, "error");

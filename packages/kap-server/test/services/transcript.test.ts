@@ -5773,6 +5773,52 @@ describe('WireRecordCache', () => {
     }
   });
 
+  it('returns the cached snapshot with stable generation and revision on repeated reads', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'wire-cache-hit-'));
+    try {
+      const wirePath = join(home, 'wire.jsonl');
+      const a = userMessage('one', 1);
+      const b = { type: 'turn.ended', turnId: 0, reason: 'completed', time: 2 };
+      await writeFile(wirePath, wireText([a, b]));
+      const cache = new WireRecordCache();
+      const first = await cache.readSnapshot(wirePath);
+      const second = await cache.readSnapshot(wirePath);
+      expect(second).toEqual(first);
+      expect(second.generation).toBe(first.generation);
+      expect(second.revision).toBe(first.revision);
+      expect(await cache.read(wirePath)).toEqual([a, b]);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  it('re-reads consistently when an atomic replace follows an unterminated trailing fragment', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'wire-cache-replace-tail-'));
+    try {
+      const wirePath = join(home, 'wire.jsonl');
+      const a = userMessage('one', 1);
+      await writeFile(wirePath, `${JSON.stringify(a)}\n{"type":"turn.steer"`);
+      const cache = new WireRecordCache();
+      const first = await cache.readSnapshot(wirePath);
+      expect(first.records).toEqual([a]);
+
+      const b = userMessage('two', 2);
+      const tmpPath = join(home, 'wire.jsonl.tmp');
+      await writeFile(tmpPath, wireText([b]));
+      await rename(tmpPath, wirePath);
+      const second = await cache.readSnapshot(wirePath);
+      expect(second.records).toEqual([b]);
+      expect(second.generation).toBeGreaterThan(first.generation);
+      expect(second.revision).toBeGreaterThan(first.revision);
+
+      const c = userMessage('three', 3);
+      await appendFile(wirePath, wireText([c]));
+      expect(await cache.read(wirePath)).toEqual([b, c]);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
   it('holds an unterminated trailing fragment until its line completes', async () => {
     const home = await mkdtemp(join(tmpdir(), 'wire-cache-tail-'));
     try {

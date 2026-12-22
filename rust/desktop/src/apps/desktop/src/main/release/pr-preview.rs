@@ -390,7 +390,7 @@ pub fn resolve_pull_request_metadata(
         });
     }
 
-    let data: Value = serde_json::from_str(&response.body).unwrap_or(Value::Null);
+    let data: Value = serde_json::from_slice(&response.body).unwrap_or(Value::Null);
     let head = data.get("head");
     let head_repo = record_field(head, "repo");
     let head_full_name = record_field(head_repo, "full_name")
@@ -460,7 +460,7 @@ pub fn download_tarball_buffer(
         };
     }
 
-    let body = response.body.into_bytes();
+    let body = response.body;
     let total_bytes = if body.is_empty() { None } else { Some(body.len() as f64) };
     let mut downloaded_bytes = 0usize;
     let mut last_emit_at = 0.0;
@@ -861,7 +861,7 @@ pub fn startPrPreview(raw_input: &str, deps: &PrPreviewServiceDeps) -> PrPreview
             title: pull.title.clone().or_else(|| final_manifest.title.clone()),
             author: pull.author.clone(),
             built_at: final_manifest.built_at.clone(),
-            activated_at: iso_of_ms(host.now() as i64),
+            activated_at: iso_of_ms((host.now)() as i64),
             native_included: final_compat.nativeIncluded,
             native_fallback: final_compat.nativeFallback,
         };
@@ -958,7 +958,9 @@ pub fn exitPrPreview(deps: &PrPreviewServiceDeps) -> PrPreviewExitResult {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::apps::desktop::src::main::release::pr_preview_runtime::set_pr_preview_runtime_context;
+    use crate::apps::desktop::src::main::release::pr_preview_runtime::{
+        get_effective_host_compat, set_pr_preview_runtime_context,
+    };
     use crate::apps::desktop::src::main::release::pr_preview_state::{
         pr_preview_root_dir, pr_preview_state_path,
     };
@@ -1018,7 +1020,7 @@ mod tests {
             native_platforms: vec!["win32-x64".into()],
             windows_bash_lock_hash: "bash-hash".into(),
             backend_source_hash: "backend-hash".into(),
-            backend_platforms: vec!["win32-x64".into()],
+            backend_platforms: vec!["win32-x64".into(), "linux-x64".into()],
         }
     }
 
@@ -1029,7 +1031,7 @@ mod tests {
             "builtAt": "2026-01-01T00:00:00.000Z", "desktopVersion": "1.0.0", "electronVersion": "30.0.0",
             "electronMajor": 30, "nodePtyVersion": "1.0.0", "nativeSourceHash": "native-hash",
             "nativePlatforms": ["win32-x64"], "windowsBashLockHash": "bash-hash",
-            "backendSourceHash": "backend-hash", "backendPlatforms": ["win32-x64"]
+            "backendSourceHash": "backend-hash", "backendPlatforms": ["win32-x64", "linux-x64"]
         })
     }
 
@@ -1080,6 +1082,9 @@ mod tests {
         std::fs::write(root.join("out/preload.cjs"), "x").unwrap();
         std::fs::write(root.join("desktop-dist/index.html"), "x").unwrap();
         std::fs::write(root.join("backend").join("win32-x64").join("kimi-desktop-backend.exe"), "x").unwrap();
+        // Other platforms need their own backend file for the target-key check.
+        std::fs::create_dir_all(root.join("backend").join("linux-x64")).unwrap();
+        std::fs::write(root.join("backend").join("linux-x64").join("kimi-desktop-backend"), "x").unwrap();
     }
 
     fn tar_header(name: &str, size: usize) -> [u8; 512] {
@@ -1144,7 +1149,7 @@ mod tests {
         FetchResponse {
             ok: (200..300).contains(&status),
             status,
-            body: body.to_string(),
+            body: body.as_bytes().to_vec(),
         }
     }
 
@@ -1152,7 +1157,7 @@ mod tests {
         FetchResponse {
             ok: true,
             status: 200,
-            body: String::from_utf8(tgz).unwrap(),
+            body: tgz,
         }
     }
 
@@ -1248,9 +1253,10 @@ mod tests {
         let dir = temp_dir("runtime-state");
         let mut deps = base_deps(&dir);
         deps.hostVersion = None;
-        deps.runtimeContext = Some(Arc::new(|| Some(runtime_context("runtime-version", active_info(9)))));
+        // The runtime context carries the canary version the availability gate reads.
+        deps.runtimeContext = Some(Arc::new(|| Some(runtime_context("1.2.3-canary.1", active_info(9)))));
         let state = getPrPreviewState(&deps);
-        assert_eq!(state.host_version, "runtime-version");
+        assert_eq!(state.host_version, "1.2.3-canary.1");
         assert_eq!(state.active.unwrap().pr, 9);
 
         // The slot itself round-trips through the runtime module's real getter.
@@ -1309,7 +1315,9 @@ mod tests {
         assert!(!should_emit_progress(0.0, 79.0));
         assert!(should_emit_progress(0.0, 80.0));
         assert!(should_emit_progress(1_000.0, 1_081.0));
-        assert!(!should_emit_progress(1_000.0, 1_080.5));
+        // 80.5ms elapsed is past the 80ms window.
+        assert!(should_emit_progress(1_000.0, 1_080.5));
+        assert!(!should_emit_progress(1_000.0, 1_079.5));
     }
 
     #[core::prelude::v1::test]
@@ -1601,6 +1609,7 @@ mod tests {
         let _guard = guard();
         let dir = temp_dir("verify");
         let mut deps = base_deps(&dir);
+        deps.triggerRelaunch = Some(Arc::new(|| {}));
 
         let fetch = Arc::new(StubFetch::default());
         fetch.push("/pulls/42", Ok(pull_response(SHA, "MoonshotAI/kimi-code")));
@@ -1655,15 +1664,19 @@ mod tests {
         let fetch = Arc::new(StubFetch::default());
         fetch.push("/pulls/42", Ok(pull_response(SHA, "MoonshotAI/kimi-code")));
         fetch.push("pkg.pr.new", Ok(tarball_response(bundle_tgz(&json!({"schemaVersion": 1})))));
-        deps.fetchImpl = Some(fetch);
+        let invalid_dir = temp_dir("verify-invalid");
+        let mut invalid_deps = base_deps(&invalid_dir);
+        invalid_deps.triggerRelaunch = Some(Arc::new(|| {}));
+        invalid_deps.fetchImpl = Some(fetch);
         assert_eq!(
-            startPrPreview("42", &deps),
+            startPrPreview("42", &invalid_deps),
             PrPreviewStartResult::Error {
                 code: PrPreviewStartFailureCode::CorruptBundle,
                 message: "Downloaded preview package does not contain a valid manifest.json".into(),
                 detail: None,
             }
         );
+        let _ = std::fs::remove_dir_all(&invalid_dir);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

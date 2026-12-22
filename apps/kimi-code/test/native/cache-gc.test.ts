@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import {
+  existsSync,
   mkdirSync,
   statSync,
   utimesSync,
@@ -11,6 +12,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { pruneOldAssetTargets } from '#/native/asset-utils';
 import { cleanupStaleNativeCache } from '#/native/native-assets';
 
 describe('cleanupStaleNativeCache', () => {
@@ -106,5 +108,34 @@ describe('cleanupStaleNativeCache', () => {
       currentRoot: current,
     });
     expect(result.errors).toEqual([]);
+  });
+
+  it('prunes old version and target directories past the retention window', () => {
+    const current = makeHashDir('2.0.0', 'win32-x64', 'current');
+    const staleVersion = makeHashDir('1.0.0', 'win32-x64', 'old');
+    const recentVersion = makeHashDir('1.9.0', 'win32-x64', 'recent');
+    const staleTarget = makeHashDir('2.0.0', 'linux-x64', 'other-target');
+    const old = Math.floor(Date.now() / 1000) - 40 * 24 * 60 * 60;
+    const recent = Math.floor(Date.now() / 1000) - 24 * 60 * 60;
+    utimesSync(join(root, 'native', '2.0.0', 'win32-x64'), old, old);
+    utimesSync(join(root, 'native', '1.0.0', 'win32-x64'), old, old);
+    utimesSync(join(root, 'native', '1.9.0', 'win32-x64'), recent, recent);
+    utimesSync(join(root, 'native', '2.0.0', 'linux-x64'), old, old);
+
+    const result = pruneOldAssetTargets({
+      root: join(root, 'native'),
+      currentVersion: '2.0.0',
+      currentTarget: 'win32-x64',
+    });
+
+    expect(statSync(current).isDirectory()).toBe(true);
+    expect(statSync(join(root, 'native', '2.0.0', 'win32-x64')).isDirectory()).toBe(true);
+    expect(existsSync(join(root, 'native', '1.0.0'))).toBe(false);
+    expect(existsSync(join(root, 'native', '2.0.0', 'linux-x64'))).toBe(false);
+    expect(statSync(recentVersion).isDirectory()).toBe(true);
+    expect(result.removed).toContain(join(root, 'native', '1.0.0', 'win32-x64'));
+    expect(result.removed).toContain(join(root, 'native', '2.0.0', 'linux-x64'));
+    expect(staleVersion).toBeDefined();
+    expect(staleTarget).toBeDefined();
   });
 });

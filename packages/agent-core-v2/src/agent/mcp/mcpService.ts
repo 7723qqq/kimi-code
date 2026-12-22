@@ -467,10 +467,16 @@ export class AgentMcpService extends Service implements IAgentMcpService {
     enabledNames: ReadonlySet<string>,
     collisions: readonly McpToolCollision[],
   ): void {
-    const enabledNamesSnapshot = [...enabledNames].toSorted((a, b) => a.localeCompare(b));
+    const enabledNamesSnapshot = [...enabledNames].toSorted((a, b) => a.localeCompare(b, 'en'));
+    const sortedTools = rawTools.toSorted((a, b) => a.name.localeCompare(b.name, 'en'));
+    const sortedCollisions = collisions.toSorted(
+      (a, b) =>
+        a.qualified.localeCompare(b.qualified, 'en') ||
+        a.toolName.localeCompare(b.toolName, 'en'),
+    );
     const work = (): void => {
       const hash = createHash('sha256')
-        .update(JSON.stringify({ tools: rawTools, enabledNames: enabledNamesSnapshot, collisions }))
+        .update(JSON.stringify({ tools: sortedTools, enabledNames: enabledNamesSnapshot, collisions: sortedCollisions }))
         .digest('hex');
       const key = `${serverName}\n${hash}`;
       if (this.states.get(mcpDiscoveryKey).seen.includes(key)) return;

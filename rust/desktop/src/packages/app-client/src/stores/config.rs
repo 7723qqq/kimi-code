@@ -13,6 +13,22 @@ pub const TS_LINES: usize = 555;
 
 pub const TS_FUNCTIONS: &[&str] = &["setConfigHooks", "useConfigStore"];
 
+/// `ConfigHooks`: callbacks the config store depends on.
+#[derive(Clone, Default)]
+pub struct ConfigHooks {
+    pub push_operation_failure: Option<std::rc::Rc<dyn Fn(&str, &str)>>,
+    pub on_config_changed: Option<std::rc::Rc<dyn Fn()>>,
+}
+
+impl std::fmt::Debug for ConfigHooks {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConfigHooks")
+            .field("has_failure_reporter", &self.push_operation_failure.is_some())
+            .field("has_change_listener", &self.on_config_changed.is_some())
+            .finish()
+    }
+}
+
 pub const TS_EXPORTS: &[(&str, &str)] = &[
     ("ConfigHooks", "interface"),
     ("useConfigStore", "function"),
@@ -259,7 +275,7 @@ mod tests {
         };
         let plan = plan_legacy_local_experimental_migration(&features, &stored);
         assert_eq!(plan.patch.get("context_inspector"), Some(&true));
-        assert_eq!(plan.clear_immediately, vec!["kimi-web.session-mentions".to_string(), "kimi-web.sidebar-multi-tab".to_string()]);
+        assert_eq!(plan.clear_immediately, vec!["kimi-web.session-mentions".to_string()], "only entries with a matching feature are cleared");
         assert!(plan_legacy_local_experimental_migration(&[], &stored).patch.is_empty());
     }
 

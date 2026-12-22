@@ -1,18 +1,17 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-21T18:25:48.462Z",
-  "sessionId": "session-hydrate",
-  "conversationRootHash": "bdbba61697b779a8",
-  "epochRevision": 2,
-  "frozenWatermarkIndex": 6,
+  "updatedAt": "2026-12-22T08:30:00.821Z",
+  "sessionId": "session-exact-prefix",
+  "conversationRootHash": "d81355976f317d00",
+  "rawPrefixHash": "aab1ec623cf4e183",
+  "epochRevision": 1,
+  "frozenWatermarkIndex": 4,
   "workspaceMutationEpoch": 1,
   "prefixHashes": [
-    "8a979967ef7bc1cc",
-    "6a694b5038f3a577",
+    "13bb4bd971761ad4",
+    "dcc735a04b0000f0",
     "79fbef76f5bf4906",
-    "a5b756d02a36bb27",
-    "148ef22d7572fe09",
-    "43be779270d3cd35"
+    "a5b756d02a36bb27"
   ],
   "frozenFactCards": [
     {
@@ -34,30 +33,55 @@
         "activeFails": [],
         "quarantined": []
       }
-    },
-    {
-      "epochId": "mc_6",
-      "stepRange": [
-        1,
-        6
-      ],
-      "createdAtMutationEpoch": 1,
-      "backRef": {
-        "spillRefs": []
-      },
-      "verifiedChanges": [],
-      "eliminatedHypotheses": [],
-      "openFacts": {
-        "unverifiedFiles": [
-          "src/a.ts"
-        ],
-        "activeFails": [],
-        "quarantined": []
-      }
     }
   ],
   "foldedIndices": [
-    5
+    2
   ],
-  "eligibleUnpinIndices": []
+  "eligibleUnpinIndices": [],
+  "frozenPrefix": [
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "edit a.ts"
+        }
+      ],
+      "toolCalls": []
+    },
+    {
+      "role": "assistant",
+      "content": [],
+      "toolCalls": [
+        {
+          "type": "function",
+          "id": "e1",
+          "name": "Edit",
+          "arguments": "{\"path\":\"src/a.ts\",\"old_text\":\"a\",\"new_text\":\"b\"}"
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "content": [
+        {
+          "type": "text",
+          "text": "<fact_card epoch=\"mc_4\" steps=\"1-4\">\nopen: unverified=src/a.ts\n</fact_card>\n[Old tool result content cleared]"
+        }
+      ],
+      "toolCalls": [],
+      "toolCallId": "e1"
+    },
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "lookup 2"
+        }
+      ],
+      "toolCalls": []
+    }
+  ]
 }

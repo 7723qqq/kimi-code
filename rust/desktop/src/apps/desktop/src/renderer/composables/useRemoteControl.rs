@@ -14,6 +14,7 @@ use std::rc::Rc;
 
 use crate::packages::app_core::src::api::errors::{DaemonApiError, DaemonError};
 use crate::packages::app_core::src::lib::rcDevicesApi::{RcDevice, RcDeviceList};
+use crate::packages::app_core::src::api::types::RemoteControlStatus;
 
 pub const TS_SOURCE: &str = "apps/desktop/src/renderer/composables/useRemoteControl.ts";
 pub const TS_LINES: usize = 309;

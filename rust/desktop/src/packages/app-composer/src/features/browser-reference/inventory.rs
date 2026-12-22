@@ -195,7 +195,7 @@ pub fn validate_insert(
         return Err("Invalid browser reference identity");
     }
     if let Some(existing) = inventory.captures.get(&capture.id) {
-        if serde_json::to_string(existing).ok() != serde_json::to_string(capture).ok() {
+        if existing.to_json() != capture.to_json() {
             return Err("Browser capture is immutable");
         }
     }

@@ -140,12 +140,18 @@ export async function generateCompactionSummary(
       maxTokens: effectiveMaxTokens,
       droppedCount,
     });
-    const shouldSnip = shouldSnipCompactionHistory({
-      effectiveMaxTokens,
-      usedContextTokens: rawUsedContextTokens,
-      compactionMaxOutputSize,
-      overflowShrinkCount,
-    });
+    const shouldSnip =
+      !(anchor !== undefined && anchorUsage === undefined) &&
+      (effectiveMaxTokens <= 0 ||
+        overflowShrinkCount > 0 ||
+        rawUsedContextTokens === undefined ||
+        rawUsedContextTokens >= effectiveMaxTokens) &&
+      shouldSnipCompactionHistory({
+        effectiveMaxTokens,
+        usedContextTokens: rawUsedContextTokens,
+        compactionMaxOutputSize,
+        overflowShrinkCount,
+      });
     const compactedBody = shouldSnip ? snipLargeToolResults(messagesToCompact) : messagesToCompact;
     const messages: Message[] =
       compactedBody === messagesToCompact

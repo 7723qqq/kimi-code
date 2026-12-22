@@ -50,6 +50,7 @@ export interface WebCacheOptions {
   readonly defaultTtlMs?: number;
   readonly maxEntries?: number;
   readonly now?: () => number;
+  readonly onError?: (error: unknown) => void;
 }
 
 const DEFAULT_TTL_MS = 15 * 60 * 1000;
@@ -307,6 +308,7 @@ export class WebCache {
   private readonly defaultTtlMs: number;
   private readonly maxEntries: number;
   private readonly now: () => number;
+  private readonly onError: ((error: unknown) => void) | undefined;
   private readonly memory = new Map<string, CachedPageEntry>();
   private db: SqliteDatabase | undefined;
   private closed = false;
@@ -315,18 +317,40 @@ export class WebCache {
     this.defaultTtlMs = options.defaultTtlMs ?? DEFAULT_TTL_MS;
     this.maxEntries = Math.max(10, options.maxEntries ?? DEFAULT_MAX_ENTRIES);
     this.now = options.now ?? (() => Date.now());
+    this.onError = options.onError;
     if (options.dbPath !== undefined) {
-      const sqlite = loadSqlite();
-      if (sqlite !== undefined) {
-        if (options.dbPath !== ':memory:') {
-          mkdirSync(dirname(options.dbPath), { recursive: true });
-        }
-        this.db = new sqlite.Database(options.dbPath);
-        this.db.exec('PRAGMA journal_mode = WAL;');
-        this.db.exec('PRAGMA recursive_triggers = ON;');
-        this.db.exec(SCHEMA_SQL);
-      }
+      this.openSqlite(options.dbPath);
     }
+  }
+
+  private openSqlite(dbPath: string): void {
+    const sqlite = loadSqlite();
+    if (sqlite === undefined) return;
+    let db: SqliteDatabase | undefined;
+    try {
+      if (dbPath !== ':memory:') {
+        mkdirSync(dirname(dbPath), { recursive: true });
+      }
+      db = new sqlite.Database(dbPath);
+      db.exec('PRAGMA busy_timeout = 5000;');
+      db.exec('PRAGMA journal_mode = WAL;');
+      db.exec('PRAGMA recursive_triggers = ON;');
+      db.exec(SCHEMA_SQL);
+      this.db = db;
+    } catch (error) {
+      try {
+        db?.close();
+      } catch {}
+      this.db = undefined;
+      this.reportError(error);
+    }
+  }
+
+  private reportError(error: unknown): void {
+    if (this.onError === undefined) return;
+    try {
+      this.onError(error);
+    } catch {}
   }
 
   get isSqliteBacked(): boolean {
@@ -338,25 +362,30 @@ export class WebCache {
     const now = this.now();
     const key = cacheKeyFor(url);
     if (this.db !== undefined) {
-      const candidates = this.db
-        .query(
-          'SELECT url, normalized_url, title, content, kind, content_type, fetched_at, expires_at FROM pages WHERE (url = ?1 OR normalized_url = ?2) AND expires_at > ?3',
-        )
-        .all(url, normalizeResultUrl(url), now) as SqlitePageRow[];
-      const row = candidates.find(
-        (candidate) => candidate.url === url || cacheKeyFor(candidate.url) === key,
-      );
-      if (row === undefined) return undefined;
-      return {
-        url: row.url,
-        normalizedUrl: row.normalized_url,
-        title: row.title,
-        content: row.content,
-        kind: row.kind === 'passthrough' ? 'passthrough' : 'extracted',
-        contentType: row.content_type,
-        fetchedAt: row.fetched_at,
-        expiresAt: row.expires_at,
-      };
+      try {
+        const candidates = this.db
+          .query(
+            'SELECT url, normalized_url, title, content, kind, content_type, fetched_at, expires_at FROM pages WHERE (url = ?1 OR normalized_url = ?2) AND expires_at > ?3',
+          )
+          .all(url, normalizeResultUrl(url), now) as SqlitePageRow[];
+        const row = candidates.find(
+          (candidate) => candidate.url === url || cacheKeyFor(candidate.url) === key,
+        );
+        if (row === undefined) return undefined;
+        return {
+          url: row.url,
+          normalizedUrl: row.normalized_url,
+          title: row.title,
+          content: row.content,
+          kind: row.kind === 'passthrough' ? 'passthrough' : 'extracted',
+          contentType: row.content_type,
+          fetchedAt: row.fetched_at,
+          expiresAt: row.expires_at,
+        };
+      } catch (error) {
+        this.reportError(error);
+        return undefined;
+      }
     }
 
     const mem = this.memory.get(key);
@@ -398,22 +427,34 @@ export class WebCache {
     if (this.closed) return entry;
 
     if (this.db !== undefined) {
-      this.db.query('DELETE FROM pages WHERE expires_at <= ?1').run(now);
-      this.db
-        .query(
-          'INSERT OR REPLACE INTO pages (url, normalized_url, title, content, kind, content_type, fetched_at, expires_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)',
-        )
-        .run(
-          entry.url,
-          entry.normalizedUrl,
-          entry.title,
-          entry.content,
-          entry.kind,
-          entry.contentType,
-          entry.fetchedAt,
-          entry.expiresAt,
-        );
-      this.pruneDbOverflow();
+      const db = this.db;
+      try {
+        db.exec('BEGIN IMMEDIATE');
+        try {
+          db.query('DELETE FROM pages WHERE expires_at <= ?1').run(now);
+          db.query(
+            'INSERT OR REPLACE INTO pages (url, normalized_url, title, content, kind, content_type, fetched_at, expires_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)',
+          ).run(
+            entry.url,
+            entry.normalizedUrl,
+            entry.title,
+            entry.content,
+            entry.kind,
+            entry.contentType,
+            entry.fetchedAt,
+            entry.expiresAt,
+          );
+          this.pruneDbOverflow(db);
+          db.exec('COMMIT');
+        } catch (error) {
+          try {
+            db.exec('ROLLBACK');
+          } catch {}
+          throw error;
+        }
+      } catch (error) {
+        this.reportError(error);
+      }
       return entry;
     }
 
@@ -435,26 +476,32 @@ export class WebCache {
     const now = this.now();
     const docs: PassageDocument[] = [];
     if (this.db !== undefined) {
-      const ftsQuery = buildFtsQuery(query);
-      if (ftsQuery !== undefined) {
-        const rows = this.db
-          .query(
-            'SELECT p.url, p.title, p.content FROM pages_fts f JOIN pages p ON p.rowid = f.rowid WHERE pages_fts MATCH ?1 AND p.expires_at > ?2 ORDER BY rank LIMIT 15',
-          )
-          .all(ftsQuery, now) as Array<{ url: string; title: string; content: string }>;
-        for (const row of rows) {
-          docs.push({ url: row.url, title: row.title, content: row.content });
+      const db = this.db;
+      try {
+        const ftsQuery = buildFtsQuery(query);
+        if (ftsQuery !== undefined) {
+          const rows = db
+            .query(
+              'SELECT p.url, p.title, p.content FROM pages_fts f JOIN pages p ON p.rowid = f.rowid WHERE pages_fts MATCH ?1 AND p.expires_at > ?2 ORDER BY rank LIMIT 15',
+            )
+            .all(ftsQuery, now) as Array<{ url: string; title: string; content: string }>;
+          for (const row of rows) {
+            docs.push({ url: row.url, title: row.title, content: row.content });
+          }
         }
-      }
-      if (docs.length === 0) {
-        const recent = this.db
-          .query(
-            'SELECT url, title, content FROM pages WHERE expires_at > ?1 ORDER BY fetched_at DESC LIMIT 15',
-          )
-          .all(now) as Array<{ url: string; title: string; content: string }>;
-        for (const row of recent) {
-          docs.push({ url: row.url, title: row.title, content: row.content });
+        if (docs.length === 0) {
+          const recent = db
+            .query(
+              'SELECT url, title, content FROM pages WHERE expires_at > ?1 ORDER BY fetched_at DESC LIMIT 15',
+            )
+            .all(now) as Array<{ url: string; title: string; content: string }>;
+          for (const row of recent) {
+            docs.push({ url: row.url, title: row.title, content: row.content });
+          }
         }
+      } catch (error) {
+        this.reportError(error);
+        return [];
       }
     } else {
       for (const entry of this.memory.values()) {
@@ -474,18 +521,15 @@ export class WebCache {
     this.db = undefined;
   }
 
-  private pruneDbOverflow(): void {
-    if (this.db === undefined) return;
-    const countRow = this.db.query('SELECT count(*) AS count FROM pages').get() as {
+  private pruneDbOverflow(db: SqliteDatabase): void {
+    const countRow = db.query('SELECT count(*) AS count FROM pages').get() as {
       count: number;
     } | null;
     const total = countRow?.count ?? 0;
     if (total <= this.maxEntries) return;
     const excess = total - this.maxEntries;
-    this.db
-      .query(
-        'DELETE FROM pages WHERE url IN (SELECT url FROM pages ORDER BY fetched_at ASC LIMIT ?1)',
-      )
-      .run(excess);
+    db.query(
+      'DELETE FROM pages WHERE url IN (SELECT url FROM pages ORDER BY fetched_at ASC LIMIT ?1)',
+    ).run(excess);
   }
 }

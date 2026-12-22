@@ -143,6 +143,42 @@ describe('google-ai-plan encode', () => {
     ]);
   });
 
+  it('keeps skip_thought_signature_validator on earlier unsigned calls when later turns are signed', () => {
+    const unsignedCall: ToolCall = {
+      type: 'function',
+      id: 'call_unsigned',
+      name: 'get_weather',
+      arguments: '{"city":"Shanghai"}',
+    };
+    const signedCall: ToolCall = {
+      type: 'function',
+      id: 'call_signed',
+      name: 'get_time',
+      arguments: '{}',
+      extras: { thought_signature_b64: 'sig-later' },
+    };
+    const request = googleAIPlanProtocol.encode(
+      moduleOf('gemini-4-hydrogen', {
+        messages: [
+          { role: 'user', content: [{ type: 'text', text: 'turn 1' }] },
+          { role: 'assistant', content: [], toolCalls: [unsignedCall] },
+          { role: 'tool', content: [{ type: 'text', text: 'sunny' }], toolCallId: unsignedCall.id },
+          { role: 'assistant', content: [], toolCalls: [signedCall] },
+          { role: 'tool', content: [{ type: 'text', text: '12:00' }], toolCallId: signedCall.id },
+        ],
+      }),
+    );
+    const functionCalls = request.params.input.filter((step) => step.type === 'function_call');
+    expect(functionCalls[0]).toMatchObject({
+      id: 'call_unsigned',
+      signature: 'skip_thought_signature_validator',
+    });
+    expect(functionCalls[1]).toMatchObject({
+      id: 'call_signed',
+      signature: 'sig-later',
+    });
+  });
+
   it('encodes tool result media as Interactions content', () => {
     const toolCall: ToolCall = {
       type: 'function',

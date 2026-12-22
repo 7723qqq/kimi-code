@@ -22,6 +22,13 @@ pub const TS_EXPORTS: &[(&str, &str)] = &[
 
 pub const MAX_RECENT_WORKSPACE_KEYS: usize = 10;
 
+/// `SwitchManagedWorkspaceOutcome`: the result of switching managed workspaces.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SwitchManagedWorkspaceOutcome {
+    Ok { warning: Option<String> },
+    Failed { revoked: Option<bool>, errorCode: Option<String>, message: Option<String> },
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ManagedWorkspace {
     pub key: String,

@@ -1,3 +1,21 @@
+## 2026-12-22: 编译与测试收口状态
+
+- `cargo check -p kimi-desktop`：**0 错误**（二进制目标编译通过）。
+- `cargo check -p kimi-desktop --tests`：**0 错误**（测试目标编译通过）。
+- `cargo test -p kimi-desktop`：**仍未全绿**（最近几轮在 2360–2420 通过、70–130 失败之间波动；既有受全局状态影响的测试，也有真实断言偏差）。
+- 工具链说明：会话中途 `nightly` 工具链的 `rustc.exe` 丢失导致无法编译，已另装 `nightly-2026-09-29`
+  （rust-toolchain.toml 注释里记录的审计版本）；`rust-toolchain.toml` 已按该注释固定为
+  `channel = "nightly-2026-09-29"`，裸 `cargo` 命令可用。
+- 已修复的真实差异示例：`modelThinking` 默认 effort 先校验支持性；`useMentionMenu` 的 searchSeq
+  中止语义；`browser-view` 的 `Math.min/max` NaN 传播；`diffFullTexts` 的无行号行拒绝；
+  `sessionRating` 的过期 deadline 与共享报告 sink；`useMcpAuthorization` 的 open-flow 顺序与
+  完成结算拆分；`clone_browser_state` 与 TS 条件不一致；多处模块路径大小写、借用/生命周期与
+  trait 对象类型。
+- 正在进行：`browser_data::opens_only_on_confirmation_and_reports_changed_files`。第二次确认后仍打开了文件而非弹出 changed 错误：确认后的 stat 在 fake 上读到的 size 仍是旧值（4.0），需排查 `interactive_file_stat` 的缓存/快照语义。
+- 正在进行：`browser_tool_schema` 的 `describeUsage`。已为 `browser.create_tab` 加入显式 alternatives（url | query），choice 句已出现；剩余差异是 `url` 仍被判为 `tab.navigate` 的 required，需核对 TS 参数表后决定是 required 判定还是 alternatives 优先级。
+- 未完成：114 个失败测试（browser_view、browser_automation、createEditor、browser_page、
+  pr_preview 等）仍需逐个对照 TS 断言修复。
+
 ## 2026-12-21: Rust 模块完成度登记（按模块/文件记录）
 
 > 只记录「这个模块/这个文件」的完成状态。同一模块多次修改时以最新一次为准。

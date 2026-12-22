@@ -1,5 +1,13 @@
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import {
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { dirname, join } from 'node:path';
 
 import { KIMI_BUILD_INFO } from '#/cli/build-info';
 
@@ -63,4 +71,140 @@ export function ensureFile(
     if (readFileSha256(path) === expectedSha256) return;
     throw error;
   }
+}
+
+export interface CacheCleanupResult {
+  readonly kept: string[];
+  readonly removed: string[];
+  readonly errors: Array<{ path: string; error: unknown }>;
+}
+
+export interface GenerationCleanupOptions {
+  readonly targetDir: string;
+  readonly currentGeneration: string;
+  readonly protectedPaths?: readonly string[];
+}
+
+export function cleanupGenerationDirs(options: GenerationCleanupOptions): CacheCleanupResult {
+  const result: CacheCleanupResult = { kept: [], removed: [], errors: [] };
+  let entries: string[];
+  try {
+    entries = readdirSync(options.targetDir);
+  } catch {
+    return result;
+  }
+
+  const siblings: Array<{ path: string; mtimeMs: number }> = [];
+  for (const name of entries) {
+    const path = join(options.targetDir, name);
+    try {
+      const info = statSync(path);
+      if (!info.isDirectory()) continue;
+      siblings.push({ path, mtimeMs: info.mtimeMs });
+    } catch (error) {
+      result.errors.push({ path, error });
+    }
+  }
+  if (siblings.length === 0) return result;
+
+  siblings.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  const protectedPaths = new Set([...(options.protectedPaths ?? []), options.currentGeneration]);
+  const mostRecentOther = siblings.find((entry) => !protectedPaths.has(entry.path))?.path;
+  const keepSet = new Set<string>(protectedPaths);
+  if (mostRecentOther !== undefined) keepSet.add(mostRecentOther);
+
+  for (const { path } of siblings) {
+    if (keepSet.has(path)) {
+      result.kept.push(path);
+      continue;
+    }
+    try {
+      rmSync(path, { recursive: true, force: true });
+      result.removed.push(path);
+    } catch (error) {
+      result.errors.push({ path, error });
+    }
+  }
+  return result;
+}
+
+export const STALE_ASSET_TARGET_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+
+export interface OldAssetTargetCleanupOptions {
+  readonly root: string;
+  readonly currentVersion: string;
+  readonly currentTarget: string;
+  readonly now?: number;
+  readonly maxAgeMs?: number;
+}
+
+export function pruneOldAssetTargets(options: OldAssetTargetCleanupOptions): CacheCleanupResult {
+  const result: CacheCleanupResult = { kept: [], removed: [], errors: [] };
+  const now = options.now ?? Date.now();
+  const maxAgeMs = options.maxAgeMs ?? STALE_ASSET_TARGET_MAX_AGE_MS;
+  let versions;
+  try {
+    versions = readdirSync(options.root, { withFileTypes: true });
+  } catch {
+    return result;
+  }
+
+  for (const versionEntry of versions) {
+    if (!versionEntry.isDirectory()) continue;
+    const versionDir = join(options.root, versionEntry.name);
+    let targets;
+    try {
+      targets = readdirSync(versionDir, { withFileTypes: true });
+    } catch (error) {
+      result.errors.push({ path: versionDir, error });
+      continue;
+    }
+    let remaining = targets.length;
+    for (const targetEntry of targets) {
+      if (!targetEntry.isDirectory()) continue;
+      const targetDir = join(versionDir, targetEntry.name);
+      const isCurrent =
+        versionEntry.name === options.currentVersion && targetEntry.name === options.currentTarget;
+      if (isCurrent) {
+        result.kept.push(targetDir);
+        continue;
+      }
+      let info;
+      try {
+        info = statSync(targetDir);
+      } catch (error) {
+        result.errors.push({ path: targetDir, error });
+        continue;
+      }
+      if (now - info.mtimeMs < maxAgeMs) {
+        result.kept.push(targetDir);
+        continue;
+      }
+      try {
+        rmSync(targetDir, { recursive: true, force: true });
+        result.removed.push(targetDir);
+        remaining -= 1;
+      } catch (error) {
+        result.errors.push({ path: targetDir, error });
+      }
+    }
+    if (remaining === 0) {
+      try {
+        rmSync(versionDir, { recursive: true, force: true });
+      } catch (error) {
+        result.errors.push({ path: versionDir, error });
+      }
+    }
+  }
+  return result;
+}
+
+export function mergeCacheCleanupResults(
+  ...results: readonly CacheCleanupResult[]
+): CacheCleanupResult {
+  return {
+    kept: results.flatMap((result) => result.kept),
+    removed: results.flatMap((result) => result.removed),
+    errors: results.flatMap((result) => result.errors),
+  };
 }

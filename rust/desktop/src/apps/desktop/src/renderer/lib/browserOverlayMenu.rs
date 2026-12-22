@@ -2,7 +2,7 @@
 #![allow(dead_code, unused_imports, unused_variables, non_snake_case, non_upper_case_globals)]
 
 use crate::prelude::*;
-use crate::packages::app_core::src::lib::model_select_menu::{ModelSelectMenuAction, ModelSelectMenuPayload};
+use crate::packages::app_core::src::lib::modelSelectMenu::{ModelSelectMenuAction, ModelSelectMenuPayload};
 use serde_json::{json, Map, Value};
 
 pub const TS_SOURCE: &str = "apps/desktop/src/renderer/lib/browserOverlayMenu.ts";
@@ -288,7 +288,7 @@ mod tests {
             models: vec![json!({ "id": "m1", "provider": "p", "model": "k", "maxContextSize": 100, "displayName": null })],
             recent_models: vec![json!({ "id": "m2", "provider": "p", "model": "k2", "maxContextSize": 50 })],
             provider_models: vec![],
-            providers: vec![crate::packages::app_core::src::lib::model_select_menu::ModelSelectMenuProvider {
+            providers: vec![crate::packages::app_core::src::lib::modelSelectMenu::ModelSelectMenuProvider {
                 id: "p".into(),
                 label: "P".into(),
             }],

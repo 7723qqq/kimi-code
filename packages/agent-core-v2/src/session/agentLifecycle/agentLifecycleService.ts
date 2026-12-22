@@ -3,86 +3,89 @@ import { join } from 'pathe';
 import { IInstantiationService } from '#/_base/di/instantiation';
 import type { InstantiationService } from '#/_base/di/instantiationService';
 import { Disposable } from '#/_base/di/lifecycle';
-import { Emitter } from '#/_base/event';
-import { onUnexpectedError } from '#/_base/errors/unexpectedError';
-import { ILogService } from '#/_base/log/log';
-import { Error2, ErrorCodes, isError2 } from '#/errors';
-import { ProfileErrors } from '#/agent/profile/errors';
-import { DEFAULT_AGENT_PROFILE_NAME } from '#/app/agentProfileCatalog/agentProfileCatalog';
-import { LifecycleScope } from '#/app/scopes';
 import {
   createScopedChildHandle,
   type IAgentScopeHandle,
   ScopeActivation,
   registerScopedService,
 } from '#/_base/di/scope';
-import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { ISessionEventBus } from '#/app/event/eventBus';
-import { IKosongConfigService } from '#/features/providerCatalog/config/kosongConfig';
-import { ISessionContext } from '#/session/sessionContext/sessionContext';
-import { ISessionWorkdir } from '#/session/workdir/workdir';
-import { ISessionMetadata, type AgentMeta } from '#/session/sessionMetadata/sessionMetadata';
-import { withSubagentProfile } from '#/session/agentLifecycle/subagentMetadata';
+import { onUnexpectedError } from '#/_base/errors/unexpectedError';
+import { Emitter } from '#/_base/event';
+import { ILogService } from '#/_base/log/log';
+import { abortError, isAbortError } from '#/_base/utils/abort';
+import { timeoutOutcome } from '#/_base/utils/promise';
+import type { AgentContext } from '#/agent/agentContext/agentContext';
+import { IAgentBlobService } from '#/agent/blob/agentBlobService';
+import { AgentBlobServiceImpl } from '#/agent/blob/agentBlobServiceImpl';
+import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
+import { closeTrailingOpenToolExchange } from '#/agent/contextMemory/openToolExchange';
 import {
-  agentContextOf,
-  IAgentScopeContext,
-  makeAgentScopeContext,
-} from '#/agent/scopeContext/scopeContext';
-import { IEnvironmentService } from '#/app/environment/environment';
+  IAgentEnvironmentBindingSeed,
+  IAgentEnvironmentBindingService,
+} from '#/agent/environmentBinding/environmentBinding';
+import { EnvironmentSetBinding } from '#/agent/environmentBinding/environmentBindingOps';
+import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
+import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
+import { historyFromContextPreservingToolNotes } from '#/agent/loop/history';
 import { IAgentLoopSeed, IAgentLoopService } from '#/agent/loop/loop';
-import {
-  attachInteractionAgent,
-  cancelInteractionsForTurn,
-  detachInteractionAgent,
-} from '#/features/interaction/interactionWiring';
-import { interactions } from '#/human/interaction/facade';
+import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
+import { ProfileErrors } from '#/agent/profile/errors';
 import {
   IAgentProfileService,
   ProfileError,
   type ProfileBindingSnapshot,
 } from '#/agent/profile/profile';
-import { abortError, isAbortError } from '#/_base/utils/abort';
-import { timeoutOutcome } from '#/_base/utils/promise';
-import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
-
-import { historyFromContextPreservingToolNotes } from '#/agent/loop/history';
-import { closeTrailingOpenToolExchange } from '#/agent/contextMemory/openToolExchange';
-import { IAgentEnvironmentBindingSeed, IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
-import '#/agent/environmentBinding/environmentBindingService';
-import { EnvironmentSetBinding } from '#/agent/environmentBinding/environmentBindingOps';
-import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
-import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
-import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
-import { IWireService } from '#/wire/wire';
-import { WireService } from '#/wire/wireService';
-import { IAgentBlobService } from '#/agent/blob/agentBlobService';
-import { AgentBlobServiceImpl } from '#/agent/blob/agentBlobServiceImpl';
-import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
-import { ISessionLockService } from '#/persistence/interface/sessionLock';
-import { IBlobStore } from '#/persistence/interface/blobStore';
-import { IFileSystemStorageService } from '#/persistence/interface/storage';
+import {
+  agentContextOf,
+  IAgentScopeContext,
+  makeAgentScopeContext,
+} from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
-import { IEventDispatcher } from '#/state/eventDispatcher';
+import { IAgentTaskService } from '#/agent/task/task';
+import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
+import { DEFAULT_AGENT_PROFILE_NAME } from '#/app/agentProfileCatalog/agentProfileCatalog';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { IEnvironmentService } from '#/app/environment/environment';
+import '#/agent/environmentBinding/environmentBindingService';
+import { ISessionEventBus } from '#/app/event/eventBus';
+import { LifecycleScope } from '#/app/scopes';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { bindTelemetryScope } from '#/app/telemetry/telemetryService';
-import type { AgentContext } from '#/agent/agentContext/agentContext';
+import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
+import { Error2, ErrorCodes, isError2 } from '#/errors';
+import {
+  attachInteractionAgent,
+  cancelInteractionsForTurn,
+  detachInteractionAgent,
+} from '#/features/interaction/interactionWiring';
+import { IKosongConfigService } from '#/features/providerCatalog/config/kosongConfig';
+import {
+  ToolSelectInitialized,
+  ToolSelectToolsChanged,
+  toolSelectKey,
+} from '#/features/toolSelect/toolSelectOps';
+import { interactions } from '#/human/interaction/facade';
+import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
+import { IBlobStore } from '#/persistence/interface/blobStore';
+import { ISessionLockService } from '#/persistence/interface/sessionLock';
+import { IFileSystemStorageService } from '#/persistence/interface/storage';
+import { withSubagentProfile } from '#/session/agentLifecycle/subagentMetadata';
+import { ISessionContext } from '#/session/sessionContext/sessionContext';
+import { ISessionMetadata, type AgentMeta } from '#/session/sessionMetadata/sessionMetadata';
+import { ISessionWorkdir } from '#/session/workdir/workdir';
+import { IEventDispatcher } from '#/state/eventDispatcher';
+import { IWireService } from '#/wire/wire';
+import { WireService } from '#/wire/wireService';
 
-import { ManagedAgent } from './managedAgent';
 import {
   type AgentListFilter,
   type AgentScopeCreatedEvent,
   type CreateAgentOptions,
   type ForkAgentOptions,
   IAgentLifecycleService,
-} from "./agentLifecycle";
-import { onCoreTurnLifecycle } from "#/agent/loop/coreLoopEvent";
-import { IAgentTaskService } from "#/agent/task/task";
-import { IAgentContextMemoryService } from "#/agent/contextMemory/contextMemory";
-import {
-  ToolSelectInitialized,
-  ToolSelectToolsChanged,
-  toolSelectKey,
-} from "#/features/toolSelect/toolSelectOps";
+  MAIN_AGENT_ID,
+} from './agentLifecycle';
+import { ManagedAgent } from './managedAgent';
 let nextAgentId = 0;
 
 const REMOVE_PROMPT_QUIESCE_TIMEOUT_MS = 3_000;
@@ -303,24 +306,21 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
             [IAgentLoopSeed, {
               _serviceBrand: undefined,
               initialTools: opts.initialTools,
-            }],
+            },
           ],
-          configureContainer: (container) => {
-            container.anchorKernelEntry(
-              () => telemetryBinding.dispose(),
-              'telemetry:agent-context',
-            );
-            container.anchorKernelEntry(() => {
-              wire.dispose();
-            }, 'wire-view-dispose');
-            container.anchorKernelFinalizer(() => {
-              eventBus?.deactivateAgent(agent);
-            }, 'agent-event-bus-deactivate');
-            finalizerArmed = true;
-            containerRef = container;
-          },
+        ],
+        configureContainer: (container) => {
+          container.anchorKernelEntry(() => telemetryBinding.dispose(), 'telemetry:agent-context');
+          container.anchorKernelEntry(() => {
+            wire.dispose();
+          }, 'wire-view-dispose');
+          container.anchorKernelFinalizer(() => {
+            eventBus?.deactivateAgent(agent);
+          }, 'agent-event-bus-deactivate');
+          finalizerArmed = true;
+          containerRef = container;
         },
-      ) as IAgentScopeHandle;
+      }) as IAgentScopeHandle;
       createdHandle = handle;
       const container = containerRef!;
       const loop = handle.accessor.get(IAgentLoopService);
@@ -442,6 +442,7 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
     opts: CreateAgentOptions,
   ): Promise<ProfileBindingSnapshot | undefined> {
     const profile = handle.accessor.get(IAgentProfileService);
+    handle.accessor.get(IAgentPermissionModeService).applyStartupDefault();
     let initialProfile: ProfileBindingSnapshot | undefined;
     if (opts.binding !== undefined) {
       initialProfile = await profile.bind(opts.binding);
@@ -453,7 +454,6 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
     ) {
       initialProfile = await bindDefaultMainProfile(profile);
     }
-    handle.accessor.get(IAgentPermissionModeService).applyStartupDefault();
     return initialProfile;
   }
 

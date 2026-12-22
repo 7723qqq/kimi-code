@@ -11,6 +11,7 @@ pub const TS_FUNCTIONS: &[&str] = &["isBusinessMembershipRevokedCode"];
 pub const TS_EXPORTS: &[(&str, &str)] = &[
     ("AppUiPreferences", "interface"),
     ("AgentRef", "interface"),
+    ("Page", "interface"),
     ("PageRequest", "interface"),
     ("AppNoticeDetail", "interface"),
     ("AppNoticeCopyLink", "interface"),
@@ -2155,3 +2156,31 @@ pub const SESSION_CONTEXT_ITEM_SEGMENT_VALUES: &[&str] = &["thinking", "reply", 
 pub const GOAL_OBJECTIVE_MAX_LENGTH: i64 = 4000;
 pub const BUSINESS_WORKSPACE_DISABLED_ERROR_CODE: &str = "business_workspace_disabled";
 pub const MANAGED_KIMI_CODE_PROVIDER_ID: &str = "managed:kimi-code";
+
+pub fn isBusinessMembershipRevokedCode(code: Option<&str>) -> bool {
+    matches!(
+        code,
+        Some("REASON_BUSINESS_MEMBER_REMOVED") | Some("REASON_BUSINESS_MEMBER_DISABLED")
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[core::prelude::v1::test]
+    fn is_business_membership_revoked_code_only_matches_revocation_reasons() {
+        assert!(isBusinessMembershipRevokedCode(Some("REASON_BUSINESS_MEMBER_REMOVED")));
+        assert!(isBusinessMembershipRevokedCode(Some("REASON_BUSINESS_MEMBER_DISABLED")));
+        assert!(!isBusinessMembershipRevokedCode(Some("REASON_BUSINESS_MEMBER_ADDED")));
+        assert!(!isBusinessMembershipRevokedCode(Some("")));
+        assert!(!isBusinessMembershipRevokedCode(None));
+    }
+
+    #[core::prelude::v1::test]
+    fn exported_constants_match_ts_source() {
+        assert_eq!(GOAL_OBJECTIVE_MAX_LENGTH, 4000);
+        assert_eq!(BUSINESS_WORKSPACE_DISABLED_ERROR_CODE, "business_workspace_disabled");
+        assert_eq!(MANAGED_KIMI_CODE_PROVIDER_ID, "managed:kimi-code");
+    }
+}

@@ -151,7 +151,7 @@ function canonicalToolValue(value: unknown): unknown {
   if (typeof value !== 'object' || value === null) return value;
   return Object.fromEntries(
     Object.entries(value)
-      .toSorted(([left], [right]) => left.localeCompare(right))
+      .toSorted(([left], [right]) => left.localeCompare(right, 'en'))
       .map(([key, item]) => [key, canonicalToolValue(item)]),
   );
 }

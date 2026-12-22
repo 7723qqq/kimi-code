@@ -665,7 +665,7 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
                     body["tower_mode"] = Value::Bool(true);
                 }
                 let path = format!("/api/v1/sessions/{id}/steer");
-                match submit_with_network_retry(|| http.request("POST", &path, Some(body.clone()))) {
+                match crate::packages::app_client::src::client::submit_retry::submit_with_network_retry(|| http.request("POST", &path, Some(body.clone())).map_err(|message| crate::packages::app_client::src::client::submit_retry::SubmitError { is_network: true, message }), |_| {}) {
                     Ok(data) => {
                         if prompt_submit_failed(&data) {
                             let _ = tx.send(BackendMsg::Failed(tr_fmt_named(initial_locale(), "发送失败: prompt {pid} failed before its turn started", &[("pid", prompt_id.clone())])));
@@ -701,7 +701,7 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
                                     if e.contains("api code 40402") {
                                         let _ = tx.send(BackendMsg::Status("已排队".into()));
                                     } else {
-                                        let _ = tx.send(BackendMsg::Failed(tr_fmt_named(initial_locale(), "转向失败: {e}", &[("e", (e).to_string())])));
+                                        let _ = tx.send(BackendMsg::Failed(tr_fmt_named(initial_locale(), "转向失败: {e}", &[("e", e.clone())])));
                                     }
                                 }
                             }
@@ -712,7 +712,7 @@ pub fn backend_thread(cmd_rx: Receiver<UiCmd>, tx: Sender<BackendMsg>) {
                         }
                     }
                     Err(e) => {
-                        let _ = tx.send(BackendMsg::Failed(tr_fmt_named(initial_locale(), "转向失败: {e}", &[("e", (e).to_string())])));
+                        let _ = tx.send(BackendMsg::Failed(tr_fmt_named(initial_locale(), "转向失败: {e}", &[("e", e.message)])));
                     }
                 }
             }

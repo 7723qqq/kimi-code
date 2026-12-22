@@ -24,7 +24,7 @@ pub const CONTENT_CACHE_ENTRY_CAP: usize = 500;
 pub const CONTENT_CACHE_BYTE_BUDGET: usize = 32 * 1024 * 1024;
 
 /// `MAX_TURN_DIFF_CHARS` from app-core; content entries over twice that are dropped.
-pub const CONTENT_ENTRY_BYTE_CAP: usize = crate::packages::app_core::src::client::turnFileHistory::MAX_TURN_DIFF_CHARS * 2;
+pub const CONTENT_ENTRY_BYTE_CAP: usize = crate::packages::app_core::src::client::diff_lines::MAX_TURN_DIFF_CHARS * 2;
 
 /// `sessionId:turnId`-style key; the session prefix drives `clearTurnFileHistorySession`.
 pub fn cache_key(parts: &[&str]) -> String {
@@ -65,7 +65,7 @@ pub struct PromiseMemo<V> {
     next_request: u64,
 }
 
-impl<V: Clone> PromiseMemo<V> {
+impl<V: Clone + Default> PromiseMemo<V> {
     pub fn new() -> Self {
         Self::default()
     }
@@ -78,7 +78,10 @@ impl<V: Clone> PromiseMemo<V> {
         self.entries.iter().find(|(existing, _)| existing == key).map(|(_, entry)| entry)
     }
 
-    pub fn settled_value(&self, key: &str) -> Option<&V> {
+    pub fn settled_value(&self, key: &str) -> Option<&V>
+    where
+        V: Default,
+    {
         self.get(key).and_then(|entry| entry.value.as_ref())
     }
 
@@ -86,7 +89,9 @@ impl<V: Clone> PromiseMemo<V> {
     pub fn begin(&mut self, key: &str, signal: Option<&Signal>) -> MemoFetch {
         let stale = match self.get(key) {
             Some(entry) => match (&entry.owner, signal) {
-                (Some(owner), Some(signal)) => owner.aborted || owner.generation != signal.generation,
+                (Some(owner), Some(signal)) => {
+                    owner.aborted || signal.aborted || owner.generation != signal.generation
+                }
                 (Some(owner), None) => owner.aborted || true,
                 _ => false,
             },
@@ -169,7 +174,7 @@ impl<V: Clone> PromiseMemo<V> {
 }
 
 /// `peek`: the settled value for a session/turn, if any.
-pub fn peek_settled<V: Clone>(settled: &PromiseMemo<V>, session_id: Option<&str>, turn_id: u64, unrecorded_as_none: bool) -> Option<V> {
+pub fn peek_settled<V: Clone + Default>(settled: &PromiseMemo<V>, session_id: Option<&str>, turn_id: u64, unrecorded_as_none: bool) -> Option<V> {
     let session_id = session_id?;
     let _ = unrecorded_as_none;
     settled.settled_value(&cache_key(&[session_id, &turn_id.to_string()])).cloned()
@@ -281,10 +286,13 @@ mod tests {
         }
         memo.trim(CACHE_CAP);
         assert_eq!(memo.len(), CACHE_CAP);
+        // TS evicts the oldest insertions first, so the first five keys are gone.
+        assert!(memo.get("s1:1").is_none());
+        assert!(memo.get("s2:5").is_some());
         let cleared = memo.clear_session("s0");
         assert!(cleared > 0);
         assert!(memo.get("s0:0").is_none());
-        assert!(memo.get("s1:1").is_some());
+        assert!(memo.get("s1:7").is_some());
     }
 
     #[core::prelude::v1::test]
@@ -314,7 +322,8 @@ mod tests {
     fn peeks_settled_values() {
         let mut settled: PromiseMemo<Vec<u8>> = PromiseMemo::new();
         let key = cache_key(&["s1", "7"]);
-        settled.on_settled(&key, settled.begin(&key, None).request, Some(vec![9]), false);
+        let request = settled.begin(&key, None).request;
+        settled.on_settled(&key, request, Some(vec![9]), false);
         assert_eq!(peek_settled(&settled, Some("s1"), 7, false), Some(vec![9]));
         assert_eq!(peek_settled(&settled, Some("s1"), 8, false), None);
         assert_eq!(peek_settled(&settled, None, 7, false), None);

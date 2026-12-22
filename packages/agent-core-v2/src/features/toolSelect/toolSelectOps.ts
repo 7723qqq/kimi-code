@@ -79,7 +79,7 @@ export interface ToolSelectToolsChanged {
 }
 
 function byName(left: ToolSelectTool, right: ToolSelectTool): number {
-  return left.name.localeCompare(right.name);
+  return left.name.localeCompare(right.name, 'en');
 }
 
 export const toolSelectKey = defineState('toolSelect', (): ToolSelectModelState => ({

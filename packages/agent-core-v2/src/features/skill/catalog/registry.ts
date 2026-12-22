@@ -198,13 +198,13 @@ export class InMemorySkillCatalog implements SkillCatalog {
   }
 
   listDefaultSkills(): readonly SkillDefinition[] {
-    return [...this.byName.values()].toSorted((a, b) => a.name.localeCompare(b.name));
+    return [...this.byName.values()].toSorted((a, b) => a.name.localeCompare(b.name, 'en'));
   }
 
   listSkills(): readonly SkillDefinition[] {
     return [...this.variantsByName.values()]
       .flat()
-      .toSorted((a, b) => a.name.localeCompare(b.name));
+      .toSorted((a, b) => a.name.localeCompare(b.name, 'en'));
   }
 
   listInvocableSkills(): readonly SkillDefinition[] {
@@ -447,7 +447,7 @@ function selectExpandedSkills(
     if (aNew !== bNew) return aNew ? -1 : 1;
     const rankDiff = skillSourceRank(b.source) - skillSourceRank(a.source);
     if (rankDiff !== 0) return rankDiff;
-    return a.name.localeCompare(b.name);
+    return a.name.localeCompare(b.name, 'en');
   });
 
   const expanded = new Set<SkillDefinition>();

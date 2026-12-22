@@ -112,7 +112,7 @@ pub fn attachment_added_payload(via: &str, file_type: &str, file_size: f64, file
 /// TS `attachmentKind`: model-supported images, then video, then file.
 pub fn attachment_kind(mime: &str) -> &'static str {
     let base = mime.split(';').next().unwrap_or("").trim().to_lowercase();
-    if crate::packages::app_core::src::lib::mediaMime::is_model_supported_image_mime(&base) {
+    if crate::packages::app_core::src::lib::media_mime::is_model_supported_image_mime(&base) {
         return "image";
     }
     if base.starts_with("video/") {

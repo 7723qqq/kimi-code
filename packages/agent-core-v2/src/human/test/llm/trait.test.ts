@@ -1328,6 +1328,41 @@ describe('toolCallIdPolicy', () => {
     expect(assistant.toolCalls[0]?.id).toBe('call_1');
   });
 
+  it('keeps earlier normalized ids stable when a later message introduces the normalized form', () => {
+    const normalized = normalizeToolCallIdsForProvider(
+      [
+        createAssistantMessage(
+          [],
+          [{ type: 'function', id: 'call:abc', name: 'f', arguments: '{}' }],
+        ),
+        createToolMessage('call:abc', 'first'),
+        createAssistantMessage(
+          [],
+          [{ type: 'function', id: 'call_abc', name: 'g', arguments: '{}' }],
+        ),
+        createToolMessage('call_abc', 'second'),
+      ],
+      {
+        normalize: (id) => sanitizeToolCallId(id, 64),
+        maxLength: 64,
+      },
+    );
+    const first = normalized[0]!;
+    const firstTool = normalized[1]!;
+    const second = normalized[2]!;
+    const secondTool = normalized[3]!;
+    if (first.role !== 'assistant' || second.role !== 'assistant') {
+      throw new Error('expected assistant messages');
+    }
+    if (firstTool.role !== 'tool' || secondTool.role !== 'tool') {
+      throw new Error('expected tool messages');
+    }
+    expect(first.toolCalls[0]?.id).toBe('call_abc');
+    expect(firstTool.toolCallId).toBe('call_abc');
+    expect(second.toolCalls[0]?.id).toBe('call_abc_2');
+    expect(secondTool.toolCallId).toBe('call_abc_2');
+  });
+
   it('sanitizes tool call ids on the openai request path', async () => {
     const client = stubOpenAIClient(chatCompletionChunks);
     const requester = createOpenAIRequester({ clientFactory: client.clientFactory });

@@ -1,11 +1,46 @@
+/* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
+import { z } from 'zod';
+
 import { createMediaDegradeRecovery } from '@moonshot-ai/core/llm/builtin/policy/media-degrade';
 import { isMediaPart, type Message, type ToolMessage, type UserMessage } from '@moonshot-ai/core/llm/message';
 import type { PolicyRegistry } from '@moonshot-ai/core/llm/policy/registry';
 import type { LlmErrorMessage } from '@moonshot-ai/core/llm/response';
+import { ContextClear } from '#/agent/contextMemory/contextEvents';
 import type { IAgentMediaResolverService } from '#/agent/media/mediaResolver';
 import { buildMediaPathTag, matchMediaPathTags, type MediaPathTag } from '#/agent/media/mediaRef';
 import { READ_TOOL_NAME } from '#/agent/tools/os/read/read';
 import { READ_MEDIA_FILE_TOOL_NAME } from '#/agent/tools/read-media-file/read-media-file';
+import { AgentEvent2, registerEvent2Class } from '#/app/event/event2';
+import { defineState } from '#/state/state';
+
+const mediaReadCallsHiddenSchema = z.object({
+  agentId: z.string(),
+  callIds: z.array(z.string()).readonly(),
+});
+
+export class MediaReadCallsHidden extends AgentEvent2<z.infer<typeof mediaReadCallsHiddenSchema>> {
+  static override readonly type = 'media.hidden_read_calls';
+  static override readonly durable = true;
+  static override readonly schema = mediaReadCallsHiddenSchema;
+}
+export interface MediaReadCallsHidden {
+  readonly agentId: string;
+  readonly callIds: readonly string[];
+}
+
+registerEvent2Class(MediaReadCallsHidden);
+
+export const loopHiddenReadMediaCallIdsKey = defineState(
+  'loop.hiddenReadMediaCallIds',
+  (): readonly string[] => [],
+)
+  .replayable({ schema: z.custom<readonly string[]>() })
+  .on(MediaReadCallsHidden, (s, e) => {
+    for (const id of e.callIds) {
+      if (!s.includes(id)) s.push(id);
+    }
+  })
+  .on(ContextClear, () => []);
 
 function mediaTagOf(message: ToolMessage): MediaPathTag | undefined {
   const text = message.content
@@ -26,10 +61,15 @@ function omittedReadMediaResult(toolName: string, tag: MediaPathTag): UserMessag
 
 function hideReadMediaResults(
   messages: readonly Message[],
-  options: { readonly sticky?: Set<string>; readonly recordNew?: boolean } = {},
+  options: {
+    readonly sticky?: Set<string>;
+    readonly recordNew?: boolean;
+    readonly onHide?: (callIds: readonly string[]) => void;
+  } = {},
 ): readonly Message[] {
   const sticky = options.sticky;
   const recordNew = options.recordNew !== false;
+  const onHide = options.onHide;
   const callNames = new Map<string, string>();
   for (const message of messages) {
     if (message.role !== 'assistant') continue;
@@ -68,8 +108,14 @@ function hideReadMediaResults(
     }
   }
   if (hiddenCallIds.size === 0) return messages;
-  if (recordNew && sticky !== undefined) {
-    for (const id of hiddenCallIds) sticky.add(id);
+  if (recordNew && (sticky !== undefined || onHide !== undefined)) {
+    const newlyHidden: string[] = [];
+    for (const id of hiddenCallIds) {
+      if (sticky?.has(id) === true) continue;
+      sticky?.add(id);
+      newlyHidden.push(id);
+    }
+    if (newlyHidden.length > 0) onHide?.(newlyHidden);
   }
   return messages.flatMap((message): Message | Message[] => {
     if (message.role === 'tool') {
@@ -85,9 +131,15 @@ function hideReadMediaResults(
   });
 }
 
+export interface AgentMediaToolsOptions {
+  readonly onHide?: (callIds: readonly string[]) => void;
+  readonly getHiddenCallIds?: () => ReadonlySet<string>;
+}
+
 export function registerAgentMediaTools(
   policy: PolicyRegistry,
   hiddenCallIds: Set<string> = new Set<string>(),
+  options: AgentMediaToolsOptions = {},
 ): () => void {
   return policy.addResolver({
     id: 'agent-media-tools',
@@ -95,10 +147,15 @@ export function registerAgentMediaTools(
     resolve: async (current) => {
       const capability = current.model.spec.capability;
       const vision = capability?.image_in === true || capability?.video_in === true;
-      if (vision && hiddenCallIds.size === 0) return current;
+      const sticky =
+        options.getHiddenCallIds === undefined
+          ? hiddenCallIds
+          : new Set(options.getHiddenCallIds());
+      if (vision && sticky.size === 0) return current;
       const messages = hideReadMediaResults(current.content.messages, {
-        sticky: hiddenCallIds,
+        sticky,
         recordNew: !vision,
+        onHide: options.onHide,
       });
       const profile = vision
         ? current.profile

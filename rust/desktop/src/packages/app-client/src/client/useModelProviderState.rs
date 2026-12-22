@@ -8,7 +8,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::packages::app_core::src::lib::modelThinking::{
+use crate::packages::app_core::src::lib::model_thinking::{
     level_declared_by, thinking_default_level, thinking_level_for_model_switch, thinking_level_from_config,
     thinking_segments,
 };

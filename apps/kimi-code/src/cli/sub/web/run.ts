@@ -30,6 +30,7 @@ import {
   CLI_MSH_PLATFORM,
 } from '#/constant/app';
 import { t } from '#/i18n';
+import { scheduleStaleAssetCacheCleanup } from '#/native/cache-maintenance';
 import { getNativeWebAssetsDir } from '#/native/web-assets';
 import { darkColors } from '#/tui/theme/colors';
 import { openUrl as defaultOpenUrl } from '#/utils/open-url';
@@ -140,6 +141,7 @@ export interface WebCommandDeps {
     hooks?: StartForegroundHooks,
   ) => Promise<never>;
   startRemoteControl?: (options: RemoteControlOptions) => Promise<RemoteControlHandle>;
+  scheduleCacheCleanup?: () => void;
   openUrl(url: string): void;
   /**
    * Best-effort read of the server's persistent bearer token. When it returns
@@ -215,6 +217,7 @@ export async function handleWebCommand(
   opts: WebCliOptions,
   deps: WebCommandDeps = DEFAULT_WEB_COMMAND_DEPS,
 ): Promise<void> {
+  (deps.scheduleCacheCleanup ?? scheduleStaleAssetCacheCleanup)();
   const parsed = parseServerOptions(opts);
   const jsonMode = opts.json === true;
   if (jsonMode && opts.remoteControl === true) {
@@ -378,6 +381,7 @@ export async function startServerForeground(
   hooks: StartForegroundHooks = {},
   io: ForegroundIO = {},
 ): Promise<never> {
+  scheduleStaleAssetCacheCleanup();
   return runServerInProcess(options, hooks, io);
 }
 

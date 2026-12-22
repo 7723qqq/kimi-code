@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Database } from 'bun:sqlite';
@@ -91,6 +91,69 @@ describe('WebCache scheme-aware keys', () => {
 
       expect(cache.get('https://example.com/page')).toBeUndefined();
       expect(cache.get('http://example.com/page')?.content).toBe('insecure body');
+    } finally {
+      cache.close();
+    }
+  });
+});
+
+describe('WebCache sqlite failure handling', () => {
+  let dir: string | undefined;
+
+  afterEach(() => {
+    if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
+    dir = undefined;
+  });
+
+  function tempDir(): string {
+    dir = mkdtempSync(join(tmpdir(), 'web-cache-failure-'));
+    return dir;
+  }
+
+  it('falls back to memory when the sqlite file is corrupt', () => {
+    const dbPath = join(tempDir(), 'cache.sqlite');
+    writeFileSync(dbPath, 'not a database');
+    const errors: unknown[] = [];
+    const cache = new WebCache({ dbPath, onError: (error) => errors.push(error) });
+    try {
+      expect(cache.isSqliteBacked).toBe(false);
+      expect(errors).toHaveLength(1);
+      cache.put({ url: 'https://example.com/a', content: 'body', kind: 'extracted' });
+      expect(cache.get('https://example.com/a')?.content).toBe('body');
+    } finally {
+      cache.close();
+    }
+  });
+
+  it('falls back to memory when the database path is a directory', () => {
+    const dbPath = join(tempDir(), 'cache-dir');
+    mkdirSync(dbPath);
+    const errors: unknown[] = [];
+    const cache = new WebCache({ dbPath, onError: (error) => errors.push(error) });
+    try {
+      expect(cache.isSqliteBacked).toBe(false);
+      expect(errors).toHaveLength(1);
+      cache.put({ url: 'https://example.com/b', content: 'body b', kind: 'extracted' });
+      expect(cache.get('https://example.com/b')?.content).toBe('body b');
+    } finally {
+      cache.close();
+    }
+  });
+
+  it('reports sqlite operation failures without throwing', () => {
+    const dbPath = join(tempDir(), 'cache.sqlite');
+    const errors: unknown[] = [];
+    const cache = new WebCache({ dbPath, onError: (error) => errors.push(error) });
+    try {
+      const db = new Database(dbPath);
+      db.query('DROP TABLE pages').run();
+      db.close();
+      expect(cache.get('https://example.com/a')).toBeUndefined();
+      expect(
+        cache.put({ url: 'https://example.com/a', content: 'body', kind: 'extracted' }),
+      ).toMatchObject({ content: 'body' });
+      expect(cache.searchPassages('body')).toEqual([]);
+      expect(errors.length).toBeGreaterThanOrEqual(3);
     } finally {
       cache.close();
     }

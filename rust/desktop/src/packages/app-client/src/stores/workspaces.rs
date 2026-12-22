@@ -674,6 +674,16 @@ fn app_workspace_host_id(workspace: &AppWorkspace) -> Option<&str> {
     (!workspace.hostId.is_empty()).then_some(workspace.hostId.as_str())
 }
 
+/// `session.workspaceId` as the optional TS field.
+fn session_workspace_id(session: &AppSession) -> Option<&str> {
+    (!session.workspaceId.is_empty()).then_some(session.workspaceId.as_str())
+}
+
+/// `session.hostId` as the optional TS field.
+fn session_host_id(session: &AppSession) -> Option<&str> {
+    (!session.hostId.is_empty()).then_some(session.hostId.as_str())
+}
+
 fn workspace_visibility(workspace: &AppWorkspace) -> Option<&[String]> {
     (!workspace.visibility.is_empty()).then_some(workspace.visibility.as_slice())
 }
@@ -741,10 +751,10 @@ fn session_to_merge_value(session: &AppSession) -> Value {
     let mut object = Map::new();
     object.insert("id".to_string(), Value::String(session.id.clone()));
     object.insert("cwd".to_string(), Value::String(session.cwd.clone()));
-    if let Some(workspace_id) = session.workspace_id() {
+    if let Some(workspace_id) = session_workspace_id(session) {
         object.insert("workspaceId".to_string(), Value::String(workspace_id.to_string()));
     }
-    if let Some(host_id) = session.host_id() {
+    if let Some(host_id) = session_host_id(session) {
         object.insert("hostId".to_string(), Value::String(host_id.to_string()));
     }
     Value::Object(object)
@@ -804,16 +814,16 @@ impl WorkspacesStoreState {
     }
 
     pub fn workspace_id_for_session(&self, session: &AppSession) -> String {
-        self.workspace_id_for_session_parts(session.workspace_id(), &session.cwd)
+        self.workspace_id_for_session_parts(session_workspace_id(session), &session.cwd)
     }
 
     /// `sessionBelongsToWorkspace`: an explicit id wins; without one the cwd
     /// must resolve to the workspace.
     pub fn session_belongs_to_workspace(&self, session: &AppSession, workspace_id: &str) -> bool {
-        if session.workspace_id() == Some(workspace_id) {
+        if session_workspace_id(session) == Some(workspace_id) {
             return true;
         }
-        session.workspace_id().is_none() && self.workspace_id_for_session_parts(None, &session.cwd) == workspace_id
+        session_workspace_id(session).is_none() && self.workspace_id_for_session_parts(None, &session.cwd) == workspace_id
     }
 
     /// `mergedWorkspaces`.
@@ -873,7 +883,7 @@ impl WorkspacesStoreState {
 }
 
 /// `shortenHome`: display form of a workspace root relative to the home dir.
-fn shortenHome(path: &str, home: Option<&str>): String {
+fn shortenHome(path: &str, home: Option<&str>) -> String {
     let display = native_path(path);
     let Some(home) = home.filter(|home| !home.is_empty()) else {
         return match unix_home_suffix(path) {
@@ -1253,6 +1263,24 @@ impl WorkspacesStore {
 
     // --- trust state -------------------------------------------------------
 
+    /// `trustErrorSignature`: `[operation, code, status, message, cause.name,
+    /// cause.message].join('\0')`; absent fields join as empty strings.
+    pub fn trustErrorSignature(error: &WorkspaceTrustError) -> String {
+        let (cause_name, cause_message) = match &error.cause {
+            Some(cause) => errorInfo(cause),
+            None => (None, None),
+        };
+        [
+            error.operation.clone(),
+            error.code.map(|code| code.to_string()).unwrap_or_default(),
+            error.status.map(js_number_to_string).unwrap_or_default(),
+            error.message.clone(),
+            cause_name.unwrap_or_default(),
+            cause_message.unwrap_or_default(),
+        ]
+        .join("\0")
+    }
+
     pub fn setTrustError(&self, workspace_id: &str, error: Option<WorkspaceTrustError>) {
         let mut state = self.lock_state();
         match error {
@@ -1269,7 +1297,7 @@ impl WorkspacesStore {
     }
 
     pub fn hasTrustErrorNotified(&self, workspace_id: &str, error: &WorkspaceTrustError) -> bool {
-        let signature = trust_error_signature(error);
+        let signature = Self::trustErrorSignature(error);
         self.lock_state()
             .trustErrorNotificationSignatures
             .get(workspace_id)
@@ -1278,7 +1306,7 @@ impl WorkspacesStore {
     }
 
     pub fn markTrustErrorNotified(&self, workspace_id: &str, error: &WorkspaceTrustError) {
-        let signature = trust_error_signature(error);
+        let signature = Self::trustErrorSignature(error);
         self.lock_state()
             .trustErrorNotificationSignatures
             .entry(workspace_id.to_string())
@@ -1404,14 +1432,13 @@ impl WorkspacesStore {
             .filter(|id| !id.is_empty())
             .and_then(|id| sessions.iter().find(|session| &session.id == id));
         let session_ws_id: Option<String> = match active_session {
-            Some(session) => session
-                .workspace_id()
+            Some(session) => session_workspace_id(session)
                 .map(str::to_string)
                 .or_else(|| Some(self.workspaceIdForSession(session))),
             None => None,
         };
         let session_host_id: Option<String> = match active_session {
-            Some(session) => match session.host_id() {
+            Some(session) => match session_host_id(session) {
                 Some(host_id) => Some(host_id.to_string()),
                 None => session_ws_id
                     .as_ref()
@@ -1556,7 +1583,7 @@ impl WorkspacesStore {
     }
 
     pub fn claimUnseenWorkspaceIds(&self, sessions: &[AppSession]) -> Vec<String> {
-        self.claim_unseen(sessions.iter().map(|session| session.workspace_id().map(str::to_string)))
+        self.claim_unseen(sessions.iter().map(|session| session_workspace_id(session).map(str::to_string)))
     }
 
     /// The `useWorkspaceLoader` host passes plain workspace ids.
@@ -1773,7 +1800,8 @@ impl WorkspacesStore {
     pub fn settleRemoval(&self, id: &str) {
         let mut state = self.lock_state();
         state.removalClock += 1;
-        state.removalSettledAt.insert(id.to_string(), state.removalClock as f64);
+        let clock = state.removalClock as f64;
+        state.removalSettledAt.insert(id.to_string(), clock);
     }
 
     pub fn showRelistedWorkspaces(&self, list: &[AppWorkspace], requested_at: u64) {
@@ -2222,19 +2250,7 @@ fn apply_workspace_name_overrides(overrides: &BTreeMap<String, String>, workspac
 }
 
 fn trust_error_signature(error: &WorkspaceTrustError) -> String {
-    let (cause_name, cause_message) = match &error.cause {
-        Some(cause) => errorInfo(cause),
-        None => (None, None),
-    };
-    [
-        error.operation.clone(),
-        error.code.map(|code| code.to_string()).unwrap_or_default(),
-        error.status.map(js_number_to_string).unwrap_or_default(),
-        error.message.clone(),
-        cause_name.unwrap_or_default(),
-        cause_message.unwrap_or_default(),
-    ]
-    .join("\0")
+    WorkspacesStore::trustErrorSignature(error)
 }
 
 fn js_number_to_string(value: f64) -> String {
@@ -3164,7 +3180,9 @@ mod tests {
         );
         assert_eq!(
             harness.store.removeWorkspaceMessage("w3", &tr),
-            "workspace.removeWorkspaceConfirmDir|{\"name\":\"C\"}"
+            // An implicit workspace with no sessions is dropped by
+            // mergeWorkspaces, so the view has no name and the id is used.
+            "workspace.removeWorkspaceConfirmDir|{\"name\":\"w3\"}"
         );
         assert_eq!(
             harness.store.removeWorkspaceMessage("missing", &tr),

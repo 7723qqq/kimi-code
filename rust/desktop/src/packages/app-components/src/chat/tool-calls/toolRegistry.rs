@@ -42,7 +42,7 @@ pub fn is_browser_tool(tool: &ToolCall) -> bool {
 }
 
 pub fn resolve_tool_renderer(tool: &ToolCall, notify_user_enabled: Option<bool>) -> ToolRenderer {
-    if is_truthy(&tool.mcpAuth) {
+    if tool.mcpAuth.is_some() {
         return ToolRenderer::McpAuthorization;
     }
     if is_browser_tool(tool) {
@@ -75,7 +75,7 @@ pub fn resolve_tool_renderer(tool: &ToolCall, notify_user_enabled: Option<bool>)
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use crate::packages::app_core::src::client::types::{McpAuthCard, McpAuthRequest};
 
     fn tool(name: &str) -> ToolCall {
         let mut t = ToolCall::default();
@@ -99,7 +99,15 @@ mod tests {
         notify.status = "error".into();
         assert_eq!(resolve_tool_renderer(&notify, None), ToolRenderer::Generic);
         let mut auth = tool("read");
-        auth.mcpAuth = json!({ "phase": "waiting" });
+        auth.mcpAuth = Some(McpAuthCard::Waiting {
+            serverName: "srv".into(),
+            request: McpAuthRequest {
+                serverName: "srv".into(),
+                waitId: "w1".into(),
+                authorizationUrl: "https://auth.example.com/x".into(),
+                expiresAt: 1_700_000_000_000.0,
+            },
+        });
         assert_eq!(resolve_tool_renderer(&auth, None), ToolRenderer::McpAuthorization);
         assert_eq!(ToolRenderer::SelectTools.component_name(), "SelectToolsTool");
     }

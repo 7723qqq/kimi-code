@@ -1,6 +1,7 @@
 /* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
 import { z } from 'zod';
 
+import { ContextApplyCompaction, ContextClear } from '#/agent/contextMemory/contextEvents';
 import type { EnvironmentDisclosureSnapshot } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import { AgentEvent2, registerEvent2Class } from '#/app/event/event2';
 import { defineState } from '#/state/state';
@@ -105,6 +106,23 @@ export class ToolsResetActiveTools extends AgentEvent2<
 }
 export interface ToolsResetActiveTools {
   readonly agentId: string;
+}
+
+const profileSkillListingFrozenSchema = z.object({
+  agentId: z.string(),
+  listing: z.string(),
+});
+
+export class ProfileSkillListingFrozen extends AgentEvent2<
+  z.infer<typeof profileSkillListingFrozenSchema>
+> {
+  static override readonly type = 'profile.skill_listing_frozen';
+  static override readonly durable = true;
+  static override readonly schema = profileSkillListingFrozenSchema;
+}
+export interface ProfileSkillListingFrozen {
+  readonly agentId: string;
+  readonly listing: string;
 }
 
 export interface WarningIssuedPayload {
@@ -235,6 +253,7 @@ registerEvent2Class(ProfileBind);
 registerEvent2Class(ConfigUpdate);
 registerEvent2Class(ToolsSetActiveTools);
 registerEvent2Class(ToolsResetActiveTools);
+registerEvent2Class(ProfileSkillListingFrozen);
 
 export interface ProfileModelState {
   readonly modelAlias?: string;
@@ -320,4 +339,17 @@ export const profileActiveToolsKey = defineState(
     e.activeToolNames === undefined && s !== undefined
       ? (nothing as unknown as ActiveToolsState)
       : e.activeToolNames,
+  );
+
+export const profileFrozenSkillListingKey = defineState(
+  'profile.frozenSkillListing',
+  (): string | undefined => undefined,
+)
+  .replayable({ schema: z.string().optional() })
+  .on(ProfileSkillListingFrozen, (_s, e) => e.listing)
+  .on(ContextApplyCompaction, (s) =>
+    s === undefined ? undefined : (nothing as unknown as string | undefined),
+  )
+  .on(ContextClear, (s) =>
+    s === undefined ? undefined : (nothing as unknown as string | undefined),
   );

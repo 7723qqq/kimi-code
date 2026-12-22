@@ -247,7 +247,7 @@ describe('prompt cache catalog tools and resumes', () => {
     );
     await agent.rpc.prompt({ input: [{ type: 'text', text: 'first' }] });
     await agent.untilApprovalRequest();
-    agent.rpc.cancel({});
+    void agent.rpc.cancel({});
     await agent.untilTurnEnd();
     const afterCancel = agent.llmCalls.at(-1)!;
 

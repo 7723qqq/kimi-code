@@ -902,13 +902,13 @@ mod tests {
     fn git_status_requests_are_keyed_and_cleared_by_session() {
         let store = FilesStore::new();
         let share = store.clone();
-        assert!(!store.is_git_status_request_current("s1:/w", 1));
-        assert_eq!(store.next_git_status_request_seq("s1:/w"), 1);
-        assert_eq!(store.next_git_status_request_seq("s1:/w"), 2);
-        assert!(store.is_git_status_request_current("s1:/w", 2));
-        assert!(!store.is_git_status_request_current("s1:/w", 1));
-        assert_eq!(store.next_git_status_request_seq("s1:/other"), 1);
-        assert_eq!(store.next_git_status_request_seq("s10:/w"), 1);
+        assert!(!store.is_git_status_request_current("s1\u{0}/w", 1));
+        assert_eq!(store.next_git_status_request_seq("s1\u{0}/w"), 1);
+        assert_eq!(store.next_git_status_request_seq("s1\u{0}/w"), 2);
+        assert!(store.is_git_status_request_current("s1\u{0}/w", 2));
+        assert!(!store.is_git_status_request_current("s1\u{0}/w", 1));
+        assert_eq!(store.next_git_status_request_seq("s1\u{0}/other"), 1);
+        assert_eq!(store.next_git_status_request_seq("s10\u{0}/w"), 1);
 
         let status = GitStatusEntry {
             branch: "main".into(),
@@ -928,9 +928,9 @@ mod tests {
 
         store.clear_session_git_status("s1");
         assert_eq!(store.git_status_for_root("s1", "/w"), None);
-        assert!(!store.is_git_status_request_current("s1:/w", 2));
-        assert!(!store.is_git_status_request_current("s1:/other", 1));
-        assert!(store.is_git_status_request_current("s10:/w", 1));
+        assert!(!store.is_git_status_request_current("s1\u{0}/w", 2));
+        assert!(!store.is_git_status_request_current("s1\u{0}/other", 1));
+        assert!(store.is_git_status_request_current("s10\u{0}/w", 1));
     }
 
     #[core::prelude::v1::test]

@@ -8,7 +8,7 @@
 
 use serde_json::Value;
 
-use crate::packages::app_core::src::lib::is_absolute_local_path::is_absolute_local_path;
+use crate::packages::app_core::src::lib::is_absolute_local_path::isAbsoluteLocalPath;
 use crate::packages::app_core::src::lib::normalize_relative_path::normalize_relative_path;
 use crate::packages::app_core::src::lib::path_relative_to::path_relative_to;
 use crate::packages::app_core::src::lib::resolve_local_path::resolve_local_path;
@@ -100,7 +100,7 @@ pub fn trim_trailing_slash(path: &str) -> String {
 
 /// `toClientPath`: relative paths resolve against a non-cwd root.
 pub fn to_client_path(path: &str, root: &str, cwd: &str) -> String {
-    if root.is_empty() || root == cwd || is_absolute_local_path(path) {
+    if root.is_empty() || root == cwd || isAbsoluteLocalPath(path) {
         return path.to_string();
     }
     format!("{}/{}", trim_trailing_slash(root), path)

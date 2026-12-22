@@ -45,7 +45,7 @@ pub fn goal_edit_error_keys() -> Vec<(i64, &'static str)> {
     keys
 }
 
-fn key_for(keys: &[(i64, &str)], code: i64) -> Option<&str> {
+fn key_for<'a>(keys: &'a [(i64, &'a str)], code: i64) -> Option<&'a str> {
     keys.iter().find(|(candidate, _)| *candidate == code).map(|(_, key)| *key)
 }
 

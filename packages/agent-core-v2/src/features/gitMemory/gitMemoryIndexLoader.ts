@@ -26,6 +26,9 @@ export interface GitMemoryIndexLoaderDeps {
   readonly now: () => number;
   readonly onIndexChanged: () => void;
   readonly onHeadUnavailable: (reason: GitUnavailableReason) => void;
+  readonly readIndex?: typeof readIndex;
+  readonly readAnyIndex?: typeof readAnyIndex;
+  readonly writeIndex?: typeof writeIndex;
 }
 
 export class GitMemoryIndexLoader {
@@ -41,6 +44,7 @@ export class GitMemoryIndexLoader {
   private rootValue = '';
   private prefixValue = '';
   private cleanedLegacyRoot = '';
+  private epoch = 0;
 
   constructor(private readonly deps: GitMemoryIndexLoaderDeps) {}
 
@@ -53,12 +57,16 @@ export class GitMemoryIndexLoader {
   }
 
   invalidate(): void {
+    this.epoch += 1;
     this.index = undefined;
     this.indexLoaded = false;
     this.indexFailure = undefined;
     this.headValue = undefined;
     this.headLoaded = false;
     this.headFailure = undefined;
+    this.loading = undefined;
+    this.headLoading = undefined;
+    this.refresh = undefined;
   }
 
   async ensureIndex(): Promise<GitMemoryIndex | undefined> {
@@ -70,8 +78,11 @@ export class GitMemoryIndexLoader {
       return undefined;
     }
     if (this.loading === undefined) {
-      this.loading = this.loadIndex()
-        .then((index) => {
+      const epoch = this.epoch;
+      this.loading = (async () => {
+        try {
+          const index = await this.loadIndex(epoch);
+          if (this.epoch !== epoch) return;
           if (index === undefined) {
             if (this.headValue !== undefined) this.indexFailure = { at: this.deps.now() };
             return;
@@ -80,14 +91,14 @@ export class GitMemoryIndexLoader {
           this.deps.onIndexChanged();
           this.indexLoaded = true;
           this.indexFailure = undefined;
-        })
-        .catch((error) => {
+        } catch (error) {
+          if (this.epoch !== epoch) return;
           this.deps.log.warn('git memory index load failed', { error });
           if (this.headValue !== undefined) this.indexFailure = { at: this.deps.now() };
-        })
-        .finally(() => {
-          this.loading = undefined;
-        });
+        } finally {
+          if (this.epoch === epoch) this.loading = undefined;
+        }
+      })();
     }
     await this.loading;
     return this.index;
@@ -103,9 +114,14 @@ export class GitMemoryIndexLoader {
       if (this.deps.now() - this.headFailure.at < cooldown) return undefined;
     }
     if (this.headLoading === undefined) {
-      this.headLoading = this.loadHead()
-        .then((result) => {
+      const epoch = this.epoch;
+      this.headLoading = (async () => {
+        try {
+          const result = await this.loadHead();
+          if (this.epoch !== epoch) return;
           if (result.kind === 'ok') {
+            this.rootValue = result.head.repoRoot;
+            this.prefixValue = result.head.prefix;
             this.headValue = result.head;
             this.headLoaded = true;
             this.headFailure = undefined;
@@ -118,8 +134,8 @@ export class GitMemoryIndexLoader {
             detail: result.detail,
           });
           this.deps.onHeadUnavailable(result.reason);
-        })
-        .catch((error) => {
+        } catch (error) {
+          if (this.epoch !== epoch) return;
           const detail = errorMessage(error);
           this.headFailure = { reason: 'timeout', at: this.deps.now() };
           this.deps.log.warn('git memory head lookup failed', {
@@ -128,41 +144,43 @@ export class GitMemoryIndexLoader {
             detail,
           });
           this.deps.onHeadUnavailable('timeout');
-        })
-        .finally(() => {
-          this.headLoading = undefined;
-        });
+        } finally {
+          if (this.epoch === epoch) this.headLoading = undefined;
+        }
+      })();
     }
     await this.headLoading;
     return this.headValue;
   }
 
-  protected async loadIndex(): Promise<GitMemoryIndex | undefined> {
+  protected async loadIndex(epoch = this.epoch): Promise<GitMemoryIndex | undefined> {
     const head = await this.ensureHead();
+    if (epoch !== this.epoch) return undefined;
     if (head === undefined) return undefined;
     await this.cleanLegacyIndex(head.repoRoot);
+    if (epoch !== this.epoch) return undefined;
 
     const path = cachePath(this.deps.storeDir, head.repoRoot);
-    const cached = await readIndex(path, head.headSha, GIT_MEMORY_WINDOW);
+    const readIndexFn = this.deps.readIndex ?? readIndex;
+    const cached = await readIndexFn(path, head.headSha, GIT_MEMORY_WINDOW);
+    if (epoch !== this.epoch) return undefined;
     if (cached.kind === 'hit') return cached.index;
     if (cached.kind === 'miss') {
-      const stale = await readAnyIndex(path);
+      const readAnyIndexFn = this.deps.readAnyIndex ?? readAnyIndex;
+      const stale = await readAnyIndexFn(path);
+      if (epoch !== this.epoch) return undefined;
       if (stale !== undefined) {
-        this.scheduleRefresh(head, path);
+        this.scheduleRefresh(head, path, epoch);
         return stale;
       }
     } else {
       this.deps.log.warn('git memory cache was corrupted; rebuilding it');
     }
-    return this.rebuild(head, path);
+    return this.rebuild(head, path, epoch);
   }
 
-  protected async loadHead(): Promise<RepoHeadResult> {
-    const result = await readRepoHead(this.deps.process, this.deps.cwd);
-    if (result.kind === 'unavailable') return result;
-    this.rootValue = result.head.repoRoot;
-    this.prefixValue = result.head.prefix;
-    return result;
+  protected loadHead(): Promise<RepoHeadResult> {
+    return readRepoHead(this.deps.process, this.deps.cwd);
   }
 
   private async cleanLegacyIndex(repoRoot: string): Promise<void> {
@@ -172,32 +190,41 @@ export class GitMemoryIndexLoader {
     if (removed) this.deps.log.debug('git memory legacy cache removed', { repoRoot });
   }
 
-  private scheduleRefresh(head: RepoHead, path: string): void {
+  private scheduleRefresh(head: RepoHead, path: string, epoch: number): void {
     if (this.refresh !== undefined) return;
-    this.refresh = this.rebuild(head, path)
-      .then((index) => {
+    this.refresh = (async () => {
+      try {
+        const index = await this.rebuild(head, path, epoch);
+        if (this.epoch !== epoch) return;
         if (index !== undefined) {
           this.index = index;
           this.deps.onIndexChanged();
         }
-      })
-      .catch((error) => {
+      } catch (error) {
+        if (this.epoch !== epoch) return;
         this.deps.log.warn('git memory refresh failed', { error });
-      })
-      .finally(() => {
-        this.refresh = undefined;
-      });
+      } finally {
+        if (this.epoch === epoch) this.refresh = undefined;
+      }
+    })();
   }
 
-  private async rebuild(head: RepoHead, path: string): Promise<GitMemoryIndex | undefined> {
+  private async rebuild(
+    head: RepoHead,
+    path: string,
+    epoch: number,
+  ): Promise<GitMemoryIndex | undefined> {
+    if (epoch !== this.epoch) return undefined;
     const history = await readGitHistory(
       this.deps.process,
       head.repoRoot,
       GIT_MEMORY_WINDOW,
       head.headSha,
     );
+    if (epoch !== this.epoch) return undefined;
     if (history.kind !== 'ok') return undefined;
     const dirs = await readRepoTree(this.deps.process, head.repoRoot);
+    if (epoch !== this.epoch) return undefined;
     const index = buildIndex(
       head.repoRoot,
       history.headSha,
@@ -206,7 +233,9 @@ export class GitMemoryIndexLoader {
       new Date().toISOString(),
       dirs ?? [],
     );
-    const written = await writeIndex(path, index);
+    const writeIndexFn = this.deps.writeIndex ?? writeIndex;
+    const written = await writeIndexFn(path, index, () => epoch === this.epoch);
+    if (epoch !== this.epoch) return undefined;
     if (!written) {
       this.deps.log.warn('git memory cache could not be written; continuing without it');
     }

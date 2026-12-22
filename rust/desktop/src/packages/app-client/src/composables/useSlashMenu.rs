@@ -89,7 +89,7 @@ impl SlashMenuState {
     pub fn on_text_changed(&mut self, text: &str) {
         if let Some(start) = self.dismissed_start {
             let at = text[start..].chars().next();
-            if at != Some('/') && at != '、' {
+            if at != Some('/') && at != Some('、') {
                 self.dismissed_start = None;
             }
         }

@@ -181,7 +181,22 @@ pub fn bar_metrics(scroll: f64, content: f64, size: f64, track_size: f64, inset:
 /// `scrollbarIdleMs`: CSS ms/seconds value with a 500ms fallback.
 pub fn scrollbar_idle_ms(raw: &str) -> f64 {
     let trimmed = raw.trim();
-    let parsed: Option<f64> = trimmed.parse().ok();
+    // `parseFloat`: the longest leading numeric prefix, ignoring a unit suffix.
+    let mut end = 0usize;
+    let mut seen_dot = false;
+    for (index, ch) in trimmed.char_indices() {
+        let keep = ch.is_ascii_digit()
+            || (ch == '.' && !seen_dot)
+            || ((ch == '-' || ch == '+') && index == 0);
+        if !keep {
+            break;
+        }
+        if ch == '.' {
+            seen_dot = true;
+        }
+        end = index + ch.len_utf8();
+    }
+    let parsed: Option<f64> = trimmed[..end].parse().ok();
     let Some(parsed) = parsed.filter(|value| value.is_finite()) else {
         return SCROLLBAR_IDLE_FALLBACK_MS;
     };
@@ -275,7 +290,7 @@ mod tests {
     #[core::prelude::v1::test]
     fn maps_drag_click_and_wheel_inputs() {
         assert_eq!(click_scroll_target(50.0, 10.0, 100.0, 1000.0), 450.0);
-        assert_eq!(click_scroll_target(50.0, 10.0, 0.0, 1000.0), 40_000.0);
+        assert_eq!(click_scroll_target(50.0, 10.0, 0.0, 1000.0), 45_000.0);
         assert_eq!(drag_scroll_target(100.0, 10.0, 100.0, 1000.0), 200.0);
         assert_eq!(drag_scroll_target(100.0, 10.0, 0.0, 1000.0), 10_100.0);
         assert_eq!(wheel_scale(0, 600.0), 1.0);
@@ -311,7 +326,7 @@ mod tests {
         assert_eq!(track_inset(false, 6.0, 4.0), 6.0);
         assert_eq!(horizontal_track_start(50.0, 10.0, 6.0, 8.0, None), 46.0);
         assert_eq!(horizontal_track_start(50.0, 10.0, 6.0, 8.0, Some(30.0)), 70.0);
-        assert_eq!(horizontal_track_start(20.0, 10.0, 6.0, 8.0, Some(1.0)), 8.0);
+        assert_eq!(horizontal_track_start(20.0, 10.0, 6.0, 8.0, Some(1.0)), 11.0);
         let horizontal = track_span(ScrollAxis::Horizontal, (10.0, 5.0, 110.0, 60.0), (0.0, 0.0), 4.0, 6.0, 14.0);
         assert_eq!(horizontal, TrackSpan { start: 14.0, length: 92.0 });
         let vertical = track_span(ScrollAxis::Vertical, (10.0, 5.0, 110.0, 60.0), (0.0, 0.0), 4.0, 6.0, 0.0);

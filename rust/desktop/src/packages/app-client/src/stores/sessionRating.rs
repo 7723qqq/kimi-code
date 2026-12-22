@@ -28,16 +28,42 @@ pub const SESSION_RATING_EVALUATION_TIMEOUT_MS: i64 = 10_000;
 pub const SESSION_RATING_UNDO_WINDOW_MS: i64 = 3000;
 pub const SESSION_RATING_THANKS_VISIBLE_MS: i64 = 1600;
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Default)]
 pub struct SessionRatingOptions {
     pub canPrompt: Option<Rc<dyn Fn(&str) -> bool>>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+impl std::fmt::Debug for SessionRatingOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SessionRatingOptions")
+            .field("canPrompt", &self.canPrompt.as_ref().map(|cb| Rc::as_ptr(cb) as *const () as usize))
+            .finish()
+    }
+}
+
+#[derive(Clone)]
 pub struct Evaluation {
     pub turnId: String,
     pub isUserWatching: Rc<dyn Fn() -> bool>,
     pub deadline: f64,
+}
+
+impl std::fmt::Debug for Evaluation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Evaluation")
+            .field("turnId", &self.turnId)
+            .field("isUserWatching", &(Rc::as_ptr(&self.isUserWatching) as *const () as usize))
+            .field("deadline", &self.deadline)
+            .finish()
+    }
+}
+
+impl PartialEq for Evaluation {
+    fn eq(&self, other: &Self) -> bool {
+        self.turnId == other.turnId
+            && Rc::ptr_eq(&self.isUserWatching, &other.isUserWatching)
+            && self.deadline == other.deadline
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -81,12 +107,32 @@ impl RatingView {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone)]
 pub struct Display {
     pub view: RatingView,
     pub turnId: String,
     pub isUserWatching: Rc<dyn Fn() -> bool>,
     pub shown: bool,
+}
+
+impl std::fmt::Debug for Display {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Display")
+            .field("view", &self.view)
+            .field("turnId", &self.turnId)
+            .field("isUserWatching", &(Rc::as_ptr(&self.isUserWatching) as *const () as usize))
+            .field("shown", &self.shown)
+            .finish()
+    }
+}
+
+impl PartialEq for Display {
+    fn eq(&self, other: &Self) -> bool {
+        self.view == other.view
+            && self.turnId == other.turnId
+            && Rc::ptr_eq(&self.isUserWatching, &other.isUserWatching)
+            && self.shown == other.shown
+    }
 }
 
 impl Default for Display {
@@ -231,8 +277,12 @@ impl SessionRatingStore {
             self.cancel_evaluation(session_id);
             return;
         }
+        // In TS `current` is the same object as `evaluation`, so the deadline is
+        // already updated when `evaluate` checks it; pass the updated value.
+        let mut evaluation = evaluation;
         if let Some(current) = self.evaluations.get_mut(session_id) {
             current.deadline = env.now + SESSION_RATING_EVALUATION_TIMEOUT_MS as f64;
+            evaluation.deadline = current.deadline;
         }
         self.evaluate(session_id, &evaluation, env);
     }
@@ -452,7 +502,7 @@ mod tests {
         awaiting: Cell<bool>,
         can_prompt: Cell<bool>,
         offer: RefCell<Option<RatingOffer>>,
-        reports: RefCell<Vec<(String, RatingReport)>>,
+        reports: std::rc::Rc<RefCell<Vec<(String, RatingReport)>>>,
     }
 
     impl World {

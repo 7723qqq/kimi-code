@@ -6,11 +6,29 @@ import {
   createHttpEmbeddingsClient,
   EMBEDDINGS_API_KEY_ENV,
   EMBEDDINGS_MODEL_ENV,
+  EMBEDDINGS_RERANKER_ENV,
+  EMBEDDINGS_TIMEOUT_MS_ENV,
   EMBEDDINGS_URL_ENV,
   resolveEmbeddingsOptions,
+  resolveEmbeddingsReranker,
 } from '#/features/associativeMemory/embeddings';
 import type { MemoryCode } from '#/features/associativeMemory/types';
 import { averageDense, cosineDense } from '#/features/associativeMemory/vector';
+
+function envOf(values: Readonly<Record<string, string | undefined>>): {
+  getEnv(name: string): string | undefined;
+} {
+  return { getEnv: (name) => values[name] };
+}
+
+describe('resolveEmbeddingsReranker', () => {
+  it('resolves the ebm reranker and ignores other values', () => {
+    expect(resolveEmbeddingsReranker(envOf({}))).toBeUndefined();
+    expect(resolveEmbeddingsReranker(envOf({ [EMBEDDINGS_RERANKER_ENV]: 'ebm' }))).toBe('ebm');
+    expect(resolveEmbeddingsReranker(envOf({ [EMBEDDINGS_RERANKER_ENV]: ' EBM ' }))).toBe('ebm');
+    expect(resolveEmbeddingsReranker(envOf({ [EMBEDDINGS_RERANKER_ENV]: 'off' }))).toBeUndefined();
+  });
+});
 
 describe('resolveEmbeddingsOptions', () => {
   it('is undefined without a base url', () => {
@@ -50,6 +68,44 @@ describe('resolveEmbeddingsOptions', () => {
     });
     expect(options?.model).toBe('custom-model');
   });
+
+  it('allows a keyless loopback url', () => {
+    const expected = (baseUrl: string) => ({
+      baseUrl,
+      apiKey: '',
+      model: 'text-embedding-3-small',
+      timeoutMs: undefined,
+    });
+    expect(
+      resolveEmbeddingsOptions(envOf({ [EMBEDDINGS_URL_ENV]: 'http://127.0.0.1:8080/v1' })),
+    ).toEqual(expected('http://127.0.0.1:8080/v1'));
+    expect(
+      resolveEmbeddingsOptions(envOf({ [EMBEDDINGS_URL_ENV]: 'http://localhost:8080/v1/' })),
+    ).toEqual(expected('http://localhost:8080/v1'));
+    expect(
+      resolveEmbeddingsOptions(envOf({ [EMBEDDINGS_URL_ENV]: 'http://[::1]:8080/v1' })),
+    ).toEqual(expected('http://[::1]:8080/v1'));
+  });
+
+  it('still requires an api key for non-loopback hosts', () => {
+    const options = resolveEmbeddingsOptions(
+      envOf({ [EMBEDDINGS_URL_ENV]: 'http://localhost.example.test/v1' }),
+    );
+    expect(options).toBeUndefined();
+  });
+
+  it('resolves a positive timeout and ignores invalid values', () => {
+    const base = {
+      [EMBEDDINGS_URL_ENV]: 'https://example.test/v1',
+      [EMBEDDINGS_API_KEY_ENV]: 'key',
+    };
+    const resolveWithTimeout = (value: string) =>
+      resolveEmbeddingsOptions(envOf({ ...base, [EMBEDDINGS_TIMEOUT_MS_ENV]: value }));
+    expect(resolveWithTimeout('15000')?.timeoutMs).toBe(15000);
+    expect(resolveWithTimeout('0')?.timeoutMs).toBeUndefined();
+    expect(resolveWithTimeout('-5')?.timeoutMs).toBeUndefined();
+    expect(resolveWithTimeout('abc')?.timeoutMs).toBeUndefined();
+  });
 });
 
 describe('createHttpEmbeddingsClient', () => {
@@ -76,6 +132,33 @@ describe('createHttpEmbeddingsClient', () => {
       ]);
       expect(calls[0]?.url).toBe('https://example.test/v1/embeddings');
       expect(calls[0]?.init.method).toBe('POST');
+      expect(calls[0]?.init.headers).toEqual({
+        'content-type': 'application/json',
+        authorization: 'Bearer key',
+      });
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  it('omits the authorization header without an api key', async () => {
+    const calls: RequestInit[] = [];
+    const original = globalThis.fetch;
+    globalThis.fetch = ((_url: string, init: RequestInit) => {
+      calls.push(init);
+      return Promise.resolve(
+        new Response(JSON.stringify({ data: [{ embedding: [1, 2] }] }), { status: 200 }),
+      );
+    }) as typeof fetch;
+    try {
+      const client = createHttpEmbeddingsClient({
+        baseUrl: 'http://127.0.0.1:8080/v1',
+        apiKey: '',
+        model: 'm',
+      });
+      const vectors = await client.embed(['a']);
+      expect(vectors).toEqual([[1, 2]]);
+      expect(calls[0]?.headers).toEqual({ 'content-type': 'application/json' });
     } finally {
       globalThis.fetch = original;
     }

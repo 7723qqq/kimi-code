@@ -26,7 +26,7 @@ pub struct LinkTooltipHost {
 /// Pure parts of the link tooltip: anchor eligibility, bubble placement and
 /// keyboard routing. DOM event wiring stays with the GPUI webview host.
 pub mod link_tooltip_logic {
-    use crate::packages::app_composer::src::transcript::mentionTooltipUtils::{
+    use crate::packages::app_composer::src::transcript::mention_tooltip_utils::{
         is_point_in_tooltip_hover_region, TooltipHoverRect,
     };
 

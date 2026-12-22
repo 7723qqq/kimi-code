@@ -5,7 +5,7 @@
 //! translation, the drop commit decision and the frame delta.
 #![allow(dead_code, unused_imports, non_snake_case, non_upper_case_globals)]
 
-use crate::packages::app_client::src::lib::panelTabDrag::PanelTabSlot;
+use crate::packages::app_client::src::lib::panel_tab_drag::PanelTabSlot;
 
 pub const TS_SOURCE: &str = "packages/app-client/src/composables/usePanelTabDrag.ts";
 pub const TS_LINES: usize = 248;
@@ -97,7 +97,7 @@ pub fn style_offset(
     Some(if id == dragging_id {
         translate_x
     } else {
-        crate::packages::app_client::src::lib::panelTabDrag::panel_tab_preview_offset(
+        crate::packages::app_client::src::lib::panel_tab_drag::panel_tab_preview_offset(
             index,
             source_index,
             to,
@@ -158,7 +158,7 @@ mod tests {
         let slots = vec![slot("a", 0.0, 50.0), slot("b", 50.0, 50.0), slot("c", 100.0, 50.0)];
         assert_eq!(style_offset("b", Some("b"), 7.0, 1, 1, 2, 50.0, 0.0, &slots), Some(7.0));
         assert!(style_offset("b", None, 7.0, 1, 1, 2, 50.0, 0.0, &slots).is_none());
-        assert_eq!(style_offset("a", Some("b"), 7.0, 0, 1, 2, 50.0, 0.0, &slots), Some(crate::packages::app_client::src::lib::panelTabDrag::panel_tab_preview_offset(0, 1, 2, 50.0, 0.0)));
+        assert_eq!(style_offset("a", Some("b"), 7.0, 0, 1, 2, 50.0, 0.0, &slots), Some(crate::packages::app_client::src::lib::panel_tab_drag::panel_tab_preview_offset(0, 1, 2, 50.0, 0.0)));
         assert!(style_offset("a", Some("b"), 7.0, 9, 1, 2, 50.0, 0.0, &slots).is_none());
     }
 }

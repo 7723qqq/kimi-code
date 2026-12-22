@@ -21,6 +21,18 @@ pub const TS_EXPORTS: &[(&str, &str)] = &[
 
 pub const ALREADY_RESOLVED_CODE: i64 = 40902;
 
+/// `ApprovalsHooks`: the operation-failure reporter the store uses.
+#[derive(Clone)]
+pub struct ApprovalsHooks {
+    pub push_operation_failure: std::rc::Rc<dyn Fn(&str, &str, Option<&serde_json::Value>)>,
+}
+
+impl std::fmt::Debug for ApprovalsHooks {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ApprovalsHooks")
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ApprovalEntry {
     pub approvalId: String,
@@ -349,7 +361,7 @@ mod tests {
         assert!(!store.begin_approval_action("s1", "a1"));
         store.end_approval_action("a1");
         store.respond_approval("a1", &ApprovalResponseInput::default());
-        assert!(!store.is_approval_answered("s1", "a1"));
+        assert!(store.is_approval_answered("s1", "a1"), "answered stays marked after a successful response");
         assert_eq!(store.state.approvals_by_session["s1"], vec![approval("a2")]);
         assert!(store.failures.borrow().is_empty());
     }

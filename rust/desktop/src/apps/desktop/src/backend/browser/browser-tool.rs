@@ -330,7 +330,6 @@ impl BrowserOperationCaller {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DesktopBrowserTrack {
     pub operation: String,
-    pub ok: bool,
     pub errorCode: Option<String>,
     pub durationMs: f64,
     pub caller: BrowserOperationCaller,
@@ -347,7 +346,6 @@ impl DesktopBrowserTrack {
     ) -> Self {
         Self {
             operation: operation.into(),
-            ok: error_code.is_none(),
             errorCode: error_code,
             durationMs: duration_ms,
             caller,
@@ -355,10 +353,15 @@ impl DesktopBrowserTrack {
         }
     }
 
+    /// `ok: errorCode === undefined`.
+    pub fn ok(&self) -> bool {
+        self.errorCode.is_none()
+    }
+
     pub fn to_value(&self) -> Value {
         let mut object = Map::new();
         object.insert("operation".to_string(), Value::String(self.operation.clone()));
-        object.insert("ok".to_string(), Value::Bool(self.ok));
+        object.insert("ok".to_string(), Value::Bool(self.ok()));
         if let Some(error_code) = &self.errorCode {
             object.insert("error_code".to_string(), Value::String(error_code.clone()));
         }

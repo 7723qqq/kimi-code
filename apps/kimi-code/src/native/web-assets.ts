@@ -1,4 +1,4 @@
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import { KIMI_BUILD_INFO } from '#/cli/build-info';
 
@@ -6,10 +6,21 @@ import {
   WEB_ASSET_MANIFEST_VERSION as MANIFEST_VERSION,
   buildWebManifestKey,
 } from '../../scripts/native/manifest.mjs';
-import { currentTarget, ensureFile, sanitizeSegment, sha256, toBuffer } from './asset-utils';
+import {
+  cleanupGenerationDirs,
+  currentTarget,
+  ensureFile,
+  mergeCacheCleanupResults,
+  pruneOldAssetTargets,
+  sanitizeSegment,
+  sha256,
+  toBuffer,
+} from './asset-utils';
 import {
   getNativeCacheBase,
   getEmbeddedAssetSource,
+  type CleanupOptions,
+  type CleanupResult,
   type NativeAssetSource,
 } from './native-assets';
 
@@ -123,4 +134,39 @@ export function getNativeWebAssetsDir(options: WebAssetOptions = {}): string | n
     ensureFile(join(cacheRoot, file.relativePath), bytes, file.sha256);
   }
   return cacheRoot;
+}
+
+export function cleanupStaleWebCache(options: CleanupOptions): CleanupResult {
+  const currentGeneration = dirname(options.currentRoot);
+  return cleanupGenerationDirs({
+    targetDir: dirname(currentGeneration),
+    currentGeneration,
+    protectedPaths: [options.currentRoot],
+  });
+}
+
+export function cleanupStaleWebCacheForCurrent(options: WebAssetOptions = {}): CleanupResult | null {
+  const source = options.source ?? getEmbeddedAssetSource();
+  if (source === null) return null;
+
+  const manifest = options.manifest ?? getEmbeddedWebAssetManifest(source, currentTarget());
+  if (manifest === null) return null;
+
+  const cacheBase = getNativeCacheBase({
+    cacheBase: options.cacheBase,
+    env: options.env,
+    platform: options.platform,
+    homeDir: options.homeDir,
+  });
+  const version = sanitizeSegment(options.version ?? KIMI_BUILD_INFO.version ?? 'dev');
+  const target = sanitizeSegment(manifest.target);
+  const currentRoot = getWebAssetCacheRoot(manifest, options);
+  return mergeCacheCleanupResults(
+    cleanupStaleWebCache({ cacheBase, version, target, currentRoot }),
+    pruneOldAssetTargets({
+      root: join(cacheBase, 'web'),
+      currentVersion: version,
+      currentTarget: target,
+    }),
+  );
 }

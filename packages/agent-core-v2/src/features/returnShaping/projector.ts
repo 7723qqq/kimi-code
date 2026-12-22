@@ -449,12 +449,17 @@ export class FrozenReturnProjector {
       this.frozenMessages.length !== this.frozenWatermarkIndex &&
       params.messages.length >= this.frozenWatermarkIndex
     ) {
-      const hydrated = projectMessagesForModel(params.messages, {
+      const frozenSlice = params.messages.slice(0, this.frozenWatermarkIndex);
+      const hydrated = projectMessagesForModel(frozenSlice, {
         ...params.options,
-        hotWindowMessages: Math.max(0, params.messages.length - this.frozenWatermarkIndex),
+        hotWindowMessages: 0,
         foldEligibleLedgers: params.options?.foldEligibleLedgers ?? false,
       });
       this.frozenMessages = hydrated.messages.slice(0, this.frozenWatermarkIndex).map((m) => m);
+      const combinedHydrated = [
+        ...this.frozenMessages,
+        ...params.messages.slice(this.frozenWatermarkIndex),
+      ];
       const currentHashes = computeMessagePrefixHashes(this.frozenMessages);
       const drift =
         this.frozenHashes.length > 0
@@ -462,11 +467,11 @@ export class FrozenReturnProjector {
           : { firstChangedIndex: -1, unchangedPrefixLength: 0, prevLength: 0, nextLength: 0 };
       this.tracker.observe({
         step: params.step,
-        messages: hydrated.messages,
+        messages: combinedHydrated,
         frozenWatermarkIndex: this.frozenWatermarkIndex,
       });
       return {
-        messages: hydrated.messages,
+        messages: combinedHydrated,
         stats: hydrated.stats,
         epochRevision: this.epochRevision,
         frozenWatermarkIndex: this.frozenWatermarkIndex,

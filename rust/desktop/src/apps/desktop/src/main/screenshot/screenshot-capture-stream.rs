@@ -33,7 +33,7 @@ pub struct StreamFrame {
     pub data: Vec<u8>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct StartResult {
     pub ok: bool,
     pub width: f64,

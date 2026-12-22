@@ -284,6 +284,30 @@ describe('core structure policy', () => {
     expect(resolved).toBe(rewritten);
     expect(repairs).toHaveLength(1);
   });
+
+  it('skips compact for non-loop request kinds', async () => {
+    let compactCalls = 0;
+    const resolver = createStructureResolver({
+      compact: (messages) => {
+        compactCalls += 1;
+        return messages;
+      },
+    });
+    const base = {
+      protocol: { base: { id: 'test' } },
+      model: { spec: { provider: 'openai', name: 'test-model' } },
+      content: { messages: [createUserMessage('hello')] },
+    } as unknown as LlmRequest;
+
+    for (const kind of ['compaction', 'prediction', 'session_title', 'refiner']) {
+      await resolver.resolve({ ...base, attributes: { kind } }, control());
+    }
+    expect(compactCalls).toBe(0);
+
+    await resolver.resolve(base, control());
+    await resolver.resolve({ ...base, attributes: { kind: 'loop' } }, control());
+    expect(compactCalls).toBe(2);
+  });
 });
 
 describe('cleanMessages passthrough handling', () => {

@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
 
 import { DisposableStore } from '#/_base/di/lifecycle';
-import { createServices, type TestInstantiationService } from '#/_base/di/test';
+import { createServices, SILENT_TEST_LOGGER, type TestInstantiationService } from '#/_base/di/test';
+import { ILogService } from '#/_base/log/log';
 import {
   buildAgentIdentitySnapshot,
   IAgentIdentity,
@@ -64,6 +65,7 @@ describe('WebFetchService', () => {
             domain === SERVICES_SECTION ? servicesConfig : undefined) as IConfigService['get'],
         });
         reg.defineInstance(ITelemetryService, noopTelemetryService);
+        reg.defineInstance(ILogService, SILENT_TEST_LOGGER);
         reg.define(IWebFetchService, WebFetchService);
       },
     });

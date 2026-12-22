@@ -56,11 +56,7 @@ import { flattenChain } from '#/wire/tree/fork';
 import { breakpointFindings } from './anthropicBreakpoints';
 import { capturedTools, type CompactedTools } from './compactedTools';
 import { LIFECYCLE_HOOKS, TurnLedger, type LifecycleHook } from './lifecycle';
-import {
-  KNOWN_BUGS,
-  UNDO_KEEPS_TURN_REMINDERS,
-  type KnownBug,
-} from './knownBugs';
+import { KNOWN_BUGS, type KnownBug } from './knownBugs';
 
 export const SHAPE_TOOL = 'Shape';
 export const TIMED_TOOL = 'mcp__probe__timed';
@@ -597,7 +593,6 @@ export class Conversation {
   private readonly answers: ApprovalAnswer[] = [];
   private readonly lanes = new Map<number, Lane>();
   private readonly keptReminders = new Set<string>();
-  private readonly reportedLeftovers = new Set<number>();
   private cursor = 0;
   private requestsChecked = 0;
   private breakpointsChecked = 0;
@@ -744,10 +739,6 @@ export class Conversation {
   }
 
   async undo(prompt: string, breaks: boolean): Promise<void> {
-    if (this.excludes(UNDO_KEEPS_TURN_REMINDERS)) {
-      const reminders = this.model.requests().map((request) => remindersAfterPrompt(request, prompt)).findLast((found) => found !== undefined) ?? [];
-      for (const reminder of reminders) this.keptReminders.add(reminder);
-    }
     while (this.handleNextEntry());
     const sent = this.model.requests().length;
     this.ledger.act();
@@ -1302,7 +1293,7 @@ export class Conversation {
     for (const request of requests.slice(this.requestsChecked)) {
       const foundProblems = messageProblems(request.view.messages);
       for (const problem of foundProblems) {
-        if (!this.leftBehindByUndo(request, problem)) problems.push(`request #${String(request.index)} (${request.lane}): ${problem}`);
+        problems.push(`request #${String(request.index)} (${request.lane}): ${problem}`);
       }
       if (request.lane === 'compaction' && !this.rejected(request.index)) {
         const retained = new Set(this.loop().history().flatMap((message) =>
@@ -1313,7 +1304,6 @@ export class Conversation {
         for (const reminder of this.keptReminders) {
           if (!retained.has(reminder)) this.keptReminders.delete(reminder);
         }
-        this.reportedLeftovers.clear();
       }
     }
     this.requestsChecked = requests.length;
@@ -1330,19 +1320,6 @@ export class Conversation {
     const { problems, notes } = breakpointFindings(this.model, entries);
     this.log.push(...notes.map((note) => `  ${note}`));
     return problems;
-  }
-
-  private leftBehindByUndo(request: ModelRequest, problem: string): boolean {
-    const at = DUPLICATE_MESSAGE.exec(problem)?.[1];
-    if (at === undefined) return false;
-    const text = request.view.messages[Number(at)]?.text ?? '';
-    const reminders = remindersIn(text);
-    if (withoutReminders(text) !== '' || reminders.length === 0 || !reminders.every((reminder) => this.keptReminders.has(reminder))) return false;
-    if (!this.reportedLeftovers.has(Number(at))) {
-      this.reportedLeftovers.add(Number(at));
-      this.log.push(`  request #${String(request.index)}: messages[${at}] repeats a reminder that undo left behind; not reported because of ${UNDO_KEEPS_TURN_REMINDERS.issue} ${UNDO_KEEPS_TURN_REMINDERS.title}`);
-    }
-    return true;
   }
 
   private unexplainedBreaks(): string[] {

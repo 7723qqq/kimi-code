@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { deflateSync } from 'node:zlib';
 import { describe, expect, it, mock } from 'bun:test';
+import { Database } from 'bun:sqlite';
 
 import type { FetchLike } from '#/_base/utils/fetchLike';
 import { rankPassages, WebCache } from '#/features/web/app/cache/webCache';
@@ -531,5 +532,33 @@ describe('LocalFetchURLProvider rich formats, query extraction, and WebCache', (
       { url: 'https://b', title: 'B', content: '# Routing\n\nNetwork router guide.' },
     ]);
     expect(ranked[0]?.url).toBe('https://a');
+  });
+
+  it('returns a fetched page when the sqlite cache write fails', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'web-cache-write-failure-'));
+    const errors: unknown[] = [];
+    const cache = new WebCache({
+      dbPath: join(tempDir, 'web-cache.sqlite'),
+      onError: (error) => errors.push(error),
+    });
+    try {
+      const db = new Database(join(tempDir, 'web-cache.sqlite'));
+      db.query('DROP TABLE pages').run();
+      db.close();
+      const provider = new LocalFetchURLProvider({
+        cache,
+        fetchImpl: mock<FetchLike>().mockResolvedValue(
+          htmlResponse('# Doc\n\nbody', 'text/markdown'),
+        ),
+      });
+
+      const result = await provider.fetch('https://example.com/article');
+
+      expect(result.content).toContain('Doc');
+      expect(errors.length).toBeGreaterThan(0);
+    } finally {
+      cache.close();
+      rmSync(tempDir, { recursive: true, force: true });
+    }
   });
 });

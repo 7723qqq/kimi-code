@@ -269,6 +269,7 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
       profile: {
         systemPrompt:
           'You are an evidence-locked execution refiner. Reply with one JSON object only; never invent file paths and never claim tests passed.',
+        tools: [],
       },
       maxOutputTokens: 1600,
       retry: { maxAttemptsPerStep: 1 },
