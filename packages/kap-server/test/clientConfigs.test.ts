@@ -264,7 +264,10 @@ describe('server-v2 GET /api/v1/client-configs/{name}', () => {
       status: 200,
       body: {
         name: MODEL_SWITCH_CONFIRM_CONFIG_NAME,
-        config: { enable: true, rules: [{ from: 'a', to: 'b', hint: { en: 'hi' } }] },
+        config: {
+          enable: true,
+          rules: [{ from: 'a', to: 'b', model_id: 'k2', hint: { en: 'hi' } }],
+        },
       },
     };
     await boot();
@@ -274,7 +277,7 @@ describe('server-v2 GET /api/v1/client-configs/{name}', () => {
     expect(typeof body.request_id).toBe('string');
     expect(body.data).toEqual({
       name: MODEL_SWITCH_CONFIRM_CONFIG_NAME,
-      config: { enable: true, rules: [{ from: 'a', to: 'b', hint: { en: 'hi' } }] },
+      config: { enable: true, rules: [{ from: 'a', to: 'b', model_id: 'k2', hint: { en: 'hi' } }] },
     });
   });
 

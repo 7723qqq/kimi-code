@@ -44,10 +44,13 @@ export class RestGateway implements IRestGateway {
     input: string,
   ): Promise<{ readonly turn_id: number } | undefined> {
     const loop = this.agent(sessionId, agentId).accessor.get(IAgentLoopService);
-    const { id } = loop.submit(loopUserEntry({
-      message: { role: 'user', content: [{ type: 'text', text: input }] },
-      meta: { origin: { kind: 'user' }, tracked: true },
-    }));
+    await loop.ready();
+    const { id } = loop.submit(
+      loopUserEntry({
+        message: { role: 'user', content: [{ type: 'text', text: input }] },
+        meta: { origin: { kind: 'user' }, tracked: true },
+      }),
+    );
     const turn = await loop.waitPrompt(id, 'launched');
     if (turn === undefined) return undefined;
     await turn.ready.catch(() => undefined);

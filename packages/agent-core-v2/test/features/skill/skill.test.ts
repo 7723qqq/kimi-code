@@ -414,6 +414,7 @@ describe('AgentSkillService fire-and-forget', () => {
   function makeService(
     dispatcher: { dispatch: () => Promise<void> },
     loop: {
+      ready: () => Promise<void>;
       snapshot: () => unknown;
       submit: () => { id: string };
       promptHandle: () => unknown;
@@ -442,6 +443,7 @@ describe('AgentSkillService fire-and-forget', () => {
   }
 
   const idleLoop = {
+    ready: async () => {},
     snapshot: () => ({ state: 'idle', activeTurnId: undefined, queue: [] }),
     submit: () => ({ id: 'prompt-1' }),
     promptHandle: () => {},
@@ -481,6 +483,7 @@ describe('AgentSkillService fire-and-forget', () => {
     const service = makeService(
       { dispatch: () => Promise.resolve() },
       {
+        ready: async () => {},
         snapshot: () => ({ state: 'running', activeTurnId: 7, queue: [], paused: false }),
         submit: () => ({ id: 'prompt-1' }),
         promptHandle: () => {},

@@ -299,3 +299,32 @@ describe('resolveModelSwitchHint', () => {
     expect(resolveModelSwitchHint({ from: 'a', to: 'b', hint: { zh: '仅中文' } })).toBeUndefined();
   });
 });
+
+describe('matchModelSwitchRule model_id', () => {
+  it('filters rules by model_id and ignores malformed model_id lists', async () => {
+    const fetchImpl = jest.fn(async () =>
+      jsonResponse({
+        name: 'model_switch_confirm',
+        config: {
+          enable: true,
+          rules: [
+            { from: '*', to: '*', session_type: 'all', model_id: 'k2', hint: { en: 'k2 only' } },
+            {
+              from: '*',
+              to: '*',
+              session_type: 'all',
+              model_id: ['bad', 1],
+              hint: { en: 'invalid' },
+            },
+            { from: '*', to: '*', session_type: 'all', hint: { en: 'any model' } },
+          ],
+        },
+      }),
+    );
+    await refreshModelSwitchConfirmConfig({ fetchImpl: fetchImpl as unknown as typeof fetch });
+    const config = peekModelSwitchConfirmConfig();
+    expect(matchModelSwitchRule(config, 'a', 'b', 'old', 'k2')?.hint?.en).toBe('k2 only');
+    expect(matchModelSwitchRule(config, 'a', 'b', 'old', 'k3')?.hint?.en).toBe('any model');
+    expect(matchModelSwitchRule(config, 'a', 'b', 'old')?.hint?.en).toBe('any model');
+  });
+});

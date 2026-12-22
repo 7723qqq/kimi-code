@@ -1,17 +1,10 @@
-
-import { computed, h, reactive, ref, watch, watchEffect, type Component } from 'vue';
-import { formatDuration as formatTaskDuration } from '@moonshot-ai/app-core/lib';
-import { getKimiWebApi, t } from './deps';
+import { liveComposerEditorFor } from '@moonshot-ai/app-composer/runtime';
 import {
-  notifySessionDeleted,
-  notifySessionDestroyed,
-  notifyWorkspaceDestroyed,
-} from './sessionLifecycle';
-import { traceClientEvent, traceKeyEvent } from '../lib/trace';
-import { dismissToastByKey, onToast, toast, toastReplaceRevision } from './toast';
-import { planAdminBatchToast, undoBatchDirectionOf, type AdminBatchToastPlan } from './adminBatchToast';
-import type { ToastOptions } from '@moonshot-ai/app-ui';
-import { consumeDraftPromotionOnSessionChange, getDraftPromotion } from './draftPromotion';
+  useAppearance,
+  useHostProfile,
+  useSessionMentions,
+  useSidebarTabs,
+} from '@moonshot-ai/app-core';
 import {
   DaemonApiError,
   isBusinessMembershipRevokedCode,
@@ -24,70 +17,7 @@ import {
   type ManagedWorkspaceTarget,
   type SessionWorktreeRetryInput,
 } from '@moonshot-ai/app-core/api';
-import { useExternalSessionSync } from '../composables/useExternalSessionSync';
-import { useFileDiffs } from '../composables/useFileDiffs';
-import { usePinnedOrdering } from '../composables/usePinnedOrdering';
-import { useWorkspaceFiles } from '../composables/useWorkspaceFiles';
-import { useWorkspaceTrustActions } from '../composables/useWorkspaceTrustActions';
-import { useWorkspaceLoader } from '../composables/useWorkspaceLoader';
-import { useDeviceFs } from '../composables/useDeviceFs';
-import { useWorkspaceActions } from '../composables/useWorkspaceActions';
-import { useWarningActions } from '../composables/useWarningActions';
-import { useApprovalActions } from '../composables/useApprovalActions';
-import { useGoalActions } from '../composables/useGoalActions';
-import { useTaskActions } from '../composables/useTaskActions';
-import {
-  type WorkspaceSortMode,
-} from '@moonshot-ai/app-core/lib';
-import type { ConnectIssue } from '@moonshot-ai/app-core/lib';
-import { notifyPluginsShelfEvent, openArchivedSettings, openModelPicker, track } from '../contracts';
-import { basename, filterListedSessions, isDesktop, logWarn, workspaceRootKey } from '@moonshot-ai/app-core/lib';
-import { insertSessionByRecency, sessionDisplayStatus } from '@moonshot-ai/app-core/lib';
-import {
-  classifySessionEnvironment,
-  sessionEnvironmentTag,
-  sessionWorktreeBlocksSend,
-  sessionWorktreeHoldsPrompts,
-  type SessionEnvironmentKind,
-} from '@moonshot-ai/app-core/lib';
 import { buildApprovalBlock } from '@moonshot-ai/app-core/client';
-import { ackThinkingPending, foldDaemonThinkingLevel, thinkingLevelToConfig, thinkingLevelToPersist } from '@moonshot-ai/app-core/lib';
-import { permissionModeFromConfig } from '@moonshot-ai/app-core/lib';
-import { computeSessionStats, EMPTY_SESSION_STATS, type SessionStats } from '@moonshot-ai/app-core/lib';
-import { clearTurnFileHistorySession } from './turnFileHistory';
-import { ackSwarmPending, foldDaemonSwarmMode } from '@moonshot-ai/app-core/lib';
-import { ackTowerPending, foldDaemonTowerMode } from '@moonshot-ai/app-core/lib';
-import {
-  effectiveThinkingLevel,
-  matchEffortSwitchRule,
-  matchModelSwitchRule,
-  resolveModelSwitchHint,
-  resolveModelSwitchWarning,
-  upstreamModelIdFromConfigModels,
-  type ModelSwitchAction,
-  type ModelSwitchRule,
-} from '@moonshot-ai/app-core/lib';
-import { detect as detectKimiLocale } from '@moonshot-ai/app-i18n';
-import { modelSwitchConfirmStore } from '../stores/modelSwitchConfirm';
-import { effortSwitchStore } from '../stores/effortSwitch';
-import { ackPlanPending, foldDaemonPlanMode } from '@moonshot-ai/app-core/lib';
-import {
-  draftSnapshotStorageKey,
-  draftStorageKey,
-  composerSessionScope,
-  followUiPreferences,
-  loadOnboarded,
-  safeGetJson,
-  safeGetString,
-  safeRemove,
-  safeSetJson,
-  safeSetString,
-  saveOnboarded,
-  STORAGE_KEYS,
-  UI_PREFERENCE_KEYS,
-} from '@moonshot-ai/app-core/lib';
-import { liveComposerEditorFor } from '@moonshot-ai/app-composer/runtime';
-import { createPromptPrediction } from './promptPrediction';
 import { sessionTasksToAppTasks, subagentDisplayName } from '@moonshot-ai/app-core/client';
 import {
   conversationTurnError,
@@ -107,66 +37,180 @@ import {
   type ConversationTurn,
   type ConversationTurnHeader,
 } from '@moonshot-ai/app-core/conversation';
-import { useAppearance, useHostProfile, useSessionMentions, useSidebarTabs } from '@moonshot-ai/app-core';
-import { shouldNotifyCompletion } from '../composables/useNotification';
-import { settleDraftInputHistory } from '../composables/useInputHistory';
-import { notificationsStore } from '../stores/notifications';
-import { promptAttachmentToTurnAttachment } from './attachmentsToContent';
-import { useModelProviderState, type PersistSessionProfilePatch } from './useModelProviderState';
-import { useSideChat } from './useSideChat';
-import { useTaskClock } from './useTaskClock';
-import { useTaskOutputStream } from './useTaskOutputStream';
-import type { ExtendedState, ManagedMembership } from './types';
-import { createConversationPool, type ConversationEntry } from '../composables/useConversations';
-import { createWorkspaceBoot } from './boot';
-import { createSessionRoute } from './sessionRoute';
-import { createSessionSelection } from './sessionSelection';
-import { sessionReadScope, workspaceReadScope } from './observationScope';
-import { createSessionActions } from './sessionActions';
-import { usePromptPipeline } from './usePromptPipeline';
+import { formatDuration as formatTaskDuration } from '@moonshot-ai/app-core/lib';
+import { type WorkspaceSortMode } from '@moonshot-ai/app-core/lib';
+import type { ConnectIssue } from '@moonshot-ai/app-core/lib';
+import {
+  basename,
+  filterListedSessions,
+  isDesktop,
+  logWarn,
+  workspaceRootKey,
+} from '@moonshot-ai/app-core/lib';
+import { insertSessionByRecency, sessionDisplayStatus } from '@moonshot-ai/app-core/lib';
+import {
+  classifySessionEnvironment,
+  sessionEnvironmentTag,
+  sessionWorktreeBlocksSend,
+  sessionWorktreeHoldsPrompts,
+  type SessionEnvironmentKind,
+} from '@moonshot-ai/app-core/lib';
+import {
+  ackThinkingPending,
+  foldDaemonThinkingLevel,
+  thinkingLevelToConfig,
+  thinkingLevelToPersist,
+} from '@moonshot-ai/app-core/lib';
+import { permissionModeFromConfig } from '@moonshot-ai/app-core/lib';
+import {
+  computeSessionStats,
+  EMPTY_SESSION_STATS,
+  type SessionStats,
+} from '@moonshot-ai/app-core/lib';
+import { ackSwarmPending, foldDaemonSwarmMode } from '@moonshot-ai/app-core/lib';
+import { ackTowerPending, foldDaemonTowerMode } from '@moonshot-ai/app-core/lib';
+import {
+  effectiveThinkingLevel,
+  matchEffortSwitchRule,
+  matchModelSwitchRule,
+  resolveModelSwitchHint,
+  resolveModelSwitchWarning,
+  upstreamModelIdFromConfigModels,
+  type ModelSwitchAction,
+  type ModelSwitchRule,
+} from '@moonshot-ai/app-core/lib';
+import { ackPlanPending, foldDaemonPlanMode } from '@moonshot-ai/app-core/lib';
+import {
+  draftSnapshotStorageKey,
+  draftStorageKey,
+  composerSessionScope,
+  followUiPreferences,
+  loadOnboarded,
+  safeGetJson,
+  safeGetString,
+  safeRemove,
+  safeSetJson,
+  safeSetString,
+  saveOnboarded,
+  STORAGE_KEYS,
+  UI_PREFERENCE_KEYS,
+} from '@moonshot-ai/app-core/lib';
+import { detect as detectKimiLocale } from '@moonshot-ai/app-i18n';
+import type { ToastOptions } from '@moonshot-ai/app-ui';
+import { computed, h, reactive, ref, watch, watchEffect, type Component } from 'vue';
+
 import { createChatMcpAutoOpen } from '../composables/chatMcpAuthorization';
+import { useApprovalActions } from '../composables/useApprovalActions';
+import { useBrowserTabTitle } from '../composables/useBrowserTabTitle';
 import { useConfirmDialog } from '../composables/useConfirmDialog';
+import { createConversationPool, type ConversationEntry } from '../composables/useConversations';
+import { useDeviceFs } from '../composables/useDeviceFs';
+import { useDocumentTitle } from '../composables/useDocumentTitle';
+import { useExternalSessionSync } from '../composables/useExternalSessionSync';
+import { useFileDiffs } from '../composables/useFileDiffs';
+import { useGoalActions } from '../composables/useGoalActions';
+import { settleDraftInputHistory } from '../composables/useInputHistory';
+import { shouldNotifyCompletion } from '../composables/useNotification';
+import { usePinnedOrdering } from '../composables/usePinnedOrdering';
+import { useTaskActions } from '../composables/useTaskActions';
+import { useWarningActions } from '../composables/useWarningActions';
+import { useWorkspaceActions } from '../composables/useWorkspaceActions';
+import { useWorkspaceFiles } from '../composables/useWorkspaceFiles';
+import { useWorkspaceLoader } from '../composables/useWorkspaceLoader';
+import { useWorkspaceTrustActions } from '../composables/useWorkspaceTrustActions';
+import { toastWithManage, useWorktreeManageDialogs } from '../composables/useWorktreeManageDialogs';
+import {
+  notifyPluginsShelfEvent,
+  openArchivedSettings,
+  openModelPicker,
+  track,
+} from '../contracts';
+import {
+  computeGateVerdict,
+  mapDaemonAuthError,
+  AUTH_MODEL_NOT_RESOLVED_CODE,
+  type ChatGateInput,
+  type ChatGateVerdict,
+} from '../lib/chatGate';
+import { composerAttachmentStore } from '../lib/composerAttachmentStore';
 import { persistComposerDraftSnapshot } from '../lib/composerDraftLifecycle';
+import { closeSessionBusyWindow, openSessionBusyWindow } from '../lib/perfTracking';
+import {
+  waitForSessionExecution,
+  type SessionExecutionState,
+} from '../lib/sessionExecutionReadiness';
+import {
+  sessionMentionCandidates as buildSessionMentionCandidates,
+  sessionMentionTitle,
+  type SessionMentionCandidate,
+} from '../lib/sessionReferences';
+import { traceClientEvent, traceKeyEvent } from '../lib/trace';
 import { configureWorkspaceHooks } from '../lib/workspaceHooks';
 import { workspaceModeActions } from '../lib/workspaceModeActions';
-import { closeSessionBusyWindow, openSessionBusyWindow } from '../lib/perfTracking';
-import { waitForSessionExecution, type SessionExecutionState } from '../lib/sessionExecutionReadiness';
-import { sessionMentionCandidates as buildSessionMentionCandidates, sessionMentionTitle, type SessionMentionCandidate } from '../lib/sessionReferences';
-import { useSessionAdmin } from './useSessionAdmin';
-import { useBrowserTabTitle } from '../composables/useBrowserTabTitle';
-import { useDocumentTitle } from '../composables/useDocumentTitle';
-import { toastWithManage, useWorktreeManageDialogs } from '../composables/useWorktreeManageDialogs';
-import { sessionsStore } from '../stores/sessions';
-import { sessionListStore, setSessionListHooks, FLAT_SESSIONS_PAGE_SIZE } from '../stores/sessionList';
-import { workspacesStore, setWorkspacesHooks } from '../stores/workspaces';
-import { approvalsStore, setApprovalsHooks } from '../stores/approvals';
-import { filesStore } from '../stores/files';
-import { modelsStore } from '../stores/models';
-import { modeStore } from '../stores/mode';
-import { warningsStore } from '../stores/warnings';
-import { goalStore } from '../stores/goal';
-import { goalQueueStore } from '../stores/goalQueue';
-import { configStore, setConfigHooks } from '../stores/config';
-import { setUiPreferencesHooks, uiPreferencesStore } from '../stores/uiPreferences';
-import { hostsStore, setHostsHooks } from '../stores/hosts';
-import { tasksStore, setTasksHooks } from '../stores/tasks';
 import { agentStatesStore } from '../stores/agentStates';
+import { approvalsStore, setApprovalsHooks } from '../stores/approvals';
 import { authStore, setAuthHooks } from '../stores/auth';
-import { computeGateVerdict, mapDaemonAuthError, AUTH_MODEL_NOT_RESOLVED_CODE, type ChatGateInput, type ChatGateVerdict } from '../lib/chatGate';
-import { permissionsStore } from '../stores/permissions';
-import { promptStore } from '../stores/prompt';
+import { configStore, setConfigHooks } from '../stores/config';
 import {
   connectionStore,
   getEventConn,
   setEventConn,
   type SessionWorkBaselineRun,
 } from '../stores/connection';
-import { sessionRuntimeStore } from '../stores/sessionRuntime';
-import { sessionRatingStore } from '../stores/sessionRating';
+import { effortSwitchStore } from '../stores/effortSwitch';
+import { filesStore } from '../stores/files';
+import { goalStore } from '../stores/goal';
+import { goalQueueStore } from '../stores/goalQueue';
+import { hostsStore, setHostsHooks } from '../stores/hosts';
+import { modeStore } from '../stores/mode';
+import { modelsStore } from '../stores/models';
+import { modelSwitchConfirmStore } from '../stores/modelSwitchConfirm';
+import { notificationsStore } from '../stores/notifications';
+import { permissionsStore } from '../stores/permissions';
+import { promptStore } from '../stores/prompt';
 import { sessionInfoStore } from '../stores/sessionInfo';
-import { worktreesStore } from '../stores/worktrees';
-import { composerAttachmentStore } from '../lib/composerAttachmentStore';
+import {
+  sessionListStore,
+  setSessionListHooks,
+  FLAT_SESSIONS_PAGE_SIZE,
+} from '../stores/sessionList';
+import { sessionRatingStore } from '../stores/sessionRating';
+import { sessionRuntimeStore } from '../stores/sessionRuntime';
+import { sessionsStore } from '../stores/sessions';
 import { formatTime, sessionViewsStore } from '../stores/sessionViews';
+import { tasksStore, setTasksHooks } from '../stores/tasks';
+import { setUiPreferencesHooks, uiPreferencesStore } from '../stores/uiPreferences';
+import { warningsStore } from '../stores/warnings';
+import { workspacesStore, setWorkspacesHooks } from '../stores/workspaces';
+import { worktreesStore } from '../stores/worktrees';
+import {
+  planAdminBatchToast,
+  undoBatchDirectionOf,
+  type AdminBatchToastPlan,
+} from './adminBatchToast';
+import { promptAttachmentToTurnAttachment } from './attachmentsToContent';
+import { createWorkspaceBoot } from './boot';
+import { getKimiWebApi, t } from './deps';
+import { consumeDraftPromotionOnSessionChange, getDraftPromotion } from './draftPromotion';
+import { sessionReadScope, workspaceReadScope } from './observationScope';
+import { createPromptPrediction } from './promptPrediction';
+import { createSessionActions } from './sessionActions';
+import {
+  notifySessionDeleted,
+  notifySessionDestroyed,
+  notifyWorkspaceDestroyed,
+} from './sessionLifecycle';
+import { createSessionRoute } from './sessionRoute';
+import { createSessionSelection } from './sessionSelection';
+import { dismissToastByKey, onToast, toast, toastReplaceRevision } from './toast';
+import { clearTurnFileHistorySession } from './turnFileHistory';
+import type { ExtendedState, ManagedMembership } from './types';
+import { useModelProviderState, type PersistSessionProfilePatch } from './useModelProviderState';
+import { usePromptPipeline } from './usePromptPipeline';
+import { useSessionAdmin } from './useSessionAdmin';
+import { useSideChat } from './useSideChat';
+import { useTaskClock } from './useTaskClock';
+import { useTaskOutputStream } from './useTaskOutputStream';
 
 const MAIN_AGENT_ID = 'main';
 const SESSION_NOT_FOUND_CODE = 40401;
@@ -813,7 +857,9 @@ function hasPendingLocalWork(sessionId: string): boolean {
 function hasEmptyPromptPredictionInput(sessionId: string): boolean {
   const editor = liveComposerEditorFor(composerSessionScope(sessionId));
   if (editor !== undefined) {
-    return editor.getText().trim().length === 0 && editor.getAttachmentInventory().activeIds.size === 0;
+    return (
+      editor.getText().trim().length === 0 && editor.getAttachmentInventory().activeIds.size === 0
+    );
   }
   if ((safeGetString(draftStorageKey(sessionId)) ?? '').trim().length > 0) return false;
   const snapshot = safeGetJson<{ attachmentOrder?: unknown }>(draftSnapshotStorageKey(sessionId));
@@ -1198,10 +1244,9 @@ function applySessionWorkBaseline(
     const workChanged = run.workEventSessions.has(session.id);
     const pendingSource = run.pendingEventSourceBySession.get(session.id);
     const busy = workChanged ? session.busy || session.mainTurnActive === true : baseline.busy;
-    const mainTurnActive =
-      workChanged
-        ? session.mainTurnActive
-        : baseline.mainTurnActive ?? (busy ? session.mainTurnActive : false);
+    const mainTurnActive = workChanged
+      ? session.mainTurnActive
+      : (baseline.mainTurnActive ?? (busy ? session.mainTurnActive : false));
     const pendingInteraction =
       pendingSource === 'work'
         ? session.pendingInteraction
@@ -1211,7 +1256,7 @@ function applySessionWorkBaseline(
             : (rawState.questionsBySession[session.id]?.length ?? 0) > 0
               ? 'question'
               : 'none'
-          : baseline.pendingInteraction ?? (busy ? session.pendingInteraction : 'none');
+          : (baseline.pendingInteraction ?? (busy ? session.pendingInteraction : 'none'));
     if (
       (pendingSource === 'work' ||
         (pendingSource === undefined &&
@@ -1844,7 +1889,7 @@ function toUiTask(task: AppTask): TaskItem {
 
 const workspace = computed<Workspace>(() => {
   const activeSession = rawState.sessions.find((s) => s.id === rawState.activeSessionId);
-  const branch = activeSession ? activeSession.cwd.split('/').pop() ?? activeSession.cwd : 'main';
+  const branch = activeSession ? (activeSession.cwd.split('/').pop() ?? activeSession.cwd) : 'main';
   return {
     name: rawState.workspaceName,
     branch,
@@ -1921,7 +1966,9 @@ async function takeoverExternalSession(sessionId?: string): Promise<boolean> {
     return false;
   }
   externalOwnerEpochBySession.set(sid, (externalOwnerEpochBySession.get(sid) ?? 0) + 1);
-  updateSession(sid, (s) => (s.externalOwner === undefined ? s : { ...s, externalOwner: undefined }));
+  updateSession(sid, (s) =>
+    s.externalOwner === undefined ? s : { ...s, externalOwner: undefined },
+  );
   resumeExternalSync(sid);
   scheduleSessionRowRefresh(sid, { force: true });
   return true;
@@ -2481,11 +2528,15 @@ const status = computed<ConversationStatus>(() => {
   const activeSession = rawState.sessions.find((s) => s.id === rawState.activeSessionId);
   const branch =
     gitInfo.value?.branch ??
-    (activeSession ? activeSession.cwd.split('/').pop() ?? activeSession.cwd : 'main');
-  const unavailable = activeSession !== undefined && rawState.unavailableModelBySession[activeSession.id] !== undefined;
+    (activeSession ? (activeSession.cwd.split('/').pop() ?? activeSession.cwd) : 'main');
+  const unavailable =
+    activeSession !== undefined &&
+    rawState.unavailableModelBySession[activeSession.id] !== undefined;
   const rawModel = unavailable
     ? '—'
-    : modelsStore().resolveSendModel(activeSession?.model, { includeDraft: activeSession === undefined }) ?? '—';
+    : (modelsStore().resolveSendModel(activeSession?.model, {
+        includeDraft: activeSession === undefined,
+      }) ?? '—');
 
   const matched =
     modelProvider.models.value.find((m) => m.id === rawModel) ??
@@ -2547,8 +2598,14 @@ function resolveGateChatModel(
 function chatHostId(sessionId = rawState.activeSessionId): string | undefined {
   const session = rawState.sessions.find((row) => row.id === sessionId);
   const workspaces = workspacesStore();
-  const workspaceId = session === undefined ? workspaces.activeWorkspaceId : workspaces.workspaceIdForSession(session);
-  return session?.hostId ?? (workspaceId === null ? undefined : workspaces.workspaceById.get(workspaceId)?.hostId);
+  const workspaceId =
+    session === undefined
+      ? workspaces.activeWorkspaceId
+      : workspaces.workspaceIdForSession(session);
+  return (
+    session?.hostId ??
+    (workspaceId === null ? undefined : workspaces.workspaceById.get(workspaceId)?.hostId)
+  );
 }
 
 function gateVerdictInput(): ChatGateInput {
@@ -2627,7 +2684,9 @@ async function applySelectModel(modelId: string): Promise<boolean> {
 
 function matchedModelSwitchRuleForActiveSession(
   modelId: string,
-): { rule: ModelSwitchRule; fromDisplay: string; toDisplay: string; sessionType: 'old' | 'new' } | undefined {
+):
+  | { rule: ModelSwitchRule; fromDisplay: string; toDisplay: string; sessionType: 'old' | 'new' }
+  | undefined {
   const sid = rawState.activeSessionId;
   const session = sid === null || sid === undefined ? undefined : rawState.sessions.find((s) => s.id === sid);
   if (sid !== null && sid !== undefined && session === undefined) return undefined;
@@ -2750,7 +2809,7 @@ function effortModelIdForSession(sessionId: string | null | undefined): string |
     : undefined;
   const rawModel =
     activeSession === undefined
-      ? store.draftModel ?? store.activeDefaultModel
+      ? (store.draftModel ?? store.activeDefaultModel)
       : activeSession.model || store.activeDefaultModel;
   if (rawModel === null || rawModel === undefined || rawModel.length === 0) return undefined;
   return (
@@ -2796,7 +2855,17 @@ async function setThinking(level: ThinkingLevel): Promise<boolean> {
     activeSession !== undefined &&
     (activeSession.lastPrompt !== undefined || activeSession.messageCount > 0 || activeSession.usage.turnCount > 0);
   const sessionType = hasConversationHistory ? 'old' : 'new';
-  const rule = matchEffortSwitchRule(effortSwitchStore().peek(), fromEffort, level, sessionType);
+  const modelsConfig =
+    store.activeHostId === undefined ? configStore().config?.models : store.activeHostModelsConfig;
+  const upstreamModelId =
+    upstreamModelIdFromConfigModels(modelsConfig, modelEntry.id) ?? modelEntry.model;
+  const rule = matchEffortSwitchRule(
+    effortSwitchStore().peek(),
+    fromEffort,
+    level,
+    sessionType,
+    upstreamModelId,
+  );
   if (rule === undefined) {
     modelProvider.setThinking(level);
     return true;
@@ -2815,7 +2884,10 @@ async function setThinking(level: ThinkingLevel): Promise<boolean> {
   return false;
 }
 
-let ensureChatReadyFlight: { sid: string | undefined; promise: Promise<EnsureChatReadyResult> } | null = null;
+let ensureChatReadyFlight: {
+  sid: string | undefined;
+  promise: Promise<EnsureChatReadyResult>;
+} | null = null;
 function ensureChatReady(): Promise<EnsureChatReadyResult> {
   const sid = rawState.activeSessionId;
   if (ensureChatReadyFlight !== null && ensureChatReadyFlight.sid === sid) {
@@ -4143,7 +4215,13 @@ export function useKimiWebClient() {
     },
     optimizePrompt: (
       text: string,
-      opts?: { sessionId?: string; recentTurns?: string[]; timeoutMs?: number; thinking?: string; signal?: AbortSignal },
+      opts?: {
+        sessionId?: string;
+        recentTurns?: string[];
+        timeoutMs?: number;
+        thinking?: string;
+        signal?: AbortSignal;
+      },
     ) => {
       const sid = opts?.sessionId ?? rawState.activeSessionId;
       if (!sid) return Promise.resolve(null);

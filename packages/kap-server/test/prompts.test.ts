@@ -478,7 +478,11 @@ describe('server-v2 /api/v1 prompts', () => {
 
     const session = getLiveSessionById(server!.core.accessor, id);
     const main = session!.accessor.get(IAgentLifecycleService).handleOf('main')!;
-    const ended: { reason?: string; error?: { code?: string; message?: string } }[] = [];
+    const ended: {
+      reason?: string;
+      modelSteps?: { model: string }[];
+      error?: { code?: string; message?: string };
+    }[] = [];
     const completed: { reason?: string }[] = [];
     const subscription = main.accessor.get(IEventBus).subscribe((event) => {
       if (event instanceof CoreLoopEvent && event.committed !== undefined) ended.push(event.committed);
@@ -497,7 +501,8 @@ describe('server-v2 /api/v1 prompts', () => {
     );
     subscription.dispose();
     expect(ended[0]?.reason).toBe('failed');
-    expect(ended[0]?.error?.message).toContain('stub');
+    expect(ended[0]?.modelSteps?.[0]?.model).toBe('stub');
+    expect(ended[0]?.error?.message).toBeTruthy();
     expect(completed).toContainEqual(expect.objectContaining({ reason: 'failed' }));
   });
 

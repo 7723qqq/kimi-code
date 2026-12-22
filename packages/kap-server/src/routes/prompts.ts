@@ -48,6 +48,7 @@ import {
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
+import { sendEnvironmentError } from '../lib/environmentError';
 import {
   assertPromptFileRefs,
   assertPromptPathRefs,
@@ -74,14 +75,13 @@ import {
 } from '../protocol/rest-prompt';
 import { projectPromptContentParts } from '../services/messages/messageProjection';
 import type { TranscriptService } from '../services/transcript/transcriptService';
+import { withdrawHeldPrompt } from '../services/worktrees/heldPrompts';
 import { ensureMainAgent, MAIN_AGENT_ID } from '../transport/mainAgent';
 import { type ActionTable, resolveActionTarget, runAction } from './action-dispatch';
-import { sendEnvironmentError } from '../lib/environmentError';
-import { withdrawHeldPrompt } from '../services/worktrees/heldPrompts';
 import { skillsForCheckout } from './checkoutSkillPaths';
-import { holdSubmissionForWorktree } from './worktreeHold';
 import { applyThinking, applyAgentConfigToSession } from './sessionAgentConfig';
 import { sendMappedError as sendSessionMappedError, sessionConflictErrors } from './sessionErrors';
+import { holdSubmissionForWorktree } from './worktreeHold';
 
 interface PromptRouteHost {
   get(
@@ -742,6 +742,7 @@ export async function runPromptSubmission(
           throw error;
         }
       }
+      await resolved.prompt.ready();
       const parts = contentToCoreParts(resolvedContent);
       const clientMetadata =
         body.metadata === undefined ? undefined : [structuredClone(body.metadata)];

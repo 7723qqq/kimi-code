@@ -3,13 +3,6 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { SDKRpcClientV2, type CreatedWorktree } from '@moonshot-ai/kimi-code-sdk';
-import { normalize } from 'pathe';
-
-import { t } from '#/i18n';
-
-import { setEnv, restoreEnvs } from '../helpers/stubs';
-
 import {
   IAgentCronService,
   IAgentGoalService,
@@ -57,10 +50,14 @@ import {
   type BootstrapInput,
   type Event2,
 } from '@moonshot-ai/agent-core-v2';
+import { SDKRpcClientV2, type CreatedWorktree } from '@moonshot-ai/kimi-code-sdk';
+import { normalize } from 'pathe';
 
 import { CLI_SHUTDOWN_TIMEOUT_MS, CLI_USER_AGENT_PRODUCT } from '#/constant/app';
+import { t } from '#/i18n';
 
 import { resetKimiRegionCache } from '../../src/utils/region';
+import { setEnv, restoreEnvs } from '../helpers/stubs';
 
 const realAgentCore = { ...(await import('@moonshot-ai/agent-core-v2')) };
 const realOAuth = { ...(await import('@moonshot-ai/kimi-code-oauth')) };
@@ -178,7 +175,10 @@ function opts(overrides: Record<string, unknown> = {}) {
 function makeFakeHarness() {
   // Native event listeners registered on the main agent's IEventBus; the turn
   // emits a streaming assistant delta before completing.
-  const eventListeners = new Set<{ readonly type?: string; readonly handler: (event: Event2<any>) => void }>();
+  const eventListeners = new Set<{
+    readonly type?: string;
+    readonly handler: (event: Event2<any>) => void;
+  }>();
   const profileState: { profileName: string | undefined; modelAlias?: string } = {
     profileName: undefined,
   };
@@ -243,6 +243,7 @@ function makeFakeHarness() {
     [
       IAgentLoopService,
       {
+        ready: jest.fn(async () => {}),
         submit: jest.fn(() => {
           const emit = (event: Event2<any>): void => {
             for (const listener of [...eventListeners]) {
@@ -392,12 +393,12 @@ function makeFakeHarness() {
         })),
       },
     ],
-    [
-      IProjectSessions,
-      { listForWorkdir: jest.fn(async () => ({ items: [] })) },
-    ],
+    [IProjectSessions, { listForWorkdir: jest.fn(async () => ({ items: [] })) }],
     [ISessionLockService, new InMemorySessionLockService()],
-    [IAppendLogStore, { externallyModified: jest.fn(() => false), drainRetirements: jest.fn(async () => {}) }],
+    [
+      IAppendLogStore,
+      { externallyModified: jest.fn(() => false), drainRetirements: jest.fn(async () => {}) },
+    ],
     [
       IBootstrapService,
       {
@@ -931,8 +932,12 @@ describe('runV2Print', () => {
     const stdout = writer();
     const stderr = writer();
     const { app, appServices } = makeFakeHarness();
-    const workdirSessions = appServices.get(IProjectSessions) as { listForWorkdir: ReturnType<typeof jest.fn> };
-    workdirSessions.listForWorkdir.mockResolvedValue({ items: [{ id: 'ses_here', cwd: process.cwd() }] });
+    const workdirSessions = appServices.get(IProjectSessions) as {
+      listForWorkdir: ReturnType<typeof jest.fn>;
+    };
+    workdirSessions.listForWorkdir.mockResolvedValue({
+      items: [{ id: 'ses_here', cwd: process.cwd() }],
+    });
     const index = appServices.get(ISessionIndex) as { listRecent: ReturnType<typeof jest.fn> };
     const sessions = appServices.get(ISessionManager) as {
       create: ReturnType<typeof jest.fn>;
@@ -955,7 +960,9 @@ describe('runV2Print', () => {
     const stderr = writer();
     const { app, appServices } = makeFakeHarness();
     Object.assign(appServices.get(IBootstrapService) as object, { clientKind: 'cli' });
-    const workdirSessions = appServices.get(IProjectSessions) as { listForWorkdir: ReturnType<typeof jest.fn> };
+    const workdirSessions = appServices.get(IProjectSessions) as {
+      listForWorkdir: ReturnType<typeof jest.fn>;
+    };
     workdirSessions.listForWorkdir
       .mockResolvedValueOnce({
         items: [

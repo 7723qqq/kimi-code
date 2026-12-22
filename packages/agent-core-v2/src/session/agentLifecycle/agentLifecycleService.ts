@@ -6,7 +6,9 @@ import { Disposable } from '#/_base/di/lifecycle';
 import { Emitter } from '#/_base/event';
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { ILogService } from '#/_base/log/log';
-import { Error2, ErrorCodes } from '#/errors';
+import { Error2, ErrorCodes, isError2 } from '#/errors';
+import { ProfileErrors } from '#/agent/profile/errors';
+import { DEFAULT_AGENT_PROFILE_NAME } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import { LifecycleScope } from '#/app/scopes';
 import {
   createScopedChildHandle,
@@ -36,6 +38,7 @@ import {
 import { interactions } from '#/human/interaction/facade';
 import {
   IAgentProfileService,
+  ProfileError,
   type ProfileBindingSnapshot,
 } from '#/agent/profile/profile';
 import { abortError, isAbortError } from '#/_base/utils/abort';
@@ -87,6 +90,26 @@ const REMOVE_PROMPT_QUIESCE_TIMEOUT_MS = 3_000;
 export const agentLifecycleTiming = {
   removePromptQuiesceTimeoutMs: REMOVE_PROMPT_QUIESCE_TIMEOUT_MS,
 };
+
+async function bindDefaultMainProfile(
+  profile: IAgentProfileService,
+): Promise<ProfileBindingSnapshot | undefined> {
+  try {
+    return await profile.bind({ profile: DEFAULT_AGENT_PROFILE_NAME });
+  } catch (error) {
+    if (error instanceof ProfileError && error.code === ProfileErrors.codes.MODEL_NOT_CONFIGURED) {
+      return undefined;
+    }
+    if (
+      isError2(error) &&
+      (error.code === ErrorCodes.CONFIG_INVALID ||
+        error.code === ProfileErrors.codes.MODEL_CONFIG_INVALID)
+    ) {
+      return undefined;
+    }
+    throw error;
+  }
+}
 
 export class AgentLifecycleService extends Disposable implements IAgentLifecycleService {
   declare readonly _serviceBrand: undefined;
@@ -380,7 +403,11 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
       stage = 'toolActivation';
       await handle.accessor.get(IAgentToolActivationService).activate();
       stage = 'start';
-      if (shouldStartImmediately) await loop.ready();
+      if (shouldStartImmediately) {
+        await loop.ready();
+      } else {
+        void loop.ready().catch(() => loop.close().catch(() => undefined));
+      }
       return agent;
     } catch (error) {
       this.telemetry.track2('agent_create_failed', {
@@ -420,6 +447,11 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
       initialProfile = await profile.bind(opts.binding);
     } else if (opts.initialProfile !== undefined) {
       initialProfile = profile.applyBindingSnapshot(opts.initialProfile);
+    } else if (
+      handle.id === MAIN_AGENT_ID &&
+      !handle.accessor.get(IAgentLoopService).hasPersistedState
+    ) {
+      initialProfile = await bindDefaultMainProfile(profile);
     }
     handle.accessor.get(IAgentPermissionModeService).applyStartupDefault();
     return initialProfile;

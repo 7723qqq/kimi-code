@@ -467,10 +467,7 @@ describe('promptWithSkills', () => {
 
     const undone = await ctx.rpc.undoHistory({ count: 1 });
     expect(undone).toBe(1);
-    expect(ctx.context.get()).toHaveLength(1);
-    expect(ctx.context.get()[0]).toMatchObject({
-      origin: expect.objectContaining({ kind: 'injection', variant: 'loadable-tools' }),
-    });
+    expect(ctx.context.get()).toHaveLength(0);
   });
 
   it('accepts later prompt_id reuse of a bundled prompt id as a pure correlation id', async () => {

@@ -42,18 +42,19 @@ import { IEnvironmentService, type EnvironmentResolver } from '#/app/environment
 import { ISessionEventBus } from '#/app/event/eventBus';
 import { EventBusService } from '#/app/event/eventBusService';
 import { IFlagService } from '#/app/flag/flag';
-import { IProviderDiscoveryService } from '#/features/providerCatalog/config/discovery';
-import { createMcpOAuthStore } from '#/app/mcpConfig/oauthStore';
 import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
+import { createMcpOAuthStore } from '#/app/mcpConfig/oauthStore';
 import { IPluginService } from '#/app/plugin/plugin';
 import { LifecycleScope } from '#/app/scopes';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import { Error2, ErrorCodes, isError2 } from '#/errors';
 import { ISessionNotify } from '#/features/notify/sessionNotify';
+import { IProviderDiscoveryService } from '#/features/providerCatalog/config/discovery';
 import { AgentReminderService, IAgentReminderService } from '#/features/reminder/reminderService';
 import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import { SubagentSuspended } from '#/features/swarm/session/sessionSwarmService';
+import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
 import { IModelCatalog } from '#/llm-adapter/model/catalog';
 import { IProtocolAdapterRegistry } from '#/llm-adapter/protocol/protocol';
 import { McpConnectionManager } from '#/mcpCore/connection-manager';
@@ -68,20 +69,23 @@ import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { IBlobStore } from '#/persistence/interface/blobStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
+import { IProjectInstanceManager } from '#/project/projectInstance/projectInstanceManager';
+import { IProjectTrust } from '#/project/projectTrust/projectTrust';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { AgentLifecycleService } from '#/session/agentLifecycle/agentLifecycleService';
 import { createAgentAwaitingClose } from '#/session/agentLifecycle/createAwaitingClose';
 import { ISessionMcpHandle } from '#/session/mcp/sessionMcpHandle';
+import { ISessionPermissionModeCoordinator } from '#/session/permissionMode/sessionPermissionModeCoordinator';
+import { SessionPermissionModeCoordinator } from '#/session/permissionMode/sessionPermissionModeCoordinatorService';
+import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
 import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionInstructionsProvider } from '#/session/sessionInstructions/instructionsProvider';
+import '#/agent/toolActivation/toolActivationService';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
-import { ISessionPermissionModeCoordinator } from '#/session/permissionMode/sessionPermissionModeCoordinator';
-import { SessionPermissionModeCoordinator } from '#/session/permissionMode/sessionPermissionModeCoordinatorService';
 import { ISessionToolPolicy } from '#/session/sessionToolPolicy/sessionToolPolicy';
 import { ISessionToolPolicyGate } from '#/session/sessionToolPolicyGate/sessionToolPolicyGate';
 import { ISessionStateService } from '#/session/state/sessionState';
-import '#/agent/toolActivation/toolActivationService';
 import { SessionStateService } from '#/session/state/sessionStateService';
 import {
   SubagentCancelled,
@@ -98,14 +102,10 @@ import {
   SUBAGENT_SCOPE_EVICT_TIMEOUT_ENV,
 } from '#/session/subagent/subagentScopeCache';
 import { SessionSubagentScopeCacheService } from '#/session/subagent/subagentScopeCacheService';
-import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
 import { ISessionWorkdir } from '#/session/workdir/workdir';
-import { IProjectTrust } from '#/project/projectTrust/projectTrust';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
-import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { AGENT_WIRE_RECORD_KEY, type WireRecord } from '#/wire/record';
-import { IProjectInstanceManager } from '#/project/projectInstance/projectInstanceManager';
 import type { AgentEventStore } from '#human/agent/slices';
 import { restoreEnvs, setEnv } from '#test/helpers/stubs';
 import { waitForAssertion, waitUntil } from '#test/helpers/waitFor';
@@ -493,6 +493,7 @@ describe('SessionSubagentScopeCacheService', () => {
       settled: async () => undefined,
       loop: { tryAcquireHold: () => ({ dispose: () => {} }) },
       tryAcquireHold: () => ({ dispose: () => {} }),
+      ready: async () => undefined,
       close: async () => undefined,
       start: async () => undefined,
       setProfile: async () => undefined,
@@ -540,14 +541,17 @@ describe('SessionSubagentScopeCacheService', () => {
     ix.stub(IBuiltinAgentProfileLoader, {
       _serviceBrand: undefined,
     } as IBuiltinAgentProfileLoader);
-    ix.stub(IAgentIdentity, { _serviceBrand: undefined } as IAgentIdentity);
+    ix.stub(IAgentIdentity, {
+      _serviceBrand: undefined,
+      resolved: async () => {},
+    } as unknown as IAgentIdentity);
     ix.stub(IAgentAgentsMdReminderService, {
       _serviceBrand: undefined,
     } as IAgentAgentsMdReminderService);
     ix.stub(ISessionAgentProfileCatalog, {
       _serviceBrand: undefined,
       ready: Promise.resolve(),
-      get: () => undefined,
+      get: () => ({}),
       getDefault: () => {
         throw new Error('catalog resolution is not expected');
       },
@@ -1003,7 +1007,11 @@ describe('SessionSubagentScopeCacheService eviction guards', () => {
       accessor: {
         get: (serviceId: unknown) =>
           serviceId === IAgentLoopService
-            ? ({ _serviceBrand: undefined, snapshot } as unknown as IAgentLoopService)
+            ? ({
+                _serviceBrand: undefined,
+                snapshot,
+                ready: async () => {},
+              } as unknown as IAgentLoopService)
             : serviceId === IAgentTaskService
               ? ({ _serviceBrand: undefined, list: () => [] } as unknown as IAgentTaskService)
               : serviceId === IEventDispatcher

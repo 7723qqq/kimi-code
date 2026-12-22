@@ -134,25 +134,151 @@
  *   interaction bridge already relies on.
  */
 import { readdir } from 'node:fs/promises';
+import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { ISessionMediaStore } from '@moonshot-ai/agent-core-v2';
 import { buildDaemonFileUrl } from '@moonshot-ai/agent-core-v2';
-import { join } from 'node:path';
-
-import { encodeWorkDirKey, isAncestorOrSelf } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 import { SessionMcpService } from '@moonshot-ai/agent-core-v2';
 import { ITowerRateLimitService } from '@moonshot-ai/agent-core-v2';
-import { readTowerStatusSummary } from '@moonshot-ai/agent-core-v2/features/tower/sandbox/ops/statusReader';
-import { loadMcpServers } from '@moonshot-ai/agent-core-v2/app/mcpConfig/configLoader';
 import { IProjectLocalConfigService, WorkspaceFsService } from '@moonshot-ai/agent-core-v2';
-import type { FsSuggestRequest, FsSuggestResponse, FsSuggestStreamEvent } from '@moonshot-ai/agent-core-v2/project/projectFs/fs';
 import { ILogService } from '@moonshot-ai/agent-core-v2';
-import { IAppendLogStore } from '@moonshot-ai/agent-core-v2/persistence/interface/appendLogStore';
 import { ISessionLockService } from '@moonshot-ai/agent-core-v2';
-import type { IProjectFsService, Scope, ProjectInstance} from '@moonshot-ai/agent-core-v2';
-import { bootstrap, DEFAULT_AGENT_PROFILE_NAME, drainLogCloses, drainQueryStoreDisposals, drainSessionIndexMirror, ensureKimiHome, ensureMainAgent, getOrRestoreAgent, reloadOnStale, agentContextOf, AgentStatusUpdated, ContextClear, IEventDispatcher, IAgentChangeNotifierService, IAgentContextMemoryService, IAgentConversationUndoService, IAgentCronService, IAgentFullCompactionService, IAgentGoalService, IAgentPluginService, IAgentLifecycleService, IAgentEnvironmentBindingService, IAgentEnvironmentService, IAgentLoopService, IAgentPermissionModeService, IAgentPermissionRulesService, IAgentPluginCommandService, IAgentProfileService, IAgentSkillService, IAgentSwarmService, IAgentHelloWorldService, IAgentTaskService, ISessionTokenCountingService, IAgentToolPolicyService, IAgentToolRegistryService, type HostUiCapability, type PluginNodeRunner, IAgentTowerService, IBootstrapService, visibilityClientKind, IConfigService, IEventService, IFeedbackService, IFlagService, IHostEnvironment, IHostFileSystem, IImageLimitsService, IMcpManagementService, IMcpOAuthService, IModelService, IOAuthService, IProviderService, ISessionBtwService, ISessionContext, ISessionWorkdir, ISessionExportService, ISessionIndex, ISessionIndexMirror, ISessionInitService, ISessionManager, ISessionMcpHandle, ISessionMetadata, ISessionSkillCatalog, IAgentTodoService, ISessionWorkspaceContext, ITelemetryService, IProjectAliases, IProjectService, IProjectSessions, IWorktreeService, fsSuggestRequestSchema, ISessionActivityView, IProjectInstanceManager, IEnvironmentService, IEnvironmentDeclarationService, closeSessionById, followSessionLifecycles, getLiveSessionById, isError2, programForSession, setSessionArchived as applySessionArchive, environmentEntryInfo, snapshotAgentEnvironmentBinding, sessionWorktreeProperties, resumeSessionById, sessionDirOf, workspacePersistenceScope, logSeed, MAIN_AGENT_ID, missingConfiguredModelAlias, prepareSystemPromptContext, PRINT_MAX_TURNS_DEFAULT, PRINT_WAIT_CEILING_S_DEFAULT, ProfileError, ProfileErrors, Error2, resolveAgentTaskConfig, resolveConfigPath, resolveKimiHome, resolveLoggingConfig, resolvePrintBackgroundMode, summarizeSkill, towerEnterFailureMessage, parseCronExpression, type IAgentScopeHandle, type IDisposable, type ISessionScopeHandle, type McpManagedServer, type ServicesAccessor, type SessionSummary as CoreSessionSummary, type SessionSummary as V2SessionSummary, type ScopeSeed, IAgentModeMutexService, IAgentSuperAgentModeService, IAgentSpecService, type ClientKind, ISessionPromptOptimizerService, SPEC_REQUIRED_FILES } from '@moonshot-ai/agent-core-v2';
-import { assertKimiHostIdentity, createKimiDefaultHeaders } from '@moonshot-ai/kimi-code-oauth';
+import type { IProjectFsService, Scope, ProjectInstance } from '@moonshot-ai/agent-core-v2';
+import {
+  bootstrap,
+  DEFAULT_AGENT_PROFILE_NAME,
+  drainLogCloses,
+  drainQueryStoreDisposals,
+  drainSessionIndexMirror,
+  ensureKimiHome,
+  ensureMainAgent,
+  getOrRestoreAgent,
+  reloadOnStale,
+  agentContextOf,
+  AgentStatusUpdated,
+  ContextClear,
+  IEventDispatcher,
+  IAgentChangeNotifierService,
+  IAgentContextMemoryService,
+  IAgentConversationUndoService,
+  IAgentCronService,
+  IAgentFullCompactionService,
+  IAgentGoalService,
+  IAgentPluginService,
+  IAgentLifecycleService,
+  IAgentEnvironmentBindingService,
+  IAgentEnvironmentService,
+  IAgentLoopService,
+  IAgentPermissionModeService,
+  IAgentPermissionRulesService,
+  IAgentPluginCommandService,
+  IAgentProfileService,
+  IAgentSkillService,
+  IAgentSwarmService,
+  IAgentHelloWorldService,
+  IAgentTaskService,
+  ISessionTokenCountingService,
+  IAgentToolPolicyService,
+  IAgentToolRegistryService,
+  type HostUiCapability,
+  type PluginNodeRunner,
+  IAgentTowerService,
+  IBootstrapService,
+  visibilityClientKind,
+  IConfigService,
+  IEventService,
+  IFeedbackService,
+  IFlagService,
+  IHostEnvironment,
+  IHostFileSystem,
+  IImageLimitsService,
+  IMcpManagementService,
+  IMcpOAuthService,
+  IModelService,
+  IOAuthService,
+  IProviderService,
+  ISessionBtwService,
+  ISessionContext,
+  ISessionWorkdir,
+  ISessionExportService,
+  ISessionIndex,
+  ISessionIndexMirror,
+  ISessionInitService,
+  ISessionManager,
+  ISessionMcpHandle,
+  ISessionMetadata,
+  ISessionSkillCatalog,
+  IAgentTodoService,
+  ISessionWorkspaceContext,
+  ITelemetryService,
+  IProjectAliases,
+  IProjectService,
+  IProjectSessions,
+  IWorktreeService,
+  fsSuggestRequestSchema,
+  ISessionActivityView,
+  IProjectInstanceManager,
+  IEnvironmentService,
+  IEnvironmentDeclarationService,
+  closeSessionById,
+  followSessionLifecycles,
+  getLiveSessionById,
+  isError2,
+  programForSession,
+  setSessionArchived as applySessionArchive,
+  environmentEntryInfo,
+  snapshotAgentEnvironmentBinding,
+  sessionWorktreeProperties,
+  resumeSessionById,
+  sessionDirOf,
+  workspacePersistenceScope,
+  logSeed,
+  MAIN_AGENT_ID,
+  missingConfiguredModelAlias,
+  prepareSystemPromptContext,
+  PRINT_MAX_TURNS_DEFAULT,
+  PRINT_WAIT_CEILING_S_DEFAULT,
+  ProfileError,
+  ProfileErrors,
+  Error2,
+  resolveAgentTaskConfig,
+  resolveConfigPath,
+  resolveKimiHome,
+  resolveLoggingConfig,
+  resolvePrintBackgroundMode,
+  summarizeSkill,
+  towerEnterFailureMessage,
+  parseCronExpression,
+  type IAgentScopeHandle,
+  type IDisposable,
+  type ISessionScopeHandle,
+  type McpManagedServer,
+  type ServicesAccessor,
+  type SessionSummary as CoreSessionSummary,
+  type SessionSummary as V2SessionSummary,
+  type ScopeSeed,
+  IAgentModeMutexService,
+  IAgentSuperAgentModeService,
+  IAgentSpecService,
+  type ClientKind,
+  ISessionPromptOptimizerService,
+  SPEC_REQUIRED_FILES,
+} from '@moonshot-ai/agent-core-v2';
+import {
+  encodeWorkDirKey,
+  isAncestorOrSelf,
+} from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
+import { loadMcpServers } from '@moonshot-ai/agent-core-v2/app/mcpConfig/configLoader';
 import type { FeedbackSubmitInput } from '@moonshot-ai/agent-core-v2/features/feedback/feedback';
+import { readTowerStatusSummary } from '@moonshot-ai/agent-core-v2/features/tower/sandbox/ops/statusReader';
+import { IAppendLogStore } from '@moonshot-ai/agent-core-v2/persistence/interface/appendLogStore';
+import type {
+  FsSuggestRequest,
+  FsSuggestResponse,
+  FsSuggestStreamEvent,
+} from '@moonshot-ai/agent-core-v2/project/projectFs/fs';
+import { RemoteEnvironmentProviderFactory } from '@moonshot-ai/agent-core-v2/remote';
+import { assertKimiHostIdentity, createKimiDefaultHeaders } from '@moonshot-ai/kimi-code-oauth';
 import {
   getLocale as getEngineLocale,
   setLocale as setEngineLocale,
@@ -168,11 +294,9 @@ import {
   type RefreshProviderModelsResponse,
 } from '@moonshot-ai/klient';
 import { createKlient } from '@moonshot-ai/klient/memory';
-import { RemoteEnvironmentProviderFactory } from '@moonshot-ai/agent-core-v2/remote';
 
-import { RegistryImportError } from '#/catalog';
 import { KimiAuthFacade, type KimiAuthIdentityChange } from '#/auth';
-import { engineAuthConfigStore } from '#/v2/auth-config-store';
+import { RegistryImportError } from '#/catalog';
 import { ensureConfigFile, HookDefSchema } from '#/config/index';
 import type { AgentContextData } from '#/context';
 import { ErrorCodes, isKimiErrorCode, KimiError, type KimiErrorCode } from '#/errors';
@@ -288,6 +412,7 @@ import type {
   WorkspaceTrustInfoOptions,
   WorkspaceTrustInstructionSources,
 } from '#/types';
+import { engineAuthConfigStore } from '#/v2/auth-config-store';
 import {
   diagnosticsToConfigDiagnostics,
   planProviderRemoval,
@@ -710,7 +835,11 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     });
   }
 
-  override async attachFile(input: { sessionId: string; data: Uint8Array; options: Pick<UploadFileOptions, 'name' | 'mimeType'> }): Promise<string> {
+  override async attachFile(input: {
+    sessionId: string;
+    data: Uint8Array;
+    options: Pick<UploadFileOptions, 'name' | 'mimeType'>;
+  }): Promise<string> {
     const store = this.requireLiveSession(input.sessionId).accessor.get(ISessionMediaStore);
     const mimeType = input.options.mimeType ?? 'application/octet-stream';
     const fileId = `f_attachment_${new Bun.CryptoHasher('sha256')
@@ -1465,7 +1594,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     let warning: string | undefined;
     // v1 resumes the main agent eagerly; materializing here cold-restores its
     // wire into the scope (create-or-get) and applies the default binding.
-    const main = await this.materializeMainAgent(handle, undefined, (message) => {
+    const main = await this.materializeMainAgent(handle, (message) => {
       warning = message;
     });
     try {
@@ -1610,7 +1739,11 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    */
   private async projectIdsFor(
     workDir: string,
-    workspaces: readonly { readonly id: string; readonly root: string; readonly additionalDirs?: readonly string[] }[],
+    workspaces: readonly {
+      readonly id: string;
+      readonly root: string;
+      readonly additionalDirs?: readonly string[];
+    }[],
     aliasesByWorkspaceId: ReadonlyMap<string, readonly string[]>,
   ): Promise<readonly string[]> {
     const ids: string[] = [];
@@ -1832,31 +1965,23 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       additionalDirs: input.additionalDirs,
       environmentId: input.environmentId,
       environmentCwd: input.environmentCwd,
-      mainAgentBinding: input.environmentId === undefined || input.environmentId === 'local'
-        ? undefined
-        : {
-            profile: DEFAULT_AGENT_PROFILE_NAME,
-            model: input.model,
-            thinking: input.thinking,
-          },
+      mainAgentBinding:
+        (input.environmentId !== undefined && input.environmentId !== 'local') ||
+        input.model !== undefined ||
+        input.thinking !== undefined
+          ? {
+              profile: DEFAULT_AGENT_PROFILE_NAME,
+              model: input.model,
+              thinking: input.thinking,
+            }
+          : undefined,
     });
     // Wired before the optional main-agent materialization so a profile-bind
     // warning (oversized AGENTS.md) reaches the listeners like v1's create.
     this.wireSession(handle);
-    if (
-      input.model !== undefined ||
-      input.thinking !== undefined ||
-      input.permission !== undefined
-    ) {
-      const agent = await this.materializeMainAgent(
-        handle,
-        input.environmentId === undefined || input.environmentId === 'local'
-          ? { model: input.model, thinking: input.thinking }
-          : undefined,
-      );
-      if (input.permission !== undefined) {
-        agent.accessor.get(IAgentPermissionModeService).setMode(input.permission);
-      }
+    if (input.permission !== undefined) {
+      const agent = await this.materializeMainAgent(handle);
+      agent.accessor.get(IAgentPermissionModeService).setMode(input.permission);
     }
     if (input.metadata !== undefined) {
       await this.klient.session(handle.id).update({ custom: { ...input.metadata } });
@@ -2300,7 +2425,6 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    */
   private async materializeMainAgent(
     session: ISessionScopeHandle,
-    binding?: { readonly model?: string; readonly thinking?: string },
     onWarning?: (message: string) => void,
   ): Promise<IAgentScopeHandle> {
     await this.modelReady;
@@ -2311,37 +2435,32 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     }
     const profile = agent.accessor.get(IAgentProfileService);
     const data = profile.data();
-    if (binding !== undefined || data.profileName === undefined) {
-      try {
-        await profile.bind({
-          profile: DEFAULT_AGENT_PROFILE_NAME,
-          model: binding?.model,
-          thinking: binding?.thinking,
-        });
-      } catch (error) {
+    if (data.profileName !== undefined) return agent;
+    try {
+      await profile.bind({ profile: DEFAULT_AGENT_PROFILE_NAME });
+    } catch (error) {
+      if (
+        error instanceof ProfileError &&
+        error.code === ProfileErrors.codes.MODEL_NOT_CONFIGURED
+      ) {
+        return agent;
+      }
+      if (isError2(error)) {
+        const model = error.details?.['model'];
         if (
-          binding === undefined &&
-          error instanceof ProfileError &&
-          error.code === ProfileErrors.codes.MODEL_NOT_CONFIGURED
+          (error.code === ErrorCodes.CONFIG_INVALID ||
+            error.code === ProfileErrors.codes.MODEL_CONFIG_INVALID) &&
+          typeof model === 'string' &&
+          error.message === `Model "${model}" is not configured in config.toml.`
         ) {
+          onWarning?.(
+            `Default model "${model}" is not configured. The previous session model "${data.modelAlias}" was preserved. ` +
+              'Use /model or restart with -m to select an available model.',
+          );
           return agent;
         }
-        if (binding === undefined && data.modelAlias !== undefined && isError2(error)) {
-          const model = error.details?.['model'];
-          if (
-            error.code === ErrorCodes.CONFIG_INVALID &&
-            typeof model === 'string' &&
-            error.message === `Model "${model}" is not configured in config.toml.`
-          ) {
-            onWarning?.(
-              `Default model "${model}" is not configured. The previous session model "${data.modelAlias}" was preserved. ` +
-                'Use /model or restart with -m to select an available model.',
-            );
-            return agent;
-          }
-        }
-        throw error;
       }
+      throw error;
     }
     return agent;
   }

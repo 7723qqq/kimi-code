@@ -10,7 +10,7 @@ import type { ITelemetryService } from '#/app/telemetry/telemetry';
 import type { ISessionContext } from '#/session/sessionContext/sessionContext';
 import type { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 
-function createHarness(options: { readonly busy: boolean }): {
+function createHarness(options: { readonly busy: boolean; readonly ready?: () => Promise<void> }): {
   readonly channel: AgentPromptChannel;
   readonly metadataTexts: string[];
   readonly submitted: unknown[];
@@ -18,6 +18,7 @@ function createHarness(options: { readonly busy: boolean }): {
   const metadataTexts: string[] = [];
   const submitted: unknown[] = [];
   const loop = {
+    ready: options.ready ?? (() => Promise.resolve()),
     snapshot: () => ({
       state: options.busy ? 'running' : 'idle',
       paused: false,
@@ -69,6 +70,42 @@ function createHarness(options: { readonly busy: boolean }): {
 }
 
 describe('Agent prompt channel', () => {
+  it('waits for loop readiness before rejecting a rejectIfBusy prompt as busy', async () => {
+    let releaseReady!: () => void;
+    let readyCalls = 0;
+    const options: { busy: boolean; ready: () => Promise<void> } = {
+      busy: true,
+      ready: () => {
+        readyCalls += 1;
+        return new Promise<void>((resolve) => {
+          releaseReady = resolve;
+        });
+      },
+    };
+    const { channel, submitted } = createHarness(options);
+    let earlyError: unknown;
+    const pending = channel
+      .submit({
+        input: [{ type: 'text', text: 'first prompt during MCP startup' }],
+        promptId: 'p-first',
+        rejectIfBusy: true,
+      })
+      .catch((error: unknown) => {
+        earlyError = error;
+        return undefined;
+      });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(readyCalls).toBe(1);
+    expect(earlyError).toBeUndefined();
+    expect(submitted).toEqual([]);
+
+    options.busy = false;
+    releaseReady();
+    await expect(pending).resolves.toEqual({ turn_id: 7 });
+    expect(submitted).toHaveLength(1);
+  });
+
   it('rejects an opt-out prompt before admission while the agent is busy', async () => {
     const { channel, metadataTexts, submitted } = createHarness({ busy: true });
     let failure: unknown;

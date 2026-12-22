@@ -74,6 +74,7 @@ export class AgentSkillService implements IAgentSkillService {
   async activate(input: SkillActivationInput): Promise<PromptLaunchResult> {
     const catalog = this.catalog;
     await catalog.ready;
+    await this.loop.ready();
     const skill = this.userActivatableSkill(input);
 
     const skillArgs = input.args ?? '';
@@ -145,6 +146,7 @@ export class AgentSkillService implements IAgentSkillService {
     try {
       const catalog = this.catalog;
       await catalog.ready;
+      await this.loop.ready();
       prepared = input.skills.map((skill) => this.prepareBundled(skill));
       if (this.scopeContext.agentContext.agentId === MAIN_AGENT_ID) {
         await applyPromptMetadataUpdate(
@@ -335,6 +337,7 @@ export class AgentSkillService implements IAgentSkillService {
     this.publishActivation(origin);
 
     if (input === undefined) return undefined;
+    await this.loop.ready();
     const steer = this.loop.snapshot().state === 'running';
     const { id } = this.loop.submit(
       loopUserEntry({
@@ -346,7 +349,10 @@ export class AgentSkillService implements IAgentSkillService {
     return this.loop.waitPrompt(id, 'launched');
   }
 
-  private userActivatableSkill(input: { readonly name: string; readonly path?: string }): SkillDefinition {
+  private userActivatableSkill(input: {
+    readonly name: string;
+    readonly path?: string;
+  }): SkillDefinition {
     const skill = this.catalog.catalog.getSkill(input.name, input.path);
     if (skill === undefined) {
       if (this.catalog.catalog.isDisabled(input.name, input.path)) {

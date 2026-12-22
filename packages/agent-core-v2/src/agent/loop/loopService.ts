@@ -1196,6 +1196,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     let wouldQueue: boolean;
     try {
       if (!rejectIfBusy) await this.updatePromptMetadata(text);
+      if (!this.released) await this.ready();
       const status = this.snapshot();
       wouldQueue = status.state === 'running' || status.paused || status.queue.length > 0;
       if (rejectIfBusy && wouldQueue) {
@@ -1224,6 +1225,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   async notifyClient(input: LoopNotifyMessage): Promise<SteerResult> {
     this.telemetry.track2('input_steer', { parts: input.content.length });
     await this.updatePromptMetadata(promptMetadataTextFromContentParts(input.content));
+    if (!this.released) await this.ready();
     const status = this.snapshot();
     const steerable = status.state === 'running';
     const queued = status.state === 'running' || status.paused || status.queue.length > 0;

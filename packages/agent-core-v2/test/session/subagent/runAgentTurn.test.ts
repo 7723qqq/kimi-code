@@ -1,8 +1,8 @@
+import { afterEach, describe, expect, it } from 'bun:test';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createControlledPromise } from '@antfu/utils';
-import { afterEach, describe, expect, it } from 'bun:test';
 import type { UserMessage } from '@moonshot-ai/core/llm/message';
 
 import { SyncDescriptor } from '#/_base/di/descriptors';
@@ -10,18 +10,9 @@ import type { IDisposable } from '#/_base/di/lifecycle';
 import type { IAgentScopeHandle } from '#/_base/di/scope';
 import { Emitter, Event } from '#/_base/event';
 import { userCancellationReason } from '#/_base/utils/abort';
-import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
-import type { Event2 } from '#/app/event/event2';
-import { IEnvironmentService, type EnvironmentResolver } from '#/app/environment/environment';
-import { IFlagService } from '#/app/flag/flag';
-import { LifecycleScope } from '#/app/scopes';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import type { ContextMessage } from '#/agent/contextMemory/types';
-import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
-import { IAgentProfileService } from '#/agent/profile/profile';
-import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { IAgentTaskService, type AgentTaskInfo } from '#/agent/task/task';
-import { TaskTerminatedNotice } from '#/agent/task/taskOps';
+import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import {
   createMaxStepsExceededError,
   IAgentLoopService,
@@ -29,7 +20,16 @@ import {
   type Turn,
   type TurnResult,
 } from '#/agent/loop/loop';
-import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
+import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
+import { IAgentProfileService } from '#/agent/profile/profile';
+import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import { IAgentTaskService, type AgentTaskInfo } from '#/agent/task/task';
+import { TaskTerminatedNotice } from '#/agent/task/taskOps';
+import { IEnvironmentService, type EnvironmentResolver } from '#/app/environment/environment';
+import type { Event2 } from '#/app/event/event2';
+import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
+import { IFlagService } from '#/app/flag/flag';
+import { LifecycleScope } from '#/app/scopes';
 import type {
   Environment,
   EnvironmentBinding,
@@ -39,10 +39,9 @@ import type {
 import { LocalEnvironment } from '#/environment/localEnvironment';
 import { Error2, ErrorCodes, isError2 } from '#/errors';
 import { GIT_MEMORY_FLAG_ID } from '#/features/gitMemory/flag';
-import { OPERATION_LOG_FLAG_ID } from '#/features/operationLog/flag';
 import { ISessionNotify } from '#/features/notify/sessionNotify';
+import { OPERATION_LOG_FLAG_ID } from '#/features/operationLog/flag';
 import { IWebSearchProviderService } from '#/features/web/app/webSearch/webSearch';
-import type { LlmRequester } from '#human/llm/requester/requester';
 import { HostEnvironmentService } from '#/os/backends/host/hostEnvironmentService';
 import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
@@ -58,6 +57,7 @@ import { mirrorAgentRun, SubagentCancelled } from '#/session/subagent/mirrorAgen
 import { runAgentTurn } from '#/session/subagent/runAgentTurn';
 import { ISessionSubagentService } from '#/session/subagent/subagent';
 import type { WireRecord } from '#/wire/record';
+import type { LlmRequester } from '#human/llm/requester/requester';
 import { waitForAssertion } from '#test/helpers/waitFor';
 
 import { stubFlag } from '../../app/flag/stubs';
@@ -332,17 +332,26 @@ function handleWith(
 ): {
   readonly handle: IAgentScopeHandle;
   readonly prompts: unknown[];
-  readonly cancellations: Array<{ readonly target: unknown; readonly reason: unknown; readonly options: unknown }>;
+  readonly cancellations: Array<{
+    readonly target: unknown;
+    readonly reason: unknown;
+    readonly options: unknown;
+  }>;
   readonly suppressions: readonly string[][];
 } {
   tasks.bind(events);
   const prompts: unknown[] = [];
-  const cancellations: Array<{ readonly target: unknown; readonly reason: unknown; readonly options: unknown }> = [];
+  const cancellations: Array<{
+    readonly target: unknown;
+    readonly reason: unknown;
+    readonly options: unknown;
+  }> = [];
   const suppressions: string[][] = [];
   const services = new Map<unknown, unknown>([
     [
       IAgentLoopService,
       {
+        ready: async () => {},
         submit: (input: unknown) => {
           prompts.push(input);
           return { id: 'p' };
@@ -1118,7 +1127,11 @@ describe('runAgentTurn engine lifecycle', () => {
 
   async function createEngine(
     requester?: LlmRequester,
-  ): Promise<{ readonly agent: TestAgentContext; readonly scripted: ReturnType<typeof createScriptedGenerate>; readonly main: IAgentScopeHandle }> {
+  ): Promise<{
+    readonly agent: TestAgentContext;
+    readonly scripted: ReturnType<typeof createScriptedGenerate>;
+    readonly main: IAgentScopeHandle;
+  }> {
     const hostEnv = new HostEnvironmentService();
     await hostEnv.ready;
     const scripted = createScriptedGenerate();
@@ -1262,10 +1275,17 @@ describe('runAgentTurn engine lifecycle', () => {
         }),
       });
       scripted.mockNextResponse({ type: 'text', text: 'Initial reply before handoff.' });
-      scripted.mockNextResponse({ type: 'text', text: 'Reply after same-turn background handoff.' });
-      const run = await runAgentTurn(child, { kind: 'prompt', prompt: 'run a gated background probe' }, {
-        signal: new AbortController().signal,
+      scripted.mockNextResponse({
+        type: 'text',
+        text: 'Reply after same-turn background handoff.',
       });
+      const run = await runAgentTurn(
+        child,
+        { kind: 'prompt', prompt: 'run a gated background probe' },
+        {
+          signal: new AbortController().signal,
+        },
+      );
       await step2Reached;
       await writeFile(releasePath, '1', 'utf8');
       await taskFinished;

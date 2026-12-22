@@ -1,59 +1,31 @@
 <script setup lang="ts">
-import { docToText, composerSnapshotDocument, parseComposerSnapshot, type ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
-import { browserReferenceAnchor, useComposerBrowserReferenceHost } from '../composer/browserReferences';
-import BrowserReferenceDetails from '../composer/BrowserReferenceDetails.vue';
-import { useBrowserReferenceDetails } from '../composer/browserReferenceDetails';
-import { canUndoTurn, undoChoicePayloadOf, undoTurnSnapshotOf } from '@moonshot-ai/app-client/lib';
-import { computed, inject, nextTick, onMounted, onUnmounted, provide, reactive, ref, watch, watchSyncEffect, type Component } from 'vue';
-import { useI18n } from 'vue-i18n';
-import type { ChatTurn, ApprovalBlock, OpenMediaRequest, ToolMedia, QueuedPromptView, TurnAttachment, UIQuestion } from '@moonshot-ai/app-core/client/types';
-import type { AppSessionRatingResponse, AppSessionWorktree, CompactionStatus } from '@moonshot-ai/app-core/api';
-import { collectTurnImages, formatProviderErrorMessage, turnAttachmentToMedia } from '@moonshot-ai/app-core/client';
-import ToolCall from './ToolCall.vue';
-import { BrowserToolContextKey } from './tool-calls/browserToolContext';
-import { browserToolContexts } from './tool-calls/browserToolPresentation';
-import { CronToolContextKey, cronToolContexts } from './tool-calls/cronToolContext';
-import BlockList from './BlockList.vue';
-import TranscriptList from './TranscriptList.vue';
-import { settledSteerTurnIdsFor, syncSettledSteerTurnIds } from './steerContinuationState';
-import { TranscriptScrollKey } from '@moonshot-ai/app-core/contracts';
-import ActivityRun from './ActivityRun.vue';
-import CreateProgressBlock from '../worktree/CreateProgressBlock.vue';
-import TurnFold from './TurnFold.vue';
-import RequestDebugRow from './RequestDebugRow.vue';
-import TurnFilesSummary from './TurnFilesSummary.vue';
-import BrowserSources from './tool-calls/browser/BrowserSources.vue';
-import NotificationCard from './NotificationCard.vue';
-import { createHistoryImageCache, HistoryImageCacheKey, Markdown, tableSelectionContextText } from '@moonshot-ai/app-markdown';
-import { FetchTurnFileChangesKey, LatestNotifyToolCallIdKey, NotifyUserEnabledKey, PinScrollKey, SelectionContextMenuKey, SessionRatingKey } from '@moonshot-ai/app-client/contracts';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { useTurnFileStats } from './useTurnFileStats';
-import { editedFileCount } from '../lib/fileStaleness';
-import type { TurnFileChange } from '@moonshot-ai/app-core/client/types';
-import ThinkingBlock from './ThinkingBlock.vue';
-import SessionRatingRow from './SessionRatingRow.vue';
-import ActivityNotice from './ActivityNotice.vue';
-import CronNotice from './CronNotice.vue';
-import GoalNotice from './GoalNotice.vue';
-import MessageTime from './MessageTime.vue';
-import MediaLightbox from './MediaLightbox.vue';
-import { openFileContextMenu } from './fileContextMenu';
-import { createChatFilePathResolver } from './turnFilePathIndex';
-import MediaRail from './MediaRail.vue';
-import WorkingIndicator from './WorkingIndicator.vue';
-import { retryDelayLabel, retryRawReason, retryTooltipText, type ChatTurnRetry } from './retryPresentation';
-import SelectionActionBubble from './SelectionActionBubble.vue';
-import TableSelectionContextMenu from './TableSelectionContextMenu.vue';
-import { Icon, IconButton, Spinner, Button, Tooltip } from '@moonshot-ai/app-ui';
-import { useActivityRunFolding, useConfirmDialog, useIsMobile, useTurnFolding } from '@moonshot-ai/app-client/composables';
-import { panelApiKey } from '@moonshot-ai/app-client/panel';
-import { copyTextToClipboard, formatMessageTime, sessionWorktreeHoldsPrompts } from '@moonshot-ai/app-core/lib';
+import {
+  useActivityRunFolding,
+  useConfirmDialog,
+  useIsMobile,
+  useTurnFolding,
+} from '@moonshot-ai/app-client/composables';
+import {
+  FetchTurnFileChangesKey,
+  LatestNotifyToolCallIdKey,
+  NotifyUserEnabledKey,
+  PinScrollKey,
+  SelectionContextMenuKey,
+  SessionRatingKey,
+} from '@moonshot-ai/app-client/contracts';
+import { canUndoTurn, undoChoicePayloadOf, undoTurnSnapshotOf } from '@moonshot-ai/app-client/lib';
 import { editRefillAttachments } from '@moonshot-ai/app-client/lib';
-import { SELECTION_QUOTE_ENABLED, isContextClick, selectionHitByPointer, selectionOwnedByRoot, selectionQuoteAnchor, type SelectionActionPayload, type SelectionQuoteAnchor } from '@moonshot-ai/app-client/lib';
-import { parseAttachmentLinks, serializeMention, stripAttachmentLinks } from '@moonshot-ai/app-composer/model';
-import { attachmentIconSvg, attachmentTargetFor, buildMessageCopyFlavor } from '@moonshot-ai/app-composer/features/attachment';
-import { skillActivationEditText, skillActivationsBubbleText, skillActivationsEditText, skillActivationHasPill, startMentionSelectionSync, truncateMentionName } from '@moonshot-ai/app-composer/features/mention';
-import { ComposerText, copyComposerSnapshot, copyTextWithFlavor } from '@moonshot-ai/app-composer/transcript';
+import {
+  SELECTION_QUOTE_ENABLED,
+  isContextClick,
+  selectionHitByPointer,
+  selectionOwnedByRoot,
+  selectionQuoteAnchor,
+  type SelectionActionPayload,
+  type SelectionQuoteAnchor,
+} from '@moonshot-ai/app-client/lib';
+import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import {
   activityRunTailIndex as getActivityRunTailIndex,
   formatTokens,
@@ -77,6 +49,124 @@ import {
   userTurnDisplayText,
 } from '@moonshot-ai/app-components';
 import type { AssistantFold, AssistantRenderBlock } from '@moonshot-ai/app-components';
+import {
+  attachmentIconSvg,
+  attachmentTargetFor,
+  buildMessageCopyFlavor,
+} from '@moonshot-ai/app-composer/features/attachment';
+import {
+  skillActivationEditText,
+  skillActivationsBubbleText,
+  skillActivationsEditText,
+  skillActivationHasPill,
+  startMentionSelectionSync,
+  truncateMentionName,
+} from '@moonshot-ai/app-composer/features/mention';
+import {
+  docToText,
+  composerSnapshotDocument,
+  parseComposerSnapshot,
+  type ComposerDocumentSnapshot,
+} from '@moonshot-ai/app-composer/model';
+import {
+  parseAttachmentLinks,
+  serializeMention,
+  stripAttachmentLinks,
+} from '@moonshot-ai/app-composer/model';
+import {
+  ComposerText,
+  copyComposerSnapshot,
+  copyTextWithFlavor,
+} from '@moonshot-ai/app-composer/transcript';
+import type {
+  AppSessionRatingResponse,
+  AppSessionWorktree,
+  CompactionStatus,
+} from '@moonshot-ai/app-core/api';
+import {
+  collectTurnImages,
+  formatProviderErrorMessage,
+  turnAttachmentToMedia,
+} from '@moonshot-ai/app-core/client';
+import type {
+  ChatTurn,
+  ApprovalBlock,
+  OpenMediaRequest,
+  ToolMedia,
+  QueuedPromptView,
+  TurnAttachment,
+  UIQuestion,
+} from '@moonshot-ai/app-core/client/types';
+import type { TurnFileChange } from '@moonshot-ai/app-core/client/types';
+import { TranscriptScrollKey } from '@moonshot-ai/app-core/contracts';
+import {
+  copyTextToClipboard,
+  formatMessageTime,
+  sessionWorktreeHoldsPrompts,
+} from '@moonshot-ai/app-core/lib';
+import {
+  createHistoryImageCache,
+  HistoryImageCacheKey,
+  Markdown,
+  tableSelectionContextText,
+} from '@moonshot-ai/app-markdown';
+import { Icon, IconButton, Spinner, Button, Tooltip } from '@moonshot-ai/app-ui';
+import {
+  computed,
+  inject,
+  nextTick,
+  onMounted,
+  onUnmounted,
+  provide,
+  reactive,
+  ref,
+  watch,
+  watchSyncEffect,
+  type Component,
+} from 'vue';
+import { useI18n } from 'vue-i18n';
+
+import { useBrowserReferenceDetails } from '../composer/browserReferenceDetails';
+import BrowserReferenceDetails from '../composer/BrowserReferenceDetails.vue';
+import {
+  browserReferenceAnchor,
+  useComposerBrowserReferenceHost,
+} from '../composer/browserReferences';
+import { editedFileCount } from '../lib/fileStaleness';
+import CreateProgressBlock from '../worktree/CreateProgressBlock.vue';
+import ActivityNotice from './ActivityNotice.vue';
+import ActivityRun from './ActivityRun.vue';
+import BlockList from './BlockList.vue';
+import CronNotice from './CronNotice.vue';
+import { openFileContextMenu } from './fileContextMenu';
+import GoalNotice from './GoalNotice.vue';
+import MediaLightbox from './MediaLightbox.vue';
+import MediaRail from './MediaRail.vue';
+import MessageTime from './MessageTime.vue';
+import NotificationCard from './NotificationCard.vue';
+import RequestDebugRow from './RequestDebugRow.vue';
+import {
+  retryDelayLabel,
+  retryRawReason,
+  retryTooltipText,
+  type ChatTurnRetry,
+} from './retryPresentation';
+import SelectionActionBubble from './SelectionActionBubble.vue';
+import SessionRatingRow from './SessionRatingRow.vue';
+import { settledSteerTurnIdsFor, syncSettledSteerTurnIds } from './steerContinuationState';
+import TableSelectionContextMenu from './TableSelectionContextMenu.vue';
+import ThinkingBlock from './ThinkingBlock.vue';
+import BrowserSources from './tool-calls/browser/BrowserSources.vue';
+import { BrowserToolContextKey } from './tool-calls/browserToolContext';
+import { browserToolContexts } from './tool-calls/browserToolPresentation';
+import { CronToolContextKey, cronToolContexts } from './tool-calls/cronToolContext';
+import ToolCall from './ToolCall.vue';
+import TranscriptList from './TranscriptList.vue';
+import { createChatFilePathResolver } from './turnFilePathIndex';
+import TurnFilesSummary from './TurnFilesSummary.vue';
+import TurnFold from './TurnFold.vue';
+import { useTurnFileStats } from './useTurnFileStats';
+import WorkingIndicator from './WorkingIndicator.vue';
 
 const { t } = useI18n();
 const mediaLabels = computed(() => ({
@@ -133,7 +223,12 @@ const props = withDefaults(
     cwd?: string;
     worktree?: AppSessionWorktree | null;
     turnFilesInteractive?: boolean;
-    approvals?: { approvalId: string; block: ApprovalBlock; agentName?: string; toolCallId?: string }[];
+    approvals?: {
+      approvalId: string;
+      block: ApprovalBlock;
+      agentName?: string;
+      toolCallId?: string;
+    }[];
     questions?: UIQuestion[];
     turnActive?: boolean;
     working?: boolean;
@@ -153,7 +248,13 @@ const props = withDefaults(
     queued?: QueuedPromptView[];
     interruptedTurnId?: string | null;
     turnFailed?: boolean;
-    turnError?: { code?: string; message?: string; statusCode?: number; requestId?: string; endReason?: string } | null;
+    turnError?: {
+      code?: string;
+      message?: string;
+      statusCode?: number;
+      requestId?: string;
+      endReason?: string;
+    } | null;
     turnRetry?: ChatTurnRetry | null;
   }>(),
   {
@@ -373,7 +474,10 @@ const ratingStandalone = computed(() => {
   const index = props.turns.length - 1;
   const turn = props.turns[index]!;
   if (turn.id === streamingTurnId.value || forkEntryAvailable(turn)) return false;
-  return !assistantRunHasOutput(index) || (assistantRunFinalText(index).trim().length === 0 && turnTimeLabel(turn) === '');
+  return (
+    !assistantRunHasOutput(index) ||
+    (assistantRunFinalText(index).trim().length === 0 && turnTimeLabel(turn) === '')
+  );
 });
 const TURN_FILE_STATS_LIMIT = 3;
 const fetchedFileStats = useTurnFileStats(
@@ -413,9 +517,10 @@ const showMascot = computed(() => showWorking.value || isCompacting.value || pro
 const localSettledSteerTurnIds = reactive(new Set<string>());
 
 function hasFollowingAssistantOutput(index: number): boolean {
-  return index >= 0 && props.turns
-    .slice(index + 1)
-    .some((turn) => turn.role === 'assistant' && turnHasOutput(turn));
+  return (
+    index >= 0 &&
+    props.turns.slice(index + 1).some((turn) => turn.role === 'assistant' && turnHasOutput(turn))
+  );
 }
 
 function isSteerSettled(turnId: string): boolean {
@@ -468,7 +573,9 @@ function steerReceiptTooltip(turn: ChatTurn): string {
   return t(phase === 'injected' ? 'conversation.steerInjectedTooltip' : 'conversation.steerWaitingTooltip');
 }
 
-const activeRetry = computed(() => (showWorking.value && !isCompacting.value ? (props.turnRetry ?? null) : null));
+const activeRetry = computed(() =>
+  showWorking.value && !isCompacting.value ? (props.turnRetry ?? null) : null,
+);
 const isRetrying = computed(() => activeRetry.value !== null);
 const retryNow = ref(0);
 let retryDeadline = 0;
@@ -517,7 +624,9 @@ const displayRetry = computed<ChatTurnRetry | null>(() => {
   return { ...retry, delayMs: Math.max(0, retryDeadline - retryNow.value) };
 });
 const retryReason = computed(() => (displayRetry.value ? retryRawReason(displayRetry.value) : ''));
-const retryTooltip = computed(() => (displayRetry.value ? retryTooltipText(displayRetry.value, t) : ''));
+const retryTooltip = computed(() =>
+  displayRetry.value ? retryTooltipText(displayRetry.value, t) : '',
+);
 
 // The accessible status stays stable while the visual countdown ticks once per second,
 // so the `role="status"` live region does not re-announce every second.
@@ -576,7 +685,14 @@ provide(NotifyUserEnabledKey, notifyUserEnabled);
 const emit = defineEmits<{
   openMedia: [payload: OpenMediaRequest];
   copyConversationCopied: [];
-  editMessage: [payload: { text: string; attachments?: TurnAttachment[]; snapshot?: ComposerDocumentSnapshot; turnId: string }];
+  editMessage: [
+    payload: {
+      text: string;
+      attachments?: TurnAttachment[];
+      snapshot?: ComposerDocumentSnapshot;
+      turnId: string;
+    },
+  ];
   loadOlderMessages: [options?: { manual?: boolean }];
   editQueued: [index: number];
   reorderQueue: [payload: { from: number; to: number }];
@@ -742,7 +858,14 @@ function queueSnapshot(item: QueuedPromptView): ComposerDocumentSnapshot | undef
   return queueSnapshotCache.get(item) ?? undefined;
 }
 
-const filePathResolverCache = new WeakMap<ChatTurn, { key: string; fn: ReturnType<typeof createChatFilePathResolver>; imageFn: (src: string) => Promise<string> }>();
+const filePathResolverCache = new WeakMap<
+  ChatTurn,
+  {
+    key: string;
+    fn: ReturnType<typeof createChatFilePathResolver>;
+    imageFn: (src: string) => Promise<string>;
+  }
+>();
 
 function turnResolvers(turn: ChatTurn) {
   const cwd = props.cwd ?? '';
@@ -1123,20 +1246,33 @@ function historyTurnKind(turn: ChatTurn): string {
 function historyTurnEstimate(turn: ChatTurn): number {
   return estimateTurnHeight(turn) + (turn.role === 'assistant' ? 10 : 16);
 }
-const historyList = computed<{ is: Component; key: string; props: Record<string, unknown> }>(() => transcriptList
-  ? {
-      is: TranscriptList,
-      key: `v2:${props.sessionId ?? 'empty'}`,
-      props: { scope: props.sessionId ?? 'empty', state: historyState, items: props.turns, itemKey: historyTurnKey, estimate: historyTurnEstimate, kind: historyTurnKind, renderAll: props.renderAllHistory },
-    }
-  : {
-      is: BlockList,
-      key: `blocks:${props.sessionId ?? 'empty'}`,
-      props: { items: props.turns, itemKey: historyTurnKey },
-    });
-const historyRef = ref<{ reveal: (key: string) => Promise<HTMLElement | null>; release: () => void } | null>(null);
+const historyList = computed<{ is: Component; key: string; props: Record<string, unknown> }>(() =>
+  transcriptList
+    ? {
+        is: TranscriptList,
+        key: `v2:${props.sessionId ?? 'empty'}`,
+        props: {
+          scope: props.sessionId ?? 'empty',
+          state: historyState,
+          items: props.turns,
+          itemKey: historyTurnKey,
+          estimate: historyTurnEstimate,
+          kind: historyTurnKind,
+          renderAll: props.renderAllHistory,
+        },
+      }
+    : {
+        is: BlockList,
+        key: `blocks:${props.sessionId ?? 'empty'}`,
+        props: { items: props.turns, itemKey: historyTurnKey },
+      },
+);
+const historyRef = ref<{
+  reveal: (key: string) => Promise<HTMLElement | null>;
+  release: () => void;
+} | null>(null);
 async function revealTurn(id: string): Promise<HTMLElement | null> {
-  return await historyRef.value?.reveal(id) ?? null;
+  return (await historyRef.value?.reveal(id)) ?? null;
 }
 defineExpose({ copyConversation, copyFinalSummary, revealTurn });
 
@@ -1257,10 +1393,14 @@ function userTextContent(turn: ChatTurn): string | null {
   if (turn.skillActivation) {
     const act = turn.skillActivation;
     if (skillActivationHasPill(act)) {
-      return skillActivationEditText(act, {
-        revivePill: true,
-        defaultPath: defaultSkillPath(act.name),
-      }) ?? act.args ?? null;
+      return (
+        skillActivationEditText(act, {
+          revivePill: true,
+          defaultPath: defaultSkillPath(act.name),
+        }) ??
+        act.args ??
+        null
+      );
     }
     const pill = serializeMention({ kind: 'skill', name: act.name, path: act.path ?? '' });
     return act.args ? `${pill} ${act.args}` : pill;
@@ -1390,7 +1530,7 @@ function assistantFold(turn: ChatTurn): AssistantFold {
 function assistantVisibleBlocks(turn: ChatTurn): AssistantRenderBlock[] {
   const fold = assistantFold(turn);
   const blocks = props.inspector || !turnFolding.value ? flattenAssistantFold(fold) : fold.visible;
-  return blocks.filter(block => block.kind !== 'text' || block.text);
+  return blocks.filter((block) => block.kind !== 'text' || block.text);
 }
 
 function estimateTurnHeight(turn: ChatTurn): number {
@@ -1501,124 +1641,171 @@ function streamingTailIndex(turn: ChatTurn): number | null {
                  skipped when empty AND attachment-less — an inline-attachment
                  turn still mounts the block so its pills render. Overlong
                  content clamps with a fade + toggle. -->
-            <div
-              v-if="userTextContent(turn) !== null || (turn.inlineAttachments?.length ?? 0) > 0"
-              class="u-text-wrap"
-              :class="{ 'is-clamped': isUserTextClamped(turn.id), 'u-text-wrap-args': isCommandArgs(turn) }"
-            >
+                <div
+                  v-if="userTextContent(turn) !== null || (turn.inlineAttachments?.length ?? 0) > 0"
+                  class="u-text-wrap"
+                  :class="{
+                    'is-clamped': isUserTextClamped(turn.id),
+                    'u-text-wrap-args': isCommandArgs(turn),
+                  }"
+                >
+                  <div
+                    :class="isCommandArgs(turn) ? 'skill-act-args' : 'u-text'"
+                    :ref="(el) => registerUserTextEl(turn.id, el)"
+                  >
+                    <ComposerText
+                      :text="userTextContent(turn) ?? ''"
+                      :snapshot="turnSnapshot(turn)"
+                      :open-file="panelApi?.openFile"
+                      :attachments="editRefillAttachments(turn)"
+                      :media-labels="mediaLabels"
+                      :pasted-text-meta="pastedTextMeta"
+                      :open-browser-reference="
+                        (id, anchor) => openTurnBrowserReference(turn, id, anchor)
+                      "
+                    />
+                  </div>
+                  <button
+                    v-if="clampableUserTurns.has(turn.id)"
+                    type="button"
+                    class="u-text-toggle"
+                    :aria-expanded="!isUserTextClamped(turn.id)"
+                    @click="toggleUserText(turn.id, $event)"
+                  >
+                    <span>{{
+                      isUserTextClamped(turn.id)
+                        ? t('conversation.userMessage.expand')
+                        : t('conversation.userMessage.collapse')
+                    }}</span>
+                    <Icon
+                      class="u-text-toggle-car"
+                      name="chevron-down"
+                      size="sm"
+                      aria-hidden="true"
+                    />
+                  </button>
+                </div>
+              </div>
               <div
-                :class="isCommandArgs(turn) ? 'skill-act-args' : 'u-text'"
-                :ref="(el) => registerUserTextEl(turn.id, el)"
-              ><ComposerText :text="userTextContent(turn) ?? ''" :snapshot="turnSnapshot(turn)" :open-file="panelApi?.openFile" :attachments="editRefillAttachments(turn)" :media-labels="mediaLabels" :pasted-text-meta="pastedTextMeta" :open-browser-reference="(id, anchor) => openTurnBrowserReference(turn, id, anchor)" /></div>
-              <button
-                v-if="clampableUserTurns.has(turn.id)"
-                type="button"
-                class="u-text-toggle"
-                :aria-expanded="!isUserTextClamped(turn.id)"
-                @click="toggleUserText(turn.id, $event)"
+                v-if="turn.createdAt || canEditTurn(turn) || steerReceiptPhase(turn)"
+                class="u-meta"
               >
-                <span>{{
-                  isUserTextClamped(turn.id)
-                    ? t('conversation.userMessage.expand')
-                    : t('conversation.userMessage.collapse')
-                }}</span>
-                <Icon class="u-text-toggle-car" name="chevron-down" size="sm" aria-hidden="true" />
-              </button>
+                <Tooltip v-if="steerReceiptPhase(turn)" :text="steerReceiptTooltip(turn)">
+                  <span
+                    class="u-steer-receipt"
+                    :class="`is-${steerReceiptPhase(turn)}`"
+                    role="status"
+                    tabindex="0"
+                  >
+                    <span>{{ steerReceiptText(turn) }}</span>
+                  </span>
+                </Tooltip>
+                <Tooltip :text="t('filePreview.copy')">
+                  <IconButton
+                    v-if="canCopyUserTurn(turn)"
+                    class="u-copy"
+                    size="xs"
+                    :label="t('filePreview.copy')"
+                    @click.stop="copyUserMessage(turn)"
+                  >
+                    <Icon v-if="copiedTurn !== turn.id" name="copy" size="sm" />
+                    <Icon v-else name="check" size="sm" />
+                  </IconButton>
+                </Tooltip>
+                <div
+                  v-if="canEditTurn(turn)"
+                  class="u-edit-wrap"
+                  :class="{ undoing: undoingTurnId === turn.id }"
+                >
+                  <Tooltip :text="t('conversation.undoTooltip')">
+                    <IconButton
+                      class="u-edit"
+                      size="xs"
+                      :label="t('conversation.undoTooltip')"
+                      @click="onUndo(turn)"
+                    >
+                      <Icon name="undo" size="sm" />
+                    </IconButton>
+                  </Tooltip>
+                </div>
+                <MessageTime v-if="turn.createdAt" :time="turn.createdAt" />
+              </div>
+              <CreateProgressBlock
+                v-if="worktree && turn.id === worktreeAnchorTurnId"
+                :worktree="worktree"
+                :session-id="sessionId"
+              />
             </div>
-          </div>
-          <div v-if="turn.createdAt || canEditTurn(turn) || steerReceiptPhase(turn)" class="u-meta">
-            <Tooltip v-if="steerReceiptPhase(turn)" :text="steerReceiptTooltip(turn)">
-              <span
-                class="u-steer-receipt"
-                :class="`is-${steerReceiptPhase(turn)}`"
-                role="status"
-                tabindex="0"
-              >
-                <span>{{ steerReceiptText(turn) }}</span>
-              </span>
-            </Tooltip>
-            <Tooltip :text="t('filePreview.copy')">
-            <IconButton
-              v-if="canCopyUserTurn(turn)"
-              class="u-copy"
-              size="xs"
-              :label="t('filePreview.copy')"
-              @click.stop="copyUserMessage(turn)"
-            >
-              <Icon v-if="copiedTurn !== turn.id" name="copy" size="sm" />
-              <Icon v-else name="check" size="sm" />
-            </IconButton>
-            </Tooltip>
-            <div v-if="canEditTurn(turn)" class="u-edit-wrap" :class="{ undoing: undoingTurnId === turn.id }">
-              <Tooltip :text="t('conversation.undoTooltip')">
-              <IconButton
-                class="u-edit"
-                size="xs"
-                :label="t('conversation.undoTooltip')"
-                @click="onUndo(turn)"
-              >
-                <Icon name="undo" size="sm" />
-              </IconButton>
-              </Tooltip>
-            </div>
-            <MessageTime v-if="turn.createdAt" :time="turn.createdAt" />
-          </div>
-          <CreateProgressBlock
-            v-if="worktree && turn.id === worktreeAnchorTurnId"
-            :worktree="worktree"
-            :session-id="sessionId"
-          />
-        </div>
-      </template>
+          </template>
 
       <!-- Compaction divider — prior turns stay untouched; summary opens in
            the right-side panel on click. The entry needs the provider's
            compaction lookup: where the API is blanked (an embedded subagent
            transcript, whose turns the root lookup cannot resolve) the label
            stays a plain inert divider. -->
-      <div
-        v-else-if="turn.role === 'compaction' && turn.compaction?.error"
-        class="compact-divider compact-divider--failed turn-anchor"
-        :data-turn-id="turn.id"
-        role="separator"
-      >
-        <span class="cd-card cd-failed" :title="compactionFailureDetail(turn)">
-          <span class="cd-chip" aria-hidden="true">
-            <Icon name="collapse" size="sm" />
-          </span>
-          <span class="cd-title">{{ compactionFailedTitle(turn) }}</span>
-          <span class="cd-reason">{{ formatProviderErrorMessage(turn.compaction.error.message) }}</span>
-        </span>
-      </div>
-      <div
-        v-else-if="turn.role === 'compaction'"
-        class="compact-divider compact-divider--compacted turn-anchor"
-        :class="{ 'compact-divider-windowed': windowHistory }"
-        :data-turn-id="turn.id"
-        role="separator"
-      >
-        <component
-          :is="canOpenCompactionSummary(turn) ? 'button' : 'span'"
-          v-bind="canOpenCompactionSummary(turn) ? { type: 'button', 'aria-expanded': isCompactionSummaryOpen(turn) } : {}"
-          class="cd-card"
-          :class="{ 'cd-btn': canOpenCompactionSummary(turn), 'cd-open': isCompactionSummaryOpen(turn) }"
-          @click="canOpenCompactionSummary(turn) ? panelApi?.openCompaction?.({ turnId: turn.id }) : undefined"
-        >
-          <span class="cd-chip" aria-hidden="true">
-            <Icon name="collapse" size="sm" />
-          </span>
-          <span class="cd-body">
-            <span class="cd-title">{{ compactionBaseLabel(turn) }}</span>
-            <span v-if="compactionTokenDelta(turn) || compactionSavedLabel(turn)" class="cd-metrics">
-              <span v-if="compactionTokenDelta(turn)" class="cd-tokens">{{ compactionTokenDelta(turn) }}</span>
-              <span v-if="compactionSavedLabel(turn)" class="cd-saved">{{ compactionSavedLabel(turn) }}</span>
+          <div
+            v-else-if="turn.role === 'compaction' && turn.compaction?.error"
+            class="compact-divider compact-divider--failed turn-anchor"
+            :data-turn-id="turn.id"
+            role="separator"
+          >
+            <span class="cd-card cd-failed" :title="compactionFailureDetail(turn)">
+              <span class="cd-chip" aria-hidden="true">
+                <Icon name="collapse" size="sm" />
+              </span>
+              <span class="cd-title">{{ compactionFailedTitle(turn) }}</span>
+              <span class="cd-reason">{{
+                formatProviderErrorMessage(turn.compaction.error.message)
+              }}</span>
             </span>
-          </span>
-          <span v-if="canOpenCompactionSummary(turn)" class="cd-chevron" aria-hidden="true">
-            <Icon name="chevron-right" size="sm" />
-          </span>
-        </component>
-      </div>
+          </div>
+          <div
+            v-else-if="turn.role === 'compaction'"
+            class="compact-divider compact-divider--compacted turn-anchor"
+            :class="{ 'compact-divider-windowed': windowHistory }"
+            :data-turn-id="turn.id"
+            role="separator"
+          >
+            <component
+              :is="canOpenCompactionSummary(turn) ? 'button' : 'span'"
+              v-bind="
+                canOpenCompactionSummary(turn)
+                  ? { type: 'button', 'aria-expanded': isCompactionSummaryOpen(turn) }
+                  : {}
+              "
+              class="cd-card"
+              :class="{
+                'cd-btn': canOpenCompactionSummary(turn),
+                'cd-open': isCompactionSummaryOpen(turn),
+              }"
+              @click="
+                canOpenCompactionSummary(turn)
+                  ? panelApi?.openCompaction?.({ turnId: turn.id })
+                  : undefined
+              "
+            >
+              <span class="cd-chip" aria-hidden="true">
+                <Icon name="collapse" size="sm" />
+              </span>
+              <span class="cd-body">
+                <span class="cd-title">{{ compactionBaseLabel(turn) }}</span>
+                <span
+                  v-if="compactionTokenDelta(turn) || compactionSavedLabel(turn)"
+                  class="cd-metrics"
+                >
+                  <span v-if="compactionTokenDelta(turn)" class="cd-tokens">{{
+                    compactionTokenDelta(turn)
+                  }}</span>
+                  <span v-if="compactionSavedLabel(turn)" class="cd-saved">{{
+                    compactionSavedLabel(turn)
+                  }}</span>
+                </span>
+              </span>
+              <span v-if="canOpenCompactionSummary(turn)" class="cd-chevron" aria-hidden="true">
+                <Icon name="chevron-right" size="sm" />
+              </span>
+            </component>
+          </div>
 
       <!-- Cron notice — a turn triggered by a scheduled reminder, rendered as
            a lightweight in-transcript notice rather than a user bubble. -->
@@ -1674,70 +1861,88 @@ function streamingTailIndex(turn: ChatTurn): number | null {
         />
         <!-- Per-turn file-change summary — suppressed in inspector mode: the
              sub-agent detail view stays a pure trajectory, no diff card. -->
-        <TurnFilesSummary
-          v-if="!inspector && turnFileChangesById.get(turn.id)"
-          data-block-key="files"
-          :changes="turnFileChangesById.get(turn.id)!.changes"
-          :turn-id="turn.id"
-          :daemon-turn-id="turnFileChangesById.get(turn.id)!.daemonTurnId"
-          :expected="turnFileChangesById.get(turn.id)!.expected"
-          :session-id="turn.sessionId"
-          :cwd="props.cwd"
-          :interactive="turnFilesInteractive"
-        />
-        <div v-if="!inspector && turn.id !== streamingTurnId && isAssistantRunEnd(ti) && turn.daemonTurnContinuation !== 'turn' && (props.turns[ti + 1]?.steered !== true || forkEntryAvailable(turn)) && (assistantRunHasOutput(ti) || forkEntryAvailable(turn)) && (assistantRunFinalText(ti).trim().length > 0 || turnTimeLabel(turn) || forkEntryAvailable(turn))" class="a-msg-ft" data-block-key="footer">
-          <div class="a-msg-meta">
-            <Tooltip :text="t('filePreview.copy')">
-            <button
-              v-if="assistantRunFinalText(ti).trim().length > 0"
-              class="a-cpbtn"
-              :aria-label="t('filePreview.copy')"
-              @click="copyAssistantRun(ti)"
-            >
-              <Icon v-if="copiedTurn !== turn.id" name="copy" size="sm" />
-              <Icon v-else name="check" size="sm" />
-            </button>
-            </Tooltip>
-            <Tooltip v-if="forkEntryAvailable(turn)" :text="t('conversation.forkFromHere')">
-            <button
-              class="a-cpbtn"
-              :aria-label="t('conversation.forkFromHere')"
-              :disabled="forkPending"
-              @click="forkAssistantRun(turn)"
-            >
-              <Icon name="git-fork" size="sm" />
-            </button>
-            </Tooltip>
-            <div v-if="$slots['assistant-reply-actions']" class="a-reply-actions">
-              <slot name="assistant-reply-actions" :turn="assistantRunFinalTurn(ti)" />
-            </div>
-            <span v-if="turnTimeLabel(turn)" class="a-time">{{ turnTimeLabel(turn) }}</span>
-            <slot v-if="$slots['assistant-reply-status']" name="assistant-reply-status" :turn="assistantRunFinalTurn(ti)" />
-          </div>
-          <Transition name="sr-fade">
-            <SessionRatingRow
-              v-if="ratingView && turn.id === ratingTurnId"
-              :key="ratingView.appearanceId"
-              :view="ratingView"
-              @shown="ratingShown"
-              @select="selectRating"
-              @undo="undoRating"
+            <TurnFilesSummary
+              v-if="!inspector && turnFileChangesById.get(turn.id)"
+              data-block-key="files"
+              :changes="turnFileChangesById.get(turn.id)!.changes"
+              :turn-id="turn.id"
+              :daemon-turn-id="turnFileChangesById.get(turn.id)!.daemonTurnId"
+              :expected="turnFileChangesById.get(turn.id)!.expected"
+              :session-id="turn.sessionId"
+              :cwd="props.cwd"
+              :interactive="turnFilesInteractive"
             />
-          </Transition>
-        </div>
-      </div>
+            <div
+              v-if="
+                !inspector &&
+                turn.id !== streamingTurnId &&
+                isAssistantRunEnd(ti) &&
+                turn.daemonTurnContinuation !== 'turn' &&
+                (props.turns[ti + 1]?.steered !== true || forkEntryAvailable(turn)) &&
+                (assistantRunHasOutput(ti) || forkEntryAvailable(turn)) &&
+                (assistantRunFinalText(ti).trim().length > 0 ||
+                  turnTimeLabel(turn) ||
+                  forkEntryAvailable(turn))
+              "
+              class="a-msg-ft"
+              data-block-key="footer"
+            >
+              <div class="a-msg-meta">
+                <Tooltip :text="t('filePreview.copy')">
+                  <button
+                    v-if="assistantRunFinalText(ti).trim().length > 0"
+                    class="a-cpbtn"
+                    :aria-label="t('filePreview.copy')"
+                    @click="copyAssistantRun(ti)"
+                  >
+                    <Icon v-if="copiedTurn !== turn.id" name="copy" size="sm" />
+                    <Icon v-else name="check" size="sm" />
+                  </button>
+                </Tooltip>
+                <Tooltip v-if="forkEntryAvailable(turn)" :text="t('conversation.forkFromHere')">
+                  <button
+                    class="a-cpbtn"
+                    :aria-label="t('conversation.forkFromHere')"
+                    :disabled="forkPending"
+                    @click="forkAssistantRun(turn)"
+                  >
+                    <Icon name="git-fork" size="sm" />
+                  </button>
+                </Tooltip>
+                <div v-if="$slots['assistant-reply-actions']" class="a-reply-actions">
+                  <slot name="assistant-reply-actions" :turn="assistantRunFinalTurn(ti)" />
+                </div>
+                <span v-if="turnTimeLabel(turn)" class="a-time">{{ turnTimeLabel(turn) }}</span>
+                <slot
+                  v-if="$slots['assistant-reply-status']"
+                  name="assistant-reply-status"
+                  :turn="assistantRunFinalTurn(ti)"
+                />
+              </div>
+              <Transition name="sr-fade">
+                <SessionRatingRow
+                  v-if="ratingView && turn.id === ratingTurnId"
+                  :key="ratingView.appearanceId"
+                  :view="ratingView"
+                  @shown="ratingShown"
+                  @select="selectRating"
+                  @undo="undoRating"
+                />
+              </Transition>
+            </div>
+          </div>
 
-      <!-- Manually stopped latest turn (Esc) — from the session's lastTurnReason. -->
-      <div
-        v-if="turn.role === 'assistant' && turn.id === interruptedTurnId"
-        class="compact-divider compact-divider-interrupted"
-        role="separator"
-      >
-        <span class="cd-line" aria-hidden="true" />
-        <span class="cd-label" role="status">{{ t('conversation.turnInterrupted') }}</span>
-        <span class="cd-line" aria-hidden="true" />
-      </div>
-      </div>
+          <!-- Manually stopped latest turn (Esc) — from the session's lastTurnReason. -->
+          <div
+            v-if="turn.role === 'assistant' && turn.id === interruptedTurnId"
+            class="compact-divider compact-divider-interrupted"
+            role="separator"
+          >
+            <span class="cd-line" aria-hidden="true" />
+            <span class="cd-label" role="status">{{ t('conversation.turnInterrupted') }}</span>
+            <span class="cd-line" aria-hidden="true" />
+          </div>
+        </div>
       </template>
     </component>
 
@@ -2516,7 +2721,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   margin-bottom: var(--space-1);
 }
 .a-msg :deep(:not(pre) > code:not(.md code)) {
-  font: .9em var(--font-mono);
+  font: 0.9em var(--font-mono);
   background: var(--color-inline-code-bg);
   border: var(--p-hairline) solid var(--color-line);
   border-radius: var(--radius-sm);
@@ -2557,9 +2762,16 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 }
 
 .sending-placeholder {
+  box-sizing: border-box;
   align-self: flex-start;
-  padding: var(--space-4) 0 10px;
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+  padding: 0;
   user-select: none;
+}
+.sending-placeholder .working-indicator {
+  align-self: center;
 }
 
 .sending-placeholder--retry {
@@ -2904,7 +3116,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   }
   .q-rm::before,
   .q-edit::before {
-    content: "";
+    content: '';
     position: absolute;
     inset: -11px;
   }
@@ -2914,7 +3126,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 }
 .q-turn.drop-before::before,
 .q-turn.drop-after::after {
-  content: "";
+  content: '';
   position: absolute;
   left: 0;
   right: 0;

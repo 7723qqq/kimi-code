@@ -13,6 +13,7 @@ export const MODEL_SWITCH_CONFIRM_CONFIG_NAME = 'model_switch_confirm';
 interface ModelSwitchRule {
   from: string | string[];
   to: string | string[];
+  model_id?: string | string[];
   hint?: { en?: string; zh?: string };
 }
 
@@ -26,6 +27,7 @@ const modelIdListSchema = z.union([z.string(), z.array(z.string()).min(1)]);
 const modelSwitchRuleSchema = z.object({
   from: modelIdListSchema,
   to: modelIdListSchema,
+  model_id: modelIdListSchema.optional(),
   hint: z
     .object({
       en: z.string().optional(),

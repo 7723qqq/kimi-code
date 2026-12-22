@@ -7,8 +7,8 @@ import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { visibilityClientKind } from '#/app/clientKind/clientKind';
 import { IEventService } from '#/app/event/event';
 import { LifecycleScope } from '#/app/scopes';
-import { ErrorCodes, Error2 } from '#/errors';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
+import { ErrorCodes, Error2 } from '#/errors';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { applyPromptMetadataUpdate } from '#/session/sessionMetadata/promptMetadata';
@@ -46,6 +46,7 @@ export class AgentPromptChannel implements IAgentPromptChannel {
   ) {}
 
   async submit(payload: PromptPayload): Promise<PromptLaunchResult | undefined> {
+    await this.loop.ready();
     const text = promptMetadataTextFromContentParts(payload.input);
     const rejectIfBusy = payload.rejectIfBusy === true;
     const admission = this.loop.beginPromptAdmission(payload.promptId);

@@ -70,8 +70,8 @@ import {
   type ProjectedTurnEvent,
   type ServicesAccessor,
 } from '@moonshot-ai/agent-core-v2';
-import type { PermissionMode } from '@moonshot-ai/agent-core-v2/agent/permissionPolicy/types';
 import { sameDir } from '@moonshot-ai/agent-core-v2';
+import type { PermissionMode } from '@moonshot-ai/agent-core-v2/agent/permissionPolicy/types';
 import type {
   ToolCallStarted,
   ToolProgress,
@@ -114,13 +114,6 @@ import {
   parseHeadlessGoalCreate,
   type HeadlessGoalCreate,
 } from '../goal-prompt';
-import {
-  type PromptRunIO,
-  configuredModel,
-  installPromptTerminationCleanup,
-  raceWithTimeout,
-  requireConfiguredModel,
-} from '../run-prompt';
 import { createKimiCodeHostIdentity } from '../host-identity';
 
 import { resolveAdditionalDirs, resolveLaunchPaths } from '../launch-paths';
@@ -134,6 +127,13 @@ import {
   writeExperimentalVersion,
   writeResumeHint,
 } from '../prompt-render';
+import {
+  type PromptRunIO,
+  configuredModel,
+  installPromptTerminationCleanup,
+  raceWithTimeout,
+  requireConfiguredModel,
+} from '../run-prompt';
 import { describeWorktree, prepareLaunchWorktree } from '../worktree';
 
 const PROMPT_UI_MODE = 'print';
@@ -715,6 +715,7 @@ async function runNativeTurn(
     dispatchNativeEvent(writer, event, stderr);
   });
   try {
+    await loop.ready();
     const { id } = loop.submit({
       role: 'user',
       content: [{ type: 'text', text: prompt }],

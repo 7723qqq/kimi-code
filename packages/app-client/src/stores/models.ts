@@ -1,7 +1,10 @@
-
-import { computed, ref } from 'vue';
-import { defineStore } from 'pinia';
-import type { AppCatalogProvider, AppModel, AppProvider, AppSkill, ReadRequestOptions } from '@moonshot-ai/app-core/api';
+import type {
+  AppCatalogProvider,
+  AppModel,
+  AppProvider,
+  AppSkill,
+  ReadRequestOptions,
+} from '@moonshot-ai/app-core/api';
 import {
   followUiPreferences,
   loadRecentModels,
@@ -9,6 +12,9 @@ import {
   saveRecentModels,
   UI_PREFERENCE_KEYS,
 } from '@moonshot-ai/app-core/lib';
+import { defineStore } from 'pinia';
+import { computed, ref } from 'vue';
+
 import { getDeviceApi, getKimiWebApi } from '../client/deps';
 import { resolveChatModel } from '../lib/chatGate';
 import { clientPinia } from './pinia';
@@ -40,14 +46,24 @@ export const useModelsStore = defineStore('kimi.models', () => {
   const modelsByHost = ref<Record<string, AppModel[]>>({});
   const defaultModelByHost = ref<Record<string, string | null>>({});
   const providersByHost = ref<Record<string, AppProvider[]>>({});
+  const modelsConfigByHost = ref<Record<string, Record<string, unknown> | undefined>>({});
   const activeModels = computed(() =>
-    activeHostId.value === undefined ? models.value : modelsByHost.value[activeHostId.value] ?? [],
+    activeHostId.value === undefined
+      ? models.value
+      : (modelsByHost.value[activeHostId.value] ?? []),
   );
   const activeDefaultModel = computed(() =>
-    activeHostId.value === undefined ? defaultModel.value : defaultModelByHost.value[activeHostId.value] ?? null,
+    activeHostId.value === undefined
+      ? defaultModel.value
+      : (defaultModelByHost.value[activeHostId.value] ?? null),
   );
   const activeProviders = computed(() =>
-    activeHostId.value === undefined ? providers.value : providersByHost.value[activeHostId.value] ?? [],
+    activeHostId.value === undefined
+      ? providers.value
+      : (providersByHost.value[activeHostId.value] ?? []),
+  );
+  const activeHostModelsConfig = computed(() =>
+    activeHostId.value === undefined ? undefined : modelsConfigByHost.value[activeHostId.value],
   );
 
   const catalogProviders = ref<AppCatalogProvider[]>([]);
@@ -93,6 +109,7 @@ export const useModelsStore = defineStore('kimi.models', () => {
     modelsByHost.value = { ...modelsByHost.value, [hostId]: list };
     defaultModelByHost.value = { ...defaultModelByHost.value, [hostId]: config.defaultModel ?? null };
     providersByHost.value = { ...providersByHost.value, [hostId]: hostProviders };
+    modelsConfigByHost.value = { ...modelsConfigByHost.value, [hostId]: config.models };
   }
 
   function setHostDefaultModel(hostId: string, id: string | null): void {
@@ -118,6 +135,7 @@ export const useModelsStore = defineStore('kimi.models', () => {
         delete nextDefaults[hostId];
         defaultsChanged = true;
       }
+      delete modelsConfigByHost.value[hostId];
     }
     if (modelsChanged) modelsByHost.value = nextModels;
     if (defaultsChanged) defaultModelByHost.value = nextDefaults;
@@ -281,6 +299,7 @@ export const useModelsStore = defineStore('kimi.models', () => {
     activeModels,
     activeDefaultModel,
     activeProviders,
+    activeHostModelsConfig,
     setActiveHost,
     loadHostCatalog,
     setHostDefaultModel,

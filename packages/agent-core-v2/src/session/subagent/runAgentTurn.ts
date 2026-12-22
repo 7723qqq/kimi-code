@@ -4,8 +4,6 @@ import { codePointBoundaryStart } from '#/_base/text/code-points';
 import { userCancellationReason } from '#/_base/utils/abort';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
-import { IAgentTaskService } from '#/agent/task/task';
-import { TaskTerminatedNotice } from '#/agent/task/taskOps';
 import { CoreLoopEvent, onCoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import {
   IAgentLoopService,
@@ -15,10 +13,12 @@ import {
 } from '#/agent/loop/loop';
 import { loopUserEntry } from '#/agent/loop/userEntry';
 import { agentContextOf } from '#/agent/scopeContext/scopeContext';
+import { IAgentTaskService } from '#/agent/task/task';
+import { TaskTerminatedNotice } from '#/agent/task/taskOps';
 import { IEventBus } from '#/app/event/eventBus';
 import { Error2, ErrorCodes, toKimiErrorPayload, type KimiErrorPayload } from '#/errors';
-import { APIProviderRateLimitError, isProviderRateLimitError } from '#/llm-adapter/contract/errors';
 import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
+import { APIProviderRateLimitError, isProviderRateLimitError } from '#/llm-adapter/contract/errors';
 
 import type { AgentRunCompletion, AgentRunHandle, AgentRunRequest } from './subagent';
 
@@ -53,6 +53,8 @@ export async function runAgentTurn(
 ): Promise<AgentRunHandle> {
   options.signal.throwIfAborted();
   const loop = target.accessor.get(IAgentLoopService);
+  await loop.ready();
+  options.signal.throwIfAborted();
   const bus = target.accessor.get(IEventBus);
   const output = collectRunOutput(bus);
   let turn: Turn;
