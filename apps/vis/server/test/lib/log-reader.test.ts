@@ -8,7 +8,7 @@ import { parseLogLine, readLogs } from '../../src/lib/log-reader';
 describe('parseLogLine', () => {
   it('parses time, level, message, and trailing key=value fields', () => {
     const line =
-      '2026-06-15T05:32:08.722Z INFO  llm config  turnStep=0.1 provider=openai model=coding-model-okapi thinkingEffort=high';
+      '2026-06-15T05:32:08.722Z INFO  llm config  turnStep=0.1 provider=openai model=test-model thinkingEffort=high';
     const parsed = parseLogLine(line, 7);
     expect(parsed.lineNo).toBe(7);
     expect(parsed.time).toBe('2026-06-15T05:32:08.722Z');
@@ -17,7 +17,7 @@ describe('parseLogLine', () => {
     expect(parsed.fields).toEqual({
       turnStep: '0.1',
       provider: 'openai',
-      model: 'coding-model-okapi',
+      model: 'test-model',
       thinkingEffort: 'high',
     });
   });

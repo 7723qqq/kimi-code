@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { IPC } from '../../../src/main/ipc/ipc-channels';
+import type { HostCompatFingerprint } from '../../../src/shared/pr-preview';
+import { getPrPreviewRuntimeContext, setPrPreviewRuntimeContext } from '../../../src/main/release/pr-preview-runtime';
 import type { BrowserDataSnapshot, BrowserPreferencesPatch } from '../../../src/shared/browser-data';
 import type * as BrowserAnnotations from '../../../src/main/browser/browser-annotations';
 import type * as BrowserSites from '../../../src/main/browser/browser-sites';
@@ -381,11 +383,21 @@ const prPreviewMocks = vi.hoisted(() => ({
     hostVersion: '0.0.0-canary',
     active: null,
     lastRollback: null,
+    update: null,
+  })),
+  checkPrPreviewUpdate: vi.fn(async () => ({
+    available: true,
+    hostVersion: '0.0.0-canary',
+    active: null,
+    lastRollback: null,
+    update: null,
   })),
   startPrPreview: vi.fn<(input: string) => Promise<{ status: 'cancelled' }>>(() => Promise.resolve({ status: 'cancelled' as const })),
   cancelPrPreviewDownload: vi.fn<() => void>(),
   exitPrPreview: vi.fn<() => Promise<{ status: 'relaunching' }>>(() => Promise.resolve({ status: 'relaunching' as const })),
   dismissPrPreviewRollbackNotice: vi.fn<() => void>(),
+  startPrPreviewUpdateMonitor: vi.fn(() => () => {}),
+  stopPrPreviewUpdateMonitor: vi.fn(),
 }));
 vi.mock('../../../src/main/release/pr-preview', () => prPreviewMocks);
 
@@ -1493,6 +1505,10 @@ describe('prPreview and runtimeEnvironment IPC sender guards', () => {
     mocks.getMainWindow.mockReturnValue({ isDestroyed: () => false, webContents: mainWebContents });
 
     expect(await handler(IPC.prPreviewGetState)({ sender: {} })).toMatchObject({ available: false, active: null });
+    expect(await handler(IPC.prPreviewCheckUpdate)({ sender: {} })).toMatchObject({ available: false, active: null });
+    expect(prPreviewMocks.checkPrPreviewUpdate).not.toHaveBeenCalled();
+    await handler(IPC.prPreviewCheckUpdate)({ sender: mainWebContents });
+    expect(prPreviewMocks.checkPrPreviewUpdate).toHaveBeenCalledOnce();
     expect(await handler(IPC.prPreviewStart)({ sender: {} }, '5970')).toEqual({ status: 'unavailable' });
     expect(prPreviewMocks.startPrPreview).not.toHaveBeenCalled();
 
@@ -1506,6 +1522,50 @@ describe('prPreview and runtimeEnvironment IPC sender guards', () => {
     const rawJson = JSON.stringify({ KIMI_CODE_BASE_URL: 'https://api.example.com/coding/v1' });
     expect(await handler(IPC.runtimeEnvironmentSave)({ sender: mainWebContents }, { enabled: false, rawJson })).toMatchObject({ status: 'saved' });
     expect(await handler(IPC.runtimeEnvironmentSave)({ sender: mainWebContents }, { enabled: true, rawJson })).toMatchObject({ status: 'relaunching' });
+  });
+
+  it('registers the host-menu PR preview exit handler against the active bundle relaunch guard', async () => {
+    const hostCompat: HostCompatFingerprint = {
+      desktopVersion: '1.7.0',
+      electronVersion: '45.1.0',
+      electronMajor: 45,
+      nodePtyVersion: '1.1.0',
+      nativeSourceHash: 'hash',
+      windowsBashLockHash: 'hash',
+    };
+    setPrPreviewRuntimeContext({
+      bootstrapped: true,
+      hostVersion: '1.7.0-canary.1',
+      hostAppPath: '/app',
+      hostResourcesPath: '/resources',
+      hostCompat,
+      bundleDir: '/bundle',
+      nativeDir: null,
+      active: {
+        pr: 5970,
+        commitSha: 'abcdef0123456789abcdef0123456789abcdef01',
+        shortSha: 'abcdef0',
+        branch: 'feat/example',
+        builtAt: '2026-12-10T00:00:00Z',
+        activatedAt: '2026-12-10T00:00:00Z',
+        nativeIncluded: true,
+        nativeFallback: false,
+      },
+    });
+    try {
+      prPreviewMocks.startPrPreviewUpdateMonitor.mockClear();
+      registerIpcHandlers();
+      expect(prPreviewMocks.startPrPreviewUpdateMonitor).toHaveBeenCalledOnce();
+      const requestExit = getPrPreviewRuntimeContext()?.requestExit;
+      expect(requestExit).toBeTypeOf('function');
+      await requestExit!();
+      expect(prPreviewMocks.exitPrPreview).toHaveBeenCalledOnce();
+      const hostExitArgs = prPreviewMocks.exitPrPreview.mock.calls.at(-1) as unknown as [{ shouldBlockRelaunch: () => Promise<boolean> }];
+      await hostExitArgs[0].shouldBlockRelaunch();
+      expect(mocks.shouldBlockRelaunch).toHaveBeenCalledOnce();
+    } finally {
+      setPrPreviewRuntimeContext(undefined);
+    }
   });
 });
 
