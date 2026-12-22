@@ -104,6 +104,8 @@ interface PromptRouteHost {
 
 const validationDetailsSchema = z.array(z.object({ path: z.string(), message: z.string() }));
 
+export const PROMPT_BODY_MAX_BYTES = 8 * 1024 * 1024;
+
 async function resolveSession(core: Scope, sessionId: string): Promise<ISessionScopeHandle> {
   const session = await resumeSessionById(core.accessor, sessionId);
   if (session === undefined) {
@@ -342,6 +344,7 @@ export function registerPromptsRoutes(
     [ErrorCode.AUTH_MODEL_NOT_RESOLVED]: {},
     [ErrorCode.ENVIRONMENT_NOT_FOUND]: {},
     [ErrorCode.ENVIRONMENT_UNAVAILABLE]: {},
+    [ErrorCode.REQUEST_BODY_TOO_LARGE]: {},
   };
   const submitRoute = defineRoute(
     {
@@ -363,7 +366,7 @@ export function registerPromptsRoutes(
   );
   app.post(
     submitRoute.path,
-    submitRoute.options,
+    { ...submitRoute.options, bodyLimit: PROMPT_BODY_MAX_BYTES },
     submitRoute.handler as Parameters<PromptRouteHost['post']>[2],
   );
 
@@ -383,7 +386,7 @@ export function registerPromptsRoutes(
   );
   app.post(
     directSteerRoute.path,
-    directSteerRoute.options,
+    { ...directSteerRoute.options, bodyLimit: PROMPT_BODY_MAX_BYTES },
     directSteerRoute.handler as Parameters<PromptRouteHost['post']>[2],
   );
 
