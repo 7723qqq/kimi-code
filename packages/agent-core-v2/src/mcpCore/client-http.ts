@@ -10,9 +10,9 @@ import {
   buildRequestOptions,
   KIMI_MCP_CLIENT_NAME,
   KIMI_MCP_CLIENT_VERSION,
+  listMcpTools,
   MCP_LIVENESS_PROBE_TIMEOUT_MS,
   McpToolListChangeSource,
-  toMcpToolDefinition,
   toMcpToolResult,
   type SessionEvidence,
   type SessionEvidenceListener,
@@ -100,12 +100,8 @@ export class HttpMcpClient extends McpToolListChangeSource implements MCPClient 
     }
   }
 
-  async listTools(): Promise<MCPToolDefinition[]> {
-    const result = await this.client.listTools(
-      undefined,
-      buildRequestOptions(this.startupTimeoutMs),
-    );
-    return result.tools.map(toMcpToolDefinition);
+  listTools(): Promise<MCPToolDefinition[]> {
+    return listMcpTools(this.client, this.startupTimeoutMs);
   }
 
   async callTool(
