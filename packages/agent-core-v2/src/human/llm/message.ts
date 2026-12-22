@@ -204,6 +204,9 @@ export function mergeInPlace(target: StreamedMessagePart, source: StreamedMessag
     if (target.detailsIndex !== source.detailsIndex) {
       return false;
     }
+    if (target.redacted !== source.redacted) {
+      return false;
+    }
     if (target.hidden !== source.hidden) {
       return false;
     }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 
-import { fromCoreMessage, fromCorePart, toCoreMessage, toCorePart } from '#/message';
+import { fromCoreMessage, fromCorePart, mergeInPlace, toCoreMessage, toCorePart } from '../message';
 
 describe('core message conversion', () => {
   it('preserves MIME parameters on media data URLs', () => {
@@ -32,5 +32,17 @@ describe('core message conversion', () => {
 
     expect(toCoreMessage(message)).toEqual(message);
     expect(fromCoreMessage(message)).toEqual(message);
+  });
+
+  it('round-trips redacted thinking and refuses to merge it with ordinary thinking', () => {
+    const redacted = { type: 'think' as const, think: '', encrypted: 'blob-1', redacted: true as const };
+    expect(toCorePart(redacted)).toEqual(redacted);
+    expect(fromCorePart(redacted)).toEqual(redacted);
+    const target = { ...redacted };
+    expect(mergeInPlace(target, { type: 'think', think: '', encrypted: 'blob-2' })).toBe(false);
+    expect(target).toEqual(redacted);
+    const plain = { type: 'think' as const, think: 'ordinary' };
+    expect(mergeInPlace(plain, redacted)).toBe(false);
+    expect(plain).toEqual({ type: 'think', think: 'ordinary' });
   });
 });

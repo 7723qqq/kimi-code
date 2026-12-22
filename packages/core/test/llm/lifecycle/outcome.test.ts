@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'bun:test';
 
 import { openAIProtocol } from '#/llm/builtin/protocol/openai/index';
+import { kimiOpenAIProtocol } from '#/llm/builtin/provider/kimi/protocol';
 import {
   createAssistantMessage,
   createMessageAccumulator,
@@ -17,6 +18,7 @@ import {
   openAIChunk,
   openAICompletion,
   runGenerate,
+  TEST_MODEL,
   testModule,
 } from '../harness';
 
@@ -111,6 +113,118 @@ describe('LLM final outcomes', () => {
       rawFinishReason: 'repeat',
       retryable: true,
       message: expect.stringContaining('repeated output'),
+    });
+  });
+
+  it.each([
+    {
+      name: 'thinking-only response one token below the window',
+      delta: { reasoning_content: 'still reasoning' },
+      finishReason: 'length',
+      usage: { prompt_tokens: 262_130, completion_tokens: 13, total_tokens: 262_143 },
+      maxContextSize: 262_144 as number | undefined,
+    },
+    {
+      name: 'empty response with cached input filling the window',
+      delta: {},
+      finishReason: 'length',
+      usage: {
+        prompt_tokens: 262_100,
+        completion_tokens: 44,
+        total_tokens: 262_144,
+        prompt_tokens_details: { cached_tokens: 200_000 },
+      },
+      maxContextSize: 262_144 as number | undefined,
+    },
+    {
+      name: 'thinking-only response at the 999-token margin',
+      delta: { reasoning_content: 'still reasoning' },
+      finishReason: 'length',
+      usage: { prompt_tokens: 261_100, completion_tokens: 45, total_tokens: 261_145 },
+      maxContextSize: 262_144 as number | undefined,
+    },
+  ])('as a user, I want a $name to fail as non-retryable context_overflow without blind retries', async ({ delta, finishReason, usage, maxContextSize }) => {
+    let calls = 0;
+    const protocol = {
+      ...kimiOpenAIProtocol,
+      sendStream: async () => {
+        calls += 1;
+        return {
+          body: asyncChunks([openAIChunk(delta, { finishReason, usage })]),
+          headers: {},
+        };
+      },
+    };
+    const result = await runGenerate(protocol, {
+      module: testModule({
+        model: {
+          ...TEST_MODEL,
+          spec: { ...TEST_MODEL.spec, provider: 'kimi', name: 'kimi-for-coding', maxContextSize },
+        },
+      }),
+      maxAttemptsPerStep: 5,
+    });
+
+    expect(result.outcome).toMatchObject({
+      type: 'failed',
+      error: {
+        kind: 'context_overflow',
+        retryable: false,
+        message: expect.stringContaining('context window'),
+      },
+    });
+    expect(calls).toBe(1);
+  });
+
+  it.each([
+    {
+      name: 'remaining window is exactly 1000 tokens',
+      finishReason: 'length',
+      usage: { prompt_tokens: 261_100, completion_tokens: 44, total_tokens: 261_144 },
+      maxContextSize: 262_144 as number | undefined,
+    },
+    {
+      name: 'output stopped normally instead of truncating',
+      finishReason: 'stop',
+      usage: { prompt_tokens: 262_130, completion_tokens: 13, total_tokens: 262_143 },
+      maxContextSize: 262_144 as number | undefined,
+    },
+    {
+      name: 'server did not report usage',
+      finishReason: 'length',
+      usage: undefined as Record<string, unknown> | undefined,
+      maxContextSize: 262_144 as number | undefined,
+    },
+    {
+      name: 'model context size is unknown',
+      finishReason: 'length',
+      usage: { prompt_tokens: 262_130, completion_tokens: 13, total_tokens: 262_143 },
+      maxContextSize: undefined as number | undefined,
+    },
+  ])('as a user, I want a thinking-only response to stay an empty_response when $name', async ({ finishReason, usage, maxContextSize }) => {
+    const protocol = {
+      ...kimiOpenAIProtocol,
+      sendStream: async () => ({
+        body: asyncChunks([openAIChunk({ reasoning_content: 'still reasoning' }, { finishReason, usage })]),
+        headers: {},
+      }),
+    };
+    const result = await runGenerate(protocol, {
+      module: testModule({
+        model: {
+          ...TEST_MODEL,
+          spec: { ...TEST_MODEL.spec, provider: 'kimi', name: 'kimi-for-coding', maxContextSize },
+        },
+      }),
+    });
+
+    expect(result.outcome).toMatchObject({
+      type: 'failed',
+      error: {
+        kind: 'empty_response',
+        finishReason: finishReason === 'length' ? 'truncated' : 'completed',
+        rawFinishReason: finishReason,
+      },
     });
   });
 

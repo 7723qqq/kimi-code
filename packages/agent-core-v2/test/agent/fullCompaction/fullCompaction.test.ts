@@ -27,8 +27,12 @@ import {
 } from '#/agent/fullCompaction/compactionBudget';
 import { openAIProtocol } from '@moonshot-ai/core/llm/builtin/protocol/openai/index';
 import {
+  batch,
+  call,
+  finishWith,
   httpError,
   say,
+  think,
   withUsage,
   type ModelRequest,
 } from '@moonshot-ai/testkit/model';
@@ -4706,6 +4710,104 @@ describe('FullCompaction retention waterline', () => {
       }),
     );
     await ctx.expectResumeMatches();
+  });
+});
+
+describe('FullCompaction near-window recovery', () => {
+  const model = useTestkitModel({
+    roleOf: (facts) =>
+      facts.view.messages.at(-1)?.text.includes('Create a handoff summary for the')
+        ? 'compaction'
+        : undefined,
+  });
+
+  it('recovers from a near-window length-truncated thinking-only main response without blind retries', async () => {
+    const maxContextTokens = 262_144;
+    const largeToolOutput = `LARGE-TOOL-PAYLOAD-${'x'.repeat(200_000)}`;
+    const ctx = await openTestAgent({ model: model() });
+    ctx.configure({
+      provider: CATALOGUED_PROVIDER,
+      modelCapabilities: { ...CATALOGUED_MODEL_CAPABILITIES, max_context_tokens: maxContextTokens },
+    });
+    await ctx.rpc.setPermission({ mode: 'yolo' });
+    ctx.get(IAgentToolRegistryService).register({
+      name: 'ReadBig',
+      description: 'Read a large test payload.',
+      parameters: {
+        type: 'object',
+        properties: { path: { type: 'string' } },
+        required: ['path'],
+        additionalProperties: false,
+      },
+      resolveExecution: () => ({
+        approvalRule: 'ReadBig',
+        execute: async () => ({ output: largeToolOutput }),
+      }),
+    });
+
+    model().script(
+      withUsage({ input: 60_000, output: 100 }, say('first reply')),
+      withUsage(
+        { input: 199_800, output: 200 },
+        batch(
+          call('ReadBig', { path: 'a.txt' }, { id: 'call_a' }),
+          call('ReadBig', { path: 'b.txt' }, { id: 'call_b' }),
+        ),
+      ),
+      withUsage(
+        { input: 261_958, output: 185 },
+        finishWith({ raw: 'length' }, think('squeezed reasoning')),
+      ),
+      say('Recovered after near-window length truncation.'),
+    );
+    model().lane('compaction').script(say('Summary without large tool payloads.'));
+
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'first question' }] });
+    await ctx.untilTurnEnd();
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'read both large files' }] });
+    const events = await ctx.untilTurnEnd();
+
+    expect(model().requests('main')).toHaveLength(4);
+    const compactions = model().requests('compaction');
+    expect(compactions).toHaveLength(1);
+    const summaryText = sentTexts(compactions[0]).join('\n');
+    expect(summaryText).not.toContain('LARGE-TOOL-PAYLOAD-');
+    expect(events).toContainEqual(
+      expect.objectContaining({ event: 'compaction.completed' }),
+    );
+    const lastMainText = sentTexts(model().requests('main').at(-1)).join('\n');
+    expect(lastMainText).toContain('Summary without large tool payloads.');
+    const lastAssistant = ctx.context.get().findLast((message) => message.role === 'assistant');
+    const answer = (lastAssistant?.content ?? [])
+      .map((part) => (part.type === 'text' ? part.text : ''))
+      .join('');
+    expect(answer).toBe('Recovered after near-window length truncation.');
+    await ctx.expectResumeMatches();
+  });
+
+  it('keeps a length-truncated thinking-only response as empty_response when the window still has 1000 tokens left', async () => {
+    const maxContextTokens = 262_144;
+    const ctx = await openTestAgent({
+      model: model(),
+      initialConfig: { providers: {}, loopControl: { maxAttemptsPerStep: 1 } },
+    });
+    ctx.configure({
+      provider: CATALOGUED_PROVIDER,
+      modelCapabilities: { ...CATALOGUED_MODEL_CAPABILITIES, max_context_tokens: maxContextTokens },
+    });
+    ctx.appendExchange(1, 'old user one', 'old assistant one', 20);
+    model().script(
+      withUsage(
+        { input: 261_100, output: 44 },
+        finishWith({ raw: 'length' }, think('reasoning within the remaining window')),
+      ),
+    );
+
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'continue' }] });
+    await ctx.untilTurnEnd();
+
+    expect(model().requests('main')).toHaveLength(1);
+    expect(model().requests('compaction')).toHaveLength(0);
   });
 });
 

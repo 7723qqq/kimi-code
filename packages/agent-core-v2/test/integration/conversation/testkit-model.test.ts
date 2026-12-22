@@ -5,6 +5,7 @@ import { deferred, startFakeMcpHttpServer } from '@moonshot-ai/testkit/fixtures'
 
 import type { IHostProcess } from '#/os/interface/hostProcess';
 import { IAgentUserToolService } from '#/agent/userTool/userTool';
+import { IAgentToolRegistryService } from '#/index';
 import { McpConnectionManager } from '#/mcpCore/connection-manager';
 
 import {
@@ -67,10 +68,15 @@ interface TestkitModelModule {
   say(text: string | readonly string[]): unknown;
   thinkSigned(text: string, signature: string, then?: unknown): unknown;
   held(name: string, step: unknown, beforeUnit?: number): unknown;
+  rawResponse(options: {
+    readonly chunks: readonly string[];
+    readonly status?: number;
+    readonly headers?: Readonly<Record<string, string>>;
+  }): unknown;
 }
 
 const testkit = (await import('@moonshot-ai/testkit/model' as string)) as TestkitModelModule;
-const { call, held, reply, say, startFakeModel, thinkSigned } = testkit;
+const { call, held, rawResponse, reply, say, startFakeModel, thinkSigned } = testkit;
 
 const agents: TestAgentContext[] = [];
 const models: FakeModel[] = [];
@@ -587,4 +593,48 @@ test('allows manual compaction after stopping a turn whose background task just 
     expect(userTexts).toContain('What happened?');
     expect(userTexts).toContain('task.completed');
   });
+});
+
+function anthropicSse(...events: readonly Record<string, unknown>[]): string[] {
+  return events.map((payload) => `event: ${String(payload['type'])}\ndata: ${JSON.stringify(payload)}\n\n`);
+}
+
+test('sends back the redacted thinking the anthropic model returned with a tool call as redacted_thinking', async () => {
+  const { agent, model } = await providerAgent('anthropic');
+  agent.get(IAgentToolRegistryService).register({
+    name: 'LookupTool',
+    description: 'Look up a test value',
+    parameters: { type: 'object', properties: {} },
+    resolveExecution: () => ({
+      approvalRule: 'LookupTool',
+      execute: async () => ({ output: 'sunny' }),
+    }),
+  });
+  model.script(
+    rawResponse({
+      chunks: anthropicSse(
+        {
+          type: 'message_start',
+          message: { id: 'msg_1', type: 'message', role: 'assistant', model: 'mock-model', content: [], stop_reason: null, usage: { input_tokens: 1, output_tokens: 0 } },
+        },
+        { type: 'content_block_start', index: 0, content_block: { type: 'redacted_thinking', data: 'redacted-1' } },
+        { type: 'content_block_stop', index: 0 },
+        { type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: 'toolu_1', name: 'LookupTool', input: {} } },
+        { type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: '{}' } },
+        { type: 'content_block_stop', index: 1 },
+        { type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 1 } },
+        { type: 'message_stop' },
+      ),
+    }),
+    say('done'),
+  );
+  await agent.rpc.prompt({ input: [{ type: 'text', text: 'Look it up.' }] });
+  expect(await agent.untilTurnEnd()).toContainEqual(completed);
+  const requests = model.requests('main');
+  expect(requests).toHaveLength(2);
+  const body = requests[1]!.body as { messages: { role: string; content: unknown[] }[] };
+  expect(body.messages.find(({ role }) => role === 'assistant')!.content).toEqual([
+    { type: 'redacted_thinking', data: 'redacted-1' },
+    expect.objectContaining({ type: 'tool_use', id: 'toolu_1' }),
+  ]);
 });

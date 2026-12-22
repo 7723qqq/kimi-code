@@ -67,10 +67,59 @@ export const kimiOpenAIEncodeFixtures = [{
         function: { name: 'weather', description: 'Get weather', parameters: { type: 'object' } },
       }],
       thinking: { type: 'enabled', effort: 'high', keep: 'all' },
-      max_completion_tokens: 700,
+      max_completion_tokens: 1000,
       nested: { enabled: true },
       custom: 'inside',
       user: 'outside',
+    },
+  },
+}, {
+  name: 'kimi-openai-context-window-default-beyond-used-tokens',
+  module: testModule({
+    model: {
+      ...TEST_MODEL,
+      spec: { ...TEST_MODEL.spec, provider: 'kimi', name: 'kimi-for-coding', maxContextSize: 1000 },
+    },
+    usedTokens: 1200,
+  }),
+  expected: {
+    params: {
+      model: 'kimi-for-coding',
+      messages: [{ role: 'user', content: 'hi' }],
+      max_completion_tokens: 1000,
+    },
+  },
+}, {
+  name: 'kimi-openai-explicit-cap-beyond-remaining-window',
+  module: testModule({
+    model: {
+      ...TEST_MODEL,
+      spec: { ...TEST_MODEL.spec, provider: 'kimi', name: 'kimi-for-coding', maxContextSize: 1000 },
+      maxOutputTokens: 400,
+    },
+    usedTokens: 900,
+  }),
+  expected: {
+    params: {
+      model: 'kimi-for-coding',
+      messages: [{ role: 'user', content: 'hi' }],
+      max_completion_tokens: 400,
+    },
+  },
+}, {
+  name: 'kimi-openai-explicit-none-omits-cap',
+  module: testModule({
+    model: {
+      ...TEST_MODEL,
+      spec: { ...TEST_MODEL.spec, provider: 'kimi', name: 'kimi-for-coding', maxContextSize: 1000 },
+      maxOutputTokens: 'none',
+    },
+    usedTokens: 300,
+  }),
+  expected: {
+    params: {
+      model: 'kimi-for-coding',
+      messages: [{ role: 'user', content: 'hi' }],
     },
   },
 }] satisfies KimiOpenAIEncodeFixture[];

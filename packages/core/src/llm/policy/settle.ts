@@ -23,7 +23,7 @@ import {
   type LlmDeltaEvent,
   type LlmTiming,
 } from '@moonshot-ai/core/llm/response';
-import { mergeUsagePatch, type TokenUsage } from '@moonshot-ai/core/llm/usage';
+import { grandTotal, mergeUsagePatch, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { completeTokenUsage } from '@moonshot-ai/core/llm/usage-completion';
 
 export function usableOutputOf(message: AssistantMessage): AssistantMessage | null {
@@ -103,6 +103,35 @@ export function emptyResponseError(
     return createEmptyResponseError(model, finish, true);
   }
   return null;
+}
+
+const NEAR_WINDOW_EMPTY_RESPONSE_MARGIN_TOKENS = 1_000;
+
+function nearWindowContextOverflowError(
+  model: LlmModelSpec,
+  empty: LlmErrorMessage<'empty_response'>,
+  finish: FinishInfo | undefined,
+  usage: TokenUsage | undefined,
+  requestId: string | undefined,
+  headers: Record<string, string> | undefined,
+): LlmErrorMessage<'context_overflow'> | null {
+  const window = model.maxContextSize;
+  if (window === undefined || window <= 0 || usage === undefined || usage.source === 'estimated') {
+    return null;
+  }
+  if (finish?.finishReason !== 'truncated' && finish?.rawFinishReason !== 'length') return null;
+  const total = grandTotal(usage);
+  if (!Number.isFinite(total) || total <= 0 || window - total >= NEAR_WINDOW_EMPTY_RESPONSE_MARGIN_TOKENS) {
+    return null;
+  }
+  return {
+    kind: 'context_overflow',
+    message: `${empty.message} The response used ${total} of the ${window}-token context window before producing visible output.`,
+    requestId: requestId ?? null,
+    retryAfterMs: null,
+    headers: headers ?? null,
+    retryable: false,
+  };
 }
 
 export interface LlmSettleControl {
@@ -307,7 +336,15 @@ export async function settleLlmRequest(
   }
   const empty = emptyResponseError(message, request.model.spec, finish ?? NO_FINISH);
   if (empty !== null) {
-    return failed({ error: empty }, message);
+    const overflow = nearWindowContextOverflowError(
+      request.model.spec,
+      empty,
+      finish,
+      usage,
+      requestId,
+      headers,
+    );
+    return failed({ error: overflow ?? empty }, message);
   }
   if (request.protocol.stream !== false && finish === undefined) {
     return failed({
